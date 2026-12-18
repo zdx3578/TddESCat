@@ -1202,20 +1202,16 @@ proof is scoped to this projection and never discharges an exact obligation.
 function evaluate_dimension(definition::DimensionDefinition,images;threshold=nothing,interval=nothing)
     definition in (COUNT_DIMENSION,METER_DIMENSION) || throw(ArgumentError("Not a quantity dimension"))
     isnothing(threshold) || strict_integer(threshold) || throw(ArgumentError("Expected integral threshold"))
-    projection=quantity_projection(images,threshold)
-    isnothing(interval) && return projection
-    length(interval)==2 || throw(ArgumentError("Expected a closed interval"))
-    q=effect_requirement(1,:interval;lower=first(interval),upper=last(interval),reason="quantity_interval")
-    inside=if projection.complete
-        # An interval can exclude both possible values despite intersecting
-        # their enclosing range. Scan actual alternatives in that case.
-        result=quantity_range_answer(q,projection.known_bounds...)
-        isnothing(result) && all(x->x.applicable!=proven || !effect_predicate(q,x.value),images) ? false : result
+    reader=if !isnothing(interval)
+        interval isa Union{Tuple,AbstractVector} && length(interval)==2 ||
+            throw(ArgumentError("Expected a closed interval"))
+        effect_requirement(1,:interval;lower=first(interval),upper=last(interval),reason="quantity_interval")
     end
-    return merge(projection,(;interval,inside))
+    return quantity_projection(images,threshold,reader)
 end
 
-function quantity_projection(images,threshold)
+function quantity_projection(images,threshold,reader=nothing)
+    inside=outside=false
     lower=upper=nothing
     unknown_guard=missing_value=false
     seen=false
@@ -1226,6 +1222,11 @@ function quantity_projection(images,threshold)
         missing_value |= isnothing(image.value)
         (image.applicable==proven && !isnothing(image.value)) || continue
         strict_integer(image.value) || throw(ArgumentError("Expected integral successor"))
+        if !isnothing(reader)
+            holds=effect_predicate(reader,image.value)
+            inside |= holds
+            outside |= !holds
+        end
         lower=isnothing(lower) ? image.value : min(lower,image.value)
         upper=isnothing(upper) ? image.value : max(upper,image.value)
     end
@@ -1235,8 +1236,10 @@ function quantity_projection(images,threshold)
     at_least=if complete && !isnothing(threshold)
         lower>=threshold ? true : upper<threshold ? false : nothing
     end
-    return (;expected,complete,at_least,threshold,known_bounds=isnothing(lower) ? nothing : (lower,upper),
+    result=(;expected,complete,at_least,threshold,known_bounds=isnothing(lower) ? nothing : (lower,upper),
         no_expression=!seen,unknown_guard,missing_value,conflict)
+    isnothing(reader) && return result
+    return merge(result,(interval=(reader.lower,reader.upper),inside=complete && inside!=outside ? inside : nothing))
 end
 
 numeric_consensus(images) = quantity_projection(images,nothing).expected

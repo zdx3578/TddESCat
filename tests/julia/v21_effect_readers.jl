@@ -5,6 +5,12 @@ using Test, TddESCat
     images=[(;value,applicable=T.proven) for value in (2,4)]
     quantity(;interval=(3,3))=T.evaluate_dimension(T.COUNT_DIMENSION,images;interval)
     @test quantity().inside===false
+    once(xs)=T.evaluate_dimension(T.COUNT_DIMENSION,Iterators.Stateful(xs);interval=[1,2],threshold=3)
+    @test isnothing(once(images).inside) && isnothing(once(images).at_least)
+    @test once(images[1:1]).inside===true && once(images[2:2]).inside===false
+    @test once([]).no_expression && isnothing(once([]).inside)
+    @test isnothing(once([first(images),(value=nothing,applicable=T.unknown_truth)]).inside)
+    @test_throws ArgumentError quantity(;interval=2)
     @test quantity(;interval=(1,4)).inside===true
     @test isnothing(quantity(;interval=(3,5)).inside)
     @test_throws ArgumentError quantity(;interval=(4,2))
@@ -50,5 +56,8 @@ using Test, TddESCat
     q3=request(1,:exact;window=:indexed,phases=(3,))
     @test T.read_effect_samples(q0,[1,2]).value==1
     @test T.read_effect_samples(q3,[1,2]).absent==[3]
+    due=request(1,:maintain;lower=2,upper=4,window=:indexed,phases=0:3)
+    @test T.read_effect_samples(due,[2,3])==(value=nothing,absent=[2,3],failing=Int[])
+    @test T.read_effect_samples(due,[2,5])==(value=false,absent=[2,3],failing=[1])
     @test T.read_effect_samples(request(1,:exact),[1,2]).value==2
 end
