@@ -432,6 +432,40 @@ function receipt_action_item(item;contracts=())
     return isempty(observations) ? compact : merge(compact,(output_observations=observations,))
 end
 
+# Active and observed mechanisms can share a prior version. Each revision
+# owns its own ordered list, including repeated reads of the same query.
+function mechanism_revisions!(syntax,pairs_to_check,checks,event_id,new_scene)
+    revisions=Any[]
+    readers=Dict{String,Vector{Vector{Any}}}()
+    for (prior,model) in pairs_to_check
+        (isnothing(prior) || prior===model) && continue
+        parent=active_id(prior)
+        replacement=active_id(model)
+        parent==replacement && continue
+        rejected=Any[]
+        push!(get!(Vector{Vector{Any}},readers,parent),rejected)
+        prior_evidence=revision_evidence!(syntax,mechanism_meaning(prior))
+        next_evidence=revision_evidence!(syntax,mechanism_meaning(model))
+        push!(revisions,Dict("withdrawn"=>parent,"replacement"=>replacement,
+            "parent_meaning"=>prior_evidence.meaning,"replacement_meaning"=>next_evidence.meaning,
+            "parent_semantics"=>prior_evidence.digest,"replacement_semantics"=>next_evidence.digest,
+            "refuted_queries"=>rejected,"domain_continuous"=>!new_scene,
+            "restored"=>!prior.condition.feasible && model.condition.feasible,
+            "event_ref"=>event_id,"counterexamples"=>model.counterexamples,
+            "outstanding"=>[model.condition.unresolved; model.condition.excluded; model.unknown]))
+    end
+    isempty(readers) && return revisions
+    for q in checks
+        subscribers=get(readers,get(q,:definition_version,nothing),nothing)
+        isnothing(subscribers) && continue
+        q.status==:refuted && q.event==event_id || continue
+        for rejected in subscribers
+            push!(rejected,q.query_ref)
+        end
+    end
+    return revisions
+end
+
 """Record the confirmed intervention and score the original frozen decision once."""
 Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,resulting,
                                         @nospecialize(state),@nospecialize(ticket),config,responses,backends;
@@ -1106,26 +1140,10 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
     frozen || persist_relation_certificates!(store,
         Iterators.flatten((knowledge.active,values(knowledge.observed_conditions)));knowledge)
     settlement_phase!("revision_evidence")
-    revisions = []
     revision_syntax=RevisionSyntax()
     pairs_to_check = Iterators.flatten((((get(old,m.rule.id,nothing),m) for m in knowledge.active),
         ((get(old_observed,k,nothing),m) for (k,m) in knowledge.observed_conditions)))
-    for (prior,model) in pairs_to_check
-        isnothing(prior) && continue
-        active_id(prior) != active_id(model) || continue
-        parent = active_id(prior)
-        rejected = [q.query_ref for q in query_checks if get(q,:definition_version,nothing)==parent &&
-            q.status == :refuted && q.event == sample.event_id]
-        prior_evidence=revision_evidence!(revision_syntax,mechanism_meaning(prior))
-        next_evidence=revision_evidence!(revision_syntax,mechanism_meaning(model))
-        push!(revisions,Dict("withdrawn"=>parent,"replacement"=>active_id(model),
-            "parent_meaning"=>prior_evidence.meaning,"replacement_meaning"=>next_evidence.meaning,
-            "parent_semantics"=>prior_evidence.digest,"replacement_semantics"=>next_evidence.digest,
-            "refuted_queries"=>rejected,"domain_continuous"=>!new_scene,
-            "restored"=>!prior.condition.feasible && model.condition.feasible,
-            "event_ref"=>sample.event_id,"counterexamples"=>model.counterexamples,
-            "outstanding"=>[model.condition.unresolved; model.condition.excluded; model.unknown]))
-    end
+    revisions=mechanism_revisions!(revision_syntax,pairs_to_check,query_checks,sample.event_id,new_scene)
     count_refinements=count_scope_changes(old,knowledge.active,sample,item.action)
     settlement_phase!("control_and_service")
     monitored_policy = isnothing(pending_policy) ? policy_task : merge(pending_policy,(recheck=false,))
