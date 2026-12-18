@@ -94,7 +94,8 @@ def verify_physical_plan(group):
     row = group["demand"]
     plan = row["physical"]
     fields = {"lower", "upper", "samples", "complete", "planning_ns"}
-    if (not isinstance(plan, dict) or set(plan) != fields | {"reason", "expected", "expected_ns", "direct_reads"}
+    allowed = fields | {"reason", "expected", "expected_ns", "direct_reads"}
+    if (not isinstance(plan, dict) or set(plan) not in (allowed, allowed | {"recovery_mix"})
             or not all(natural(plan[k]) for k in fields) or type(plan["direct_reads"]) is not bool
             or not 0 <= plan["complete"] <= plan["samples"] <= 8 or row["guards"] < 3
             or row["forms"] < 2 or not row["separated"] or not row["scope"] or not row["scope"]["absent"]
@@ -104,7 +105,23 @@ def verify_physical_plan(group):
     n = plan["samples"]
     direct = plan["reason"] in ("selected", "withdrawn") or n >= 2 and plan["complete"] == n
     lower = group["active"] if direct else 4
-    expected = lower if direct else None if not n else lower + (group["active"] - lower) * plan["complete"] // n
+    # Older receipts stored only unanimous prefixes. Every sparse entry
+    # describes a mixed prefix of equally sized, atomic reader groups.
+    mix = plan.get("recovery_mix", [])
+    if not isinstance(mix, list) or ("recovery_mix" in plan and not 0 < len(mix) <= n - plan["complete"]):
+        raise ValueError("Invalid count recovery history")
+    rate = plan["complete"]
+    index = 0
+    if mix:
+        from fractions import Fraction
+        for entry in mix:
+            if (not isinstance(entry, dict) or set(entry) != {"sample", "restored", "readers"}
+                    or not all(map(natural, entry.values())) or not index < entry["sample"] <= n
+                    or not 0 < entry["restored"] <= entry["readers"]):
+                raise ValueError("Invalid count recovery fraction")
+            index = entry["sample"]
+            rate += Fraction(entry["restored"], entry["readers"])
+    expected = lower if direct else None if not n else lower + (group["active"] - lower) * rate // n
     if (plan["reason"] not in ("selected", "prior_full", "on_demand", "withdrawn")
             or plan["reason"] == "withdrawn" and n
             or (plan["reason"] == "on_demand") == direct
@@ -129,10 +146,23 @@ def verify_forecast_version(group, decision):
         raise ValueError("Missing or unversioned count forecast")
 
 
+def count_recovery_version(decision):
+    """The version is shared across all physical plans in the settlement."""
+    if "count_settlement" not in decision:
+        return 1
+    settlement = decision["count_settlement"]
+    ledger = settlement.get("ledger") if isinstance(settlement, dict) else None
+    version = ledger.get("version") if isinstance(ledger, dict) else None
+    if type(version) is not int or version not in (1, 2):
+        raise ValueError("Unsupported count recovery protocol")
+    return version
+
+
 def decision_demand(decision):
     """Return candidate work, not counts of distinct mechanisms across actions."""
     from scripts.v18_scalar_work import action_key, checked_attempts
 
+    recovery_version = count_recovery_version(decision)
     votes = list(decision["scalar_work"]["competition"])
     if decision.get("scalar_supplement"):
         votes.extend(decision["scalar_supplement"]["work"]["competition"])
@@ -159,6 +189,8 @@ def decision_demand(decision):
             part = r.get("partition")
             physical = r.get("physical")
             if physical is not None:
+                if recovery_version == 1 and "recovery_mix" in physical:
+                    raise ValueError("Unexpected recovery fraction in a legacy plan")
                 reason = physical["reason"]
                 if reason == "selected" and (not picked or vote not in (decision.get("scalar_supplement") or {}).get(
                         "work", {}).get("competition", ())):

@@ -691,11 +691,12 @@ def audit_dispatch(view, event, decision, forecasts, frame, *, public, earlier, 
 
 def audit_count_history(history, decision):
     """Independently reconstruct the bounded model from earlier sealed decisions."""
-    from tddesc_tools.generation_diagnosis import decision_demand
+    from tddesc_tools.generation_diagnosis import count_recovery_version, decision_demand
 
     totals = decision_demand(decision)["counts"]
     additions = defaultdict(list)
     expired = set()
+    mixed = count_recovery_version(decision) == 2
     stages = [decision["scalar_work"]]
     if decision.get("scalar_supplement"):
         stages.append(decision["scalar_supplement"]["work"])
@@ -711,8 +712,18 @@ def audit_count_history(history, decision):
                 shape = (vote["action"][0], row["forms"], row["guards"], row["separated"],
                          group["active"] // row["guards"], plan["direct_reads"])
                 prior = history.get(shape, [])
+                # An old sealed history contains only all-or-none outcomes.
+                # New plans retain the distinct-reader counts for mixed
+                # prefixes, never weighting one prefix by its reader count.
+                require(all(mixed == (len(v) == 3) for v in prior),
+                        "Count recovery protocol changed within a history")
                 require((plan["samples"], plan["complete"]) == (len(prior), sum(v[0] for v in prior)),
                         "Recovery model used the wrong prefix or counted duplicate same-step candidates")
+                if mixed:
+                    fractions = [dict(sample=i, restored=v[2][0], readers=v[2][1])
+                                 for i, v in enumerate(prior, 1) if v[2] is not None]
+                    require(plan.get("recovery_mix", []) == fractions,
+                            "Count recovery fraction disagrees with the sealed readers")
                 require((plan["reason"] == "selected") == bool(stage_index),
                         "Unproved mandatory supplement")
                 if stage_index:
@@ -721,19 +732,27 @@ def audit_count_history(history, decision):
                     expired.add(shape)
                     continue
                 if len(prior) >= 2:
-                    warm = sorted(t for _, t in prior[1:])
+                    warm = sorted(v[1] for v in prior[1:])
                     require(plan["expected_ns"] == warm[(len(warm)-1)//2],
                             "Elapsed-time estimate used unobserved or mismatched costs")
                 work = row["partition"]
                 elapsed = row["generation_ns"] + work["restore_ns"] + work["definition_ns"]
-                additions[shape].append((work["restored"] == work["postponed"], elapsed))
+                reader = (tuple(vote["action"]), group["version"], row["channel"])
+                additions[shape].append((work["restored"] == work["postponed"], elapsed, reader))
     for shape in expired:
         history.pop(shape)
     for shape, observed in sorted(additions.items()):
         if shape not in history and len(history) >= 256:
             del history[next(iter(history))]
         window = history.setdefault(shape, [])
-        window.append((all(v[0] for v in observed), sum(v[1] for v in observed) // len(observed)))
+        sample = (all(v[0] for v in observed), sum(v[1] for v in observed) // len(observed))
+        if mixed:
+            ratio = None
+            if not sample[0] and any(v[0] for v in observed):
+                restored = {reader for full, _, reader in observed if full}
+                ratio = (len(restored), len({v[2] for v in observed}))
+            sample += (ratio,)
+        window.append(sample)
         del window[:-8]
     return {k:v for k,v in totals.items() if k.startswith(("physical_", "estimated_", "observed_identities",
                                                           "observed_ns", "planning_", "identity_", "fixed_identity_", "time_absolute_"))}
@@ -776,7 +795,9 @@ def audit(public, *, after=0, through=None):
                 if ordinal > (through or ordinal) or path.stem not in closed:
                     break
                 seal = inspect_ledger_work(public, event, closed[path.stem], committed=True)
-                blob = lambda key: public_blob(public, key)
+                def blob(key):
+                    return public_blob(public, key)
+
                 epoch = json.loads(blob(seal["dispatch"]))
                 raw = read_public_file(public, Path("decisions") / (event["command_ref"] + ".json"))[0]
                 previous = earlier[event["before_ref"]]

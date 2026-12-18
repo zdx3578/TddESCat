@@ -1,7 +1,13 @@
 # A process-local physical cost model. The key describes the reader and
 # shape, never a qualification. No learned answer or time enters ranking.
 const CountShape=Tuple{Int,Int,Int,Int,Int,Bool}
-const CountSamples=Vector{Tuple{Bool,Int}}
+# A single projected reader publishes every postponed identity atomically.
+# Within one shape they have equal cardinality. Keep the exact fraction of
+# distinct readers restored in a mixed prefix. Bool retains the unanimous
+# case and is the only evidence allowed to authorize an eager trial.
+const CountRecoveryMix=NamedTuple{(:restored,:readers),Tuple{Int,Int}}
+const CountSamples=Vector{Tuple{Union{Bool,CountRecoveryMix},Int}}
+const CountRecoveryRow=NamedTuple{(:sample,:restored,:readers),Tuple{Int,Int,Int}}
 mutable struct CountPlanMemory
     history::Dict{CountShape,CountSamples}
     order::Vector{CountShape}
@@ -27,20 +33,39 @@ count_shape(id,row,width,direct)=(id,row.forms,row.guards,row.separated,width,di
 function mixed_identity_schedule(shape::CountShape,past,required::Bool)
     width,guards=shape[5],shape[3]
     samples=length(past)
-    complete=count(first,past)
+    complete=count(x->first(x)===true,past)
+    recovery_mix=nothing
+    for (sample,(seen,_)) in enumerate(past)
+        seen isa Bool && continue
+        isnothing(recovery_mix) && (recovery_mix=CountRecoveryRow[])
+        push!(recovery_mix,(;sample,seen.restored,seen.readers))
+    end
     # Treat a direct trial as censored. We cannot measure how much a lazy
     # reader would have restored there. Re-open lazily after such a trial.
     direct=required || (samples>=2 && complete==samples)
     reason=required ? "selected" : direct ? "prior_full" : "on_demand"
     upper=Base.checked_mul(width,guards)
     lower=direct ? upper : 4
-    expected=direct ? upper : samples==0 ? nothing : lower+div((upper-lower)*complete,samples)
+    expected=if direct
+        upper
+    elseif samples>0
+        # Every prefix has equal weight. Round only after summing the exact
+        # ratios. The common unanimous case needs no rational arithmetic.
+        extra=if isnothing(recovery_mix)
+            div(widemul(upper-lower,complete),samples)
+        else
+            rate=sum(x->big(x.restored)//x.readers,recovery_mix;init=big(complete)//1)
+            floor(Int,(upper-lower)*rate/samples)
+        end
+        lower+Int(extra)
+    end
     # First encounter may include specialization. No timing estimate when
     # only that observation exists or when the physical algorithm changed.
     expected_ns=if !direct && samples>=2
         sort!([past[i][2] for i in 2:samples])[samples÷2]
     end
-    return (;reason,lower,upper,samples,complete,expected,expected_ns)
+    plan=(;reason,lower,upper,samples,complete,expected,expected_ns)
+    return isnothing(recovery_mix) ? plan : merge(plan,(;recovery_mix))
 end
 
 # Check the producer against the reader contract and actual past observations.
@@ -50,16 +75,39 @@ function verify_identity_schedule(plan,shape,past,required)
     forms>=2 && guards>=3 && 0<separated<guards && iseven(width) &&
         1<=width÷2<=forms && all(r->last(r)>=0,past) || return false
     n=length(past)
-    plan.samples==n<=8 && plan.complete==sum(first,past;init=0) || return false
+    plan.samples==n<=8 && plan.complete==count(x->first(x)===true,past) || return false
+    mix=get(plan,:recovery_mix,())
+    if hasproperty(plan,:recovery_mix)
+        mix isa Vector{CountRecoveryRow} && 0<length(mix)<=n-plan.complete || return false
+    end
+    cursor=0
+    for (i,(seen,_)) in enumerate(past)
+        seen isa Bool && continue
+        seen isa CountRecoveryMix && 0<seen.restored<=seen.readers || return false
+        cursor+=1
+        cursor<=length(mix) && mix[cursor]==(;sample=i,seen.restored,seen.readers) || return false
+    end
+    cursor==length(mix) || return false
     plan.upper==Base.checked_mul(guards,width) || return false
-    if required || (n>=2 && all(first,past))
+    if required || (n>=2 && plan.complete==n)
         return plan.reason==(required ? "selected" : "prior_full") &&
             plan.lower==plan.expected==plan.upper && isnothing(plan.expected_ns)
     end
     plan.reason=="on_demand" && plan.lower==4 || return false
     iszero(n) && return isnothing(plan.expected) && isnothing(plan.expected_ns)
-    plan.expected isa Int && plan.lower<=plan.expected<=plan.upper &&
-        0<=sum(r->first(r) ? plan.upper : plan.lower,past)-plan.expected*n<n || return false
+    plan.expected isa Int && plan.lower<=plan.expected<=plan.upper || return false
+    # Cross-multiply independently of the producer's rational average.
+    residual=widemul(plan.upper-plan.lower,plan.complete)-widemul(plan.expected-plan.lower,n)
+    if isempty(mix)
+        0<=residual<n || return false
+    else
+        numerator,scale=big(residual),big(1)
+        for r in mix
+            numerator=numerator*r.readers+scale*(plan.upper-plan.lower)*r.restored
+            scale*=r.readers
+        end
+        0<=numerator<n*scale || return false
+    end
     n==1 && return isnothing(plan.expected_ns)
     t=plan.expected_ns
     warm=Iterators.drop(past,1)
@@ -123,6 +171,7 @@ function verify_count_delivery(answer,physical,observed)
         isnothing(answer.recovery) && isnothing(answer.identity_error) || return false
     else
         0<=part["restored"]<=part["postponed"]==observed.active-4 || return false
+        part["restored"] in (0,part["postponed"]) || return false
         answer.recovery==(restored=part["restored"],postponed=part["postponed"]) || return false
         answer.actual==4+part["restored"] || return false
         answer.identity_error==(isnothing(physical.expected) ? nothing : answer.actual-physical.expected) || return false
@@ -199,13 +248,92 @@ function settle_computation_plan!(decision)
     end
     # A live run has no paired alternative. No timing delta is an equivalence proof.
     comparison=compare_count_deliveries(nothing,nothing)
-    ledger=(;version=1,before,command,selected,rows,first_deviation,comparison)
+    ledger=(;version=2,before,command,selected,rows,first_deviation,comparison)
     if haskey(decision,"count_settlement")
         prior=decision["count_settlement"]
         prior.ledger==ledger || error("Count settlement changed its sealed readers")
         return prior
     end
     return decision["count_settlement"]=(;ledger,memory.previous_maintenance,monitoring_ns=Int(time_ns()-start))
+end
+
+# Aggregate immutable settlement rows, not mutable generation state. Only a
+# mixed shape needs a union of the identities behind repeated invocations.
+function mixed_count_recoveries(rows,samples)
+    readers=Dict{CountShape,Dict{Tuple{NTuple{3,Int},String,String},Bool}}()
+    for row in rows
+        row.reason=="on_demand" || continue
+        restored,_,n=samples[row.shape]
+        0<restored<n || continue
+        distinct=get!(valtype(readers),readers,row.shape)
+        r=row.reader
+        key=(r.action,r.version,r.channel)
+        distinct[key]=get(distinct,key,false) || row.delivery.recovery.restored>0
+    end
+    return readers
+end
+
+# Offline callers can still supply raw requests without a settlement.
+function count_observations(decision)
+    supplement=get(decision,"scalar_supplement",nothing)
+    stages=isnothing(supplement) ? (decision["scalar_work"],) : (decision["scalar_work"],supplement.work)
+    rows=NamedTuple[]
+    for stage in stages, vote in stage.competition, group in get(vote,:attempts,())
+        d=group.demand
+        (isnothing(d) || isnothing(d.physical)) && continue
+        plan=d.physical
+        plan.reason in ("selected","withdrawn") && continue
+        shape=count_shape(first(vote.action),d,div(group.active,d.guards),plan.direct_reads)
+        reader=(;vote.action,version=get(group,:version,""),d.channel)
+        delivery=if plan.reason=="on_demand"
+            p=d.partition
+            p["restored"] in (0,p["postponed"]) && p["postponed"]==group.active-4 ||
+                error("Incomplete atomic count recovery")
+            (;recovery=(;restored=p["restored"],postponed=p["postponed"]),
+                costs=(;d.generation_ns,restore_ns=p["restore_ns"],definition_ns=p["definition_ns"]))
+        end
+        push!(rows,(;shape,reader,plan.reason,delivery))
+    end
+    return rows
+end
+
+function advance_count_samples!(memory,rows)
+    isempty(rows) && return
+    samples=Dict{CountShape,NTuple{3,Int}}()
+    for row in rows
+        row.reason in ("selected","withdrawn") && continue
+        shape=row.shape
+        if row.reason=="prior_full"
+            delete!(memory.history,shape)
+            filter!(!=(shape),memory.order)
+            continue
+        end
+        recovery=row.delivery.recovery
+        settled=recovery.restored==recovery.postponed
+        costs=row.delivery.costs
+        cost=costs.generation_ns+costs.restore_ns+costs.definition_ns
+        restored,total,n=get(samples,shape,(0,0,0))
+        samples[shape]=(restored+settled,total+cost,n+1)
+    end
+    mixed=any(s->0<s[1]<s[3],values(samples)) ? mixed_count_recoveries(rows,samples) : nothing
+    for (shape,(restored,total,n)) in sort!(collect(samples);by=first)
+        settled=if 0<restored<n
+            distinct=mixed[shape]
+            (;restored=count(identity,values(distinct)),readers=length(distinct))
+        else
+            restored==n
+        end
+        past=get!(memory.history,shape) do
+            if length(memory.order)>=256
+                delete!(memory.history,popfirst!(memory.order))
+            end
+            push!(memory.order,shape)
+            CountSamples()
+        end
+        length(past)>=8 && popfirst!(past)
+        push!(past,(settled,div(total,n)))
+    end
+    return nothing
 end
 
 # Consume only sealed decisions, at most one sample per shape per prefix.
@@ -226,38 +354,8 @@ function record_count_plan!(decision)
             return nothing
         end
     end
-    samples=Dict{CountShape,Tuple{Bool,Int,Int}}()
-    supplement=get(decision,"scalar_supplement",nothing)
-    stages=isnothing(supplement) ? (decision["scalar_work"],) : (decision["scalar_work"],supplement.work)
-    for stage in stages, vote in stage.competition, group in get(vote,:attempts,())
-        row=group.demand
-        isnothing(row) && continue
-        plan=row.physical
-        isnothing(plan) && continue
-        plan.reason in ("selected","withdrawn") && continue
-        shape=count_shape(first(vote.action),row,div(group.active,row.guards),plan.direct_reads)
-        if plan.reason=="prior_full"
-            delete!(memory.history,shape)
-            filter!(!=(shape),memory.order)
-            continue
-        end
-        part=row.partition
-        settled=part["restored"]==part["postponed"]
-        cost=Int(row.generation_ns)+part["restore_ns"]+part["definition_ns"]
-        all_read,total,n=get(samples,shape,(true,0,0))
-        samples[shape]=(all_read && settled,total+cost,n+1)
-    end
-    for (shape,(settled,total,n)) in sort!(collect(samples);by=first)
-        past=get!(memory.history,shape) do
-            if length(memory.order)>=256
-                delete!(memory.history,popfirst!(memory.order))
-            end
-            push!(memory.order,shape)
-            CountSamples()
-        end
-        length(past)>=8 && popfirst!(past)
-        push!(past,(settled,div(total,n)))
-    end
+    rows=isnothing(settlement) ? count_observations(decision) : ledger.rows
+    advance_count_samples!(memory,rows)
     if !isnothing(settlement)
         memory.committed[ledger.command]=stamp
         for row in ledger.rows

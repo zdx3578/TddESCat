@@ -6,10 +6,13 @@ import json
 def verify_count_settlement(state, decision):
     """Call in dispatch order with an empty state after each process restart."""
     from scripts.v18_scalar_work import action_key, natural, require
+    from tddesc_tools.generation_diagnosis import count_recovery_version
 
     sealed = decision.get("count_settlement")
     require(isinstance(sealed, dict) and set(sealed) == {"ledger", "monitoring_ns", "previous_maintenance"}
             and natural(sealed["monitoring_ns"]), "Missing or malformed count settlement")
+    version = count_recovery_version(decision)
+    require(state.get("version", version) == version, "Count settlement protocol changed within a process")
     previous = sealed["previous_maintenance"]
     if state:
         require(isinstance(previous, dict) and set(previous) == {"command", "history_ns"}
@@ -32,6 +35,7 @@ def verify_count_settlement(state, decision):
                 if not demand or not demand["physical"]:
                     continue
                 plan = demand["physical"]
+                require(version == 2 or "recovery_mix" not in plan, "Unversioned count recovery fraction")
                 part = demand["partition"]
                 shape = (vote["action"][0], demand["forms"], demand["guards"], demand["separated"],
                          group["active"] // demand["guards"], plan["direct_reads"])
@@ -65,12 +69,12 @@ def verify_count_settlement(state, decision):
                 rows.append(dict(reader=reader, shape=shape, first_shape=shape not in prior_shapes,
                                  reason=plan["reason"], expected=plan["expected"], expected_ns=plan["expected_ns"],
                                  delivery=delivery))
-    expected = dict(version=1, before=decision["before_ref"], command=decision["command_id"], selected=selected,
+    expected = dict(version=version, before=decision["before_ref"], command=decision["command_id"], selected=selected,
                     rows=rows, first_deviation=first_difference,
                     comparison=dict(equivalent=None, first_difference="unpaired", gross_ns=None, net_ns=None))
     require(json.dumps(sealed["ledger"], sort_keys=True) == json.dumps(expected, sort_keys=True),
             "Count settlement changed its scope, first deviation, coverage or cost")
-    state.update(previous=decision["command_id"], shapes=prior_shapes | shapes)
+    state.update(version=version, previous=decision["command_id"], shapes=prior_shapes | shapes)
     return dict(groups=len(rows), shapes=len(shapes), first_shapes=len(shapes - prior_shapes),
                 first_groups=sum(r["first_shape"] for r in rows),
                 forecasts=sum(r["delivery"]["identity_error"] is not None for r in rows),
