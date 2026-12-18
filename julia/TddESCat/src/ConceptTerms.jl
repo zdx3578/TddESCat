@@ -9,14 +9,47 @@ struct DimensionDefinition
     unit::String
     version::Int
     comparison::Symbol
-    function DimensionDefinition(name,role,unit;version=1,comparison=:none)
-        positive_integer(version) && !isempty(unit) || throw(ArgumentError("Invalid dimension signature"))
-        new(name,role,unit,version,comparison)
+    program::Union{Nothing,String}
+    clock::Symbol
+    frame::Symbol
+    phase::Symbol
+    uses::Tuple{Vararg{Symbol}}
+    function DimensionDefinition(name,role,unit;version=1,comparison=:none,program=nothing,
+            clock=:command,frame=:subject,phase=:before,uses=(:recall,))
+        positive_integer(version) && !isempty(unit) && all(x->x isa Symbol && !isempty(String(x)),
+            (name,role,comparison,clock,frame,phase)) || throw(ArgumentError("Invalid dimension signature"))
+        phase in (:before,:after,:indexed,:final,:recovery) || throw(ArgumentError("Invalid visibility phase"))
+        allowed=Tuple(sort!(unique(Symbol[u for u in uses])))
+        !isempty(allowed) && all(x->x in (:recall,:experiment,:predict,:verify,:filter,:plan),allowed) ||
+            throw(ArgumentError("Reading a dimension cannot authorize an action"))
+        code=isnothing(program) ? nothing : canonical_bytes(program)
+        new(name,role,unit,version,comparison,code,clock,frame,phase,allowed)
     end
 end
 
-dimension_material(d::DimensionDefinition) = (name=String(d.name),role=String(d.role),unit=d.unit,
-    version=d.version,comparison=String(d.comparison))
+function dimension_material(d::DimensionDefinition)
+    signature=(name=String(d.name),role=String(d.role),unit=d.unit,
+        version=d.version,comparison=String(d.comparison))
+    # Retain the canonical V21 signature for primitive, default-context readers.
+    isnothing(d.program) && d.clock==:command && d.frame==:subject && d.phase==:before &&
+        d.uses==(:recall,) && return signature
+    program=isnothing(d.program) ? nothing : parse_json(d.program)
+    return (;signature...,program,clock=String(d.clock),frame=String(d.frame),
+        phase=String(d.phase),uses=String.(collect(d.uses)))
+end
+
+function restore_dimension(d)
+    extras=("program","clock","frame","phase","uses")
+    full=any(k->haskey(d,k),extras)
+    full && !all(k->haskey(d,k),extras) && throw(ArgumentError("Partial dimension contract"))
+    definition=DimensionDefinition(Symbol(d["name"]),Symbol(d["role"]),d["unit"];
+        version=d["version"],comparison=Symbol(d["comparison"]),program=get(d,"program",nothing),
+        clock=Symbol(get(d,"clock","command")),frame=Symbol(get(d,"frame","subject")),
+        phase=Symbol(get(d,"phase","before")),uses=Symbol.(get(d,"uses",["recall"])))
+    canonical_bytes(dimension_material(definition))==canonical_bytes(d) ||
+        throw(ArgumentError("Noncanonical dimension contract"))
+    return definition
+end
 
 struct Literal <: ConceptTerm
     sort::String

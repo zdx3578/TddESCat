@@ -4,7 +4,7 @@ const ASSOCIATION_VIEWS = (
     attribute=DimensionDefinition(:attribute,:satisfier,"location";comparison=:extension),
     condition=DimensionDefinition(:condition,:satisfier,"public-color";comparison=:implies),
     object=DimensionDefinition(:object,:member,"incidence";comparison=:submap),
-    mechanism=DimensionDefinition(:mechanism,:endpoint,"witnessed-transition";comparison=:simulates),
+    mechanism=DimensionDefinition(:mechanism,:endpoint,"witnessed-transition";version=2,comparison=:transition_subset),
     time=DimensionDefinition(:time,:history,"command";comparison=:prefix))
 const ASSOCIATION_AXES = keys(ASSOCIATION_VIEWS)
 
@@ -35,7 +35,7 @@ function order_value(d::DimensionDefinition,domain,known;possible=known)
     encode(xs) = temporal ? canonical_bytes.(collect(xs)) : sort!(unique!(canonical_bytes.(collect(xs))))
     positive = String[encode(known)...]
     upper = isnothing(possible) ? nothing : String[encode(possible)...]
-    valid = isnothing(upper) || (temporal ? first(upper,min(length(positive),length(upper)))==positive :
+    valid = isnothing(upper) || (temporal ? ordered_within(positive,upper,d.comparison) :
         issubset(positive,upper))
     valid || throw(ArgumentError("Witness escaped possible association domain"))
     return OrderValue(d,domain,positive,upper)
@@ -57,7 +57,7 @@ end
 
 function dimension_comparator(d,mode)
     op=d.comparison
-    op in (:subset,:extension,:implies,:submap,:simulates,:prefix,:subsequence,:refines) || return nothing
+    op in (:subset,:extension,:implies,:submap,:transition_subset,:simulates,:prefix,:subsequence,:refines) || return nothing
     mode==:subsequence && op==:prefix && return mode
     return mode in (:default,op) ? op : nothing
 end
@@ -90,12 +90,19 @@ function partition_refinement(a,b)
     return order_proof(proven,:refinement)
 end
 
-function dimension_order(a::OrderValue,b::OrderValue,mode)
+include("OrderRelations.jl")
+include("OrderDomains.jl")
+include("OrderPrograms.jl")
+
+function dimension_order(a::OrderValue,b::OrderValue,mode=:default;mapping=nothing,use=:recall)
+    use in a.definition.uses && use in b.definition.uses || return order_proof(unknown_truth,:unsupported_use)
+    !isnothing(mapping) && return mapped_dimension_order(a,b,mode,mapping;use)
     a.domain==b.domain || return order_proof(unknown_truth,:missing_domain_map)
     a.definition==b.definition || return order_proof(unknown_truth,:incompatible_definition)
     op=dimension_comparator(a.definition,mode)
     isnothing(op) && return order_proof(unknown_truth,:undeclared_comparison)
     op==:refines && return partition_refinement(a,b)
+    op==:simulates && return simulation_order(a,b;use)
     temporal=op in (:prefix,:subsequence)
     within(x,y) = temporal ? ordered_within(x,y,op) : issubset(x,y)
     if !isnothing(b.possible) && !within(a.known,b.possible)
@@ -111,11 +118,11 @@ function dimension_order(a::OrderValue,b::OrderValue,mode)
     return order_proof(unknown_truth,:open_bounds)
 end
 
-order_truth(a::OrderValue,b::OrderValue;mode=:default) = dimension_order(a,b,mode).truth
+order_truth(a::OrderValue,b::OrderValue;mode=:default,kwargs...) = dimension_order(a,b,mode;kwargs...).truth
 
-function compare_dimension_scopes(a::OrderValue,b::OrderValue;mode=:default)
-    forward=dimension_order(a,b,mode)
-    backward=dimension_order(b,a,mode)
+function compare_dimension_scopes(a::OrderValue,b::OrderValue;mode=:default,mapping=nothing,use=:recall)
+    forward=dimension_order(a,b,mode;mapping,use)
+    backward=dimension_order(b,a,mode;mapping=reverse_order_mapping(mapping),use)
     relation=if unknown_truth in (forward.truth,backward.truth)
         :unknown
     elseif forward.truth==proven
@@ -168,7 +175,7 @@ function revise_order!(index,id,value,bindings;reads=String[],indexed=true)
         existing = get(index.records,id,nothing)
         row = (;value=deepcopy(value),material=canonical_bytes(order_material(value)),bindings=deepcopy(Dict{String,Any}(bindings)),reads=sort!(unique(String[reads...])),indexed)
         if !isnothing(existing)
-            if order_material(existing.value)==order_material(value) && existing.bindings==row.bindings &&
+            if order_material(existing.value)==order_material(value) && order_binding_equal(existing.bindings,row.bindings) &&
                     existing.reads==row.reads && existing.indexed==indexed
                 return index
             end
@@ -207,8 +214,26 @@ function invalidate_order_read!(index,read)
     end
 end
 
+# Generation numbers are local to one history. After a checkpoint forks, two
+# different sets of witnesses may have the same generation. Cache a canonical
+# fingerprint per touched domain, shared with bounded scan continuations.
+function order_fingerprint(index,g)
+    return get!(index.fingerprints,g) do
+        rows = [begin
+            r = index.records[id]
+            (id,order_material(r.value),r.bindings,r.reads,r.indexed)
+        end for id in sort!(collect(get(index.domains,g,Set{String}())))]
+        semantic_hash([rows,g in index.closed])
+    end
+end
+
 orders_current(index,result) = lock(index.lock) do
-    all(get(index.generations,g,0)==n for (g,n) in result.dependencies)
+    dependencies=get(result,:dependencies,nothing)
+    fingerprints=get(result,:fingerprints,nothing)
+    (isnothing(dependencies) || isempty(dependencies) || isnothing(fingerprints)) && return false
+    keys(dependencies)==keys(fingerprints) || return false
+    all(get(index.generations,g,0)==n && order_fingerprint(index,g)==fingerprints[g]
+        for (g,n) in dependencies)
 end
 
 function close_order_domain!(index,axis,domain)
@@ -223,31 +248,55 @@ function close_order_domain!(index,axis,domain)
     return index
 end
 
+function posting_comparison(d)
+    return d.comparison in (:subset,:extension,:implies,:submap,:transition_subset,:prefix,:subsequence)
+end
+
 function order_candidates(index,request,indexed)
     value = request.value
     g = order_group(value)
     domain = get(index.domains,g,Set{String}())
     if indexed && get(request,:direction,:above)==:above && !isempty(value.known) &&
-            value.definition==get(ASSOCIATION_VIEWS,value.axis,nothing) &&
+            posting_comparison(value.definition) && get(request,:use,:recall) in value.definition.uses &&
             !isnothing(dimension_comparator(value.definition,get(request,:mode,:default)))
         # Every known atom must be present in a fully enumerated superobject.
         # A partial or missing index is always checked by the fallback scan.
         lists = [get(index.postings,(g...,index.digest(x)),Set{String}()) for x in value.known]
-        return sort!(collect(union(reduce(intersect,lists),get(index.partial,g,Set{String}()))))
+        sort!(lists;by=length)
+        ids=copy(first(lists))
+        for posting in Iterators.drop(lists,1)
+            isempty(ids) && break
+            intersect!(ids,posting)
+        end
+        # An incompatible declaration is unknown, never a negative posting.
+        for id in get(index.partial,g,Set{String}())
+            row=index.records[id]
+            if !row.indexed || !order_finite(row.value) || row.value.definition!=value.definition
+                push!(ids,id)
+            end
+        end
+        if value.definition!=get(ASSOCIATION_VIEWS,value.axis,nothing)
+            # A custom query may share a name with a built-in definition.
+            for id in domain
+                index.records[id].value.definition!=value.definition && push!(ids,id)
+            end
+        end
+        return sort!(collect(ids))
     end
     return sort!(collect(domain))
 end
 
-function summarize_order_matches(index,matches,groups;finished)
+function summarize_order_matches(index,matches,groups;finished,rules=Tuple[])
     function factors(which)
         return [(ref=string(i),complete=true,rows=[index.records[id].bindings for (id,t) in sort!(collect(m);by=first)
             if which==:possible || t==string(proven)]) for (i,m) in pairs(matches)]
     end
     function join_scope(factors)
+        isempty(rules) || return order_join(factors,rules)
         first_row=findfirst(f->!isempty(f.rows),factors)
         isnothing(first_row) && return (;rows=Dict{String,Any}[],failed=1)
         schema = keys(first(factors[first_row].rows))
-        if all(keys(row)==schema for f in factors for row in f.rows)
+        if all(keys(row)==schema && all(x->x isa Union{String,Nothing},values(row)) for f in factors for row in f.rows)
             common = Set(first(factors).rows)
             isempty(common) && return (;rows=collect(common),failed=1)
             for i in 2:length(factors)
@@ -256,14 +305,14 @@ function summarize_order_matches(index,matches,groups;finished)
             end
             return (;rows=collect(common),failed=nothing)
         end
-        joined=joint_bindings(factors)
-        failed=isnothing(joined.conflict) ? nothing : parse(Int,joined.conflict.factor)
-        return (;joined.rows,failed)
+        return order_join(factors,rules)
     end
     rows = join_scope(factors(:known)).rows
+    isempty(rules) || filter!(r->assignment_truth(r,rules)==proven,rows)
     possible_factors = factors(:possible)
     possible = join_scope(possible_factors)
-    unknown = setdiff(possible.rows,rows)
+    confirmed = Set(order_binding_key(r) for r in rows)
+    unknown = filter(r->order_binding_key(r) ∉ confirmed,possible.rows)
     missing = [g for g in groups if g ∉ index.closed]
     conflict = if finished && isempty(missing) && !isnothing(possible.failed)
         i=possible.failed
@@ -274,32 +323,31 @@ function summarize_order_matches(index,matches,groups;finished)
     end
     reads = unique([r for m in matches for id in keys(m) for r in index.records[id].reads])
     dependencies = Dict(g=>get(index.generations,g,0) for g in groups)
-    return (;rows=deepcopy(rows),unknown=deepcopy(unknown),missing,conflict,reads,dependencies)
+    fingerprints = Dict(g=>order_fingerprint(index,g) for g in keys(dependencies))
+    return (;rows=deepcopy(rows),unknown=deepcopy(unknown),missing,conflict,reads,dependencies,fingerprints)
 end
 
-"""Join six-dimensional order queries on shared role, state and event variables.
+"""Join arbitrary typed order queries on shared role, state and event variables.
 
 The indexed search only changes which candidates require semantic comparison.
 Compressed search shares comparison results for exactly equal canonical values.
 Alternative memberships keep their original bindings and source references.
 """
-function query_orders(index,requests;indexed=true,compressed=true,max_work=typemax(Int),cursor=nothing)
+function query_orders(index,requests;indexed=true,compressed=true,max_work=typemax(Int),cursor=nothing,
+                      distinct=(),constraints=(),explain=false)
+    rules=order_constraints(distinct,constraints)
+    all(r->get(r,:direction,:above) in (:above,:below),requests) || throw(ArgumentError("Unknown order direction"))
     positive_integer(max_work) && !isempty(requests) || throw(ArgumentError("Empty order request or work budget"))
     return lock(index.lock) do
         groups = [order_group(r.value) for r in requests]
         identity = [(String(g[1]),g[2],get(index.generations,g,0),order_material(r.value),
-            string(get(r,:direction,:above)),string(get(r,:mode,:default))) for (g,r) in zip(groups,requests)]
+            string(get(r,:direction,:above)),string(get(r,:mode,:default)),string(get(r,:use,:recall))) for (g,r) in zip(groups,requests)]
         readset = if !isnothing(cursor) || max_work<typemax(Int)
-            fingerprints = [get!(index.fingerprints,g) do
-                rows = [begin
-                    r = index.records[id]
-                    (id,order_material(r.value),r.bindings,r.reads,r.indexed)
-                end for id in sort!(collect(get(index.domains,g,Set{String}())))]
-                semantic_hash([rows,g in index.closed])
-            end for g in groups]
-            semantic_hash([identity,fingerprints,indexed,compressed,[order_candidates(index,r,indexed) for r in requests]])
+            fingerprints = [order_fingerprint(index,g) for g in groups]
+            semantic_hash([identity,fingerprints,indexed,compressed,explain,[string.(r) for r in rules],[order_candidates(index,r,indexed) for r in requests]])
         end
         matches = [Dict{String,String}() for _ in requests]
+        proofs = [Dict{String,Any}() for _ in requests]
         i0,j0 = 1,1
         if !isnothing(cursor)
             c = cursor["state"]
@@ -317,38 +365,44 @@ function query_orders(index,requests;indexed=true,compressed=true,max_work=typem
             end
             i0,j0 = c["request"],c["candidate"]
             matches = [Dict{String,String}(r) for r in c["matches"]]
+            explain && (proofs=[Dict{String,Any}(r) for r in c["proofs"]])
         end
         work = 0
         for i in i0:length(requests)
             r = requests[i]
             ids = order_candidates(index,r,indexed)
-            cache = Dict{String,Truth}()
+            cache = Dict{String,NamedTuple}()
             for j in (i==i0 ? j0 : 1):length(ids)
                 id = ids[j]
                 record = index.records[id]
                 candidate = record.value
                 key = compressed ? record.material : id
-                truth = get(cache,key,nothing)
-                if isnothing(truth)
+                proof = get(cache,key,nothing)
+                if isnothing(proof)
                     if work==max_work
                         c = Dict("request"=>i,"candidate"=>j,"matches"=>matches,"reads"=>readset)
+                        explain && (c["proofs"]=proofs)
                         isnothing(OPERATION_RECEIPTS[]) || (c["epochs"]=order_epochs(index))
-                        result = summarize_order_matches(index,matches,groups;finished=false)
-                        return (;result...,status=:partial,complete=false,work,
+                        result = summarize_order_matches(index,matches,groups;rules,finished=false)
+                        return (;result...,proofs,status=:partial,complete=false,work,
                             cursor=Dict("state"=>c,"stamp"=>semantic_hash(c)))
                     end
                     work+=1
                     direction = get(r,:direction,:above)
                     direction in (:above,:below) || throw(ArgumentError("Unknown order direction"))
                     left,right = direction==:above ? (r.value,candidate) : (candidate,r.value)
-                    truth = order_truth(left,right;mode=get(r,:mode,:default))
-                    compressed && (cache[key]=truth)
+                    proof=dimension_order(left,right,get(r,:mode,:default);use=get(r,:use,:recall))
+                    compressed && (cache[key]=proof)
                 end
-                truth==disproven || (matches[i][id] = string(truth))
+                if explain
+                    proofs[i][id]=Dict("truth"=>string(proof.truth),"reason"=>string(proof.reason),
+                        "witness"=>proof.witness,"reads"=>copy(record.reads))
+                end
+                proof.truth==disproven || (matches[i][id] = string(proof.truth))
             end
         end
-        result = summarize_order_matches(index,matches,groups;finished=true)
-        return (;result...,status=:completed,complete=isempty(result.unknown) && isempty(result.missing),work,cursor=nothing)
+        result = summarize_order_matches(index,matches,groups;rules,finished=true)
+        return (;result...,proofs,status=:completed,complete=isempty(result.unknown) && isempty(result.missing),work,cursor=nothing)
     end
 end
 
@@ -371,14 +425,31 @@ function restore_orders(snapshot;digest=association_bucket)
         p = r["value"]
         d=get(p,"definition",nothing)
         !isnothing(d) && d["name"]==p["axis"] || throw(ArgumentError("Missing association definition"))
-        definition=DimensionDefinition(Symbol(d["name"]),Symbol(d["role"]),d["unit"];
-            version=d["version"],comparison=Symbol(d["comparison"]))
-        val = OrderValue(definition,p["domain"],String[p["known"]...],
-            isnothing(p["possible"]) ? nothing : String[p["possible"]...])
+        definition=restore_dimension(d)
+        haskey(index.records,r["id"]) && throw(ArgumentError("Repeated order record"))
+        val=order_value(definition,p["domain"],parse_json.(p["known"]);
+            possible=isnothing(p["possible"]) ? nothing : parse_json.(p["possible"]))
+        order_material(val)==p || throw(ArgumentError("Noncanonical order value"))
         revise_order!(index,r["id"],val,r["bindings"];reads=r["reads"],indexed=r["indexed"])
     end
     index.generations = Dict((Symbol(a),d)=>g for (a,d,g) in data["versions"])
     union!(index.closed,((Symbol(a),d) for (a,d) in data["closed"]))
+    length(index.generations)==length(data["versions"]) && all(positive_integer,values(index.generations)) &&
+        length(index.closed)==length(data["closed"]) && issubset(index.closed,keys(index.generations)) &&
+        issubset(keys(index.domains),keys(index.generations)) || throw(ArgumentError("Invalid order generations"))
+    for (id,row) in index.records
+        startswith(string(row.value.axis),"projection_") || continue
+        instance=get(row.bindings,"instance",nothing)
+        instance isa String && id==instance*"/"*String(row.value.axis) ||
+            throw(ArgumentError("Invalid projected record identity"))
+        base=get(index.records,instance*"/object",nothing)
+        !isnothing(base) && order_binding_equal(base.bindings,row.bindings) && base.reads==row.reads &&
+            base.indexed==row.indexed || throw(ArgumentError("Unlinked projected record"))
+        check=evaluate_dimension(row.value.definition,base.value;bindings=base.bindings,reads=base.reads,
+            observed_at=0,cutoff=0)
+        !isnothing(check.value) && order_material(check.value)==order_material(row.value) ||
+            throw(ArgumentError("Projected record disagrees with the original incidence"))
+    end
     return index
 end
 
@@ -612,7 +683,7 @@ function scoped_associations!(owners,scope,rule,slot,examples)
             for refs in values(index.inverse_features)
                 delete!(refs,id)
             end
-            # Removing a binding withdraws six postings and their range
+            # Removing a binding withdraws its postings and their range
             # readers. An earlier negative is never treated as still live.
             for atom in copy(get(index.orders.readers,id,Set{String}()))
                 withdraw_order_record!(index.orders,atom,index.orders.records[atom])
@@ -652,26 +723,30 @@ function recall_associations(index,current)
         support = support_features(current.sample.before,current.binding)
         r = observed_orders(current,support)
         query(values) = query_orders(index.orders,[(value=v,) for v in values])
-        all_axes = query(r)
+        ids=copy(get(index.ports,association_domain_port(current),String[]))
+        projection=refresh_projection!(index.orders,ids,association_instance(index,current))
+        views=isnothing(projection) ? collect(r) : [values(r)...,projection]
+        all_axes = query(views)
         exact = Set(row["instance"] for row in all_axes.rows)
         # This retrieval route deliberately uses the effect and the neighbor
         # condition across shapes. A missed/partial index still has the original
         # action-domain posting, including competing negative examples.
         functional = Set(row["instance"] for row in query((r.mechanism,r.condition)).rows)
-        ids=copy(get(index.ports,association_domain_port(current),String[]))
+        projected=isnothing(projection) ? Set{String}() :
+            Set(row["instance"] for row in query((projection,)).rows)
         score(id) = count(hint->id in get(index.inverse_features,hint,()),support.hints)
-        sort!(ids;by=id->(id ∉ exact,id ∉ functional,-score(id),id))
+        sort!(ids;by=id->(id ∉ exact,id ∉ functional,id ∉ projected,-score(id),id))
         record_operation!("orders","recall",length(index.orders.records)+length(ids)) do
             checkpoint = order_checkpoint(index.orders)
             postings=NamedTuple[]
-            for request in r, atom in request.known
+            for request in views, atom in request.known
                 digest=index.orders.digest(atom)
                 posting_ids=get(index.orders.postings,(request.axis,request.domain,digest),Set{String}())
                 isempty(posting_ids) && continue
                 push!(postings,(;axis=String(request.axis),request.domain,atom,digest,
                     records=sort!(collect(posting_ids))))
             end
-            (;input=checkpoint,postings,requests=[order_material(v) for v in r],known=all_axes.rows,
+            (;order_schema=2,input=checkpoint,postings,requests=[order_material(v) for v in views],known=all_axes.rows,
                 unknown=all_axes.unknown,missing=all_axes.missing,shared_conflict=all_axes.conflict,
                 reads=sort!(all_axes.reads),
                 ranked=ids,eligible=Dict(id=>index.entries[id].sample.event_id for id in ids),

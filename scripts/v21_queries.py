@@ -2,6 +2,7 @@
 import argparse
 from collections import Counter, defaultdict
 import json
+from math import gcd
 from pathlib import Path
 import sys
 
@@ -127,18 +128,25 @@ def read_probe(probe, event, prior, response):
 def verify_quantity(effect, frame, groups, command, previous):
     scope, binding = effect["contract"], effect["binding"]
     require(scope["family"] == effect["family"] and all(
-        scope[k] == binding[k] for k in ("instance", "before", "capacity", "unit")), "Changed quantity role")
+        wire_hash(scope[k]) == wire_hash(binding[k]) for k in ("instance", "before", "capacity", "unit")),
+        "Changed quantity role")
     x, state = read_state(scope, frame, groups, command, previous)
     values, seen, gaps = set(), False, set()
     for branch in effect["branches"]:
         expr = branch["expression"]
+        require(isinstance(expr["code"], str) and expr["code"].isdecimal()
+                and str(int(expr["code"])) == expr["code"]
+                and all(isinstance(k, str) for k in expr["ports"])
+                and all(isinstance(k, str) and type(v) is int for k, v in expr["guard"]),
+                "Malformed scalar expression")
         atoms = [state["features"].get(k) == v if k in state["features"] else None for k, v in expr["guard"]]
         truth = "disproven" if False in atoms else "unknown_truth" if None in atoms else "proven"
         raw = integer_program(int(expr["code"]), iter(expr["ports"]), x, state["slots"])
         valid = raw is not None and raw >= 0 and (scope["capacity"] is None or raw <= scope["capacity"])
         status = "read" if valid else "missing_operand" if raw is None else "outside_domain"
         require(branch["definition"] == digest([scope["instance"], expr]) and branch["applicable"] == truth
-                and branch["status"] == status and branch["raw"] == raw and branch["value"] == (raw if valid else None),
+                and branch["status"] == status and wire_hash(branch["raw"]) == wire_hash(raw)
+                and wire_hash(branch["value"]) == wire_hash(raw if valid else None),
                 "Quantity expression, guard or codomain disagrees with the public input")
         if status != "read":
             gaps.add(status)
@@ -156,10 +164,267 @@ def verify_quantity(effect, frame, groups, command, previous):
         gaps.add("no_expression")
     if len(values) > 1:
         gaps.add("value_conflict")
-    require(set(effect["gaps"]) == gaps and effect["complete"] is complete and
-            effect["known_bounds"] == ([min(values), max(values)] if values else None) and
-            effect["expected"] == (next(iter(values)) if complete and len(values) == 1 else None),
+    require(sorted(effect["gaps"]) == sorted(gaps) and effect["complete"] is complete and
+            wire_hash(effect["known_bounds"]) == wire_hash([min(values), max(values)] if values else None) and
+            wire_hash(effect["expected"]) == wire_hash(next(iter(values)) if complete and len(values) == 1 else None),
             "Ambiguous quantity was promoted to an exact value")
+
+
+# These are the materialized signatures of the five public effect readers.
+# The use and observation window belong to the invocation, not the signature.
+_EFFECT_DIMENSIONS = {
+    "translation": ("support", "screen-pixel"),
+    "pigment": ("support", "public-color"),
+    "selection": ("support", "screen-point"),
+    "count": ("members", "discrete-component"),
+    "measurement": ("display", "complete-cross-section"),
+}
+
+
+def _meter_source(binding):
+    face = binding["face"]
+    box = [face["box"][k] for k in ("x", "y", "width", "height")]
+    pattern = [box, face["fill"], face["rim"], binding["blank"], binding["from_end"]]
+    return dict(pattern=pattern, source=face["source"], calibrated_at=binding["calibrated_at"])
+
+
+def _check_quantity_dependencies(effect):
+    contract, binding, search = effect["contract"], effect["binding"], effect["search"]
+    source = contract["source"]
+    if effect["family"] == "count":
+        exclusions = list(map(_meter_source, source["exclusions"]))
+        meters = [] if source["include_displays"] else list(map(_meter_source, contract["meters"]))
+        expected = dict(source, exclusions=exclusions, meters=meters)
+        dependencies = exclusions + meters
+    else:
+        expected = _meter_source(source["binding"])
+        dependencies = [expected]
+    refs = list(dict.fromkeys(m[k] for m in dependencies for k in ("source", "calibrated_at")))
+    require(wire_hash(expected) == wire_hash(binding["source"]) and binding["reads"] == refs,
+            "Quantity binding changed its calibration or input source")
+    events = search["events"]
+    require(len(events) == len(set(events)) and type(search["grammar_revision"]) is int
+            and search["grammar_revision"] >= 0 and type(search["claims"]) is int
+            and search["claims"] >= len(effect["branches"]) and search["cursor"].isdecimal()
+            and set(search["obligations"]["missing"]) <= set(events)
+            and all(set(row) <= set(events) for row in search["obligations"]["indistinguishable"]),
+            "Invalid quantity search scope")
+    require(len({row["definition"] for row in effect["branches"]}) == len(effect["branches"]),
+            "Repeated quantity expression")
+    language = contract.get("language", {})
+    required = set(refs) | set(events)
+    for branch in effect["branches"]:
+        expr = branch["expression"]
+        names = [*expr["ports"], *(name for name, _ in expr["guard"])]
+        roles = [language[name] for name in names if name in language]
+        require(branch["definitions"] == list(dict.fromkeys(role["parent"] for role in roles))
+                and all(set(role["reads"]) <= set(branch["reads"]) for role in roles),
+                "Quantity expression lost a role or its provenance")
+        required.update(branch["reads"])
+    require(sorted(required) == sorted(effect["reads"]), "Quantity search lost a branch or source read")
+
+
+def _support_unit(support):
+    cells = {(x, y): color for x, y, color in support}
+    require(cells and len(cells) == len(support), "Empty or repeated support pixel")
+    x0, y0 = min(x for x, _ in cells), min(y for _, y in cells)
+    unit = 0
+    for (x, y), color in cells.items():
+        for dx, dy in ((1, 0), (0, 1)):
+            if cells.get((x - dx, y - dy)) == color:
+                continue
+            n = 1
+            while cells.get((x + n * dx, y + n * dy)) == color:
+                n += 1
+            unit = gcd(unit, n)
+    reduced = {((x - x0) // unit, (y - y0) // unit, c) for (x, y), c in cells.items()}
+    return [x0, y0], unit if len(reduced) * unit**2 == len(cells) else 1
+
+
+def _effect_channel(effect, frame, action):
+    family, binding = effect["family"], effect["binding"]
+    if family in ("count", "measurement"):
+        require(binding["unit"] == _EFFECT_DIMENSIONS[family][1] and type(binding["before"]) is int
+                and binding["before"] >= 0 and isinstance(binding["instance"], str) and binding["instance"],
+                "Invalid bound quantity unit or value")
+        return family, binding["instance"]
+    support = binding["support"]
+    require(all(all(type(v) is int for v in (x, y, c)) and 0 <= y < len(frame)
+                and 0 <= x < len(frame[y]) and frame[y][x] == c for x, y, c in support),
+            "Effect support changed the public before pixels")
+    anchor, unit = _support_unit(support)
+    origin = binding["click_origin"]
+    require(type(binding["relative"]) is bool and (origin is None or action["id"] == 6
+            and len(origin) == 2 and all(type(x) is int for x in origin)), "Invalid click role")
+    expression = effect["expression"]
+    if family == "translation":
+        require(wire_hash(binding["before"]) == wire_hash(anchor), "Wrong motion anchor")
+        if "delta" in expression:
+            trained, bound = expression["trained_unit"], expression["bound_unit"]
+            delta = expression["delta"]
+            require(set(expression) == {"trained_unit", "bound_unit", "delta"}
+                    and type(trained) is int and trained > 0 and type(bound) is int and bound == unit
+                    and len(delta) == 2 and all(type(d) is int and (d * bound) % trained == 0 for d in delta)
+                    and wire_hash(effect["expected"]) == wire_hash([d * bound // trained for d in delta]),
+                    "Motion prediction disagrees with its trained and bound units")
+    elif family == "pigment":
+        require(type(binding["before"]) is int and binding["before"] == frame[anchor[1]][anchor[0]],
+                "Wrong initial pigment")
+        if "values" in expression:
+            require(type(effect["expected"]) is int and effect["expected"] == expression["values"][-1],
+                    "Wrong pigment successor")
+    elif family == "selection":
+        require(action["id"] == 6 and any([x, y] == [action["x"], action["y"]] for x, y, _ in support)
+                and wire_hash(effect["expected"]) == wire_hash(anchor), "Wrong selected public component")
+    return family, tuple(anchor)
+
+
+def _verify_effect(effect, port, frame, groups, action, previous):
+    family = effect["family"]
+    require(type(effect["port"]) is int and effect["port"] == port and family in _EFFECT_DIMENSIONS,
+            "Missing or reordered effect port")
+    role, unit = _EFFECT_DIMENSIONS[family]
+    signature = dict(name=family, role=role, unit=unit, version=1, comparison="none")
+    require(wire_hash(signature) == wire_hash(effect["signature"]), "Wrong dimension signature")
+    if effect["binding"] is None:
+        require(effect["expected"] is None and effect["complete"] is False and effect["gaps"] == ["missing_binding"]
+                and effect["reads"] == [] and effect["branches"] == []
+                and not ({"contract", "expression", "rows", "search", "known_bounds"} & effect.keys()),
+                "Unbound effect credited as a reading")
+        return None
+    channel = _effect_channel(effect, frame, action)
+    if "search" in effect:
+        require(family in ("count", "measurement") and "expression" not in effect and "rows" not in effect,
+                "Unexpected scalar reader")
+        _check_quantity_dependencies(effect)
+        verify_quantity(effect, frame, groups, action, previous)
+        return channel
+    expression, rows, expected = effect["expression"], effect["rows"], effect["expected"]
+    require(effect["branches"] == [] and "contract" not in effect and "known_bounds" not in effect,
+            "Unsupported alternative effect representation")
+    if "program" in expression:
+        width = 2 if family == "translation" else 1
+        require(set(expression) == {"program"} and rows
+                and all(len(row) == width and all(type(x) is int for x in row) for row in rows),
+                "Invalid typed output rows")
+        fixed = rows[0] if width == 2 else rows[0][0]
+        require(wire_hash(expected) == wire_hash(fixed if len(rows) == 1 else None),
+                "Typed effect projection changed its output")
+    else:
+        require(rows is None and expected is not None and
+                (family == "translation" and "delta" in expression or
+                 family in ("selection", "pigment") and set(expression) == {"values"} or
+                 family in ("translation", "pigment") and set(expression) == {"selectors"}),
+                "Missing primitive or typed effect expression")
+    require(effect["complete"] is True and effect["gaps"] == (["value_conflict"] if rows and len(rows) > 1 else []),
+            "Changed effect completeness or ambiguity")
+    return channel
+
+
+def _typed_joint(effects, joint):
+    rows = joint["rows"]
+    images = [r["row"] for r in rows]
+    widths = [2 if e["family"] == "translation" else 1 for e in effects]
+    require(set(joint) == {"rows", "complete", "gap", "definition", "scope", "revision"}
+            and len(rows) > 1 and all(len(row) == sum(widths) for row in images)
+            and all(set(r) == {"row", "event", "before", "binding"} for r in rows)
+            and images == sorted(images) and joint["revision"] == digest([joint["scope"], images])
+            and joint["definition"] and joint["complete"] is all(e["complete"] for e in effects),
+            "Incorrect joint output revision or completeness")
+    start = 0
+    for effect, width in zip(effects, widths):
+        values = list(dict.fromkeys(tuple(row[start:start + width]) for row in images))
+        require(wire_hash([list(v) for v in values]) == wire_hash(effect["rows"]),
+                "Joint alternatives do not recover the individual projections")
+        start += width
+    return {r[k] for r in rows for k in ("event", "before")}
+
+
+def _check_joint(evidence, channels):
+    effects, joint = evidence["effects"], evidence["joint"]
+    opened = [e for e in effects if e["expected"] is None]
+    rows, gap = [], None
+    if evidence["reason"] in ("unresolved_joint_output", "unresolved_joint_role_equality"):
+        gap = evidence["reason"]
+    elif None in channels:
+        gap = "missing_binding"
+    elif not effects:
+        gap = "no_effect"
+    elif len(set(channels)) != len(channels):
+        gap = "duplicate_channel"
+    elif any(len(effect.get("rows") or []) > 1 for effect in effects):
+        require(joint["gap"] == "joint_conflict", "Lost correlated joint alternatives")
+        return _typed_joint(effects, joint)
+    elif len(opened) > 1:
+        gap = "unlinked_successors"
+    elif not opened:
+        rows.append(dict(values=[e["expected"] for e in effects]))
+    else:
+        port = opened[0]["port"]
+        for i, branch in enumerate(opened[0]["branches"], 1):
+            if branch["applicable"] == "proven" and branch["value"] is not None:
+                values = [branch["value"] if e["port"] == port else e["expected"] for e in effects]
+                rows.append(dict(port=port, branch=i, values=values))
+    expected = dict(rows=rows, complete=bool(rows) and all(e["complete"] for e in effects), gap=gap)
+    require(wire_hash(joint) == wire_hash(expected), "Joint dimensions changed rows, source branch, gap or completeness")
+    return set()
+
+
+def verify_dimension_evidence(rejection, frame, groups, action, previous, before):
+    """Replay one V21 rejection from its permitted input and frozen port material."""
+    try:
+        return _verify_dimension_evidence(rejection, frame, groups, action, previous, before)
+    except (KeyError, TypeError, IndexError, AttributeError, StopIteration) as exc:
+        raise ValueError("Malformed dimension evidence") from exc
+
+
+def _verify_dimension_evidence(rejection, frame, groups, action, previous, before):
+    e = rejection["evidence"]
+    if e is None:
+        require(rejection["reason"] in ("local_counterexample", "competing_channels", "unknown_channels",
+                                       "withdrawn_role"), "Lost rejected dimension evidence")
+        return
+    command = [action["id"], action.get("x", -1), action.get("y", -1)]
+    require(e["before_ref"] == before and e["window"] == "final" and e["use"] == "exact"
+            and isinstance(e["rule"], str) and e["rule"] and isinstance(e["references"], list)
+            and wire_hash(e["command"]) == wire_hash(command),
+            "Wrong dimension invocation")
+    reason = e["reason"]
+    unassessed = rejection["reason"] in ("channel_mismatch", "unverified_projection")
+    require((reason in ("published_joint_effects", "unverified_competing_binding") if unassessed else
+             reason == rejection["reason"]), "Rejection does not match its evaluation")
+    refutations = {"resource_precondition", "observed_color_precondition", "selection_already_matches",
+                   "joint_role_placement", "entry_colors_out_of_scope", "learned_condition_false"}
+    unresolved = {"click_role_unproved", "incomplete_effect_binding", "unresolved_joint_output",
+                  "unresolved_joint_role_equality", "competing_measurement_successors", "resource_interaction_scope",
+                  "unobserved_destination", "unverified_competing_binding", "measurement_interaction_unproved",
+                  "unresolved_condition", "learned_condition_unknown", "competing_joint_outputs"}
+    truth = "proven" if reason == "published_joint_effects" else "disproven" if reason in refutations else "unknown_truth"
+    require(e["truth"] == truth and (truth != "unknown_truth" or reason in unresolved),
+            "Changed rejected evaluation truth")
+    channels = [_verify_effect(effect, port, frame, groups, action, previous)
+                for port, effect in enumerate(e["effects"], 1)]
+    require((None in channels) == (reason in ("click_role_unproved", "incomplete_effect_binding")),
+            "Missing port and rejection reason disagree")
+    if reason == "competing_measurement_successors":
+        require(any(f["family"] in ("measurement", "count") and f["expected"] is None for f in e["effects"]),
+                "Quantity refusal lost its unresolved port")
+    if reason == "click_role_unproved":
+        require(action["id"] == 6 and all(c is None for c in channels), "Invalid click refusal")
+    reads = _check_joint(e, channels) | {before}
+    gaps = list(dict.fromkeys(gap for effect in e["effects"] for gap in effect["gaps"]))
+    if e["joint"]["gap"] is not None:
+        gaps.append(e["joint"]["gap"])
+    for effect in e["effects"]:
+        reads.update(effect["reads"])
+    # Training events are explicit in observed rule names. Other rule IDs are
+    # opaque and the original protocol allows one additional training source.
+    observed = e["rule"].startswith("observed-e-")
+    if observed:
+        reads.add(e["rule"].removeprefix("observed-"))
+    declared = set(e["reads"])
+    require(e["gaps"] == gaps and e["reads"] == sorted(declared) and reads <= declared
+            and len(declared - reads) <= int(not observed), "Incorrect dimension gaps or dependencies")
 
 
 def outcome_status(observations, acquired):
@@ -234,18 +499,11 @@ def verify_batch(decision, check, event, prior, response, heads=None, local=None
                 require(set(b["reads"]) <= local, "Transferred qualification or future read")
             for rejected in b["rejections"]:
                 e = rejected["evidence"]
-                if e is None:
-                    continue
-                cmd = b["action"]
-                require(e["command"] == [cmd["id"], cmd.get("x", -1), cmd.get("y", -1)]
-                        and e["before_ref"] == before and rejected["key"] in b["producers"] and
-                        set(e["reads"]) <= set(b["reads"]), "Incorrect dimension dependencies")
-                for effect in e["effects"]:
-                    if effect["family"] not in {"count", "measurement"} or "search" not in effect:
-                        continue
-                    if groups is None:
-                        groups = components(frame)
-                    verify_quantity(effect, frame, groups, b["action"], prior["action_input"]["id"])
+                require(rejected["key"] in b["producers"] and
+                        (e is None or set(e["reads"]) <= set(b["reads"])), "Incorrect dimension dependencies")
+                if groups is None and e and any("search" in effect for effect in e["effects"]):
+                    groups = components(frame)
+                verify_dimension_evidence(rejected, frame, groups, b["action"], prior["action_input"]["id"], before)
     readers = {r["id"]: r for r in batch["readers"]}
     require(len(readers) == len(batch["readers"]) and all(k == wire_hash(dict(
         before=before, action=r["action"], probe=r["probe"])) for k, r in readers.items()), "Reader digest changed")

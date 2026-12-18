@@ -666,12 +666,60 @@ function induce_control_abstraction(model::PlanningModel{S,A,O},queries;max_work
     end
 end
 
+const CONTROL_PARTITION = DimensionDefinition(:control_partition,:state,"equivalence-class";
+    comparison=:refines,frame=:task,uses=(:plan,))
+
+# Slot numbers only have meaning on this one task domain. The state and class
+# types need not have a JSON encoding, and equal printed labels need not denote
+# the same class. Keep each original state for decoding a split witness.
+function control_partition(model,states,domain,view)
+    get(view,:status,:unknown)==:qualified && !isempty(states) || return nothing
+    versions=hasproperty(view,:task_scope) ? view.task_scope.versions : view.quotient.versions
+    all(k->get(versions,k,nothing)==get(model.versions,k,nothing),view.reads) || return nothing
+    classes=Dict{Any,Int}()
+    rows=Tuple{Int,Int}[]
+    for (slot,s) in pairs(states)
+        c=get(view.alpha,s,nothing)
+        (unresolved_mapping_value(c) || c ∉ view.quotient.states) && return nothing
+        push!(rows,(slot,get!(classes,c,length(classes)+1)))
+    end
+    return order_value(CONTROL_PARTITION,domain,rows)
+end
+
+function control_partition_comparison(states,fine,parent)
+    result=compare_dimension_scopes(fine,parent;use=:plan)
+    function decode(proof)
+        isnothing(proof.witness) && return proof
+        left,right=map(slot->states[parse(Int,slot)],proof.witness)
+        return merge(proof,(witness=(;left,right),))
+    end
+    return (;definition=dimension_material(CONTROL_PARTITION),fine.domain,result.relation,
+        forward=decode(result.forward),backward=decode(result.backward))
+end
+
 """Check both paths from each concrete state and legal command through the common refinement."""
 function control_parent_paths(model,fine,parents,queries)
     certificates=NamedTuple[]
+    states=sort!(collect(model.states);by=repr)
+    versions=[(k,get(model.versions,k,nothing)) for k in sort!(collect(fine.reads))]
+    domain=semantic_hash(["control-partition",repr.(states),versions])
+    common=control_partition(model,states,domain,fine)
     for (id,parent) in parents
+        candidate=control_partition(model,states,domain,parent)
+        order=isnothing(common) || isnothing(candidate) ? nothing :
+            control_partition_comparison(states,common,candidate)
         function check()
             get(parent,:status,:unknown)==:qualified || return (;truth=unknown_truth,witness=:unfinished_parent)
+            isnothing(order) && return (;truth=unknown_truth,witness=:incomplete_partition)
+            # A parent must be a function of the common classes. A split is
+            # refuted by two concrete states. The reverse need not hold, and
+            # even equivalence does not prove control or intervention legality.
+            if order.forward.truth==disproven
+                (;left,right)=order.forward.witness
+                return (;truth=disproven,witness=(;reason=:state_composition,left,right,state=right,
+                    fine=fine.alpha[right],parent=parent.alpha[right],previous=parent.alpha[left]))
+            end
+            order.forward.truth==proven || return (;truth=unknown_truth,witness=order.forward.reason)
             own=verify_control_map(model,parent.quotient,parent.alpha,parent.rho,parent.labels,queries)
             own.truth==proven || return own
             alpha=Dict()
@@ -679,13 +727,9 @@ function control_parent_paths(model,fine,parents,queries)
             commands=Dict()
             command_origins=Dict()
             reads=Set{String}()
-            for s in sort!(collect(model.states);by=repr)
-                f=get(fine.alpha,s,nothing)
-                c=get(parent.alpha,s,nothing)
-                (isnothing(f) || isnothing(c)) && return (;truth=unknown_truth,witness=(;reason=:missing_common_state,state=s))
-                if get!(alpha,f,c)!=c
-                    return (;truth=disproven,witness=(;reason=:state_composition,state=s,fine=f,parent=c,previous=alpha[f]))
-                end
+            for s in states
+                f,c=fine.alpha[s],parent.alpha[s]
+                alpha[f]=c
                 for o in model.observations[s]
                     low,high=fine.labels[o],parent.labels[o]
                     get!(labels,low,high)==high || return (;truth=disproven,witness=(;reason=:label_composition,state=s,observation=o))
@@ -713,7 +757,7 @@ function control_parent_paths(model,fine,parents,queries)
             return merge(square,(;reads,alpha,rho))
         end
         result=check()
-        push!(certificates,(;parent=id,result))
+        push!(certificates,(;parent=id,result,partition_order=order))
     end
     return certificates
 end
@@ -747,11 +791,13 @@ function planning_abstractions(model,queries,belief,goal,observation,query_reads
         actions=empty(domain.local_model.enabled[left])
         union!(actions,(r.action for r in distinctions))
         push!(revisions,(;left,right,actions,source=left,reason=:parent_mapping_disagreement,
-            query=(;parent=id,witness=w,distinctions)))
+            query=(;parent=id,witness=w,distinctions,c.partition_order)))
     end
     reads=union(fine.reads,chosen.reads)
-    return merge(chosen,(;reads,task_scope=fine.task_scope,revisions,parent_paths=certificates,
-        selected_parent=selected,common_refinement=fine.alpha,work=fine.work+sum(get(c.result,:work,0) for c in certificates)+
+    # Charge each materialized partition once, including the shared input.
+    partition_reads=length(local_model.states)*(1+count(c->!isnothing(c.partition_order),certificates))
+    return merge(chosen,(;reads,task_scope=fine.task_scope,revisions,parent_paths=certificates,partition_reads,
+        selected_parent=selected,common_refinement=fine.alpha,work=fine.work+partition_reads+sum(get(c.result,:work,0) for c in certificates)+
             sum(get(last(p),:work,0) for p in parents)))
 end
 

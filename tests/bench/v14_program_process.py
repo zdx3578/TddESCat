@@ -1710,102 +1710,458 @@ def checked_count_consumers(public, decision, check, prediction, event, prior, *
     return read_counts, adopted_counts
 
 
-def order_truth(a,b):
-    if (a["axis"],a["domain"])!=(b["axis"],b["domain"]):
-        return None
-    def subset(x,y):
-        return y[:len(x)]==x if a["axis"]=="time" else set(x)<=set(y)
-    if b["possible"] is not None and not subset(a["known"],b["possible"]):
-        return False
-    if a["axis"]=="time":
-        n=min(len(a["known"]),len(b["known"]))
-        if a["known"][:n]!=b["known"][:n]:
+# A recall receipt is a public association query. Generic dimension comparisons
+# may use other domains or definitions, but cannot claim a production axis.
+_ORDER_VIEWS = {
+    "set": ("support", "pixel", "subset"),
+    "attribute": ("satisfier", "location", "extension"),
+    "condition": ("satisfier", "public-color", "implies"),
+    "object": ("member", "incidence", "submap"),
+    "mechanism": ("endpoint", "witnessed-transition", "transition_subset"),
+    "time": ("history", "command", "prefix"),
+}
+_SIGNATURE_FIELDS = {"name", "role", "unit", "version", "comparison"}
+_PROGRAM_FIELDS = {"program", "clock", "frame", "phase", "uses"}
+
+
+def _builtin_order(axis, schema):
+    role, unit, comparison = _ORDER_VIEWS[axis]
+    version = schema if axis == "mechanism" else 1
+    if axis == "mechanism" and schema == 1:
+        comparison = "simulates"
+    return dict(name=axis, role=role, unit=unit, version=version, comparison=comparison)
+
+
+def _order_definition(value):
+    axis = value.get("axis")
+    verify(all(isinstance(text, str) and text for text in (axis, value.get("domain"))),
+           "Invalid order axis or domain")
+    if "definition" not in value:  # Pre-signature public checkpoints.
+        return _builtin_order(axis, 1) if axis in _ORDER_VIEWS else None
+    d = value["definition"]
+    verify(isinstance(d, dict) and set(d) in (_SIGNATURE_FIELDS, _SIGNATURE_FIELDS | _PROGRAM_FIELDS)
+           and d["name"] == axis and type(d["version"]) is int and d["version"] > 0
+           and all(isinstance(d[k], str) and d[k] for k in ("role", "unit", "comparison")),
+           "Invalid order signature")
+    if "program" in d:
+        uses = d["uses"]
+        verify((d["program"] is None or isinstance(d["program"], dict)) and
+               all(isinstance(d[k], str) and d[k] for k in ("clock", "frame")) and
+               d["phase"] in ("before", "after", "indexed", "final", "recovery") and
+               isinstance(uses, list) and uses and
+               all(use in ("recall", "experiment", "predict", "verify", "filter", "plan") for use in uses)
+               and uses == sorted(set(uses)), "Invalid dimension program or invocation context")
+    return d
+
+
+def _order_within(x, y, op):
+    if op == "prefix":
+        return y[:len(x)] == x
+    if op == "subsequence":
+        remaining = iter(y)
+        return all(item in remaining for item in x)
+    return set(x) <= set(y)
+
+
+def _partition_order(a, b):
+    def assigned(value):
+        assignments = {}
+        for member in value["known"]:
+            pair = json.loads(member)
+            verify(isinstance(pair, list) and len(pair) == 2 and key(pair[0]) not in assignments,
+                   "Partition must assign one answer to each witnessed input")
+            assignments[key(pair[0])] = key(pair[1])
+        return assignments
+
+    left, right = assigned(a), assigned(b)
+    classes = {}
+    for x in left.keys() & right.keys():
+        if classes.setdefault(left[x], right[x]) != right[x]:
             return False
-    return True if a["possible"] is not None and subset(a["possible"],b["known"]) else None
+    if left.keys() == right.keys() and all(v["possible"] == v["known"] for v in (a, b)):
+        return True
+    return None
+
+
+def _simulation_graph(value):
+    """Read a closed, typed labelled graph. Endpoint triples cannot supply it."""
+    if value.get("known") != value.get("possible") or len(value["known"]) != 1:
+        return None
+    graph = json.loads(value["known"][0])
+    if not (isinstance(graph, dict) and isinstance(graph.get("source"), str) and graph["source"].strip()
+            and isinstance(graph.get("states"), list)):
+        return None
+    nodes, signatures = {}, {}
+
+    def sort(x):
+        if isinstance(x, list) and x:
+            return tuple(map(sort, x))
+        verify(type(x) in (str, int, bool), "Invalid simulation label")
+        return type(x)
+
+    def label(role, x):
+        shape = sort(x)
+        verify(signatures.setdefault(role, shape) == shape, "Changed simulation label type")
+        return key(x)
+
+    initial = label("state", graph["initial"])
+    for row in graph["states"]:
+        identity = label("state", row["id"])
+        observation = label("observation", row["observation"])
+        if (identity in nodes or type(row["terminal"]) is not bool or not isinstance(row["enabled"], list)
+                or not isinstance(row["transitions"], list) or row["terminal"] and row["enabled"]):
+            return None
+        enabled = {label("action", a) for a in row["enabled"]}
+        edges = defaultdict(set)
+        for edge in row["transitions"]:
+            pair = (label("action", edge["action"]), label("output", edge["output"]))
+            edges[pair].add(label("state", edge["next"]))
+        if len(enabled) != len(row["enabled"]) or enabled != {a for a, output in edges}:
+            return None
+        nodes[identity] = ((observation, row["terminal"]), edges)
+    if initial not in nodes or any(not targets <= nodes.keys() for _, edges in nodes.values()
+                                   for targets in edges.values()):
+        return None
+    return initial, nodes, signatures
+
+
+def _simulation_order(a, b):
+    try:
+        left, right = _simulation_graph(a), _simulation_graph(b)
+    except (KeyError, TypeError, ValueError):
+        return None
+    if not left or not right or any(left[2][k] != right[2][k] for k in left[2].keys() & right[2].keys()):
+        return None
+    # Only visit equally labelled successors of a reachable pair. Each left edge
+    # needs one surviving right successor. A cycle may retain a valid branch.
+    root = left[0], right[0]
+    todo, obligations = {root}, {}
+    while todo:
+        pair = x, y = todo.pop()
+        observation, edges = left[1][x]
+        counterpart, options = right[1][y]
+        groups = []
+        obligations[pair] = groups
+        if observation != counterpart:
+            groups.append(set())
+            continue
+        for label, targets in edges.items():
+            for target in targets:
+                candidates = {(target, nxt) for nxt in options.get(label, ())}
+                groups.append(candidates)
+                todo.update(candidates - obligations.keys())
+    live = set(obligations)
+    while root in live:
+        rejected = {pair for pair in live if any(group.isdisjoint(live) for group in obligations[pair])}
+        if not rejected:
+            return True
+        live -= rejected
+    return False
+
+
+def order_truth(a, b, mode="default", *, use="recall", legacy=False):
+    """Prove, disprove or leave open a directed comparison of two order materials."""
+    left, right = _order_definition(a), _order_definition(b)
+    if (a["domain"] != b["domain"] or left is None or key(left) != key(right)
+            or ("definition" in a) != ("definition" in b) or use not in left.get("uses", ["recall"])):
+        return None
+    op = left["comparison"]
+    if mode == "subsequence" and op == "prefix":
+        op = mode
+    elif mode not in ("default", op):
+        return None
+    if op == "simulates":
+        # Only the old public endpoint view used this label for set inclusion.
+        if not legacy or left != _builtin_order("mechanism", 1):
+            return _simulation_order(a, b)
+        op = "transition_subset"
+    if op not in ("subset", "extension", "implies", "submap", "transition_subset",
+                  "prefix", "subsequence", "refines"):
+        return None
+    for value in (a, b):
+        lower, upper = value["known"], value["possible"]
+        verify(isinstance(lower, list) and all(isinstance(x, str) for x in lower)
+               and (upper is None or isinstance(upper, list) and all(isinstance(x, str) for x in upper)
+                    and _order_within(lower, upper, left["comparison"])),
+               "Order witness escaped its possible bound")
+    if op == "refines":
+        return _partition_order(a, b)
+    if b["possible"] is not None and not _order_within(a["known"], b["possible"], op):
+        return False
+    if op == "prefix":
+        n = min(len(a["known"]), len(b["known"]))
+        if a["known"][:n] != b["known"][:n]:
+            return False
+    return True if a["possible"] is not None and _order_within(a["possible"], b["known"], op) else None
 
 
 def natural_join(factors):
+    if factors and factors[0]:
+        schema = factors[0][0].keys()
+        if all(row.keys() == schema for group in factors for row in group):
+            common = set(map(key, factors[0]))
+            for group in factors[1:]:
+                common.intersection_update(map(key, group))
+                if not common:
+                    break
+            return common
     joined = [dict()]
     for group in factors:
+        if not group or not joined:
+            return set()
+        # Only index keys guaranteed to occur on both sides. Any extra shared
+        # variables still constrain the pair, including typed null/false/zero.
+        common = sorted(set.intersection(*(set(row) for row in (*joined, *group))))
         indexed = defaultdict(list)
-        common = (set(joined[0]) & set(group[0])) if joined and group else set()
         for value in group:
-            indexed[tuple(key(value[k]) for k in sorted(common))].append(value)
-        joined = [dict(existing,**value) for existing in joined
-                  for value in indexed[tuple(key(existing[k]) for k in sorted(common))]
-                  if all(existing[k]==value[k] for k in set(existing)&set(value))]
+            indexed[tuple(key(value[k]) for k in common)].append(value)
+        merged = {}
+        for existing in joined:
+            for value in indexed[tuple(key(existing[k]) for k in common)]:
+                if all(key(existing[k]) == key(value[k]) for k in existing.keys() & value.keys()):
+                    row = existing | value
+                    merged[key(row)] = row
+        joined = list(merged.values())
     return {key(row) for row in joined}
 
 
-def order_read(info,state,ref,sequence,cutoff):
-    checkpoint=info["input"]["contents"]
-    require=info["requests"]
-    verify(info["input"]["stamp"]==semantic_digest(checkpoint),"Order checkpoint lost its canonical material")
-    known, possible, reads, matches, axes = [], [], set(), set(), set()
-    materials = defaultdict(list)
-    for request in require:
-        yes, maybe = [], []
-        for row in checkpoint["rows"]:
-            value = row["value"]
-            if [value["axis"],value["domain"]]!=[request["axis"],request["domain"]]:
+def _projection_columns(definition):
+    program = definition.get("program")
+    verify(isinstance(program, dict) and set(program) == {"op", "input", "columns"}
+           and program["op"] == "project" and program["input"] == "object"
+           and isinstance(program["columns"], list) and program["columns"]
+           and all(type(c) is int and 1 <= c <= 5 for c in program["columns"])
+           and sorted(set(program["columns"])) == program["columns"],
+           "Invalid projection over public object incidence")
+    expected = dict(name="projection_" + semantic_digest(program), role="member", unit="incidence",
+                    version=1, comparison="subset", program=program, clock="command", frame="subject",
+                    phase="before", uses=["recall"])
+    verify(definition == expected, "Projection lost its definition, clock, frame, phase or allowed use")
+    return [column - 1 for column in program["columns"]]
+
+
+def _public_order_atom(atom, axis, action):
+    row = json.loads(atom)
+    verify(key(row) == atom, "Noncanonical order atom")
+    if axis in ("time", "condition"):
+        verify(type(row) is int and 0 <= row <= (7 if axis == "time" else 15),
+               "Invalid public command or color")
+    elif axis in ("set", "attribute"):
+        verify(isinstance(row, list) and len(row) == 2 and all(type(x) is int for x in row),
+               "Invalid public location")
+    elif axis == "object":
+        verify(isinstance(row, list) and len(row) == 5 and row[:2] == ["selected", "contains"]
+               and all(type(x) is int for x in row[2:]) and 0 <= row[4] <= 15, "Invalid object incidence")
+    elif axis == "mechanism":
+        verify(isinstance(row, list) and len(row) == 3 and all(type(x) is int for x in row)
+               and row[0] == action and all(0 <= x <= 15 for x in row[1:]), "Invalid transition endpoint")
+
+
+def _checked_order_value(value, schema, signed):
+    expected = {"axis", "domain", "known", "possible"}
+    if signed:
+        expected.add("definition")
+    verify(isinstance(value, dict) and set(value) == expected, "Mixed or malformed order material")
+    d = _order_definition(value)
+    axis = value["axis"]
+    if axis in _ORDER_VIEWS:
+        verify(d == _builtin_order(axis, schema), "Wrong public association definition")
+    else:
+        verify(schema == 2 and d is not None, "Unrecognized public association axis")
+        _projection_columns(d)
+    domain = value["domain"]
+    verify(re.fullmatch(r"public-association/v1/[1-7]/" + re.escape(axis), domain),
+           "Wrong public association domain")
+    action = int(domain.split("/")[2])
+    for name in ("known", "possible"):
+        bound = value[name]
+        if name == "possible" and (bound is None or bound == value["known"]):
+            continue
+        verify(isinstance(bound, list) and all(isinstance(atom, str) for atom in bound)
+               and (axis == "time" or sorted(set(bound)) == bound), "Unordered or repeated association members")
+        for atom in bound:
+            _public_order_atom(atom, axis, action)
+    verify(value["possible"] is None or _order_within(value["known"], value["possible"], d["comparison"]),
+           "Association witness escaped its possible bound")
+    return axis, domain
+
+
+def _check_projections(values):
+    def project(bound, columns):
+        if bound is None:
+            return None
+        result = set()
+        for atom in bound:
+            row = json.loads(atom)
+            result.add(key([row[c] for c in columns]))
+        return sorted(result)
+
+    pixels = sorted({key(json.loads(atom)[2:4]) for atom in values["object"]["known"]})
+    verify(pixels == values["set"]["known"], "Object incidence and selected support disagree")
+    for axis in values.keys() - _ORDER_VIEWS.keys():
+        value = values[axis]
+        columns = _projection_columns(value["definition"])
+        for bound in ("known", "possible"):
+            verify(value[bound] == project(values["object"][bound], columns),
+                   "Order projection disagrees with the bound object rows")
+
+
+def _checked_order_index(info, sequence, cutoff, schema):
+    packet, requests = info["input"], info["requests"]
+    checkpoint = packet["contents"]
+    verify(packet["stamp"] == semantic_digest(checkpoint), "Order checkpoint lost its canonical material")
+    verify(isinstance(requests, list) and requests and info["consumer"] == "recall_associations",
+           "Missing association request or consumer")
+    signed = schema == 2 or "definition" in requests[0]
+    groups = [_checked_order_value(r, schema, signed) for r in requests]
+    axes = [axis for axis, domain in groups]
+    verify(axes[:len(_ORDER_VIEWS)] == list(_ORDER_VIEWS) and len(set(axes)) == len(axes),
+           "Missing, repeated or reordered public order axis")
+    versions = {(axis, domain): version for axis, domain, version in checkpoint["versions"]}
+    closed = set(map(tuple, checkpoint["closed"]))
+    verify(len(versions) == len(checkpoint["versions"]) and len(closed) == len(checkpoint["closed"])
+           and closed <= versions.keys() and all(type(v) is int and v > 0 for v in versions.values()),
+           "Repeated or malformed association epoch or closure")
+    eligible, event = info["eligible"], info["query_event"]
+    verify(cutoff in sequence and public_read_set(eligible.values(), cutoff, sequence)
+           and event in eligible.values(), "Association instance has no original observation")
+    by_instance, identifiers, by_group = defaultdict(dict), set(), defaultdict(list)
+    # Only reconstruct buckets addressed by this query. A bucket retains the
+    # full member, so a digest collision cannot prove semantic equality.
+    postings = {(r["axis"], r["domain"], sha256(atom.encode()).hexdigest()): defaultdict(list)
+                for r in requests for atom in r["known"]}
+    for row in checkpoint["rows"]:
+        value, binding, reads, identity = row["value"], row["bindings"], row["reads"], row["id"]
+        axis, domain = group = _checked_order_value(value, schema, signed)
+        instance, source = binding["instance"], binding["event"]
+        verify(group in versions and type(row["indexed"]) is bool and identity not in identifiers
+               and identity == instance + "/" + axis
+               and re.fullmatch(re.escape(source) + r"/[0-9a-f]{64}(?:/.+)?", instance)
+               and set(binding) == {"event", "instance", "subject"}
+               and (binding["subject"] is None or isinstance(binding["subject"], str)),
+               "Invalid association scope or record identity")
+        prior = set(reads) - {source, instance}
+        verify(source in sequence and sequence[source] <= sequence[cutoff]
+               and reads == sorted(prior | {source, instance}) and len(prior) == 1
+               and public_read_set(prior, source, sequence)
+               and sequence[next(iter(prior))] < sequence[source], "Invalid association provenance")
+        if by_instance[instance]:
+            first = next(iter(by_instance[instance].values()))
+            verify(first["bindings"] == binding and first["reads"] == reads
+                   and first["value"]["domain"].rsplit("/", 1)[0] == domain.rsplit("/", 1)[0],
+                   "Order factors describe different occurrences")
+        identifiers.add(identity)
+        by_instance[instance][axis] = row
+        by_group[group].append(row)
+        if row["indexed"]:
+            for atom in set(value["known"]):
+                bucket = postings.get((axis, domain, sha256(atom.encode()).hexdigest()))
+                if bucket is not None:
+                    bucket[identity].append(atom)
+    for rows in by_instance.values():
+        verify(_ORDER_VIEWS.keys() <= rows.keys(), "An association instance lost a primitive dimension")
+        _check_projections({axis: row["value"] for axis, row in rows.items()})
+    for instance, source in eligible.items():
+        rows = by_instance.get(instance, {})
+        verify(all(axis in rows and rows[axis]["bindings"]["event"] == source
+                   and rows[axis]["value"]["domain"] == domain for axis, domain in groups),
+               "Eligible association changed instance, domain or selected dimensions")
+    verify(any(source == event and all(by_instance[instance][r["axis"]]["value"] == r for r in requests)
+               for instance, source in eligible.items()), "Order requests do not identify a single query instance")
+    return checkpoint, groups, closed, by_group, postings
+
+
+def _order_posting_hits(info, postings):
+    # Rebuild the posting proof independently. Temporal repetitions are distinct
+    # requests for the same bucket, each record occurs once per bucket.
+    hits, collisions = 0, []
+    reported = iter(info["postings"])
+    for request in info["requests"]:
+        axis, domain = request["axis"], request["domain"]
+        for atom in request["known"]:
+            digest = sha256(atom.encode()).hexdigest()
+            bucket = postings[axis, domain, digest]
+            if not bucket:
                 continue
-            truth = order_truth(request,value)
+            expected = dict(axis=axis, domain=domain, atom=atom, digest=digest, records=sorted(bucket))
+            verify(next(reported, None) == expected, "Association posting changed its atom, digest or scope")
+            hits += len(bucket)
+            for members in bucket.values():
+                if any(member != atom for member in members):
+                    collisions.append(dict(atom=atom, others=sorted(members), sha256=digest))
+    sentinel = object()
+    verify(next(reported, sentinel) is sentinel, "Unexpected additional association posting")
+    return hits, collisions
+
+
+def order_read(info, state, ref, sequence, cutoff):
+    """Verify a complete public recall before crediting any evidence."""
+    try:
+        return _replay_order(info, state, ref, sequence, cutoff)
+    except (AttributeError, KeyError, IndexError, TypeError) as exc:
+        raise ValueError("Malformed association checkpoint or request") from exc
+
+
+def _replay_order(info, state, ref, sequence, cutoff):
+    schema = info.get("order_schema", 1)
+    verify(type(schema) is int and schema in (1, 2), "Unknown order receipt schema")
+    checkpoint, groups, closed, by_group, postings = _checked_order_index(
+        info, sequence, cutoff, schema)
+    hits, collisions = (0, [])
+    if schema == 2 or "postings" in info:
+        hits, collisions = _order_posting_hits(info, postings)
+    known, possible, reads = [], [], set()
+    for request, group in zip(info["requests"], groups):
+        yes, maybe = [], []
+        for row in by_group[group]:
+            truth = order_truth(request, row["value"], legacy=schema == 1)
             if truth is not False:
                 reads.update(row["reads"])
                 maybe.append(row["bindings"])
                 if truth is True:
                     yes.append(row["bindings"])
-            materials[key(value)].append(row["id"])
-        known.append(yes); possible.append(maybe); axes.add(request["axis"])
+        known.append(yes)
+        possible.append(maybe)
     yes, maybe = natural_join(known), natural_join(possible)
-    unknown = maybe-yes
-    verify(yes==set(map(key,info["known"])) and unknown==set(map(key,info["unknown"])) and
-           reads==set(info["reads"]),"Association recall lost an unknown, shared binding or source")
-    closed = {tuple(r) for r in checkpoint["closed"]}
-    missing = {(r["axis"],r["domain"]) for r in require}-closed
-    verify(set(map(tuple,info["missing"]))==missing,"Indexed range falsely claims completeness")
-    if "shared_conflict" in info:
+    unknown = maybe - yes
+    verify(sorted(yes) == sorted(map(key, info["known"])) and sorted(unknown) == sorted(map(key, info["unknown"]))
+           and sorted(reads) == info["reads"], "Association recall lost an unknown, shared binding or source")
+    missing = [[axis, domain] for axis, domain in groups if (axis, domain) not in closed]
+    verify(info["missing"] == missing, "Indexed range falsely claims completeness")
+    if schema == 2 or "shared_conflict" in info:
         conflict = None
         if not maybe and not missing:
-            failed = next(i for i in range(1,len(require)+1) if not natural_join(possible[:i]))
-            axes = [dict(axis=r["axis"],domain=r["domain"],candidates=len(rows))
-                    for r,rows in zip(require[:failed],possible[:failed])]
+            failed = next(i for i in range(1, len(groups) + 1) if not natural_join(possible[:i]))
+            prefix = [dict(axis=axis, domain=domain, candidates=len(rows))
+                      for (axis, domain), rows in zip(groups[:failed], possible[:failed])]
             variables = sorted({k for factor in possible[:failed] for row in factor for k in row})
-            conflict = dict(failed=failed,axes=axes,variables=variables,
-                            reason="empty_dimension" if not possible[failed-1] else "no_shared_assignment")
-        verify(info["shared_conflict"]==conflict,"Association closure did not identify its first shared binding conflict")
+            conflict = dict(failed=failed, axes=prefix, variables=variables,
+                            reason="empty_dimension" if not possible[failed - 1] else "no_shared_assignment")
+        verify(key(info["shared_conflict"]) == key(conflict), "Incorrect shared binding conflict")
     exact = {json.loads(row)["instance"] for row in yes}
-    eligible = info["eligible"]
-    ranked=info["ranked"]
-    verify(set(ranked)==set(eligible) and len(ranked)==len(eligible) and
-           not any(k not in exact for k in ranked[:len(exact & set(ranked))]),
+    functional = {json.loads(row)["instance"] for row in natural_join([
+        rows for (axis, _), rows in zip(groups, known) if axis in ("mechanism", "condition")])}
+    ranked = info["ranked"]
+    projected = {row["instance"] for (axis, _), rows in zip(groups, known) if axis not in _ORDER_VIEWS
+                 for row in rows}
+    priorities = [(v not in exact, v not in functional, v not in projected) for v in ranked]
+    verify(sorted(ranked) == sorted(info["eligible"]) and priorities == sorted(priorities),
            "Production association recall discarded or misranked a matching instance")
-    verify(public_read_set(eligible.values(),cutoff,sequence) and info["query_event"] in sequence,
-           "Association instance has no original observation")
-    for axis in axes:
-        state.record("P13",axis,ref)
+    for axis in _ORDER_VIEWS:
+        state.record("P13", axis, ref)
     if yes:
-        for tag in ("provenance","consumer"):
-            state.record("P13",tag,ref)
-        state.record("P14","joint_enumeration",ref)
-        if len(require)>1:
-            state.record("P14","shared_binding",ref)
+        for tag in ("provenance", "consumer"):
+            state.record("P13", tag, ref)
+        state.record("P14", "joint_enumeration", ref)
+        state.record("P14", "shared_binding", ref)
     if missing or unknown:
-        state.record("P13","unknowns",ref)
-        state.record("P14","unknowns",ref)
-    rows_by_id={row["id"]:row for row in checkpoint["rows"]}
-    for hit in info.get("postings",()):
-        atom,sha=hit["atom"],hit["digest"]
-        verify(sha256(atom.encode()).hexdigest()==sha,"Posting uses a different canonical digest")
-        for id_ in hit["records"]:
-            value=rows_by_id[id_]["value"]
-            verify((value["axis"],value["domain"])==(hit["axis"],hit["domain"]),"Posting escaped its declared order scope")
-            members=[m for m in value["known"] if sha256(m.encode()).hexdigest()==sha]
-            verify(members,"Canonical posting contains no matching digest")
-            state.record("P15","canonical_hit",ref)
-            if any(m!=atom for m in members):
-                state.record("P15","content_collision",dict(ref,atom=atom,others=members,sha256=sha))
-    return (info["query_event"],checkpoint,ranked)
+        state.record("P13", "unknowns", ref)
+        state.record("P14", "unknowns", ref)
+    for _ in range(hits):
+        state.record("P15", "canonical_hit", ref)
+    for collision in collisions:
+        state.record("P15", "content_collision", dict(ref, **collision))
+    return info["query_event"], checkpoint, ranked
 
 
 def compute_wire(value):

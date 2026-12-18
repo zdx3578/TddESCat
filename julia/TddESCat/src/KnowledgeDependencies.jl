@@ -16,6 +16,76 @@ function track_reads!(index::DependencyIndex,consumer,reads)
     return consumer
 end
 
+# Affected consumers start without support. An outside live path can seed
+# the slice. A cycle cannot seed itself. Count each local edge once, including
+# ownerless plan dependencies installed by track_reads!.
+function grounded_consumers(index,affected,forced)
+    incoming=Dict{String,Vector{String}}()
+    for ref in affected, id in get(index.readers,ref,())
+        (id in forced || id in index.invalid) && continue
+        push!(get!(Vector{String},incoming,id),ref)
+    end
+    waits=Dict{String,Vector{Tuple{String,Int}}}()
+    missing=Dict{String,Int}()
+    path_missing=Int[]
+    satisfied=Set{String}()
+    queue=String[]
+    for (id,refs) in incoming
+        owner=get(index.owners,id,nothing)
+        paths=isnothing(owner) ? () : get(owner.origin,:proof_paths,())
+        need_path=false
+        if !isempty(paths)
+            required=mandatory_proof_reads(owner,paths)
+            isdisjoint(required,index.invalid) || continue
+            # An explicit direct input remains necessary even when it is also
+            # in a path. Extra tracked edges outside the owner are direct.
+            filter!(r->r in required || r ∉ owner.reads,refs)
+            need_path=!any(p->isdisjoint(p,index.invalid) && isdisjoint(p,affected),paths)
+            if need_path
+                for path in paths
+                    isdisjoint(path,index.invalid) || continue
+                    push!(path_missing,0)
+                    slot=length(path_missing)
+                    for ref in path
+                        ref in affected || continue
+                        path_missing[slot]+=1
+                        push!(get!(Vector{Tuple{String,Int}},waits,ref),(id,slot))
+                    end
+                end
+            end
+        end
+        # Slot zero is a mandatory input. Any complete alternative can
+        # discharge the one additional requirement shared by all paths.
+        missing[id]=length(refs)+need_path
+        for ref in refs
+            push!(get!(Vector{Tuple{String,Int}},waits,ref),(id,0))
+        end
+        iszero(missing[id]) && push!(queue,id)
+    end
+    grounded=Set{String}()
+    while !isempty(queue)
+        ref=pop!(queue)
+        push!(grounded,ref)
+        for (id,slot) in get(waits,ref,())
+            if slot!=0
+                id in satisfied && continue
+                path_missing[slot]-=1
+                iszero(path_missing[slot]) || continue
+                push!(satisfied,id)
+            end
+            missing[id]-=1
+            iszero(missing[id]) && push!(queue,id)
+        end
+    end
+    return grounded
+end
+
+function mandatory_proof_reads(record,paths)
+    return get(record.origin,:required_reads) do
+        setdiff(union(record.reads,record.proofs),Iterators.flatten(paths))
+    end
+end
+
 """Quarantine lost proofs and affected negative reads before their owners can retry.
 
 Withdrawn refs include superseded versions and narrowed scopes. A new tuple
@@ -23,39 +93,42 @@ can contradict a negative range read without retiring the underlying table.
 Interest postings are for scheduling only and never revoke a proof.
 """
 function revalidate_consumers!(index::DependencyIndex;withdrawn=(),updates=())
-    queue = collect(String,withdrawn)
-    pending = Set{String}()
-    preserved = Set{String}()
+    forced=Set{String}(withdrawn)
+    pending=Set{String}()
+    preserved=Set{String}()
     if !isempty(updates)
         for hit in affected_by(index;updates)
             any(c->c.kind==:range,hit.causes) || continue
             push!(pending,hit.id)
-            push!(queue,hit.id)
+            push!(forced,hit.id)
         end
     end
-    seen = Set{String}()
+    queue=collect(forced)
+    isolated=copy(forced)
+    alternatives=false
     while !isempty(queue)
-        ref = pop!(queue)
-        ref in seen && continue
-        push!(seen,ref)
+        ref=pop!(queue)
         for id in get(index.readers,ref,())
-            id in seen && continue
-            owner=get(index.owners,id,nothing)
-            paths=isnothing(owner) ? () : get(owner.origin,:proof_paths,())
-            # Each path is a complete conjunction. A separate direct read
-            # outside these paths remains mandatory for this consumer.
-            if !isempty(paths) && ref ∉ get(owner.origin,:required_reads,()) &&
-                    any(path->ref in path,paths) &&
-                    any(path->isdisjoint(path,seen) && isdisjoint(path,index.invalid),paths)
-                push!(preserved,id)
-                continue
-            end
+            id in isolated && continue
+            push!(isolated,id)
             push!(queue,id)
+            if !alternatives
+                owner=get(index.owners,id,nothing)
+                alternatives=!isnothing(owner) && !isempty(get(owner.origin,:proof_paths,()))
+            end
         end
     end
-    union!(index.invalid,seen)
-    setdiff!(preserved,index.invalid)
-    return (;isolated=sort!(collect(seen)),preserved=sort!(collect(preserved)),recheck=sort!(collect(pending)))
+    if alternatives
+        grounded=grounded_consumers(index,isolated,forced)
+        setdiff!(isolated,grounded)
+        # Report only consumers that actually lost a proof, not every
+        # downstream reader whose inputs remained valid.
+        for ref in isolated, id in get(index.readers,ref,())
+            id in grounded && push!(preserved,id)
+        end
+    end
+    union!(index.invalid,isolated)
+    return (;isolated=sort!(collect(isolated)),preserved=sort!(collect(preserved)),recheck=sort!(collect(pending)))
 end
 
 invalidate_dependents!(index::DependencyIndex,changed)=revalidate_consumers!(index;withdrawn=changed).isolated
@@ -136,9 +209,7 @@ function dependency_proof_status(index,id,record,proof_live)
         votes=map(vote,record.proofs)
         return any(isequal(false),votes) ? :withdrawn : all(isequal(true),votes) ? :preserved : :recheck
     end
-    required=get(record.origin,:required_reads) do
-        setdiff(union(record.reads,record.proofs),Iterators.flatten(paths))
-    end
+    required=mandatory_proof_reads(record,paths)
     common=map(vote,required)
     any(isequal(false),common) && return :withdrawn
     pending=false

@@ -1,0 +1,112 @@
+using Test, TddESCat
+
+@testset "V21 同代偏序分支检查规范内容，读域之外的改动保持有效" begin
+    T=TddESCat
+    base=T.AssociationOrders(;digest=_ -> "collision")
+    value=T.order_value(:set,"D",[1])
+    T.revise_order!(base,"id",value,Dict("source"=>"base");reads=["base"])
+    T.close_order_domain!(base,:set,"D")
+    restored(index)=T.restore_orders(T.parse_json(T.canonical_bytes(T.order_checkpoint(index)));digest=_ -> "collision")
+    query(index)=T.query_orders(index,[(;value)])
+    root=query(base)
+    function branch(source,read)
+        idx=restored(base)
+        T.revise_order!(idx,"id",value,Dict("source"=>source);reads=[read])
+        return idx
+    end
+    a,b,c=branch("a","event-a"),branch("b","event-a"),branch("a","event-c")
+    qa,qb,qc=query(a),query(b),query(c)
+    @test qa.dependencies==qb.dependencies==qc.dependencies
+    @test qa.rows!=qb.rows && qa.rows==qc.rows && qa.reads!=qc.reads
+    @test T.orders_current(restored(a),qa)
+    @test !T.orders_current(a,root)
+    @test !T.orders_current(b,qa)
+    @test !T.orders_current(c,qa)
+    @test !T.orders_current(a,(;qa.dependencies))
+    @test !T.orders_current(a,(status=:invalidated,))
+    T.revise_order!(a,"other",T.order_value(:set,"outside",[2]),Dict("source"=>"other"))
+    @test T.orders_current(a,qa)
+    @test query(a).rows==qa.rows
+    @test T.invalidate_order_read!(a,"event-a")==Set(["id"])
+    @test !T.orders_current(a,qa)
+    @test !T.orders_current(restored(a),qa)
+    @test query(a).unknown==qa.rows
+
+    absent=T.order_value(:set,"D",[2])
+    negative=T.query_orders(b,[(value=absent,)])
+    @test negative.complete && isempty(negative.rows) && T.orders_current(b,negative)
+    T.revise_order!(b,"added",absent,Dict("source"=>"new"))
+    @test !T.orders_current(b,negative)
+    page=T.query_orders(b,[(;value)];max_work=1,compressed=false)
+    @test page.status==:partial && T.orders_current(b,page)
+    @test T.query_orders(restored(b),[(;value)];cursor=page.cursor,compressed=false).rows==qb.rows
+end
+
+@testset "V21 撤掉递归证明唯一外根，替代路径与必须读数分别结算" begin
+    T=TddESCat
+    register!(g,id,paths;kw...)=T.register_consumer!(g,id,(kind=:verification,proof_paths=paths);kw...)
+    restore(g)=T.unpack_cognition(T.parse_json(T.JSON.json(T.pack_cognition(g))))
+    graph=T.DependencyIndex()
+    register!(graph,"A",[["root"]])
+    register!(graph,"B",[["A"]])
+    register!(graph,"A",[["root"],["B"]])
+    T.track_reads!(graph,"next",["A","B"])
+    register!(graph,"outside",[["other"]])
+    no_root=restore(graph)
+    result=T.revalidate_consumers!(no_root;withdrawn=["root"])
+    @test result==(isolated=["A","B","next","root"],preserved=String[],recheck=String[])
+    @test "outside" ∉ no_root.invalid
+    @test T.dependency_proof_status(no_root,"A",no_root.owners["A"],_ -> true)==:withdrawn
+    after=restore(no_root)
+    @test after.invalid==no_root.invalid
+    @test T.revalidate_consumers!(after;withdrawn=["root"])==result
+    register!(after,"A",[["root"],["B"]])
+    @test "A" in after.invalid
+
+    register!(graph,"B",[["A"],["independent","scope"]];reads=["scope"])
+    with_root=restore(graph)
+    @test T.revalidate_consumers!(with_root;withdrawn=["root"])==
+        (isolated=["root"],preserved=["A"],recheck=String[])
+    @test isdisjoint(["A","B","next"],with_root.invalid)
+    @test T.invalidate_dependents!(restore(with_root),["independent"])==["A","B","independent","next"]
+    @test T.invalidate_dependents!(restore(graph),["scope"])==["B","next","scope"]
+    @test T.invalidate_dependents!(restore(graph),["root","scope"])==["A","B","next","root","scope"]
+
+    # A range hit is a forced recheck even when the owner has alternative proofs.
+    register!(graph,"B",[["A"],["independent"]];watches=[(;kind=:range,space="D",pattern=(1,nothing))])
+    hit=T.revalidate_consumers!(graph;withdrawn=["root"],updates=[(;kind=:range,space="D",values=(1,2))])
+    @test hit.recheck==["B"] && hit.isolated==["A","B","next","root"]
+end
+
+@testset "V21 联合替代证明的局部更新与从外根重算一致" begin
+    T=TddESCat
+    roots=["r","s","t","u","v"]
+    rules=Dict("A"=>[["r"],["B","C"]],"B"=>[["s"],["A"],["D"]],
+        "C"=>[["t"],["B","u"]],"D"=>[["u","v"],["C"]])
+    graph=T.DependencyIndex()
+    for (id,paths) in rules
+        T.register_consumer!(graph,id,(kind=:verification,proof_paths=paths,);reads=id=="C" ? ["v"] : String[])
+    end
+    T.track_reads!(graph,"dispatch",["A","D"])
+    for mask in 0:31
+        lost=[r for (i,r) in pairs(roots) if !iszero(mask & (1<<(i-1)))]
+        live=Set(setdiff(roots,lost))
+        prior=-1
+        while prior!=length(live)
+            prior=length(live)
+            for (id,paths) in rules
+                id=="C" && "v" ∉ live && continue
+                any(p->issubset(p,live),paths) && push!(live,id)
+            end
+        end
+        issubset(["A","D"],live) && push!(live,"dispatch")
+        expected=setdiff(union(Set(roots),keys(rules),["dispatch"]),live)
+        batch=deepcopy(graph)
+        @test Set(T.invalidate_dependents!(batch,lost))==expected
+        stepwise=deepcopy(graph)
+        for root in reverse(lost)
+            T.invalidate_dependents!(stepwise,[root])
+        end
+        @test stepwise.invalid==expected
+    end
+end
