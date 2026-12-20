@@ -29,7 +29,10 @@ struct MotionExample
     after::Matrix{UInt8}
     previous_actions::Vector{Int}
     previous_transients::Union{Nothing,Set{UInt8}}
-    function MotionExample(event,before_id,action,before,after,history,transients)
+    click::Union{Nothing,Pixel}
+    function MotionExample(event,before_id,action,before,after,history,transients,click=nothing)
+        isnothing(click) || action===6 && click isa Pixel && all(coord,click) ||
+            throw(ArgumentError("Unbound click coordinates"))
         # Preserve the raw command ledger, but never let an association
         # prefix or a contrast signature join across a reset or ACTION7.
         inputs=if guard_command(action)
@@ -39,7 +42,7 @@ struct MotionExample
             Int[]
         end
         new(event,before_id,action,before,after,inputs,
-            settled_commands(inputs,1) ? transients : nothing)
+            settled_commands(inputs,1) ? transients : nothing,click)
     end
 end
 
@@ -91,9 +94,11 @@ function motion_example(previous, current; history=Int[],previous_regions=nothin
     current.event["before_ref"] == previous.event["event_id"] || error("Invalid motion predecessor")
     length(previous.observation.frames) > 0 && length(current.observation.frames) > 0 ||
         error("Missing public frames")
-    return MotionExample(current.event["event_id"], previous.event["event_id"], current.observation.action["id"],
+    command=current.observation.action
+    click=command["id"]==6 && haskey(command,"x") && haskey(command,"y") ? (command["x"],command["y"]) : nothing
+    return MotionExample(current.event["event_id"], previous.event["event_id"], command["id"],
         last(previous.observation.frames), last(current.observation.frames), collect(Int, history),
-        isnothing(previous_regions) ? receipt_transient_colors(previous.observation.frames) : previous_regions.transients)
+        isnothing(previous_regions) ? receipt_transient_colors(previous.observation.frames) : previous_regions.transients,click)
 end
 
 anchor(shape) = (minimum(first, shape), minimum(cell -> cell[2], shape))

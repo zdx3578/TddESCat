@@ -9,7 +9,7 @@ from scripts.v14_public_prefix import continuous_history, public_blob, read_publ
 from tests.bench.v14_program_process import Evidence, order_read, verify
 
 
-def original_prefixes(public, sample):
+def original_prefixes(public, sample, frames=None):
     """Reconstruct causal inputs from the ordered receipts, ignoring the operation's own history."""
     previous = prior = None
     history = []
@@ -22,6 +22,10 @@ def original_prefixes(public, sample):
                and event["completion"] == "confirmed" and response["game_id"] == sample["game"]
                and response["action_input"]["id"] == action, "Incorrect original order prefix")
         result[ref] = (action, list(history) if 1 <= action <= 6 else [])
+        if frames is not None and prior:
+            command = event["action"]
+            click = [command["x"], command["y"]] if action == 6 else None
+            frames[ref] = prior["frame"][-1], click
         if prior is not None and continuous_history(event, prior, response):
             history.append(str(action))
         else:
@@ -31,7 +35,7 @@ def original_prefixes(public, sample):
 
 
 def check_prefixes(info, originals):
-    verify(info["order_schema"] == 5, "Legacy order does not certify a continuous prefix")
+    verify(info["order_schema"] in (5, 6), "Legacy order does not certify a continuous prefix")
     verified = set()
     for row in info["input"]["contents"]["rows"]:
         value = row["value"]
@@ -79,7 +83,8 @@ def audit(root, originals=None):
         sample = json.loads(path.read_bytes())
         verify(sample["game"] == path.parent.name, "Different public game")
         if originals:
-            prefixes = original_prefixes(originals / sample["game"] / sample["game"] / "public", sample)
+            frames = {}
+            prefixes = original_prefixes(originals / sample["game"] / sample["game"] / "public", sample, frames)
             seen = set()
         checked = dynamic = 0
         for receipt in sorted((path.parent / "learning" / "operations").glob("*.json")):
@@ -91,7 +96,24 @@ def audit(root, originals=None):
             order_read(info, evidence, {}, sample["seq"], entry["cutoff"])
             if originals:
                 seen.update(check_prefixes(info, prefixes))
-            if info.get("order_schema") in (4, 5):
+                if info.get("context") is not None:
+                    from tests.bench.v21_order_context import original_context, original_peers
+
+                    ctx = info["context"]
+                    cells = {r["bindings"]["instance"]: r["value"]["known"] for r in
+                             info["input"]["contents"]["rows"] if r["value"]["axis"] == "object"}
+                    peers = {r["bindings"]["instance"]: r["value"]["possible"] for r in
+                             info["input"]["contents"]["rows"] if r["value"]["axis"] == "attribute"}
+                    for name, r in zip(ctx["tested"], ctx["readings"], strict=True):
+                        grid, click = frames[info["eligible"][name]]
+                        verify(click == r["click"] and original_context(grid, cells[name], r["origin"]) == r["entries"],
+                               "Directional evidence differs from the original public predecessor")
+                        verify(original_peers(grid, cells[name], r["origin"]) == peers[name],
+                               "Lost a public component or changed its relative location")
+                    counts.update("used_"+ctx["predicates"][k-1]["op"] for k in ctx["used"])
+                    counts["context_queries"] += 1
+                    counts["context_"+ctx["status"]] += 1
+            if info.get("order_schema") in (4, 5, 6):
                 compare_selection(counts, info)
             checked += 1
             dynamic += int(len(info["requests"]) > 6)

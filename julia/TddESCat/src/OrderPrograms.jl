@@ -129,6 +129,8 @@ function projection_contrasts(orders,ids,ref)
     return result()
 end
 
+include("OrderContext.jl")
+
 function distinguishing_projection(orders,ids,ref)
     columns=projection_contrasts(orders,ids,ref).selected
     return isempty(columns) ? nothing : incidence_projection(columns)

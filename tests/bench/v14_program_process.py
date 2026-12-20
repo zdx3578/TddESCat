@@ -2222,7 +2222,8 @@ def order_read(info, state, ref, sequence, cutoff):
 
 def _replay_order(info, state, ref, sequence, cutoff):
     schema = info.get("order_schema", 1)
-    verify(type(schema) is int and schema in (1, 2, 3, 4, 5), "Unknown order receipt schema")
+    verify(type(schema) is int and schema in (1, 2, 3, 4, 5, 6), "Unknown order receipt schema")
+    verify(("context" in info) == (schema == 6), "Missing contextual reader contract")
     verify(info.get("role_semantics") == ("present-or-unbound" if schema >= 3 else None),
            "Missing or incompatible role semantics")
     checkpoint, groups, closed, by_group, postings = _checked_order_index(
@@ -2267,7 +2268,15 @@ def _replay_order(info, state, ref, sequence, cutoff):
     ranked = info["ranked"]
     projected = {row["instance"] for (axis, _), rows in zip(groups, known) if axis not in _ORDER_VIEWS
                  for row in rows}
-    priorities = [(v not in exact, v not in functional, v not in projected) for v in ranked]
+    contexts = {}
+    if schema == 6:
+        from tests.bench.v21_order_context import replay_context
+
+        instances = defaultdict(dict)
+        for r in checkpoint["rows"]:
+            instances[r["bindings"]["instance"]][r["value"]["axis"]] = r
+        contexts = replay_context(info, instances)
+    priorities = [(v not in exact, v not in functional, v not in projected, contexts.get(v, 1)) for v in ranked]
     verify(sorted(ranked) == sorted(info["eligible"]) and priorities == sorted(priorities),
            "Production association recall discarded or misranked a matching instance")
     for axis in _ORDER_VIEWS:

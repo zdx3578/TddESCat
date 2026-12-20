@@ -701,7 +701,8 @@ function index_association!(index,example;identity=nothing)
         if haskey(index.entries,ref)
             prior = index.entries[ref]
             prior.sample.before == example.sample.before && prior.sample.after == example.sample.after &&
-                prior.sample.action == example.sample.action || error("Changed public event identity")
+                prior.sample.action == example.sample.action && prior.sample.click==example.sample.click ||
+                error("Changed public event identity")
             prior.verdict==example.verdict && prior.sample.previous_actions==example.sample.previous_actions && return index
             invalidate_order_read!(index.orders,ref)
         end
@@ -794,6 +795,7 @@ function recall_associations(index,current)
         ids=copy(get(index.ports,association_domain_port(current),String[]))
         contrasts=Ref{NamedTuple}()
         projection=refresh_projection!(index.orders,ids,association_instance(index,current);report=contrasts)
+        context=order_context(index,ids,contrasts[])
         views=isnothing(projection) ? collect(r) : [values(r)...,projection]
         all_axes = query(views)
         exact = Set(row["instance"] for row in all_axes.rows)
@@ -804,7 +806,8 @@ function recall_associations(index,current)
         projected=isnothing(projection) ? Set{String}() :
             Set(row["instance"] for row in query((projection,)).rows)
         score(id) = count(hint->id in get(index.inverse_features,hint,()),support.hints)
-        sort!(ids;by=id->(id ∉ exact,id ∉ functional,id ∉ projected,-score(id),id))
+        context_order(id)=isnothing(context) ? 1 : get(context.ranks,id,1)
+        sort!(ids;by=id->(id ∉ exact,id ∉ functional,id ∉ projected,context_order(id),-score(id),id))
         record_operation!("orders","recall",length(index.orders.records)+length(ids)) do
             checkpoint = order_checkpoint(index.orders)
             postings=NamedTuple[]
@@ -815,7 +818,7 @@ function recall_associations(index,current)
                 push!(postings,(;axis=String(request.axis),request.domain,atom,digest,
                     records=sort!(collect(posting_ids))))
             end
-            (;order_schema=5,role_semantics="present-or-unbound",contrasts=contrasts[],input=checkpoint,postings,requests=[order_material(v) for v in views],known=all_axes.rows,
+            (;order_schema=6,role_semantics="present-or-unbound",contrasts=contrasts[],context,input=checkpoint,postings,requests=[order_material(v) for v in views],known=all_axes.rows,
                 unknown=all_axes.unknown,missing=all_axes.missing,shared_conflict=all_axes.conflict,
                 reads=sort!(all_axes.reads),
                 ranked=ids,eligible=Dict(id=>index.entries[id].sample.event_id for id in ids),
