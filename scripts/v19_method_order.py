@@ -100,9 +100,12 @@ def checked_generator(problem, audit, expected, budget=10000):
     if body["solver"] == "learned":
         rule = body["rule"]
         required = [i for i, (a, b) in enumerate(product((False, True), repeat=2), 1) if all((a, b)) != a]
+        expected_rule = dict(version=1, condition=required, reader=dict(kind="all", threshold=1),
+                             method=rule["method"])
+        if rule["version"] == 2:
+            expected_rule.update(version=2, scope="equal_rows")
         if (not isinstance(rule["method"], str) or len(rule["method"]) != 64
-                or canonical(rule) != canonical(dict(version=1, condition=required,
-                    reader=dict(kind="all", threshold=1), method=rule["method"]))):
+                or canonical(rule) != canonical(expected_rule)):
             raise ValueError("Incompatible learned deletion rule")
     for field in ("comparisons", "quantifiers", "recoveries"):
         ops = body[field]
@@ -131,9 +134,11 @@ def checked_generator(problem, audit, expected, budget=10000):
         if body["solver"] == "original" or not all(rows):
             calls.append(dict(mode="original", rows=len(rows), answer=raw))
         else:
-            key = tuple(sorted((r for r in set(rows) if not any(set(s) < set(r) for s in rows)),
+            copies = body.get("rule", {}).get("scope") == "equal_rows"
+            key = tuple(sorted((r for r in set(rows) if copies or not any(set(s) < set(r) for s in rows)),
                                key=lambda r: (len(r), r)))
-            recovery = [next(i for i, s in enumerate(key, 1) if set(s) <= set(r)) for r in rows]
+            recovery = [key.index(r)+1 if copies else next(i for i, s in enumerate(key, 1)
+                                                          if set(s) <= set(r)) for r in rows]
             calls.append(dict(mode=body["solver"], hit=key in seen, minima=key, recovery=recovery, answer=raw))
             hits += int(key in seen)
             seen.add(key)

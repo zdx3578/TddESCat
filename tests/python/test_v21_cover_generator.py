@@ -50,6 +50,17 @@ class CoverGeneratorTest(unittest.TestCase):
         fixture = json.loads(Path(os.environ["TDDE_PUBLICATION_CASES"]).read_bytes())
         record, groups = fixture["record"], fixture["groups"]
         checked_revision_window(record, groups, {})
+        if "same" in fixture:
+            repeated = fixture["same"]
+            checked_revision_window(repeated, groups, {})
+            stolen = copy.deepcopy(repeated)
+            stolen["discovery"]["generator"]["version"] = 1
+            with self.assertRaises(ValueError):
+                checked_revision_window(stolen, groups, {})
+            forged = copy.deepcopy(repeated)
+            forged["discovery"]["generator"]["proposal"]["evidence"]["trials"][1]["counterexample"] = None
+            with self.assertRaises(ValueError):
+                checked_revision_window(forged, groups, {})
         for key, value in (("revision", True), ("frozen", True), ("raw_cutoff", "stale")):
             with self.assertRaises(ValueError):
                 checked_revision_window(dict(record, **{key: value}), groups, {})

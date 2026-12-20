@@ -47,12 +47,33 @@ def replay_trials(roots, max_pairs=2048):
     return dict(status="observed", trials=trials, work=work)
 
 
+def replay_repetitions(roots):
+    trials = []
+    for root in roots:
+        rows = root["rows"]
+        if (len(rows) < 2 or not rows[0] or any(r != rows[0] for r in rows)
+                or root["reader"] != dict(kind="all", threshold=1)):
+            raise ValueError("Unwitnessed repeated obligation")
+        for keep, drop in ((1, 2), (None, 1)):
+            # A universal reader accepts the empty conjunction. A remaining
+            # copy still rejects the empty selection.
+            reachable = {(bool(x) if keep else True, bool(x)) for x in ([], rows[0])}
+            losses = [v for v in reachable if all(v) != v[0]]
+            trials.append(dict(id=root["id"], reader=root["reader"], keep=keep, drop=drop,
+                               feasible=[v in reachable for v in product((False, True), repeat=2)],
+                               accepted=not losses, counterexample=[] if losses else None))
+    return dict(status="observed", trials=trials, work=len(trials))
+
+
 def checked_deletion(samples, method):
     roots = sorted(set.intersection(*({s["id"] for s in samples if s["accepted"] is status}
                                      for status in (True, False))))
     reader = samples[0]["reader"]
     required = truth_losses(reader)
     body = dict(version=1, interface=interface(), condition=required)
+    repeated = any(s["keep"] is None for s in samples)
+    if repeated:
+        body.update(version=2, scope="equal_rows")
     if (len(roots) < 2 or method["status"] != "generated" or method["roots"] != roots
             or canonical(method["body"]) != canonical(body) or method["definition"] != digest(body)
             or any(s["keep"] == s["drop"] or truth_losses(s["reader"]) != required
@@ -61,7 +82,10 @@ def checked_deletion(samples, method):
     if any(not any(not s["accepted"] and [i for i in required if s["feasible"][i-1]] == [col]
                    for s in samples) for col in required):
         raise ValueError("Missing counterexample to a weaker edit")
-    return dict(version=1, reader=reader, condition=required, method=digest(body))
+    rule = dict(version=body["version"], reader=reader, condition=required, method=digest(body))
+    if repeated:
+        rule["scope"] = "equal_rows"
+    return rule
 
 
 def checked_controls(problem, controls, rule, knowledge, budget=10000):
@@ -91,7 +115,8 @@ def revision_roots(record, groups):
             if digest(source["material"]) != source["definition"]:
                 raise ValueError("Revision source was replaced")
             materials.append(source["material"])
-    pool = []
+    pool, repeated, pair = [], [], []
+    allow_copies = record["discovery"]["generator"]["version"] == 2
     for m in materials:
         if ("receipt" not in m or "role_cover" in m["receipt"]
                 or m["family"] not in ("numeric_guard", "count_decoder")):
@@ -101,17 +126,26 @@ def revision_roots(record, groups):
         if None in ancestry:
             continue
         rows = [r["columns"] for r in m["proof"]["requirements"]]
-        if (not 2 <= len(rows) <= 64 or any(not row or sorted(set(row)) != row for row in rows)
-                or not any(set(k) < set(d) for k in rows for d in rows)):
+        if not 2 <= len(rows) <= 64 or any(not row or sorted(set(row)) != row for row in rows):
+            continue
+        copies = all(r == rows[0] for r in rows)
+        if copies and (not allow_copies or pair):
+            continue
+        if not copies and not any(set(k) < set(d) for k in rows for d in rows):
             continue
         identity = digest(m)
         root = dict(id=identity, reads=reads, groups=sorted(ancestry), reader=dict(kind="all", threshold=1),
                     owner=f"discovery-source/{m['family']}/{identity}", rows=rows)
-        for prior in pool:
+        selected = repeated if copies else pool
+        for prior in selected:
             if ancestry.isdisjoint(prior["groups"]):
-                return [prior, root]
-        pool.append(root)
-    return pool[:1]
+                if not copies:
+                    return [prior, root]
+                pair = [prior, root]
+                break
+        if not any(p["groups"] == root["groups"] for p in selected):
+            selected.append(root)
+    return pair or pool[:1] or repeated[:1]
 
 
 def checked_proposal(record, groups):
@@ -120,7 +154,7 @@ def checked_proposal(record, groups):
     parent = digest(generator_body())
     if (record["phase"] != "settled" or record["frozen"] or discovery["version"] != 5
             or certificate["parent"] != parent or type(certificate["version"]) is not int
-            or certificate["version"] != 1):
+            or certificate["version"] not in (1, 2)):
         raise ValueError("Changed generator parent or eligibility")
     actual = certificate["proposal"]
     if record["cognition"]["open"]:
@@ -131,7 +165,8 @@ def checked_proposal(record, groups):
     roots = revision_roots(record, groups)
     expected = dict(version=1, parent=parent, scope=scope, roots=roots, status="insufficient_roots")
     if len(roots) == 2:
-        evidence = replay_trials(roots)
+        copies = all(len({tuple(row) for row in r["rows"]}) == 1 for r in roots)
+        evidence = replay_repetitions(roots) if copies else replay_trials(roots)
         expected.update(evidence=evidence, status=evidence["status"])
         if evidence["status"] == "observed":
             samples = evidence["trials"]

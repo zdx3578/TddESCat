@@ -67,6 +67,38 @@ function deletion_trials(roots;max_pairs=2048)
     return (;status=:observed,trials,work)
 end
 
+# For a repeated nonempty obligation the quotient has two reachable truth
+# values. Try erasing one copy, then the final copy. The latter has a
+# concrete counterexample, the empty selection. No fabricated row is added.
+function repetition_trials(roots)
+    trials=NamedTuple[]
+    for root in roots
+        rows=root.rows
+        root.reader==cover_reader() && length(rows)>=2 && allequal(rows) && !isempty(first(rows)) ||
+            throw(ArgumentError("Expected one repeated universal obligation"))
+        for (keep,drop) in ((1,2),(nothing,1))
+            feasible=fill(false,4)
+            counterexample=nothing
+            # Representatives of the two exact classes of selections.
+            for selected in (Int[],[first(first(rows))])
+                k=isnothing(keep) || !isdisjoint(rows[keep],selected)
+                d=!isdisjoint(rows[drop],selected)
+                feasible[1+2*k+d]=true
+                if observe_rows(root.reader,(k,d))!=observe_rows(root.reader,(k,))
+                    counterexample=selected
+                end
+            end
+            push!(trials,(;root.id,root.reader,keep,drop,feasible=Tuple(feasible),
+                accepted=isnothing(counterexample),counterexample))
+        end
+    end
+    return (;status=:observed,trials,work=length(trials))
+end
+
+function revision_trials(roots)
+    return all(r->allequal(r.rows),roots) ? repetition_trials(roots) : deletion_trials(roots)
+end
+
 # Anti-unify occurrence references over the whole edit, reusing one
 # variable whenever two ports have the same image in every derivation.
 function deletion_interface(successes)
@@ -103,7 +135,10 @@ function deletion_definition(samples)
     choices=[a for a in proof.alternatives if all(r->changed_readings(r.reader)==a.selected,samples)]
     isempty(choices) && return (;status=:incomplete_condition,proof)
     condition=Tuple(first(choices).selected)
-    body=(;version=1,interface,condition)
+    # Erasing the last row never witnesses directional containment. Restrict
+    # such a rule to equal rows, even when the truth table generalizes.
+    body=any(r->isnothing(r.keep),negative) ? (;version=2,interface,condition,scope=:equal_rows) :
+        (;version=1,interface,condition)
     return (;status=:generated,body,definition=response_digest(body),proof,roots=sort!(independent))
 end
 
@@ -140,19 +175,29 @@ function emit_deletion_rule(method,reader)
     else
         get(b,:condition,nothing)
     end
-    condition==need && b.version===1 || return nothing
+    repeated=b.version===2 && get(b,:scope,nothing)===:equal_rows && reader==cover_reader()
+    condition==need && (b.version===1 || repeated) || return nothing
     b.interface==(before=(1,2),interface=(1,),after=(1,),restore=(1,2),check=(1,2),distinct=true) ||
         return nothing
-    return (;version=1,reader,condition,method=method.definition)
+    return repeated ? (;version=2,reader,condition,method=method.definition,scope=:equal_rows) :
+        (;version=1,reader,condition,method=method.definition)
 end
 
+valid_deletion_scope(rule)=(rule.version===1 && !hasproperty(rule,:scope)) ||
+    (rule.version===2 && get(rule,:scope,nothing)===:equal_rows && rule.reader==cover_reader())
+
 function apply_deletion_rule(rule,rows)
-    rule.version===1 && rule.condition==Tuple(changed_readings(rule.reader)) ||
+    valid_deletion_scope(rule) && rule.condition==Tuple(changed_readings(rule.reader)) ||
         throw(ArgumentError("Changed deletion scope"))
     sets=BitSet.(rows)
     t=rule.reader.threshold
     unsatisfied=findall(s->length(s)<t,sets)
     order=sortperm(sets;lt=guard_clause_less)
+    if rule.version===2
+        kept=unique(i->sets[i],order)
+        positions=Dict(sets[i]=>k for (k,i) in pairs(kept))
+        return (;kept,recovery=[positions[s] for s in sets],unsatisfied)
+    end
     keep=trues(length(rows))
     for j in reverse(order)
         for i in order

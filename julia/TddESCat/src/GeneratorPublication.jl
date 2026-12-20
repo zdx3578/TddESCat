@@ -4,6 +4,8 @@ const GENERATOR_SETTLEMENT=Base.ScopedValues.ScopedValue{Union{Nothing,String}}(
 
 function revision_roots(materials,groups)
     candidates=NamedTuple[]
+    repeated=NamedTuple[]
+    pair=nothing
     for m in materials
         haskey(m,"receipt") && !haskey(m["receipt"],"role_cover") || continue
         m["family"] in ("numeric_guard","count_decoder") || continue
@@ -13,17 +15,23 @@ function revision_roots(materials,groups)
         refs=sort!(String[origins...])
         rows=[Int[r["columns"]...] for r in m["proof"]["requirements"]]
         2<=length(rows)<=64 && all(r->!isempty(r) && issorted(r) && allunique(r),rows) || continue
-        # Universal coverage with no proper inclusion can never teach
-        # a directional implication. Exclude it before testing row pairs.
         unique_rows=unique(rows)
-        any(a->any(b->length(a)<length(b) && issubset(a,b),unique_rows),unique_rows) || continue
+        copies=length(unique_rows)==1
+        copies && !isnothing(pair) && continue
+        copies || any(a->any(b->length(a)<length(b) && issubset(a,b),unique_rows),unique_rows) || continue
         id=response_digest(m)
         root=(;id,reads,groups=refs,owner=method_owner(m["family"],id),reader=cover_reader(),rows)
-        for prior in candidates
-            isdisjoint(prior.groups,refs) && return [prior,root]
+        pool=copies ? repeated : candidates
+        for prior in pool
+            isdisjoint(prior.groups,refs) || continue
+            !copies && return [prior,root]
+            pair=[prior,root]
+            break
         end
-        push!(candidates,root)
+        any(r->r.groups==refs,pool) || push!(pool,root)
     end
+    isnothing(pair) || return pair
+    isempty(candidates) && !isempty(repeated) && return [first(repeated)]
     return isempty(candidates) ? NamedTuple[] : [first(candidates)]
 end
 
@@ -44,7 +52,7 @@ function propose_cover_revision(materials,groups,scope)
     roots=revision_roots(materials,groups)
     prefix=(;version=1,parent=base.definition,scope,roots)
     length(roots)==2 || return (;prefix...,status=:insufficient_roots)
-    evidence=deletion_trials(roots)
+    evidence=revision_trials(roots)
     evidence.status==:observed || return (;prefix...,status=evidence.status,evidence)
     method=deletion_definition(evidence.trials)
     rule=emit_deletion_rule(method,cover_reader())
@@ -70,7 +78,7 @@ function verify_cover_proposal(record,groups,invalid,game)
     d=record["discovery"]
     p=d["generator"]["proposal"]
     p["status"]=="proposed" || return :no_proposal
-    d["version"]===5 && d["generator"]["version"]===1 && record["game"]==game &&
+    d["version"]===5 && d["generator"]["version"]===2 && record["game"]==game &&
         record["phase"]=="settled" && !record["frozen"] && isempty(record["cognition"]["open"]) ||
         return :ineligible
     p["parent"]==cover_generator().definition || return :stale_parent
@@ -179,7 +187,7 @@ function published_revision_probe(store,run,learned,tasks,interventions,sources,
         append!(refs,[ref for s in sources for ref in [s.event;s.reads]])
         incoming=[confirmation_group(groups,id) for id in refs]
         (nothing in incoming || !isdisjoint(incoming,blocked)) && continue
-        evidence=deletion_trials(revision_roots(revision_materials(record["discovery"]["sources"],
+        evidence=revision_trials(revision_roots(revision_materials(record["discovery"]["sources"],
             record["interventions"]),groups))
         method=deletion_definition(evidence.trials)
         for task in tasks
@@ -198,5 +206,5 @@ function generator_diagnosis(store,run,scope,learned,sources,interventions,tasks
     materials=revision_materials(inputs["sources"],inputs["observed"])
     proposal=isempty(open) ? propose_cover_revision(materials,run.state.confirmations.seen,scope) : (;status=:open_receipts)
     probe=published_revision_probe(store,run,learned,tasks,interventions,sources,scope.game)
-    return (;version=1,parent=cover_generator().definition,proposal,probe)
+    return (;version=2,parent=cover_generator().definition,proposal,probe)
 end

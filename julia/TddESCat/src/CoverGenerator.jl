@@ -20,7 +20,7 @@ function compile_cover_generator(generator,method,order,reverse_order)
     (g.solver==:learned)==!isnothing(rule) || throw(ArgumentError("Missing or unused row program"))
     if !isnothing(rule)
         rule.reader==cover_reader() && rule.condition==Tuple(changed_readings(rule.reader)) &&
-            rule.version===1 || throw(ArgumentError("Incompatible deletion proof"))
+            valid_deletion_scope(rule) || throw(ArgumentError("Incompatible deletion proof"))
     end
     for (used,legal) in ((g.comparisons,(:different,:equal)),(g.quantifiers,(:all,:any)),
                          (g.recoveries,(:strategy,:requirement)))

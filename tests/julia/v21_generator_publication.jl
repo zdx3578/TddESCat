@@ -17,11 +17,36 @@ using Test,TddESCat
     shared=merge(groups,Dict("before-a"=>"before-b"))
     @test T.propose_cover_revision(inputs,shared,scope).status==:insufficient_roots
     @test T.propose_cover_revision(inputs,Dict{String,String}(),scope).status==:insufficient_roots
-    generator=(;version=1,parent=T.cover_generator().definition,proposal=p,probe=(;status=:missing_knowledge))
+    generator=(;version=2,parent=T.cover_generator().definition,proposal=p,probe=(;status=:missing_knowledge))
     record=wire((;id="w",game="scope",phase="settled",frozen=false,source_sequence=5,raw_cutoff="end",
         revision=false,cognition=(;open=Dict()),discovery=(;version=5,sources,generator,learning="insufficient_sources"),
         interventions=[],previous_record=nothing))
     @test T.verify_cover_proposal(record,groups,Set(),"scope")==:comparison
+    legacy=deepcopy(record)
+    legacy["discovery"]["generator"]["version"]=1
+    @test T.verify_cover_proposal(legacy,groups,Set(),"scope")==:ineligible
+    function repeated_sample(event,column)
+        rows=fill([column],15)
+        return (;event,reads=["before-"*event],receipt=(;phase=1),family="numeric_guard",
+            proof=T.minimal_distinction_cover(rows),pairs=[[(0,1)] for r in rows])
+    end
+    copies=wire([repeated_sample("a",1),repeated_sample("b",1)])
+    rpt=T.propose_cover_revision(copies,groups,scope)
+    @test rpt.status==:proposed && rpt.child.body.rule.scope==:equal_rows
+    @test rpt.evidence.work==4 && all(r->r.accepted || r.counterexample==[],rpt.evidence.trials)
+    @test T.propose_cover_revision(copies,shared,scope).status==:insufficient_roots
+    same=deepcopy(record)
+    same["discovery"]["sources"]=copies
+    same["discovery"]["generator"]["proposal"]=wire(rpt)
+    @test T.verify_cover_proposal(same,groups,Set(),"scope")==:comparison
+    @test T.verify_cover_proposal(same,groups,Set(["before-b"]),"scope")==:withdrawn
+    rows=[[1,2],[1],[1],[2],[1,2]]
+    reduced=T.apply_deletion_rule(rpt.child.body.rule,rows)
+    @test reduced.kept==[2,4,1] && reduced.recovery==[3,1,1,2,3]
+    memo=T.CoverSolves()
+    answer=T.checked_cover_solve!(memo,rows,collect(1:5),:learned,rpt.child.body.rule)
+    @test answer==T.minimal_distinction_cover(rows)
+    @test only(memo.receipts).minima==[[1],[2],[1,2]]
     for field in ("frozen","revision")
         r=merge(record,Dict(field=>true))
         @test T.verify_cover_proposal(r,groups,Set(),"scope")!=:comparison
@@ -79,7 +104,7 @@ using Test,TddESCat
         end
     end
     if haskey(ENV,"TDDE_PUBLICATION_CASES")
-        T.atomic_json(ENV["TDDE_PUBLICATION_CASES"],(;record,groups,claimed=held.next,held.results,
+        T.atomic_json(ENV["TDDE_PUBLICATION_CASES"],(;record,groups,same,claimed=held.next,held.results,
             retired,withdrawals=stage(held.next,Set(["a"])).results))
     end
 end
