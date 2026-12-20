@@ -98,12 +98,31 @@ def component_relations(frame, grouping, connectivity, binding, count_domain):
         return None, {}
     ids = owners(support)
     groups = list(range(len(parts)))
+    interpretation = binding.get("grouping")
+    members = []
     if count_domain is None:
-        if not ids:
+        if interpretation is not None:
+            if (interpretation["phase"] != "before" or interpretation["event"] != binding.get("before")
+                    or not interpretation["members"]):
+                raise ValueError("Member source escaped its before-frame")
+            for part in interpretation["members"]:
+                points = {(x, y) for x, y, color in part if (x, y) in owner and frame[y][x] == color}
+                if not points or len(points) != len(part) or points in members:
+                    raise ValueError("Invalid member binding")
+                members.append(points)
+            union = set().union(*members)
+            if len(union) != len(support) or union != {(x, y) for x, y, c in support
+                                                      if (x, y) in owner and frame[y][x] == c}:
+                raise ValueError("Member coverage changed")
+            subject = len(parts)
+        elif not ids:
             return None, {}
-        subject = next(iter(ids)) if len(ids) == 1 else len(parts)
-        for i in ids:
-            groups[i] = subject
+        else:
+            subject = next(iter(ids)) if len(ids) == 1 else len(parts)
+            if len(ids) > 1:
+                members = [parts[i][1] for i in sorted(ids)]
+            for i in ids:
+                groups[i] = subject
     else:
         if binding.get("count_domain") != count_domain or "members" not in binding:
             return None, {}
@@ -125,6 +144,23 @@ def component_relations(frame, grouping, connectivity, binding, count_domain):
             if other is not None and groups[index] != groups[other]:
                 edges.update(((groups[index], groups[other]), (groups[other], groups[index])))
     tables = {"color": {(groups[i], color) for i, (color, _) in enumerate(parts)}, "adjacent": edges}
+    if members:
+        union = set().union(*members)
+        directions = offsets + [(-dx, -dy) for dx, dy in offsets]
+        tables.update({"member": set(), "member-color": set(), "member-contact": set()})
+        for points in members:
+            key = "member-" + digest(sorted((x, y, frame[y][x]) for x, y in points))
+            tables["member"].add((subject, key))
+            for x, y in points:
+                tables["member-color"].add((key, frame[y][x]))
+                if interpretation is not None:
+                    tables["color"].add((subject, frame[y][x]))
+                for dx, dy in directions:
+                    target = x + dx, y + dy
+                    if target in owner and target not in union:
+                        tables["member-contact"].add((key, frame[y + dy][x + dx]))
+                        if interpretation is not None:
+                            edges.add((subject, owner[target]))
     if count_domain is not None:
         edges.update({(subject, j) for i, j in edges if i in ids and j not in ids})
         tables.update({"count-domain": {(subject,)}, "member": {(subject, i) for i in ids}})
@@ -209,6 +245,8 @@ def guard_method_replay(packet, candidate, frame, binding, components):
     grouping = components(frame, domain is None and connectivity == 8)
     subject, tables = component_relations(frame, grouping, connectivity, binding, domain)
     if subject is None:
+        return "unknown_truth"
+    if "same_member_contact" in candidate.get("generators", ()) and f"member-contact-{connectivity}" not in tables:
         return "unknown_truth"
     ops, defs = guard_registry(packet, candidate["entry"])
     root = candidate["entry"]["definition"]["body"]

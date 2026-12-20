@@ -3794,6 +3794,14 @@ def check_partition_source(term, dispatch, earlier, receipt):
     if len(pieces)<2:
         raise ValueError("Partition source has no two surviving component overlaps")
     remainder=cells.difference(*pieces)
+    if "grouping" in w:
+        parts = pieces + ([remainder] if remainder else [])
+        members = sorted((sorted((x, y, ink) for x, y in part) for part in parts),
+                         key=lambda part: json.dumps(part, separators=(",", ":")))
+        parent_phase = phase + int(w["side"] == "merge")
+        source = w["event"] if parent_phase else w["before_ref"]
+        if w["grouping"] != semantic_digest(dict(event=source, phase=parent_phase, members=members)):
+            raise ValueError("Partition witness changed the grouping of its siblings")
     member=partition_member_points(term,cells)
     if (json.loads(term["shape"])!=[list(row) for row in template] or
             term["ref"]!="partition-role/"+semantic_digest([template,term["members"]]) or

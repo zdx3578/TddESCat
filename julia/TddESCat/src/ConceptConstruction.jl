@@ -1170,9 +1170,14 @@ end
 
 guard_context(frame,binding,source::AbstractString) = observed_relation_context(frame,binding,source)
 guard_context(frame,binding,::Nothing) = observed_relation_context(frame,binding,
-    semantic_hash([size(frame),frame_key(frame)]);episode="hypothetical-frame")
+    binding isa MotionBinding && !isnothing(binding.grouping) ? binding.grouping.event :
+        semantic_hash([size(frame),frame_key(frame)]);episode="hypothetical-frame")
 
 function observed_relation_context(frame,binding,event; slot=0,episode="visible-frame")
+    if binding isa MotionBinding && !isnothing(binding.grouping)
+        binding.grouping.event==event && binding.grouping.phase=="before" ||
+            throw(ArgumentError("Member interpretation escaped its before-frame"))
+    end
     views = [(connectivity,support_features(frame,binding;connectivity)) for connectivity in (4,8)]
     view = (binding isa CountRelationBinding ? "count-domain-" : "color-support-") *
         semantic_hash(relation_binding_identity(binding))
@@ -1185,14 +1190,47 @@ function observed_relation_context(frame,binding,event; slot=0,episode="visible-
             support.neighbor;event_reads=[event],domain_complete=true)
         observe_relation!(context,"color-" * string(connectivity),[BEFORE_ROLE_COLUMN,BEFORE_COLOR_COLUMN],
             support.colors;event_reads=[event],domain_complete=true)
-        if hasproperty(support,:membership) && !isnothing(support.subject)
-            observe_relation!(context,"member-" * string(connectivity),[BEFORE_ROLE_COLUMN,BEFORE_ROLE_COLUMN],
-                support.membership;event_reads=[event],domain_complete=true)
+        observe_relation!(context,"member-" * string(connectivity),[BEFORE_ROLE_COLUMN,BEFORE_ROLE_COLUMN],
+            get(support,:membership,Tuple{String,String}[]);event_reads=[event],domain_complete=!isnothing(support.subject))
+        if binding isa CountRelationBinding && !isnothing(support.subject)
             observe_relation!(context,"count-domain-" * string(connectivity),[BEFORE_ROLE_COLUMN],
                 [(support.subject,)];event_reads=[event],domain_complete=true)
+        elseif !(binding isa CountRelationBinding)
+            for (label,rows) in (("member-color-",get(support,:member_colors,Tuple{String,Int}[])),
+                                 ("member-contact-",get(support,:member_contacts,Tuple{String,Int}[])))
+                observe_relation!(context,label*string(connectivity),[BEFORE_ROLE_COLUMN,BEFORE_COLOR_COLUMN],
+                    rows;event_reads=[event],domain_complete=support.composite)
+            end
         end
     end
     return (; context,subjects,predictions=Dict{Tuple,NamedTuple}())
+end
+
+function member_contact_pairs(ctx,connectivity)
+    subject=ctx.subjects[connectivity]
+    atoms=ctx.context.atoms
+    edges=get(atoms,"member-"*string(connectivity),nothing)
+    (isnothing(edges) || isnothing(subject) || isempty(edges.rows)) && return nothing
+    colors=Dict{String,Vector{Int}}()
+    for (id,color) in keys(atoms["member-color-"*string(connectivity)].rows)
+        push!(get!(Vector{Int},colors,id),color)
+    end
+    members=Set(id for (parent,id) in keys(edges.rows) if parent==subject)
+    return Set((color,other) for (id,other) in keys(atoms["member-contact-"*string(connectivity)].rows)
+        if id in members for color in colors[id])
+end
+
+function member_contact_condition!(signature,connectivity,pair)
+    members=relation_atom!(signature,"member-"*string(connectivity),[BEFORE_ROLE_COLUMN,BEFORE_ROLE_COLUMN])
+    function selected(label,color)
+        a=relation_atom!(signature,label*string(connectivity),[BEFORE_ROLE_COLUMN,BEFORE_COLOR_COLUMN])
+        op=relation_operator!(signature,"SelectEqual",[a.sort],a.sort;layout=Dict("left"=>1,"value"=>color))
+        return (;term=Call(op,a.term),sort=a.sort)
+    end
+    # Join on the member before projecting to the whole.
+    witnessed=relation_join!(signature,selected("member-color-",first(pair)),selected("member-contact-",last(pair));
+        shared=[(0,0)],output=[0])
+    return relation_join!(signature,members,witnessed;shared=[(1,0)],output=[0])
 end
 
 function relation_condition!(signature,connectivity,pigment;slot=0,neighbor_count=nothing,membership=false,count_subject=membership)
@@ -2416,7 +2454,8 @@ function construct_relation(examples;index=AssociationIndex(),registered=false,o
     labelled=findall(e->e.verdict!=unknown_truth,recalled)
     count_subject = first(recalled).binding isa CountRelationBinding
     function test_candidate(connectivity,pigment;generator,neighbor_count=nothing,depth=1,membership=false,pattern=nothing)
-        query = !isnothing(pattern) ? count_conjunction!(signature,connectivity,pattern;membership,count_subject) :
+        query = generator=="same_member_contact" ? member_contact_condition!(signature,connectivity,pigment) :
+            !isnothing(pattern) ? count_conjunction!(signature,connectivity,pattern;membership,count_subject) :
             depth > 1 ? path_condition!(signature,connectivity,pigment,depth) : pigment isa Tuple ? conjoined_relation_condition!(signature,connectivity,pigment) :
             relation_condition!(signature,connectivity,pigment;neighbor_count,membership,count_subject)
         published_only && return
@@ -2446,6 +2485,17 @@ function construct_relation(examples;index=AssociationIndex(),registered=false,o
         counts = neighbor_pigments.(profiles)
         positive = findall(r->r.verdict==proven,recalled)
         negative = findall(r->r.verdict==disproven,recalled)
+        if !count_subject && !published_only && !isempty(negative) &&
+                !isdisjoint(counts[positive],counts[negative])
+            contact_sets=[member_contact_pairs(ctx,connectivity) for ctx in contexts]
+            if all(i->!isnothing(contact_sets[i]),labelled)
+                shared=reduce(intersect,contact_sets[positive])
+                for pair in sort!(collect(shared))
+                    any(i->pair in contact_sets[i],negative) && continue
+                    test_candidate(connectivity,pair;generator="same_member_contact")
+                end
+            end
+        end
         incidence = Dict((i,c)=>(isnothing(counts[i]) ? unknown_truth : counts[i][c+1]>0 ? proven : disproven) for i in eachindex(counts) for c in 0:15)
         seeds = [positive,([i] for i in positive)...]
         view = relational_factors(eachindex(counts),0:15,incidence,seeds)
@@ -2454,6 +2504,8 @@ function construct_relation(examples;index=AssociationIndex(),registered=false,o
         if count_subject
             source_operands=[merge(row,(count_domain=r.binding.instance,members=r.binding.members))
                 for (row,r) in zip(source_operands,recalled)]
+        elseif any(r->!isnothing(r.binding.grouping),recalled)
+            source_operands=[merge(row,(;r.binding.grouping)) for (row,r) in zip(source_operands,recalled)]
         end
         push!(factorizations,(;connectivity,operands=source_operands,view=factor_certificate(view,incidence,seeds)))
         if published_only

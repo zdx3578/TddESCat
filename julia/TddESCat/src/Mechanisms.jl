@@ -49,6 +49,18 @@ MotionExample(id,before_id,action,before,after,history) =
 struct MotionBinding
     support::MotionShape
     anchor::Pixel
+    grouping::Union{Nothing,NamedTuple}
+end
+MotionBinding(support,anchor)=MotionBinding(support,anchor,nothing)
+
+"""Bind one evidenced interpretation. Overlapping pieces retain their own identities."""
+function member_binding(frame,parts,event;phase="before")
+    isempty(event) && return nothing
+    members=sort!([sort(p) for p in parts];by=canonical_bytes)
+    (isempty(members) || !allunique(members) || any(p->isempty(p) || !allunique(p),members)) && return nothing
+    cells=sort!(unique!(reduce(vcat,members;init=ColorCell[])))
+    all(c->checkbounds(Bool,frame,c[2]+1,c[1]+1) && frame[c[2]+1,c[1]+1]==c[3],cells) || return nothing
+    return MotionBinding(cells,anchor(cells),(;event,phase,members))
 end
 
 struct CountRelationBinding
@@ -57,7 +69,8 @@ struct CountRelationBinding
     support::MotionShape
 end
 
-relation_binding_identity(binding::MotionBinding) = sort(binding.support)
+relation_binding_identity(binding::MotionBinding) = isnothing(binding.grouping) ?
+    sort(binding.support) : (;support=sort(binding.support),binding.grouping)
 relation_binding_identity(binding::CountRelationBinding) =
     [binding.instance,sort!([sort(member) for member in binding.members];by=canonical_bytes)]
 

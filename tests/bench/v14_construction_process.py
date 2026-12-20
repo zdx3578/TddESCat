@@ -52,9 +52,9 @@ def incidence(frame, grouping, support):
 
 
 def bound_incidence(frame, grouping, connectivity, binding):
-    if "count_domain" not in binding:
+    if "count_domain" not in binding and not binding.get("grouping"):
         return incidence(frame, grouping, binding["support"])
-    subject, tables = component_relations(frame, grouping, connectivity, binding, binding["count_domain"])
+    subject, tables = component_relations(frame, grouping, connectivity, binding, binding.get("count_domain"))
     if subject is None:
         return "?" * 16
     adjacent = {other for root, other in tables[f"adjacent-{connectivity}"] if root == subject}

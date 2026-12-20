@@ -383,6 +383,7 @@ function joint_bindings(factors;distinct=Tuple{String,String}[],max_work=typemax
             complete &= factor.complete
             rows = factor.rows
         end
+        complete &= all(bound_row,rows)
         i < start && continue
         extended = i == start ? completed_rows : Dict{String,Any}[]
         for j in (i == start ? prior_start : 1):length(frontier)
@@ -390,15 +391,19 @@ function joint_bindings(factors;distinct=Tuple{String,String}[],max_work=typemax
             for k in (i == start && j == prior_start ? candidate_start : 1):length(rows)
                 if work == max_work
                     state = Dict("factor"=>i,"prior"=>j,"candidate"=>k,"frontier"=>frontier,"rows"=>extended,"inputs"=>identity())
-                    answer = i == length(factors) && !conditional ? unique(extended) : Dict{String,Any}[]
+                    answer = i == length(factors) && !conditional ?
+                        unique(order_binding_key,filter(bound_row,extended)) : Dict{String,Any}[]
                     return (;rows=answer,complete=false,work,reads,conflict=nothing,
                         cursor=Dict("state"=>state,"stamp"=>semantic_hash(state)),remainder=(factor=i,reason=:work_limit))
                 end
                 work += 1
                 candidate = rows[k]
-                all(!haskey(prior,k) || isequal(prior[k],v) for (k,v) in candidate) || continue
+                all(!haskey(prior,k) || compatible_binding(prior[k],v) for (k,v) in candidate) || continue
+                # A declared, unread identity cannot witness a common member.
+                # Missing columns are ordinary free variables, not null identities.
+                bound_row(candidate) || continue
                 row = merge(prior,candidate)
-                any(haskey(row,a) && haskey(row,b) && isequal(row[a],row[b]) for (a,b) in distinct) && continue
+                any(haskey(row,a) && haskey(row,b) && order_binding_equal(row[a],row[b]) for (a,b) in distinct) && continue
                 push!(extended,row)
             end
         end
@@ -408,7 +413,7 @@ function joint_bindings(factors;distinct=Tuple{String,String}[],max_work=typemax
             return (;rows=extended,complete,work,reads,conflict,cursor=nothing,
                 remainder=complete ? nothing : (factor=i,reason=:open_domain))
         end
-        frontier = unique!(extended)
+        frontier = unique!(order_binding_key,extended)
     end
     missing = any(any(!haskey(row,a) || !haskey(row,b) for (a,b) in distinct) for row in frontier)
     missing && filter!(r->all(haskey(r,a) && haskey(r,b) for (a,b) in distinct),frontier)

@@ -242,6 +242,9 @@ function effect_guard_predictions(atoms,fragments,frame,history;transients=nothi
                 hasproperty(answers[id],:count_reads) && (row=merge(row,(count_reads=answers[id].count_reads,)))
                 hasproperty(answers[id],:join_reads) && (row=merge(row,(join_reads=answers[id].join_reads,)))
                 hasproperty(answers[id],:guard_program) && (row=merge(row,(guard_program=answers[id].guard_program,)))
+                if binding isa MotionBinding && !isnothing(binding.grouping)
+                    return merge(row,(;binding.grouping))
+                end
                 return binding isa CountRelationBinding ? merge(row,(count_domain=binding.instance,members=binding.members)) : row
             end
             return [(;tree=(;port=slot,definition=id),truth=answers[id].verdict,

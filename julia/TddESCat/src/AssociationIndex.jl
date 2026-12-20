@@ -441,7 +441,11 @@ function restore_orders(snapshot;digest=association_bucket)
         length(index.closed)==length(data["closed"]) && issubset(index.closed,keys(index.generations)) &&
         issubset(keys(index.domains),keys(index.generations)) || throw(ArgumentError("Invalid order generations"))
     for (id,row) in index.records
-        startswith(string(row.value.axis),"projection_") || continue
+        if isnothing(row.value.definition.program)
+            startswith(string(row.value.axis),"projection_") && throw(ArgumentError("Missing projection program"))
+            continue
+        end
+        incidence_columns(row.value.definition)
         instance=get(row.bindings,"instance",nothing)
         instance isa String && id==instance*"/"*String(row.value.axis) ||
             throw(ArgumentError("Invalid projected record identity"))
@@ -505,23 +509,47 @@ function full_region_members(frame,subject,groups,owner)
     return members
 end
 
-support_features(frame,binding::MotionBinding;connectivity=4) = support_features(frame,binding.support;connectivity)
+support_features(frame,binding::MotionBinding;connectivity=4) =
+    support_features(frame,binding.support;connectivity,grouping=binding.grouping)
 support_features(frame,binding::CountRelationBinding;connectivity=4) =
     support_features(frame,binding.support;connectivity,domain=binding.instance,members=binding.members)
 
-function support_features(frame, subject; connectivity=4,domain=nothing,members=())
+function member_incidence(frame,subject,pieces,cells,directions)
+    membership=Tuple{String,String}[]
+    pigments=Tuple{String,Int}[]
+    contacts=Set{Tuple{String,Int}}()
+    occupied=effect_points(cells)
+    for part in pieces
+        member="member-"*semantic_hash(part)
+        push!(membership,(subject,member))
+        for ink in unique(last.(part))
+            push!(pigments,(member,Int(ink)))
+        end
+        for (x,y,_) in part, (dx,dy) in directions
+            p=(x+dx,y+dy)
+            p in occupied && continue
+            checkbounds(Bool,frame,p[2]+1,p[1]+1) || continue
+            push!(contacts,(member,Int(frame[p[2]+1,p[1]+1])))
+        end
+    end
+    return (;membership,member_colors=pigments,member_contacts=sort!(collect(contacts)))
+end
+
+function support_features(frame, subject; connectivity=4,domain=nothing,members=(),grouping=nothing)
     components = color_components(frame,isnothing(domain) ? connectivity : 4)
     groups, owner = components.groups, components.owner
     role(i) = "role-" * string(i)
     separate_members = !isnothing(domain)
     subject_index = separate_members ? nothing : findfirst(==(subject),groups)
     region_roles = collect(eachindex(groups))
-    if isnothing(subject_index) && !separate_members
+    pieces=MotionShape[]
+    if isnothing(subject_index) && !separate_members && isnothing(grouping)
         members = full_region_members(frame,subject,groups,owner)
         if !isnothing(members)
             if length(members) == 1
                 subject_index = only(members)
             else
+                pieces=groups[collect(members)]
                 push!(groups, sort!(copy(subject)))
                 subject_index = length(groups)
                 for member in members
@@ -574,8 +602,29 @@ function support_features(frame, subject; connectivity=4,domain=nothing,members=
         return (;subject=subject_role,composite=false,hints,locations,neighbor=neighbors,colors,
             membership=[(subject_role,role(i)) for i in members_by_role])
     end
-    return (; subject=isnothing(subject_index) ? nothing : role(subject_index), composite, hints,locations,
-        neighbor=neighbors,colors)
+    if !isnothing(grouping)
+        verified=member_binding(frame,grouping.members,grouping.event;phase=grouping.phase)
+        if isnothing(verified) || verified.support!=sort(subject)
+            return (;subject=nothing,composite=false,hints=String[],locations,neighbor=neighbors,colors)
+        end
+        name="group-"*semantic_hash(grouping)
+        locations[name]=(0,0)
+        append!(colors,[(name,Int(c)) for c in unique(last.(subject))])
+        cells=effect_points(subject)
+        boundary=Set{Tuple{String,String}}()
+        for (x,y) in cells, (dx,dy) in directions
+            a,b=x+dx,y+dy
+            (a,b) in cells && continue
+            checkbounds(Bool,frame,b+1,a+1) || continue
+            push!(boundary,(name,role(owner[b+1,a+1])))
+        end
+        append!(neighbors,sort!(collect(boundary)))
+        return (;subject=name,composite=true,hints,locations,neighbor=neighbors,colors,
+            member_incidence(frame,name,grouping.members,subject,directions)...)
+    end
+    name=isnothing(subject_index) ? nothing : role(subject_index)
+    result=(;subject=name,composite,hints,locations,neighbor=neighbors,colors)
+    return composite ? merge(result,member_incidence(frame,name,pieces,subject,directions)) : result
 end
 
 function association_port(example)
@@ -642,6 +691,11 @@ end
 
 function index_association!(index,example;identity=nothing)
     lock(index.orders.lock) do
+        if example.binding isa MotionBinding && !isnothing(example.binding.grouping)
+            group=example.binding.grouping
+            group.event==example.sample.before_id && group.phase=="before" ||
+                throw(ArgumentError("Member interpretation escaped its before-frame"))
+        end
         event = example.sample.event_id
         ref = isnothing(identity) ? association_instance(index,example) : identity
         if haskey(index.entries,ref)

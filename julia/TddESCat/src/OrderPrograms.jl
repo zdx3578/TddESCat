@@ -156,7 +156,10 @@ function refresh_projection!(orders,ids,ref;report=nothing)
     for id in ids
         for key in copy(get(orders.readers,id,Set{String}()))
             row=orders.records[key]
-            isnothing(row.value.definition.program) && continue
+            program=row.value.definition.program
+            isnothing(program) && continue
+            get(parse_json(program),"op",nothing)=="project" || continue
+            incidence_columns(row.value.definition)
             row.value.definition==d || withdraw_order_record!(orders,key,row)
         end
     end

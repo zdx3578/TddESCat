@@ -1480,14 +1480,22 @@ def checked_count_operands(terms, links, operation, operators, definitions, tabl
                "CountDistinct substituted a different range for its original consumer")
 
 
-def count_guard_tables(grouping, tables, domain):
+def count_guard_tables(grouping, tables, domain, interpretation=None):
     # The independent flood fill visits arbitrary components first. Recreate
     # the public row-major component names before comparing the typed rows.
     parts = grouping[1]
     order = sorted(range(len(parts)), key=lambda i:min((y, x) for x, y in parts[i][1]))
     names = {index:f"role-{rank}" for rank, index in enumerate(order, 1)}
     names[len(parts)] = "count-domain-" + domain if domain is not None else f"role-{len(parts)+1}"
-    return {name:{tuple(value if i == 1 and name.startswith("color-") else names[value]
+    if interpretation is not None:
+        names[len(parts)] = "group-" + semantic_digest(interpretation)
+    def typed(name, i, value):
+        if i == 1 and name.startswith(("color-", "member-color-", "member-contact-")):
+            return value
+        if isinstance(value, str) and value.startswith("member-"):
+            return value
+        return names[value]
+    return {name:{tuple(typed(name, i, value)
                         for i, value in enumerate(row)) for row in rows} for name, rows in tables.items()}
 
 
@@ -1670,11 +1678,14 @@ def checked_count_consumers(public, decision, check, prediction, event, prior, *
                 domain = packet["certificate"].get("count_domain")
                 frame = prior["frame"][-1]
                 grouping = components(frame, domain is None and connectivity == 8)
-                subject, tables = component_relations(frame, grouping, connectivity, row, domain)
+                subject, tables = component_relations(frame, grouping, connectivity, dict(row, before=before), domain)
                 verify(subject is not None, "CountDistinct guard has no readable subject")
-                bound = count_guard_tables(grouping, tables, domain)
+                bound = count_guard_tables(grouping, tables, domain, row.get("grouping"))
                 checked_count_operands(terms, row.get("count_reads", ()), operation, operators, definitions, bound)
-                view = ("color-support-" + semantic_digest(sorted(row["support"])) if domain is None else
+                identity = sorted(row["support"])
+                if row.get("grouping") is not None:
+                    identity = dict(support=identity, grouping=row["grouping"])
+                view = ("color-support-" + semantic_digest(identity) if domain is None else
                         "count-domain-" + semantic_digest([domain, sorted((sorted(m) for m in row["members"]), key=key)]))
                 verify(all(operation(link)["scope"] == ["visible-frame",before,"components-exact",view,"before"]
                            for link in row.get("count_reads", ())), "CountDistinct guard changed its bound role")

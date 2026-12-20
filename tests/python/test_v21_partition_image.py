@@ -12,6 +12,23 @@ from tests.bench.v14_residual_process import rows
 
 
 class TestMixedSupport(unittest.TestCase):
+    def test_member_property_cannot_move_to_its_sibling(self):
+        from tests.bench.v14_construction_process import components
+        from tests.bench.v16_relation_evidence import component_relations
+        frame = [[4, 4, 8, 8], [2, 0, 0, 0]]
+        support = [[x, 0, c] for x, c in enumerate(frame[0])]
+        grouping = components(frame, False)
+        binding = dict(before="pre", support=support)
+        subject, tables = component_relations(frame, grouping, 4, binding, None)
+        contacts = {i for parent, i in tables["member-4"] if parent == subject
+                    and (i, 2) in tables["member-contact-4"]}
+        self.assertEqual({c for i, c in tables["member-color-4"] if i in contacts}, {4})
+        binding.update(grouping=dict(phase="before", event="pre", members=[support[:3], support[1:]]))
+        self.assertEqual(len(component_relations(frame, grouping, 4, binding, None)[1]["member-4"]), 2)
+        binding["grouping"]["event"] = "later"
+        with self.assertRaisesRegex(ValueError, "before-frame"):
+            component_relations(frame, grouping, 4, binding, None)
+
     def test_role_snapshot_matches_the_read_and_work_identity(self):
         role = dict(template=[[0, 0, 4]], reads=["first"], observed_at="first")
         reads = [["definition", semantic_digest(role)]]

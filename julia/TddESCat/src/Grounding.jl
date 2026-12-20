@@ -216,9 +216,16 @@ function clicked_partition_roles(prev,next,regions,before_ref)
                 part=first(other.groups[neighbor])[3]==ink ? neighbor : 0
                 push!(get!(Vector{Pixel},portions,part),(x-x0,y-y0))
             end
+            parent_frame=side=="merge" ? next.frames[i] : i==1 ? first_frame : next.frames[i-1]
+            source=side=="split" && i==1 ? before_ref : regions.event
+            phase=side=="merge" ? i : i-1
+            pieces=[[(x+x0,y+y0,first(group)[3]) for (x,y) in part] for part in values(portions)]
+            interpretation=member_binding(parent_frame,pieces,source;phase)
+            !isnothing(interpretation) && interpretation.support==sort(group) || error("Unbound public partition")
+            grouping=semantic_hash(interpretation.grouping)
             for members in values(portions)
                 ref="partition-role/"*semantic_hash([template,members])
-                witness=(;event=regions.event,before_ref,phase=i-1,side,point)
+                witness=(;event=regions.event,before_ref,phase=i-1,side,point,grouping)
                 add_role_occurrences!(roles,ref,(;template,members,witness,reads=[before_ref,regions.event]))
             end
         end
