@@ -1,5 +1,8 @@
+import json
+import os
 import unittest
 from copy import deepcopy
+from pathlib import Path
 
 from scripts.v14_public_validation import semantic_digest
 from tests.bench.v21_contrast_dimensions import ground_contrast, read_contrast
@@ -17,6 +20,32 @@ def guard(op="entry_count", shift=(1, 0), member=4, width=1, minimum=1, positive
 
 
 class Contrast(unittest.TestCase):
+    def test_peer_requires_whole_component_and_signed_distance(self):
+        frame = [[4, 0, 0, 4, 4], [0, 0, 0, 0, 0]]
+        support = [[3, 0, 4], [4, 0, 4]]
+
+        def read(cells, **params):
+            return read_contrast(guard("peer_edge", **params), frame, cells, [])
+
+        self.assertIs(read(support, shift=(-1, 0), minimum=-3), True)
+        self.assertIs(read(support, shift=(-1, 0), minimum=-2), False)
+        self.assertIsNone(read(support[:-1]))
+        self.assertIsNone(read(support, member=0))
+        for bad in (dict(shift=(0, 0)), dict(shift=(1, 1)), dict(width=2), dict(minimum=False)):
+            with self.assertRaises(ValueError):
+                read(support, **bad)
+
+    @unittest.skipUnless(os.environ.get("TDDE_PEER_CASE"), "Julia peer conditions")
+    def test_derived_peer_on_unseen_binding(self):
+        packet = json.loads(Path(os.environ["TDDE_PEER_CASE"]).read_bytes())
+        self.assertTrue(packet["atoms"])
+        for atom in packet["atoms"]:
+            self.assertEqual(atom["definition"]["program"]["op"], "peer_edge")
+            for name, label in (("first", True), ("other", False)):
+                scene = packet[name]
+                self.assertIs(read_contrast(atom, scene["frame"], scene["support"], []), label)
+                self.assertIsNone(read_contrast(atom, scene["frame"], scene["support"][:-1], []))
+
     def test_public_boundary_and_origin(self):
         frame = [[1, 1, 4], [1, 1, 0], [0, 0, 0]]
         cells = [[x, y, 1] for x in range(2) for y in range(2)]

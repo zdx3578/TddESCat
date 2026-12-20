@@ -70,6 +70,47 @@ using Test,TddESCat
         @test T.evaluate_predicate(t,nothing,nothing,nothing,history)==T.unknown_truth
     end
     @test T.restore_dimension(T.parse_json(T.canonical_bytes(T.dimension_material(T.contrast_definition(t)))))==T.contrast_definition(t)
+    # Mirror an equally distant peer outside the swept area. Local entry,
+    # nearest-pigment distances and the command suffix still coincide.
+    function remote(id,x,left;moved=left,height=2)
+        s=trial(id,x,:left,moved)
+        u=x+(left ? -4 : 5)
+        s.sample.before[2:1+height,u+1].=4
+        s.sample.after[2:1+height,u+1].=4
+        return s
+    end
+    # A scaled square is a second legal mover. Disambiguating it with
+    # post-action evidence would leak the answer into the condition.
+    @test isnothing(T.evaluate_joint_trial(rule,remote("tie",7,true;height=1)))
+    lessons=[remote("a",7,true),remote("b",7,false)]
+    @test getproperty.(assess(lessons),:verdict)==[T.proven,T.disproven]
+    learned=fit(lessons)
+    cuts=[a for a in derived(learned) if a.op==:peer_edge]
+    @test !isempty(cuts) && !isempty(learned.condition.origins)
+    @test T.contrast_slices(getproperty.(lessons,:sample),assess(lessons),[T.action_key(s.action) for s in lessons],1)==[[1,2]]
+    removed=T.fit_joint_condition(rule,lessons,merge(limits,
+        (;contrast_ablation=Set(String(T.contrast_definition(p).name) for p in cuts))))
+    function apply(m,example)
+        f=example.sample.before
+        groups=T.public_components(f)
+        T.candidate_evaluation(m,f,groups,T.enclosure_pairs(groups),example.action,example.sample.previous_actions;
+            relative_transfer=true).truth
+    end
+    future=remote("unseen",14,true)
+    @test apply(learned,future)==T.proven
+    @test apply(learned,remote("unseen-other",14,false))==T.disproven
+    @test apply(removed,future)!=T.proven
+    @test all(o->"unseen" ∉ o.reads,learned.condition.origins)
+    @test !fit([lessons;remote("contrary",7,true;moved=false)]).condition.feasible
+    if haskey(ENV,"TDDE_PEER_CASE")
+        function capture(s)
+            frame=s.sample.before
+            support=T.point_component(T.public_components(frame),(14,4))
+            (;frame=[collect(r) for r in eachrow(frame)],support)
+        end
+        T.atomic_json(ENV["TDDE_PEER_CASE"],(;atoms=T.predicate_record.(cuts),
+            first=capture(future),other=capture(remote("later",14,false))))
+    end
 end
 @testset "前沿全支撑相交、越界和缺读" begin
     T=TddESCat

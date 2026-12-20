@@ -13,12 +13,15 @@ struct ContrastGuard <: MotionPredicate
     positive::Bool
     function ContrastGuard(op,shift,width,member,minimum,positive)
         temporal=op==:command_count
-        spatial=op in (:entry_count,:first_contact,:landing_offsets,:corridor_offsets)
+        spatial=op in (:entry_count,:first_contact,:landing_offsets,:corridor_offsets,:peer_edge)
         temporal || spatial || throw(ArgumentError("Unknown contrast operation"))
         shift isa Pixel && positive_integer(width) && strict_integer(member) &&
-            positive_integer(minimum) && positive isa Bool || throw(ArgumentError("Bad contrast parameters"))
+            (op==:peer_edge ? strict_integer(minimum) : positive_integer(minimum)) &&
+            positive isa Bool || throw(ArgumentError("Bad contrast parameters"))
         if temporal
             shift==(0,0) && 1<=member<=6 && minimum<=width || throw(ArgumentError("Bad command suffix"))
+        elseif op==:peer_edge
+            width==1 && shift in FOUR_NEIGHBORS && 0<=member<=15 || throw(ArgumentError("Bad peer frame"))
         elseif op in (:landing_offsets,:corridor_offsets)
             abs(shift[1])+abs(shift[2])==1 && 0<=member<=15 && (op==:landing_offsets || width>1) ||
                 throw(ArgumentError("Bad transverse placement"))
@@ -75,6 +78,27 @@ function entry_profile(frame,cells,shift)
     return result
 end
 
+function contrast_peer_profile(frame,cells,pigment)
+    isnothing(cells) && return nothing
+    x,y=first(cells)
+    frame[y+1,x+1]==pigment || return nothing
+    parts=color_components(frame,4)
+    owner=parts.owner[y+1,x+1]
+    length(parts.groups[owner])==length(cells) && all(t->parts.owner[t[2]+1,t[1]+1]==owner,cells) ||
+        return nothing
+    # Match the relative location extension of the complete component.
+    # This narrower reader refuses a partial or regrouped subject.
+    x0,y0=anchor(parts.groups[owner])
+    points=[minimum(g) for g in parts.groups if first(g)[3]==pigment]
+    return (extrema(p->p[1]-x0,points),extrema(p->p[2]-y0,points))
+end
+
+function contrast_peer_value(profile,direction)
+    isnothing(profile) && return nothing
+    axis=direction[1]==0 ? 2 : 1
+    return profile[axis][direction[axis]>0 ? 2 : 1]
+end
+
 function contrast_measure(p,frame,binding,history)
     if p.op==:command_count
         settled_commands(history,p.width) || return nothing
@@ -82,6 +106,7 @@ function contrast_measure(p,frame,binding,history)
     end
     cells=contrast_support(frame,binding)
     isnothing(cells) && return nothing
+    p.op==:peer_edge && return contrast_peer_value(contrast_peer_profile(frame,cells,p.member),p.shift)
     if p.op in (:landing_offsets,:corridor_offsets)
         profile=opening_counts(frame,cells,p.shift,p.width)
         isnothing(profile) && return nothing
@@ -234,5 +259,17 @@ function discover_contrasts!(emit,rule,rows,chosen,actions,slot,limits)
             end
         end
         gap_contrasts!(accept,samples,cells,positive,partition)
+        # Refit on the actual labelled effect port. The retrieval rank and
+        # its cut never qualify as evidence for a predictive condition.
+        isdisjoint(partition[positive],partition[.!positive]) && continue
+        basis=first(roles).binding.support
+        (isempty(basis) || !allequal(last(c) for c in basis)) && continue
+        pigment=Int(first(basis)[3])
+        peers=[contrast_peer_profile(s.before,c,pigment) for (s,c) in zip(samples,cells)]
+        count_work!("contrast_peer_profiles",length(peers))
+        for direction in FOUR_NEIGHBORS
+            counts=[contrast_peer_value(v,direction) for v in peers]
+            contrast_cuts!(accept,:peer_edge,direction,1,pigment,counts,positive)
+        end
     end
 end

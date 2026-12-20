@@ -76,11 +76,13 @@ def contrast_program(atom):
     dx, dy = code["shift"]
     if (not isinstance(code["shift"], list)
             or not all(type(x) is int for x in (dx, dy, member, width, minimum))
-            or type(code["positive"]) is not bool or min(width, minimum) < 1):
+            or type(code["positive"]) is not bool or width < 1 or (op != "peer_edge" and minimum < 1)):
         raise ValueError("Noncanonical contrast parameter")
     placement = op in ("landing_offsets", "corridor_offsets")
     if temporal:
         valid = dx == dy == 0 and 1 <= member <= 6 and minimum <= width
+    elif op == "peer_edge":
+        valid = width == 1 and abs(dx)+abs(dy) == 1 and 0 <= member <= 15
     elif placement:
         valid = abs(dx) + abs(dy) == 1 and 0 <= member <= 15 and (op == "landing_offsets" or width > 1)
     else:
@@ -115,6 +117,16 @@ def read_contrast(atom, frame, support, history):
         if code["op"] == "gap_threshold":
             return gap_value(code, frame, cells)
         dx, dy = code["shift"]
+        if code["op"] == "peer_edge":
+            from tests.bench.v14_numeric_process import components
+            peers = [group for c, group in components(frame) if c == member]
+            if cells not in peers:
+                return None
+            axis = 0 if dx else 1
+            origin = min(p[axis] for p in cells)
+            edge = max if dx+dy > 0 else min
+            value = edge(min(group)[axis] - origin for group in peers)
+            return (value >= code["minimum"]) == code["positive"]
         if code["op"] in ("landing_offsets", "corridor_offsets"):
             transverse = [p[1 if dx else 0] for p in cells]
             radius = max(transverse) - min(transverse)
