@@ -284,6 +284,15 @@ function run(public,limit;io=stdout)
             primary=predictions[packet.stage=="old" ? "none" : "full"]
             actual=grade(primary,trial,reader)
             bump(packet.stage*"_"*string(actual.status))
+            if primary.packet.verdict.reason=="competing_measurement_successors" &&
+                    actual.binding=="unknown_truth" && any(!=("unknown_truth"),actual.observed_ports)
+                actual.status==:abstained || error("Partial evidence promoted to a joint prediction")
+                print_record(io,(;game,stage="motion_reading",actual))
+                bump("meter_partial")
+                for label in actual.observed_ports
+                    label=="unknown_truth" || bump("motion_"*label)
+                end
+            end
             if packet.stage=="later"
                 study=plans[rule.id]
                 fresh=primary.packet.frame ∉ study.seen

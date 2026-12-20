@@ -1,4 +1,52 @@
 using Test,TddESCat
+@testset "计量后继未定时只保留双端可复核的位移标签" begin
+    T=TddESCat
+    cmd=Dict("id"=>1)
+    frame=zeros(UInt8,7,11)
+    frame[2,2:6].=5
+    frame[5,4]=3
+    meter=T.MeterBinding(T.MeterFace(T.Window(1,1,5,1),0x05,0x00,"meter"),0x02,false,"scale")
+    motion=T.EffectModel(:translation,T.ColorCell[(0,0,3)],nothing,[2,0],T.MotionShape(),false)
+    quantity=T.EffectModel(:measurement,T.MotionShape(),nothing,Int[],T.MotionShape(),false,meter)
+    rule=T.JointMechanism("meter-motion",1,[motion,quantity],String[],"source",
+        [(3,4)],[(0,0)],UInt8[0],nothing,nothing)
+    function trial(id,dx;near=dx==0,duplicate=false,wrong_event=false)
+        before=copy(frame)
+        before[5,near ? 5 : 3]=7
+        after=copy(before)
+        after[5,4]=0
+        after[5,4+dx]=3
+        duplicate && (after[7,8]=3)
+        scene(x,prior,f)=(event=Dict("event_id"=>x,"before_ref"=>prior),
+            observation=T.PublicObservation("g","s",[f],"NOT_FINISHED",0,1,cmd,[1,2],false))
+        raw=T.observed_effects(scene("pre"*id,"earlier",before),scene(id,"pre"*id,after))
+        output=T.PublicEffects(wrong_event ? "another" : id,raw.before_id,cmd,raw.frame_before,raw.frame_after,
+            raw.effects,raw.residual,raw.alternatives,raw.public_delta,raw.complete,raw.candidate_roles,[meter],String[])
+        return T.PublicTrial(T.MotionExample(id,"pre"*id,1,before,after,[1]),cmd,output)
+    end
+    good,bad=trial("yes",2),trial("no",0)
+    fit(t)=T.evaluate_joint_trial(rule,t)
+    @test fit(good).ports==[T.proven,T.unknown_truth]
+    @test fit(bad).ports==[T.disproven,T.unknown_truth]
+    @test all(t->fit(t).verdict==T.unknown_truth && isnothing(fit(t).meter_scope),[good,bad])
+    @test isnothing(fit(trial("fork",2;duplicate=true)))
+    @test isnothing(fit(trial("wrong",2;wrong_event=true)))
+    parts=T.public_components(good.sample.before)
+    fragments=T.evaluate_joint_rule(rule,good.sample.before,parts,T.enclosure_pairs(parts),cmd;meters=[meter]).fragments
+    @test isnothing(T.measured_motion_ports(rule,good,fragments,parts,nothing;outside=true))
+    other=T.public_components(bad.sample.before)
+    bound=T.evaluate_joint_rule(rule,bad.sample.before,other,T.enclosure_pairs(other),cmd;meters=[meter])
+    outside=T.measured_motion_ports(rule,bad,bound.fragments,other,nothing;outside=true)
+    @test outside.verdict==T.unknown_truth && outside.ports==[T.disproven,T.unknown_truth]
+    limits=(;context_radii=(),allow_full_frame=false,history_lengths=())
+    model=T.fit_joint_condition(rule,[good,bad],limits)
+    @test isempty(model.meter_scopes) && isempty(model.condition.support) && !model.condition.feasible
+    key=T.action_key(cmd)
+    moving=model.port_conditions[(key,1)]
+    @test moving.support==["yes"] && moving.refuted==["no"] && moving.guard.feasible
+    @test model.port_conditions[(key,2)].unknown==["yes","no"]
+    @test !T.fit_joint_condition(rule,[good,bad,trial("contrary",0;near=false)],limits).port_conditions[(key,1)].guard.feasible
+end
 @testset "同命令异果按角色分别求最小条件，不向联合证明借用标签" begin
     T=TddESCat
     key=(1,-1,-1)

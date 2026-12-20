@@ -78,6 +78,31 @@ def verify_displacements(packet, checks, prior, response):
             raise ValueError("Wrong partial motion verdict")
 
 
+def verify_motion_reading(packet, actual, prior, response):
+    verdict = packet["verdict"]
+    if (verdict["reason"] != "competing_measurement_successors" or verdict["eligible"]
+            or actual["status"] != "abstained" or actual["binding"] != "unknown_truth"):
+        raise ValueError("Joint promotion from independent component")
+    origins, types = visible_displacements(prior["frame"][-1])
+    _, targets = visible_displacements(response["frame"][-1])
+    observed = 0
+    for label, channel, expected in zip(actual["observed_ports"], packet["bindings"], verdict["outputs"], strict=True):
+        if label == "unknown_truth":
+            continue
+        if not channel or not channel.startswith("translation-") or len(origins.get(channel, ())) != 1:
+            raise ValueError("Unbound or nonmotion reading")
+        (x, y), shape = origins[channel][0]
+        if len(types[shape]) != 1 or len(targets.get(shape, ())) != 1:
+            raise ValueError("Nonunique motion endpoint")
+        u, v = targets[shape][0]
+        if (not isinstance(expected, list) or len(expected) != 2 or not all(type(i) is int for i in expected)
+                or label != ("proven" if [u-x, v-y] == expected else "disproven")):
+            raise ValueError("Changed observed displacement")
+        observed += 1
+    if not observed:
+        raise ValueError("No observed motion port")
+
+
 def verify_record(packet, actual, event, response, prior):
     if (actual["commitment"] != packet["commitment"] or packet["question"] != actual["question"]
             or event["event_id"] != actual["event"] or packet["before"] != event["before_ref"]
@@ -90,6 +115,21 @@ def verify_record(packet, actual, event, response, prior):
 
 
 class ContrastChecks(unittest.TestCase):
+    def test_meter_competition_never_grants_joint_support(self):
+        prior = dict(frame=[[[0, 1, 0, 0]]])
+        response = dict(frame=[[[0, 0, 1, 0]]])
+        packet = dict(verdict=dict(reason="competing_measurement_successors", eligible=False,
+                                   outputs=[None, [1, 0]]), bindings=["measurement-m", "translation-1-0"])
+        actual = dict(status="abstained", binding="unknown_truth", observed_ports=["unknown_truth", "proven"])
+        verify_motion_reading(packet, actual, prior, response)
+        for bad in (dict(actual, status="supported"), dict(actual, binding="proven"),
+                    dict(actual, observed_ports=["proven", "proven"]),
+                    dict(actual, observed_ports=["unknown_truth", "disproven"])):
+            with self.assertRaises(ValueError):
+                verify_motion_reading(packet, bad, prior, response)
+        with self.assertRaises(ValueError):
+            verify_motion_reading(packet, actual, prior, dict(frame=[[[1, 0, 1, 0]]]))
+
     def test_full_pointer_and_isolated_history(self):
         prior = dict(frame=[[[1, 2]]])
         packet = dict(before="before", command=[6, 1, 2], frame=frame_digest(prior["frame"][-1]), history=[2])
@@ -146,6 +186,8 @@ class ContrastChecks(unittest.TestCase):
         commitments = {}
         revisions = []
         later = []
+        readings = set()
+        labels = []
         for row in stages:
             self.assertEqual(row["game"], summary["game"])
             if row["stage"] in ("old", "later"):
@@ -159,6 +201,16 @@ class ContrastChecks(unittest.TestCase):
                     verify_packet(packet, before, action_key(event["action"]), prior)
                 primary = packets["none" if row["stage"] == "old" else "full"]
                 commitments[primary["commitment"]] = (event, primary, prior)
+                continue
+            if row["stage"] == "motion_reading":
+                actual = row["actual"]
+                self.assertNotIn(actual["commitment"], readings)
+                readings.add(actual["commitment"])
+                event, packet, prior = commitments[actual["commitment"]]
+                response = public_response(public, event)
+                verify_record(packet, actual, event, response, prior)
+                verify_motion_reading(packet, actual, prior, response)
+                labels.extend(actual["observed_ports"])
                 continue
             if row["stage"] == "revision":
                 case = row["case"]
@@ -181,5 +233,8 @@ class ContrastChecks(unittest.TestCase):
                 check = arm["packet"]
                 self.assertEqual(check["question"], packet["question"])
                 verify_packet(check, packet["before"], packet["command"], prior)
+        self.assertEqual(len(readings), summary["report"].get("meter_partial", 0))
+        for label in ("proven", "disproven"):
+            self.assertEqual(labels.count(label), summary["report"].get("motion_"+label, 0))
         self.assertEqual(revisions, [dict(case, later=[]) for case in summary["cases"]])
         self.assertCountEqual(later, [item for case in summary["cases"] for item in case["later"]])

@@ -179,6 +179,11 @@ function evaluate_joint_trial(rule, trial;frame_components=nothing,numeric_cache
         evaluation = evaluate_joint_rule(rule,row.before,groups,enclosure,trial.action;
             meters,relative_transfer=true,measurement_transfer=true,history=row.previous_actions,
             before_ref=row.before_id,trial_consensus_only=true,numeric_cache)
+        if evaluation.reason in ("competing_measurement_successors","entry_colors_out_of_scope") &&
+                any(m->m.family==:measurement,rule.effects)
+            return measured_motion_ports(rule,trial,evaluation.fragments,groups,frame_components;
+                outside=evaluation.reason=="entry_colors_out_of_scope")
+        end
         # A unique, visible mover may meet a different colour at the
         # prospective landing. Use an observed contradiction for discovery
         # without ever extending the model's predictive entry scope.

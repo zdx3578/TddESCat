@@ -1,3 +1,45 @@
+# A disputed scalar result leaves the joint forecast open. A simultaneous
+# displacement can still have a unique public before and after. Do not use
+# the joint spacing, an inferred destination or a competing scale to resolve
+# the identity, and never assign the scalar a label through the mover.
+function measured_motion_ports(rule,trial,parts,groups,reader;outside=false)
+    output=trial.effects
+    sample=trial.sample
+    (isnothing(output) || output.before_id!=sample.before_id || output.event_id!=sample.event_id ||
+        output.action!=trial.action || sample.action!=rule.action_id || !(1<=rule.action_id<=5) ||
+        size(sample.before)!=size(sample.after) || length(parts)<2 || any(isnothing,parts) ||
+        !all(m->m.family in (:measurement,:translation) && isnothing(m.output_relation),rule.effects) ||
+        !any(p->p.family==:translation,parts)) && return nothing
+    meters=[p.binding.face.box for p in parts if p.family==:measurement]
+    isempty(meters) && return nothing
+    labels=fill(unknown_truth,length(parts))
+    after=trial_measurements(sample.after,reader).groups
+    for (i,(part,model)) in enumerate(zip(parts,rule.effects))
+        part.family==:translation && !model.enclosed && !get(part,:relative,false) &&
+            !isnothing(part.expected) && count(p->scope_key(p)==scope_key(part),parts)==1 || continue
+        model_binding(model,groups,())==part.basis || continue
+        dest=model_binding(model,after,())
+        (isnothing(dest) || shape_template(dest)!=shape_template(part.basis)) && continue
+        any(box->any(c->box.x<=c[1]<box.x+box.width && box.y<=c[2]<box.y+box.height,part.basis) ||
+            any(c->box.x<=c[1]<box.x+box.width && box.y<=c[2]<box.y+box.height,dest),meters) && continue
+        partial_receipt_observes(model,part,output,after) || continue
+        delta=anchor(dest).-part.value
+        reported=filter(e->e.family==:translation && e.before==part.basis,output.effects)
+        if isempty(reported)
+            delta==(0,0) || continue
+        else
+            length(reported)==1 && local_query_observation(output,only(reported))==delta || continue
+        end
+        # Once the meter is settled a formerly deferred trial may reveal
+        # an out-of-scope landing. Retain the observed contradiction, never
+        # extend the predictive scope by accepting an out-of-scope success.
+        delta==part.expected && outside && continue
+        labels[i]=delta==part.expected ? proven : disproven
+    end
+    all(==(unknown_truth),labels) && return nothing
+    return JointTrialAssessment(unknown_truth,effect_role.(parts),nothing,labels)
+end
+
 # Joint failure does not say which effect failed. Keep a label only when a
 # measured channel identifies exactly one output on the frozen binding.
 function port_verdicts(parts,assessments)
