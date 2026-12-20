@@ -827,11 +827,19 @@ function index_definition_access!(access,entries)
 end
 
 function index_partition_access!(access,roles)
-    for (id,role) in roles
-        startswith(id,"partition-role/") && id ∉ access.roles || continue
+    for (id,definition) in roles
+        startswith(id,"partition-role/") || continue
         push!(access.roles,id)
-        write_access!(access,"role",id,(object=[("parent",semantic_hash(role.template))],
-            set=role.members,condition=(known=[role.witness.event],possible=nothing),time=[role.witness.before_ref,role.witness.event]),role.reads)
+        for role in role_occurrences(definition)
+            occurrence=semantic_hash([id,role.witness])
+            facets=(object=[("parent",semantic_hash(role.template))],set=role.members,
+                condition=[role.witness.event],time=[role.witness.before_ref,role.witness.event])
+            for (axis,values) in pairs(facets)
+                value=order_value(axis,"knowledge/role/"*String(axis),values)
+                revise_order!(access.orders,semantic_hash(["role",occurrence,String(axis)]),value,
+                    Dict("binding"=>id,"occurrence"=>occurrence);reads=role.reads)
+            end
+        end
     end
 end
 

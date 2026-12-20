@@ -3801,6 +3801,27 @@ def check_partition_source(term, dispatch, earlier, receipt):
         raise ValueError("Partition member differs from its original public component")
 
 
+def check_role_interpretation(row, event, earlier, receipt):
+    bindings = row["bindings"]
+    reads = [[name, semantic_digest(role)] for name, role in sorted(bindings.items())]
+    identity = semantic_digest([row["event"], row["kind"], row["scope"], reads])
+    available = earlier | {event["event_id"]}
+    if (not bindings or reads != row["reads"] or identity != row["work"]
+            or row["event"] not in available or receipt(row["event"])[0]["before_ref"] != row["before"]
+            or any(set(part["roles"]) - bindings.keys() for part in row["admitted"])):
+        raise ValueError("Role reinterpretation used a different frozen input")
+    for name, role in bindings.items():
+        if not role["reads"] or not set(role["reads"]) <= available:
+            raise ValueError("Role source outside settled prefix")
+        if name.startswith("partition-role/"):
+            witness = role["witness"]
+            if role["reads"] != [witness["before_ref"], witness["event"]]:
+                raise ValueError("Partition occurrence dropped its witness")
+            term = dict(ref=name, members=role["members"], witness=witness, shape=json.dumps(role["template"]))
+            # This is a post-receipt interpretation, so the current event is readable.
+            check_partition_source(term, {"sequence": event["sequence"] + 1}, available, receipt)
+
+
 def checked_partition_sources(decision,prediction,event,earlier,receipt,verified):
     for query in decision.get("effect_declarations",()):
         expression=query.get("expression") or {}
@@ -13512,6 +13533,11 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
                                                          verified_support_relations,confirmed_support,decision_at=decision_at,require_image=image_version==1)
                                if closure_session.get("cognitive_closure_version",0) >= 17 else set())
             checked_partition_sources(decision,prediction,event,earlier,receipt,verified_partition_members)
+            synthesis = public / "learning" / "synthesis" / (event["event_id"] + ".json")
+            if synthesis.is_file():
+                for row in json.loads(synthesis.read_bytes()).get("reinterpretations", ()):
+                    if row["kind"] == "support_role_interpretation" and "bindings" in row:
+                        check_role_interpretation(row, event, earlier, receipt)
             program_role_source=checked_reused_program_role(public,decision,check,prediction,event,prior,receipt)
             question_effects = {}
             construction_sources = checked_construction_sources(check,event,prior,response,

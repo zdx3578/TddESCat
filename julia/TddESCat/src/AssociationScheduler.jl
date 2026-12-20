@@ -67,6 +67,10 @@ function learning_dispositions(store)
         for path in sort!(readdir(directory;join=true))
             endswith(path,".json") || continue
             for row in get(read_json(path),"reinterpretations",())
+                if row["kind"]=="support_role_interpretation" && haskey(row,"bindings")
+                    actual=[[name,semantic_hash(row["bindings"][name])] for name in sort!(collect(keys(row["bindings"])))]
+                    actual==row["reads"] || error("Role reinterpretation changed its frozen witness")
+                end
                 row["work"] == interpretation_work_id(row["event"],row["kind"],row["scope"],row["reads"]) ||
                     error("Reinterpretation changed its semantic reads")
                 row["work"] in work && continue

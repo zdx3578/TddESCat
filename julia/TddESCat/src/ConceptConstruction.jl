@@ -3433,6 +3433,10 @@ function register_output_construction!(knowledge,schema,examples,model,library;n
     language=nothing
     for selector in selectors
         layout=get(knowledge.role_language,selector,nothing)
+        if !isnothing(layout)
+            layout=live_role_occurrence(layout,knowledge.dependencies.invalid)
+            isnothing(layout) && continue
+        end
         sources=map(zip(examples,views,raw,windows)) do (x,groups,expected,observed_windows)
             bound=x.effect.before
             other=isempty(bound) ? nothing : selected_before_role(selector,bound,groups;layout)
@@ -4343,14 +4347,14 @@ end
 
 """Reopen only source domains which actually contained this parent appearance."""
 function admit_partition_roles!(knowledge,roles,directory)
-    added=sort!([id for id in keys(roles) if !haskey(knowledge.role_language,id)])
-    isempty(added) && return
     updates=NamedTuple[]
-    for id in added
+    for id in sort!(collect(keys(roles)))
         role=roles[id]
-        knowledge.role_language[id]=role
+        fresh=add_role_occurrences!(knowledge.role_language,id,role;dependencies=knowledge.dependencies)
+        isempty(fresh) && continue
         push!(updates,(;kind=:interest,space="typed-output-roles",values=(semantic_hash(role.template),),id))
     end
+    isempty(updates) && return
     index_partition_access!(knowledge.access,roles)
     library=nothing
     for hit in affected_by(knowledge.dependencies;updates)

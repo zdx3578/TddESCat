@@ -3,6 +3,7 @@ import json
 import unittest
 
 from scripts.v14_public_validation import (
+    check_role_interpretation,
     independent_support_condition_ports,
     semantic_digest,
     transition_condition_scene,
@@ -11,6 +12,21 @@ from tests.bench.v14_residual_process import rows
 
 
 class TestMixedSupport(unittest.TestCase):
+    def test_role_snapshot_matches_the_read_and_work_identity(self):
+        role = dict(template=[[0, 0, 4]], reads=["first"], observed_at="first")
+        reads = [["definition", semantic_digest(role)]]
+        scope = [[0, 1, "profile"], 0]
+        kind = "support_role_interpretation"
+        row = dict(kind=kind, event="trial", before="pre", bindings={"definition": role},
+                   scope=scope, reads=reads, admitted=[dict(roles=["definition"])],
+                   work=semantic_digest(["trial", kind, scope, reads]))
+        args = (row, dict(event_id="now", sequence=5), {"first", "trial", "pre"},
+                lambda _: (dict(before_ref="pre"), None))
+        check_role_interpretation(*args)
+        role.update(reads=["now"], observed_at="now")
+        with self.assertRaisesRegex(ValueError, "frozen input"):
+            check_role_interpretation(*args)
+
     def setUp(self):
         self.frame = [[0] * 8 for _ in range(7)]
         self.frame[5][2:6] = [9] * 4

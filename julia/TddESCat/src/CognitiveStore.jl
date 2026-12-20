@@ -756,6 +756,11 @@ function unpack_cognition(wire;store=nothing,epoch=nothing)
             fields=entry[3]
             if T in (ActiveMechanism,JointTrialAssessment) && length(fields)==fieldcount(T)-1
                 T((unpack(v) for v in fields)...)
+            elseif T===PublicTrial && length(fields)==5
+                sample,action,effects,assessments,_=map(unpack,fields)
+                # Old null and port-level memo entries lack a binding version.
+                filter!(pair->!isnothing(last(pair)) && isempty(last(pair).ports),assessments)
+                PublicTrial(sample,action,effects,assessments,IdDict())
             elseif T===TransitionMemory && length(fields)==fieldcount(T)-1
                 TransitionMemory((unpack(v) for v in fields)...,SlotSearch())
             elseif T===TransitionMemory && length(fields) in (fieldcount(T)-2,fieldcount(T)-3)
@@ -1238,7 +1243,8 @@ Base.@nospecializeinfer function checkpoint_cognition!(store,event,@nospecialize
             mark_cognitive_write!(:knowledge)
             stage_relation_reinterpretations!(state.knowledge,tx.directory,tx.added)
         end
-        if tx.head!=tx.base || length(state.relations.transitions.role_language)!=length(state.knowledge.role_language)
+        if tx.head!=tx.base || any(get(state.relations.transitions.role_language,id,nothing)!=role
+                for (id,role) in state.knowledge.role_language)
             mark_cognitive_write!(:relations)
             mark_cognitive_write!(:knowledge)
             sync_support_language!(state.relations.transitions,state.knowledge.role_language)

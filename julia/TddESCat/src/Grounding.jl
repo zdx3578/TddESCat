@@ -153,6 +153,43 @@ function region_partition_change(before,after,left::FrameRegions,right::FrameReg
     return (;status="observed_overlap",splits,merges)
 end
 
+# Keep a single, usable occurrence on the legacy interface. Each additional
+# occurrence is an independent path, never an extra mandatory premise.
+role_occurrences(role)=get(role,:occurrences,(role,))
+role_signature(role)=(role.template,get(role,:members,nothing),get(role,:parent,nothing),get(role,:port,nothing))
+
+function add_role_occurrences!(language,name,incoming;dependencies=nothing)
+    old=get(language,name,nothing)
+    previous=isnothing(old) || role_signature(old)!=role_signature(incoming) ? () : role_occurrences(old)
+    fresh=NamedTuple[]
+    for row in role_occurrences(incoming)
+        role_signature(row)==role_signature(incoming) || error("Role occurrence has another definition")
+        row in previous || row in fresh || push!(fresh,deepcopy(row))
+    end
+    isempty(fresh) && return fresh
+    rows=NamedTuple[previous...;fresh...]
+    if !isnothing(dependencies)
+        live=findfirst(row->isdisjoint(row.reads,dependencies.invalid),rows)
+        isnothing(live) && return NamedTuple[]
+        first_row=rows[live]
+        register_consumer!(dependencies,name,(;kind=:role_definition,
+            definition=semantic_hash(role_signature(incoming)),proof_paths=[row.reads for row in rows]))
+        filter!(row->isdisjoint(row.reads,dependencies.invalid),fresh)
+    else
+        first_row=first(rows)
+    end
+    language[name]=length(rows)==1 ? first_row : merge(first_row,(;occurrences=rows))
+    return fresh
+end
+
+function live_role_occurrence(role,invalid)
+    isnothing(role) && return nothing
+    for row in role_occurrences(role)
+        isdisjoint(row.reads,invalid) && return row
+    end
+    return nothing
+end
+
 """Candidate parts of the clicked component witnessed by a split or merge in an aligned public window."""
 function clicked_partition_roles(prev,next,regions,before_ref)
     roles=Dict{String,NamedTuple}()
@@ -181,9 +218,8 @@ function clicked_partition_roles(prev,next,regions,before_ref)
             end
             for members in values(portions)
                 ref="partition-role/"*semantic_hash([template,members])
-                haskey(roles,ref) && continue
                 witness=(;event=regions.event,before_ref,phase=i-1,side,point)
-                roles[ref]=(;template,members,witness,reads=[before_ref,regions.event])
+                add_role_occurrences!(roles,ref,(;template,members,witness,reads=[before_ref,regions.event]))
             end
         end
     end

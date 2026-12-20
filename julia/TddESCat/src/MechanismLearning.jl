@@ -15,8 +15,10 @@ struct PublicTrial
     effects::Union{Nothing,PublicEffects}
     assessments::IdDict{JointMechanism,Union{Nothing,JointTrialAssessment}}
     role_trials::IdDict{JointMechanism,Vector{NamedTuple}}
+    cache_inputs::IdDict{JointMechanism,String}
 end
 
+PublicTrial(sample,action,effects,assessments,roles)=PublicTrial(sample,action,effects,assessments,roles,IdDict())
 PublicTrial(sample,action,effects) = PublicTrial(sample,action,effects,IdDict(),IdDict())
 PublicTrial(sample,action) = PublicTrial(sample,action,nothing)
 
@@ -141,10 +143,32 @@ function initialize_trial_evidence!(knowledge,prior)
     return knowledge
 end
 
+function refresh_trial_inputs!(trial,rule,components)
+    # Explicit joint-only labels are observations, independent of a generated
+    # assessment. Never turn a frozen intervention into a port label.
+    if !haskey(trial.cache_inputs,rule) && haskey(trial.assessments,rule)
+        return
+    end
+    row=trial.sample
+    # Open numeric searches have mutable claims and work cursors. The numeric
+    # reader already owns their memo and checks its validity at each read.
+    if any(m->!isnothing(m.numeric),rule.effects)
+        trial.cache_inputs[rule]="numeric"
+    else
+        partition(frame)=isnothing(components) ? nothing : components(frame).groups
+        key=content_hash(JSON.json(Vector{UInt8},(rule,trial.action,row.before_id,row.event_id,
+            row.previous_actions,row.previous_transients,size(row.before),content_hash(vec(row.before)),
+            size(row.after),content_hash(vec(row.after)),partition(row.before),partition(row.after),trial.effects)))
+        get(trial.cache_inputs,rule,nothing)==key && return
+        trial.cache_inputs[rule]=key
+    end
+    delete!(trial.assessments,rule)
+    delete!(trial.role_trials,rule)
+end
+
 function evaluate_joint_trial(rule, trial;frame_components=nothing,numeric_cache=nothing)
     trial.action["id"] == rule.action_id || return nothing
-    # The confirmed frames and the rule's effect contract stay fixed while
-    # additional trials can change the learned conditions.
+    refresh_trial_inputs!(trial,rule,frame_components)
     return get!(trial.assessments,rule) do
         row = trial.sample
         (;groups,enclosure)=trial_measurements(row.before,frame_components)
@@ -196,6 +220,7 @@ function role_contrasts(rule,trial;frame_components=nothing)
         !endpoint_effects_observed(effects) || scene_translation_unresolved(effects) ||
         haskey(effects.public_delta,"levels_completed") || haskey(effects.public_delta,"state")) &&
         return NamedTuple[]
+    refresh_trial_inputs!(trial,rule,frame_components)
     return get!(trial.role_trials,rule) do
         model = only(rule.effects)
         sample = trial.sample
@@ -1072,14 +1097,13 @@ function register_source_roles!(language,schema,output,port,before)
             any(==(g),groups) || continue
             template=shape_template(g)
             ref="definition-role/"*schema.ref*"/"*semantic_hash([i,template])
-            get!(language,ref) do
-                reads=String[schema.sources...;output.before_id;output.event_id]
-                for proof in get(schema,:residual_sources,())
-                    proof["consumer_event"]==output.event_id && proof["port"]==i || continue
-                    union!(reads,[proof["source_before"],proof["event"],proof["before_ref"]])
-                end
-                (;parent=schema.ref,port=i,template,observed_at=output.event_id,reads=sort!(unique!(reads)))
+            reads=String[schema.sources...;output.before_id;output.event_id]
+            for proof in get(schema,:residual_sources,())
+                proof["consumer_event"]==output.event_id && proof["port"]==i || continue
+                union!(reads,[proof["source_before"],proof["event"],proof["before_ref"]])
             end
+            add_role_occurrences!(language,ref,(;parent=schema.ref,port=i,template,
+                observed_at=output.event_id,reads=sort!(unique!(reads))))
         end
     end
 end

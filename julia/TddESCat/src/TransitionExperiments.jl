@@ -191,21 +191,74 @@ function restore_support_dependencies!(memory)
     return memory
 end
 
-function sync_support_language!(memory,language)
-    added=sort!([name for name in keys(language) if !isequal(get(memory.role_language,name,nothing),language[name])])
+function queue_role_snapshot!(memory,scope,source,bindings)
+    added=sort!(collect(keys(bindings)))
     isempty(added) && return
+    reads=[(name,semantic_hash(bindings[name])) for name in added]
+    any(p->p.scope==scope && p.source==source && p.reads==reads,memory.role_reopen) && return
+    push!(memory.role_reopen,(;scope,source,added,reads,bindings=deepcopy(bindings)))
+end
+
+function sync_support_language!(memory,language)
     updates=NamedTuple[]
-    for name in added
-        memory.role_language[name]=language[name]
-        push!(updates,(;kind=:interest,space=SUPPORT_ROLE_INTERFACE,values=(canonical_bytes(language[name].template),),name))
+    for name in sort!(collect(keys(language)))
+        isequal(get(memory.role_language,name,nothing),language[name]) && continue
+        fresh=add_role_occurrences!(memory.role_language,name,language[name];dependencies=memory.dependencies)
+        isempty(fresh) && continue
+        push!(updates,(;kind=:interest,space=SUPPORT_ROLE_INTERFACE,values=(canonical_bytes(language[name].template),),name,fresh))
     end
+    isempty(updates) && return
     for hit in affected_by(memory.dependencies;updates)
         hit.origin.kind==:support_role || continue
         (;scope,source)=hit.origin
-        selected=sort!(unique(c.name for c in hit.causes))
-        reads=[(name,semantic_hash(language[name])) for name in selected]
-        push!(memory.role_reopen,(;scope,source,added=selected,reads))
+        for i in 1:maximum(length(c.fresh) for c in hit.causes)
+            bindings=Dict(c.name=>c.fresh[i] for c in hit.causes if i<=length(c.fresh))
+            queue_role_snapshot!(memory,scope,source,bindings)
+        end
     end
+end
+
+function frozen_support_roles(memory,pending)
+    invalid=memory.dependencies.invalid
+    bank=get(memory.support_observations,pending.scope,nothing)
+    (isnothing(bank) || !haskey(bank,pending.source) ||
+        !isdisjoint((pending.source,bank[pending.source].previous),invalid)) && return nothing
+    bindings=Dict{String,NamedTuple}()
+    live=Dict{String,NamedTuple}()
+    for (name,digest) in pending.reads
+        current=get(memory.role_language,name,nothing)
+        name in invalid && continue
+        replacement=live_role_occurrence(current,invalid)
+        isnothing(replacement) && continue
+        live[name]=replacement
+        row=get(get(pending,:bindings,memory.role_language),name,nothing)
+        !isnothing(row) && semantic_hash(row)==digest && row in role_occurrences(current) &&
+            isdisjoint(row.reads,invalid) && (bindings[name]=row)
+    end
+    if sort!(collect(keys(bindings)))!=pending.added
+        queue_role_snapshot!(memory,pending.scope,pending.source,live)
+        return nothing
+    end
+    return bindings
+end
+
+function support_role_reads(memory,rule)
+    parts=rule isa JointSupportTransform ? rule.parts : (rule,)
+    reads=String[]
+    for part in parts, selector in part.selectors
+        selector.kind in ("definition","partition_member") || continue
+        role=get(memory.role_language,selector.ref,nothing)
+        (isnothing(role) || selector.ref in memory.dependencies.invalid) && return nothing
+        source=findfirst(role_occurrences(role)) do row
+            canonical_bytes(row.template)==selector.shape && isdisjoint(row.reads,memory.dependencies.invalid) &&
+                (selector.kind=="partition_member" ?
+                    get(row,:witness,nothing)==selector.witness && row.members==selector.members :
+                    get(selector,:source_reads,role.reads)==row.reads)
+        end
+        isnothing(source) && return nothing
+        union!(reads,role_occurrences(role)[source].reads)
+    end
+    return reads
 end
 
 function queue_supports!(memory,before,after,trigger,phase,origin,event,previous,context;
@@ -264,7 +317,8 @@ function reopen_support_relations!(memory,pending)
     sources=get(search.sources,pending.scope,())
     index=findfirst(==(pending.source),sources)
     (isnothing(index) || length(sources)<2) && return
-    push!(search.pairs,(;scope=pending.scope,index,partner=length(sources),definitions=pending.added))
+    push!(search.pairs,(;scope=pending.scope,index,partner=length(sources),definitions=pending.added,
+        bindings=pending.bindings))
 end
 
 support_relation_pending(search) = !isempty(search.offers) || !isempty(search.pairs)
@@ -307,7 +361,7 @@ function next_support_relation!(memory,ground)
         isnothing(contrast) || push!(events,sources[contrast])
         trigger,phase=scope
         language=isnothing(pair.definitions) ? memory.role_language :
-            Dict(n=>memory.role_language[n] for n in pair.definitions)
+            get(()->Dict(n=>memory.role_language[n] for n in pair.definitions),pair,:bindings)
         for candidate in support_transfer_factors(bank,events,ground;language,action_id=trigger[2],phase)
             if isnothing(pair.definitions) || candidate.selector.kind in ("definition","partition_member")
                 push!(search.offers,merge(candidate,(;trigger,source=sources[index])))
@@ -405,17 +459,18 @@ function expand_support_transitions!(memory,work;reinterpretations=NamedTuple[])
             pending=popfirst!(memory.role_reopen)
             scope,source=pending.scope,pending.source
             trigger,phase=scope
+            language=frozen_support_roles(memory,pending)
+            isnothing(language) && continue
             row=memory.support_observations[scope][source]
-            language=Dict(n=>memory.role_language[n] for n in pending.added)
             frontiers = support_frontiers(ground(row.before),ground(row.after),trigger,phase,
                 row.origin,source,row.previous,row.context;language,reopening=true,
                 residuals=[memory.residual_problems[id] for id in get(row,:residuals,())],edits=get(row,:edits,nothing))
             append!(memory.support_queue,frontiers)
-            reopen_support_relations!(memory,pending)
+            reopen_support_relations!(memory,merge(pending,(bindings=language,)))
             kind = "support_role_interpretation"
-            reads = get(pending,:reads,[(name,semantic_hash(language[name])) for name in pending.added])
+            reads = [(name,semantic_hash(language[name])) for name in pending.added]
             work_id = interpretation_work_id(source,kind,scope,reads)
-            push!(reinterpretations,(;work=work_id,event=source,kind,scope,reads,before=row.previous,
+            push!(reinterpretations,(;work=work_id,event=source,kind,scope,reads,bindings=language,before=row.previous,
                 admitted=[(;f.source_color,f.target_color,
                     roles=[a.ref for a in f.atoms if a.kind in ("definition","partition_member")]) for f in frontiers]))
             continue
@@ -437,6 +492,9 @@ function expand_support_transitions!(memory,work;reinterpretations=NamedTuple[])
         end
         bank = memory.support_observations[(trigger,phase)]
         observation = bank[source]
+        isdisjoint((source,observation.previous),memory.dependencies.invalid) || continue
+        role_reads=support_role_reads(memory,rule)
+        isnothing(role_reads) && continue
         key = semantic_hash([trigger,phase,"support-expression",support_syntax(rule)])
         if haskey(memory.candidates,key)
             rule isa SupportTransform || continue
@@ -468,11 +526,7 @@ function expand_support_transitions!(memory,work;reinterpretations=NamedTuple[])
             search.proofs[key]=proof
             union!(reads,[r for p in proof.reads for r in (p.before_ref,p.event)])
         end
-        parts=rule isa JointSupportTransform ? rule.parts : (rule,)
-        for part in parts, selector in part.selectors
-            selector.kind in ("definition","partition_member") || continue
-            union!(reads,memory.role_language[selector.ref].reads)
-        end
+        union!(reads,role_reads)
         candidate = TransitionCandidate(rule,TransitionCondition(),phase,key,reads,
             Dict(),Dict(),Dict(),Set(),false,Set(),false)
         for (event,row) in bank
@@ -936,6 +990,10 @@ function transition_trials(memory,obs,action,view,context;history=EMPTY_ENDPOINT
     for option in transition_options(memory,obs.levels_completed,action,binding,view)
         (;key,candidate,transfer)=option
         rule = candidate.rule
+        if rule isa Union{SupportTransform,JointSupportTransform}
+            isdisjoint(candidate.witnesses,memory.dependencies.invalid) || continue
+            isnothing(support_role_reads(memory,rule)) && continue
+        end
         support_relation=get(memory.support_relations.proofs,isnothing(transfer) ? key : transfer.source,nothing)
         input = support_image_input(rule,view,binding.origin,support_relation,before_ref)
         isnothing(input) && continue

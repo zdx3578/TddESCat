@@ -28,6 +28,15 @@ using Test,TddESCat
     @test [v.verdict for v in labels]==[T.proven,T.disproven,T.disproven,T.disproven]
     @test labels[2].ports==[T.proven,T.disproven]
     @test labels[3].ports==[T.disproven,T.proven]
+    # A fixed rule identity can be read against different member partitions.
+    reread=trial("binding",true,true)
+    split=T.trial_component_reader()
+    split.parts[reread.sample.before]=T.color_components(zeros(UInt8,size(frame)))
+    @test isnothing(T.evaluate_joint_trial(rule,reread;frame_components=split))
+    @test T.evaluate_joint_trial(rule,reread).verdict==T.proven
+    old=reread.cache_inputs[rule]
+    push!(reread.sample.previous_actions,3)
+    @test T.evaluate_joint_trial(rule,reread).verdict==T.proven && reread.cache_inputs[rule]!=old
     model=fit(trials)
     first_port=model.port_conditions[(key,1)]
     second_port=model.port_conditions[(key,2)]

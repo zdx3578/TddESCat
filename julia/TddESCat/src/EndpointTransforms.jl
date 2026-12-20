@@ -355,7 +355,7 @@ function support_role_selector(ref,role,template)
     if hasproperty(role,:members)
         return merge(support_selector("partition_member";shape=template),(;ref,role.members,role.witness))
     end
-    return merge(support_selector("definition";shape=template),(;ref))
+    return merge(support_selector("definition";shape=template),(;ref,source_reads=copy(role.reads)))
 end
 
 function support_selection(rule,view,origin)
