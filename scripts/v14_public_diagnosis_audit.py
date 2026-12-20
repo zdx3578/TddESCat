@@ -128,7 +128,7 @@ def checked_preservation_proposals(actions, body, adjudicated, requests, groups=
             scope = cohorts.setdefault(key, dict(cohort=key, goal=goal, context=context, needs=ordered, strategies=[]))
             strategy = dict(event=ref, action=choice["action"], scope=use["scope"],
                             group=answer["group"], menu=successor_menu(action))
-            if body.get("discovery", {}).get("version") in (2, 3, 4):
+            if body.get("discovery", {}).get("version") in (2, 3, 4, 5):
                 before = action["before"]
                 from scripts.v14_effect_alternatives import source_group
                 strategy.update(before=before, prior_group=source_group(groups if groups is not None else {}, before))
@@ -137,7 +137,7 @@ def checked_preservation_proposals(actions, body, adjudicated, requests, groups=
     for key in sorted(cohorts):
         row = cohorts[key]
         status, cover = preservation_problem(row["needs"], row["strategies"])
-        if body.get("discovery", {}).get("version") == 4:
+        if body.get("discovery", {}).get("version") in (4, 5):
             from scripts.v19_discovery import primary_outcome
             audit = body["discovery"]["methods"][len(problems)]["audit"]
             status, cover = primary_outcome(status, cover, audit)
@@ -798,7 +798,7 @@ def checked_effect_query_table(row, checked, *, action=None, reference_version=0
 
 def checked_request_routing(body, groups):
     """Rebuild the ordering from residuals and the independent confirmation ledger."""
-    if (body.get("discovery") or {}).get("version") != 4:
+    if (body.get("discovery") or {}).get("version") not in (4, 5):
         if "request_routing" in body:
             raise ValueError("Unversioned construction scheduling evidence")
         return
@@ -975,6 +975,13 @@ def compare_runtime_diagnosis(public, snapshot, report):
                     raise ValueError("Published window changed its session diagnosis contract")
                 rows = {r["event"]: r for r in body["interventions"]}
                 events = [r["event"] for r in actions]
+                if session.get("recursive_discovery_version") == 7:
+                    required = body["phase"] == "settled" and not session["frozen"]
+                    if (("discovery" in body) != required
+                            or required and body["discovery"].get("version") != 5):
+                        raise ValueError("Missing or mismatched generator window")
+                elif (body.get("discovery") or {}).get("version") == 5:
+                    raise ValueError("Generator certificate used outside discovery version 7")
                 if "discovery" in body:
                     from scripts.v19_method_order import checked_method_order
                     from tests.bench.v14_computation_process import digest
@@ -982,11 +989,15 @@ def compare_runtime_diagnosis(public, snapshot, report):
                     if session.get("recursive_discovery_version", 0) >= 4:
                         from scripts.v19_discovery import checked_menu_transfer
                         checked_menu_transfer(body, discovery_groups)
+                    if body["discovery"]["version"] == 5:
+                        from scripts.v21_cover_revisions import checked_revision_window
+
+                        checked_revision_window(body, discovery_groups, prior_diagnoses)
                     prior_diagnoses[ref] = body
                     for source in body["discovery"].get("sources", ()):
                         if source_windows.get(digest(source), (None, None))[0] != source["event"]:
                             raise ValueError("Transferred method lacks its independently checked prior window")
-                        if body["discovery"]["version"] in (2, 3, 4) and source_windows[digest(source)][1] not in source["reads"]:
+                        if body["discovery"]["version"] in (2, 3, 4, 5) and source_windows[digest(source)][1] not in source["reads"]:
                             raise ValueError("Transferred method omitted its public predecessor")
                 if (body["start_step"] != window["start"] or body["end_step"] != window["end"]
                         or len(rows) != len(body["interventions"])

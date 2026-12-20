@@ -1141,7 +1141,7 @@ function stable_intervention_owners(owners,phase,previous,event)
     previous["event"]==event["event_id"] && haskey(owners,:run) || return nothing
     stable=Base.IdSet()
     for (name,owner) in pairs(owners.run.state)
-        name in writes || push!(stable,owner)
+        name in writes || name==:generator || push!(stable,owner)
     end
     return stable
 end
@@ -1314,9 +1314,16 @@ Base.@nospecializeinfer function commit_cognitive_graph!(store,event,@nospeciali
             progress = haskey(owners,:run) && hasproperty(owners.run.state,:intervention_closure) ?
                 cognitive_progress(event,phase,previous,parent,owners.run,work) : nothing
             metrics=Dict{String,Int}()
-            stable=stable_intervention_owners(owners,phase,previous,event)
+            revision=generator_transaction(store,event,phase,previous,owners,progress)
+            to_pack=if isnothing(revision)
+                owners
+            else
+                state=merge(owners.run.state,(generator=revision.next,))
+                merge(owners,(run=merge(owners.run,(;state)),))
+            end
+            stable=stable_intervention_owners(to_pack,phase,previous,event)
             forecasts=prior_dispatch_forecasts(epoch,previous,work,progress)
-            packed = cognitive_duration(()->pack_cognition(owners;store,epoch,stable_owners=stable,
+            packed = cognitive_duration(()->pack_cognition(to_pack;store,epoch,stable_owners=stable,
                 dispatch_forecasts=forecasts),metrics,"walk_and_evidence_refs_ns")
             changed = copy(epoch.dirty)
             pages = copy(epoch.pages)
@@ -1331,6 +1338,7 @@ Base.@nospecializeinfer function commit_cognitive_graph!(store,event,@nospeciali
                 source_watermarks=sources,cognitive_progress=progress,
                 changes=(;phase,writers=isnothing(INTERVENTION_WRITES[]) ? nothing : sort!(string.(collect(INTERVENTION_WRITES[]))),examined=packed.examined,sealed=packed.sealed,reachable=packed.reachable,
                     changed_pages=collect(changed),reused_pages=count-length(changed),storage,packed.unchanged_vectors,packed.first_visits,packed.incremental))
+            isnothing(revision) || (manifest=merge(manifest,(generator_revision=revision.receipt,)))
             parent_timing=parent_checkpoint_timing(epoch,parent)
             isnothing(parent_timing) || (manifest=merge(manifest,(;parent_timing)))
             release=isnothing(tx) ? nothing : knowledge_release(owners,tx,previous)
@@ -1351,6 +1359,10 @@ Base.@nospecializeinfer function commit_cognitive_graph!(store,event,@nospeciali
                     end
                 end
                 atomic_json(current,ref)
+                if !isnothing(revision)
+                    empty!(revision.ledger)
+                    merge!(revision.ledger,revision.next)
+                end
             end
             activate_exact_join_window_requests!(diagnosis)
             isnothing(tx) || (tx.base=copy(tx.head))

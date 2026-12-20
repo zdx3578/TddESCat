@@ -178,7 +178,7 @@ def checked_prediction(query, before, action, receipt, *, version=3, service_ver
     if rebound is not None:
         reason, cutoff = rebound["reason"], rebound["cutoff"]
         paid = next((i for i, r in enumerate(rows) if r["event"] == cutoff), -1)
-        if (version not in (4, 5, 6) or set(rebound) != {"reason", "cutoff"} or paid < 1
+        if (version not in (4, 5, 6, 7) or set(rebound) != {"reason", "cutoff"} or paid < 1
                 or reason not in ("context_supported", "context_refuted", "context_measured")
                 or not eligible(paid-1) or paid == len(rows)-1):
             raise ValueError("Rebinding has no applicable earlier test")

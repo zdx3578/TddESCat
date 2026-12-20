@@ -246,7 +246,7 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
     rebound_refinement_version===0 || (rebound_refinement_version===1 && effect_preparation_version>=4) ||
         error("Unknown effect recheck contract")
     recursive_discovery_version=get(session_contract,"recursive_discovery_version",0)
-    recursive_discovery_version isa Int && recursive_discovery_version in 0:6 ||
+    recursive_discovery_version isa Int && recursive_discovery_version in 0:7 ||
         error("Unknown recursive discovery contract")
     window_effect_reference_version=get(session_contract,"window_effect_reference_version",0)
     window_effect_reference_version===0 || (window_effect_reference_version===1 &&
@@ -318,7 +318,8 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
     frozen_version = frozen ? frozen_knowledge_digest(knowledge) : nothing
     frozen_publication = frozen ? read_published_stitch(store_path(rec.store,"publication")) : nothing
     build = cognitive_build(rec.store,config)
-    current_state() = (;knowledge,relations,unified_cognition_version=1,prefix_history_version=PREFIX_HISTORY_VERSION,endpoint_history_version=ENDPOINT_HISTORY_VERSION,transfer_version,slot_seal,target_withdrawals,binding_methods,joint_methods,attempts,history,pairs,experiments,service,intervention_memory,
+    generator=isnothing(restored) ? Dict{String,String}() : get(restored.state,:generator,Dict{String,String}())
+    current_state() = (;knowledge,relations,generator,unified_cognition_version=1,prefix_history_version=PREFIX_HISTORY_VERSION,endpoint_history_version=ENDPOINT_HISTORY_VERSION,transfer_version,slot_seal,target_withdrawals,binding_methods,joint_methods,attempts,history,pairs,experiments,service,intervention_memory,
         numeric_history_version=NUMERIC_HISTORY_VERSION,
         meter_goal_version=METER_GOAL_VERSION,
         temporal_input_version=TEMPORAL_INPUT_VERSION,

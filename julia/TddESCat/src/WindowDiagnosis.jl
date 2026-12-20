@@ -1,5 +1,7 @@
 const PUBLIC_DIAGNOSIS_INTERVAL = 5
 
+include("GeneratorPublication.jl")
+
 function diagnosis_receipts(store,event,steps)
     receipts=Dict{String,Any}[]
     entry=event
@@ -677,11 +679,18 @@ function next_window_diagnosis(store,event,phase,progress,prior,parent,run,relea
             invention=diagnosis_preservation_requests(store,interventions,identity;learned,previous,
                 groups=isnothing(learned) ? nothing : run.state.confirmations.seen)
             if !isnothing(learned)
-                discovery=(;version=4,learning=learned.status,sources,invention.methods,
+                generator_enabled=get(run,:recursive_discovery_version,0)==7
+                discovery=(;version=generator_enabled ? 5 : 4,learning=learned.status,sources,invention.methods,
                     obligations=discovery_window(interventions))
                 if get(run,:recursive_discovery_version,0)>=4
                     menu=menu_transfer(interventions,learned,previous,run.state.confirmations.seen)
                     discovery=merge(discovery,(;menu))
+                    if generator_enabled
+                        scope=(;game,window=identity,revision,cutoff=event["event_id"])
+                        generator=generator_diagnosis(store,run,scope,learned,sources,interventions,
+                            Iterators.flatten((invention.problems,menu.problems)),progress.open)
+                        discovery=merge(discovery,(;generator))
+                    end
                 end
             end
             problems=invention.problems

@@ -12804,7 +12804,7 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
     joint_count_version = closure_session.get("joint_count_reads_version", 0)
     rebound_version = closure_session.get("rebound_refinement_version", 0)
     discovery_version = closure_session.get("recursive_discovery_version", 0)
-    if type(discovery_version) is not int or discovery_version not in (0, 1, 2, 3, 4, 5, 6):
+    if type(discovery_version) is not int or discovery_version not in (0, 1, 2, 3, 4, 5, 6, 7):
         raise ValueError("Unknown recursive discovery contract")
     revision_service = closure_session.get("revision_service_version", 0)
     if type(revision_service) is not int or revision_service not in (0, 3, 4) or revision_service and discovery_version < 6:
@@ -13840,7 +13840,7 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
             if "role_cover" in check or any("role_cover" in r["material"].get("receipt", {})
                                             for r in check.get("discovery_sources", ())):
                 from scripts.v21_role_cover_audit import checked_paid_role
-                if discovery_version != 6 or closure_session["frozen"] or discovery_step is None:
+                if discovery_version not in (6, 7) or closure_session["frozen"] or discovery_step is None:
                     raise ValueError("Role construction outside confirmed discovery")
                 discovery_step["role_cover"] = checked_paid_role(check, event, receipt, effect_check_at, control_groups)
             if decision.get("family_audit_version") == 1:

@@ -1,0 +1,202 @@
+# Only the final commit of a real, ordinary intervention binds this value.
+# A settled checkpoint, final save or startup by itself is not such an event.
+const GENERATOR_SETTLEMENT=Base.ScopedValues.ScopedValue{Union{Nothing,String}}(nothing)
+
+function revision_roots(materials,groups)
+    candidates=NamedTuple[]
+    for m in materials
+        haskey(m,"receipt") && !haskey(m["receipt"],"role_cover") || continue
+        m["family"] in ("numeric_guard","count_decoder") || continue
+        reads=unique(String[m["event"];m["reads"]])
+        origins=unique([confirmation_group(groups,e) for e in reads])
+        nothing in origins && continue
+        refs=sort!(String[origins...])
+        rows=[Int[r["columns"]...] for r in m["proof"]["requirements"]]
+        2<=length(rows)<=64 && all(r->!isempty(r) && issorted(r) && allunique(r),rows) || continue
+        # Universal coverage with no proper inclusion can never teach
+        # a directional implication. Exclude it before testing row pairs.
+        unique_rows=unique(rows)
+        any(a->any(b->length(a)<length(b) && issubset(a,b),unique_rows),unique_rows) || continue
+        id=response_digest(m)
+        root=(;id,reads,groups=refs,owner=method_owner(m["family"],id),reader=cover_reader(),rows)
+        for prior in candidates
+            isdisjoint(prior.groups,refs) && return [prior,root]
+        end
+        push!(candidates,root)
+    end
+    return isempty(candidates) ? NamedTuple[] : [first(candidates)]
+end
+
+function revision_materials(sources,interventions)
+    result=Any[sources...]
+    for r in interventions
+        for s in get(get(r,"discovery",Dict()),"sources",())
+            haskey(s,"material") && response_digest(s["material"])==s["definition"] ||
+                throw(ArgumentError("Changed revision source"))
+            push!(result,s["material"])
+        end
+    end
+    return result
+end
+
+function propose_cover_revision(materials,groups,scope)
+    base=cover_generator()
+    roots=revision_roots(materials,groups)
+    prefix=(;version=1,parent=base.definition,scope,roots)
+    length(roots)==2 || return (;prefix...,status=:insufficient_roots)
+    evidence=deletion_trials(roots)
+    evidence.status==:observed || return (;prefix...,status=evidence.status,evidence)
+    method=deletion_definition(evidence.trials)
+    rule=emit_deletion_rule(method,cover_reader())
+    isnothing(rule) && return (;prefix...,status=method.status,evidence)
+    proposal=(;prefix...,status=:proposed,evidence,
+        method=(;method.status,method.roots,method.body,method.definition),
+        child=cover_generator(;solver=:learned,rule),permission=:comparison)
+    return (;proposal...,id=response_digest(proposal))
+end
+
+function proposal_reads(proposal)
+    union([proposal["parent"],proposal["method"]["definition"],proposal["child"]["definition"]],
+        [s for r in proposal["roots"] for s in [r["id"];r["owner"];r["reads"];r["groups"]]])
+end
+
+function revision_scope(record)
+    return (;game=record["game"],window=record["id"],revision=record["revision"],cutoff=record["raw_cutoff"])
+end
+
+# Replay on the immutable source, including its version, public roots and
+# earliest witnesses. An invalid proposal has no effect on receipt ingestion.
+function verify_cover_proposal(record,groups,invalid,game)
+    d=record["discovery"]
+    p=d["generator"]["proposal"]
+    p["status"]=="proposed" || return :no_proposal
+    d["version"]===5 && d["generator"]["version"]===1 && record["game"]==game &&
+        record["phase"]=="settled" && !record["frozen"] && isempty(record["cognition"]["open"]) ||
+        return :ineligible
+    p["parent"]==cover_generator().definition || return :stale_parent
+    isdisjoint(proposal_reads(p),invalid) || return :withdrawn
+    materials=revision_materials(d["sources"],record["interventions"])
+    actual=propose_cover_revision(materials,groups,revision_scope(record))
+    response_digest(actual)==response_digest(p) || return :invalid_proof
+    return :comparison
+end
+
+function current_cover_revisions(ledger,invalid)
+    entries=NamedTuple[]
+    for key in sort!(collect(keys(ledger)))
+        startswith(key,"claim/") || continue
+        claim=parse_json(ledger[key])
+        claim["status"]=="comparison" && isdisjoint(claim["reads"],invalid) || continue
+        push!(entries,(;key,claim))
+    end
+    return entries
+end
+
+function stage_cover_revisions(load,ledger,head,event,groups,invalid)
+    next=copy(ledger)
+    results=NamedTuple[]
+    now=event["event_id"]
+    for key in sort!(collect(keys(ledger)))
+        startswith(key,"claim/") || continue
+        old=parse_json(ledger[key])
+        old["status"]=="comparison" && !isdisjoint(old["reads"],invalid) || continue
+        old["status"]="withdrawn"
+        old["retired"]=now
+        next[key]=JSON.json(old)
+        push!(results,(;id=old["id"],record=old["record"],status=:withdrawn))
+    end
+    seen=Set{String}()
+    replaced=Set{String}()
+    cursor=get(ledger,"cursor",nothing)
+    ref=head
+    while !isnothing(ref) && ref!=cursor
+        ref in seen && error("Cyclic diagnosis chain")
+        push!(seen,ref)
+        record=load(ref)
+        window=record["id"]
+        d=get(record,"discovery",nothing)
+        if record["source_sequence"]<event["sequence"] && !isnothing(d) && haskey(d,"generator")
+            p=d["generator"]["proposal"]
+            if p["status"]=="proposed"
+                id=p["id"]
+                key="claim/"*id
+                if !haskey(next,key)
+                    status=if window in replaced
+                        :superseded
+                    else
+                        try
+                            verify_cover_proposal(record,groups,invalid,event["version_refs"]["game"])
+                        catch e
+                            e isa InterruptException && rethrow()
+                            :invalid_proof
+                        end
+                    end
+                    reads=status==:comparison ? proposal_reads(p) : String[]
+                    next[key]=JSON.json((;id,record=ref,window,status,reads,claimed=now,sequence=event["sequence"]))
+                    push!(results,(;id,record=ref,status))
+                end
+            end
+        end
+        push!(replaced,window)
+        ref=record["previous_record"]
+    end
+    ref==cursor || error("Lost committed revision cursor")
+    isnothing(head) || (next["cursor"]=head)
+    return (;next,results)
+end
+
+function generator_transaction(store,event,phase,previous,owners,progress)
+    (isnothing(previous) || !haskey(owners,:run) || phase!="settled" || isnothing(GENERATOR_SETTLEMENT[]) ||
+        GENERATOR_SETTLEMENT[]!=event["event_id"] || event["action"]["id"]==0 ||
+        isnothing(progress) || !isempty(progress.open)) && return nothing
+    run=owners.run
+    (get(run,:recursive_discovery_version,0)==7 && get(run,:enforce_ordinary_closure,false) &&
+        !get(run,:diagnosis_final,false) && hasproperty(run.state,:generator) &&
+        any(c->c.event==event["event_id"],progress.closed)) || return nothing
+    h=get(previous,"self_diagnosis",nothing)
+    isnothing(h) && return nothing
+    ledger=run.state.generator
+    load(ref)=parse_json(String(read_blob(store,ref)))
+    stage=stage_cover_revisions(load,ledger,h["record"],event,run.state.confirmations.seen,
+        run.state.knowledge.dependencies.invalid)
+    stage.next==ledger && return nothing
+    mark_cognitive_write!(:generator)
+    return (;ledger,stage...,receipt=(;version=1,event=event["event_id"],source=h["record"],
+        stage.results,before=response_digest(ledger),after=response_digest(stage.next)))
+end
+
+function published_revision_probe(store,run,learned,tasks,interventions,sources,game)
+    learned.status==:generated || return (;status=:missing_knowledge)
+    groups=run.state.confirmations.seen
+    invalid=run.state.knowledge.dependencies.invalid
+    for entry in current_cover_revisions(run.state.generator,invalid)
+        record=parse_json(String(read_blob(store,entry.claim["record"])))
+        p=record["discovery"]["generator"]["proposal"]
+        (p["id"]==entry.claim["id"] && entry.claim["window"]==record["id"] &&
+            verify_cover_proposal(record,groups,invalid,game)==:comparison) || continue
+        blocked=Set(g for r in p["roots"] for g in r["groups"])
+        refs=[id for r in interventions for id in (r.event,r.before)]
+        append!(refs,[ref for s in sources for ref in [s.event;s.reads]])
+        incoming=[confirmation_group(groups,id) for id in refs]
+        (nothing in incoming || !isdisjoint(incoming,blocked)) && continue
+        evidence=deletion_trials(revision_roots(revision_materials(record["discovery"]["sources"],
+            record["interventions"]),groups))
+        method=deletion_definition(evidence.trials)
+        for task in tasks
+            task.status in ("new_requirement","reuse_available") || continue
+            controls=compare_cover_revision(learned,method,task.needs,task.strategies)
+            return (;status=:compared,claim=entry.claim,task.cohort,controls)
+        end
+    end
+    return (;status=:no_independent_target)
+end
+
+function generator_diagnosis(store,run,scope,learned,sources,interventions,tasks,open)
+    observed=[Dict("discovery"=>Dict("sources"=>get(r.discovery,:sources,()))) for r in interventions
+        if hasproperty(r,:discovery) && !isnothing(r.discovery)]
+    inputs=parse_json(JSON.json((;sources,observed)))
+    materials=revision_materials(inputs["sources"],inputs["observed"])
+    proposal=isempty(open) ? propose_cover_revision(materials,run.state.confirmations.seen,scope) : (;status=:open_receipts)
+    probe=published_revision_probe(store,run,learned,tasks,interventions,sources,scope.game)
+    return (;version=1,parent=cover_generator().definition,proposal,probe)
+end

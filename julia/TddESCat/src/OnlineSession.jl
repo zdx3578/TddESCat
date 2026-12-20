@@ -1560,7 +1560,9 @@ function resume_intervention_writes!(store,before,resulting,state,work;commit,li
         end
         rethrow()
     end
-    commit(resulting,state,nothing)
+    Base.ScopedValues.with(GENERATOR_SETTLEMENT=>(work.frozen ? nothing : event["event_id"])) do
+        commit(resulting,state,nothing)
+    end
     return nothing
 end
 

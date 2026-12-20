@@ -82,3 +82,103 @@ def checked_controls(problem, controls, rule, knowledge, budget=10000):
                 or type(arm["elapsed_ns"]) is not int or arm["elapsed_ns"] < 0
                 or canonical(arm["solution"]) != canonical(dict(program=paths[-1]["program"], cover=expected))):
             raise ValueError("A comparison arm changed its parent or outcome")
+
+
+def revision_roots(record, groups):
+    materials = list(record["discovery"]["sources"])
+    for row in record["interventions"]:
+        for source in (row.get("discovery") or {}).get("sources", ()):
+            if digest(source["material"]) != source["definition"]:
+                raise ValueError("Revision source was replaced")
+            materials.append(source["material"])
+    pool = []
+    for m in materials:
+        if ("receipt" not in m or "role_cover" in m["receipt"]
+                or m["family"] not in ("numeric_guard", "count_decoder")):
+            continue
+        reads = list(dict.fromkeys([m["event"], *m["reads"]]))
+        ancestry = {groups.get(r) for r in reads}
+        if None in ancestry:
+            continue
+        rows = [r["columns"] for r in m["proof"]["requirements"]]
+        if (not 2 <= len(rows) <= 64 or any(not row or sorted(set(row)) != row for row in rows)
+                or not any(set(k) < set(d) for k in rows for d in rows)):
+            continue
+        identity = digest(m)
+        root = dict(id=identity, reads=reads, groups=sorted(ancestry), reader=dict(kind="all", threshold=1),
+                    owner=f"discovery-source/{m['family']}/{identity}", rows=rows)
+        for prior in pool:
+            if ancestry.isdisjoint(prior["groups"]):
+                return [prior, root]
+        pool.append(root)
+    return pool[:1]
+
+
+def checked_proposal(record, groups):
+    discovery = record["discovery"]
+    certificate = discovery["generator"]
+    parent = digest(generator_body())
+    if (record["phase"] != "settled" or record["frozen"] or discovery["version"] != 5
+            or certificate["parent"] != parent or type(certificate["version"]) is not int
+            or certificate["version"] != 1):
+        raise ValueError("Changed generator parent or eligibility")
+    actual = certificate["proposal"]
+    if record["cognition"]["open"]:
+        if actual != dict(status="open_receipts"):
+            raise ValueError("An unsettled window proposed a revision")
+        return
+    scope = dict(game=record["game"], cutoff=record["raw_cutoff"], window=record["id"], revision=record["revision"])
+    roots = revision_roots(record, groups)
+    expected = dict(version=1, parent=parent, scope=scope, roots=roots, status="insufficient_roots")
+    if len(roots) == 2:
+        evidence = replay_trials(roots)
+        expected.update(evidence=evidence, status=evidence["status"])
+        if evidence["status"] == "observed":
+            samples = evidence["trials"]
+            positive = {r["id"] for r in samples if r["accepted"]}
+            negative = {r["id"] for r in samples if not r["accepted"]}
+            if len(positive & negative) < 2:
+                expected.update(status="insufficient_roots")
+            else:
+                method = actual["method"]
+                rule = checked_deletion(samples, method)
+                if set(method) != {"status", "body", "definition", "roots"}:
+                    raise ValueError("Unexpected edit parameters")
+                child = dict(generator_body("learned"), rule=rule)
+                expected.update(status="proposed", method=method, permission="comparison",
+                                child=dict(body=child, definition=digest(child)))
+                expected["id"] = digest(expected)
+    if canonical(expected) != canonical(actual):
+        raise ValueError("Generator proposal differs from frozen independent roots")
+
+
+def checked_revision_window(record, groups, previous):
+    checked_proposal(record, groups)
+    d = record["discovery"]
+    probe = d["generator"]["probe"]
+    if d["learning"] != "generated":
+        if probe != dict(status="missing_knowledge"):
+            raise ValueError("Generator comparison without knowledge")
+        return
+    if probe == dict(status="no_independent_target"):
+        return
+    claim = probe["claim"]
+    source = previous[claim["record"]]
+    p = source["discovery"]["generator"]["proposal"]
+    if (probe["status"] != "compared" or source["game"] != record["game"] or claim["status"] != "comparison"
+            or p["status"] != "proposed" or p["id"] != claim["id"] or source["id"] != claim["window"]
+            or not source["source_sequence"] < claim["sequence"] < record["source_sequence"]):
+        raise ValueError("Stale or uncommitted modification")
+    blocked = {g for r in p["roots"] for g in r["groups"]}
+    incoming = [r[k] for r in record["interventions"] for k in ("event", "before")]
+    incoming.extend(ref for src in d["sources"] for ref in [src["event"], *src["reads"]])
+    if any(groups.get(ref) is None or groups[ref] in blocked for ref in incoming):
+        raise ValueError("Target and revision share confirmation ancestors")
+    task = next(t for t in [*record["preservation_problems"], *d["menu"]["problems"]]
+                if t["status"] in ("new_requirement", "reuse_available"))
+    if task["cohort"] != probe["cohort"]:
+        raise ValueError("Changed held-out target")
+    rule = p["child"]["body"]["rule"]
+    knowledge = dict(version=1, programs=[dict(op="different", outer="all", inner="any")],
+                     sources=sorted(digest(s) for s in d["sources"]))
+    checked_controls(task, probe["controls"], rule, knowledge)

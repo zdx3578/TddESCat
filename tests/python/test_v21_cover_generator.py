@@ -8,6 +8,20 @@ from scripts.v19_method_order import checked_generator, generator_body
 
 
 class CoverGeneratorTest(unittest.TestCase):
+    @unittest.skipUnless(os.getenv("TDDE_PUBLICATION_CASES"), "Julia committed window")
+    def test_window(self):
+        from scripts.v21_cover_revisions import checked_revision_window
+
+        fixture = json.loads(Path(os.environ["TDDE_PUBLICATION_CASES"]).read_bytes())
+        record, groups = fixture["record"], fixture["groups"]
+        checked_revision_window(record, groups, {})
+        for key, value in (("revision", True), ("frozen", True), ("raw_cutoff", "stale")):
+            with self.assertRaises(ValueError):
+                checked_revision_window(dict(record, **{key: value}), groups, {})
+        groups["before-a"] = groups["before-b"]
+        with self.assertRaises(ValueError):
+            checked_revision_window(record, groups, {})
+
     @unittest.skipUnless(os.getenv("TDDE_REVISION_CASES"), "Julia revision receipts")
     def test_learned_rewrite_and_removal(self):
         from scripts.v21_cover_revisions import checked_controls, checked_deletion, replay_trials
