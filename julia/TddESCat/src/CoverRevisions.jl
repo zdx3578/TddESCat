@@ -192,6 +192,13 @@ function apply_deletion_rule(rule,rows)
     sets=BitSet.(rows)
     t=rule.reader.threshold
     unsatisfied=findall(s->length(s)<t,sets)
+    # Independent weights make both multiplicity and position observable.
+    # Even a permutation of a full, undeleted set can move a contribution
+    # to the wrong source. Do not run a clause ordering for this consumer.
+    if rule.reader.kind==:weighted
+        kept=collect(eachindex(rows))
+        return (;kept,recovery=copy(kept),unsatisfied)
+    end
     order=sortperm(sets;lt=guard_clause_less)
     if rule.version===2
         kept=unique(i->sets[i],order)

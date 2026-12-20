@@ -19,7 +19,11 @@ using Test,TddESCat
     solve(reader)=T.apply_deletion_rule(T.emit_deletion_rule(meta,reader),newrows)
     @test solve(T.cover_reader(:all)).kept==[2,3]
     @test solve(T.cover_reader(:any)).kept==[1,5]
-    @test length(solve(T.cover_reader(:weighted)).kept)==5
+    indexed=solve(T.cover_reader(:weighted))
+    @test indexed.kept==indexed.recovery==collect(eachindex(newrows))
+    unsorted=[[3,4,7],[4],[1],Int[],[4]]
+    weighted=T.apply_deletion_rule(T.emit_deletion_rule(meta,T.cover_reader(:weighted)),unsorted)
+    @test weighted.kept==weighted.recovery==[1,2,3,4,5] && weighted.unsatisfied==[4]
     @test length(solve(T.cover_reader(:count)).kept)==5
     @test solve(T.cover_reader(:all;threshold=2)).unsatisfied==[2]
     # Held-out thresholds, both polarities and multiplicity. Reconstruct the
@@ -32,7 +36,7 @@ using Test,TddESCat
             used=T.apply_deletion_rule(rule,rows)
             function correct(mask)
                 ok=[count(j->isodd(mask>>(j-1)),r)>=t for r in rows]
-                kind==:weighted && return length(used.kept)==length(rows)
+                kind==:weighted && used.kept!=collect(eachindex(rows)) && return false
                 return T.observe_rows(reader,ok)==T.observe_rows(reader,ok[used.kept])
             end
             @test all(correct,0:7)
