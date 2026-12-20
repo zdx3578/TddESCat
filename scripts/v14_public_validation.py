@@ -12804,6 +12804,10 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
     joint_count_version = closure_session.get("joint_count_reads_version", 0)
     rebound_version = closure_session.get("rebound_refinement_version", 0)
     discovery_version = closure_session.get("recursive_discovery_version", 0)
+    components_version = closure_session.get("control_components_version", 0)
+    if (type(components_version) is not int or components_version not in (0, 1)
+            or components_version and discovery_version != 7):
+        raise ValueError("Invalid control component version")
     if type(discovery_version) is not int or discovery_version not in (0, 1, 2, 3, 4, 5, 6, 7):
         raise ValueError("Unknown recursive discovery contract")
     revision_service = closure_session.get("revision_service_version", 0)
@@ -13220,6 +13224,11 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
             check = json.loads((public / "checks" / (command + ".json")).read_bytes())
             check = expand_effect_verdicts(check, decision.get("effect_declarations", ()),
                                            hashlib.sha256(decision_bytes).hexdigest())
+            if (type(decision.get("control_components_version", 0)) is not int
+                    or decision.get("control_components_version", 0) != (0 if closure_session["frozen"] else components_version)):
+                raise ValueError("Control component contract changed across dispatch")
+            from scripts.v21_control_components import checked_control_components
+            checked_control_components(decision, check, event, prior, response)
             if closure_session.get("cognitive_closure_version", 0) >= 29 or any(
                     k in check for k in ("control_qualification", "control_qualifications")):
                 record_confirmation_group(control_groups, event, decision, check, receipt)

@@ -1415,6 +1415,11 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
     isempty(program_binding_observations) || (check_record["program_binding_observations"]=program_binding_observations)
     if multiple_controls
         check_record["control_qualifications"]=[control_answers_by_question[k] for k in sort!(collect(keys(control_answers_by_question)))]
+        if get(decision_record,"control_components_version",0)==1 && !isempty(control_contracts)
+            stability=isnothing(prepared_object) ? nothing : prepared_object.stability
+            check_record["control_components"]=[control_components(c.control_use,control_answers_by_question[c.question],
+                obs,resulting.observation,event,control_inputs,stability) for c in sort(collect(control_contracts);by=c->c.question)]
+        end
     elseif !isempty(control_answers_by_question)
         check_record["control_qualification"]=only(values(control_answers_by_question))
     end

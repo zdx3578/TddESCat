@@ -431,6 +431,8 @@ function withdraw_control_use!(index,scope,question,grant,evidence;changes,alias
     return withdrawal
 end
 
+include("ControlComponents.jl")
+
 function evaluate_control_use(use,before,after,event,prior_sequence,confirmation_groups;
                               effects=(),endpoints=(),before_history=nothing,state_history=nothing,
                               typed_observations=(),role_bindings=nothing,strict_joint_receipt=true)

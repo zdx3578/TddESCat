@@ -137,7 +137,7 @@ function capture(config, public_dir; supervised=false, collect_only=false)
                 "julia_trace_compile"=>(Base.JLOptions().trace_compile != C_NULL && Base.JLOptions().trace_compile_timing==1),
                 "terminal_timing_version"=>1,"control_routing_version"=>1,"count_plan_version"=>fitted_counts,
                 "source_semantics_version"=>1,"indexed_residual_version"=>1,"history_input_carrier_version"=>2,"history_projection_version"=>2,
-                "ordered_control_version"=>1,"preservation_feedback_version"=>1,
+                "ordered_control_version"=>1,"preservation_feedback_version"=>1,"control_components_version"=>1,
                 "knowledge_release_version"=>1,"relation_image_version"=>1,"base_model_service_version"=>1,
                 "typed_output_revalidation_version"=>2,"cognitive_closure_version"=>32,"residual_omission_contract"=>4,
                 "scoped_control_ranking_version"=>1,"typed_prediction_training_version"=>1,"typed_control_validation_version"=>2,

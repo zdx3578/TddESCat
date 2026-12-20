@@ -246,6 +246,9 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
     rebound_refinement_version===0 || (rebound_refinement_version===1 && effect_preparation_version>=4) ||
         error("Unknown effect recheck contract")
     recursive_discovery_version=get(session_contract,"recursive_discovery_version",0)
+    control_components_version=get(session_contract,"control_components_version",0)
+    control_components_version isa Int && control_components_version in (0,1) &&
+        (control_components_version==0 || recursive_discovery_version==7) || error("Invalid control component version")
     recursive_discovery_version isa Int && recursive_discovery_version in 0:7 ||
         error("Unknown recursive discovery contract")
     window_effect_reference_version=get(session_contract,"window_effect_reference_version",0)
@@ -1332,6 +1335,7 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
         isnothing(public_goal_bindings) || (decision_record["public_goal_bindings"]=public_goal_bindings)
         if recursive_discovery_version>=1 && !frozen
             decision_record["recursive_discovery_version"]=recursive_discovery_version
+            control_components_version==1 && (decision_record["control_components_version"]=1)
             candidates=discovery_offers(arbitration,goal_offers)
             isempty(candidates) || (decision_record["discovery_offers"]=candidates)
         end
