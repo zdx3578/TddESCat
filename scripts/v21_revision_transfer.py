@@ -187,15 +187,19 @@ def validate(edits, knowledge, problems, result):
                 stats["selected_reductions"] += int(saved > 0 and call["answer"] == arm["solution"]["cover"])
                 stats["reduction_ns"] += call.get("reduction_ns", 0)
                 stats["restore_check_ns"] += call.get("restore_check_ns", 0)
-    return dict(problems=len(problems), strategies=sum(len(p["strategies"]) for p in problems),
+    report = dict(problems=len(problems), strategies=sum(len(p["strategies"]) for p in problems),
                 events=len({s["event"] for p in problems for s in p["strategies"]}),
                 groups=len({s["group"] for p in problems for s in p.get("sources", p["strategies"])}),
                 arms=totals, changes=changes, independently_new_solutions=sum(r["generator"] > 0 for r in changes),
                 regressions=sum(r["generator"] < 0 for r in changes), synergy=sum(r["synergy"] for r in changes),
                 claim="verified_equivalence_only")
+    if "costs" in result:
+        from scripts.v21_transfer_cost import checked_costs
+        report["costs"] = checked_costs(result)
+    return report
 
 
-def transfer(revision, knowledge, targets, *, history=False, supports=False):
+def transfer(revision, knowledge, targets, *, history=False, supports=False, costs=False):
     source = reopen(revision)
     learning = reopen(knowledge)
     edits = training_rows(source, edits=True, history=history)
@@ -216,9 +220,10 @@ def transfer(revision, knowledge, targets, *, history=False, supports=False):
         require(additional, "No readable support tasks")
     require(problems and all(len({x[k] for x in identities}) == len(identities) for k in ("game", "receipts")),
             "Empty target set, duplicate game or repeated launch")
-    payload = dict(edits=edits.pop("inputs"), knowledge=learned.pop("inputs"), problems=problems+inputs)
+    payload = dict(edits=edits.pop("inputs"), knowledge=learned.pop("inputs"), problems=problems+inputs, costs=costs)
     problems.extend(additional)
     result = run_discovery_julia("v21_revision_transfer.jl", payload)
+    require(("costs" in result) == costs, "Missing or unrequested cost replay")
     report = validate(edits, learned, problems, result)
     return dict(scope="historical_reinduction" if history else "committed_comparison",
                 launches=identities, edits=edits, knowledge=learned, gaps=gaps, problems=problems, result=result,
@@ -232,11 +237,13 @@ if __name__ == "__main__":
     parser.add_argument("--targets", type=Path, nargs="+", required=True)
     parser.add_argument("--history", action="store_true", help="Study original receipts without a publication claim")
     parser.add_argument("--supports", action="store_true", help="Check all original occurrences of shared shapes")
+    parser.add_argument("--costs", action="store_true", help="Replay four balanced rotations including regeneration")
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
     require(not args.output.exists() and all(not args.output.resolve().is_relative_to(p.resolve())
             for p in (args.revision, args.knowledge, *args.targets)), "Use a new path outside all captures")
-    data = transfer(args.revision, args.knowledge, args.targets, history=args.history, supports=args.supports)
+    data = transfer(args.revision, args.knowledge, args.targets, history=args.history, supports=args.supports,
+                    costs=args.costs)
     with args.output.open("x") as f:
         json.dump(data, f, ensure_ascii=False)
     print(json.dumps({k: v for k, v in data["report"].items() if k != "changes"}, ensure_ascii=False))

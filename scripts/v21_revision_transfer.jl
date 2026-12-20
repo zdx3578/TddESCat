@@ -55,7 +55,19 @@ function learn_edit(inputs)
     return (;evidence,trial,method)
 end
 
-function compare_tasks(inputs,knowledge,targets)
+include("v21_transfer_cost.jl")
+
+function transfer_inputs(row,visible)
+    if !isnothing(visible)
+        return (;visible.needs,visible.strategies)
+    end
+    needs=[(;action=Dict{String,Int}(n["action"])) for n in row["needs"]]
+    strategies=[(;event=s["event"],before=s["before"],group=s["group"],action=Dict{String,Int}(s["action"]),
+        prior_group=s["prior_group"],menu=Int[s["menu"]...]) for s in row["strategies"]]
+    return (;needs,strategies)
+end
+
+function compare_tasks(inputs,knowledge,targets;costs=false)
     start=time_ns()
     learned=T.discover_cover_method(raw_trace.(knowledge))
     learned.status==:generated || error("Missing independently bound task knowledge")
@@ -64,25 +76,20 @@ function compare_tasks(inputs,knowledge,targets)
     initial=learn_edit(inputs)
     edit_ns=Int(time_ns()-start)
     supports=[row["use"]=="support" ? support_task(row) : nothing for row in targets]
-    function task(row,method,visible)
-        if !isnothing(visible)
-            return T.compare_cover_revision(learned,method,visible.needs,visible.strategies)
-        end
-        needs=[(;action=Dict{String,Int}(n["action"])) for n in row["needs"]]
-        strategies=[(;event=s["event"],before=s["before"],group=s["group"],action=Dict{String,Int}(s["action"]),
-            prior_group=s["prior_group"],menu=Int[s["menu"]...]) for s in row["strategies"]]
-        return T.compare_cover_revision(learned,method,needs,strategies)
-    end
-    answers=[task(row,initial.method,s) for (row,s) in zip(targets,supports)]
+    problems=transfer_inputs.(targets,supports)
+    task(p,method)=T.compare_cover_revision(learned,method,p.needs,p.strategies)
+    answers=[task(p,initial.method) for p in problems]
     # Reparse the original two experiences. Do not pass a method, a previous
     # result or a memo across the removal boundary.
     start=time_ns()
     regenerated=learn_edit(T.parse_json(T.JSON.json(inputs)))
     rebuild_ns=Int(time_ns()-start)
-    after=[task(row,regenerated.method,s) for (row,s) in zip(targets,supports)]
-    return (;initial,task_method=learned.method,task_ns,edit_ns,answers,regenerated,rebuild_ns,after,
+    after=[task(p,regenerated.method) for p in problems]
+    result=(;initial,task_method=learned.method,task_ns,edit_ns,answers,regenerated,rebuild_ns,after,
         supports=filter(!isnothing,supports))
+    return costs ? merge(result,(;costs=measured_rotations(inputs,knowledge,problems))) : result
 end
 
 payload=T.parse_json(read(stdin,String))
-println(T.JSON.json(compare_tasks(payload["edits"],payload["knowledge"],payload["problems"])))
+println(T.JSON.json(compare_tasks(payload["edits"],payload["knowledge"],payload["problems"];
+    costs=get(payload,"costs",false))))

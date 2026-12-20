@@ -5,10 +5,27 @@ import unittest
 
 from scripts.v21_revision_transfer import validate
 from scripts.v21_support_preservation import bind_supports, checked_bindings
+from scripts.v21_transfer_cost import checked_costs
 from tests.bench.v14_computation_process import digest
 
 
 class SupportTest(unittest.TestCase):
+    @unittest.skipUnless(os.environ.get("TDDE_TRANSFER_COST_CASE"), "Julia timed transfer")
+    def test_cost_rotation_uses_the_original_workload(self):
+        data = json.loads(Path(os.environ["TDDE_TRANSFER_COST_CASE"]).read_bytes())
+        result = data["result"]
+        self.assertEqual(checked_costs(result), data["report"]["costs"])
+        row = result["costs"]["cycles"][1][0]
+        for field, value in (("arm", 1), ("outputs", ""), ("total_ns", 0),
+                             ("install_ns", False), ("rebuild_ns", -1), ("producer", "unbound")):
+            prior, row[field] = row[field], value
+            with self.assertRaises(ValueError):
+                checked_costs(result)
+            row[field] = prior
+        result["answers"][0]["arms"][0]["work"] += 1
+        with self.assertRaises(ValueError):
+            checked_costs(result)
+
     def test_members_are_relative_types_and_absolute_occurrences(self):
         before = [[0, 3, 0, 3, 0]]
         after = [[3, 0, 0, 3, 0]]
