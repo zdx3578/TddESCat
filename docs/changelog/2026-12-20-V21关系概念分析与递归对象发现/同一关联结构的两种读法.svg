@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1120" height="875" viewBox="0 0 1120 875" role="img" aria-labelledby="title desc">
+<title id="title">同一份关联记录如何读作弦图和超图</title>
+<desc id="desc">同一公开前缀交给两项纯读取，输出两组带身份的部件，再求共同成员。下半部的表列出同一批操作和端口记录，前缀被用两次，实收没有重复发生。</desc>
+<rect width="1120" height="875" fill="#f5f8fa"/>
+<g font-family="'Noto Sans CJK SC','Microsoft YaHei','PingFang SC',sans-serif">
+<text x="40" y="56" text-anchor="start" font-size="33" font-weight="720" fill="#163249">一次观察，两处读取，一个共同部件</text>
+<text x="40" y="94" text-anchor="start" font-size="21" font-weight="500" fill="#3d5569">限定同一冻结前缀、解释版本和坐标系。这里的两项读取都没有外部副作用。</text>
+<rect x="28" y="123" width="1064" height="320" rx="15" fill="white" stroke="#cfdae2"/>
+<text x="54" y="164" text-anchor="start" font-size="24" font-weight="700" fill="#163249">按计算方向读成弦图</text>
+<path d="M56 300 H218 M254 300 C294 300 273 229 336 229 M254 300 C294 300 273 371 336 371 M532 229 H632 Q700 229 700 268 H752 M532 371 H632 Q700 371 700 332 H752 M916 300 H1061" stroke="#3d5569" stroke-width="3" fill="none"/>
+<text x="131" y="281" text-anchor="middle" font-size="21" font-weight="500" fill="#096b60">公开前缀</text>
+<rect x="218" y="272" width="36" height="56" rx="10" fill="#e1f5f1" stroke="#096b60" stroke-width="2"/><text x="236" y="307" text-anchor="middle" font-size="21" font-weight="650" fill="#096b60">复</text>
+<rect x="336" y="198" width="196" height="62" rx="10" fill="#eaf2ff" stroke="#245895" stroke-width="2"/><text x="434" y="236" text-anchor="middle" font-size="21" font-weight="650" fill="#245895">读取邻接成员</text>
+<rect x="336" y="340" width="196" height="62" rx="10" fill="#eaf2ff" stroke="#245895" stroke-width="2"/><text x="434" y="378" text-anchor="middle" font-size="21" font-weight="650" fill="#245895">读取窄部件</text>
+<text x="616" y="216" text-anchor="middle" font-size="18" font-weight="500" fill="#3d5569">{北件，南件}</text>
+<text x="616" y="405" text-anchor="middle" font-size="18" font-weight="500" fill="#3d5569">{北件，西件}</text>
+<rect x="752" y="237" width="164" height="126" rx="10" fill="#f3eaf7" stroke="#734875" stroke-width="2"/><text x="834" y="307" text-anchor="middle" font-size="21" font-weight="650" fill="#734875">按身份求交</text>
+<text x="991" y="281" text-anchor="middle" font-size="22" font-weight="500" fill="#734875">{北件}</text>
+<text x="60" y="405" text-anchor="start" font-size="18" font-weight="500" fill="#3d5569">“复”只复制只读引用。</text>
+<rect x="28" y="464" width="1064" height="329" rx="15" fill="white" stroke="#cfdae2"/>
+<text x="54" y="507" text-anchor="start" font-size="24" font-weight="700" fill="#163249">按超边和端口读同一份记录</text>
+<rect x="49" y="533" width="1022" height="53" fill="#e7eef3"/><text x="68" y="567" text-anchor="start" font-size="19" font-weight="680" fill="#163249">操作出现</text><text x="330" y="567" text-anchor="start" font-size="19" font-weight="680" fill="#163249">输入端口（按序）</text><text x="652" y="567" text-anchor="start" font-size="19" font-weight="680" fill="#163249">输出端口</text><text x="855" y="567" text-anchor="start" font-size="19" font-weight="680" fill="#163249">必须保留的区别</text>
+<rect x="49" y="587" width="1022" height="53" fill="#f6f9fa"/><text x="68" y="621" text-anchor="start" font-size="19" font-weight="500" fill="#245895">读取邻接成员</text><text x="330" y="621" text-anchor="start" font-size="19" font-weight="500" fill="#3d5569">前缀引用</text><text x="652" y="621" text-anchor="start" font-size="19" font-weight="500" fill="#3d5569">邻接成员集</text><text x="855" y="621" text-anchor="start" font-size="19" font-weight="500" fill="#3d5569">主体身份</text>
+<rect x="49" y="641" width="1022" height="53" fill="white"/><text x="68" y="675" text-anchor="start" font-size="19" font-weight="500" fill="#245895">读取窄部件</text><text x="330" y="675" text-anchor="start" font-size="19" font-weight="500" fill="#3d5569">同一前缀引用</text><text x="652" y="675" text-anchor="start" font-size="19" font-weight="500" fill="#3d5569">窄部件集</text><text x="855" y="675" text-anchor="start" font-size="19" font-weight="500" fill="#3d5569">方向与单位</text>
+<rect x="49" y="695" width="1022" height="53" fill="#f6f9fa"/><text x="68" y="729" text-anchor="start" font-size="19" font-weight="500" fill="#245895">按身份求交</text><text x="330" y="729" text-anchor="start" font-size="19" font-weight="500" fill="#3d5569">邻接成员集、窄部件集</text><text x="652" y="729" text-anchor="start" font-size="19" font-weight="500" fill="#3d5569">共同成员集</text><text x="855" y="729" text-anchor="start" font-size="19" font-weight="500" fill="#3d5569">共同身份及来源</text>
+<text x="53" y="840" text-anchor="start" font-size="20" font-weight="650" fill="#096b60">一个前缀有两次端口使用。弦图中的复制可由这两次使用导出，不能据此多算一次干预。</text>
+</g></svg>
