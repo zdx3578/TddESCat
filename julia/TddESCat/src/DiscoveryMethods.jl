@@ -351,6 +351,16 @@ function submitted_port(row,path)
     return row
 end
 
+# The two consumers share the finite cover search, but do not share a
+# namespace. A support slot is never an action code or a click coordinate.
+const SupportNeed=NamedTuple{(:support,),Tuple{Int}}
+const SupportRow=NamedTuple{(:event,:retained),Tuple{String,Vector{Int}}}
+preservation_readable(s)=!isnothing(s.menu)
+preservation_readable(::SupportRow)=true
+preservation_missing(need,s)=need.action["id"] ∉ s.menu
+preservation_missing(need::SupportNeed,s::SupportRow)=need.support ∉ s.retained
+include("SupportPreservation.jl")
+
 # Replay on the unsimplified task. A hitting set excludes OLD strategies.
 # It is only a new requirement. The controller must still solve that task.
 # An alternative conversion is verified for this finite input only.
@@ -365,12 +375,12 @@ function check_preservation_program(candidate,needs,strategies)
     for (row,s) in zip(cover.requirements,strategies)
         row.source==s.event || return false
         options=submitted_port(s,program.right)
-        options isa AbstractVector && all(strict_integer,options) && !isnothing(s.menu) || return false
+        options isa AbstractVector && all(strict_integer,options) && preservation_readable(s) || return false
         missing=Int[]
         for (j,need) in pairs(needs)
             compare(y) = program.op==:equal ? inputs[j]==y : inputs[j]!=y
             loss=program.quantifier==:all ? all(compare,options) : any(compare,options)
-            loss==(need.action["id"] ∉ s.menu) || return false
+            loss==preservation_missing(need,s) || return false
             loss && push!(missing,j)
         end
         row.columns==missing || return false
@@ -381,12 +391,12 @@ function check_preservation_program(candidate,needs,strategies)
     end
     isempty(unresolved) && isempty(cover.unresolved) && issorted(cover.selected) &&
         allunique(cover.selected) && all(i->i in eachindex(needs),cover.selected) || return false
-    cover.status==:covered && all(s->any(j->needs[j].action["id"] ∉ s.menu,cover.selected),strategies) ||
+    cover.status==:covered && all(s->any(j->preservation_missing(needs[j],s),cover.selected),strategies) ||
         return false
     getproperty.(cover.deletion,:column)==cover.selected || return false
     return all(cover.deletion) do d
-        first_private=findfirst(s->needs[d.column].action["id"] ∉ s.menu &&
-            all(k->k==d.column || needs[k].action["id"] in s.menu,cover.selected),strategies)
+        first_private=findfirst(s->preservation_missing(needs[d.column],s) &&
+            all(k->k==d.column || !preservation_missing(needs[k],s),cover.selected),strategies)
         !isnothing(first_private) && strategies[first_private].event==d.source
     end
 end

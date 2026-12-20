@@ -1,5 +1,31 @@
 using TddESCat, Test
 
+@testset "支撑保留要求按全部原位成员核验，同色异位和同位变形均不替代" begin
+    T=TddESCat
+    before=UInt8[0 4 0 0 4; 0 0 0 0 0]
+    moved=UInt8[0 4 0 4 0; 0 0 0 0 0]
+    merged=UInt8[0 4 0 4 4; 0 0 0 0 0]
+    row(id,f)=(;event=id,before,after=f)
+    p=T.support_preservation([row("a",moved),row("b",merged)])
+    id=findfirst(==(T.response_digest([(0,0,4)])),p.roles)
+    @test !isnothing(id) && length(p.roles)==2
+    @test all(r->r.anchors[id]==[(1,0),(4,0)] && r.missing[id]==[(4,0)],p.bindings)
+    @test all(r->id ∉ r.retained,p.strategies)
+    original=T.preservation_problem(p.needs,p.strategies)
+    @test original.cover.status==:covered && only(original.cover.deletion).source=="a"
+    proof=T.run_preservation(T.base_cover_search(),p.needs,p.strategies;
+        generator=T.cover_generator(;solver=:shared_minima)).proof
+    @test proof.status==:verified && proof.solution.cover==original.cover
+    @test proof.solution.program.left==("support",) && proof.solution.program.right==("retained",)
+    @test any(call->length(get(call,:minima,[]))==1 && call.answer==original.cover,proof.execution.calls)
+    q=T.support_preservation([row("a",before),row("b",merged)])
+    @test q.roles==p.roles && T.preservation_problem(q.needs,q.strategies).cover.unresolved==["a"]
+    @test_throws ArgumentError T.support_preservation([row("a",before),row("a",merged)])
+    @test_throws ArgumentError T.support_preservation([row("a",before[:,1:3])])
+    other=fill(UInt8(9),size(before))
+    @test isnothing(T.support_preservation([row("a",before),(;event="b",before=other,after=moved)]))
+end
+
 @testset "生成器由定义决定搜索、停止位置、求解与回填" begin
     T=TddESCat
     memo=T.CoverSolves()

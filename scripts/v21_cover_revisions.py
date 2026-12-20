@@ -88,19 +88,27 @@ def checked_deletion(samples, method):
     return rule
 
 
-def checked_controls(problem, controls, rule, knowledge, budget=10000):
+def checked_controls(problem, controls, rule, knowledge, budget=10000, *, support=False):
     if controls["status"] != "equivalent":
         raise ValueError("Inconclusive arms cannot certify equivalence")
     base = dict(version=1, programs=[dict(op=o, outer="all", inner="any") for o in ("equal", "different")],
                 sources=[])
     choices = [(False, False), (True, False), (False, True), (True, True), (False, False)]
     from scripts.v14_public_diagnosis_audit import preservation_problem
-    _, expected = preservation_problem(problem["needs"], problem["strategies"])
+    if support:
+        from scripts.v14_public_validation import minimal_distinction_cover
+        rows = problem["strategies"]
+        losses = [[i for i, n in enumerate(problem["needs"], 1) if n["support"] not in s["retained"]]
+                  for s in rows]
+        expected = minimal_distinction_cover(losses, [s["event"] for s in rows])
+    else:
+        _, expected = preservation_problem(problem["needs"], problem["strategies"])
     for (updated, edited), arm in zip(choices, [*controls["arms"], controls["removed"]], strict=True):
         method = knowledge if updated else base
         g = dict(generator_body("learned"), rule=rule) if edited else generator_body()
-        checked_generator(problem, dict(arm, primary="default_order" if updated else "base_search"), g, budget)
-        paths = replay_order(problem, {}, cold=not updated, body=g, version=5, budget=budget)[1]
+        checked_generator(problem, dict(arm, primary="default_order" if updated else "base_search"), g, budget,
+                          support=support)
+        paths = replay_order(problem, {}, cold=not updated, body=g, version=5, budget=budget, support=support)[1]
         if (arm["updated"] is not updated or arm["has_edit"] is not edited
                 or arm["definition"] != digest(method) or arm["status"] != "verified"
                 or type(arm["elapsed_ns"]) is not int or arm["elapsed_ns"] < 0

@@ -169,8 +169,8 @@ end
 function preservation_problem(needs,strategies)
     isempty(strategies) && return (;status="no_success",cover=nothing)
     isempty(needs) && return (;status="no_other_use",cover=nothing)
-    any(s->isnothing(s.menu),strategies) && return (;status="await_readable_menu",cover=nothing)
-    losses=[[i for (i,r) in enumerate(needs) if r.action["id"] ∉ s.menu] for s in strategies]
+    all(preservation_readable,strategies) || return (;status="await_readable_menu",cover=nothing)
+    losses=[[i for (i,r) in enumerate(needs) if preservation_missing(r,s)] for s in strategies]
     cover=minimal_distinction_cover(losses;sources=[s.event for s in strategies])
     return (;status=cover.status==:covered ? "new_requirement" : "reuse_available",cover)
 end

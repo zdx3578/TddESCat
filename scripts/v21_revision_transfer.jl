@@ -3,7 +3,7 @@
 using TddESCat
 const T=TddESCat
 
-function raw_trace(input)
+function raw_pair(input)
     function decode(entry)
         event=entry["event"]
         bytes=codeunits(entry["response"])
@@ -14,10 +14,34 @@ function raw_trace(input)
     prior=decode(input["before"])
     after=decode(input["after"])
     prior.event["event_id"]==after.event["before_ref"] || error("Unbound source")
+    return prior,after
+end
+
+function raw_trace(input)
+    prior,after=raw_pair(input)
     patterns=Dict{Symbol,NamedTuple}()
     T.receipt_cover_traces!(patterns,T.receipt_pattern(prior,after))
     trace=patterns[Symbol(input["family"])]
     return (;event=after.event["event_id"],trace...)
+end
+
+function support_task(row)
+    receipts=NamedTuple[]
+    menus=Vector{Int}[]
+    rows=map(row["inputs"]) do v
+        v["game"]==row["game"] || error("Mixed support games")
+        p,a=raw_pair(v)
+        T.receipt_query_boundary(p.observation,a.observation).history==:continuous ||
+            error("Broken support boundary")
+        push!(menus,sort(p.observation.available_actions))
+        push!(receipts,(;event=a.event["event_id"],before=p.event["event_id"],action=a.event["action"]))
+        return (;event=a.event["event_id"],before=last(p.observation.frames),after=last(a.observation.frames))
+    end
+    allequal(menus) && length(Set(T.action_key(r.action) for r in receipts))>=2 ||
+        error("Missing common menu or competing commands")
+    problem=T.support_preservation(rows)
+    isnothing(problem) && error("Missing joint visible type")
+    return (;problem...,receipts,menu=first(menus),game=row["game"])
 end
 
 function learn_edit(inputs)
@@ -39,20 +63,25 @@ function compare_tasks(inputs,knowledge,targets)
     start=time_ns()
     initial=learn_edit(inputs)
     edit_ns=Int(time_ns()-start)
-    function task(row,method)
+    supports=[row["use"]=="support" ? support_task(row) : nothing for row in targets]
+    function task(row,method,visible)
+        if !isnothing(visible)
+            return T.compare_cover_revision(learned,method,visible.needs,visible.strategies)
+        end
         needs=[(;action=Dict{String,Int}(n["action"])) for n in row["needs"]]
         strategies=[(;event=s["event"],before=s["before"],group=s["group"],action=Dict{String,Int}(s["action"]),
             prior_group=s["prior_group"],menu=Int[s["menu"]...]) for s in row["strategies"]]
         return T.compare_cover_revision(learned,method,needs,strategies)
     end
-    answers=[task(row,initial.method) for row in targets]
+    answers=[task(row,initial.method,s) for (row,s) in zip(targets,supports)]
     # Reparse the original two experiences. Do not pass a method, a previous
     # result or a memo across the removal boundary.
     start=time_ns()
     regenerated=learn_edit(T.parse_json(T.JSON.json(inputs)))
     rebuild_ns=Int(time_ns()-start)
-    after=[task(row,regenerated.method) for row in targets]
-    return (;initial,task_method=learned.method,task_ns,edit_ns,answers,regenerated,rebuild_ns,after)
+    after=[task(row,regenerated.method,s) for (row,s) in zip(targets,supports)]
+    return (;initial,task_method=learned.method,task_ns,edit_ns,answers,regenerated,rebuild_ns,after,
+        supports=filter(!isnothing,supports))
 end
 
 payload=T.parse_json(read(stdin,String))

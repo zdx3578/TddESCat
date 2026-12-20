@@ -12,6 +12,7 @@ from scripts.v20_target_audit import require
 from scripts.v21_cover_revisions import (checked_controls, checked_deletion, checked_proposal,
                                          replay_repetitions, replay_trials, revision_roots)
 from scripts.v21_generator_ledger import check_publications, logical_ledger, read_state
+from scripts.v21_support_preservation import checked_bindings, support_problems
 from tests.bench.v14_computation_process import canonical, digest
 
 
@@ -144,6 +145,7 @@ def menu_problems(capture):
 
 
 def validate(edits, knowledge, problems, result):
+    checked_bindings(problems, result.get("supports", ()))
     require(result["initial"] == result["regenerated"], "Reinduction changed the child")
     training = result["initial"]
     require(canonical(training["evidence"]) == canonical(edits["rows"]), "Changed public induction tasks")
@@ -161,11 +163,12 @@ def validate(edits, knowledge, problems, result):
     names = ("old_old", "new_knowledge", "new_generator", "both", "edit_removed")
     totals = {use: [dict(arm=name, verified=0, work=0, rows=0, rows_saved=0, calls_reduced=0,
                          selected_reductions=0, elapsed_ns=0, reduction_ns=0, restore_check_ns=0) for name in names]
-              for use in ("command", "pre_menu")}
+              for use in dict.fromkeys(p["use"] for p in problems)}
     changes = []
     for problem, first, again in zip(problems, result["answers"], result["after"], strict=True):
-        checked_controls(problem, first, rule, task)
-        checked_controls(problem, again, rule, task)
+        support = problem["use"] == "support"
+        checked_controls(problem, first, rule, task, support=support)
+        checked_controls(problem, again, rule, task, support=support)
         scores = [int(a["status"] == "verified") for a in first["arms"]]
         changes.append(dict(game=problem["game"], use=problem["use"], command=problem["command"],
                             events=[r["event"] for r in problem["strategies"]], scores=scores,
@@ -186,32 +189,40 @@ def validate(edits, knowledge, problems, result):
                 stats["restore_check_ns"] += call.get("restore_check_ns", 0)
     return dict(problems=len(problems), strategies=sum(len(p["strategies"]) for p in problems),
                 events=len({s["event"] for p in problems for s in p["strategies"]}),
-                groups=len({s["group"] for p in problems for s in p["strategies"]}),
+                groups=len({s["group"] for p in problems for s in p.get("sources", p["strategies"])}),
                 arms=totals, changes=changes, independently_new_solutions=sum(r["generator"] > 0 for r in changes),
                 regressions=sum(r["generator"] < 0 for r in changes), synergy=sum(r["synergy"] for r in changes),
                 claim="verified_equivalence_only")
 
 
-def transfer(revision, knowledge, targets, *, history=False):
+def transfer(revision, knowledge, targets, *, history=False, supports=False):
     source = reopen(revision)
     learning = reopen(knowledge)
     edits = training_rows(source, edits=True, history=history)
     learned = training_rows(learning, edits=False)
     identities, problems, gaps = [source["identity"], learning["identity"]], [], {}
+    additional, inputs, support_gaps = [], [], {}
     for directory in targets:
         target = reopen(directory)
         identities.append(target["identity"])
         items, rejected = menu_problems(target)
         problems.extend(items)
         gaps[target["game"]] = rejected
+        if supports:
+            bound, raw, support_gaps[target["game"]] = support_problems(target)
+            additional.extend(bound)
+            inputs.extend(raw)
+    if supports:
+        require(additional, "No readable support tasks")
     require(problems and all(len({x[k] for x in identities}) == len(identities) for k in ("game", "receipts")),
             "Empty target set, duplicate game or repeated launch")
-    payload = dict(edits=edits.pop("inputs"), knowledge=learned.pop("inputs"), problems=problems)
+    payload = dict(edits=edits.pop("inputs"), knowledge=learned.pop("inputs"), problems=problems+inputs)
+    problems.extend(additional)
     result = run_discovery_julia("v21_revision_transfer.jl", payload)
     report = validate(edits, learned, problems, result)
     return dict(scope="historical_reinduction" if history else "committed_comparison",
                 launches=identities, edits=edits, knowledge=learned, gaps=gaps, problems=problems, result=result,
-                report=report)
+                report=report, support_gaps=support_gaps)
 
 
 if __name__ == "__main__":
@@ -220,11 +231,12 @@ if __name__ == "__main__":
     parser.add_argument("--knowledge", type=Path, required=True)
     parser.add_argument("--targets", type=Path, nargs="+", required=True)
     parser.add_argument("--history", action="store_true", help="Study original receipts without a publication claim")
+    parser.add_argument("--supports", action="store_true", help="Check all original occurrences of shared shapes")
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
     require(not args.output.exists() and all(not args.output.resolve().is_relative_to(p.resolve())
             for p in (args.revision, args.knowledge, *args.targets)), "Use a new path outside all captures")
-    data = transfer(args.revision, args.knowledge, args.targets, history=args.history)
+    data = transfer(args.revision, args.knowledge, args.targets, history=args.history, supports=args.supports)
     with args.output.open("x") as f:
         json.dump(data, f, ensure_ascii=False)
     print(json.dumps({k: v for k, v in data["report"].items() if k != "changes"}, ensure_ascii=False))

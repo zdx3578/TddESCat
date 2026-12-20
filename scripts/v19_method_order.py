@@ -22,10 +22,11 @@ def read(row, path):
 
 
 def replay_order(problem, preferences, *, cold=False, lower=(), version=2, body=None,
-                 budget=10000, interrupted=None):
+                 budget=10000, interrupted=None, support=False):
     """Rebuild every attempted port pair and count equivalent lower problems once."""
     needs, strategies = problem["needs"], problem["strategies"]
-    expected = tuple(tuple(i for i, r in enumerate(needs, 1) if r["action"]["id"] not in s["menu"])
+    expected = tuple(tuple(i for i, r in enumerate(needs, 1)
+                           if (r["support"] not in s["retained"] if support else r["action"]["id"] not in s["menu"]))
                      for s in strategies)
     left = sorted(set.intersection(*(set(ports(r)) for r in needs)))
     right = sorted(set.intersection(*(set(ports(r, True)) for r in strategies)))
@@ -84,7 +85,7 @@ def generator_body(solver="original"):
                 recoveries=["strategy", "requirement"])
 
 
-def checked_generator(problem, audit, expected, budget=10000):
+def checked_generator(problem, audit, expected, budget=10000, *, support=False):
     """Interpret the sealed definition, then independently restore all raw requirements."""
     from scripts.v14_public_validation import minimal_distinction_cover
 
@@ -116,7 +117,7 @@ def checked_generator(problem, audit, expected, budget=10000):
                    audit.get("rewrite", {}).get("order", {}).get("material", {}).get("witnesses", ())}
     stop = {}
     replay = replay_order(problem, preferences, cold=audit["primary"] == "base_search",
-                          version=5, body=body, budget=budget, interrupted=stop)
+                          version=5, body=body, budget=budget, interrupted=stop, support=support)
     if canonical(replay) != canonical([audit[k] for k in ("status", "paths", "executions", "work")]) or (
             canonical(stop or None) != canonical(trace["interrupted"])):
         raise ValueError("Search or interruption differs from the generator")
