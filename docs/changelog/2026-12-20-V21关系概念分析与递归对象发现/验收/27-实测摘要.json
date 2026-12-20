@@ -1,0 +1,488 @@
+{
+  "test_source": "0da6302c85b671c337d3be51943b2205e4e2c78c",
+  "order": {
+    "checked": 118,
+    "contained_subject": 1,
+    "context_covered": 11,
+    "context_queries": 11,
+    "dynamic": 89,
+    "eligible_pairs": 348,
+    "games": 25,
+    "improved_queries": 4,
+    "multiple_minima": 34,
+    "new_missed": 0,
+    "old_missed": 5,
+    "position_conflicts": 0,
+    "position_ties": 2,
+    "reported_reorders": 16,
+    "same_subject": 18,
+    "used_click_offset": 9,
+    "used_peer_edge": 4,
+    "verified_history_events": 96
+  },
+  "native": {
+    "runs": [
+      {
+        "game": "ls20-9607627b",
+        "commit": "73312a4f7d314c5bfc29668447068d7f0dacc1bd",
+        "receipts": "3e553c19d68c89488f58c5477b65f3091f5bc637832e25aae637a78ed634b11c",
+        "scopes": {
+          "receipts": 6,
+          "distinct_groups": 2,
+          "distinct_questions": 6,
+          "outcomes": {
+            "supported": 6
+          },
+          "externally_supported": 0,
+          "proof_count": 0,
+          "selected": 5
+        },
+        "windows": [
+          [
+            1,
+            5
+          ],
+          [
+            6,
+            10
+          ],
+          [
+            11,
+            15
+          ],
+          [
+            16,
+            16
+          ]
+        ],
+        "verified": "f43c78ff10afb5beea2f9a6ab37a545c827e37bf050c6d6931b33dfe0ff19b82",
+        "ordinary": 16,
+        "trajectory": "abd4e4f0b7bae6f0b6430d37a24c8640501cd6fa02609b1fdcd2de8a7a2f61ee",
+        "last_level": 0,
+        "win": false,
+        "steps_with_progress": [],
+        "generator": {
+          "checkpoints": 67,
+          "transactions": 3,
+          "comparisons": 3,
+          "withdrawals": 0,
+          "probes": 0
+        },
+        "grants": 0,
+        "confirmed": 0,
+        "adoptions": 0
+      },
+      {
+        "game": "ls20-9607627b",
+        "commit": "93bc02748def872cb24a882ed36307f03b684964",
+        "receipts": "1a64ab1146276bc5177effe7d7cb05ee0dfa1184688d44b52cce990e17f3defb",
+        "scopes": {
+          "receipts": 5,
+          "distinct_groups": 1,
+          "distinct_questions": 5,
+          "outcomes": {
+            "supported": 5
+          },
+          "externally_supported": 0,
+          "proof_count": 0,
+          "selected": 4
+        },
+        "windows": [
+          [
+            1,
+            5
+          ],
+          [
+            6,
+            10
+          ],
+          [
+            11,
+            12
+          ]
+        ],
+        "verified": "8b1a476ac772c3e53d1148bdd36dca6e131291ddc0f62d1bd0465952877482e4",
+        "ordinary": 12,
+        "trajectory": "c4f3b492a3fd627c4695c00cf740977d9b7ad4f07bb53eefa6333d78a98a8ec3",
+        "last_level": 0,
+        "win": false,
+        "steps_with_progress": [],
+        "generator": {
+          "checkpoints": 51,
+          "transactions": 2,
+          "comparisons": 2,
+          "withdrawals": 0,
+          "probes": 0
+        },
+        "grants": 0,
+        "confirmed": 0,
+        "adoptions": 0
+      },
+      {
+        "game": "lp85-305b61c3",
+        "commit": "d8b5f9520b920f44ed55c39d82c2293fd7ef1284",
+        "receipts": "cafb20f4a29a4d7c0f59b059a7f8cad320c16344d33e98025be683b455eece78",
+        "scopes": {
+          "receipts": 0,
+          "distinct_groups": 0,
+          "distinct_questions": 0,
+          "outcomes": {},
+          "externally_supported": 0,
+          "proof_count": 0,
+          "selected": 0
+        },
+        "windows": [
+          [
+            1,
+            5
+          ],
+          [
+            6,
+            10
+          ],
+          [
+            11,
+            12
+          ]
+        ],
+        "verified": "b83a29d9c40553f3ba025771e54d4f21c6dcd57941d9da7ac8cf0f3e1e45857c",
+        "ordinary": 12,
+        "trajectory": "c24c2e58172aeb0b9d30360da7e5c716dd438a04a1e3d72a5d6d2b0af187e7d1",
+        "last_level": 1,
+        "win": false,
+        "steps_with_progress": [
+          8
+        ],
+        "generator": null,
+        "grants": 0,
+        "confirmed": 0,
+        "adoptions": 0
+      },
+      {
+        "game": "ls20-9607627b",
+        "commit": "d8b5f9520b920f44ed55c39d82c2293fd7ef1284",
+        "receipts": "3b06bddba92dafd21dceb24ab4e0aaacbfcda1536443f98f9e3b45d217af5a11",
+        "scopes": {
+          "receipts": 5,
+          "distinct_groups": 1,
+          "distinct_questions": 5,
+          "outcomes": {
+            "supported": 5
+          },
+          "externally_supported": 0,
+          "proof_count": 0,
+          "selected": 4
+        },
+        "windows": [
+          [
+            1,
+            5
+          ],
+          [
+            6,
+            10
+          ],
+          [
+            11,
+            12
+          ]
+        ],
+        "verified": "b059886e10c7a2aa990e2a7530123bfa84880ca1b4a2bc3a2ad8c17c942b2976",
+        "ordinary": 12,
+        "trajectory": "c4f3b492a3fd627c4695c00cf740977d9b7ad4f07bb53eefa6333d78a98a8ec3",
+        "last_level": 0,
+        "win": false,
+        "steps_with_progress": [],
+        "generator": null,
+        "grants": 0,
+        "confirmed": 0,
+        "adoptions": 0
+      },
+      {
+        "game": "lp85-305b61c3",
+        "commit": "db19526bfd79a7d5a77441b91f5747334b78cea9",
+        "receipts": "ca4ad7063287cce7be6405f92f9a00c392d1522976577508aaec9a95a842229b",
+        "scopes": {
+          "receipts": 0,
+          "distinct_groups": 0,
+          "distinct_questions": 0,
+          "outcomes": {},
+          "externally_supported": 0,
+          "proof_count": 0,
+          "selected": 0
+        },
+        "windows": [
+          [
+            1,
+            5
+          ],
+          [
+            6,
+            10
+          ],
+          [
+            11,
+            12
+          ]
+        ],
+        "verified": "728695abebd6bea943f244e54ecd9b819439a50decbbf6506c0ed6c78dd18781",
+        "ordinary": 12,
+        "trajectory": "c24c2e58172aeb0b9d30360da7e5c716dd438a04a1e3d72a5d6d2b0af187e7d1",
+        "last_level": 1,
+        "win": false,
+        "steps_with_progress": [
+          8
+        ],
+        "generator": null,
+        "grants": 0,
+        "confirmed": 0,
+        "adoptions": 0
+      },
+      {
+        "game": "ls20-9607627b",
+        "commit": "db19526bfd79a7d5a77441b91f5747334b78cea9",
+        "receipts": "2e737106d662e6be4cc52b66cd617253f953865341522882997eacf9143548f3",
+        "scopes": {
+          "receipts": 5,
+          "distinct_groups": 1,
+          "distinct_questions": 5,
+          "outcomes": {
+            "supported": 5
+          },
+          "externally_supported": 0,
+          "proof_count": 0,
+          "selected": 4
+        },
+        "windows": [
+          [
+            1,
+            5
+          ],
+          [
+            6,
+            10
+          ],
+          [
+            11,
+            12
+          ]
+        ],
+        "verified": "57bccb9ac6bb30858d7230faebf3474d1a375b4ba198363b3810a2d05c3a1ddf",
+        "ordinary": 12,
+        "trajectory": "c4f3b492a3fd627c4695c00cf740977d9b7ad4f07bb53eefa6333d78a98a8ec3",
+        "last_level": 0,
+        "win": false,
+        "steps_with_progress": [],
+        "generator": null,
+        "grants": 0,
+        "confirmed": 0,
+        "adoptions": 0
+      }
+    ],
+    "compared_prefix": 12,
+    "differences": {
+      "command": [],
+      "level": [],
+      "frame": []
+    }
+  },
+  "replay": "0d86b2354df94ed6afdc0521c74f9608cfb9694c6b08c8d9aadb99a8967412d2",
+  "questions": 84,
+  "quantifiers": "e384eaa67a4ad1391451ed84e0129ed43d8506cca194740a14aefb5a1d0bcbf2",
+  "metrics": {
+    "tasks": 15,
+    "rows": 56,
+    "assignments": 2390,
+    "checked": 75,
+    "all_1_saved": 38,
+    "new_reader_bindings": 45,
+    "any_1_saved": 38,
+    "all_2_saved": 39,
+    "count_1_saved": 25,
+    "weighted_1_saved": 0
+  },
+  "reentry": {
+    "file": "69914631de102a0e7aa983956ac94430d6d22e83827d91a10a3aba752644e27b",
+    "prefixes": 27,
+    "report": {
+      "actions": 12,
+      "born": 12,
+      "conflicts": 1,
+      "derived": 1,
+      "frozen_old": 23,
+      "meter_partial": 11,
+      "motion_disproven": 2,
+      "motion_proven": 20,
+      "old_abstained": 23,
+      "outside_scope": 0,
+      "receipts": 13
+    },
+    "reasons": {
+      "competing_measurement_successors": 11,
+      "measurement_interaction_unproved": 12
+    },
+    "events": 5,
+    "unique_labels": {
+      "proven": 8,
+      "disproven": 2
+    },
+    "cases": [
+      {
+        "command": [
+          3,
+          -1,
+          -1
+        ],
+        "event": "e-53908a7c54ec4f91-c000000013",
+        "definitions": 23,
+        "programs": {
+          "entry_count": 17,
+          "command_count": 2,
+          "first_contact": 4
+        },
+        "proofs": 25,
+        "ports": [
+          {
+            "applicable": "unknown_truth",
+            "port": 1,
+            "status": "insufficient"
+          },
+          {
+            "applicable": "disproven",
+            "port": 2,
+            "status": "fitted"
+          },
+          {
+            "applicable": "disproven",
+            "port": 3,
+            "status": "fitted"
+          }
+        ],
+        "comparison": {
+          "arms": 24,
+          "changed": 0,
+          "rebound": 0
+        },
+        "later": []
+      }
+    ]
+  },
+  "live": {
+    "file": "4837413a4a414853f7d2aba11d70cf638f52931adbb030690a762fbe6fedbe5c",
+    "prefixes": 1,
+    "report": {
+      "actions": 16,
+      "born": 15,
+      "conflicts": 2,
+      "derived": 2,
+      "frozen_later": 1,
+      "frozen_old": 40,
+      "later_abstained": 1,
+      "meter_partial": 13,
+      "motion_disproven": 6,
+      "motion_proven": 20,
+      "old_abstained": 40,
+      "outside_scope": 0,
+      "receipts": 17
+    },
+    "reasons": {
+      "competing_measurement_successors": 14,
+      "measurement_interaction_unproved": 12,
+      "entry_colors_out_of_scope": 14,
+      "learned_condition_unknown": 1
+    },
+    "events": 7,
+    "unique_labels": {
+      "proven": 8,
+      "disproven": 6
+    },
+    "cases": [
+      {
+        "command": [
+          3,
+          -1,
+          -1
+        ],
+        "event": "e-41413afb34fce894-c000000013",
+        "definitions": 23,
+        "programs": {
+          "entry_count": 17,
+          "command_count": 2,
+          "first_contact": 4
+        },
+        "proofs": 25,
+        "ports": [
+          {
+            "applicable": "unknown_truth",
+            "port": 1,
+            "status": "insufficient"
+          },
+          {
+            "applicable": "disproven",
+            "port": 2,
+            "status": "fitted"
+          },
+          {
+            "applicable": "disproven",
+            "port": 3,
+            "status": "fitted"
+          }
+        ],
+        "comparison": {
+          "arms": 24,
+          "changed": 0,
+          "rebound": 0
+        },
+        "later": []
+      },
+      {
+        "command": [
+          4,
+          -1,
+          -1
+        ],
+        "event": "e-41413afb34fce894-c000000015",
+        "definitions": 18,
+        "programs": {
+          "entry_count": 16,
+          "first_contact": 2
+        },
+        "proofs": 20,
+        "ports": [
+          {
+            "applicable": "unknown_truth",
+            "port": 1,
+            "status": "insufficient"
+          },
+          {
+            "applicable": "disproven",
+            "port": 2,
+            "status": "fitted"
+          },
+          {
+            "applicable": "disproven",
+            "port": 3,
+            "status": "fitted"
+          }
+        ],
+        "comparison": {
+          "arms": 19,
+          "changed": 0,
+          "rebound": 0
+        },
+        "later": [
+          {
+            "fresh": true,
+            "result": "abstained",
+            "comparison": {
+              "arms": 19,
+              "changed": 0,
+              "rebound": 0
+            },
+            "reselected": 0
+          }
+        ]
+      }
+    ]
+  }
+}
