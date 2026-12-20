@@ -286,42 +286,47 @@ end
 
 read_method_port(row,path)=foldl(getindex,path;init=row)
 
+include("CoverGenerator.jl")
+
 """Synthesize a problem conversion from raw records. The independent
 checker sees a finished proposal and returns only a Boolean. It supplies
 no matrix, program, accepted branch or expected result to the generator."""
-function generate_cover_program(check,learned,columns,rows,sources;max_work=10000,lower=(),reverse_order=false,order=nothing)
+function generate_cover_program(check,learned,columns,rows,sources;max_work=10000,lower=(),
+                                reverse_order=false,order=nothing,generator=cover_generator())
     learned.status==:generated || return (;status=:no_method)
     response_digest(learned.method)==learned.definition || return (;status=:withdrawn)
     !isempty(rows) && !isempty(columns) || return (;status=:empty_domain)
     length(rows)==length(sources) || throw(DimensionMismatch("One source per row"))
-    left=reduce(intersect,integer_ports.(columns))
-    right=reduce(intersect,integer_ports.(rows;collection=true))
+    plan=compile_cover_generator(generator,learned.method,order,reverse_order)
+    left=common_generator_ports(columns,plan.columns)
+    right=common_generator_ports(rows,plan.rows;collection=true)
+    memo=CoverSolves()
     paths=NamedTuple[]
     evaluated=Dict{Tuple,NamedTuple}()
     work=DiscoveryWork(max_work)
-    finish(status;solution=nothing)=(;status,solution,paths,
+    finish(status;solution=nothing,interrupted=nothing)=(;status,solution,paths,
+        execution=cover_execution(memo,generator,interrupted),
         executions=count(r->isnothing(r.source),values(evaluated)),work=work.used)
-    folds=ordered_productions(order,"quantifier",reverse_order ? (:all,:any) : (:any,:all))
-    recoveries=ordered_productions(order,"recovery",(:strategy,:requirement))
-    for base in learned.method.programs, a in left, b in right, quantifier in folds
+    for base in plan.programs, a in left, b in right, quantifier in plan.folds
         losses=Vector{Int}[]
-        for row in rows
+        for (j,row) in enumerate(rows)
             choices=Int[]
             ys=read_method_port(row,b)
             for (i,column) in enumerate(columns)
-                discovery_step!(work) || return finish(:work_limit)
+                discovery_step!(work) || return finish(:work_limit;interrupted=(;base.op,left=string.(a),
+                    right=string.(b),quantifier,row=j,column=i))
                 x=read_method_port(column,a)
                 reduce_answers(quantifier,(compare_ports(base.op,x,y) for y in ys)) && push!(choices,i)
             end
             push!(losses,choices)
         end
         key=Tuple(Tuple(row) for row in losses)
-        for recovery in recoveries
+        for recovery in plan.recoveries
             program=(;base...,left=string.(a),right=string.(b),quantifier,recovery)
             reused=haskey(evaluated,key)
             result=get!(evaluated,key) do
                 rebound=reuse_cover_template(lower,losses,sources)
-                isnothing(rebound) ? (;source=nothing,cover=minimal_distinction_cover(losses;sources)) : rebound
+                isnothing(rebound) ? (;source=nothing,cover=checked_cover_solve!(memo,losses,sources,plan.solver)) : rebound
             end
             candidate=(;program,result.cover)
             accepted=check(candidate)===true
@@ -380,8 +385,9 @@ function check_preservation_program(candidate,needs,strategies)
         return false
     getproperty.(cover.deletion,:column)==cover.selected || return false
     return all(cover.deletion) do d
-        any(s->s.event==d.source && needs[d.column].action["id"] ∉ s.menu &&
+        first_private=findfirst(s->needs[d.column].action["id"] ∉ s.menu &&
             all(k->k==d.column || needs[k].action["id"] in s.menu,cover.selected),strategies)
+        !isnothing(first_private) && strategies[first_private].event==d.source
     end
 end
 
@@ -420,7 +426,8 @@ function compare_discovery_transfer(learned,needs,strategies;max_work=10000,refe
     return (;baseline,results)
 end
 
-function discover_preservation(learned,needs,strategies;previous=nothing,cohort=nothing,max_work=10000)
+function discover_preservation(learned,needs,strategies;previous=nothing,cohort=nothing,max_work=10000,
+                               generator=cover_generator())
     blocked=isempty(strategies) ? "no_success" : isempty(needs) ? "no_other_use" :
         any(s->isnothing(s.menu),strategies) ? "await_readable_menu" : nothing
     if !isnothing(blocked)
@@ -442,7 +449,7 @@ function discover_preservation(learned,needs,strategies;previous=nothing,cohort=
     order=base ? nothing : learn_method_order(search,previous,cohort,strategies)
     use_order=!isnothing(order) && order.status==:generated
     primary=base ? :base_search : use_order ? :learned_order : :default_order
-    measured=run_preservation(search,needs,strategies;max_work,order=use_order ? order : nothing)
+    measured=run_preservation(search,needs,strategies;max_work,generator,order=use_order ? order : nothing)
     proof=measured.proof
     proof.status==:withdrawn && error("Method changed within the frozen generation")
     result=if proof.status==:verified
@@ -451,7 +458,7 @@ function discover_preservation(learned,needs,strategies;previous=nothing,cohort=
     else
         (;status="pending_method",cover=nothing)
     end
-    audit=(;problem,search.definition,search.method,proof.status,proof.paths,proof.executions,proof.work,
+    audit=(;problem,search.definition,search.method,proof.status,proof.paths,proof.executions,proof.work,proof.execution,
         primary,measured.elapsed_ns,producer=proof.status==:verified ? primary : nothing)
     if !base
         comparison=compare_discovery_transfer(search,needs,strategies;max_work,reference=use_order ? nothing : measured)

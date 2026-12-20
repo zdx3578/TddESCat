@@ -499,6 +499,10 @@ def checked_transfers(problems, methods, sources, version=1):
         audit = result["audit"]
         if row["cohort"] != result["cohort"]:
             raise ValueError("Discovery changed its transfer target")
+        if "execution" in audit:
+            from scripts.v19_method_order import checked_generator, generator_body
+
+            checked_generator(row, audit, generator_body())
         if version == 4 and checked_primary_problem(row, audit, sources):
             continue
         triggered = bool(len(sources) == 2 and row["needs"] and row["strategies"]

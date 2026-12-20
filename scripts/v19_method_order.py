@@ -21,7 +21,8 @@ def read(row, path):
     return row
 
 
-def replay_order(problem, preferences, *, cold=False, lower=(), version=2):
+def replay_order(problem, preferences, *, cold=False, lower=(), version=2, body=None,
+                 budget=10000, interrupted=None):
     """Rebuild every attempted port pair and count equivalent lower problems once."""
     needs, strategies = problem["needs"], problem["strategies"]
     expected = tuple(tuple(i for i, r in enumerate(needs, 1) if r["action"]["id"] not in s["menu"])
@@ -29,17 +30,31 @@ def replay_order(problem, preferences, *, cold=False, lower=(), version=2):
     left = sorted(set.intersection(*(set(ports(r)) for r in needs)))
     right = sorted(set.intersection(*(set(ports(r, True)) for r in strategies)))
     folds, recoveries = ["any", "all"], ["strategy", "requirement"]
+    if body is not None:
+        if body["columns"] == "descending":
+            left.reverse()
+        if body["rows"] == "descending":
+            right.reverse()
+        folds, recoveries = list(body["quantifiers"]), list(body["recoveries"])
     for field, order in (("quantifier", folds), ("recovery", recoveries)):
+        if field in preferences and preferences[field] not in order:
+            raise ValueError("Incompatible search order")
         if field in preferences and preferences[field] != order[0]:
             order.reverse()
     templates = [(digest(t), sorted(tuple(r["columns"]) for r in t["proof"]["requirements"]),
                   t["proof"]["selected"]) for t in lower]
     work, seen, paths = 0, {}, []
     operations = ("equal", "different") if cold else ("different",)
+    if body is not None:
+        operations = tuple(op for op in body["comparisons"] if op in operations)
     for op, a, b, fold in product(operations, left, right, folds):
         work += len(needs)*len(strategies)
-        if work > 10000:
-            return "work_limit", paths, sum(not v for v in seen.values()), 10000
+        if work > budget:
+            if interrupted is not None:
+                row, column = divmod(budget - work + len(needs)*len(strategies), len(needs))
+                interrupted.update(op=op, left=list(a), right=list(b), quantifier=fold,
+                                   row=row+1, column=column+1)
+            return "work_limit", paths, sum(not v for v in seen.values()), budget
         reducer = all if fold == "all" else any
         clauses = tuple(tuple(i for i, r in enumerate(needs, 1)
                               if reducer((read(r, a) == y) == (op == "equal") for y in read(s, b)))
@@ -51,7 +66,7 @@ def replay_order(problem, preferences, *, cold=False, lower=(), version=2):
                            quantifier=fold, recovery=recovery)
             accepted = (op == "different" and a == ("action", "id") and b == ("menu",)
                         and fold == "all" and recovery == "requirement")
-            if version in (3, 4):
+            if version in (3, 4, 5):
                 accepted = recovery == "requirement" and clauses == expected
             path = dict(program=program, reused=clauses in seen, source=routes[0] if routes else None, accepted=accepted)
             if routes:
@@ -61,6 +76,68 @@ def replay_order(problem, preferences, *, cold=False, lower=(), version=2):
             if accepted:
                 return "verified", paths, sum(not v for v in seen.values()), work
     return "unresolved" if paths else "missing_ports", paths, sum(not v for v in seen.values()), work
+
+
+def generator_body(solver="original"):
+    return dict(version=1, columns="ascending", rows="ascending", solver=solver,
+                comparisons=["equal", "different"], quantifiers=["any", "all"],
+                recoveries=["strategy", "requirement"])
+
+
+def checked_generator(problem, audit, expected, budget=10000):
+    """Interpret the sealed definition, then independently restore all raw requirements."""
+    from scripts.v14_public_validation import minimal_distinction_cover
+
+    trace = audit["execution"]
+    body = trace["generator"]["body"]
+    if (canonical(trace["generator"]) != canonical(dict(body=expected, definition=digest(expected)))
+            or type(trace["version"]) is not int or trace["version"] != 1
+            or set(body) != set(generator_body()) or body["version"] != 1
+            or body["solver"] not in ("original", "shared_minima")
+            or any(body[k] not in ("ascending", "descending") for k in ("columns", "rows"))):
+        raise ValueError("Unpublished generator definition")
+    for field in ("comparisons", "quantifiers", "recoveries"):
+        ops = body[field]
+        if (type(ops) is not list or not ops or len(set(ops)) != len(ops)
+                or set(ops) - set(generator_body()[field])):
+            raise ValueError("Illegal production")
+    preferences = {w["field"]: w["preferred"] for w in
+                   audit.get("rewrite", {}).get("order", {}).get("material", {}).get("witnesses", ())}
+    stop = {}
+    replay = replay_order(problem, preferences, cold=audit["primary"] == "base_search",
+                          version=5, body=body, budget=budget, interrupted=stop)
+    if canonical(replay) != canonical([audit[k] for k in ("status", "paths", "executions", "work")]) or (
+            canonical(stop or None) != canonical(trace["interrupted"])):
+        raise ValueError("Search or interruption differs from the generator")
+    seen, hits, calls = set(), 0, []
+    sources = [r["event"] for r in problem["strategies"]]
+    for path in replay[1]:
+        if path["reused"] or path["source"] is not None:
+            continue
+        p = path["program"]
+        fold = all if p["quantifier"] == "all" else any
+        rows = [tuple(i for i, n in enumerate(problem["needs"], 1)
+                      if fold((read(n, p["left"]) == y) == (p["op"] == "equal") for y in read(s, p["right"])))
+                for s in problem["strategies"]]
+        raw = minimal_distinction_cover(rows, sources)
+        if body["solver"] == "original" or not all(rows):
+            calls.append(dict(mode="original", rows=len(rows), answer=raw))
+        else:
+            key = tuple(sorted((r for r in set(rows) if not any(set(s) < set(r) for s in rows)),
+                               key=lambda r: (len(r), r)))
+            recovery = [next(i for i, s in enumerate(key, 1) if set(s) <= set(r)) for r in rows]
+            calls.append(dict(mode="shared_minima", hit=key in seen, minima=key, recovery=recovery, answer=raw))
+            hits += int(key in seen)
+            seen.add(key)
+    if (type(trace["hits"]) is not int or type(trace["solves"]) is not int
+            or (trace["hits"], trace["solves"]) != (hits, len(calls)-hits)):
+        raise ValueError("Changed solve count")
+    for expected_call, call in zip(calls, trace["calls"], strict=True):
+        timing = ("elapsed_ns",) if expected_call["mode"] == "original" else (
+            "reduction_ns", "solve_ns", "restore_check_ns")
+        if (any(type(call.get(k)) is not int or call[k] < 0 for k in timing)
+                or canonical({k: v for k, v in call.items() if k not in timing}) != canonical(expected_call)):
+            raise ValueError("Lost original rows, recovery, or first private witness")
 
 
 def checked_ablation(problem, audit, sources, version=2):
