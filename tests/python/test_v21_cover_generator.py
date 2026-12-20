@@ -8,6 +8,41 @@ from scripts.v19_method_order import checked_generator, generator_body
 
 
 class CoverGeneratorTest(unittest.TestCase):
+    @unittest.skipUnless(os.getenv("TDDE_PUBLICATION_CASES"), "Julia settlement and withdrawal")
+    def test_transactions(self):
+        from scripts.v21_generator_ledger import check_transition
+        from tests.bench.v14_computation_process import digest
+        data = json.loads(Path(os.environ["TDDE_PUBLICATION_CASES"]).read_bytes())
+        if "claimed" not in data:
+            self.skipTest("Original receipt predates ledger replay")
+        groups = data["groups"]
+        record = data["record"]
+        def verify(prev, new, receipt, head="ref", withdrawn=()):
+            check_transition(prev, new, receipt, head, "fresh", 6, set(withdrawn),
+                             lambda ref: record, groups, "scope")
+        def receipt(before, after, rows):
+            return dict(version=1, event="fresh", source="ref", results=rows, before=digest(before),
+                        after=digest(after))
+
+        claim, retired = data["claimed"], data["retired"]
+        commit = receipt({}, claim, data["results"])
+        verify({}, claim, commit)
+        verify(claim, claim, None)
+        verify(claim, retired, receipt(claim, retired, data["withdrawals"]), withdrawn=["a"])
+        with self.assertRaises(ValueError):
+            verify({}, claim, commit, head=None)
+        with self.assertRaises(ValueError):
+            verify({}, {}, None)
+        with self.assertRaises(ValueError):
+            verify(claim, claim, commit)
+        with self.assertRaises(ValueError):
+            verify(claim, claim, None, withdrawn=["a"])
+        forged = dict(claim)
+        key = next(k for k in forged if k.startswith("claim/"))
+        forged[key] = json.dumps(dict(json.loads(forged[key]), reads=[]))
+        with self.assertRaises(ValueError):
+            verify({}, forged, receipt({}, forged, data["results"]))
+
     @unittest.skipUnless(os.getenv("TDDE_PUBLICATION_CASES"), "Julia committed window")
     def test_window(self):
         from scripts.v21_cover_revisions import checked_revision_window

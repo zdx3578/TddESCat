@@ -1098,4 +1098,12 @@ def compare_runtime_diagnosis(public, snapshot, report):
     unknown = [identity for identity, variants in records.items() if variants[-1][1]["end_step"]!=0]
     if unknown:
         raise ValueError("Runtime diagnosis used a window outside the original ordinary boundaries")
-    return dict(status="audited",windows=dict(rollup),outstanding_requests=sorted(requests.keys() - unpublished.keys()))
+    result = dict(status="audited", windows=dict(rollup),
+                  outstanding_requests=sorted(requests.keys() - unpublished.keys()))
+    if session.get("recursive_discovery_version") == 7:
+        from scripts.v21_generator_ledger import check_publications
+
+        ordinary = {r["event"] for w in names for r in w["actions"]}
+        result["generator"] = check_publications(public, order, ordinary, discovery_groups,
+                                                report["game"] or report["startup"]["game"], session["frozen"])
+    return result

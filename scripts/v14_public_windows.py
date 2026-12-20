@@ -1285,6 +1285,9 @@ def verify_capture_windows(capture, audit_game, *, compact=False, include_compac
                   receipt_chain_sha256=origin["receipt_chain_sha256"],
                   final_verdicts=report["origin"]["final_verdicts"],
                   resets=len(report["confirmed_resets"]), windows=result)
+    ledger = (report.get("runtime_diagnosis") or {}).get("generator")
+    if ledger is not None:
+        output["generator"] = ledger
     if completeness:
         output["terminal_diagnosis"] = completeness
     if action_domains:

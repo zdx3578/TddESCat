@@ -1,0 +1,126 @@
+"""Check the committed generator ledger directly from immutable cognitive pages."""
+from functools import lru_cache
+import json
+
+from scripts.v14_public_prefix import public_blob
+from scripts.v18_numeric_dispatch import DispatchGraph
+from scripts.v20_target_audit import require
+from scripts.v21_cover_revisions import checked_proposal
+from tests.bench.v14_computation_process import canonical, digest
+
+
+def proposal_dependencies(p):
+    roots = (ref for r in p["roots"] for ref in (r["id"], r["owner"], *r["reads"], *r["groups"]))
+    return list(dict.fromkeys([p["parent"], p["method"]["definition"], p["child"]["definition"], *roots]))
+
+
+def logical_ledger(saved):
+    result = {}
+    for key, value in saved.items():
+        require(type(value) is str and (key == "cursor" or key.startswith("claim/")), "Unknown generator state")
+        result[key] = value if key == "cursor" else json.loads(value)
+    return result
+
+
+def check_transition(before, after, ticket, source, event, sequence, invalid, load, groups, game):
+    """Previous diagnosis only. A repeated save, RESET or frozen event passes no source."""
+    if source is None:
+        require(before == after and ticket is None, "Change outside an ordinary receipt transaction")
+        return
+    actual, expected = logical_ledger(after), logical_ledger(before)
+    results = []
+    for key in sorted(expected):
+        if key == "cursor":
+            continue
+        claim = expected[key]
+        if claim["status"] == "comparison" and not invalid.isdisjoint(claim["reads"]):
+            claim.update(status="withdrawn", retired=event)
+            results.append(dict(id=claim["id"], record=claim["record"], status="withdrawn"))
+    cursor = before.get("cursor")
+    seen, windows = set(), set()
+    ref = source
+    while ref != cursor:
+        require(ref and ref not in seen, "Lost generator cursor")
+        seen.add(ref)
+        record = load(ref)
+        p = ((record.get("discovery") or {}).get("generator") or {}).get("proposal", {})
+        window = record["id"]
+        if p.get("status") == "proposed" and record["source_sequence"] < sequence:
+            key = "claim/" + p["id"]
+            if key not in expected:
+                require(record["game"] == game, "Generator changed game")
+                checked_proposal(record, groups)
+                deps = proposal_dependencies(p)
+                status = ("superseded" if window in windows else
+                          "comparison" if invalid.isdisjoint(deps) else "withdrawn")
+                receipt = dict(id=p["id"], record=ref, status=status)
+                expected[key] = dict(receipt, window=window, reads=deps if status == "comparison" else [],
+                                     claimed=event, sequence=sequence)
+                results.append(receipt)
+        windows.add(window)
+        ref = record["previous_record"]
+    expected["cursor"] = source
+    require(canonical(expected) == canonical(actual), "Committed generator differs from the independent transition")
+    for key in before.keys() & after.keys():
+        if key != "cursor" and logical_ledger({key: before[key]})[key] == expected[key]:
+            require(before[key] == after[key], "Generator rewrote a stable claim")
+    receipt = (dict(version=1, event=event, source=source, results=results, before=digest(before),
+                    after=digest(after)) if before != after else None)
+    require(canonical(ticket) == canonical(receipt), "Missing, forged or duplicate generator transaction")
+
+
+def read_state(graph, blob):
+    d = DispatchGraph(graph, blob)
+    run = d.named(d.named(d.root)["run"])
+    require(run["recursive_discovery_version"] == 7 and type(run["diagnosis_final"]) is bool
+            and type(run["enforce_ordinary_closure"]) is bool, "Inconsistent generator contract")
+    state = d.named(run["state"])
+    ledger = d.mapping(state["generator"])
+    deps = d.struct(state["knowledge"], "OnlineKnowledge", 25)[22]
+    invalid = d.node(d.node(deps, "dependency_index")[2], "set")[2]
+    require(all(type(v) is str for v in invalid), "Invalid generator withdrawals")
+    return ledger, set(invalid), run["enforce_ordinary_closure"] and not run["diagnosis_final"]
+
+
+def check_publications(public, order, ordinary, groups, game, frozen):
+    # Read only pages on the path to generator and invalidation owners. Bound
+    # blob reuse to a single verification and drop the cache before returning.
+    @lru_cache(maxsize=32)
+    def blob(ref):
+        return public_blob(public, ref)
+
+    def load(ref):
+        return json.loads(blob(ref))
+
+    head = previous = None
+    ledger = {}
+    commits = claims = retired = probes = 0
+    for ref in sorted(order, key=order.get, reverse=True):
+        m = load(ref)
+        require(m["parent"] == previous, "Detached generator epoch")
+        current, invalid, live = read_state(m["graph"], blob)
+        progress = m.get("cognitive_progress") or {}
+        event = m["event"]
+        eligible = (live and not frozen and event in ordinary and m["changes"]["phase"] == "settled"
+                    and not progress["open"] and any(r["event"] == event for r in progress["closed"]))
+        ticket = m.get("generator_revision")
+        check_transition(ledger, current, ticket, head if eligible else None,
+                         event, m["sequence"], invalid, load, groups, game)
+        if ticket is not None:
+            require("generator" in m["changes"]["writers"], "Unannounced generator update")
+            commits += 1
+            claims += sum(r["status"] == "comparison" for r in ticket["results"])
+            retired += sum(r["status"] == "withdrawn" for r in ticket["results"])
+        new_head = (m.get("self_diagnosis") or {}).get("record")
+        if new_head is not None and new_head != head:
+            record = load(new_head)
+            require(record["previous_record"] == head, "Broken generator diagnosis chain")
+            probe = ((record.get("discovery") or {}).get("generator") or {}).get("probe", {})
+            if probe.get("status") == "compared":
+                claim = probe["claim"]
+                actual = logical_ledger(current).get("claim/" + claim["id"])
+                require(actual and canonical(actual) == canonical(claim) and actual["status"] == "comparison"
+                        and invalid.isdisjoint(actual["reads"]), "Probe without a live committed version")
+                probes += 1
+        previous, ledger, head = ref, current, new_head
+    return dict(checkpoints=len(order), transactions=commits, comparisons=claims, withdrawals=retired, probes=probes)

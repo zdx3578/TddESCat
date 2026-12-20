@@ -78,5 +78,8 @@ using Test,TddESCat
             @test isnothing(claim(merge(run,(state=merge(state,(generator=after,)),))))
         end
     end
-    haskey(ENV,"TDDE_PUBLICATION_CASES") && T.atomic_json(ENV["TDDE_PUBLICATION_CASES"],(;record,groups))
+    if haskey(ENV,"TDDE_PUBLICATION_CASES")
+        T.atomic_json(ENV["TDDE_PUBLICATION_CASES"],(;record,groups,claimed=held.next,held.results,
+            retired,withdrawals=stage(held.next,Set(["a"])).results))
+    end
 end
