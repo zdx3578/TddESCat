@@ -112,7 +112,7 @@ def checked_control_front(query, successor, ranks):
     from scripts.v21_policy_conflicts import conflict_order, conflict_reader, successor_conflicts
 
     version = query.get("conflict_family_version")
-    if "conflict_family_version" in query and (type(version) is not int or version != 1):
+    if "conflict_family_version" in query and (type(version) is not int or version not in (1, 2)):
         raise ValueError("Unknown successor conflict version")
     proof = query["proof"]
     roots = proof["belief"]
@@ -154,6 +154,9 @@ def checked_control_front(query, successor, ranks):
             costs = successor_conflicts(roots, action, branches, successor, read)
             front[-1]["conflicts"] = costs
             front[-1]["ordinary"] &= not costs["lost"]
+            if version == 2:
+                from scripts.v21_policy_conflicts import control_pair_separation
+                front[-1]["separation"] = control_pair_separation(costs["old"], roots, branches)
     if version:
         front.sort(key=conflict_order)
     else:

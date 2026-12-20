@@ -788,9 +788,11 @@ def joint_read_bound(cert):
         return dict(status=cert["status"])
     census = cert["domain"]["census"]
     n = len(census)
+    if not n:
+        return dict(status="empty_census")
     graph = cert.get("survivor_graph")
     sizes = [len(m) for m in graph["terminals"]] if graph else [len(b["members"]) for b in cert["branches"]]
-    if n < 2 or n != len(set(census)) or not sizes or min(sizes) < 1 or max(sizes) > n:
+    if n != len(set(census)) or not sizes or min(sizes) < 1 or max(sizes) > n:
         raise ValueError("Invalid joint alternative set")
     unread = not all(c["required"] for c in cert["readers"])
     worst = max(sizes + [len(cert["unread_models"])])

@@ -147,7 +147,8 @@ function joint_read_bound(cert)
     cert.status==:compared || return (;status=cert.status)
     census=cert.domain.census
     n=length(census)
-    n>=2 && allunique(census) || error("Missing joint model identity")
+    n==0 && return (;status=:empty_census)
+    allunique(census) || error("Missing joint model identity")
     sizes=hasproperty(cert,:survivor_graph) ? length.(cert.survivor_graph.terminals) :
         [length(b.members) for b in cert.branches]
     !isempty(sizes) && all(k->0<k<=n,sizes) || error("No consistent joint answer")
@@ -355,9 +356,10 @@ function control_distinction_front(model,refinement,goal,probes,graph)
         end
         conditional=length(cores)-maximum(b->length(b.retained),branches)
         conflicts=successor_conflicts(model,roots,action,branches,read)
+        separation=control_pair_separation(conflicts.old,roots,branches)
         ordinary=!conflicts.lost && all(b->isempty(b.lost),branches)
         worst=maximum(b->(Int(isnothing(b.rank)),length(b.retained),length(b.survivors)),branches)
-        push!(front,(;action,branches,ordinary,worst,conditional,conflicts,guaranteed=0,
+        push!(front,(;action,branches,ordinary,worst,conditional,conflicts,separation,guaranteed=0,
             unread=(;survivors=sort(roots),retained=collect(eachindex(cores)),rank=nothing)))
     end
     return sort!(front;by=policy_front_order)

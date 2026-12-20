@@ -1,5 +1,42 @@
 using Test,TddESCat
 
+@testset "抽象策略无法共同执行时保留极小冲突和逐项删减见证" begin
+    T=TddESCat
+    actions=Dict(1=>Set([1,2]),2=>Set([2,3]),3=>Set([1,3]),4=>Set([1,2,3]))
+    labels=Dict(i=>Set([i]) for i in 1:4)
+    scope(i)=T.SuccessorScope(Set([i]),T.proven,true,Set{String}())
+    effects=Dict((i,a)=>scope(i) for (i,as) in actions for a in as)
+    model=T.PlanningModel(Set(1:4),actions,effects,labels,Dict{String,String}())
+    view=(;rho=Dict((i,1)=>copy(as) for (i,as) in actions),alpha=Dict(i=>1 for i in 1:4),
+        reads=String[],labels=Dict(i=>1 for i in 1:4))
+    node=(;action=1,belief=Set([1]),branches=Dict(1=>(;belief=Set([1]),action=nothing)))
+    gaps=NamedTuple[]
+    solve(ids)=T.lift_abstract_policy(model,view,node,Set(ids);on_revision=w->push!(gaps,w))
+    @test isnothing(solve(1:4))
+    gap=only(gaps)
+    @test isempty(gap.actions) && gap.query.lift_conflict.core==[1,2,3]
+    @test [r.commands for r in gap.query.lift_conflict.deletion]==[[3],[1],[2]]
+    @test solve([1,2]).action==2 && length(gaps)==1
+    view.rho[(1,1)]=Set([1])
+    view.rho[(2,1)]=Set([3])
+    @test isnothing(solve([1,2]))
+    @test last(gaps).actions==Set([2]) && last(gaps).query.lift_conflict.core==[1,2]
+    @test only(last(gaps).query.distinctions).guaranteed
+    # The achievable pair reduction is conditional on the response being readable.
+    old=(;status=:closed,cores=[[1,2],[1,3],[2,3,4]])
+    branches=[(;survivors=[1,2,4]),(;survivors=[2,3,4])]
+    p=T.control_pair_separation(old,1:4,branches)
+    @test p.pairs==[[1,2],[1,3]] && p.retained==[[1],Int[]]
+    @test p.guaranteed==0 && p.conditional==1 && p.unread==2
+    @test p.bits_log2==[4,4] && p.readable_bits_log2==[4,3]
+    unfinished=T.control_pair_separation(merge(old,(;status=:work_limit)),1:4,branches)
+    @test unfinished.upper==6 && isnothing(unfinished.conditional)
+    cert=(;status=:compared,domain=(;census=["only"]),readers=[],branches=[(;members=["only"])],
+        unread_models=String[],guaranteed=0,conditional=0)
+    @test T.joint_read_bound(cert).bits_log2==[1,1]
+    @test T.joint_read_bound(merge(cert,(domain=(;census=String[]),))).status==:empty_census
+end
+
 @testset "不可共同控制的极小组按删除见证展开" begin
     T=TddESCat
     failed=[[1,2,3],[2,3,4],[2,5]]
@@ -53,6 +90,6 @@ end
     @test count(r->!r.added,first(front).conflicts.unread.rows)==2
     if haskey(ENV,"TDDE_CONFLICT_CASE")
         proof=T.planning_wire(model,roots,goal,nothing)
-        T.atomic_json(ENV["TDDE_CONFLICT_CASE"],(;proof,refinement=ref,probes,control_front=front,conflict_family_version=1))
+        T.atomic_json(ENV["TDDE_CONFLICT_CASE"],(;proof,refinement=ref,probes,control_front=front,conflict_family_version=2))
     end
 end

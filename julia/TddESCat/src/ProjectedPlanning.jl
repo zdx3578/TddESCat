@@ -932,7 +932,7 @@ function search_observed_goal(knowledge,obs,history,goal,history_width,max_actio
                 query=(;conflict,proof,columns=[[q[id] for id in conflict.core] for q in learned.queries],refinement,probes,prepared)
                 if get(something(root_decision,(;)),:control_routing,false) && !isempty(probes)
                     front=control_distinction_front(projection.model,refinement,projection.goals,probes,graph)
-                    query=merge(query,(control_front=front,conflict_family_version=1))
+                    query=merge(query,(control_front=front,conflict_family_version=2))
                 end
                 if !isnothing(future)
                     # Break equal-rank ties only. The test must retain the

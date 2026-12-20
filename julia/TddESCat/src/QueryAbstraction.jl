@@ -832,7 +832,28 @@ function planning_abstractions(model,queries,belief,goal,observation,query_reads
             sum(get(last(p),:work,0) for p in parents)))
 end
 
-function lift_abstract_policy(model::PlanningModel{S,A,O},view,node,belief) where {S,A,O}
+function lift_conflict(model,choices,token)
+    core=sort!(collect(keys(choices));by=repr)
+    common(ids)=reduce(intersect,(choices[s] for s in ids))
+    for state in reverse(copy(core))
+        length(core)>1 || break
+        rest=filter(!=(state),core)
+        isempty(common(rest)) && (core=rest)
+    end
+    # Pairwise compatibility is insufficient. Preserve a larger obstruction
+    # as a single task and the surviving commands for every deletion.
+    deletion=[(;state,commands=sort!(collect(common(filter(!=(state),core)));by=repr))
+        for state in core if length(core)>1]
+    inputs=[(;state,commands=sort!(collect(choices[state]);by=repr)) for state in core]
+    left,right=first(core),last(core)
+    distinctions=length(core)==2 ? executable_abstraction_split(model,left,right) : NamedTuple[]
+    actions=Set(r.action for r in distinctions)
+    query=(;lift_conflict=(;token,core,inputs,deletion),distinctions)
+    return (;left,right,actions,source=left,
+        reason=isempty(actions) ? :no_public_distinguishing_command : :intervention,query)
+end
+
+function lift_abstract_policy(model::PlanningModel{S,A,O},view,node,belief;on_revision=nothing) where {S,A,O}
     !isempty(belief) && all(s->haskey(view.alpha,s) && view.alpha[s] in node.belief,belief) || return nothing
     certificate=get(view,:task_scope,nothing)
     if !isnothing(certificate)
@@ -844,19 +865,32 @@ function lift_abstract_policy(model::PlanningModel{S,A,O},view,node,belief) wher
     versions = Dict(ref=>model.versions[ref] for ref in view.reads)
     branches = Dict{O,PolicyNode{S,A,O}}()
     isnothing(node.action) && return PolicyNode{S,A,O}(belief,nothing,branches,versions)
-    refs = reduce(intersect,(get(view.rho,(s,node.action),Set{A}()) for s in belief))
+    choices=Dict(s=>intersect(get(view.rho,(s,node.action),Set{A}()),get(model.enabled,s,Set{A}()))
+                 for s in belief)
+    if !isnothing(certificate)
+        for (s,commands) in choices
+            intersect!(commands,certificate.intervention_scope[s])
+        end
+    end
+    refs=reduce(intersect,values(choices))
+    if isempty(refs)
+        isnothing(on_revision) || on_revision(lift_conflict(model,choices,node.action))
+        return nothing
+    end
+    pending=NamedTuple[]
     for a in sort!(collect(refs);by=repr)
-        isnothing(certificate) || all(s->a in certificate.intervention_scope[s],belief) || continue
         empty!(branches)
         step = observable_successors(model,belief,a)
         step.complete && all(label->haskey(view.labels,label) && haskey(node.branches,view.labels[label]),keys(step.branches)) || continue
         for (label,states) in step.branches
-            child = lift_abstract_policy(model,view,node.branches[view.labels[label]],states)
+            child = lift_abstract_policy(model,view,node.branches[view.labels[label]],states;
+                on_revision=isnothing(on_revision) ? nothing : w->push!(pending,w))
             isnothing(child) && break
             branches[label] = child
         end
         length(branches) == length(step.branches) &&
             return PolicyNode{S,A,O}(belief,a,branches,versions)
     end
+    isnothing(on_revision) || foreach(on_revision,unique(pending))
     return nothing
 end

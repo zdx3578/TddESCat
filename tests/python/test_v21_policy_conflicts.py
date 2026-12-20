@@ -26,6 +26,11 @@ class ConflictFamilies(unittest.TestCase):
         successor, ranks, missing, stopped = projection_guarantees(data["proof"])
         self.assertFalse(missing or stopped)
         checked_control_front(data, successor, ranks)
+        if data["conflict_family_version"] == 2:
+            bad = deepcopy(data)
+            bad["control_front"][0]["separation"]["guaranteed"] = 1
+            with self.assertRaises(ValueError):
+                checked_control_front(bad, successor, ranks)
         for field, value in (("added", 0), ("unread", None), ("remaining", 0), ("open", True)):
             bad = deepcopy(data)
             bad["control_front"][0]["conflicts"][field] = value

@@ -83,7 +83,7 @@ function solve_policy(model::PlanningModel{S,A,O},belief,goal;depth=nothing,max_
                     high = solve_policy(view.quotient,Set(view.alpha[s] for s in belief),
                         Set(view.alpha[s] for s in goal if haskey(view.alpha,s));depth,abstract=false)
                     isnothing(high.policy) && return nothing
-                    policy = lift_abstract_policy(model,view,high.policy,Set{S}(belief))
+                    policy = lift_abstract_policy(model,view,high.policy,Set{S}(belief);on_revision)
                     return isnothing(policy) || !finite_policy_certificate(model,policy,belief,goal) ? nothing : merge(high,(;policy,backend="validated_quotient",
                         abstraction=view,work=high.work+view.work))
                 end

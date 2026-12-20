@@ -91,8 +91,26 @@ function successor_conflicts(model,roots,action,branches,read)
     return (;version=1,old,visible,unread,open,added,remaining,lost)
 end
 
+# Only a minimal *pair* certifies a binary disagreement. Keep larger
+# obstructions in the existing successor calculation. An unread receipt
+# leaves the entire original cohort possible.
+function control_pair_separation(old,roots,branches)
+    n=length(roots)
+    n>0 && allunique(roots) || error("Missing control cohort")
+    largest=maximum(b->length(b.survivors),branches)
+    0<largest<=n || error("Invalid control branch")
+    pairs=filter(c->length(c)==2,old.cores)
+    retained=[findall(c->issubset(c,b.survivors),pairs) for b in branches]
+    closed=old.status==:closed
+    upper=closed ? length(pairs) : binomial(n,2)
+    return (;closed,pairs,retained,upper,unread=upper,guaranteed=0,
+        conditional=closed ? length(pairs)-maximum(length,retained) : nothing,
+        bits_log2=[n,n],readable_bits_log2=[n,largest])
+end
+
 function policy_front_order(row)
     cost=row.conflicts
+    gain=something(row.separation.conditional,0)
     return (!row.ordinary,first(row.worst),cost.open,cost.added,cost.remaining,
-        row.worst[2],row.worst[3],repr(row.action))
+        row.worst[2],-gain,last(row.separation.readable_bits_log2),row.worst[3],repr(row.action))
 end

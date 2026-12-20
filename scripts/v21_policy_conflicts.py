@@ -91,7 +91,24 @@ def successor_conflicts(roots, action, branches, successor, read):
                 lost=any(len(r["core"]) == 1 for b in cells for r in b["rows"]))
 
 
+def control_pair_separation(old, roots, branches):
+    pairs = [p for p in old["cores"] if len(p) == 2]
+    retained = [[i for i, (a, b) in enumerate(pairs, 1)
+                 if a in branch["survivors"] and b in branch["survivors"]] for branch in branches]
+    closed = old["status"] == "closed"
+    n = len(roots)
+    upper = len(pairs) if closed else n*(n-1)//2
+    return dict(closed=closed, pairs=pairs, retained=retained, upper=upper, unread=upper, guaranteed=0,
+                conditional=len(pairs)-max(map(len, retained)) if closed else None, bits_log2=[n, n],
+                readable_bits_log2=[n, max(len(b["survivors"]) for b in branches)])
+
+
 def conflict_order(row):
     cost = row["conflicts"]
+    if "separation" in row:
+        sep = row["separation"]
+        return (not row["ordinary"], row["worst"][0], cost["open"], cost["added"], cost["remaining"],
+                row["worst"][1], -(sep["conditional"] or 0), sep["readable_bits_log2"][1],
+                row["worst"][2], repr(tuple(row["action"])))
     return (not row["ordinary"], row["worst"][0], cost["open"], cost["added"], cost["remaining"],
             *row["worst"][1:], repr(tuple(row["action"])))
