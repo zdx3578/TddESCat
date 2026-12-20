@@ -326,7 +326,7 @@ function generate_cover_program(check,learned,columns,rows,sources;max_work=1000
             reused=haskey(evaluated,key)
             result=get!(evaluated,key) do
                 rebound=reuse_cover_template(lower,losses,sources)
-                isnothing(rebound) ? (;source=nothing,cover=checked_cover_solve!(memo,losses,sources,plan.solver)) : rebound
+                isnothing(rebound) ? (;source=nothing,cover=checked_cover_solve!(memo,losses,sources,plan.solver,plan.rule)) : rebound
             end
             candidate=(;program,result.cover)
             accepted=check(candidate)===true

@@ -1,10 +1,13 @@
+include("CoverRevisions.jl")
+
 # The callable surface is closed. A revision may change a typed production,
 # never provide Julia code, an external checker, or a public side effect.
 function cover_generator(;columns=:ascending,rows=:ascending,comparisons=(:equal,:different),
                          quantifiers=(:any,:all),recoveries=(:strategy,:requirement),
-                         solver=:original)
+                         solver=:original,rule=nothing)
     body=(;version=1,columns,rows,comparisons=Tuple(comparisons),quantifiers=Tuple(quantifiers),
         recoveries=Tuple(recoveries),solver)
+    isnothing(rule) || (body=merge(body,(;rule)))
     return (;body,definition=response_digest(body))
 end
 
@@ -12,7 +15,13 @@ function compile_cover_generator(generator,method,order,reverse_order)
     g=generator.body
     response_digest(g)==generator.definition || throw(ArgumentError("Changed generator definition"))
     g.version===1 && g.columns in (:ascending,:descending) && g.rows in (:ascending,:descending) &&
-        g.solver in (:original,:shared_minima) || throw(ArgumentError("Unknown generator operation"))
+        g.solver in (:original,:shared_minima,:learned) || throw(ArgumentError("Unknown generator operation"))
+    rule=get(g,:rule,nothing)
+    (g.solver==:learned)==!isnothing(rule) || throw(ArgumentError("Missing or unused row program"))
+    if !isnothing(rule)
+        rule.reader==cover_reader() && rule.condition==Tuple(changed_readings(rule.reader)) &&
+            rule.version===1 || throw(ArgumentError("Incompatible deletion proof"))
+    end
     for (used,legal) in ((g.comparisons,(:different,:equal)),(g.quantifiers,(:all,:any)),
                          (g.recoveries,(:strategy,:requirement)))
         !isempty(used) && allunique(used) && issubset(used,legal) ||
@@ -23,7 +32,7 @@ function compile_cover_generator(generator,method,order,reverse_order)
     programs=[p for op in g.comparisons for p in method.programs if p.op==op]
     folds=ordered_productions(order,"quantifier",reverse_order ? reverse(g.quantifiers) : g.quantifiers)
     recoveries=ordered_productions(order,"recovery",g.recoveries)
-    return (;programs,folds,recoveries,g.columns,g.rows,g.solver)
+    return (;programs,folds,recoveries,g.columns,g.rows,g.solver,rule)
 end
 
 function common_generator_ports(inputs,direction;collection=false)
@@ -51,10 +60,10 @@ function recovered_cover(rows,sources,selected)
     return (;status=:covered,selected=copy(selected),requirements,deletion,unresolved=eltype(sources)[])
 end
 
-function checked_cover_solve!(memo,losses,sources,solver)
+function checked_cover_solve!(memo,losses,sources,solver,rule=nothing)
     length(losses)==length(sources) || throw(DimensionMismatch("Missing original source"))
     start=time_ns()
-    solver in (:original,:shared_minima) || throw(ArgumentError("Invalid selector version"))
+    solver in (:original,:shared_minima,:learned) || throw(ArgumentError("Invalid selector version"))
     if solver==:original || isempty(losses) || any(isempty,losses)
         answer=minimal_distinction_cover(losses;sources)
         push!(memo.receipts,(;mode=:original,rows=length(losses),answer,elapsed_ns=Int(time_ns()-start)))
@@ -62,8 +71,15 @@ function checked_cover_solve!(memo,losses,sources,solver)
     end
     rows=BitSet.(losses)
     all(r->first(r)>0,rows) || throw(ArgumentError("Nonpositive cover column"))
-    minima=minimal_guard_clauses(rows)
-    recovery=Int[findfirst(m->issubset(m,r),minima) for r in rows]
+    if solver==:learned
+        rule.reader==cover_reader() || throw(ArgumentError("Expected universal unit cover"))
+        reduction=apply_deletion_rule(rule,rows)
+        minima=rows[reduction.kept]
+        recovery=reduction.recovery
+    else
+        minima=minimal_guard_clauses(rows)
+        recovery=Int[findfirst(m->issubset(m,r),minima) for r in rows]
+    end
     key=(DISTINCTION_COVER_VERSION,Tuple(Tuple(row) for row in minima))
     hit=haskey(memo.answers,key)
     reduced=time_ns()
@@ -83,7 +99,7 @@ function checked_cover_solve!(memo,losses,sources,solver)
     end
     sort!(reference)==selected || error("Selection differs from the frozen solver")
     finished=time_ns()
-    push!(memo.receipts,(;mode=:shared_minima,hit,minima=collect.(minima),recovery,answer=result,
+    push!(memo.receipts,(;mode=solver,hit,minima=collect.(minima),recovery,answer=result,
         reduction_ns=Int(reduced-start),solve_ns=Int(solved-reduced),restore_check_ns=Int(finished-solved)))
     return result
 end

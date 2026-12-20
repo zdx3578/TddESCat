@@ -92,10 +92,18 @@ def checked_generator(problem, audit, expected, budget=10000):
     body = trace["generator"]["body"]
     if (canonical(trace["generator"]) != canonical(dict(body=expected, definition=digest(expected)))
             or type(trace["version"]) is not int or trace["version"] != 1
-            or set(body) != set(generator_body()) or body["version"] != 1
-            or body["solver"] not in ("original", "shared_minima")
+            or set(body) != set(generator_body()) | ({"rule"} if body["solver"] == "learned" else set())
+            or type(body["version"]) is not int or body["version"] != 1
+            or body["solver"] not in ("original", "shared_minima", "learned")
             or any(body[k] not in ("ascending", "descending") for k in ("columns", "rows"))):
         raise ValueError("Unpublished generator definition")
+    if body["solver"] == "learned":
+        rule = body["rule"]
+        required = [i for i, (a, b) in enumerate(product((False, True), repeat=2), 1) if all((a, b)) != a]
+        if (not isinstance(rule["method"], str) or len(rule["method"]) != 64
+                or canonical(rule) != canonical(dict(version=1, condition=required,
+                    reader=dict(kind="all", threshold=1), method=rule["method"]))):
+            raise ValueError("Incompatible learned deletion rule")
     for field in ("comparisons", "quantifiers", "recoveries"):
         ops = body[field]
         if (type(ops) is not list or not ops or len(set(ops)) != len(ops)
@@ -126,7 +134,7 @@ def checked_generator(problem, audit, expected, budget=10000):
             key = tuple(sorted((r for r in set(rows) if not any(set(s) < set(r) for s in rows)),
                                key=lambda r: (len(r), r)))
             recovery = [next(i for i, s in enumerate(key, 1) if set(s) <= set(r)) for r in rows]
-            calls.append(dict(mode="shared_minima", hit=key in seen, minima=key, recovery=recovery, answer=raw))
+            calls.append(dict(mode=body["solver"], hit=key in seen, minima=key, recovery=recovery, answer=raw))
             hits += int(key in seen)
             seen.add(key)
     if (type(trace["hits"]) is not int or type(trace["solves"]) is not int

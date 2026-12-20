@@ -8,6 +8,29 @@ from scripts.v19_method_order import checked_generator, generator_body
 
 
 class CoverGeneratorTest(unittest.TestCase):
+    @unittest.skipUnless(os.getenv("TDDE_REVISION_CASES"), "Julia revision receipts")
+    def test_learned_rewrite_and_removal(self):
+        from scripts.v21_cover_revisions import checked_controls, checked_deletion, replay_trials
+
+        fixture = json.loads(Path(os.environ["TDDE_REVISION_CASES"]).read_bytes())
+        for name, prefix, kind in (("a", "first", "all"), ("b", "second", "any")):
+            roots = [dict(id=f"{prefix}-{i}", reader=dict(kind=kind, threshold=1),
+                          rows=[[i], [i, i+1], [i+1]]) for i in (1, 2)]
+            self.assertEqual(replay_trials(roots), fixture[name])
+        samples = fixture["a"]["trials"]
+        rule = checked_deletion(samples, fixture["direct"])
+        problem = fixture["problem"]
+        knowledge = dict(version=1, programs=[dict(op="different", outer="all", inner="any")],
+                         sources=["k1", "k2"])
+        controls = fixture["controls"]
+        checked_controls(problem, controls, rule, knowledge)
+        controls["removed"] = controls["arms"][2]
+        with self.assertRaises(ValueError):
+            checked_controls(problem, controls, rule, knowledge)
+        samples[0]["accepted"] = False
+        with self.assertRaises(ValueError):
+            checked_deletion(samples, fixture["direct"])
+
     @unittest.skipUnless(os.getenv("TDDE_GENERATOR_CASES"), "Julia generator receipts")
     def test_replay_and_forgery(self):
         fixture = json.loads(Path(os.environ["TDDE_GENERATOR_CASES"]).read_bytes())
