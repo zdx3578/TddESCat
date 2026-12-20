@@ -22,6 +22,12 @@ class ContextTest(unittest.TestCase):
             self.assertEqual(original_peers(frame, rows[k]["object"]["value"]["known"], r["origin"]),
                              rows[k]["attribute"]["value"]["known"])
         self.assertEqual(len(replay_context(packet["other"], rows)), 3)
+        if "positions" in packet:
+            position = deepcopy(packet["positions"])
+            self.assertEqual(len(replay_context(position, rows)), 3)
+            position["spatial"]["conflicts"].clear()
+            with self.assertRaises(ValueError):
+                replay_context(position, rows)
         forged = deepcopy(packet["other"])
         forged["context"]["predicates"][0].pop("maximum")
         with self.assertRaises(ValueError):

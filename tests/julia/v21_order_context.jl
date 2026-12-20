@@ -74,14 +74,36 @@ using Test,TddESCat
     @test only(outer.predicates)==(;op=:peer_edge,axis=1,upper=true,minimum=2,maximum=3,positive=false)
     @test T.context_rank(outer.predicates,T.context_reading(q),[2,1])==1
     @test isnothing(T.peer_edges(T.order_value(T.MEMBER_ATTRIBUTE,"stub",[(2,1,5)])))
+    function shifted(name,x,offset)
+        pre=zeros(UInt8,7,10)
+        pre[4,x+1:x+2].=9
+        after=copy(pre)
+        after[4,x+1+offset]=4
+        binding=T.MotionBinding(T.ColorCell[(x,3,9),(x+1,3,9)],(x,3))
+        sample=T.MotionExample(name,"prior-"*name,6,pre,after,[],nothing,(x+offset,3))
+        ex=T.AssociationExample(sample,binding,T.unknown_truth)
+        T.index_association!(index,ex)
+        return id(ex)
+    end
+    halves=[shifted("first",2,0),shifted("translated",5,0),shifted("flipped",2,1)]
+    coarse=T.projection_contrasts(index.orders,halves,first(halves))
+    @test isempty(coarse.eligible) && isempty(coarse.unresolved)
+    spatial=T.contextual_endpoints(index,halves,coarse)
+    @test spatial.conflicts==[last(halves)]
+    context=T.order_context(index,halves,coarse)
+    @test context.status=="covered" && [context.ranks[i] for i in halves]==[0,0,2]
+    @test only(context.predicates[context.used]).op==:click_offset
+    @test isnothing(T.order_context(index,halves[1:2],coarse))
+    @test isnothing(T.contextual_endpoints(index,halves[1:1],coarse))
     if haskey(ENV,"TDDE_CONTEXT_CASE")
         records=Dict(k=>Dict(axis=>Dict("value"=>T.order_material(index.orders.records[k*"/"*axis].value))
-            for axis in ("mechanism","object","time","attribute")) for k in [ids;remote])
+            for axis in ("mechanism","object","time","attribute")) for k in [ids;remote;halves])
         contrasts=T.projection_contrasts(index.orders,ids,id(q))
         info=(;context=plan,contrasts,eligible=Dict(id(s)=>s.sample.event_id for s in samples))
         frames=Dict(id(s)=>[collect(r) for r in eachrow(s.sample.before)] for s in samples)
         other=(;context=outer,contrasts=T.projection_contrasts(index.orders,remote,left),
             eligible=Dict(k=>index.entries[k].sample.event_id for k in remote))
-        T.atomic_json(ENV["TDDE_CONTEXT_CASE"],(;records,info,frames,other))
+        positions=(;context,spatial,contrasts=coarse,eligible=Dict(k=>index.entries[k].sample.event_id for k in halves))
+        T.atomic_json(ENV["TDDE_CONTEXT_CASE"],(;records,info,frames,other,positions))
     end
 end

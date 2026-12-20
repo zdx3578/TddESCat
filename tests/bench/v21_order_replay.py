@@ -25,7 +25,7 @@ def original_prefixes(public, sample, frames=None):
         if frames is not None and prior:
             command = event["action"]
             click = [command["x"], command["y"]] if action == 6 else None
-            frames[ref] = prior["frame"][-1], click
+            frames[ref] = prior["frame"][-1], click, response["frame"][-1]
         if prior is not None and continuous_history(event, prior, response):
             history.append(str(action))
         else:
@@ -35,7 +35,7 @@ def original_prefixes(public, sample, frames=None):
 
 
 def check_prefixes(info, originals):
-    verify(info["order_schema"] in (5, 6), "Legacy order does not certify a continuous prefix")
+    verify(info["order_schema"] in (5, 6, 7), "Legacy order does not certify a continuous prefix")
     verified = set()
     for row in info["input"]["contents"]["rows"]:
         value = row["value"]
@@ -96,6 +96,15 @@ def audit(root, originals=None):
             order_read(info, evidence, {}, sample["seq"], entry["cutoff"])
             if originals:
                 seen.update(check_prefixes(info, prefixes))
+                if info.get("spatial"):
+                    counts["position_ties"] += 1
+                    counts["position_conflicts"] += len(info["spatial"]["conflicts"])
+                    for s in info["spatial"]["sources"]:
+                        before, _, after = frames[info["eligible"][s["id"]]]
+                        x, y = s["origin"]
+                        verify(all(0 <= y+b < len(before) and 0 <= x+a < len(before[y+b])
+                                   and before[y+b][x+a] == c and after[y+b][x+a] == v
+                                   for a, b, c, v in s["pixels"]), "Reassigned a pixel endpoint")
                 if info.get("context") is not None:
                     from tests.bench.v21_order_context import original_context, original_peers
 
@@ -105,7 +114,7 @@ def audit(root, originals=None):
                     peers = {r["bindings"]["instance"]: r["value"]["possible"] for r in
                              info["input"]["contents"]["rows"] if r["value"]["axis"] == "attribute"}
                     for name, r in zip(ctx["tested"], ctx["readings"], strict=True):
-                        grid, click = frames[info["eligible"][name]]
+                        grid, click, _ = frames[info["eligible"][name]]
                         verify(click == r["click"] and original_context(grid, cells[name], r["origin"]) == r["entries"],
                                "Directional evidence differs from the original public predecessor")
                         verify(original_peers(grid, cells[name], r["origin"]) == peers[name],
@@ -113,7 +122,7 @@ def audit(root, originals=None):
                     counts.update("used_"+ctx["predicates"][k-1]["op"] for k in ctx["used"])
                     counts["context_queries"] += 1
                     counts["context_"+ctx["status"]] += 1
-            if info.get("order_schema") in (4, 5, 6):
+            if info.get("order_schema") in (4, 5, 6, 7):
                 compare_selection(counts, info)
             checked += 1
             dynamic += int(len(info["requests"]) > 6)

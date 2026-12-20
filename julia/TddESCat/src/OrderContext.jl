@@ -20,8 +20,43 @@ end
 
 context_accepts(v,p)=(v>=p.minimum && (!hasproperty(p,:maximum) || v<=p.maximum))==p.positive
 
-function order_context(index,ids,cases;max_work=2048)
+# The coarse end-colour relation can hide which of two equal-colour
+# pixels changed. Only expand ties with a non-functional colour map.
+function contextual_endpoints(index,ids,cases)
+    length(ids)>1 && cases.ref in ids || return nothing
+    orders=index.orders
+    target=orders.records[cases.ref*"/mechanism"].value
+    subject=orders.records[cases.ref*"/object"].value
+    order_finite(target) && order_finite(subject) && length(target.known)>1 || return nothing
+    ties=filter(ids) do id
+        mechanism=orders.records[id*"/mechanism"].value
+        role=orders.records[id*"/object"].value
+        order_finite(role) && role.known==subject.known && order_finite(mechanism) && mechanism.known==target.known
+    end
+    length(ties)>1 || return nothing
+    counts=Dict{Int,Int}()
+    for value in target.known
+        c=parse_json(value)[2]
+        counts[c]=get(counts,c,0)+1
+    end
+    ambiguous=Set(k for (k,n) in counts if n>1)
+    isempty(ambiguous) && return nothing
+    function read(id)
+        example=index.entries[id]
+        origin=anchor(example.binding.support)
+        x0,y0=origin
+        pixels=sort!([(x-x0,y-y0,Int(c),Int(example.sample.after[y+1,x+1])) for (x,y,c) in example.binding.support
+            if Int(c) in ambiguous])
+        return (;id,origin,pixels)
+    end
+    sources=read.(sort!(ties))
+    ref=only(s.pixels for s in sources if s.id==cases.ref)
+    return (;sources,conflicts=[s.id for s in sources if s.pixels!=ref])
+end
+
+function order_context(index,ids,cases;max_work=2048,spatial=contextual_endpoints(index,ids,cases))
     rivals=Set(r.id for r in cases.unresolved if r.reason=="same_subject")
+    isnothing(spatial) || union!(rivals,spatial.conflicts)
     isempty(rivals) && return nothing
     orders=index.orders
     subject=orders.records[cases.ref*"/object"].value

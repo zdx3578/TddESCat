@@ -94,19 +94,48 @@ def minimal_contexts(exclusions, budget=2048):
             sorted(solutions, key=lambda r: (r["cost"], r["selected"])))
 
 
+def endpoint_conflicts(info, bound):
+    ref = info["contrasts"]["ref"]
+    proof = info["spatial"]
+    target = bound(ref, "mechanism") if ref in info["eligible"] else None
+    if not target:
+        require(proof is None)
+        return []
+    rows = list(map(json.loads, target))
+    hues = {c for _, c, _ in rows if len({v for _, h, v in rows if h == c}) > 1}
+    support = bound(ref, "object")
+    ties = sorted(i for i in info["eligible"] if bound(i, "mechanism") == target and bound(i, "object") == support)
+    if not hues or support is None or len(ties) < 2:
+        require(proof is None)
+        return []
+    require(proof and [s["id"] for s in proof["sources"]] == ties)
+    basis = sorted((x, y, c) for _, _, x, y, c in map(json.loads, support) if c in hues)
+    index = {}
+    for source in proof["sources"]:
+        values = source["pixels"]
+        require([(x, y, c) for x, y, c, _ in values] == basis
+                and all(type(v) is int for pixel in values for v in pixel)
+                and {(c, v) for x, y, c, v in values} == {(c, v) for _, c, v in rows if c in hues})
+        index[source["id"]] = values
+    conflicts = [i for i in ties if index[i] != index[ref]]
+    require(conflicts == proof["conflicts"])
+    return conflicts
+
+
 def replay_context(info, by_instance):
     context = info["context"]
     contrasts = info["contrasts"]
     ref = contrasts["ref"]
     rivals = {r["id"] for r in contrasts["unresolved"] if r["reason"] == "same_subject"}
-    if not rivals:
-        require(context is None)
-        return {}
-
     def bound(i, axis):
         v = by_instance[i][axis]["value"]
         return v["known"] if v["known"] == v["possible"] else None
 
+    if "spatial" in info:
+        rivals.update(endpoint_conflicts(info, bound))
+    if not rivals:
+        require(context is None)
+        return {}
     group = [i for i in sorted(info["eligible"]) if bound(i, "object") == bound(ref, "object")
              and bound(i, "mechanism") is not None]
     require(context["group"] == group and context["version"] == 1)
