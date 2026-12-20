@@ -107,6 +107,68 @@ def raw_factor_view(source,events,rec,cache):
     return check_factor(view)
 
 
+def check_extent_inversion(rec, comparison, candidates):
+    proof = rec.get("inversion")
+    if proof is None:
+        if any("derived_extent" in c for c in candidates):
+            raise ValueError("Missing original extent")
+        return
+    labelled = [i for i, r in enumerate(comparison, 1) if r["verdict"] != "unknown_truth"]
+    rows = [rec["view"]["rows"][i - 1] for i in labelled]
+    if rec["labelled"] != labelled or any("?" in r for r in rows):
+        raise ValueError("Extent changed its known domain")
+    labels = [comparison[i - 1]["verdict"] == "proven" for i in labelled]
+    positive = [i for i, y in enumerate(labels, 1) if y]
+    negative = [i for i, y in enumerate(labels, 1) if not y]
+    common = [j for j in range(1, 17) if all(rows[i - 1][j - 1] == "1" for i in positive)]
+    excluded = []
+    for i in negative:
+        missing = [j for j in common if rows[i - 1][j - 1] == "0"]
+        excluded.append(dict(row=i, certain=missing, possible=missing))
+    if (proof["positive"] != positive or proof["negative"] != negative or proof["exclusions"] != excluded
+            or proof["certain"] != common or proof["possible"] != common or proof["unlabelled"]):
+        raise ValueError("Wrong extent or negative witnesses")
+    # Expand only uncovered rows. No solver candidate or claimed minimum is used.
+    choices = {frozenset()}
+    for entry in excluded:
+        must = set(entry["certain"])
+        expanded = {p | {j} for p in choices for j in must}
+        choices = {p for p in expanded if not any(q < p for q in expanded)}
+    if {frozenset(r["selected"]) for r in proof["alternatives"]} != choices:
+        raise ValueError("Inclusion-minimal extent alternatives changed")
+    if bool(choices) != (proof["status"] == "covered") or len(choices) != len(proof["alternatives"]):
+        raise ValueError("Incorrect extent resolution")
+    if proof["status"] == "language_gap":
+        first = next(e["row"] for e in excluded if not e["possible"])
+        if proof["witness"] != [first] or {rows[i-1] for i in positive} & {rows[i-1] for i in negative}:
+            raise ValueError("Conflicting bindings cannot be repaired with the old columns")
+    for answer in proof["alternatives"]:
+        expected = [dict(column=j, row=next(e["row"] for e in excluded
+                                           if set(e["certain"]).intersection(answer["selected"]) == {j}))
+                    for j in answer["selected"]]
+        if expected != answer["deletion"] or answer["inputs"] != answer["selected"] or answer["cost"] != len(expected):
+            raise ValueError("Extent lost an original deletion witness")
+    for candidate in candidates:
+        derived = candidate.get("derived_extent")
+        if derived is None:
+            continue
+        a, b = derived["columns"]
+        if (choices or proof["status"] != "language_gap" or derived["op"] not in ("either", "exactly_one")
+                or not 1 <= a < b <= 16 or derived["growth"] != dict(information=False, expressiveness=True)):
+            raise ValueError("Derived predicate claimed a spurious language gain")
+        values = [int(r[a - 1]) + int(r[b - 1]) for r in rows]
+        observed = [n > 0 if derived["op"] == "either" else n == 1 for n in values]
+        for i, read in zip(labelled, derived["reads"], strict=True):
+            operand = rec["operands"][i - 1]
+            support = sorted(operand["support"])
+            if operand.get("grouping"):
+                support = dict(support=support, grouping=operand["grouping"])
+            if read != [operand["before"], operand["event"], support]:
+                raise ValueError("Derived predicate borrowed another binding")
+        if values != derived["values"] or observed != labels or derived["old_counterexample"] != proof["witness"]:
+            raise ValueError("Derived predicate changed the labelled extent")
+
+
 def policy_atom_reader(public,events,op):
     eid=op["event"]
     packet=public_response(public,events[eid])
@@ -488,6 +550,8 @@ def factor_evidence(public,events,used,relation_calls):
         for rec in cert["incidence_views"]:
             view=rec["view"]
             truths=raw_factor_view(public,events,rec,cache)
+            check_extent_inversion(rec, cert["comparison"],
+                                   [c for c in cert["candidates"] if c["connectivity"] == rec["connectivity"]])
             witnessed, count_patterns, role_counts = [], [], []
             for candidate in cert["candidates"]:
                 if candidate["connectivity"]!=rec["connectivity"]:

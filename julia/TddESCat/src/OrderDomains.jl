@@ -155,6 +155,8 @@ function order_closure(objects,attributes,seed;closed=false)
         complete=closed && certain==possible && lower==upper)
 end
 
+include("ExtentInversion.jl")
+
 """A column may be skipped only for the specified readers of this closed slice.
 Retain source row indices and the dependencies that reopen the proof."""
 function projection_proof(rows,keep,readers;closed=false,reads=String[])

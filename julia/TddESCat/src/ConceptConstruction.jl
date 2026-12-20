@@ -1308,31 +1308,31 @@ function separating_role_count(profiles,positive,negative)
     return n
 end
 
-function pigment_conjunctions(observations,examples)
-    masks = [foldl(|,(UInt16(1) << (i-1) for i in eachindex(row) if row[i] > 0);init=UInt16(0))
-        for row in observations]
-    shared = reduce(&,(masks[i] for i in eachindex(masks) if examples[i].verdict == proven))
-    missing = unique([shared & ~masks[i] for i in eachindex(masks) if examples[i].verdict == disproven])
-    any(iszero,missing) && return Tuple[]
-    minimal = UInt16[0]
-    for required in sort!(missing;by=count_ones)
-        extended = Set{UInt16}()
-        for candidate in minimal
-            if candidate & required != 0
-                push!(extended,candidate)
-                continue
-            end
-            for pigment in 0:15
-                bit = UInt16(1) << pigment
-                required & bit == 0 || push!(extended,candidate | bit)
-            end
-        end
-        empty!(minimal)
-        for candidate in sort!(collect(extended);by=mask->(count_ones(mask),mask))
-            any(value->value & candidate == value,minimal) || push!(minimal,candidate)
-        end
+function pigment_extent(observations,examples)
+    rows=[[v>0 ? proven : disproven for v in counts] for counts in observations]
+    labels=[e.verdict for e in examples]
+    bindings=[(e.sample.before_id,e.sample.event_id,relation_binding_identity(e.binding)) for e in examples]
+    proof=inverse_extent(rows,labels;bindings)
+    return (;proof,derived=derive_extent_columns(rows,labels,proof;bindings))
+end
+
+function paired_incidence!(signature,connectivity,program)
+    colors=relation_atom!(signature,"color-"*string(connectivity),[BEFORE_ROLE_COLUMN,BEFORE_COLOR_COLUMN])
+    edges=relation_atom!(signature,"adjacent-"*string(connectivity),[BEFORE_ROLE_COLUMN,BEFORE_ROLE_COLUMN])
+    incidence=relation_join!(signature,edges,colors;shared=[(1,0)],output=[0,3])
+    terms=map(program.columns) do column
+        op=relation_operator!(signature,"SelectEqual",[incidence.sort],incidence.sort;
+            layout=Dict("left"=>1,"value"=>column-1))
+        Call(op,incidence.term)
     end
-    return [Tuple(p for p in 0:15 if mask & (UInt16(1) << p) != 0) for mask in minimal]
+    combine=relation_operator!(signature,"Union",[incidence.sort,incidence.sort],incidence.sort)
+    merged=(term=Call(combine,terms...),sort=incidence.sort)
+    program.op=="either" && return relation_project!(signature,merged,[0])
+    program.op=="exactly_one" || throw(ArgumentError("Unknown derived incidence reader"))
+    domain=relation_project!(signature,colors,[0])
+    count=relation_count_distinct!(signature,merged,domain;groups=[0],distinct=[1])
+    one=relation_operator!(signature,"SelectEqual",[count.sort],count.sort;layout=Dict("left"=>1,"value"=>1))
+    return relation_project!(signature,(term=Call(one,count.term),sort=count.sort),[0])
 end
 
 function conjoined_relation_condition!(signature,connectivity,pigments)
@@ -2453,8 +2453,9 @@ function construct_relation(examples;index=AssociationIndex(),registered=false,o
     factorizations=NamedTuple[]
     labelled=findall(e->e.verdict!=unknown_truth,recalled)
     count_subject = first(recalled).binding isa CountRelationBinding
-    function test_candidate(connectivity,pigment;generator,neighbor_count=nothing,depth=1,membership=false,pattern=nothing)
-        query = generator=="same_member_contact" ? member_contact_condition!(signature,connectivity,pigment) :
+    function test_candidate(connectivity,pigment;generator,neighbor_count=nothing,depth=1,membership=false,pattern=nothing,derived=nothing)
+        query = !isnothing(derived) ? paired_incidence!(signature,connectivity,derived) :
+            generator=="same_member_contact" ? member_contact_condition!(signature,connectivity,pigment) :
             !isnothing(pattern) ? count_conjunction!(signature,connectivity,pattern;membership,count_subject) :
             depth > 1 ? path_condition!(signature,connectivity,pigment,depth) : pigment isa Tuple ? conjoined_relation_condition!(signature,connectivity,pigment) :
             relation_condition!(signature,connectivity,pigment;neighbor_count,membership,count_subject)
@@ -2478,7 +2479,7 @@ function construct_relation(examples;index=AssociationIndex(),registered=false,o
         end
         all(i->judged[i].verdict==recalled[i].verdict,labelled) || return
         entry = relation_definition(compiled)
-        push!(candidates,(;term,entry,connectivity,pigment,judged,neighbor_count,depth,membership,pattern))
+        push!(candidates,(;term,entry,connectivity,pigment,judged,neighbor_count,depth,membership,pattern,derived))
     end
     for connectivity in (4,8)
         profiles = [observed_neighbor_profile(ctx,connectivity) for ctx in contexts]
@@ -2537,8 +2538,16 @@ function construct_relation(examples;index=AssociationIndex(),registered=false,o
         end
         total=separating_role_count(profiles,positive,negative)
         isnothing(total) || test_candidate(connectivity,nothing;neighbor_count=total,generator="role_cardinality")
-        for pigments in pigment_conjunctions(counts[labelled],recalled[labelled])
+        extent=pigment_extent(counts[labelled],recalled[labelled])
+        factorizations[end]=merge(last(factorizations),(;labelled,inversion=extent.proof))
+        for alt in extent.proof.alternatives
+            pigments=Tuple(alt.selected .- 1)
             length(pigments)>1 && test_candidate(connectivity,pigments;generator="minimal_conjunction")
+        end
+        if !published_only && !count_subject
+            for derived in extent.derived
+                test_candidate(connectivity,Tuple(derived.columns .- 1);generator="derived_extent",derived)
+            end
         end
         if !published_only
             pattern=count_guard_pattern(counts,positive,negative)
@@ -2605,6 +2614,7 @@ function construct_relation(examples;index=AssociationIndex(),registered=false,o
             if hasproperty(candidate,:method_use)
                 certificate["construction_method"] = candidate.method_use
             end
+            isnothing(get(candidate,:derived,nothing)) || (certificate["derived_extent"]=candidate.derived)
             if hasproperty(candidate,:composition)
                 certificate["composition"] = candidate.composition
             elseif !isnothing(get(candidate,:pattern,nothing))
