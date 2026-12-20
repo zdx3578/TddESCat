@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1120" height="830" viewBox="0 0 1120 830" role="img" aria-labelledby="title desc">
+<title id="title">同一部件的两种弦图</title>
+<desc id="desc">从左往右读。邻接的部件是左件，移动的部件是右件。分别判断存在再合取为真，先按同一部件连接再判断存在为假。下图虚框表示可替换子图，不能把两种问法当等式。</desc>
+<rect width="1120" height="830" fill="#f6f8f9"/>
+<g font-family="'Noto Sans CJK SC','PingFang SC','Microsoft YaHei',sans-serif">
+<text x="43" y="53" font-size="32" fill="#132f44" font-weight="700" text-anchor="start">同一部件，还是各有一个部件？</text>
+<text x="44" y="95" font-size="21" fill="#405b70" font-weight="450" text-anchor="start">从左向右读。固定同一事件、解释和相位窗口，候选已查全。线携带值，框执行运算。</text>
+<g transform="translate(0 120)">
+<rect x="30" y="0" rx="18" width="1060" height="294" fill="white" stroke="#d7e1e4" />
+<text x="54" y="40" font-size="24" fill="#9b4529" font-weight="700" text-anchor="start">先分别判断，查两类部件是否各自存在</text>
+<rect x="230" y="63" width="674" height="166" fill="none" stroke="#9b4529" stroke-dasharray="7 6" stroke-width="1.8" rx="13"/>
+<text x="130" y="99" font-size="20" fill="#245170" font-weight="500" text-anchor="middle">邻接集 {左件}</text><text x="130" y="184" font-size="20" fill="#245170" font-weight="500" text-anchor="middle">移动集 {右件}</text>
+<path d="M55 114 H268 M55 199 H268 M865 156 H1050" fill="none" stroke="#33576b" stroke-width="3" stroke-linejoin="round"/>
+<rect x="268" y="88" width="164" height="52" rx="9" fill="#fff1e9" stroke="#9b4529" stroke-width="2"/><text x="350" y="121" font-size="20" fill="#9b4529" font-weight="650" text-anchor="middle">判断非空</text><rect x="268" y="173" width="164" height="52" rx="9" fill="#fff1e9" stroke="#9b4529" stroke-width="2"/><text x="350" y="206" font-size="20" fill="#9b4529" font-weight="650" text-anchor="middle">判断非空</text>
+<path d="M432 114 H691 M432 199 H691" fill="none" stroke="#33576b" stroke-width="3" stroke-linejoin="round"/><text x="553" y="100" font-size="20" fill="#9b4529" font-weight="500" text-anchor="middle">真</text><text x="553" y="185" font-size="20" fill="#9b4529" font-weight="500" text-anchor="middle">真</text>
+<rect x="691" y="86" width="174" height="129" rx="9" fill="#fff1e9" stroke="#9b4529" stroke-width="2"/><text x="778" y="157.5" font-size="20" fill="#9b4529" font-weight="650" text-anchor="middle">逻辑合取</text>
+<text x="982" y="136" font-size="27" fill="#9b4529" font-weight="700" text-anchor="middle">真</text>
+<text x="54" y="269" font-size="20" fill="#405b70" font-weight="450" text-anchor="start">两条线到达合取框时，只剩真假。它们无法说明两次判断用的是谁。</text>
+</g>
+<g transform="translate(0 436)">
+<rect x="30" y="0" rx="18" width="1060" height="294" fill="white" stroke="#d7e1e4" />
+<text x="54" y="40" font-size="24" fill="#026c62" font-weight="700" text-anchor="start">先保留身份，查有没有同一个部件同时符合</text>
+<rect x="230" y="63" width="674" height="166" fill="none" stroke="#026c62" stroke-dasharray="7 6" stroke-width="1.8" rx="13"/>
+<text x="130" y="99" font-size="20" fill="#245170" font-weight="500" text-anchor="middle">邻接集 {左件}</text><text x="130" y="184" font-size="20" fill="#245170" font-weight="500" text-anchor="middle">移动集 {右件}</text>
+<path d="M55 114 H268 M55 199 H268 M865 156 H1050" fill="none" stroke="#33576b" stroke-width="3" stroke-linejoin="round"/>
+<rect x="268" y="86" width="218" height="129" rx="9" fill="#e4f4f0" stroke="#026c62" stroke-width="2"/><text x="377" y="157.5" font-size="20" fill="#026c62" font-weight="650" text-anchor="middle">按部件身份求交</text>
+<path d="M486 156 H691" fill="none" stroke="#33576b" stroke-width="3" stroke-linejoin="round"/><text x="589" y="139" font-size="20" fill="#026c62" font-weight="500" text-anchor="middle">空集</text><rect x="691" y="128" width="174" height="56" rx="9" fill="#e4f4f0" stroke="#026c62" stroke-width="2"/><text x="778" y="163" font-size="20" fill="#026c62" font-weight="650" text-anchor="middle">判断非空</text>
+<text x="982" y="136" font-size="27" fill="#026c62" font-weight="700" text-anchor="middle">假</text>
+<text x="54" y="269" font-size="20" fill="#405b70" font-weight="450" text-anchor="start">两个集合没有共同成员。若对应尚未查全，空结果只能记作未定。</text>
+</g>
+<text x="44" y="799" font-size="20" fill="#1b415b" font-weight="600" text-anchor="start">虚线框标出相同输入、输出类型的两段程序。替换会改变问题的答案，须由用途和反例决定。</text>
+</g></svg>
