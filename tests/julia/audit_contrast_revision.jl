@@ -63,6 +63,10 @@ function visible_input(previous,action,history,meters,reader)
         transients=transient,meters=collect(values(meters.bindings)),parts.groups,parts.enclosure)
 end
 
+# A joint rule can stay the same while a single port acquires a new guard
+# or loses a source. Pin both identities before looking at a response.
+port_material(model)=T.parse_json(T.JSON.json(T.port_versions(model)))
+
 # "applicable=false" is never counted as a prediction of the opposite effect.
 function forecast(model,input;origin=nothing)
     f=T.candidate_evaluation(model,input.frame,input.groups,input.enclosure,input.action,input.history;
@@ -89,7 +93,8 @@ function forecast(model,input;origin=nothing)
     # later refit to decide whether this particular prediction was right.
     bindings=[isnothing(part) ? nothing : T.scope_key(part) for part in f.fragments]
     detail=(;question=question(model.rule,input.command),input.before,input.command,
-        frame=T.frame_key(input.frame),input.history,model=T.active_id(model),verdict,bindings)
+        frame=T.frame_key(input.frame),input.history,model=T.active_id(model),
+        port_revision=T.semantic_hash(port_material(model)),verdict,bindings)
     return (;packet=merge(detail,(commitment=T.semantic_hash(detail),)),
         claims,choice=(;model=model.rule,fragments=f.fragments))
 end
@@ -311,7 +316,15 @@ function run(public,limit;io=stdout)
             models=fit_arms(rule,trials,limits,reader)
             revised=frozen_arms(models,input;origin=origins[rule.training_event])
             revised["full"].packet.question==actual.question || error("Revision changed the question")
+            proofs=Dict{String,Any}()
+            for (name,model) in models.arms
+                value=port_material(model)
+                digest=revised[name].packet.port_revision
+                T.semantic_hash(value)==digest || error("Port revision changed while freezing comparison")
+                proofs[digest]=value
+            end
             case=(;rule=rule.id,command=key,old=primary.packet,actual,conflicts,definitions=models.dims,
+                port_proofs=proofs,
                 explanation=revised["full"].packet,comparison=comparison(revised),later=NamedTuple[])
             push!(cases,case)
             bump("conflicts")
@@ -331,7 +344,7 @@ function run(public,limit;io=stdout)
         T.append_command_history!(history,previous,current)
         previous=current
     end
-    summary=(;game,stage="summary",scope="ordered_public_recomputation",public,limit,limits,report,cases)
+    summary=(;game,stage="summary",scope="ordered_public_recomputation",version=2,public,limit,limits,report,cases)
     print_record(io,summary)
     return summary
 end

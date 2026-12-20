@@ -53,6 +53,8 @@ include("audit_contrast_revision.jl")
     target=freeze(fresh)
     next=A.frozen_arms(models,target.input)
     @test next["full"].packet.frame!=old.packet.frame
+    @test all(next[name].packet.port_revision==revised[name].packet.port_revision==
+        T.semantic_hash(A.port_material(model)) for (name,model) in models.arms)
     @test A.grade(next["full"],fresh,reader).status==:supported
     @test A.grade(next["full"],sample("next",12,true,false),reader).status==:refuted
     @test A.verify_commitment(next["full"],target.input)===true
@@ -98,4 +100,6 @@ end
     @test !isempty(models.dims) && isempty(A.definitions(models.arms["none"]))
     @test all(name->!haskey(A.definitions(models.arms[name]),name),keys(models.dims))
     @test all(m->!m.condition.feasible,values(models.arms))
+    @test !isempty(A.port_material(models.arms["full"]))
+    @test T.semantic_hash(A.port_material(models.arms["full"]))!=T.semantic_hash(A.port_material(models.arms["none"]))
 end
