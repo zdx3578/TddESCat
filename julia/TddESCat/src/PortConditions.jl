@@ -19,7 +19,8 @@ end
 # Partition by actual command, including pointer coordinates. Share the
 # existing literal evaluation table. Extra cuts observed on a marginal may
 # enter the joint pool, where they still have to pass every joint example.
-function fit_port_conditions!(pool,rule,rows,chosen,actions,limits,test,guard_keys,previous)
+function fit_port_conditions!(pool,rule,rows,chosen,actions,limits,test,guard_keys,previous;
+        origins=Dict{String,Vector{NamedTuple}}())
     result=Dict{Tuple{PublicActionKey,Int},NamedTuple}()
     length(rule.effects)>1 && any(x->!isempty(x.ports),chosen) || return result
     groups=Dict{PublicActionKey,Vector{Int}}()
@@ -40,9 +41,10 @@ function fit_port_conditions!(pool,rule,rows,chosen,actions,limits,test,guard_ke
             guard=if !isempty(support) && !isempty(broken)
                 if contrast_ablation(limits)!==:all && any(i->label(i)!=chosen[i].verdict,group)
                     examples=[(;verdict=label(i),chosen[i].roles) for i in group]
-                    discover_contrasts!(rule,rows[group],examples,actions[group],slot,limits) do p,_
+                    discover_contrasts!(rule,rows[group],examples,actions[group],slot,limits) do p,proof
                         atom=slot==default || p.op==:command_count ? p : EffectPortPredicate(slot,p)
                         signature=guard_keys(atom)
+                        remember_contrast!(origins,signature,proof,"port")
                         if signature ∉ seen
                             push!(seen,signature)
                             push!(pool,atom)
@@ -61,10 +63,12 @@ function fit_port_conditions!(pool,rule,rows,chosen,actions,limits,test,guard_ke
                 end
                 prior=isnothing(previous) ? nothing : get(previous.port_conditions,(key,slot),nothing)
                 frontier=isnothing(prior) || isnothing(prior.guard) ? nothing : deepcopy(prior.guard.frontier)
-                search_guard_branches(ids,support,broken,filter(relevant,pool),test;
+                search=search_guard_branches(ids,support,broken,filter(relevant,pool),test;
                     max_atoms=nothing,max_work=get(limits,:guard_work,nothing),local_scopes=true,
                     frontier,keep_frontier=false,guard_keys,
                     query_scope=(;rule=rule.id,slot,key))
+                bind_contrast_origins(search,origins,rows,chosen,actions,group,label,test,guard_keys;
+                    consumer=(;kind="port",rule=rule.id,command=key,slot))
             end
             result[(key,slot)]=(;guard,support=ids[support],refuted=ids[broken],unknown=ids[unknown])
         end
@@ -76,7 +80,8 @@ pending_port_search(model)=any(s->!isnothing(s.guard) && !isnothing(s.guard.fron
 
 function port_versions(model)
     return [(;key,s.support,s.refuted,s.unknown,definition=isnothing(s.guard) ? nothing :
-        (predicate_record.(s.guard.atoms),s.guard.complete,s.guard.feasible,guard_branch_reads(s.guard)))
+        (predicate_record.(s.guard.atoms),s.guard.complete,s.guard.feasible,guard_branch_reads(s.guard),
+            contrast_revisions(s.guard)))
         for key in sort!(collect(keys(model.port_conditions))) for s in (model.port_conditions[key],)]
 end
 
@@ -105,6 +110,9 @@ function port_forecasts(model,selected,action,frame,view)
             for terms in guard_alternatives(g.atoms)] : NamedTuple[]
         status=isnothing(g) ? "insufficient" : !g.complete ? "pending" : g.feasible ? "fitted" : "conflict"
         scope=(;rule=model.rule.id,command=key,port=slot,study.support,study.refuted,study.unknown,status,branches)
+        if usable && !isempty(g.origins)
+            scope=merge(scope,(;origins=g.origins))
+        end
         push!(records,(;scope...,version=response_digest(scope),applicable=string(truth)))
     end
     return records
@@ -116,6 +124,9 @@ function rejected_condition(model,result,action,frame,view)
     isempty(records) && return basic
     reads=copy(basic.reads)
     for p in records
+        for o in get(p,:origins,())
+            append!(reads,o.reads)
+        end
         append!(reads,p.support)
         append!(reads,p.refuted)
         append!(reads,p.unknown)

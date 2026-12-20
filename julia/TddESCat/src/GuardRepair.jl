@@ -221,7 +221,10 @@ struct GuardSearch
     visited::Int
     frontier::Union{Nothing,GuardFrontier}
     local_support::Dict{String,Vector{String}}
+    origins::Vector{NamedTuple}
 end
+GuardSearch(atoms,support,excluded,unresolved,complete,feasible,visited,frontier,local_support) =
+    GuardSearch(atoms,support,excluded,unresolved,complete,feasible,visited,frontier,local_support,NamedTuple[])
 GuardSearch(atoms,support,excluded,unresolved,complete,feasible,visited,frontier) =
     GuardSearch(atoms,support,excluded,unresolved,complete,feasible,visited,frontier,Dict())
 GuardSearch(atoms,support,excluded,unresolved,complete,feasible,visited) =

@@ -59,14 +59,36 @@ using Test,TddESCat
     result=probe(model,later)
     @test result.s.truth!=T.proven
     @test getproperty.(result.c.ports,:applicable)==["proven","disproven"]
-    @test "later" ∉ result.c.reads && Set(result.c.reads)==Set(["both","one","two","neither"])
+    ids=["both","one","two","neither"]
+    @test "later" ∉ result.c.reads && Set(result.c.reads)==Set([ids;"pre-".*ids])
+    @test all(p->!isempty(p.origins),result.c.ports)
+    @test all(p->all(o->o.consumer.slot==p.port && o.consumer.kind=="port" &&
+        getproperty.(o.trials,:id)==ids && all(s->s.scope.command==key,o.sources),p.origins),result.c.ports)
+    @test !isempty(model.condition.origins)
+    @test any(o->!isempty(o.exceptions),model.condition.origins)
+    @test all(o->o.consumer.kind=="joint",model.condition.origins)
+    @test T.contrast_guard_reads(model.condition)==sort(result.c.reads)
+    if haskey(ENV,"TDDE_ORIGIN_CASE")
+        joint_atoms=[T.predicate_record(a) for g in model.condition.atoms for a in T.guard_leaves(g)]
+        T.atomic_json(ENV["TDDE_ORIGIN_CASE"],(;result.c,joint_atoms,model.condition.origins,ids))
+    end
     @test all(r->all(branch->issubset(branch.witnesses,r.support),r.branches),result.c.ports)
     restored=T.unpack_cognition(T.parse_json(T.JSON.json(T.pack_cognition(model))))
     @test probe(restored,later).c==result.c
+    @test restored.condition.origins==model.condition.origins
+    bad=deepcopy(restored)
+    empty!(first(bad.condition.origins).reads)
+    @test_throws ArgumentError T.unpack_cognition(T.parse_json(T.JSON.json(T.pack_cognition(bad))))
     partial=trial("joint-only",false,true)
     partial.assessments[rule]=T.JointTrialAssessment(T.disproven,labels[3].roles,nothing)
     mixed=fit([trials;partial])
     @test all(s->s.unknown==["joint-only"] && "joint-only" ∉ s.refuted,values(mixed.port_conditions))
+    @test all(s->all(o->"joint-only" in o.missing,s.guard.origins),values(mixed.port_conditions))
+    state=T.OnlineKnowledge()
+    append!(state.trials,[trials;partial])
+    T.add_condition_support!(state,"pair",model,"joint-only",
+        (;allow_full_frame=false,context_radii=(),history_lengths=()),T.trial_component_reader())
+    @test T.port_versions(state.observed_conditions["pair"])==T.port_versions(mixed)
     contrary=trial("contrary",true,false;outcomes=(false,false))
     revised=probe(fit([trials;contrary]),later)
     @test revised.c.ports[1].applicable=="unknown_truth"

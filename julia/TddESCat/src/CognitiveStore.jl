@@ -754,8 +754,10 @@ function unpack_cognition(wire;store=nothing,epoch=nothing)
         elseif kind == "struct"
             T = types[entry[2]]
             fields=entry[3]
-            if T in (ActiveMechanism,JointTrialAssessment,MotionBinding,MotionExample) && length(fields)==fieldcount(T)-1
+            if T in (ActiveMechanism,JointTrialAssessment,MotionBinding,MotionExample,GuardSearch) && length(fields)==fieldcount(T)-1
                 T((unpack(v) for v in fields)...)
+            elseif T===GuardSearch
+                restore_guard_proofs(T((unpack(v) for v in fields)...))
             elseif T===PublicTrial && length(fields)==5
                 sample,action,effects,assessments,_=map(unpack,fields)
                 # Old null and port-level memo entries lack a binding version.

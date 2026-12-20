@@ -292,6 +292,7 @@ function effect_predicate_pool(rule,rows,chosen,support,limits;components=nothin
     isempty(slots) && push!(slots,1)
     default = findfirst(e->e.family == :translation,rule.effects)
     pool = Dict{String,MotionPredicate}()
+    origins = Dict{String,Vector{NamedTuple}}()
     complete = true
     for slot in slots
         bindings = [trial.roles[slot].binding for trial in chosen]
@@ -306,7 +307,9 @@ function effect_predicate_pool(rule,rows,chosen,support,limits;components=nothin
                 contrast_ablation(limits)!==:all
             discover_contrasts!(rule,rows,chosen,actions,slot,limits) do p,proof
                 candidate=slot==default || p.op==:command_count ? p : EffectPortPredicate(slot,p)
-                pool[guard_keys(candidate)]=candidate
+                key=guard_keys(candidate)
+                pool[key]=candidate
+                remember_contrast!(origins,key,proof,"joint")
             end
         end
         complete &= generated.complete
@@ -316,5 +319,5 @@ function effect_predicate_pool(rule,rows,chosen,support,limits;components=nothin
             pool[guard_keys(candidate)] = candidate
         end
     end
-    return (;pool=collect(values(pool)),complete,default)
+    return (;pool=collect(values(pool)),complete,default,origins)
 end

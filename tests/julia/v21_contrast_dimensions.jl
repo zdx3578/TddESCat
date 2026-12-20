@@ -30,6 +30,9 @@ using Test,TddESCat
     @test any(a->a.op==:entry_count && a.shift==(1,0) && a.member==7 && !a.positive,derived(model))
     @test any(a->a.op==:entry_count && a.shift==(-1,0),derived(model))
     @test model.condition.excluded==["n"]
+    @test !isempty(model.condition.origins) && all(o->isempty(o.missing) && isempty(o.exceptions),model.condition.origins)
+    @test Set(T.contrast_guard_reads(model.condition))==Set(["p","n","prep","pren"])
+    @test all(o->all(s->s.refines && s.scope.slot==1 && s.kind=="joint",o.sources),model.condition.origins)
     function predict(row)
         f=row.sample.before
         groups=T.public_components(f)
@@ -41,6 +44,7 @@ using Test,TddESCat
     contrary=trial("refute",4,:left,false)
     revised=fit([rows;contrary])
     @test !revised.condition.feasible && isempty(derived(revised))
+    @test isempty(revised.condition.origins)
     @test T.active_id(revised)!=T.active_id(model)
     # A different landing colour cannot authorize the rule. Only a
     # measured contradiction may be added to the discovery population.

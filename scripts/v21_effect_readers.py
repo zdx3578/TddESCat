@@ -216,6 +216,15 @@ def port_condition(condition, evidence, port):
     require(len(condition["ports"]) == len(evidence["effects"]), "Missing effect condition")
     row = condition["ports"][port - 1]
     fields = {k: row[k] for k in ("rule", "command", "port", "support", "refuted", "unknown", "status", "branches")}
+    if "origins" in row:
+        from scripts.v21_contrast_origins import check_origins
+
+        fields["origins"] = row["origins"]
+        answers = {i: v for tag, v in (("support", True), ("refuted", False), ("unknown", None))
+                   for i in row[tag]}
+        check_origins(row["origins"], [t for branch in row["branches"] for t in branch["atoms"]],
+                      dict(kind="port", rule=row["rule"], command=row["command"], slot=port),
+                      condition["reads"], answers)
     labels = row["support"] + row["refuted"] + row["unknown"]
     require(row["rule"] == evidence["rule"] and row["port"] == port and row["command"] == evidence["command"]
             and len(labels) == len(set(labels)) and set(labels) <= set(condition["reads"])

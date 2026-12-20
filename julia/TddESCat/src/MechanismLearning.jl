@@ -35,6 +35,7 @@ ActiveMechanism(rule,condition,refuted,unknown) = ActiveMechanism(rule,condition
 ActiveMechanism(rule,condition,refuted,unknown,scopes) =
     ActiveMechanism(rule,condition,refuted,unknown,scopes,Dict{Tuple{PublicActionKey,Int},NamedTuple}())
 
+include("ContrastOrigins.jl")
 include("PortConditions.jl")
 
 trial_domain(obs) = (obs.game_id,obs.levels_completed,size(last(obs.frames)))
@@ -362,7 +363,7 @@ function fit_joint_condition(rule, trials, limits;frontier=nothing,knowledge=not
         index=findfirst(m->m.rule.id==rule.id,knowledge.active)
         isnothing(index) ? nothing : knowledge.active[index]
     end
-    port_conditions=fit_port_conditions!(pool.pool,rule,rows,chosen,actions,limits,test,guard_keys,prior)
+    port_conditions=fit_port_conditions!(pool.pool,rule,rows,chosen,actions,limits,test,guard_keys,prior;pool.origins)
     function grounded_roles()
         function role_record(m,role)
             grounding=(;family=String(m.family),m.values,role.delta,
@@ -412,6 +413,8 @@ function fit_joint_condition(rule, trials, limits;frontier=nothing,knowledge=not
     updated = GuardSearch(feasible ? pack_guards(alternatives,guard_keys) : MotionPredicate[],coverage.common,
         feasible ? ids[broken] : String[],feasible ? setdiff(ids[support],coverage.common) : ids[broken],
         found.complete && pool.complete,feasible,found.visited,found.frontier,coverage.separate)
+    updated=bind_contrast_origins(updated,pool.origins,rows,chosen,actions,eachindex(rows),
+        i->chosen[i].verdict,test,guard_keys;consumer=(;kind="joint",rule=rule.id))
     return ActiveMechanism(rule,updated,ids[broken],unknowns,scopes,port_conditions)
 end
 
@@ -440,6 +443,7 @@ end
 
 function active_id(model::ActiveMechanism)
     fields = Any[model.rule.id,predicate_record.(model.condition.atoms),model.condition.feasible,model.condition.complete]
+    isempty(model.condition.origins) || push!(fields,contrast_revisions(model.condition))
     isempty(model.meter_scopes) || push!(fields,sort!(collect(model.meter_scopes);by=repr))
     for effect in model.rule.effects
         if !isnothing(effect.numeric)
@@ -489,7 +493,7 @@ function continue_numeric_construction!(knowledge,work;visual_meters=())
             table=kind==:active ? knowledge.active : knowledge.observed_conditions
             model=table[index]
             next=advance_numeric_port(model.rule,slot,1)
-            table[index]=ActiveMechanism(next,model.condition,model.counterexamples,model.unknown,model.meter_scopes)
+            table[index]=ActiveMechanism(next,model.condition,model.counterexamples,model.unknown,model.meter_scopes,model.port_conditions)
         end
         push!(knowledge.numeric_rotation,key)
     end
@@ -937,18 +941,25 @@ end
 relation_condition_key(rule) = semantic_hash([mechanism_key(rule;composing=true),
     isnothing(rule.click) ? nothing : rule.click.offsets])
 
-function add_condition_support!(knowledge,key,model,ref)
+function add_condition_support!(knowledge,key,model,ref,limits,frame_components)
     guard = model.condition
+    if !isempty(guard.origins) || !isempty(model.port_conditions)
+        # The new answer can be a joint positive with one or more unmeasured
+        # ports. Re-read this mechanism before enlarging any proof domain.
+        knowledge.observed_conditions[key]=fit_joint_condition(model.rule,knowledge.trials,limits;
+            knowledge,frame_components,frontier=guard.frontier)
+        return
+    end
     local_support = Dict{String,Vector{String}}()
     for (branch,events) in guard.local_support
         others = filter(!=(ref),events)
         isempty(others) || (local_support[branch] = others)
     end
     condition = GuardSearch(guard.atoms,union(guard.support,[ref]),guard.excluded,filter(!=(ref),guard.unresolved),
-        guard.complete,guard.feasible,guard.visited,guard.frontier,local_support)
+        guard.complete,guard.feasible,guard.visited,guard.frontier,local_support,guard.origins)
     rule = refine_measurement_scope(model.rule,knowledge.trials)
     knowledge.observed_conditions[key] = ActiveMechanism(rule,condition,model.counterexamples,
-        model.unknown,model.meter_scopes)
+        model.unknown,model.meter_scopes,model.port_conditions)
 end
 
 function revise_observed_conditions!(knowledge,agenda,proposal,observed,limits;frame_components=trial_component_reader())
@@ -1048,7 +1059,7 @@ function revise_observed_conditions!(knowledge,agenda,proposal,observed,limits;f
                 excluded=fitted.condition.excluded,atoms=predicate_record.(fitted.condition.atoms),
                 status=verified ? :repaired : :unresolved))
         elseif !isnothing(previous) && any(row->row.version == active_id(previous),get(test,:conditions,()))
-            add_condition_support!(knowledge,key,previous,ref)
+            add_condition_support!(knowledge,key,previous,ref,limits,frame_components)
             push!(revised,key)
         end
     end
@@ -1066,7 +1077,7 @@ function revise_observed_conditions!(knowledge,agenda,proposal,observed,limits;f
         trial.sample.previous_transients,trial.sample.before_id) for atom in previous.condition.atoms]
     truth = all(==(proven),accepts) ? proven : unknown_truth
     if truth == proven
-        add_condition_support!(knowledge,key,previous,ref)
+        add_condition_support!(knowledge,key,previous,ref,limits,frame_components)
     else
         fitted = fit_joint_condition(rule,knowledge.trials,limits;knowledge,frame_components)
         verified = fitted.condition.feasible && ref in guard_support_reads(fitted.condition)
@@ -1548,7 +1559,7 @@ function activate_relation_publications!(knowledge)
             isempty(extra) || (local_support[guard_identity(after)] = copy(extra))
         end
         condition = GuardSearch(atoms,g.support,g.excluded,g.unresolved,
-            g.complete,g.feasible,g.visited,g.frontier,local_support)
+            g.complete,g.feasible,g.visited,g.frontier,local_support,g.origins)
         return ActiveMechanism(model.rule,condition,model.counterexamples,model.unknown,model.meter_scopes,model.port_conditions)
     end
     map!(activate,knowledge.active,knowledge.active)

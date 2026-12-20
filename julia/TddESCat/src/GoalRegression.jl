@@ -101,7 +101,8 @@ function goal_producer_needs(knowledge,goal,observation,history,coordinates,mete
             base.truth == proven || continue
             gate = candidate_evaluation(model,view.frame,view.groups,view.enclosure,action,history;meters)
             gate.truth == proven && continue
-            reads = unique([model.rule.training_event;guard_support_reads(model.condition);model.counterexamples])
+            reads = unique([model.rule.training_event;guard_support_reads(model.condition);model.counterexamples;
+                contrast_guard_reads(model.condition)])
             contract=joint_effect_contract((;model,base.fragments),action,gate.truth,reads)
             after = if goal isa PublicPreparation && goal.condition.kind==:joint_effect_values
                 (preparation=joint_output_membership(goal.condition.rows,contract.rows),)

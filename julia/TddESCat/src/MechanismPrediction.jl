@@ -1664,7 +1664,8 @@ function ranked_public_actions(knowledge, observation, history, attempts, max_ac
 end
 
 function recovery_reads(rec, model)
-    own_sources = [model.rule.training_event; guard_support_reads(model.condition); model.counterexamples]
+    own_sources = [model.rule.training_event; guard_support_reads(model.condition); model.counterexamples;
+        contrast_guard_reads(model.condition)]
     for p in model.condition.atoms, atom in guard_leaves(p)
         atom isa RoleBoundary && append!(own_sources,atom.reads)
     end
@@ -1689,8 +1690,8 @@ function relation_condition_view(knowledge,rec,history,obs)
     for (key,model) in knowledge.observed_conditions
         haskey(models,key) || (models[key] = [model])
     end
-    receipts = Dict{String,Vector{String}}()
-    reads(model) = get!(() -> recovery_reads(rec,model),receipts,model.rule.id)
+    receipts = IdDict{ActiveMechanism,Vector{String}}()
+    reads(model) = get!(() -> recovery_reads(rec,model),receipts,model)
     components=isnothing(knowledge.receipt) || knowledge.receipt.event!=rec.before_ref ? nothing : last(knowledge.receipt.frames)
     return (;models,history,reads,source=rec.before_ref,components,
         transients=isnothing(knowledge.receipt) ?
