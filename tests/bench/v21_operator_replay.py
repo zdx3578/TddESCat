@@ -23,7 +23,7 @@ def reviewed_arbitration(arb):
     return selected
 
 
-def verify(public, rows, last_command, *, reviews=False):
+def verify(public, rows, last_command, *, reviews=False, domain_pairs=None):
     require(last_command > 0 and rows, "No replay receipts")
     game = load(public / "arc-source.json")["game_id"]
     history = OperatorAudit()
@@ -110,8 +110,13 @@ def verify(public, rows, last_command, *, reviews=False):
             require(encoded(baseline) == encoded(row["placement_removed"]), "Invalid placement ablation")
         if prediction["version"] >= 42:
             baseline = None
+            if domain_pairs is not None or "domain" in prediction:
+                without = ablate(domains=False)
+                outcome = settle(without, event, prior, response)
+                if domain_pairs is not None:
+                    domain_pairs.append((without, outcome))
             if "domain" in prediction:
-                baseline = settle(ablate(domains=False), event, prior, response)
+                baseline = outcome
                 counts["domain_" + prediction["domain"]["reason"]] += 1
                 counts["without_domain_" + baseline["status"] + "_to_" + row["check"]["status"]] += 1
             require(encoded(baseline) == encoded(row["domain_removed"]), "Invalid contact domain ablation")
