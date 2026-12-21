@@ -140,7 +140,7 @@ function repeated_repaint(rows,current,point)
 end
 
 function repaint_response!(parts,rows,frame,command,index;fresh=true)
-    command[1]==6 && all(p->p.kind in ("clock","strip","same_image"),parts) || return nothing
+    command[1]==6 && length(rows)>=2 && all(p->p.kind in ("clock","strip","same_image"),parts) || return nothing
     current=response_index!(index,frame)
     law=fresh ? pulse_repaint(rows) : nothing
     point=command[2:3]

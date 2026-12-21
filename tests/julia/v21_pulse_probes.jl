@@ -201,6 +201,10 @@ end
     end
     colored(p)=any(part->part.kind=="recolor",p.parts)
     a=issued([],2,4)
+    unused=IdDict()
+    @test isnothing(T.repaint_response!(NamedTuple[],[],start,(6,10,3),unused))
+    @test isnothing(T.repaint_response!(NamedTuple[],a,start,(6,10,3),unused))
+    @test isempty(unused)
     @test !colored(predict(a,10))
     b=issued(a,6,4)
     got=predict(b,10)
