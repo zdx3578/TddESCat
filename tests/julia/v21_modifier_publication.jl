@@ -1,6 +1,6 @@
 using Test,TddESCat
 
-@testset "修改方法在后续实参上生效、继续生成、撤证恢复" begin
+function modifier_publication_fixture(version)
     T=TddESCat
     wire(x)=T.parse_json(T.JSON.json(x))
     records=Dict{String,Any}()
@@ -8,7 +8,7 @@ using Test,TddESCat
     receipts=NamedTuple[]
     groups=Dict{String,String}()
     lineage=T.original_lineage()
-    state(l,invalid=Set())=T.modifier_state(lineage,l,invalid)
+    state(l,invalid=Set())=T.modifier_state(lineage,l,invalid;version)
     function window(l,n)
         activated=state(l)
         modifier=isempty(activated.active.claims) ? nothing : activated.active.program
@@ -43,6 +43,12 @@ using Test,TddESCat
         save && push!(receipts,(;before=l,after=tx.next,ref,event,invalid=sort!(String[invalid...]),tx.results))
         return tx.next
     end
+    return (;state,window,stage,records,groups,receipts,lineage,wire)
+end
+
+@testset "修改方法在后续实参上生效、继续生成、撤证恢复" begin
+    T=TddESCat
+    (;state,window,stage,records,groups,receipts,lineage,wire)=modifier_publication_fixture(1)
     fresh=Dict{String,String}()
     w1=window(fresh,1)
     @test T.modifier_inputs(w1.menu,lineage.generator.definition)==T.modifier_inputs(wire(w1.menu),lineage.generator.definition)
@@ -102,5 +108,48 @@ using Test,TddESCat
     @test length(last(receipts).results)==4
     if haskey(ENV,"TDDE_MODIFIER_CASE")
         T.atomic_json(ENV["TDDE_MODIFIER_CASE"],(;records,groups,receipts))
+    end
+end
+
+@testset "从被采用的未分离证明学习返回，再沿用该分支生成投影与直接返回" begin
+    T=TddESCat
+    (;state,window,stage,records,groups,receipts,lineage,wire)=modifier_publication_fixture(2)
+    ledger=Dict{String,String}()
+    steps=(:unresolved,:first,:only)
+    for n in 1:7
+        w=window(ledger,n)
+        a=w.report.active.program
+        @test a.body.steps==steps[1:div(n-1,2)]
+        @test T.modifier_inputs(w.menu,lineage.generator.definition;training=true)==
+              T.modifier_inputs(wire(w.menu),lineage.generator.definition;training=true)
+        @test w.report.status==(n==7 ? :no_extension : isodd(n) ? :proposed : :compared)
+        if n==1
+            @test w.report.evidence.next.body.steps==(:unresolved,)
+            @test all(r->isempty(r.row.columns) && !r.trials[1].accepted && r.trials[2].accepted,
+                w.report.evidence.roots)
+        elseif n==2
+            arms=w.report.trial.arms
+            @test [r.solves for r in arms]==[1,0,1] && all(r->r.supplied==0,arms)
+        elseif n==4 || n==6
+            @test [v.supplied for v in w.report.trial.arms]==(n==4 ? [3,1,3] : [1,0,1])
+        end
+        for (p,m) in zip(w.menu.problems,w.menu.methods)
+            @test p.status=="reuse_available" && last(m.audit.paths).accepted
+            @test m.audit.execution.solves==(n<=2 ? 2 : n<=6 ? 1 : 0)
+            if n>=3
+                call=only(filter(c->c.answer==p.cover,m.audit.execution.calls))
+                @test call.mode==:modified && call.edit.emit && isnothing(call.edit.retained)
+                @test call.answer.unresolved==[only(p.strategies).event]
+            end
+        end
+        ledger=stage(ledger,n)
+    end
+    @test state(ledger,Set(["w4"])).active.program.body.steps==(:unresolved,)
+    @test state(ledger,Set(["w2"])).active.program.body.steps==()
+    retired=stage(ledger,7;invalid=Set(["e1-1"]),sequence=37)
+    @test isempty(state(retired).active.claims)
+    @test length(last(receipts).results)==6
+    if haskey(ENV,"TDDE_MODIFIER_CASE_V2")
+        T.atomic_json(ENV["TDDE_MODIFIER_CASE_V2"],(;records,groups,receipts))
     end
 end

@@ -111,3 +111,28 @@ class ModifierPublicationTests(unittest.TestCase):
         saved[key] = json.dumps(dict(json.loads(saved[key]), groups=[]))
         with self.assertRaises(ValueError):
             self.replay()
+
+    @unittest.skipUnless(os.getenv("TDDE_MODIFIER_CASE_V2"), "requires the paired Julia version 2 publication")
+    def test_selected_unresolved_branch_and_three_generations(self):
+        self.case = json.loads(Path(os.environ["TDDE_MODIFIER_CASE_V2"]).read_bytes())
+        counts = self.replay()
+        self.assertEqual((counts["windows"], counts["comparisons"], counts["descendants"]), (7, 3, 2))
+        self.assertEqual((counts["prior_solves"], counts["revised_solves"], counts["restored_solves"]), (3, 1, 3))
+        self.assertEqual((counts["primary_calls"], counts["direct_returns"], counts["accepted_calls"]), (16, 12, 10))
+        self.assertEqual((counts["accepted_unseparated"], counts["accepted_direct"]), (10, 10))
+        saved = self.case
+        for window, path, val in (
+                (1, ["version"], 1),
+                (1, ["evidence", "roots", 0, "row", "call"], 1),
+                (2, ["trial", "arms", 0, "solves"], 0),
+                (2, ["trial", "arms", 1, "edit", "retained"], 1),
+                (3, ["active", "program", "body", "steps"], ["first"]),
+                (4, ["trial", "target", "columns"], [])):
+            with self.subTest(window=window, path=path):
+                self.case = deepcopy(saved)
+                target = self.case["records"]["w"+str(window)]["discovery"]["modifier"]
+                for key in path[:-1]:
+                    target = target[key]
+                target[path[-1]] = val
+                with self.assertRaises(ValueError):
+                    self.replay()

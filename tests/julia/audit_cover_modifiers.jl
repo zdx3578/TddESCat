@@ -4,7 +4,7 @@ using TddESCat
 const T=TddESCat
 function compare_case(input)
     parent=T.cover_generator()
-    train=T.modifier_inputs(input["train"],parent.definition)
+    train=T.modifier_inputs(input["train"],parent.definition;training=true)
     held=T.modifier_inputs(input["held"],parent.definition)
     base=T.cover_modifier()
     fit=T.fit_modifier(base,train,String[])

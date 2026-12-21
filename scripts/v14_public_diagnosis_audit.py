@@ -1015,8 +1015,9 @@ def compare_runtime_diagnosis(public, snapshot, report):
                                 or (cert["version"] == 3) != bool(lineage)):
                             raise ValueError("Changed generator lineage protocol")
                         modifier = session.get("cover_modifier_version", 0)
-                        if (type(modifier) is not int or modifier not in (0, 1) or (modifier and not lineage)
-                                or ("modifier" in body["discovery"]) != bool(modifier)):
+                        if (type(modifier) is not int or modifier not in (0, 1, 2) or (modifier and not lineage)
+                                or ("modifier" in body["discovery"]) != bool(modifier)
+                                or modifier and body["discovery"]["modifier"]["version"] != modifier):
                             raise ValueError("Changed cover modifier protocol")
                         checked_revision_window(body, discovery_groups, prior_diagnoses)
                     prior_diagnoses[ref] = body

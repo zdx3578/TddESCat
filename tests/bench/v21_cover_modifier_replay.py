@@ -27,7 +27,7 @@ def cases(public):
 
 def check(case, result):
     parent = digest(generator_body())
-    train = inputs(case["train"], parent)
+    train = inputs(case["train"], parent, training=True)
     held = inputs(case["held"], parent)
     before = program()
     model = fit(before, train, [])
@@ -41,7 +41,8 @@ def check(case, result):
         require(not tests, "Transfer without a fitted edit")
     return dict(game=case["game"], train=case["start"], held=case["stop"], status=model["status"],
                 compared=len(tests), reduced=sum(t["status"] == "reduced" for t in tests),
-                cells=[sum(t["arms"][i]["supplied"] for t in tests) for i in range(3)])
+                cells=[sum(t["arms"][i]["supplied"] for t in tests) for i in range(3)],
+                solves=[sum(t["arms"][i]["solves"] for t in tests) for i in range(3)])
 
 
 if __name__ == "__main__":

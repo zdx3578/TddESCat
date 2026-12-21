@@ -4,9 +4,9 @@ from scripts.v21_cover_modifiers import checked_steps, fit, inputs, program, spe
 from tests.bench.v14_computation_process import canonical, digest
 
 
-def state(lineage, ledger, invalid):
+def state(lineage, ledger, invalid, *, version=2):
     parent = lineage["generator"]["definition"]
-    active = dict(parent=parent, ancestors=lineage["claims"], program=program(), claims=[])
+    active = dict(parent=parent, ancestors=lineage["claims"], program=program(version=version), claims=[])
     groups = lineage["groups"]
     reads = sorted({*lineage["reads"], parent, active["program"]["definition"]})
     installed = sorted((v for k, v in ledger.items() if k.startswith("installed/")),
@@ -19,7 +19,7 @@ def state(lineage, ledger, invalid):
                 or not invalid.isdisjoint(edit["reads"]) or edit["basis"] != digest(active)):
             continue
         child = edit["next"]
-        require(use["definition"] == child["definition"]
+        require(use["definition"] == child["definition"] and child["body"]["version"] == version
                 and checked_steps(child)[:-1] == checked_steps(active["program"]), "Broken modifier lineage")
         active = dict(active, program=child, claims=[*active["claims"], use["id"]])
         groups, reads = use["groups"], use["reads"]
@@ -42,13 +42,15 @@ def expected_record(record, current, ledger, invalid):
     discovery = record["discovery"]
     active = current["active"]
     scope = dict(game=record["game"], window=record["id"], revision=record["revision"], cutoff=record["raw_cutoff"])
-    prefix = dict(version=1, active=active, scope=scope)
+    version = active["program"]["body"]["version"]
+    prefix = dict(version=version, active=active, scope=scope)
     if record["cognition"]["open"]:
         return dict(prefix, status="open_receipts")
     if not invalid.isdisjoint(current["reads"]):
         return dict(prefix, status="invalid_parent")
-    rows = [r for r in inputs(discovery["menu"], active["parent"]) if invalid.isdisjoint(row_reads(r))]
     pending = pending_modifier(current, ledger, invalid)
+    tasks = inputs(discovery["menu"], active["parent"], version=version, training=pending is None)
+    rows = [r for r in tasks if invalid.isdisjoint(row_reads(r))]
     if pending is None:
         evidence = fit(active["program"], rows, current["groups"])
         if evidence["status"] != "generated":
@@ -57,7 +59,8 @@ def expected_record(record, current, ledger, invalid):
         return dict(proposal, id=digest(proposal))
     request = dict(prefix, claim=pending["id"])
     for r in rows:
-        if set(r["groups"]).isdisjoint(pending["groups"]) and specialize(pending["next"], [r["columns"]]):
+        applies = (checked_steps(pending["next"])[-1] == "unresolved") == (not r["columns"])
+        if applies and set(r["groups"]).isdisjoint(pending["groups"]) and specialize(pending["next"], [r["columns"]]):
             trial = discovery["modifier"]["trial"]
             verify_arms(active["program"], pending["next"], r, trial)
             return dict(request, status="compared", trial=trial)
@@ -65,8 +68,9 @@ def expected_record(record, current, ledger, invalid):
 
 
 def verify_record(record, lineage, ledger, invalid):
-    current = state(lineage, ledger, invalid)
     report = dict(record["discovery"]["modifier"])
+    require(type(report["version"]) is int and report["version"] in (1, 2), "Unsupported modifier protocol")
+    current = state(lineage, ledger, invalid, version=report["version"])
     price = verify_cost(report.pop("price"))
     require(set(price) == {"lookup"} and not verify_cost(price["lookup"]), "Incomplete modifier costs")
     expected = expected_record(record, current, ledger, invalid)
@@ -81,7 +85,7 @@ def publish_modifier(after, results, before, parent, record, ref, event, sequenc
     if canonical(record["discovery"]["generator"]["active"]) != canonical(
             dict(generator=parent["generator"], claims=parent["claims"])):
         return
-    current = state(parent, before, invalid)
+    current = state(parent, before, invalid, version=report["version"])
     if canonical(report["active"]) != canonical(current["active"]):
         return
     proof = verify_record(record, parent, before, invalid)
@@ -136,4 +140,13 @@ def account_execution(totals, discovery):
             totals["primary_calls"] += 1
             totals["direct_returns"] += int(call["edit"]["emit"])
             totals["primary_ns"] += sum(call[k] for k in ("reduction_ns", "solve_ns", "restore_check_ns"))
-            totals["matching_solution"] += int(canonical(call["answer"]) == canonical(problem["cover"]))
+            match = canonical(call["answer"]) == canonical(problem["cover"])
+            totals["matching_solution"] += int(match)
+            audit = result["audit"]
+            if match and audit["status"] == "verified" and audit["paths"][-1]["accepted"]:
+                # The full requirements identify the incidence table. If the
+                # winning path reused its answer, only the paid call is charged.
+                if audit["paths"][-1]["source"] is None:
+                    totals["accepted_calls"] += 1
+                    totals["accepted_direct"] += int(call["edit"]["emit"])
+                    totals["accepted_unseparated"] += int(call["answer"]["status"] == "unseparated")

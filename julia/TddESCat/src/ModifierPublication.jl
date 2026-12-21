@@ -6,16 +6,16 @@ function modifier_basis(lineage,program,claims)
 end
 
 function read_modifier(p)
-    program=cover_modifier(Symbol.(p["body"]["steps"]))
+    program=cover_modifier(Symbol.(p["body"]["steps"]);version=p["body"]["version"])
     response_digest(program)==response_digest(p) || error("Changed cover modifier")
     checked_modifier(program)
     return program
 end
 
-function modifier_state(lineage,ledger,invalid)
+function modifier_state(lineage,ledger,invalid;version=COVER_MODIFIER_VERSION)
     claims=String[]
     groups=copy(lineage.groups)
-    program=cover_modifier()
+    program=cover_modifier(;version)
     reads=sort!(unique([lineage.reads;lineage.generator.definition;program.definition]))
     installed=[parse_json(v) for (k,v) in ledger if startswith(k,"installed/")]
     for use in sort!(installed;by=r->(r["sequence"],r["id"]))
@@ -25,7 +25,7 @@ function modifier_state(lineage,ledger,invalid)
             isdisjoint(claim["reads"],invalid) && claim["basis"]==response_digest(modifier_basis(lineage,program,claims)) ||
             continue
         next=read_modifier(claim["next"])
-        use["definition"]==next.definition && Base.front(next.body.steps)==program.body.steps ||
+        use["definition"]==next.definition && next.body.version==version && Base.front(next.body.steps)==program.body.steps ||
             error("Modifier lost its executable predecessor")
         program=next
         groups=String[use["groups"]...]
@@ -52,11 +52,13 @@ modifier_reads(r)=[r.id;r.cohort;r.before;r.source;r.answer;r.groups]
 function modifier_search(menu,lineage,state,ledger,invalid,scope,open)
     active=state.active
     code=active.program
-    prefix=(;version=COVER_MODIFIER_VERSION,active,scope)
+    version=code.body.version
+    prefix=(;version,active,scope)
     !isempty(open) && return (;prefix...,status=:open_receipts)
     isdisjoint(state.reads,invalid) || return (;prefix...,status=:invalid_parent)
-    rows=filter(x->isdisjoint(modifier_reads(x),invalid),modifier_inputs(menu,active.parent))
     pending=pending_modifier(state,ledger,invalid)
+    tasks=modifier_inputs(menu,active.parent;version,training=isnothing(pending))
+    rows=filter(x->isdisjoint(modifier_reads(x),invalid),tasks)
     if isnothing(pending)
         evidence=fit_modifier(code,rows,state.groups)
         evidence.status==:generated || return (;prefix...,evidence,status=evidence.status)
@@ -69,6 +71,9 @@ function modifier_search(menu,lineage,state,ledger,invalid,scope,open)
     request=(;prefix...,claim=pending["id"])
     for x in rows
         isdisjoint(x.groups,pending["groups"]) || continue
+        # A new branch must actually apply here. An unchanged inherited
+        # branch cannot supply the comparison for an appended operation.
+        (last(next.body.steps)==:unresolved)==isempty(x.columns) || continue
         isnothing(specialize_cover(next,[x.columns])) && continue
         trial=compare_modifiers(lineage.generator,code,next,x)
         return (;request...,trial,status=:compared)
@@ -103,7 +108,9 @@ function publish_modifier!(next,results,ledger,lineage,record,ref,event,invalid)
         same_lineage(discovery["generator"],lineage) &&
         !record["frozen"] && record["game"]==event["version_refs"]["game"] && isempty(record["cognition"]["open"]) ||
         return
-    state=modifier_state(lineage,ledger,invalid)
+    version=report["version"]
+    strict_integer(version) && version in (1,2) || error("Unknown modifier revision")
+    state=modifier_state(lineage,ledger,invalid;version)
     basis=response_digest(state.active)
     basis==response_digest(report["active"]) || return
     # Rerun generation or all three pure arms. Observed times and bytes

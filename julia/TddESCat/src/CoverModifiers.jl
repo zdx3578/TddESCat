@@ -2,17 +2,20 @@
 # action. The bounded language contains endpoint projections, erasure and
 # direct return of a sole surviving argument. Which edit is admissible is
 # learned against the entire observed answer, including the private source.
-const COVER_MODIFIER_VERSION=1
+const COVER_MODIFIER_VERSION=2
 
-function cover_modifier(steps=())
-    body=(;version=COVER_MODIFIER_VERSION,steps=Tuple(steps))
+function cover_modifier(steps=();version=COVER_MODIFIER_VERSION)
+    body=(;version,steps=Tuple(steps))
     return (;body,definition=response_digest(body))
 end
 
 function checked_modifier(program)
     steps=program.body.steps
-    steps in ((),(:first,),(:only,),(:first,:only)) &&
-        program==cover_modifier(steps) || throw(ArgumentError("Unproved modifier body"))
+    version=program.body.version
+    projection=filter(!=(:unresolved),steps)
+    version in (1,2) && length(steps)-length(projection)<=version-1 &&
+        projection in ((),(:first,),(:only,),(:first,:only)) &&
+        program==cover_modifier(steps;version) || throw(ArgumentError("Unproved modifier body"))
     return steps
 end
 
@@ -25,11 +28,16 @@ function specialize_cover(program,rows)
     isempty(steps) && return nothing
     length(rows)==1 || return nothing
     arguments=first(rows)
-    isempty(arguments) && return nothing
+    if isempty(arguments)
+        :unresolved in steps || return nothing
+        return (;modifier=program.definition,original=0,retained=nothing,emit=true)
+    end
+    all(==(:unresolved),steps) && return nothing
     issorted(arguments) && allunique(arguments) && first(arguments)>0 || return nothing
     width=length(arguments)
     emit=false
     for op in steps
+        op==:unresolved && continue
         if op==:first
             width>1 || return nothing
             width=1
@@ -41,6 +49,13 @@ function specialize_cover(program,rows)
     return (;modifier=program.definition,original=length(arguments),retained=first(arguments),emit)
 end
 
+# A single empty requirement differs from removing the requirement.
+# The event is a parameter of the learned return, never a training ID.
+function unresolved_cover(source)
+    return (;status=:unseparated,selected=Int[],requirements=[(;source,columns=Int[])],
+        deletion=NamedTuple[],unresolved=[source])
+end
+
 function modified_cover_solve!(memo,losses,sources,plan,program)
     isnothing(program) && return checked_cover_solve!(memo,losses,sources,plan.solver,plan.rule)
     length(losses)==length(sources) || throw(DimensionMismatch("Missing source for specialized cover"))
@@ -48,22 +63,27 @@ function modified_cover_solve!(memo,losses,sources,plan,program)
     edit=specialize_cover(program,losses)
     isnothing(edit) && return checked_cover_solve!(memo,losses,sources,plan.solver,plan.rule)
     reduced=time_ns()
-    lowered=[[edit.retained]]
-    # Always execute the actual parent on a projection. A direct return
-    # requires a second proof over the residual input, even after adoption.
+    # A projection still executes the actual parent. Check direct returns
+    # against the original obligation, including the unresolved source.
     inner=CoverSolves()
-    selected=edit.emit ? [edit.retained] :
-        checked_cover_solve!(inner,lowered,sources,plan.solver,plan.rule).selected
-    solved=time_ns()
-    selected==[first(only(losses))] || error("Specialization changed the selected witness")
-    answer=recovered_cover(losses,sources,selected)
+    if isnothing(edit.retained)
+        answer=unresolved_cover(only(sources))
+        solved=time_ns()
+        isempty(only(losses)) && answer.unresolved==sources || error("Lost an unresolved requirement")
+    else
+        selected=edit.emit ? [edit.retained] :
+            checked_cover_solve!(inner,[[edit.retained]],sources,plan.solver,plan.rule).selected
+        solved=time_ns()
+        selected==[first(only(losses))] || error("Specialization changed the selected witness")
+        answer=recovered_cover(losses,sources,selected)
+    end
     finished=time_ns()
     push!(memo.receipts,(;mode=:modified,edit,answer,inner=inner.receipts,
         reduction_ns=Int(reduced-start),solve_ns=Int(solved-reduced),restore_check_ns=Int(finished-solved)))
     return answer
 end
 
-# Extract only actual, nonempty calls. Reused results, interrupted paths
+# Extract only actual calls with one obligation. Reused results, interrupted paths
 # without a call and an absent method are not extra training examples.
 # Access the small dependency slice directly on a live Julia menu and on
 # the subsequently committed wire format. Never copy the comparison arms.
@@ -72,8 +92,9 @@ modifier_field(r,k)=r[String(k)]
 modifier_execution(r::NamedTuple)=get(r,:execution,nothing)
 modifier_execution(r)=get(r,"execution",nothing)
 
-function modifier_inputs(menu,parent)
+function modifier_inputs(menu,parent;version=COVER_MODIFIER_VERSION,training=false)
     rows=NamedTuple[]
+    winners=NamedTuple[]
     problems=modifier_field(menu,:problems)
     methods=modifier_field(menu,:methods)
     length(problems)==length(methods) || error("Unpaired modifier inputs")
@@ -91,23 +112,29 @@ function modifier_inputs(menu,parent)
         before=modifier_field(strategy,:before)
         for (i,call) in pairs(modifier_field(execution,:calls))
             result=modifier_field(call,:answer)
-            modifier_field(result,:status) in ("covered",:covered) || continue
+            status=Symbol(modifier_field(result,:status))
+            (status==:covered || version>=2 && status==:unseparated) || continue
             requirements=modifier_field(result,:requirements)
             length(requirements)==1 || continue
             requirement=only(requirements)
             source=modifier_field(requirement,:source)
             columns=Int[modifier_field(requirement,:columns)...]
-            modifier_field(strategy,:event)==source && !isempty(columns) && issorted(columns) &&
-                allunique(columns) && first(columns)>0 || error("Unbound modifier input")
+            modifier_field(strategy,:event)==source && issorted(columns) && allunique(columns) &&
+                (isempty(columns) ? status==:unseparated : status==:covered && first(columns)>0) ||
+                error("Unbound modifier input")
             task=(;cohort,call=i,before,source,groups=sort!(String[groups...]),columns)
-            push!(rows,(;task...,id=response_digest(task),answer=response_digest(result)))
+            answer=response_digest(result)
+            # This ordering is allowed only on earlier, settled training tasks.
+            # Held-out candidates stay in physical order, including rejections.
+            consumed=training && version>=2 && answer==response_digest(modifier_field(problem,:cover))
+            push!(consumed ? winners : rows,(;task...,id=response_digest(task),answer))
         end
     end
-    return rows
+    return isempty(winners) ? rows : append!(winners,rows)
 end
 
 function residual_columns(program,row)
-    isempty(program.body.steps) && return row.columns
+    all(==(:unresolved),program.body.steps) && return row.columns
     edit=specialize_cover(program,[row.columns])
     return isnothing(edit) || edit.emit ? Int[] : [edit.retained]
 end
@@ -115,6 +142,15 @@ end
 # The three interventions on a plural input are distinct even when they
 # all preserve satisfiability. Do not use the held-out choice for fitting.
 function modifier_trials(program,row)
+    if isempty(row.columns) && program.body.version>=2 && :unresolved ∉ program.body.steps
+        # Contrast deleting the empty obligation with keeping its source.
+        return map([:drop_requirement,:unresolved]) do operation
+            result=operation==:unresolved ? unresolved_cover(row.source) :
+                minimal_distinction_cover(Vector{Int}[];sources=String[])
+            answer=response_digest(result)
+            (;operation,retained=Int[],answer,accepted=answer==row.answer)
+        end
+    end
     columns=residual_columns(program,row)
     isempty(columns) && return NamedTuple[]
     operations=length(columns)==1 ? (:erase,:only) : (:erase,:first,:last)
@@ -148,7 +184,7 @@ function fit_modifier(program,inputs,blocked)
         sample=(;row,trials)
         for other in pool
             isdisjoint(other.row.groups,row.groups) || continue
-            next=cover_modifier((program.body.steps...,op))
+            next=cover_modifier((program.body.steps...,op);version=program.body.version)
             checked_modifier(next)
             return (;status=:generated,roots=[other,sample],next,work)
         end
@@ -164,7 +200,7 @@ function modifier_arm(generator,program,row)
     receipt=only(memo.receipts)
     edit=get(receipt,:edit,nothing)
     supplied=isnothing(edit) ? length(row.columns) : edit.emit ? 0 : 1
-    return (;modifier=program.definition,edit,supplied,solves=Int(supplied>0),
+    return (;modifier=program.definition,edit,supplied,solves=Int(isnothing(edit) || !edit.emit),
         answer=response_digest(cost.value),elapsed_ns=compression_ns(cost),allocated=cost.bytes)
 end
 
@@ -173,6 +209,7 @@ function compare_modifiers(generator,program,challenger,row)
     old,new,restored=arms
     status=!all(a->a.answer==row.answer,arms) ? :regression :
         (old.supplied,old.solves)!=(restored.supplied,restored.solves) ? :failed_restoration :
-        new.supplied<old.supplied && new.solves<=old.solves ? :reduced : :no_reduction
+        new.supplied<=old.supplied && new.solves<=old.solves &&
+        (new.supplied<old.supplied || new.solves<old.solves) ? :reduced : :no_reduction
     return (;status,target=row,arms)
 end

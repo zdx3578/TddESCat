@@ -65,3 +65,18 @@ class CoverModifiers(unittest.TestCase):
         answer["requirements"][0]["source"] = "forged"
         with self.assertRaises(ValueError):
             inputs(menu, "parent")
+
+    def test_keeping_an_unresolved_input_differs_from_erasing_the_requirement(self):
+        rows = [sample("a", []), sample("b", [])]
+        self.assertEqual(fit(program(version=1), rows, [])["status"], "no_extension")
+        model = fit(program(), rows, [])
+        self.assertEqual(model["next"], program(["unresolved"]))
+        self.assertEqual([x["accepted"] for x in model["roots"][0]["trials"]], [False, True])
+        self.assertIsNone(specialize(model["next"], [[1]]))
+        self.assertIsNone(specialize(model["next"], []))
+        self.assertIsNone(specialize(model["next"], [[], []]))
+        self.assertEqual(specialize(model["next"], [[]]),
+                         dict(emit=True, retained=None, original=0, modifier=model["next"]["definition"]))
+        for bad in (program(["unresolved"]*2), program(["unresolved"], version=1)):
+            with self.assertRaises(ValueError):
+                specialize(bad, [[]])

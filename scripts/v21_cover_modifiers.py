@@ -5,21 +5,30 @@ from scripts.v20_target_audit import require
 from tests.bench.v14_computation_process import canonical, digest
 
 
-def program(steps=()):
-    body = dict(version=1, steps=list(steps))
+def program(steps=(), *, version=2):
+    body = dict(version=version, steps=list(steps))
     return dict(body=body, definition=digest(body))
 
 
 def checked_steps(code):
     steps = tuple(code["body"]["steps"])
-    require(steps in ((), ("first",), ("only",), ("first", "only"))
-            and canonical(code) == canonical(program(steps)), "Unverified modifier body")
+    version = code["body"]["version"]
+    projection = tuple(s for s in steps if s != "unresolved")
+    require(type(version) is int and version in (1, 2) and steps.count("unresolved") < version
+            and projection in ((), ("first",), ("only",), ("first", "only"))
+            and canonical(code) == canonical(program(steps, version=version)), "Unverified modifier body")
     return steps
 
 
 def specialize(code, rows):
     steps = checked_steps(code)
-    if not steps or len(rows) != 1 or not rows[0]:
+    if not steps or len(rows) != 1:
+        return None
+    if not rows[0]:
+        return (dict(modifier=code["definition"], original=0, retained=None, emit=True)
+                if "unresolved" in steps else None)
+    steps = tuple(s for s in steps if s != "unresolved")
+    if not steps:
         return None
     columns = list(rows[0])
     if columns[0] <= 0 or sorted(set(columns)) != columns or (len(columns) == 1) != (steps[0] == "only"):
@@ -27,10 +36,10 @@ def specialize(code, rows):
     return dict(modifier=code["definition"], original=len(columns), retained=min(columns), emit="only" in steps)
 
 
-def inputs(menu, parent):
+def inputs(menu, parent, *, version=2, training=False):
     from scripts.v14_public_validation import minimal_distinction_cover
 
-    rows = []
+    winners, rows = [], []
     for problem, method in zip(menu["problems"], menu["methods"], strict=True):
         require(problem["cohort"] == method["cohort"], "Modifier input lost its cohort")
         execution = method["audit"].get("execution")
@@ -45,21 +54,23 @@ def inputs(menu, parent):
             continue
         for i, call in enumerate(execution["calls"], 1):
             result = call["answer"]
-            if result["status"] != "covered" or len(result["requirements"]) != 1:
+            allowed = {"covered", "unseparated"} if version >= 2 else {"covered"}
+            if result["status"] not in allowed or len(result["requirements"]) != 1:
                 continue
             columns = result["requirements"][0]["columns"]
             source = strategy["event"]
             raw = minimal_distinction_cover([columns], [source])
-            require(columns and all(type(c) is int and c > 0 for c in columns)
+            require(all(type(c) is int and c > 0 for c in columns)
                     and canonical(raw) == canonical(result), "Invalid raw modifier answer")
             task = dict(cohort=method["cohort"], call=i, before=strategy["before"], source=source,
                         groups=sorted(groups), columns=columns)
-            rows.append(dict(task, id=digest(task), answer=digest(raw)))
-    return rows
+            selected = training and version >= 2 and canonical(raw) == canonical(problem["cover"])
+            (winners if selected else rows).append(dict(task, id=digest(task), answer=digest(raw)))
+    return winners + rows
 
 
 def residual(code, row):
-    if not checked_steps(code):
+    if not set(checked_steps(code)) - {"unresolved"}:
         return row["columns"]
     edit = specialize(code, [row["columns"]])
     return [edit["retained"]] if edit and not edit["emit"] else []
@@ -68,6 +79,12 @@ def residual(code, row):
 def experiments(code, row):
     from scripts.v14_public_validation import minimal_distinction_cover
 
+    if not row["columns"] and code["body"]["version"] >= 2 and "unresolved" not in checked_steps(code):
+        trials = []
+        for op, args, names in (("drop_requirement", [], []), ("unresolved", [[]], [row["source"]])):
+            answer = digest(minimal_distinction_cover(args, names))
+            trials.append(dict(operation=op, retained=[], answer=answer, accepted=answer == row["answer"]))
+        return trials
     arguments = residual(code, row)
     if not arguments:
         return []
@@ -104,7 +121,7 @@ def fit(code, examples, blocked):
         if other is None:
             options[op].append(sample)
         else:
-            child = program([*checked_steps(code), op])
+            child = program([*checked_steps(code), op], version=code["body"]["version"])
             checked_steps(child)
             return dict(status="generated", roots=[other, sample], next=child, work=work)
     return dict(status="insufficient_roots" if options else "no_extension", work=work)
@@ -125,9 +142,11 @@ def verify_arms(code, challenger, target, report):
     for body, arm in zip((code, challenger, code), report["arms"], strict=True):
         edit = specialize(body, [target["columns"]])
         n = len(target["columns"]) if not edit else int(not edit["emit"])
-        expected = dict(modifier=body["definition"], edit=edit, supplied=n, solves=int(n > 0), answer=raw)
+        solves = int(not edit or not edit["emit"])
+        expected = dict(modifier=body["definition"], edit=edit, supplied=n, solves=solves, answer=raw)
         require(canonical(verify_cost(arm)) == canonical(expected), "Modifier selection, input or restoration changed")
-        counts.append(n)
-    status = "reduced" if counts[1] < counts[0] else "no_reduction"
+        counts.append((n, solves))
+    dominated = all(a <= b for a, b in zip(counts[1], counts[0], strict=True))
+    status = "reduced" if dominated and counts[1] != counts[0] else "no_reduction"
     require(set(report) == {"status", "target", "arms"} and report["status"] == status
             and canonical(report["target"]) == canonical(target), "Unverified edit transfer")
