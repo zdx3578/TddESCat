@@ -32,13 +32,13 @@ def verify(public, rows, last_command):
         require(row["game"] == game and row["action"] == event["action"], "Different execution")
         prediction = row["prediction"]
         old = forecast(history.history, event["before_ref"], Screen(prior["frame"][-1]),
-                       tuple(prediction["command"]), route=False)
+                       tuple(prediction["command"]), route=False, version=prediction["version"])
         removed = [dict(kind=p["kind"], mode=p["mode"], paid=[a["paid"] for a in p.get("attempts", [])])
                    for p in old["parts"]]
         require(encoded(removed) == encoded(row["removed"]), "Invalid read ablation")
         require(encoded(settle(old, event, prior, response)) == encoded(row["alternative"]),
                 "Aborted or misreported read ablation")
-        history.verify(dict(response_operator_version=1),
+        history.verify(dict(response_operator_version=prediction["version"]),
                        dict(query_batch=dict(transfer=False), response_operator=prediction),
                        dict(response_operator=row["check"]), event, prior, response)
         prior = response

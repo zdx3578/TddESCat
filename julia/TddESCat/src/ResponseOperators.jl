@@ -1,7 +1,7 @@
 # Observational hypotheses for the next FINAL public image. Never a
 # control grant. The primitive programs are proposed from actual edits and
 # rebound on current components. Preserve every earlier counterexample.
-const RESPONSE_OPERATOR_VERSION=1
+const RESPONSE_OPERATOR_VERSION=2
 const ResponseBox=NTuple{5,Int} # screen x, y, width, height, colour
 const ResponseWrite=NTuple{4,Int} # x, y, old, new
 
@@ -53,20 +53,11 @@ end
 # both axes and both signs from the two public components. Do not assign
 # a resource or a causal interpretation to an eroding rectangle.
 function eroded_strips(before,after,post)
-    edges=Dict{NTuple{5,Int},Vector{ResponseBox}}()
-    function face(box,k)
-        x,y,w,h,c=box
-        return k==1 ? (1,x+w,y,h,c) : k==2 ? (2,x,y,h,c) :
-            k==3 ? (3,y+h,x,w,c) : (4,y,x,w,c)
-    end
-    for box in after,k in 1:4
-        push!(get!(Vector{ResponseBox},edges,face(box,k)),box)
-    end
+    edges=response_faces(after)
     rules=NamedTuple[]
     for b in before,k in 1:4
-        matches=get(edges,face(b,k),())
-        length(matches)==1 || continue
-        a=only(matches)
+        a=get(edges,response_face(b,k),nothing)
+        isnothing(a) && continue
         axis=k<=2 ? 3 : 4
         n=b[axis]-a[axis]
         n>0 || continue
@@ -142,7 +133,7 @@ function response_cycles(pre,post)
     return cycles
 end
 
-function response_sources(trials,ref,command)
+function response_sources(trials,ref,command;all_commands=false)
     ids=Int[]
     1<=command[1]<=6 || return ids
     for i in reverse(eachindex(trials))
@@ -153,7 +144,7 @@ function response_sources(trials,ref,command)
         (!isnothing(pattern) && (pattern.boundary!=:continuous ||
             any(w->w.alignment!=:aligned,pattern.windows))) && break
         size(sample.before)==size(sample.after) || break
-        action_key(trial.action)==command && push!(ids,i)
+        (all_commands || action_key(trial.action)==command) && push!(ids,i)
         ref=sample.before_id
     end
     return reverse!(ids)
@@ -164,7 +155,7 @@ end
 function response_index!(index,frame)
     return get!(index,frame) do
         boxes=response_rectangles(frame)
-        (;boxes,roles=response_role_index(boxes))
+        (;boxes,roles=response_role_index(boxes),faces=response_faces(boxes),transitions=IdDict())
     end
 end
 
@@ -431,14 +422,19 @@ function operator_parts(examples,frame,trials,before,index;route=true)
     return parts
 end
 
+include("ResponseClocks.jl")
+
 function freeze_response_operator(trials,before,frame,action;route=true,index=IdDict())
     command=action_key(action)
-    ids=response_sources(trials,before,command)
+    prefix=response_sources(trials,before,command;all_commands=true)
+    ids=filter(i->action_key(trials[i].action)==command,prefix)
     examples=response_examples(trials,ids,index)
     parts=isempty(ids) ? NamedTuple[] : operator_parts(examples,frame,trials,before,index;route)
     if isempty(parts) && !isempty(ids) && all(a->a.before==a.after && a.before==frame,examples)
         push!(parts,(kind="same_image",mode="hold",writes=ResponseWrite[]))
     end
+    rows=response_timeline(trials,prefix,index)
+    (;scope,phase)=transfer_response!(parts,rows,frame,command,index)
     sites=Set{Pixel}()
     overlap=false
     for p in parts,w in p.writes
@@ -446,10 +442,10 @@ function freeze_response_operator(trials,before,frame,action;route=true,index=Id
         overlap |= point in sites
         push!(sites,point)
     end
-    status=command[1]==7 ? "isolated" : isempty(ids) ? "unseen" : isempty(parts) ? "unbound" :
+    status=command[1]==7 ? "isolated" : isempty(ids) && isempty(scope) ? "unseen" : isempty(parts) ? "unbound" :
         overlap ? "overlap" : any(p->p.mode=="unknown",parts) ? "partial" : "forecast"
     return (;version=RESPONSE_OPERATOR_VERSION,before,command,sources=[a.event_id for a in examples],
-        status,parts)
+        status,parts,scope,phase)
 end
 
 function settle_response_operator(contract,prior,entry,pattern)
@@ -473,7 +469,13 @@ function settle_response_operator(contract,prior,entry,pattern)
             after[y+1,x+1]==new
         end
         agrees=good==length(p.writes)
-        if p.kind=="translation" && p.mode=="hold"
+        if p.kind=="clock"
+            x,y,w,h,c=p.box
+            n=p.size
+            rect=(x+(p.edge==1 ? n : 0),y+(p.edge==3 ? n : 0),
+                w-(p.edge<=2 ? n : 0),h-(p.edge>2 ? n : 0))
+            agrees &= 0 in rect[3:4] || response_rect_value(after,rect...)==c
+        elseif p.kind=="translation" && p.mode=="hold"
             agrees=response_rect_value(after,p.box[1:4]...)==p.box[5]
         elseif p.kind=="same_image"
             agrees=isempty(actual)
@@ -492,7 +494,10 @@ function settle_response_operator(contract,prior,entry,pattern)
     end
     status=!continuous ? "boundary" : !ready ? "abstained" :
         predicted==correct==length(actual) && all(r->r.status=="supported",part_results) ? "supported" : "refuted"
-    return (;event=pattern.event,status,changed=continuous ? length(actual) : nothing,score,parts=part_results)
+    phase=if !isnothing(contract.phase)
+        !continuous ? "boundary" : response_phases(pattern)==contract.phase.phases ? "supported" : "refuted"
+    end
+    return (;event=pattern.event,status,changed=continuous ? length(actual) : nothing,score,parts=part_results,phase)
 end
 
 # This timing includes generation, proof search and both pure paths. The

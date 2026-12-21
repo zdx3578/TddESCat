@@ -11,12 +11,18 @@ from scripts.v14_public_prefix import continuous_history, receipt_boundary
 from scripts.v20_target_audit import require
 from scripts.v21_read_routing import paid_rows, slot_route
 from scripts.v21_receipt_dimensions import encoded
+from scripts import v21_response_clocks as clocks
 from tests.bench.v14_numeric_process import components
 
 
 class Screen:
     def __init__(self, pixels):
         self.pixels = pixels
+        self.phases = self.ticks = None
+
+    @cached_property
+    def faces(self):
+        return {clocks.face(box, k): box for box in self.boxes for k in range(1, 5)}
 
     @cached_property
     def boxes(self):
@@ -277,7 +283,7 @@ def translate(history, rows, current, key, delta):
                 support=support, stopped=stopped, unknown=unknown, writes=writes)
 
 
-def forecast(history, before, screen, command, *, route=True):
+def forecast(history, before, screen, command, *, route=True, version=1):
     rows = [row for row in history if row[1] == command and 1 <= command[0] <= 6]
     parts = []
     if rows:
@@ -295,11 +301,13 @@ def forecast(history, before, screen, command, *, route=True):
                     parts.append(part)
         if not parts and all(a.pixels == b.pixels == screen.pixels for _, _, a, b in rows):
             parts.append(dict(kind="same_image", mode="hold", writes=[]))
+    extra = clocks.extend(parts, history, screen, command) if version >= 2 else {}
     sites = [w[:2] for p in parts for w in p["writes"]]
-    status = ("isolated" if command[0] == 7 else "unseen" if not rows else "unbound" if not parts
+    status = ("isolated" if command[0] == 7 else "unseen" if not rows and not extra.get("scope") else "unbound" if not parts
               else "overlap" if len(sites) != len(set(sites))
               else "partial" if any(p["mode"] == "unknown" for p in parts) else "forecast")
-    return dict(version=1, before=before, command=command, sources=[r[0] for r in rows], status=status, parts=parts)
+    return dict(version=version, before=before, command=command, sources=[r[0] for r in rows],
+                status=status, parts=parts, **extra)
 
 
 def settle(prediction, event, prior, response):
@@ -317,6 +325,8 @@ def settle(prediction, event, prior, response):
         writes = set(map(tuple, p["writes"]))
         expected.update(writes)
         ok = writes <= actual
+        if p["kind"] == "clock":
+            ok = ok and clocks.retained(after, p)
         if p["kind"] == "translation" and p["mode"] == "hold":
             ok = after.single(p["box"]) == p["box"][-1]
         if p["kind"] == "same_image":
@@ -332,7 +342,12 @@ def settle(prediction, event, prior, response):
                      missed=len(actual - expected))
         ok = actual == expected and all(r["status"] == "supported" for r in checks)
         status = "supported" if ok else "refuted"
-    return dict(event=event["event_id"], status=status, changed=len(actual) if same else None, score=score, parts=checks)
+    result = dict(event=event["event_id"], status=status, changed=len(actual) if same else None, score=score, parts=checks)
+    if prediction["version"] >= 2:
+        phase = prediction["phase"]
+        result["phase"] = (None if not phase else "boundary" if not same else "supported"
+                           if phase["phases"] == clocks.phase_changes(prior, response) else "refuted")
+    return result
 
 
 class OperatorAudit:
@@ -343,8 +358,8 @@ class OperatorAudit:
         key = "response_operator"
         version = session.get(key+"_version")
         if key+"_version" in session:
-            require(type(version) is int and version == 1, "Invalid response operator version")
-        required = version == 1 and "query_batch" in decision and not decision["query_batch"]["transfer"]
+            require(type(version) is int and version in (1, 2), "Invalid response operator version")
+        required = version is not None and "query_batch" in decision and not decision["query_batch"]["transfer"]
         require((key in decision) == required and (key in check) == required, "Missing or unbound response operator")
         if version is None or self.history and self.history[-1][0] != event["before_ref"]:
             self.history.clear()
@@ -354,11 +369,14 @@ class OperatorAudit:
         command = (a["id"], a.get("x", -1), a.get("y", -1))
         current = self.history[-1][3] if self.history else Screen(prior["frame"][-1])
         if required:
-            hypothesis = forecast(self.history, event["before_ref"], current, command)
+            hypothesis = forecast(self.history, event["before_ref"], current, command, version=version)
             require(encoded(hypothesis) == encoded(decision[key]), "Changed response operator or historical reads")
             require(encoded(settle(hypothesis, event, prior, response)) == encoded(check[key]),
                     "Wrong response effect, boundary or support")
         if continuous_history(event, prior, response):
-            self.history.append((event["event_id"], command, current, Screen(response["frame"][-1])))
+            after = Screen(response["frame"][-1])
+            if version >= 2 and len(response["frame"]) > 1:
+                after.phases = clocks.phase_changes(prior, response)
+            self.history.append((event["event_id"], command, current, after))
         else:
             self.history.clear()
