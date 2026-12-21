@@ -94,9 +94,27 @@ def contrasts(history, screen, *, rank_duration=False):
     return history, predict_clocks(history, screen, integral=True, rank_duration=rank_duration)
 
 
-def contrast(trace, aid, rate):
+def contact_residual(before, after, clocks, offset):
+    """Subtract the union of covered writes inside the paid suffix."""
     from scripts.v21_response_clocks import face, section
 
+    writes = {(x, y, old, new) for y, (a, b) in enumerate(zip(before.pixels, after.pixels, strict=True))
+              for x, (old, new) in enumerate(zip(a, b, strict=True)) if old != new}
+    extra = sum(p["changes"] for p in after.phases)-len(writes) if after.phases else 0
+    for clock in clocks:
+        if not writes or len(clock["loss"]) < offset or not (n := clock["loss"][-offset]):
+            continue
+        k = clock["edge"]
+        key = face(clock["box"], k)
+        if after.ticks.get(key) != (n, clock["color"]):
+            continue
+        x, y, w, h = section(before.faces[key], k, n)
+        writes.difference_update((u, v, clock["box"][4], clock["color"])
+                                 for u in range(x, x+w) for v in range(y, y+h))
+    return len(writes), extra
+
+
+def contrast(trace, aid, rate):
     history, clocks = trace
     reviewed = 0
     witness = None
@@ -104,21 +122,9 @@ def contrast(trace, aid, rate):
         if command[0] != aid:
             continue
         reviewed += 1
-        writes = {(x, y, old, new) for y, (a, b) in enumerate(zip(before.pixels, after.pixels, strict=True))
-                  for x, (old, new) in enumerate(zip(a, b, strict=True)) if old != new}
-        extra = sum(p["changes"] for p in after.phases)-len(writes) if after.phases else 0
-        for clock in clocks:
-            if not writes or len(clock["loss"]) < offset or not (n := clock["loss"][-offset]):
-                continue
-            k = clock["edge"]
-            key = face(clock["box"], k)
-            if after.ticks.get(key) != (n, clock["color"]):
-                continue
-            x, y, w, h = section(before.faces[key], k, n)
-            writes.difference_update((u, v, clock["box"][4], clock["color"])
-                                     for u in range(x, x+w) for v in range(y, y+h))
-        if writes or extra > 0:
-            witness = dict(event=event, residual=len(writes), extra=extra)
+        residual, extra = contact_residual(before, after, clocks, offset)
+        if residual or extra > 0:
+            witness = dict(event=event, residual=residual, extra=extra)
             break
     reason = ("observed_contrast" if witness else "incomplete_prefix"
               if reviewed != (rate or {}).get("observations", 0) else "no_observed_contrast" if reviewed else "untried")

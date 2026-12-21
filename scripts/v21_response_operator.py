@@ -16,6 +16,7 @@ from scripts import v21_response_clocks as clocks
 from scripts.v21_guide_transfer import guide_template
 from scripts.v21_pulse_probes import pulse_bounds, repaint_response
 from scripts import v21_placement_effects
+from scripts.v21_click_domains import click_domain, domain_sources
 from scripts.v21_reversible_effects import reversible
 from scripts.v21_sweep_probes import measure_sweep
 from scripts import v21_response_composites as composite
@@ -303,7 +304,7 @@ def translate(history, rows, current, key, delta):
 
 
 def forecast(history, before, screen, command, *, route=True, contacts=True, companion=True, rank_duration=True,
-             repaint=True, shared_clock=True, inverse=True, placement=True, version=1):
+             repaint=True, shared_clock=True, inverse=True, placement=True, domains=True, version=1):
     """Version declares available mechanisms. An ablation disables only its own mechanism."""
     rank_duration = version >= 15 and rank_duration
     rows = [row for row in history if row[1] == command and 1 <= command[0] <= 6]
@@ -326,7 +327,8 @@ def forecast(history, before, screen, command, *, route=True, contacts=True, com
         if not parts and all(a.pixels == b.pixels == screen.pixels for _, _, a, b in rows):
             parts.append(dict(kind="same_image", mode="hold", writes=[]))
     extra = clocks.extend(parts, history, screen, command, spatial=version >= 4, integral=version >= 7,
-                          rank_duration=rank_duration) if version >= 2 else {}
+                          rank_duration=rank_duration,
+                          legacy_scope=version < 42 or not domains or bool(rows)) if version >= 2 else {}
     if version >= 3:
         composite.extend(parts, history, screen, command)
     if version >= 5 and (sources := permutations.extend(
@@ -347,6 +349,12 @@ def forecast(history, before, screen, command, *, route=True, contacts=True, com
         extra["contact"] = guards.apply(parts, history, screen, command) if contacts else None
     if companion and version >= 12:
         companions.extend(parts, history, screen)
+    if (version >= 42 and domains and command[0] == 6 and not rows and extra["phase"] is None
+            and parts and all(p["kind"] == "clock" for p in parts)):
+        domain = click_domain(history, screen, command, parts)
+        extra["scope"] = domain_sources(domain)
+        if domain is not None:
+            extra["domain"] = domain
     sites = [w[:2] for p in parts for w in p["writes"]]
     status = ("isolated" if command[0] == 7 else "unseen" if not rows and not extra.get("scope") else "unbound" if not parts
               else "overlap" if len(sites) != len(set(sites))
@@ -414,7 +422,7 @@ class OperatorAudit:
         key = "response_operator"
         version = session.get(key+"_version")
         if key+"_version" in session:
-            require(type(version) is int and 1 <= version <= 41, "Invalid response operator version")
+            require(type(version) is int and 1 <= version <= 42, "Invalid response operator version")
         required = version is not None and "query_batch" in decision and not decision["query_batch"]["transfer"]
         require((key in decision) == required and (key in check) == required, "Missing or unbound response operator")
         if version is None or self.history and self.history[-1][0] != event["before_ref"]:

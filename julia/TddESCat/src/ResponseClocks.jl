@@ -174,7 +174,7 @@ function phase_prediction(rows,frame,command)
         phases=response_phases(last(rows).pattern))
 end
 
-function transfer_response!(parts,rows,frame,command,index;rank_duration=true)
+function transfer_response!(parts,rows,frame,command,index;rank_duration=true,legacy_scope=true)
     isempty(rows) && return (;scope=String[],phase=nothing)
     clocks=forecast_clocks(rows,frame,response_index!(index,frame);rank_duration)
     resolved=Set(response_face(p.box,p.edge) for p in clocks)
@@ -185,7 +185,7 @@ function transfer_response!(parts,rows,frame,command,index;rank_duration=true)
         push!(parts,(kind="same_image",mode="hold",writes=ResponseWrite[]))
         append!(scope,phase.sources)
     end
-    if isempty(parts) && !isempty(clocks) && command[1]==6
+    if legacy_scope && isempty(parts) && !isempty(clocks) && command[1]==6
         clicks=filter(r->r.command[1]==6,rows)
         if length(unique(r.command for r in clicks))>=2 && all(r->clock_only(r,clocks),clicks)
             append!(scope,(r.event_id for r in clicks))

@@ -106,6 +106,13 @@ def verify(public, rows, last_command, *, reviews=False):
                 counts["placement"] += 1
                 counts["without_placement_" + baseline["status"] + "_to_" + row["check"]["status"]] += 1
             require(encoded(baseline) == encoded(row["placement_removed"]), "Invalid placement ablation")
+        if prediction["version"] >= 42:
+            baseline = None
+            if "domain" in prediction:
+                baseline = settle(ablate(domains=False), event, prior, response)
+                counts["domain_" + prediction["domain"]["reason"]] += 1
+                counts["without_domain_" + baseline["status"] + "_to_" + row["check"]["status"]] += 1
+            require(encoded(baseline) == encoded(row["domain_removed"]), "Invalid contact domain ablation")
         session = dict(response_operator_version=prediction["version"])
         decision = dict(query_batch=dict(transfer=False), response_operator=prediction)
         check = dict(response_operator=row["check"])

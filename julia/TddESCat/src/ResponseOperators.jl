@@ -1,7 +1,7 @@
 # Observational hypotheses for the next FINAL public image. Never a
 # control grant. The primitive programs are proposed from actual edits and
 # rebound on current components. Preserve every earlier counterexample.
-const RESPONSE_OPERATOR_VERSION=41
+const RESPONSE_OPERATOR_VERSION=42
 const ResponseBox=NTuple{5,Int} # screen x, y, width, height, colour
 const ResponseWrite=NTuple{4,Int} # x, y, old, new
 
@@ -455,8 +455,9 @@ include("MotionFrontier.jl")
 include("FormProbes.jl")
 include("SweepProbes.jl")
 include("OperatorMonitor.jl")
+include("ClickDomains.jl")
 
-function freeze_response_operator(trials,before,frame,action;route=true,contacts=true,companions=true,rank_duration=true,repaint=true,shared_clock=true,reversible=true,placement=true,index=IdDict())
+function freeze_response_operator(trials,before,frame,action;route=true,contacts=true,companions=true,rank_duration=true,repaint=true,shared_clock=true,reversible=true,placement=true,domains=true,index=IdDict())
     command=action_key(action)
     prefix=response_sources(trials,before,command;all_commands=true)
     ids=filter(i->action_key(trials[i].action)==command,prefix)
@@ -466,7 +467,7 @@ function freeze_response_operator(trials,before,frame,action;route=true,contacts
         push!(parts,(kind="same_image",mode="hold",writes=ResponseWrite[]))
     end
     rows=response_timeline(trials,prefix,index)
-    (;scope,phase)=transfer_response!(parts,rows,frame,command,index;rank_duration)
+    (;scope,phase)=transfer_response!(parts,rows,frame,command,index;rank_duration,legacy_scope=!domains || !isempty(ids))
     rigid_programs!(parts,rows,frame,command,index)
     evidence=permutation_response!(parts,rows,frame,command,index;rank_duration,shared_clock)
     if !isnothing(evidence)
@@ -491,6 +492,12 @@ function freeze_response_operator(trials,before,frame,action;route=true,contacts
     end
     contact=contacts ? contact_guard!(parts,rows,frame,command) : nothing
     companions && motion_companion!(parts,rows,frame)
+    domain=nothing
+    if domains && command[1]==6 && isempty(ids) && isnothing(phase) &&
+        !isempty(parts) && all(p->p.kind=="clock",parts)
+        domain=click_domain(rows,frame,command,parts)
+        scope=domain_sources(domain)
+    end
     sites=Set{Pixel}()
     overlap=false
     for p in parts,w in p.writes
@@ -500,8 +507,9 @@ function freeze_response_operator(trials,before,frame,action;route=true,contacts
     end
     status=command[1]==7 ? "isolated" : isempty(ids) && isempty(scope) ? "unseen" : isempty(parts) ? "unbound" :
         overlap ? "overlap" : any(p->p.mode=="unknown",parts) ? "partial" : "forecast"
-    return (;version=RESPONSE_OPERATOR_VERSION,before,command,sources=[a.event_id for a in examples],
+    contract=(;version=RESPONSE_OPERATOR_VERSION,before,command,sources=[a.event_id for a in examples],
         status,parts,scope,phase,contact)
+    return isnothing(domain) ? contract : (;contract...,domain)
 end
 
 function settle_response_operator(contract,prior,entry,pattern)

@@ -138,7 +138,8 @@ def phase_prediction(history, screen, command, *, spatial=False):
                 phases=windows)
 
 
-def extend(parts, history, screen, command, *, spatial=False, integral=False, rank_duration=False):
+def extend(parts, history, screen, command, *, spatial=False, integral=False, rank_duration=False,
+           legacy_scope=True):
     if not 1 <= command[0] <= 6:
         return dict(scope=[], phase=None)
     for _, _, a, b in history:
@@ -152,7 +153,7 @@ def extend(parts, history, screen, command, *, spatial=False, integral=False, ra
     if not parts and phase:
         parts.append(dict(kind="same_image", mode="hold", writes=[]))
         scope = phase["sources"]
-    if not parts and clocks and command[0] == 6:
+    if legacy_scope and not parts and clocks and command[0] == 6:
         clicks = [r for r in history if r[1][0] == 6]
         if len({r[1] for r in clicks}) >= 2 and all(only_clocks(r, clocks) for r in clicks):
             scope = [r[0] for r in clicks]
