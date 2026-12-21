@@ -1,6 +1,8 @@
 """Execute compute/v2 requests over a private line-delimited channel."""
 
+import base64
 import hashlib
+import os
 import json
 import struct
 from functools import cache
@@ -44,6 +46,19 @@ def digest(value):
     return hashlib.sha256(wire_bytes(value)).hexdigest()
 
 
+def native_helper_digest(path, item):
+    """This extensionless executable is required even for a CPU-only import."""
+    if not path.is_file() or not os.access(path, os.X_OK):
+        raise RuntimeError(f"Missing or non-executable native computation dependency: {path}")
+    with path.open("rb") as stream:
+        result = hashlib.file_digest(stream, "sha256")
+    if item.hash and item.hash.mode == "sha256":
+        encoded = base64.urlsafe_b64encode(result.digest()).decode().rstrip("=")
+        if item.hash.value != encoded:
+            raise RuntimeError(f"Native computation dependency differs from its package RECORD: {path}")
+    return result.hexdigest()
+
+
 @cache
 def backend_pin():
     directory = Path(__file__).resolve().parent
@@ -55,6 +70,9 @@ def backend_pin():
             continue
         members = {"version": package.version}
         for item in package.files or ():
+            if name == "torch" and str(item) == "torch/bin/torch_shm_manager":
+                members[str(item)] = native_helper_digest(package.locate_file(item), item)
+                continue
             if item.suffix not in {".py", ".so", ".pyd", ".dylib", ".dll"} and ".so." not in item.name:
                 continue
             with package.locate_file(item).open("rb") as stream:
