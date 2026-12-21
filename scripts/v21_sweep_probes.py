@@ -91,3 +91,57 @@ def sweep_probes(history, screen, candidates):
                 if remaining < gap:
                     result[aid].append(dict(evidence, landing=landing, remaining=remaining))
     return result
+
+
+def verify_reconsideration(arb, check, event, prior, response, history):
+    """Derive the release of a primitive from the original receipt, including its ordinary delay."""
+    from scripts.v20_target_audit import require
+    from scripts.v21_receipt_dimensions import encoded
+    from scripts.v21_response_operator import Screen
+
+    receipt = check.get("intervention_feedback") or {}
+    schedule = receipt.get("schedule") or {}
+    choice = arb.get("choice") or {}
+    sweeps = choice.get("operator_probe", {}).get("sweeps", ())
+    if not sweeps:
+        require("reconsideration" not in schedule, "Released primitive lacks a directed proposal")
+        if schedule:
+            require(type(schedule.get("repeats")) is int and schedule["repeats"] >= 0
+                    and schedule.get("eligible_at") == arb["service_index"]+1+2*(schedule["repeats"]+1)**2,
+                    "Changed ordinary primitive delay")
+        return
+    require(choice in arb["candidates"] and receipt.get("action") == choice["action"] == event["action"]
+            and receipt.get("before") == event["before_ref"] and receipt.get("event") == event["event_id"]
+            and history and history[-1][0] == event["before_ref"] and receipt.get("probe") == "primitive",
+            "Detached sweep receipt")
+    ordinal = arb["service_index"]+1
+    keys = ("guid", "game_id", "levels_completed", "state", "available_actions")
+    aligned = prior["state"] == "NOT_FINISHED" and all(prior[k] == response[k] for k in keys)
+    measured = []
+    after = Screen(response["frame"][-1])
+    if aligned and all(s["landing"] and 0 < s["remaining"] < s["gap"] for s in sweeps):
+        for s in sweeps:
+            here = after.unique.get(tuple(s["box"][2:]))
+            if (not here or tuple(s["landing"]["target"]) != here[:2]
+                    or _gap(s["track"]["area"], here) != s["remaining"]):
+                measured = []
+                break
+            measured.append(dict(trigger=s["trigger"], origin=s["box"], observed=here,
+                                 prior=s["gap"], gap=s["remaining"]))
+    if measured and history[-1][2].available_actions == prior["available_actions"]:
+        old = history[-1][2].pixels
+        start = prior["frame"][-1]
+
+        def distance(a, b):
+            return sum(u != v for left, right in zip(a, b) for u, v in zip(left, right))
+
+        if distance(old, after.pixels) < min(distance(old, start), distance(start, after.pixels)):
+            measured = []
+    if measured:
+        expected = dict(outcome="new_observation", eligible_at=ordinal, repeats=0, earlier=None,
+                        reconsideration=dict(ordinary=ordinal+2, question=choice["question"], measured=measured))
+        require(encoded(schedule) == encoded(expected), "Unverified sweep progress or missing ordinary delay")
+    else:
+        require("reconsideration" not in schedule and type(schedule.get("repeats")) is int
+                and schedule["repeats"] >= 0 and schedule.get("eligible_at") == ordinal+2*(schedule["repeats"]+1)**2,
+                "Unsupported immediate sweep continuation")

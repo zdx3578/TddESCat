@@ -2,7 +2,7 @@
 from fractions import Fraction
 
 from scripts.v21_motion_frontier import motion_offer, motion_probes
-from scripts.v21_sweep_probes import sweep_probes
+from scripts.v21_sweep_probes import sweep_probes, verify_reconsideration
 
 from scripts.v20_target_audit import require
 from scripts.v21_receipt_dimensions import encoded
@@ -277,6 +277,8 @@ class OperatorMonitorAudit:
             wanted = probe(self.rows, event["before_ref"], p, context=context, sweeps=sweeps) if active else None
             require(("operator_probe" in p) == bool(wanted) and encoded(wanted) == encoded(p.get("operator_probe")),
                     "Detached operator probe, count or evidence")
+        if active and session["response_operator_version"] >= 27 and "candidates" in arb:
+            verify_reconsideration(arb, check, event, prior, response, trace[0])
         comparison = arb.get("comparison") or {}
         require(("operator_experiment" in comparison) == (baseline is not None), "Unbound operator experiment")
         motion = comparison.get("motion_experiment")

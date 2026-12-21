@@ -47,6 +47,30 @@ using Test,TddESCat
     ordinary=(;question="alt",operator_probe=(;history=nothing))
     @test T.operator_reopen([simple,selected,ordinary],Set(["p"]))==["pick3"]
     @test isempty(T.operator_reopen([merge(simple,(;control=true)),selected],Set(["p"])))
+    function settle(x;earlier=3,proposal=selected,level=0)
+        item=merge(selected,(;probe=:primitive,candidate=nothing,fallback=nothing))
+        function entry(ref,u,l)
+            observation=T.PublicObservation("demo","same",[board(u)],"NOT_FINISHED",l,2,item.action,collect(1:5),false)
+            return (;observation,event=Dict("event_id"=>ref))
+        end
+        memory=T.InterventionMemory()
+        memory.prior_observation=("q4",entry("q4",earlier,0).observation)
+        feedback=T.observe_intervention!(memory,item,entry("q5",3,0),entry("q6",x,level),(;effects=());
+            ordinal=6,selected=proposal)
+        @test memory.primitive_schedule[(0,3)]==(feedback.schedule.repeats,feedback.schedule.eligible_at)
+        return feedback.schedule
+    end
+    actual=settle(5)
+    @test actual.eligible_at==6 && actual.reconsideration.ordinary==8
+    @test only(actual.reconsideration.measured).gap==3
+    @test actual.reconsideration.question=="pick3"
+    @test settle(5;proposal=nothing).eligible_at==8
+    @test settle(5;level=1).eligible_at==8
+    @test settle(4).eligible_at==8
+    @test settle(5;earlier=5).eligible_at==14
+    @test settle(3).eligible_at==14
+    ambiguous=merge(selected,(operator_probe=(sweeps=[hypothesis,merge(hypothesis,(remaining=0,))],),))
+    @test settle(5;proposal=ambiguous).eligible_at==8
     push!(trials,step(6,3,3,5),step(7,3,5,7))
     @test only(only(propose(trials)).operator_probe.sweeps).remaining==0
     push!(trials,step(8,3,7,9))

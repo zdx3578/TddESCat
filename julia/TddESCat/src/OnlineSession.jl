@@ -578,7 +578,7 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
             [frame.groups for frame in after_regions.frames])
     end
     intervention_feedback = observe_intervention!(intervention_memory,intervention,entry,resulting,effects;
-        learn=!frozen,ordinal=count+1)
+        learn=!frozen,ordinal=count+1,selected=get(arbitration,:choice,nothing))
     knowledge.observations[effects.event_id] = effects
     if sequence_enabled
         push!(sequence_events,merge(resulting,(pre_history=get(item,:state_history,nothing),)))

@@ -64,3 +64,49 @@ class SweepProbes(unittest.TestCase):
         conflict = receipt(8, 3, 7, 9)
         conflict[3].pixels[2][9] = 7
         self.assertFalse(infer(rows[:-1] + [conflict]))
+
+    def test_observed_landing_may_shorten_ordinary_delay(self):
+        from copy import deepcopy
+        from scripts.v21_sweep_probes import verify_reconsideration
+
+        rows = [receipt(1, 2, 5, 3), receipt(2, 3, 3, 5), receipt(3, 5, 5, 5, 9),
+                receipt(4, 2, 5, 3), receipt(5, 5, 3, 3, 9)]
+        action = dict(id=3)
+        choice = dict(action=action, source="intervention", control=False, question="test",
+                      reason="sample_action_alternative")
+        choice["operator_probe"] = probe([], "q5", choice, sweeps=sweep_probes(rows, rows[-1][3], [choice]))
+        arb = dict(service_index=5, choice=choice, candidates=[choice])
+        event = dict(event_id="q6", before_ref="q5", action=action)
+        prior = dict(frame=[frame(3)], game_id="sample", guid="a", state="NOT_FINISHED", levels_completed=0,
+                     available_actions=[2, 3, 5])
+        rows[-1][2].available_actions = prior["available_actions"]
+        after = dict(prior, frame=[frame(5)])
+        measured = dict(trigger=5, origin=[3, 4, 2, 2, 3], observed=[5, 4, 2, 2, 3], prior=5, gap=3)
+        schedule = dict(outcome="new_observation", repeats=0, eligible_at=6, earlier=None,
+                        reconsideration=dict(ordinary=8, measured=[measured], question="test"))
+        feedback = dict(event="q6", before="q5", action=action, probe="primitive", schedule=schedule)
+
+        def verify(plan=schedule, response=after, selected=arb):
+            check = dict(intervention_feedback=dict(feedback, schedule=plan))
+            verify_reconsideration(selected, check, event, prior, response, rows)
+
+        verify()
+        for bad in (dict(schedule, eligible_at=7), dict(schedule, reconsideration=None), dict(schedule, repeats=1)):
+            with self.assertRaises(ValueError):
+                verify(bad)
+        for bad in (dict(after, frame=[frame(4)]), dict(after, guid="b"), dict(after, levels_completed=1)):
+            with self.assertRaises(ValueError):
+                verify(response=bad)
+        with self.assertRaises(ValueError):
+            verify(selected=dict(arb, candidates=[]))
+        ordinary = deepcopy(schedule)
+        del ordinary["reconsideration"]
+        ordinary.update(eligible_at=8)
+        verify(ordinary, dict(after, frame=[frame(4)]))
+        with self.assertRaises(ValueError):
+            verify(ordinary)
+        rows[-1] = (*rows[-1][:2], Screen(frame(5)), rows[-1][3])
+        rows[-1][2].available_actions = prior["available_actions"]
+        with self.assertRaises(ValueError):
+            verify()
+        verify(dict(ordinary, repeats=1, eligible_at=14, outcome="revisited", earlier="q4"))

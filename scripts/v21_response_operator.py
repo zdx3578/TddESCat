@@ -407,7 +407,7 @@ class OperatorAudit:
         key = "response_operator"
         version = session.get(key+"_version")
         if key+"_version" in session:
-            require(type(version) is int and 1 <= version <= 26, "Invalid response operator version")
+            require(type(version) is int and 1 <= version <= 27, "Invalid response operator version")
         required = version is not None and "query_batch" in decision and not decision["query_batch"]["transfer"]
         require((key in decision) == required and (key in check) == required, "Missing or unbound response operator")
         if version is None or self.history and self.history[-1][0] != event["before_ref"]:
@@ -418,6 +418,7 @@ class OperatorAudit:
         a = event["action"]
         command = (a["id"], a.get("x", -1), a.get("y", -1))
         current = self.history[-1][3] if self.history else Screen(prior["frame"][-1])
+        current.available_actions = prior.get("available_actions")
         if required:
             hypothesis = forecast(self.history, event["before_ref"], current, command, version=version)
             require(encoded(hypothesis) == encoded(decision[key]), "Changed response operator or historical reads")

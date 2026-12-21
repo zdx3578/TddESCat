@@ -218,7 +218,28 @@ function intervention_record(choice,before)
         hypothesis=get(choice,:hypothesis,nothing),reason=choice.reason)
 end
 
-function observe_intervention!(memory,choice,before,after,effects;learn=true,ordinal)
+# Early reconsideration is earned by an actual decrease in the measured
+# gaps of every bound role. A predicted shift alone never shortens a wait.
+function sweep_reconsideration(selected,prev,next)
+    isnothing(selected) && return nothing
+    sweeps=get(get(selected,:operator_probe,(;)),:sweeps,())
+    isempty(sweeps) && return nothing
+    selected.action==next.action && same_intervention_context(prev,next) &&
+        next.state=="NOT_FINISHED" && prev.game_id==next.game_id && prev.guid==next.guid || return nothing
+    roles=response_role_index(response_rectangles(last(next.frames)))
+    measured=NamedTuple[]
+    for p in sweeps
+        !isnothing(p.landing) && 0<p.remaining<p.gap || return nothing
+        box=get(roles,p.box[3:5],nothing)
+        !isnothing(box) && box[1:2]==p.landing.target || return nothing
+        gap=sweep_gap(p.track.area,box)
+        gap==p.remaining || return nothing
+        push!(measured,(;p.trigger,origin=p.box,observed=box,prior=p.gap,gap))
+    end
+    return (;question=selected.question,measured)
+end
+
+function observe_intervention!(memory,choice,before,after,effects;learn=true,ordinal,selected=nothing)
     prev,next = before.observation,after.observation
     event = after.event["event_id"]
     prior = before.event["event_id"]
@@ -247,9 +268,12 @@ function observe_intervention!(memory,choice,before,after,effects;learn=true,ord
         repeats,_ = get(memory.primitive_schedule,key,(0,0))
         outcome = primitive_outcome(isnothing(earlier) ? nothing : last(earlier),prev,next)
         repeats = outcome == :new_observation ? 0 : repeats+1
-        eligible_at = ordinal + 2*(repeats+1)^2
+        ordinary = ordinal + 2*(repeats+1)^2
+        test = outcome==:new_observation ? sweep_reconsideration(selected,prev,next) : nothing
+        eligible_at = isnothing(test) ? ordinary : ordinal
         memory.primitive_schedule[key] = (repeats,eligible_at)
-        (;outcome,eligible_at,repeats,earlier=outcome == :revisited ? first(earlier) : nothing)
+        plan=(;outcome,eligible_at,repeats,earlier=outcome == :revisited ? first(earlier) : nothing)
+        isnothing(test) ? plan : merge(plan,(reconsideration=(;ordinary,test...),))
     end
     return (;event,before=prior,probe=choice.probe,action=choice.action,
         advanced,won=next.state == "WIN",result=isnothing(choice.goal) ? "observed" :
