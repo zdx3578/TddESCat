@@ -11,7 +11,7 @@ function v21_suites(paths)
             "control_components","generator_publication","generator_lineage","relation_receipts","cover_modifiers","modifier_publication","origin_derivations","method_pairs","cover_revisions","cover_generator","extent_inversion","role_occurrences","scene_clocks",
             "temporal_inputs","sequence_history_recovery","numeric_history","query_roles","cover_cost","click_queries","click_grid",
             "meter_goal_preparation","scene_method_fit","contrast_revision","gap_dimensions","policy_conflicts",
-            "driver_bindings","program_interface_cache","response_operator","operator_monitor","permutation_effects","permutation_plans","response_clocks","stroke_clocks","response_composites","motion_companions","slot_probes","pulse_probes","read_routing","joint_refinements","contact_guards","receipt_dimensions","guard_history","spatial_crossing","time_coverage",
+            "driver_bindings","program_outputs","program_interface_cache","response_operator","operator_monitor","permutation_effects","permutation_plans","response_clocks","stroke_clocks","response_composites","motion_companions","slot_probes","pulse_probes","read_routing","joint_refinements","contact_guards","receipt_dimensions","guard_history","spatial_crossing","time_coverage",
             "slot_continuation","separate_motion","openings",
             "prefix_isolation","port_conditions","revision_evidence","contact_control",
             "projected_dimensions","preimage_refutation","cover_rebinding","planning_mechanisms","endpoint_contact",

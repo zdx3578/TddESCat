@@ -7726,6 +7726,81 @@ def checked_unbound_question(contract, decision, event, prediction, receipt):
     return "pending", "needs_observation"
 
 
+def checked_program_outputs(contract, decision, check, event, prior, response, prediction,
+                            declarations, facts, question_effects):
+    """Verify the actual program step even if a different question won the same command."""
+    from tests.bench.v14_policy_evidence import macro_port_witness
+
+    call = decision.get("program") or {}
+    settled = check.get("program") or {}
+    service = call.get("service_question")
+    refs = contract["queries"]
+    subject = contract["subject"]
+    pending = ("pending", "requires_further_evidence")
+    if not service or not subject or subject[0] != service:
+        return pending
+    step = call["index"]
+    params = call.get("parameter_binding") or {}
+    bound = settled.get("confirmed_bindings") or {}
+    ref, before = event["event_id"], event["before_ref"]
+    arbitration = decision.get("task_arbitration") or {}
+    candidates = [p for p in arbitration.get("candidates", ()) if p["question"] == contract["question"]
+                  and p["source"] == "program" and p["ready"] and p["action"] == event["action"]
+                  and p["subject"] == subject and p["reason"] == contract["reason"]]
+    if (not candidates or contract["question"] not in arbitration.get("served", ())
+            or not transition_condition_continuous(event, prior, response)
+            or event["completion"] != "confirmed" or event["action"] != decision["action"]
+            or ref in call["training_events"] or not 1 <= step <= call["length"]
+            or len(service) != 5 or service[:2] != [call["publication"], call["definition"]] or service[3] != step
+            or any(settled.get(k) != call[k] for k in ("service_question", "publication", "definition",
+                                                       "use_scope", "purpose", "index", "length"))
+            or (bound.get("before"), bound.get("event"), bound.get("step")) != (before, ref, step)
+            or params.get("stage") != step or bound.get("interface") != params["interface"]
+            or settled["feedback"] != ("completed" if step == call["length"] or settled.get("terminated_at_goal")
+                                       else "advance")):
+        raise ValueError("Program step did not serve its own confirmed invocation")
+    outputs = candidates[0].get("model_outputs", ())
+    fields = ("port", "channel", "definition", "definition_version", "semantic_digest", "query_ref")
+    if (not refs or len(refs) != len(set(refs)) or not set(refs) <= declarations.keys()
+            or {o["query_ref"] for o in outputs} != set(refs)
+            or any(p.get("model_outputs") != outputs for p in candidates)
+            or any(o != {k: declarations[o["query_ref"]][k] for k in fields} for o in outputs)):
+        raise ValueError("Program step changed its pre-action outputs")
+    votes = {key: facts[key]["status"] for key in refs if key in facts}
+    for key in refs:
+        if key in question_effects:
+            if key in votes and votes[key] != question_effects[key]:
+                raise ValueError("Conflicting independent program port readings")
+            votes[key] = question_effects[key]
+    if set(votes) != set(refs) or any(v != "supported" for v in votes.values()):
+        return pending
+    domains = {d["port"]: d for d in params["domains"]}
+    claims = {c["port"]: c for c in settled["query_judgments"]}
+    verified = bound["verified_outputs"]
+    if (not domains or len(domains) != len(params["domains"]) or len(claims) != len(settled["query_judgments"])
+            or domains.keys() != claims.keys() or set(verified) != set(map(str, domains))
+            or {c["query"] for c in claims.values()} != {declarations[r]["channel"] for r in refs}):
+        raise ValueError("Missing or duplicated program output port")
+    for port, domain in domains.items():
+        claim = claims[port]
+        channel = claim["query"]
+        value = claim["expected"]
+        if ((claim["before"], claim["event"]) != (before, ref)
+                or channel != domain["effect"] and not channel.endswith("-" + domain["effect"])
+                or claim["result"] != "supported" or claim["binding"] != "observed"
+                or claim["raw_effect"] is not True or claim["raw_value"] != value
+                or channel not in prediction["query_scope"] or prediction["predicted_values"].get(channel) != value
+                or any(q["before_ref"] != before or q["action"] != event["action"]
+                       or q["value"] != value or q["holds"] is not True or q["window"] != "final"
+                       for q in (declarations[r] for r in refs) if q["channel"] == channel)):
+            raise ValueError("Program output lost its frozen command or expected value")
+        witness = macro_port_witness(domain, claim, prior["frame"][-1], response["frame"][-1],
+                                     prediction, event["action"])
+        if witness is None or witness != verified[str(port)]:
+            raise ValueError("Program output is not visible in the original public receipt")
+    return "resolved", "required_step_outputs_observed"
+
+
 def checked_question_outcomes(decision, check, event, prior, response, endpoint_windows, effect_facts, *,
                               scoped_control_ranking=False,
                               receipt=None, comparisons=None, first_binding=None, binding_visits=None,
@@ -7940,6 +8015,10 @@ def checked_question_outcomes(decision, check, event, prior, response, endpoint_
                     not any(q["query_ref"] in c["queries"] for q in program_refutation["queries"])):
                 raise ValueError("Program question lacks an original adopted counterexample")
             expected=("resolved","required_step_output_refuted")
+        elif (source == "program" and c["queries"] and prediction is not None
+              and (check.get("program") or {}).get("feedback") in ("advance", "completed")):
+            expected = checked_program_outputs(c, decision, check, event, prior, response, prediction, declarations,
+                                               facts, question_effects or {})
         elif c.get("capability"):
             cap = c["capability"]
             if "rebound" in cap["goal"]["condition"]:

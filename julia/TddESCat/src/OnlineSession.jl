@@ -1325,6 +1325,7 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
             program_bindings=Dict(b.question=>b.result for b in program_binding_observations),
             goal=isnothing(policy_note) ? nothing : get(policy_note,"public_goal_feedback",nothing),
             program=isnothing(program_note) ? nothing : get(program_note,"feedback",nothing),
+            program_service=isnothing(program_note) ? nothing : get(program_note,"service_question",nothing),
             program_interface=program_interface_confirmation,program_refutation,
             program_numeric=isnothing(program_note) ? () : get(program_note,"query_judgments",())))
     settlement_phase!("verdict")

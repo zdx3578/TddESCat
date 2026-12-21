@@ -697,7 +697,13 @@ function question_result(contract,checks,observations;event=nothing)
         end
     elseif source == :program && observations.program in ("completed","advance") &&
             !isempty(rows) && length(rows)==length(contract.queries) && verdicts==Set([:supported])
-        return (:resolved,:required_step_outputs_observed)
+        # Several proposals may share a command and even a predicted port.
+        # Only this invocation owns the confirmed step of the cursor.
+        service=get(observations,:program_service,nothing)
+        if !isnothing(service) && !isempty(contract.subject) && first(contract.subject)==service &&
+                allunique(contract.queries)
+            return (:resolved,:required_step_outputs_observed)
+        end
     elseif source == :base && !isempty(rows) && length(rows)==length(contract.queries) &&
             all(s->s in (:supported,:refuted),verdicts)
         return (:resolved,:declared_action_outputs_checked)
