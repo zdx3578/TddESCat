@@ -4,18 +4,32 @@
 # learned against the entire observed answer, including the private source.
 const COVER_MODIFIER_VERSION=2
 
-function cover_modifier(steps=();version=COVER_MODIFIER_VERSION)
-    body=(;version,steps=Tuple(steps))
-    return (;body,definition=response_digest(body))
+function modifier_syntax(version,steps)
+    version isa Int && version in (1,2) && steps isa Tuple{Vararg{Symbol}} && length(steps)<=3 || return false
+    projection=filter(!=(:unresolved),steps)
+    return length(steps)-length(projection)<=version-1 && projection in ((),(:first,),(:only,),(:first,:only))
+end
+
+# Intern only the digest of legal, immutable syntax. There are four
+# programs in v1 and twelve in v2. No input, output, training source,
+# authorization or invalidation survives this check.
+let definitions=Dict{Tuple{Int,Tuple},String}(), mutex=ReentrantLock()
+    global function cover_modifier(steps=();version=COVER_MODIFIER_VERSION)
+        body=(;version,steps=Tuple(steps))
+        modifier_syntax(version,body.steps) || throw(ArgumentError("Unproved modifier body"))
+        definition=lock(mutex) do
+            get!(definitions,(version,body.steps)) do
+                response_digest(body)
+            end
+        end
+        return (;body,definition)
+    end
 end
 
 function checked_modifier(program)
     steps=program.body.steps
     version=program.body.version
-    projection=filter(!=(:unresolved),steps)
-    version in (1,2) && length(steps)-length(projection)<=version-1 &&
-        projection in ((),(:first,),(:only,),(:first,:only)) &&
-        program==cover_modifier(steps;version) || throw(ArgumentError("Unproved modifier body"))
+    steps isa Tuple && program===cover_modifier(steps;version) || throw(ArgumentError("Unproved modifier body"))
     return steps
 end
 
@@ -73,7 +87,7 @@ function modified_cover_solve!(memo,losses,sources,plan,program;representative=n
     reduced=time_ns()
     # A projection still executes the actual parent. Check direct returns
     # against the original obligation, including the unresolved source.
-    inner=CoverSolves()
+    inner=edit.emit ? nothing : CoverSolves()
     if isnothing(edit.retained)
         answer=unresolved_cover(only(sources))
         solved=time_ns()
@@ -88,7 +102,7 @@ function modified_cover_solve!(memo,losses,sources,plan,program;representative=n
         answer=recovered_cover(losses,sources,selected)
     end
     finished=time_ns()
-    push!(memo.receipts,(;mode=:modified,edit,answer,inner=inner.receipts,
+    push!(memo.receipts,(;mode=:modified,edit,answer,inner=edit.emit ? NamedTuple[] : inner.receipts,
         reduction_ns=Int(reduced-start),solve_ns=Int(solved-reduced),restore_check_ns=Int(finished-solved)))
     return answer
 end

@@ -44,3 +44,26 @@ using Test,TddESCat
         @test only(memo.receipts).mode==:original
     end
 end
+
+@testset "只共享有界的修改器定义，保持声明身份与撤证隔离" begin
+    T=TddESCat
+    programs=NamedTuple[]
+    for version in (1,2), seq in ((),(:first,),(:only,),(:first,:only))
+        for at in 0:(version==1 ? 0 : length(seq)+1)
+            steps=at==0 ? seq : (seq[1:at-1]...,:unresolved,seq[at:end]...)
+            code=T.cover_modifier(collect(steps);version)
+            @test T.checked_modifier(code)==steps
+            @test code.definition==T.response_digest((;version,steps))
+            push!(programs,code)
+        end
+    end
+    @test length(unique(p->p.definition,programs))==length(programs)==16
+    @test all(fetch.([Threads.@spawn T.cover_modifier(p.body.steps;version=p.body.version)===p for p in programs]))
+    @test_throws ArgumentError T.cover_modifier((:unresolved,);version=1)
+    @test_throws ArgumentError T.cover_modifier((:unresolved,:unresolved))
+    @test_throws ArgumentError T.cover_modifier((:only,:first))
+    @test_throws ArgumentError T.cover_modifier(;version=true)
+    p=first(programs)
+    @test_throws ArgumentError T.checked_modifier(merge(p,(definition="spoofed",)))
+    @test_throws ArgumentError T.checked_modifier(merge(p,(extra="field",)))
+end
