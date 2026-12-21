@@ -14,6 +14,7 @@ from scripts.v21_receipt_dimensions import encoded
 from scripts import v21_response_clocks as clocks
 from scripts.v21_pulse_probes import pulse_bounds
 from scripts import v21_response_composites as composite
+from scripts import v21_permutation_effects as permutations
 from tests.bench.v14_numeric_process import components
 
 
@@ -306,6 +307,8 @@ def forecast(history, before, screen, command, *, route=True, version=1):
     extra = clocks.extend(parts, history, screen, command, spatial=version >= 4) if version >= 2 else {}
     if version >= 3:
         composite.extend(parts, history, screen, command)
+    if version >= 5 and (sources := permutations.extend(parts, history, screen, command)):
+        extra = dict(scope=sources, phase=None)
     sites = [w[:2] for p in parts for w in p["writes"]]
     status = ("isolated" if command[0] == 7 else "unseen" if not rows and not extra.get("scope") else "unbound" if not parts
               else "overlap" if len(sites) != len(set(sites))
@@ -337,6 +340,9 @@ def settle(prediction, event, prior, response):
             ok = after.single(p["box"]) == p["box"][-1]
         if p["kind"] == "same_image":
             ok = not actual
+        if p["kind"] == "permutation":
+            ok = all(after.single((*pos, *p["shape"])) == c
+                     for pos, c in zip(p["ring"], p["colors"], strict=True))
         if p["kind"] == "cycle":
             colors = next(a["result"]["result"] for a in p["attempts"] if a["status"] == "fitted")
             ok = all(after.single((*pos, *p["shape"])) == c for pos, c in zip(p["ring"], colors, strict=True))
@@ -364,7 +370,7 @@ class OperatorAudit:
         key = "response_operator"
         version = session.get(key+"_version")
         if key+"_version" in session:
-            require(type(version) is int and version in (1, 2, 3, 4), "Invalid response operator version")
+            require(type(version) is int and version in (1, 2, 3, 4, 5), "Invalid response operator version")
         required = version is not None and "query_batch" in decision and not decision["query_batch"]["transfer"]
         require((key in decision) == required and (key in check) == required, "Missing or unbound response operator")
         if version is None or self.history and self.history[-1][0] != event["before_ref"]:

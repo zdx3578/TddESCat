@@ -1,0 +1,186 @@
+# A site can participate in several permutations. Fit the support of one
+# command, including sites whose colour did not change, from aligned evidence.
+function slot_contour(points,moved)
+    length(moved)>=2 || return Pixel[]
+    x0,x1=extrema(first,moved)
+    y0,y1=extrema(last,moved)
+    if x0==x1 || y0==y1
+        axis=x0==x1 ? 2 : 1
+        line=sort!(Pixel[p for p in points if p[3-axis]==first(moved)[3-axis]])
+        length(line)>=3 || return Pixel[]
+        gaps=diff([p[axis] for p in line])
+        # No invisible wrap boundary may be inserted through a constant run.
+        all(==(first(gaps)),gaps) || return Pixel[]
+        return line
+    end
+    # Intersect the changes with the boundary of their rectangle. Other
+    # lines may extend through its corners or its interior.
+    all(p->p[1] in (x0,x1) || p[2] in (y0,y1),moved) || return Pixel[]
+    ring=sort!(Pixel[p for p in points if p[2]==y0 && x0<=p[1]<x1])
+    append!(ring,sort!(Pixel[p for p in points if p[1]==x1 && y0<=p[2]<y1]))
+    append!(ring,sort!(Pixel[p for p in points if p[2]==y1 && x0<p[1]<=x1];rev=true))
+    append!(ring,sort!(Pixel[p for p in points if p[1]==x0 && y0<p[2]<=y1];rev=true))
+    all(p->p in points,((x0,y0),(x1,y0),(x1,y1),(x0,y1))) || return Pixel[]
+    pitch=Dict{Int,Int}()
+    for i in eachindex(ring)
+        u,v=ring[i],ring[mod1(i+1,length(ring))]
+        axis=u[1]==v[1] ? 2 : 1
+        step=abs(u[axis]-v[axis])
+        get!(pitch,axis,step)==step || return Pixel[]
+    end
+    return ring
+end
+
+function slot_shifts(before,after)
+    length(before)==length(after)>=3 || return Int[]
+    positions=Dict{Int,Vector{Int}}()
+    for (i,c) in pairs(after)
+        push!(get!(Vector{Int},positions,c),i)
+    end
+    all(c->haskey(positions,c),before) || return Int[]
+    anchor=argmin(i->length(positions[before[i]]),eachindex(before))
+    shifts=Int[]
+    for target in positions[before[anchor]]
+        step=mod(target-anchor,length(before))
+        iszero(step) && continue
+        all(i->before[i]==after[mod1(i+step,length(after))],eachindex(before)) && push!(shifts,step)
+    end
+    return sort!(shifts)
+end
+
+# Fit a shrinking strip only when it explains exactly the residual of the
+# observed action. A coincident clock is not a claim of physical causality.
+function slot_tick(r,residual)
+    isempty(residual) && return nothing
+    matches=NamedTuple[]
+    for (;b,k,n,value) in eroded_strips(r.left.boxes,r.right.boxes,r.after)
+        writes=ResponseWrite[]
+        response_box_writes!(writes,r.before,strip_box(b,k,n),value)
+        writes==residual && push!(matches,(;face=response_face(b,k),n,value))
+    end
+    return length(matches)==1 ? only(matches) : missing
+end
+
+function fit_permutation(r)
+    length(r.edits)>=2 || return nothing
+    fixed=Set(b[1:4] for b in r.right.boxes)
+    bysize=Dict{Pixel,Vector{Pixel}}()
+    for b in r.left.boxes
+        b[1:4] in fixed || continue
+        push!(get!(Vector{Pixel},bysize,b[3:4]),b[1:2])
+    end
+    found=nothing
+    for (shape,points) in bysize
+        length(points)>=3 || continue
+        moved=[p for p in points if response_at(r.before,p)!=response_at(r.after,p)]
+        ring=slot_contour(points,moved)
+        isempty(ring) && continue
+        before=[response_at(r.before,p) for p in ring]
+        after=[response_at(r.after,p) for p in ring]
+        shifts=slot_shifts(before,after)
+        isempty(shifts) && continue
+        covered=Set((x+dx,y+dy) for (x,y) in moved for dx in 0:shape[1]-1 for dy in 0:shape[2]-1)
+        residual=[w for w in r.edits if w[1:2] ∉ covered]
+        tick=slot_tick(r,residual)
+        ismissing(tick) && continue
+        isnothing(found) || return nothing
+        found=(;shape,ring,shifts,tick)
+    end
+    return found
+end
+
+function permutation_law(rows,current)
+    # Use all same-command receipts, including prior contradictions. A new
+    # preimage can disambiguate shifts that had agreed on repeated colours.
+    model=nothing
+    shifts=Int[]
+    for r in rows
+        law=get!(r.inferred,:permutation) do
+            fit_permutation(r)
+        end
+        isnothing(law) && return nothing
+        if isnothing(model)
+            model=law
+            shifts=copy(law.shifts)
+        else
+            law.shape==model.shape && law.ring==model.ring && law.tick==model.tick || return nothing
+            intersect!(shifts,law.shifts)
+            isempty(shifts) && return nothing
+        end
+    end
+    length(shifts)==1 || return nothing
+    all(p->any(b->b[1:4]==(p...,model.shape...),current.boxes),model.ring) || return nothing
+    return (;model.shape,model.ring,shift=only(shifts),model.tick)
+end
+
+function translated_actuator(r,frame,command)
+    from=r.command[2:3]
+    offset=command[2:3].-from
+    support=point_component(public_components(r.before),from)
+    isnothing(support) && return false
+    expected=point_component(public_components(frame),command[2:3])
+    isnothing(expected) && return false
+    length(support)==length(expected) &&
+        Set((x+offset[1],y+offset[2],c) for (x,y,c) in support)==Set(expected)
+end
+
+function slot_histories(rows)
+    groups=Dict{NTuple{3,Int},Vector{NamedTuple}}()
+    for row in rows
+        row.command[1]==6 || continue
+        push!(get!(Vector{NamedTuple},groups,row.command),row)
+    end
+    return [(k,groups[k]) for k in sort!(collect(keys(groups))) if any(r->!isempty(r.edits),groups[k])]
+end
+
+function propose_permutation(rows,frame,command,index;transfer=true)
+    command[1]==6 || return nothing
+    current=response_index!(index,frame)
+    exact=filter(r->r.command==command,rows)
+    if !isempty(exact)
+        rule=permutation_law(exact,current)
+        return isnothing(rule) ? nothing : (;rule...,sources=[r.event_id for r in exact],binding="exact")
+    end
+    transfer || return nothing
+    candidates=NamedTuple[]
+    for (key,previous) in slot_histories(rows)
+        law=permutation_law(previous,current)
+        isnothing(law) && continue
+        offset=command[2:3].-key[2:3]
+        shifted=Pixel[p.+offset for p in law.ring]
+        all(p->any(b->b[1:4]==(p...,law.shape...),current.boxes),shifted) || continue
+        all(r->translated_actuator(r,frame,command),previous) || continue
+        push!(candidates,(;rule=merge(law,(ring=shifted,)),previous))
+    end
+    isempty(candidates) && return nothing
+    rule=first(candidates).rule
+    all(c->c.rule==rule,candidates) || return nothing
+    sources=[r.event_id for c in candidates for r in c.previous]
+    return (;rule...,sources,binding="translated")
+end
+
+function permutation_response!(parts,rows,frame,command,index)
+    command[1]==6 && !isempty(rows) || return nothing
+    # Preserve the existing read-order comparison on isolated rings.
+    any(p->p.kind=="cycle" && p.mode=="copy",parts) && return nothing
+    law=propose_permutation(rows,frame,command,index)
+    isnothing(law) && return nothing
+    (;shape,ring,shift,tick,sources,binding)=law
+    colors=[response_at(frame,ring[mod1(i-shift,length(ring))]) for i in eachindex(ring)]
+    writes=ResponseWrite[]
+    for (p,c) in zip(ring,colors)
+        response_box_writes!(writes,frame,(p...,shape...),c)
+    end
+    next=NamedTuple[(;kind="permutation",mode="copy",shape,ring,shift,colors,sources,binding,writes)]
+    if !isnothing(tick)
+        box=get(response_index!(index,frame).faces,tick.face,nothing)
+        edge=first(tick.face)
+        (isnothing(box) || box[edge<=2 ? 3 : 4]<tick.n) && return nothing
+        strip=ResponseWrite[]
+        response_box_writes!(strip,frame,strip_box(box,edge,tick.n),tick.value)
+        push!(next,(;kind="strip",box,edge,size=tick.n,color=tick.value,mode="advance",writes=strip))
+    end
+    empty!(parts)
+    append!(parts,next)
+    return sources
+end

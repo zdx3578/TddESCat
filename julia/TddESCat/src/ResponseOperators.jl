@@ -1,7 +1,7 @@
 # Observational hypotheses for the next FINAL public image. Never a
 # control grant. The primitive programs are proposed from actual edits and
 # rebound on current components. Preserve every earlier counterexample.
-const RESPONSE_OPERATOR_VERSION=4
+const RESPONSE_OPERATOR_VERSION=5
 const ResponseBox=NTuple{5,Int} # screen x, y, width, height, colour
 const ResponseWrite=NTuple{4,Int} # x, y, old, new
 
@@ -426,6 +426,7 @@ end
 include("PulseProbes.jl")
 include("ResponseClocks.jl")
 include("ResponseComposites.jl")
+include("PermutationEffects.jl")
 
 function freeze_response_operator(trials,before,frame,action;route=true,index=IdDict())
     command=action_key(action)
@@ -439,6 +440,11 @@ function freeze_response_operator(trials,before,frame,action;route=true,index=Id
     rows=response_timeline(trials,prefix,index)
     (;scope,phase)=transfer_response!(parts,rows,frame,command,index)
     rigid_programs!(parts,rows,frame,command,index)
+    evidence=permutation_response!(parts,rows,frame,command,index)
+    if !isnothing(evidence)
+        scope=evidence
+        phase=nothing
+    end
     sites=Set{Pixel}()
     overlap=false
     for p in parts,w in p.writes
@@ -485,6 +491,8 @@ function settle_response_operator(contract,prior,entry,pattern)
             agrees=response_rect_value(after,p.box[1:4]...)==p.box[5]
         elseif p.kind=="same_image"
             agrees=isempty(actual)
+        elseif p.kind=="permutation"
+            agrees=all(response_rect_value(after,point...,p.shape...)==c for (point,c) in zip(p.ring,p.colors))
         elseif p.kind=="cycle"
             colors=first(a.result.result for a in p.attempts if a.status=="fitted")
             agrees=all(response_rect_value(after,point...,p.shape...)==c for (point,c) in zip(p.ring,colors))
