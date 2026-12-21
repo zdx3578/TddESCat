@@ -21,6 +21,7 @@ function replay(public,limit;reviews=false)
         # A rolling replay has no active publication chain. Use the frozen
         # public prefix as the epoch and the canonical solver as the parent.
         judgment=T.project_operator(()->nothing,monitor,judgment,prediction,T.response_digest(cmd.before))
+        judgment=T.regulate_operator(monitor,judgment)
         ablation=T.freeze_response_operator(input...;route=false)
         uncoupled=any(p->p.kind=="companion",prediction.parts) ? T.freeze_response_operator(input...;companions=false) : nothing
         ranked=any(prediction.parts) do p

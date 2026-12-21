@@ -1,7 +1,7 @@
 # Observational hypotheses for the next FINAL public image. Never a
 # control grant. The primitive programs are proposed from actual edits and
 # rebound on current components. Preserve every earlier counterexample.
-const RESPONSE_OPERATOR_VERSION=30
+const RESPONSE_OPERATOR_VERSION=31
 const ResponseBox=NTuple{5,Int} # screen x, y, width, height, colour
 const ResponseWrite=NTuple{4,Int} # x, y, old, new
 

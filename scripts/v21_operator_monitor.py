@@ -3,6 +3,7 @@ from fractions import Fraction
 
 from scripts.v21_motion_frontier import motion_offer, motion_probes
 from scripts.v21_operator_projection import projection_losses, verify_projection
+from scripts.v21_operator_regulation import settlement, verify_regulation
 from scripts.v21_sweep_probes import sweep_probes, verify_reconsideration
 
 from scripts.v20_target_audit import require
@@ -48,6 +49,8 @@ def feedback(frozen, check, prior, response):
                   history_loss=loss(frozen["history"], changed), conditioned_loss=loss(frozen["conditioned"], changed))
     if "ports" in frozen:
         result["projection_loss"] = projection_losses(frozen["projection"], changed, loss)
+    if "regulation" in frozen:
+        result["regulation_result"] = settlement(frozen["regulation"], changed, loss)
     return result
 
 
@@ -294,6 +297,8 @@ class OperatorMonitorAudit:
         frozen = judge(self.rows, decision["response_operator"])
         if session["response_operator_version"] >= 29 and not session.get("frozen"):
             frozen.update(verify_projection(self.rows, decision["response_operator"], decision[key].get("projection")))
+            if session["response_operator_version"] >= 31:
+                frozen["regulation"] = verify_regulation(self.rows, frozen, decision[key].get("regulation"))
         if session["response_operator_version"] >= 18:
             reviews = review_forecasts(self.rows, arb, decision["response_operator"], trace)
             if reviews:

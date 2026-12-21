@@ -4,6 +4,7 @@
 const OPERATOR_MONITOR_VERSION=1
 
 include("OperatorProjection.jl")
+include("OperatorRegulation.jl")
 
 mutable struct OperatorMonitor
     head::Union{Nothing,String}
@@ -54,8 +55,11 @@ function settle_operator_judgment(frozen,verdict,pattern,action)
     result=(;frozen...,verdict.event,status=verdict.status,changed,edits,quiet,
         history_loss=operator_loss(frozen.history,changed),
         conditioned_loss=operator_loss(frozen.conditioned,changed))
-    return hasproperty(frozen,:ports) ?
-        merge(result,(projection_loss=projected_loss(frozen.projection,changed),)) : result
+    if hasproperty(frozen,:ports)
+        result=merge(result,(projection_loss=projected_loss(frozen.projection,changed),))
+    end
+    return hasproperty(frozen,:regulation) ?
+        merge(result,(regulation_result=regulatory_result(frozen.regulation,changed),)) : result
 end
 
 function observe_operator!(memory,feedback)
@@ -75,7 +79,8 @@ function observe_operator!(memory,feedback)
     push!(memory.recent,feedback)
     if hasproperty(feedback,:ports)
         length(memory.prefix)>=PUBLIC_DIAGNOSIS_INTERVAL && popfirst!(memory.prefix)
-        push!(memory.prefix,(;feedback.event,feedback.command,feedback.ports,feedback.changed))
+        push!(memory.prefix,(;feedback.event,feedback.command,feedback.ports,feedback.changed,
+            preference=regulatory_trial(feedback)))
     else
         empty!(memory.prefix)
     end
