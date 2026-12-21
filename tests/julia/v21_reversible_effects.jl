@@ -47,3 +47,41 @@ using Test,TddESCat
     parts=NamedTuple[(;kind="clock",box=(0,8,11,1,5),edge=2)]
     @test apply(parts)==["e1","e2"] && last(parts).writes==part.writes
 end
+
+@testset "同一改写命令随独立标记重新绑定，只撤销该处最近的反向作用" begin
+    T=TddESCat
+    function panel(right,a=1,b=1;duplicate=false)
+        f=zeros(UInt8,9,18)
+        for start in (duplicate ? (3,12) : (right ? 12 : 3,)), y in (2,8)
+            f[y,start:start+4].=4
+        end
+        for (x,ink) in ((5,a),(14,b))
+            f[5,x]=f[6,x]=f[6,x+1]=ink
+        end
+        return f
+    end
+    frames=[panel(false),panel(false,2),panel(false),panel(true),panel(true,1,3),
+        panel(false,1,3),panel(false,3,3),panel(false,1,3),panel(true,1,3),panel(true)]
+    trial(i,id,a,b)=(;sample=(;event_id=string(i),before_id=string(i-1),action=id,before=a,after=b),
+        action=Dict("id"=>id),effects=nothing)
+    trials=[trial(i,id,frames[i],frames[i+1]) for (i,id) in enumerate([1,2,3,2,4,2,1,3,1])]
+    function bind(rows,id;live=last(rows).sample.after,kw...)
+        plan=T.freeze_response_operator(rows,last(rows).sample.event_id,live,Dict("id"=>id);kw...)
+        return filter(p->hasproperty(p,:binding),plan.parts)
+    end
+    for (n,id,writer,target) in ((6,1,"6",panel(false,1,3)),(8,1,"4",panel(true)),(9,2,"9",panel(true,1,3)))
+        part=only(bind(trials[1:n],id))
+        @test part.kind=="reversible" && part.binding.writer==writer
+        @test (part.binding.outbound,part.binding.back)==("3","5")
+        @test part.writes==T.response_edits(frames[n+1],target)
+        @test isempty(bind(trials[1:n],id;reversible=false))
+    end
+    @test isempty(bind(trials[3:6],1))
+    @test isempty(bind(trials[1:6],1;live=panel(false,3,3;duplicate=true)))
+    @test isempty(bind(trials[1:6],1;live=panel(false,2,3)))
+    @test isempty(bind(trials[1:6],2))
+    @test isempty(bind([trials[1:6];trial(7,2,frames[7],panel(false,1,3))],1))
+    @test isempty(bind([trials[1:6];trial(7,1,frames[7],panel(false,9,3))],2))
+    @test isempty(bind([trials[1:6];trial(7,5,frames[7],panel(false,2,3))],1))
+    @test isempty(bind([trials[1:6];trial(7,7,frames[7],frames[7])],1))
+end

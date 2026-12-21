@@ -1,7 +1,7 @@
 # Observational hypotheses for the next FINAL public image. Never a
 # control grant. The primitive programs are proposed from actual edits and
 # rebound on current components. Preserve every earlier counterexample.
-const RESPONSE_OPERATOR_VERSION=31
+const RESPONSE_OPERATOR_VERSION=32
 const ResponseBox=NTuple{5,Int} # screen x, y, width, height, colour
 const ResponseWrite=NTuple{4,Int} # x, y, old, new
 
@@ -480,6 +480,7 @@ function freeze_response_operator(trials,before,frame,action;route=true,contacts
     end
     if reversible && !isempty(ids) && isnothing(phase)
         witnesses=reversible_response!(parts,rows,frame,command)
+        isnothing(witnesses) && (witnesses=selected_inverse!(parts,rows,frame,command,index))
         isnothing(witnesses) || (scope=witnesses)
     end
     contact=contacts ? contact_guard!(parts,rows,frame,command) : nothing

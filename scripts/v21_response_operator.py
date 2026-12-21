@@ -336,7 +336,7 @@ def forecast(history, before, screen, command, *, route=True, contacts=True, com
             parts, history, screen, command, fresh=not rows, repeat=version >= 26)):
         extra = dict(scope=sources, phase=None)
     if (inverse and version >= 23 and rows and extra.get("phase") is None
-            and (sources := reversible(parts, history, screen, command))):
+            and (sources := reversible(parts, history, screen, command, selectors=version >= 32))):
         extra = dict(scope=sources, phase=None)
     if version >= 6:
         extra["contact"] = guards.apply(parts, history, screen, command) if contacts else None
@@ -407,7 +407,7 @@ class OperatorAudit:
         key = "response_operator"
         version = session.get(key+"_version")
         if key+"_version" in session:
-            require(type(version) is int and 1 <= version <= 31, "Invalid response operator version")
+            require(type(version) is int and 1 <= version <= 32, "Invalid response operator version")
         required = version is not None and "query_batch" in decision and not decision["query_batch"]["transfer"]
         require((key in decision) == required and (key in check) == required, "Missing or unbound response operator")
         if version is None or self.history and self.history[-1][0] != event["before_ref"]:
