@@ -3,7 +3,7 @@
 import json
 
 
-def verify_count_settlement(state, decision):
+def verify_count_settlement(state, decision, *, frame=None):
     """Call in dispatch order with an empty state after each process restart."""
     from scripts.v18_scalar_work import action_key, natural, require
     from tddesc_tools.generation_diagnosis import count_recovery_version
@@ -25,6 +25,10 @@ def verify_count_settlement(state, decision):
     if decision.get("scalar_supplement"):
         stages.append(decision["scalar_supplement"]["work"])
     rows = []
+    requested = []
+    protocol = decision.get("count_pair_version", 0)
+    require(type(protocol) is int and protocol in (0, 1) and (not protocol or version == 2)
+            and state.get("pair_version", protocol) == protocol, "Unsupported definition comparison")
     prior_shapes = state.get("shapes", set())
     shapes = set()
     first_difference = None
@@ -69,13 +73,22 @@ def verify_count_settlement(state, decision):
                 rows.append(dict(reader=reader, shape=shape, first_shape=shape not in prior_shapes,
                                  reason=plan["reason"], expected=plan["expected"], expected_ns=plan["expected_ns"],
                                  delivery=delivery))
+                if protocol and part is not None and part["definition_reads"]:
+                    requested.append((len(rows), group))
     expected = dict(version=version, before=decision["before_ref"], command=decision["command_id"], selected=selected,
                     rows=rows, first_deviation=first_difference,
                     comparison=dict(equivalent=None, first_difference="unpaired", gross_ns=None, net_ns=None))
+    if protocol:
+        from scripts.v21_count_pairs import verify_count_pairs
+        expected["definition_pairs"] = verify_count_pairs(sealed["ledger"], requested, frame=frame)
     require(json.dumps(sealed["ledger"], sort_keys=True) == json.dumps(expected, sort_keys=True),
             "Count settlement changed its scope, first deviation, coverage or cost")
+    if protocol:
+        require(sealed["monitoring_ns"] >= sum(p["monitoring_ns"] for p in expected["definition_pairs"]["readers"]),
+                "Definition comparison cost outside settlement")
+        state["pair_version"] = protocol
     state.update(version=version, previous=decision["command_id"], shapes=prior_shapes | shapes)
-    return dict(groups=len(rows), shapes=len(shapes), first_shapes=len(shapes - prior_shapes),
+    return dict(definition_pairs=len(requested), groups=len(rows), shapes=len(shapes), first_shapes=len(shapes - prior_shapes),
                 first_groups=sum(r["first_shape"] for r in rows),
                 forecasts=sum(r["delivery"]["identity_error"] is not None for r in rows),
                 recoveries=sum(bool((r["delivery"]["recovery"] or {}).get("restored")) for r in rows),

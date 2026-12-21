@@ -16,13 +16,15 @@ mutable struct CountPlanMemory
     first_seen::Dict{CountShape,String}
     committed::Dict{String,String}
     previous_maintenance::Union{Nothing,NamedTuple}
+    definition_reads::Union{Nothing,IdDict{Dict{String,Int},NamedTuple}}
 end
-function CountPlanMemory()
+function CountPlanMemory(;compare_definitions=false)
     catalog=calculation_methods()
     schedule=resolve_capability(catalog,:identity_schedule,(:shape,:prior,:required))
     settlement=resolve_capability(catalog,:identity_settlement,(:physical,:observed))
     schedule.ready && settlement.ready || error("Missing mixed identity producer or verifier")
-    return CountPlanMemory(Dict(),CountShape[],schedule,settlement,Dict(),Dict(),nothing)
+    records=compare_definitions ? IdDict{Dict{String,Int},NamedTuple}() : nothing
+    return CountPlanMemory(Dict(),CountShape[],schedule,settlement,Dict(),Dict(),nothing,records)
 end
 
 count_shape(id,row,width,direct)=(id,row.forms,row.guards,row.separated,width,direct)
@@ -228,6 +230,10 @@ function settle_computation_plan!(decision)
     supplement=get(decision,"scalar_supplement",nothing)
     stages=isnothing(supplement) ? (decision["scalar_work"],) : (decision["scalar_work"],supplement.work)
     rows=NamedTuple[]
+    prior=get(decision,"count_settlement",nothing)
+    paired=get(decision,"count_pair_version",0)===COUNT_PAIR_VERSION
+    paired == !isnothing(memory.definition_reads) || error("Count comparison protocol differs from its reader")
+    probes=paired && isnothing(prior) ? (inputs=Dict{String,NamedTuple}(),readers=NamedTuple[]) : nothing
     first_deviation=nothing
     for (stage,work) in enumerate(stages), (vote_id,vote) in pairs(work.competition),
         (attempt,group) in pairs(get(vote,:attempts,()))
@@ -245,12 +251,21 @@ function settle_computation_plan!(decision)
         end
         first_shape=get(memory.first_seen,shape,command)==command
         push!(rows,(;reader,shape,first_shape,physical.reason,physical.expected,physical.expected_ns,delivery))
+        if !isnothing(probes) && !isnothing(demand.partition) && demand.partition["definition_reads"]>0
+            live=get(memory.definition_reads,demand.partition,nothing)
+            isnothing(live) && error("Count definition read lacks its original arguments")
+            push!(probes.readers,compare_count_ids(live,reader,group,length(rows),probes.inputs))
+        end
     end
-    # A live run has no paired alternative. No timing delta is an equivalence proof.
+    # A whole command is unpaired even when its individual definition readers
+    # have same-input controls. The other consumers still have no timing pair.
     comparison=compare_count_deliveries(nothing,nothing)
     ledger=(;version=2,before,command,selected,rows,first_deviation,comparison)
-    if haskey(decision,"count_settlement")
-        prior=decision["count_settlement"]
+    if paired
+        definition_pairs=isnothing(prior) ? probes : prior.ledger.definition_pairs
+        ledger=merge(ledger,(;definition_pairs))
+    end
+    if !isnothing(prior)
         prior.ledger==ledger || error("Count settlement changed its sealed readers")
         return prior
     end

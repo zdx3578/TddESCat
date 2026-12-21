@@ -12901,10 +12901,12 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
     if (type(relevance_version) is not int or relevance_version not in (0, 1)
             or relevance_version and count_sources != 1):
         raise ValueError("Unsupported numeric relevance protocol")
+    definition_pair_state = {}
     demand_versions = {key: closure_session.get(key, 0) for key in (
-        "numeric_role_demand_version", "count_branch_demand_version", "count_guard_plan_version", "count_partition_version", "count_plan_version")}
+        "numeric_role_demand_version", "count_branch_demand_version", "count_guard_plan_version", "count_partition_version", "count_plan_version", "count_pair_version")}
     if (any(type(flag) is not int or flag not in (0, 1) or (flag and not relevance_version)
             for flag in demand_versions.values())
+            or demand_versions["count_pair_version"] and not demand_versions["count_plan_version"]
             or demand_versions["count_plan_version"] and not demand_versions["count_partition_version"]
             or demand_versions["count_partition_version"] and not demand_versions["count_guard_plan_version"]
             or demand_versions["count_guard_plan_version"] and not demand_versions["count_branch_demand_version"]
@@ -13273,6 +13275,11 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
             if any(type(decision.get(key, 0)) is not int or decision.get(key, 0) != flag
                    for key, flag in demand_versions.items()):
                 raise ValueError("Pre-generation demand protocol changed during dispatch")
+            if demand_versions["count_pair_version"]:
+                from scripts.v21_count_settlement import verify_count_settlement
+                if (public / "learning/online-resumes" / (command + ".json")).is_file():
+                    definition_pair_state.clear()
+                verify_count_settlement(definition_pair_state, decision, frame=prior["frame"][-1])
             if (type(decision.get("count_expression_reads_version", 0)) is not int
                     or decision.get("count_expression_reads_version", 0) != count_sources):
                 raise ValueError("Count expression source protocol changed during dispatch")

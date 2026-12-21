@@ -314,7 +314,8 @@ def summarize(public, *, diagnostic=None):
         counts = count_audit(public)
         require(len(counts["steps"]) == len(ordinary), "Count audit did not cover the closed capture")
         settlements = [s["settlement"] for s in counts["steps"]]
-        summary["count_plan"] = dict(counts["totals"], forecasts=sum(s["forecasts"] for s in settlements),
+        summary["count_plan"] = dict(counts["totals"], definition_pairs=sum(s["definition_pairs"] for s in settlements),
+                                     forecasts=sum(s["forecasts"] for s in settlements),
                                      deviations=Counter(s["first_deviation"]["reason"] for s in settlements
                                                         if s["first_deviation"]))
     return summary

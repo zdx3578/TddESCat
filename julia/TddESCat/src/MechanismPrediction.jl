@@ -247,9 +247,9 @@ mutable struct EffectDefinitionMemo
     remaining::Int
     planner::Union{Nothing,CountPlanMemory}
 end
-EffectDefinitionMemo(;budget=16*1024^2,plan_version=0) =
+EffectDefinitionMemo(;budget=16*1024^2,plan_version=0,compare_definitions=false) =
     EffectDefinitionMemo(current_task(),EffectDefinitionPass(),EffectDefinitionPass(),DeclarationProjectionMemory(),
-        Set{Tuple{String,String}}(),Set{String}(),budget,budget,plan_version==1 ? CountPlanMemory() : nothing)
+        Set{Tuple{String,String}}(),Set{String}(),budget,budget,plan_version==1 ? CountPlanMemory(;compare_definitions) : nothing)
 
 const EFFECT_DEFINITION_MEMO = Base.ScopedValues.ScopedValue{Union{Nothing,EffectDefinitionMemo}}(nothing)
 
@@ -264,6 +264,9 @@ function next_effect_definition_prefix!()
     memo=effect_definition_memo()
     isnothing(memo) && return
     # Retain only definitions revisited at adjacent public prefixes.
+    if !isnothing(memo.planner) && !isnothing(memo.planner.definition_reads)
+        empty!(memo.planner.definition_reads)
+    end
     memo.previous=memo.current
     memo.current=EffectDefinitionPass()
     memo.remaining=memo.budget
@@ -334,6 +337,7 @@ end
 # action's declaration agenda can omit new questions. Neither knowledge nor
 # previous answers, exclusions, or control grants are rewritten here.
 include("CountDemand.jl")
+include("CountComparisons.jl")
 
 mutable struct MeterActivation
     projection::MeterRoleProjection

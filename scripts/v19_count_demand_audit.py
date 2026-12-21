@@ -31,7 +31,7 @@ def encoded(value):
 
 
 def selected_attempts(decision, *, session=None):
-    for name in ("count_branch_demand_version", "count_guard_plan_version", "count_partition_version", "count_plan_version"):
+    for name in ("count_branch_demand_version", "count_guard_plan_version", "count_partition_version", "count_plan_version", "count_pair_version"):
         flag = decision.get(name, 0)
         require(type(flag) is int and flag in (0, 1)
                 and (session is None or type(session.get(name, 0)) is int and session.get(name, 0) == flag),
@@ -342,6 +342,8 @@ def inspect_candidates(view, knowledge, votes, decision, cells):
         require(key == actual, "Observed rule lost its publication identity")
         observed.append((key, action, ports, model))
     ordered, counts = inventory(active, observed)
+    from scripts.v21_count_pairs import check_origin, proof_sources
+    pairs = proof_sources(decision)
     report = Counter(candidates=len(votes))
     selected = {}
     version = decision.get("count_guard_plan_version", 0)
@@ -385,6 +387,11 @@ def inspect_candidates(view, knowledge, votes, decision, cells):
                 if part is not None:
                     require(not chosen or part["postponed"] == part["restored"],
                             "Selected identity column was still deferred")
+                    if decision.get("count_pair_version") and part["definition_reads"]:
+                        rule = view.struct(model[0], "JointMechanism", 11)
+                        key = (tuple(vote["action"]), ledger["version"], row["channel"])
+                        require(key in pairs, "The definition probe has no matching mechanism")
+                        check_origin(pairs[key], rule[0], row["channel"], branches)
                     report["partition_groups"] += 1
                     report["postponed_rows"] += part["postponed"]
                     report["restored_rows"] += part["restored"]
@@ -813,7 +820,7 @@ def audit(public, *, after=0, through=None):
                 if session.get("count_plan_version"):
                     row["physical"] = audit_count_history(history, decision)
                 if settle:
-                    row["settlement"] = verify_count_settlement(settlement_state, decision)
+                    row["settlement"] = verify_count_settlement(settlement_state, decision, frame=prior["frame"][-1])
                 steps.append(dict(step=ordinal, dispatch=seal["dispatch"], **row))
         earlier[path.stem] = event
     require(after >= 0 and (through is None or through > after and len(steps) == through - after),

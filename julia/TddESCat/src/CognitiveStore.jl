@@ -1459,7 +1459,7 @@ function verify_cognitive_decision(store,ticket;verify_storage=false)
             relevance isa Int && relevance in (0,1) &&
                 get(ticket.decision_record,"numeric_relevance_version",0)===relevance ||
                 error("Recovered numerical grammar differs from the public decision")
-            for key in ("numeric_role_demand_version","count_branch_demand_version","count_guard_plan_version","count_partition_version", "count_plan_version")
+            for key in ("numeric_role_demand_version","count_branch_demand_version","count_guard_plan_version","count_partition_version", "count_plan_version","count_pair_version")
                 flag=get(record,key,0)
                 (flag===0 || (flag===1 && relevance===1)) &&
                     get(ticket.decision_record,key,0)===flag || error("Recovered demand version mismatch for $key")

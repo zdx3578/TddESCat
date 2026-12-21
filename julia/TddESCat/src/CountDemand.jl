@@ -210,8 +210,15 @@ function discrimination_definitions(forecasts)
 end
 
 function append_count_definitions!(ids,c::ProjectedClaims)
-    start=time_ns()
-    return append_count_pairs!(ids,c.pending,start)
+    memo=effect_definition_memo()
+    memory=isnothing(memo) ? nothing : memo.planner
+    captures=isnothing(memory) ? nothing : memory.definition_reads
+    data=c.pending
+    first_read=!isnothing(captures) && isempty(data.definitions)
+    offset=length(ids)
+    append_count_pairs!(ids,data,time_ns())
+    first_read && capture_count_definitions!(captures,data,ids,offset)
+    return ids
 end
 
 # The optional recipe field is abstract. Dispatch on its concrete wire types

@@ -1980,7 +1980,10 @@ function run_online!(rec, entry, config, repo_root; knowledge=OnlineKnowledge(),
         get(session_contract,"count_dependency_version",0)===2) || error("Unsupported joint count protocol")
     plan_version=get(session_contract,"count_plan_version",0)
     plan_version===0 || (plan_version===1 && partition_version===1) || error("Unsupported count plan protocol")
-    definition_memo=EffectDefinitionMemo(;plan_version)
+    pair_version=get(session_contract,"count_pair_version",0)
+    pair_version===0 || (pair_version===COUNT_PAIR_VERSION && plan_version===1) ||
+        error("Unsupported count comparison protocol")
+    definition_memo=EffectDefinitionMemo(;plan_version,compare_definitions=pair_version===COUNT_PAIR_VERSION)
     role_memo=!frozen && get(session_contract,"recursive_discovery_version",0)>=6 ? RoleCoverMemory() : nothing
     return Base.ScopedValues.with(OPERATION_RECEIPTS=>capture,REVALIDATE_TYPED_OUTPUT_HEAD=>revalidate_output_head,
                                   NUMERIC_GUARD_COVER=>(numeric_guard_version==1),
