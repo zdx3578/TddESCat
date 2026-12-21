@@ -117,6 +117,88 @@ function repaint_response!(parts,rows,frame,command,index)
     return [law.experiment.sources;sources]
 end
 
+# Hold out the pulse region. A gap in its regular lattice can carry a
+# smaller image indexed by the same slots. Infer orientation and palette
+# from disjoint visible examples before proposing any contact.
+function pulse_projection(frame,boxes,peers,bounds)
+    xs=sort!(unique(first.(peers)))
+    ys=sort!(unique(getindex.(peers,2)))
+    nx,ny=length(xs),length(ys)
+    nx>=2 && ny>=2 && nx*ny==length(peers)+1 || return nothing
+    w,h=first(peers)[3:4]
+    dx,dy=xs[2]-xs[1],ys[2]-ys[1]
+    dx>=w && dy>=h && iszero(w%nx) && iszero(h%ny) || return nothing
+    all(==(dx),diff(xs)) && all(==(dy),diff(ys)) && all(p->p[3:4]==(w,h),peers) || return nothing
+    slots=[((x-xs[1])÷dx,(y-ys[1])÷dy) for (x,y) in peers]
+    position=Dict(pt=>i for (i,pt) in enumerate(slots))
+    length(position)==length(peers) || return nothing
+    hole=only((i,j) for i in 0:nx-1 for j in 0:ny-1 if !haskey(position,(i,j)))
+    sx,sy=w÷nx,h÷ny
+    function read_guide(x,y)
+        signal=Int[]
+        for (i,j) in slots
+            value=response_rect_value(frame,x+dx*hole[1]+i*sx,y+dy*hole[2]+j*sy,sx,sy)
+            isnothing(value) && return nothing
+            push!(signal,value)
+        end
+        return allequal(signal) ? nothing : signal
+    end
+    guide=read_guide(xs[1],ys[1])
+    isnothing(guide) && return nothing
+    tiles=Dict((x,y)=>ink for (x,y,bw,bh,ink) in boxes if (bw,bh)==(w,h))
+    width,height=dx*(nx-1)+w,dy*(ny-1)+h
+    examples=NTuple{2,Int}[]
+    data=Tuple{Vector{Int},Vector{Int}}[]
+    for (u,v) in keys(tiles)
+        x,y=u-dx*slots[1][1],v-dy*slots[1][2]
+        (x+width<=bounds[1] || y+height<=bounds[2] || x>bounds[3] || y>bounds[4]) || continue
+        colors=Int[]
+        for (i,j) in slots
+            color=get(tiles,(x+i*dx,y+j*dy),nothing)
+            isnothing(color) && break
+            push!(colors,color)
+        end
+        (length(colors)!=length(slots) || allequal(colors)) && continue
+        signal=read_guide(x,y)
+        isnothing(signal) && continue
+        any(p->abs(x-p[1])<width && abs(y-p[2])<height,examples) && return nothing
+        push!(examples,(x,y))
+        push!(data,(signal,colors))
+    end
+    length(data)>=2 || return nothing
+    for value in unique(guide)
+        length(unique(g for (g,_) in data if value in g))>=2 || return nothing
+    end
+    answer=nothing
+    symmetries=NTuple{3,Int}[]
+    for swap in 0:1, left in 0:1, up in 0:1
+        swap==1 && nx!=ny && continue
+        function orient(pt)
+            i,j=swap==1 ? reverse(pt) : pt
+            return (left==1 ? nx-1-i : i,up==1 ? ny-1-j : j)
+        end
+        orient(hole)==hole || continue
+        take=[position[orient(pt)] for pt in slots]
+        palette=Dict{Int,Int}()
+        all(get!(palette,g[src],result[k])==result[k]
+            for (g,result) in data for (k,src) in enumerate(take)) || continue
+        proposed=[palette[guide[src]] for src in take]
+        !isnothing(answer) && answer!=proposed && return nothing
+        answer=proposed
+        push!(symmetries,(swap,left,up))
+    end
+    isnothing(answer) && return nothing
+    return (;version=1,shape=(nx,ny),pitch=(dx,dy),hole,examples=sort!(examples),guide,symmetries,colors=answer)
+end
+
+function guided_pulse(probe,projection)
+    isnothing(projection) && return probe
+    color=projection.colors[findfirst(==(probe.target),probe.peers)]
+    color==probe.target[5] && return nothing
+    hasproperty(probe,:transform) && probe.transform.color!=color && return nothing
+    return (;probe...,projection)
+end
+
 function bind_pulse_probes!(offers,obs,trials,before,index)
     6 in obs.available_actions && obs.state=="NOT_FINISHED" || return
     isempty(offers) && return
@@ -126,12 +208,13 @@ function bind_pulse_probes!(offers,obs,trials,before,index)
     frame=last(obs.frames)
     law=pulse_repaint(rows)
     if !isnothing(law)
+        projection=pulse_projection(frame,response_index!(index,frame).boxes,law.peers,law.experiment.bounds)
         for (i,p) in pairs(offers)
             p.reason=="probe_visible_object" && isnothing(p.goal) || continue
             target=get(law.members,p.candidate.point,nothing)
             isnothing(target) && continue
-            probe=(;law.experiment...,law.peers,target,law.transform)
-            offers[i]=merge(p,(;pulse_probe=probe))
+            probe=guided_pulse((;law.experiment...,law.peers,target,law.transform),projection)
+            isnothing(probe) || (offers[i]=merge(p,(;pulse_probe=probe)))
         end
         return
     end
@@ -139,14 +222,15 @@ function bind_pulse_probes!(offers,obs,trials,before,index)
     (!isnothing(ref.pattern) && length(ref.pattern.windows)>1 && isempty(ref.edits)) || return
     experiment=pulse_experiment(rows,frame)
     isnothing(experiment) && return
-    classes=pulse_classes(experiment,response_index!(index,frame).boxes)
+    boxes=response_index!(index,frame).boxes
+    classes=[(peers,pulse_projection(frame,boxes,peers,experiment.bounds)) for peers in pulse_classes(experiment,boxes)]
     for (i,p) in pairs(offers)
         p.reason=="probe_visible_object" && isnothing(p.goal) || continue
-        for peers in classes
+        for (peers,projection) in classes
             j=findfirst(b->pulse_center(b)==p.candidate.point,peers)
             isnothing(j) && continue
-            probe=(;experiment...,peers,target=peers[j])
-            offers[i]=merge(p,(;pulse_probe=probe))
+            probe=guided_pulse((;experiment...,peers,target=peers[j]),projection)
+            isnothing(probe) || (offers[i]=merge(p,(;pulse_probe=probe)))
             break
         end
     end

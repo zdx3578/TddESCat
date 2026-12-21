@@ -104,6 +104,95 @@ def repaint_probes(history):
     return {pt: dict(experiment, target=box, transform=transform) for pt, box in remaining.items()}
 
 
+def guide_projection(screen, peers, bounds):
+    """Learn a shared palette from other complete grids, with the active grid held out."""
+    from itertools import product
+
+    xs, ys = (sorted({box[i] for box in peers}) for i in (0, 1))
+    nx, ny = len(xs), len(ys)
+    if min(nx, ny) < 2 or len(peers) != nx * ny - 1:
+        return
+    w, h = peers[0][2:4]
+    dx, dy = xs[1]-xs[0], ys[1]-ys[0]
+    if (w % nx or h % ny or dx < w or dy < h or any(b[2:4] != (w, h) for b in peers)
+            or xs != list(range(xs[0], xs[-1]+1, dx)) or ys != list(range(ys[0], ys[-1]+1, dy))):
+        return
+    cells = [(xs.index(x), ys.index(y)) for x, y, *_ in peers]
+    holes = set(product(range(nx), range(ny))) - set(cells)
+    if len(holes) != 1:
+        return
+    hole, = holes
+
+    def guide(x, y):
+        sx, sy = w//nx, h//ny
+        return tuple(screen.single((x+hole[0]*dx+i*sx, y+hole[1]*dy+j*sy, sx, sy)) for i, j in cells)
+
+    query = guide(xs[0], ys[0])
+    if None in query or len(set(query)) < 2:
+        return
+    surfaces = {(x, y): c for x, y, bw, bh, c in screen.boxes if (bw, bh) == (w, h)}
+    a, b, c, d = bounds
+    width, height = (nx-1)*dx+w, (ny-1)*dy+h
+    references = {}
+    for u, v in surfaces:
+        x, y = u-dx*cells[0][0], v-dy*cells[0][1]
+        if not (x+width <= a or y+height <= b or x > c or y > d):
+            continue
+        colors = tuple(surfaces.get((x+dx*i, y+dy*j)) for i, j in cells)
+        if None in colors or len(set(colors)) < 2:
+            continue
+        signal = guide(x, y)
+        if None in signal or len(set(signal)) < 2:
+            continue
+        if any(abs(x-p) < width and abs(y-q) < height for p, q in references):
+            return
+        references[x, y] = signal, colors
+    if len({g for g, _ in references.values()}) < 2:
+        return
+    answers = {}
+    for swap, left, up in product((0, 1), repeat=3):
+        if swap and nx != ny:
+            continue
+
+        def move(i, j):
+            i, j = (j, i) if swap else (i, j)
+            return (nx-1-i if left else i, ny-1-j if up else j)
+
+        if move(*hole) != hole:
+            continue
+        take = [cells.index(move(*pt)) for pt in cells]
+        relations = {(g[src], values[k]) for g, values in references.values() for k, src in enumerate(take)}
+        palette = dict(relations)
+        if len(palette) != len(relations) or not set(query) <= palette.keys():
+            continue
+        if any(len({g for g, _ in references.values() if shade in g}) < 2 for shade in query):
+            return
+        answer = tuple(palette[query[i]] for i in take)
+        answers.setdefault(answer, []).append((swap, left, up))
+    if len(answers) == 1:
+        colors, = answers
+        return dict(version=1, shape=(nx, ny), pitch=(dx, dy), hole=hole, examples=sorted(references),
+                    guide=query, symmetries=answers[colors], colors=colors)
+
+
+def guided_probes(history):
+    probes = repaint_probes(history)
+    cache = {}
+    selected = {}
+    for pt, probe in probes.items():
+        key = tuple(probe["peers"])
+        if key not in cache:
+            cache[key] = guide_projection(history[-1][3], key, probe["bounds"])
+        projection = cache[key]
+        if projection is None:
+            selected[pt] = probe
+            continue
+        goal = projection["colors"][key.index(probe["target"])]
+        if goal != probe["target"][-1] and ("transform" not in probe or goal == probe["transform"]["color"]):
+            selected[pt] = dict(probe, projection=projection)
+    return selected
+
+
 def repaint_response(parts, history, screen, command):
     if command[0] != 6 or any(p["kind"] not in {"strip", "clock", "same_image"} for p in parts):
         return
@@ -129,7 +218,8 @@ def repaint_response(parts, history, screen, command):
 def verify_pulse_probes(session, decision, prior, history):
     enabled = (session.get("response_operator_version", 0) >= 4 and not session["frozen"]
                and 6 in prior["available_actions"] and prior["state"] == "NOT_FINISHED" and "query_batch" in decision)
-    recover = repaint_probes if session.get("response_operator_version", 0) >= 20 else pulse_probes
+    version = session.get("response_operator_version", 0)
+    recover = guided_probes if version >= 22 else repaint_probes if version >= 20 else pulse_probes
     probes = recover(history) if enabled else {}
     for offer in (decision.get("task_arbitration") or {}).get("candidates", ()):
         cmd = offer["action"]

@@ -82,3 +82,70 @@ class PulseProbe(unittest.TestCase):
             wrong = deepcopy(after)
             wrong[y][x] = ink
             self.assertFalse(repaint_probes(rows[:2] + [("p3", (6, 4, 3), screen, Screen(wrong))]))
+
+    def test_held_out_lattice_and_palette(self):
+        from scripts.v21_pulse_probes import guided_probes
+
+        frame = [[0] * 60 for _ in range(16)]
+        points = [(i, j) for i in range(3) for j in range(3) if (i, j) != (1, 1)]
+        examples = ("13313131", "33111133", "11333331", "31133313")
+        for board, signal in enumerate(examples):
+            x, y = board * 15 + 2, 2
+            for (i, j), ink in zip(points, signal):
+                frame[y+4+j][x+4+i] = int(ink)
+                color = 7 if board == 3 or ink == "3" else 6
+                for k in range(3):
+                    frame[y+4*j+k][x+4*i:x+4*i+3] = [color]*3
+
+        def rows(image):
+            blink = deepcopy(image)
+            blink[1][46] = blink[13][58] = 2
+            prior = dict(frame=[image], available_actions=[6], state="NOT_FINISHED")
+            response = dict(frame=[blink, image])
+            screen = Screen(image)
+            screen.phases = phase_changes(prior, response)
+            screen.pulse = pulse_bounds(prior, response)
+            return [(f"e{x}", (6, x, 0), Screen(image), screen) for x in (0, 1)]
+
+        history = rows(frame)
+        self.assertEqual(len(repaint_probes(history)), 8)
+        suggestions = guided_probes(history)
+        self.assertEqual(set(suggestions), {(48, 7), (48, 11), (56, 7)})
+        report = suggestions[48, 7]["projection"]
+        self.assertEqual(report["examples"], [(2, 2), (17, 2), (32, 2)])
+        self.assertEqual(report["symmetries"], [(0, 0, 0)])
+        first = deepcopy(frame)
+        for y in range(6, 9):
+            first[y][47:50] = [6]*3
+        after = history + [("e2", (6, 48, 7), history[-1][3], Screen(first))]
+        self.assertEqual(set(guided_probes(after)), {(48, 11), (56, 7)})
+        self.assertEqual(len(repaint_probes(after)), 7)
+        for y in range(6, 9):
+            first[y][47:50] = [5]*3
+        self.assertFalse(guided_probes(history + [("e2", (6, 48, 7), history[-1][3], Screen(first))]))
+        prior = dict(frame=[frame], available_actions=[6], state="NOT_FINISHED")
+        session = dict(response_operator_version=22, frozen=False)
+        offer = dict(source="intervention", reason="probe_visible_object", control=False,
+                     action=dict(id=6, x=48, y=7), pulse_probe=suggestions[48, 7])
+        decision = dict(task_arbitration=dict(candidates=[offer]), query_batch={})
+        verify_pulse_probes(session, decision, prior, history)
+        report["examples"].pop()
+        with self.assertRaises(ValueError):
+            verify_pulse_probes(session, decision, prior, history)
+        invalid = deepcopy(frame)
+        invalid[6][6] = 3
+        self.assertEqual(guided_probes(rows(invalid)), repaint_probes(rows(invalid)))
+        missing = [[0]*32+row[32:] for row in frame]
+        self.assertEqual(guided_probes(rows(missing)), repaint_probes(rows(missing)))
+        flipped = deepcopy(frame)
+        for x in (6, 21, 36, 51):
+            for y in range(6, 9):
+                flipped[y][x:x+3] = reversed(frame[y][x:x+3])
+        self.assertEqual(guided_probes(rows(flipped))[48, 7]["projection"]["symmetries"], [(0, 1, 0)])
+        symmetric = deepcopy(frame)
+        for n in range(3):
+            x = 15*n+2
+            symmetric[8][x+4:x+7] = frame[6][x+4:x+7]
+            for k in range(3):
+                symmetric[10+k][x:x+11] = frame[2+k][x:x+11]
+        self.assertEqual(guided_probes(rows(symmetric)), repaint_probes(rows(symmetric)))

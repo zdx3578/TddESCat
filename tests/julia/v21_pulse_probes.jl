@@ -97,3 +97,42 @@ using Test,TddESCat
     push!(history,(;sample=failed,action=target,effects=nothing))
     @test isnothing(T.pulse_repaint(T.response_timeline(history,1:4,IdDict())))
 end
+
+@testset "从异域示例归纳小图与可试位置，撤证和方向冲突保留未决" begin
+    T=TddESCat
+    slots=[(i,j) for i in 0:2 for j in 0:2 if (i,j)!=(1,1)]
+    function board(examples)
+        frame=zeros(UInt8,16,60)
+        for (n,signal) in enumerate(examples)
+            x,y=15*(n-1)+3,3
+            for ((i,j),ink) in zip(slots,signal)
+                frame[y+4+j,x+4+i]=parse(Int,ink)
+                frame[y+4*j:y+4*j+2,x+4*i:x+4*i+2].=n==4 || ink=='3' ? 7 : 6
+            end
+        end
+        return frame
+    end
+    function project(frame)
+        boxes=T.response_rectangles(frame)
+        peers=[b for b in boxes if b[1]>46 && b[3:4]==(3,3)]
+        return T.pulse_projection(frame,boxes,peers,(46,1,58,13))
+    end
+    frame=board(("13313131","33111133","11333331","31133313"))
+    projection=project(frame)
+    @test projection.examples==[(2,2),(17,2),(32,2)]
+    @test projection.hole==(1,1) && projection.symmetries==[(0,0,0)]
+    @test projection.colors==[7,6,6,7,7,7,6,7]
+    peers=[b for b in T.response_rectangles(frame) if b[1]>46 && b[3:4]==(3,3)]
+    eligible(color)=[b for b in peers if !isnothing(T.guided_pulse(
+        (;peers,target=b,transform=(;color)),projection))]
+    @test T.pulse_center.(eligible(6))==[(48,7),(48,11),(56,7)]
+    @test isempty(eligible(5))
+    # Symmetric references can admit competing orientations on the query.
+    @test isnothing(project(board(("13133313","31311313","13133313","31133313"))))
+    @test isnothing(project(board(("13313131","13313131","13313131","31133313"))))
+    conflict=copy(frame)
+    conflict[7,7]=3
+    @test isnothing(project(conflict))
+    frame[:,1:32].=0
+    @test isnothing(project(frame))
+end
