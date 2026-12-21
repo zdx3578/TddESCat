@@ -109,3 +109,5 @@ function cover_execution(memo,generator,interrupted)
     hits=count(r->get(r,:hit,false),calls)
     return (;version=1,generator,calls,hits,solves=length(calls)-hits,interrupted)
 end
+
+include("CoverModifiers.jl")
