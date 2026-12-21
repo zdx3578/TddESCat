@@ -221,7 +221,7 @@ def displacement(b, a):
     return a[0]-b[0], a[1]-b[1]
 
 
-def underlay(history, box):
+def underlay(history, box, role):
     color = box[4]
     for event, _, before, after in reversed(history):
         if after.single(box) != color:
@@ -229,7 +229,7 @@ def underlay(history, box):
         prior = before.cells(box)
         if set(prior.values()) == {color}:
             continue
-        if color in prior.values() or box[2:] not in before.unique:
+        if color in prior.values() or role not in before.unique:
             break
         return event, [(x, y, color, value) for (x, y), value in prior.items()]
     return None, []
@@ -240,6 +240,15 @@ def translate(history, rows, current, key, delta):
 
     def destination(b):
         return (b[0]+delta[0], b[1]+delta[1], *key[:2])
+
+    def vacated(b):
+        x, y, w, h, c = b
+        dx, dy = delta
+        if abs(dx) >= w or abs(dy) >= h:
+            return b
+        if dx:
+            return (x if dx > 0 else x+w+dx, y, abs(dx), h, c)
+        return (x, y if dy > 0 else y+h+dy, w, abs(dy), c)
 
     def contact(s, b):
         colors = s.cells(destination(b))
@@ -260,7 +269,7 @@ def translate(history, rows, current, key, delta):
         elif displacement(source, dest) == delta:
             support.append(event)
             outcome = "move"
-            if (color := after.single(source)) is not None:
+            if (color := after.single(vacated(source))) is not None:
                 reveals.add(color)
         elif source == dest:
             stopped.append(event)
@@ -277,11 +286,11 @@ def translate(history, rows, current, key, delta):
     writes = []
     reveal = None
     if mode == "move":
-        reveal, writes = underlay(history, box)
+        reveal, writes = underlay(history, vacated(box), key)
         if reveal is None:
             if len(reveals) != 1:
                 return None
-            writes.extend(current.paint(box, reveals.pop()))
+            writes.extend(current.paint(vacated(box), reveals.pop()))
         writes.extend(current.paint(destination(box), box[-1]))
     return dict(kind="translation", box=box, shift=delta, mode=mode, underlay=reveal,
                 support=support, stopped=stopped, unknown=unknown, writes=writes)
@@ -298,7 +307,9 @@ def forecast(history, before, screen, command, *, route=True, contacts=True, ver
         for _, _, old, new in reversed(rows):
             for k in sorted((old.unique.keys() & new.unique.keys() & screen.unique.keys()) - used):
                 delta = displacement(old.unique[k], new.unique[k])
-                if old.unique[k][:4] in slots or (abs(delta[0]) < k[0] and abs(delta[1]) < k[1]):
+                overlap = abs(delta[0]) < k[0] and abs(delta[1]) < k[1]
+                axial = (delta[0] == 0) != (delta[1] == 0)
+                if old.unique[k][:4] in slots or overlap and (version < 8 or not axial):
                     continue
                 used.add(k)
                 if (part := translate(history, rows, screen, k, delta)) is not None:
@@ -339,8 +350,10 @@ def settle(prediction, event, prior, response):
             ok = ok and clocks.retained(after, p)
         if p["kind"] == "rigid":
             ok = ok and composite.retained(after, p)
-        if p["kind"] == "translation" and p["mode"] == "hold":
-            ok = after.single(p["box"]) == p["box"][-1]
+        if p["kind"] == "translation" and (p["mode"] == "hold" or prediction["version"] >= 8):
+            x, y, w, h, c = p["box"]
+            dx, dy = (0, 0) if p["mode"] == "hold" else p["shift"]
+            ok = ok and after.single((x+dx, y+dy, w, h)) == c
         if p["kind"] == "same_image":
             ok = not actual
         if p["kind"] == "permutation":
@@ -373,7 +386,7 @@ class OperatorAudit:
         key = "response_operator"
         version = session.get(key+"_version")
         if key+"_version" in session:
-            require(type(version) is int and version in (1, 2, 3, 4, 5, 6, 7), "Invalid response operator version")
+            require(type(version) is int and version in (1, 2, 3, 4, 5, 6, 7, 8), "Invalid response operator version")
         required = version is not None and "query_batch" in decision and not decision["query_batch"]["transfer"]
         require((key in decision) == required and (key in check) == required, "Missing or unbound response operator")
         if version is None or self.history and self.history[-1][0] != event["before_ref"]:

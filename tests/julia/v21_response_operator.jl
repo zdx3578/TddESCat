@@ -86,3 +86,42 @@ end
     @test isnothing(T.slot_dictionary(T.observe_reads([1,1],[2,3],i->4)))
     @test isnothing(T.read_slot_dictionary(Dict((1,2)=>4),[1],i->3))
 end
+
+@testset "相交平移只重写出入的像素，整块目标必须保留" begin
+    T=TddESCat
+    role=(5,3,8)
+    box=(3,2,role...)
+    @test T.response_vacated(box,(1,0))==(3,2,1,3)
+    @test T.response_vacated(box,(-2,0))==(6,2,2,3)
+    @test T.response_vacated(box,(0,2))==(3,2,5,2)
+    @test T.response_vacated(box,(0,-1))==(3,4,5,1)
+    @test isnothing(T.response_vacated(box,(0,0)))
+    @test isnothing(T.response_vacated(box,(1,-1)))
+    @test T.response_vacated(box,(5,1))==box[1:4]
+    action=Dict("id"=>3)
+    function entry(i,x,y)
+        f=zeros(UInt8,13,17)
+        f[y+1:y+3,x+1:x+5].=8
+        observation=T.PublicObservation("eg","t",[f],"NOT_FINISHED",0,2,action,[3,4],false)
+        event=Dict("event_id"=>"s$i","before_ref"=>i==0 ? nothing : "s$(i-1)","action"=>action,
+            "completion"=>"confirmed","response_blob"=>T.content_hash(T.JSON.json(f)),"sequence"=>i+1)
+        return (;event,observation)
+    end
+    for (dx,dy) in ((1,0),(-2,0),(0,-1),(0,2))
+        a,b,c=[entry(i,6+i*dx,5+i*dy) for i in 0:2]
+        before,after=only(a.observation.frames),only(b.observation.frames)
+        sample=(;event_id="s1",before_id="s0",action=3,before,after)
+        rows=[(;sample,action,effects=(pattern=T.receipt_pattern(a,b),))]
+        p=T.freeze_response_operator(rows,"s1",after,action)
+        m=only(p.parts)
+        @test p.status=="forecast" && m.kind=="translation" && m.shift==(dx,dy)
+        @test length(m.writes)==2*(3*abs(dx)+5*abs(dy))
+        @test Set(m.writes)==Set(T.response_edits(after,only(c.observation.frames)))
+        @test T.settle_response_operator(p,b,c,T.receipt_pattern(b,c)).status=="supported"
+        # Damage an overlap pixel which the motion did not explicitly write.
+        only(c.observation.frames)[6+max(dy,2dy),7+max(dx,2dx)]=1
+        wrong=T.settle_response_operator(p,b,c,T.receipt_pattern(b,c))
+        @test wrong.status=="refuted" && wrong.score.missed==1
+        @test only(wrong.parts).status=="refuted"
+    end
+end

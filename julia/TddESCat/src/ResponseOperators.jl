@@ -1,7 +1,7 @@
 # Observational hypotheses for the next FINAL public image. Never a
 # control grant. The primitive programs are proposed from actual edits and
 # rebound on current components. Preserve every earlier counterexample.
-const RESPONSE_OPERATOR_VERSION=7
+const RESPONSE_OPERATOR_VERSION=8
 const ResponseBox=NTuple{5,Int} # screen x, y, width, height, colour
 const ResponseWrite=NTuple{4,Int} # x, y, old, new
 
@@ -171,7 +171,7 @@ end
 
 # Identify the actual pre-occlusion colours from the continuous public
 # suffix. A prior role template by itself is not a record of those colours.
-function response_underlay(trials,ref,b,index)
+function response_underlay(trials,ref,b,index,role)
     x,y,w,h,c=b
     for t in Iterators.reverse(trials)
         s=t.sample
@@ -183,11 +183,24 @@ function response_underlay(trials,ref,b,index)
         field=@view s.before[y+1:y+h,x+1:x+w]
         all(==(c),field) && continue
         any(==(c),field) && break
-        prior=get(response_index!(index,s.before).roles,b[3:5],nothing)
+        prior=get(response_index!(index,s.before).roles,role,nothing)
         isnothing(prior) && break
         return (;source=s.event_id,field)
     end
     return nothing
+end
+
+# Only the difference between the two supports reveals background.
+# For an overlapping axial move it is one strip. A diagonal overlap needs
+# two strips and a compatible joint underlay, which this program cannot bind.
+function response_vacated(b,shift)
+    dx,dy=shift
+    abs(dx)>=b[3] || abs(dy)>=b[4] || begin
+        iszero(dx)==iszero(dy) && return nothing
+        k=dx>0 ? 1 : dx<0 ? 2 : dy>0 ? 3 : 4
+        return strip_box(b,k,abs(dx)+abs(dy))
+    end
+    return b[1:4]
 end
 
 # Partition the candidate role by the actual input at its destination.
@@ -196,6 +209,8 @@ end
 function response_motion(examples,trials,ref,frame,roles,key,shift,index)
     b=roles[key]
     x,y,w,h,c=b
+    free=response_vacated(b,shift)
+    isnothing(free) && return nothing
     dx,dy=shift
     u,v=x+dx,y+dy
     0<=u && u+w<=size(frame,2) && 0<=v && v+h<=size(frame,1) || return nothing
@@ -223,7 +238,7 @@ function response_motion(examples,trials,ref,frame,roles,key,shift,index)
         if delta==shift
             push!(support,a.event_id)
             contact(a.before,prior)==site && push!(modes,"move")
-            value=response_rect_value(a.after,prior[1:4]...)
+            value=response_rect_value(a.after,response_vacated(prior,shift)...)
             isnothing(value) || push!(colors,value)
         elseif delta==(0,0)
             push!(stopped,a.event_id)
@@ -242,15 +257,15 @@ function response_motion(examples,trials,ref,frame,roles,key,shift,index)
     writes=ResponseWrite[]
     underlay=nothing
     if mode=="move"
-        coverage=response_underlay(trials,ref,b,index)
+        coverage=response_underlay(trials,ref,(free...,c),index,key)
         if isnothing(coverage)
             # Use a uniform, witnessed reveal as a testable prediction only.
             length(colors)==1 || return nothing
-            response_box_writes!(writes,frame,b,only(colors))
+            response_box_writes!(writes,frame,free,only(colors))
         else
             underlay=coverage.source
-            for i in 1:w,j in 1:h
-                push!(writes,(x+i-1,y+j-1,c,Int(coverage.field[j,i])))
+            for i in 1:free[3],j in 1:free[4]
+                push!(writes,(free[1]+i-1,free[2]+j-1,c,Int(coverage.field[j,i])))
             end
         end
         response_box_writes!(writes,frame,(u,v,w,h),c)
@@ -415,7 +430,7 @@ function operator_parts(examples,frame,trials,before,index;route=true)
         any(isnothing,(pre,post,now)) && continue
         pre[1:4] in slots && continue
         shift=post[1:2].-pre[1:2]
-        abs(shift[1])<key[1] && abs(shift[2])<key[2] && continue
+        isnothing(response_vacated(pre,shift)) && continue
         push!(done,key)
         part=response_motion(examples,trials,before,frame,roles,key,shift,index)
         isnothing(part) || push!(parts,part)
@@ -490,8 +505,11 @@ function settle_response_operator(contract,prior,entry,pattern)
             agrees &= 0 in rect[3:4] || response_rect_value(after,rect...)==c
         elseif p.kind=="rigid"
             agrees &= rigid_retained(after,p)
-        elseif p.kind=="translation" && p.mode=="hold"
-            agrees=response_rect_value(after,p.box[1:4]...)==p.box[5]
+        elseif p.kind=="translation"
+            # The overlap may have no writes, but must remain occupied.
+            x,y,w,h,c=p.box
+            dx,dy=p.mode=="hold" ? (0,0) : p.shift
+            agrees &= response_rect_value(after,x+dx,y+dy,w,h)==c
         elseif p.kind=="same_image"
             agrees=isempty(actual)
         elseif p.kind=="permutation"

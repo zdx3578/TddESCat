@@ -101,3 +101,42 @@ class ResponseOperatorTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class OverlappingMotionTest(unittest.TestCase):
+    def test_vacated_and_retained_sites_are_disjoint(self):
+        def picture(x, y):
+            frame = [[0]*21 for _ in range(19)]
+            for i, j in product(range(5), range(3)):
+                frame[y+j][x+i] = 8
+            return Screen(frame)
+
+        def obs(screen):
+            return dict(game_id="e", guid="t", state="NOT_FINISHED", levels_completed=0, frame=[screen.pixels])
+
+        command = (2, -1, -1)
+        event = dict(action=dict(id=2), event_id="b", before_ref="a")
+        for dx, dy in [(1, 0), (-2, 0), (0, 2), (0, -1)]:
+            a, b, c = [picture(7+i*dx, 7+i*dy) for i in range(3)]
+            rows = [("a", command, a, b)]
+            self.assertFalse(forecast(rows, "a", b, command, version=7)["parts"])
+            p = forecast(rows, "a", b, command, version=8)
+            motion, = p["parts"]
+            self.assertEqual(len(motion["writes"]), 2*(3*abs(dx)+5*abs(dy)))
+            self.assertEqual(settle(p, event, obs(b), obs(c))["status"], "supported")
+            c.pixels[7+max(dy, 2*dy)][7+max(dx, 2*dx)] = 1
+            result = settle(p, event, obs(b), obs(c))
+            self.assertEqual(result["parts"][0]["status"], "refuted")
+            self.assertEqual(result["score"]["missed"], 1)
+        a, b = picture(7, 7), picture(8, 8)
+        self.assertFalse(forecast([("a", command, a, b)], "a", b, command, version=8)["parts"])
+
+    def test_opposite_direction_recovers_hidden_strip_colors(self):
+        before = Screen([[1, 3, 3, 3, 4, 0, 0], [0, 3, 3, 3, 5, 0, 0]])
+        moved = Screen([[1, 0, 3, 3, 3, 0, 0], [0, 0, 3, 3, 3, 0, 0]])
+        cmd = (3, -1, -1)
+        rows = [("left", cmd, moved, before), ("right", (4, -1, -1), before, moved)]
+        p = forecast(rows, "right", moved, cmd, version=8)
+        motion, = [p for p in p["parts"] if p["kind"] == "translation" and p["box"][-1] == 3]
+        self.assertEqual(motion["underlay"], "right")
+        self.assertEqual({w for w in motion["writes"] if w[0] == 4}, {(4, 0, 3, 4), (4, 1, 3, 5)})
