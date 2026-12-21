@@ -89,3 +89,71 @@ using Test,TddESCat
     @test isempty(propose([trials;step(9,5,9,9)]))
     @test isempty(propose([trials[3],trials[4],trials[5]]))
 end
+
+@testset "两条实测支路需要同一偏移量、端点反应和已测可逆位移" begin
+    T=TddESCat
+    function branches(;delta=1,rotate=false,omit=false,restore=true)
+        function board(x,ink=3)
+            f=zeros(UInt8,17,18)
+            f[5,x+1:x+3].=ink
+            for (edge,offset) in ((7,1),(11,delta))
+                f[13:14,edge+1:edge+2+offset].=7
+                f[13,edge+1+offset]=0
+            end
+            return f
+        end
+        x=3
+        rows=NamedTuple[]
+        for (i,id) in enumerate((4,3,5,4,5,4,4,4,4,5,4,5))
+            target=x+(id==3 ? -1 : id==4 ? 1 : 0)
+            frames=[board(x)]
+            if id==5
+                f=board(x,2)
+                push!(frames,copy(f))
+                for t in 2:16
+                    if x<8 || t<=4
+                        f[t,11]=6
+                    else
+                        for (direction,edge,start,width) in ((-1,7,8,3),(1,11,6,delta+2))
+                            if t<start
+                                f[4,11+direction*(t-4)]=6
+                            elseif t<start+8
+                                omit && direction==1 && t==8 && continue
+                                f[5+t-start,edge+1]=6
+                            elseif t==start+8
+                                replace!(@view(f[13:14,edge+1:edge+width]),0x07=>0x04)
+                            end
+                        end
+                    end
+                    push!(frames,copy(f))
+                end
+            end
+            push!(frames,board(target))
+            i==10 && !restore && (last(frames)[14,8]=4)
+            rotate && (frames=rotr90.(frames))
+            windows=[T.receipt_window(a,b,:aligned) for (a,b) in zip(frames,frames[2:end])]
+            sample=(;event_id=string(i),before_id=string(i-1),action=id,before=first(frames),after=last(frames))
+            push!(rows,(;sample,action=Dict("id"=>id),effects=(;pattern=(;windows,boundary=:continuous))))
+            x=target
+        end
+        return T.response_timeline(rows,eachindex(rows),IdDict())
+    end
+    proposals(rows,n,ids=Set(1:5))=T.sweep_probes(rows[1:n],rows[n].after,rows[n].right,ids)
+    for rotate in (false,true)
+        rows=branches(;rotate)
+        @test T.swept_track(rows[10]).count==3
+        p=only(proposals(rows,10)[4])
+        @test p.fork.target==(rotate ? (12,9) : (9,4))
+        @test p.fork.event=="10" && (p.gap,p.remaining)==(1,0)
+        @test [s.count for s in p.fork.sides]==[8,8]
+        @test [s.gate.phase for s in p.fork.sides]==[16,14]
+        @test p.landing.example=="1" && p.landing.inverse=="2"
+        @test isempty(proposals(rows,10,Set(1:3)))
+        next=only(proposals(rows,11)[5])
+        @test isnothing(next.landing) && next.gap==0
+        @test isempty(proposals(rows,12))
+    end
+    @test isempty(proposals(branches(delta=2),10))
+    @test isempty(proposals(branches(omit=true),10))
+    @test isempty(proposals(branches(restore=false),10))
+end

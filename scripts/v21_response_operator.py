@@ -407,7 +407,7 @@ class OperatorAudit:
         key = "response_operator"
         version = session.get(key+"_version")
         if key+"_version" in session:
-            require(type(version) is int and 1 <= version <= 29, "Invalid response operator version")
+            require(type(version) is int and 1 <= version <= 30, "Invalid response operator version")
         required = version is not None and "query_batch" in decision and not decision["query_batch"]["transfer"]
         require((key in decision) == required and (key in check) == required, "Missing or unbound response operator")
         if version is None or self.history and self.history[-1][0] != event["before_ref"]:
@@ -448,6 +448,10 @@ class OperatorAudit:
                     after.pulse = pulse_bounds(prior, response)
                 if version >= 24 and command[0] in range(1, 6):
                     after.sweep = measure_sweep(current, response["frame"], after)
+                    if (version >= 30 and len(response["frame"]) >= 4 and
+                            any(r[1][0] == command[0] and r[3].sweep and
+                                (not after.sweep or r[3].sweep[0] != after.sweep[0]) for r in self.history)):
+                        after.branch_frames = response["frame"]
             self.history.append((event["event_id"], command, current, after))
         else:
             self.history.clear()

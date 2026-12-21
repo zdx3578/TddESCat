@@ -273,7 +273,8 @@ class OperatorMonitorAudit:
         candidates = arb.get("candidates", ())
         explore = active and session["response_operator_version"] >= 16
         probes = motion_probes(*trace, candidates) if explore else {}
-        sweeps = sweep_probes(*trace, candidates) if active and session["response_operator_version"] >= 24 else {}
+        sweeps = (sweep_probes(*trace, candidates, forks=session["response_operator_version"] >= 30)
+                  if active and session["response_operator_version"] >= 24 else {})
         for p in candidates:
             motion = probes.get(p["action"]["id"]) if motion_offer(p) else None
             require(("motion_probe" in p) == bool(motion) and encoded(motion) == encoded(p.get("motion_probe")),

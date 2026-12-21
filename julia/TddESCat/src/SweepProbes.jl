@@ -85,6 +85,8 @@ function sweep_gap(area,box)
     return max(x-u-a+1,u-x-w+1,0)+max(y-v-b+1,v-y-h+1,0)
 end
 
+include("ForkProbes.jl")
+
 function sweep_probes(rows,frame,screen,ids)
     result=Dict{Int,Vector{NamedTuple}}()
     length(rows)>=2 && !isempty(ids) || return result
@@ -94,7 +96,11 @@ function sweep_probes(rows,frame,screen,ids)
         group=filter(r->first(r.command)==trigger,rows)
         length(group)>=2 || continue
         track=swept_track(first(group))
-        !isnothing(track) && all(r->swept_track(r)==track,@view(group[2:end])) || continue
+        isnothing(track) && continue
+        if !all(r->swept_track(r)==track,@view(group[2:end]))
+            propose_fork!(result,rows,frame,screen,ids,trigger,group)
+            continue
+        end
         for key in sort!(collect(keys(screen.roles)))
             box=screen.roles[key]
             isnothing(box) && continue

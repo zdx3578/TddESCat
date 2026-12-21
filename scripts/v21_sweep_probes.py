@@ -53,7 +53,148 @@ def _gap(area, box):
     return max(x-a-u+1, a-x-w+1, 0)+max(y-b-v+1, b-y-h+1, 0)
 
 
-def sweep_probes(history, screen, candidates):
+def gates(before, frames, track, axis):
+    """Find a restored connected region with one incident rectangular notch."""
+    from tests.bench.v14_numeric_process import components
+
+    shape = track["patch"][2:]
+    other = 1-axis
+    for ink, cells in components(before.pixels):
+        if ink == track["ink"]:
+            continue
+        start = tuple(map(min, zip(*cells)))
+        end = tuple(map(max, zip(*cells)))
+        size = tuple(b-a+1 for a, b in zip(start, end))
+        if size[0]*size[1] - len(cells) != shape[0]*shape[1]:
+            continue
+        area = (*start, *size)
+        image = before.cells(area)
+        missing = image.keys() - set(cells)
+        hole = tuple(map(min, zip(*missing)))
+        front = start[axis] if track["stride"][axis] > 0 else end[axis]+1-shape[axis]
+        if (hole[axis] != front or hole[other] <= start[other] or hole[other]+shape[other] > end[other]
+                or before.single((*hole, *shape)) != track["ink"]
+                or any(frames[-1][y][x] != v for (x, y), v in image.items())):
+            continue
+        # Derive the first uniform replacement from successive images.
+        for i, (old, new) in enumerate(pairwise(frames), 2):
+            if (all(old[y][x] == ink for x, y in cells)
+                    and len(replacement := {new[y][x] for x, y in cells}) == 1 and ink not in replacement):
+                yield dict(box=(*area, ink), hole=hole, phase=i, flash=replacement.pop())
+                break
+
+
+def fork_constraint(receipt, track, box, flash):
+    """Intersect the offsets implied by both measured flanks of a deflection."""
+    event, _, before, after = receipt
+    frames = getattr(after, "branch_frames", None)
+    if not frames or len(frames) < 4:
+        return
+    if any(image[y][x] != flash for x, y in before.cells(box) for image in (frames[0], frames[-2])):
+        return
+    stride = track["stride"]
+    axis = int(stride[0] == 0)
+    other = 1-axis
+    origin = track["patch"][:2]
+    shape = track["patch"][2:]
+    openings = list(gates(before, frames, track, axis))
+    if len(openings) < 2:
+        return
+
+    def painted(point, phase):
+        tile = (*point, *shape)
+        cells = before.cells(tile)
+        return (cells and 1 < phase < len(frames) and before.single(tile) == after.single(tile) == track["ink"]
+                and all(frames[phase-2][y][x] == track["ink"] and frames[phase-1][y][x] == track["paint"]
+                        for x, y in cells))
+
+    # Follow the original incident ray to the face touching the role.
+    tip = list(origin)
+    phase = track["phase"]
+    while phase < track["phase"] + track["count"] and painted(tip, phase):
+        tip[axis] += stride[axis]
+        phase += 1
+    if phase == track["phase"] or not (box[axis] == tip[axis] if stride[axis] > 0
+                                       else box[axis]+box[axis+2] == tip[axis]+shape[axis]):
+        return
+    if not box[other] <= tip[other] <= box[other]+box[other+2]-shape[other]:
+        return
+    tip[axis] -= stride[axis]
+    sides = []
+    offsets = set()
+    for sign in (-1, 1):
+        point, tick = tip.copy(), phase
+        while box[other] <= point[other] < box[other]+box[other+2]:
+            point[other] += sign*shape[other]
+            if not painted(point, tick):
+                return
+            tick += 1
+        if point[other] != (box[other]-shape[other] if sign < 0 else box[other]+box[other+2]):
+            return
+        corner = tuple(point)
+        point[axis] += stride[axis]
+        first = tick
+        while painted(point, tick):
+            tick += 1
+            point[axis] += stride[axis]
+        if tick - first < 2:
+            return
+        landed = [g for g in openings if g["hole"][axis] == point[axis] and tick <= g["phase"]
+                  and g["box"][other] <= point[other] <= g["box"][other]+g["box"][other+2]-shape[other]]
+        if len(landed) != 1:
+            return
+        gate, = landed
+        offsets.add(gate["hole"][other]-point[other])
+        sides.append(dict(corner=corner, first=first, count=tick-first, gate=gate))
+    if len(offsets) != 1 or 0 in offsets or sides[0]["gate"] == sides[1]["gate"]:
+        return
+    target = list(box[:2])
+    target[other] += offsets.pop()
+    if not target[other] <= tip[other] <= target[other]+box[other+2]-shape[other]:
+        return
+    return dict(event=event, origin=box[:2], incident=tuple(tip), sides=sides, target=tuple(target))
+
+
+def fork_offers(history, screen, trigger, group, ids, result):
+    old, hit = group[:-1], group[-1]
+    if len(old) < 2 or any(not r[3].sweep for r in old):
+        return
+    track, markers = old[0][3].sweep
+    if any(r[3].sweep[0] != track for r in old):
+        return
+    axis = int(track["stride"][0] == 0)
+    for key in sorted(markers.keys() & screen.unique.keys()):
+        if any(r[3].sweep[1].get(key) != markers[key] for r in old):
+            continue
+        if any(key not in a.unique or key not in b.unique for _, _, a, b in history):
+            continue
+        positions = [r[2].unique[key] for r in old]
+        contact = hit[2].unique[key]
+        box = screen.unique[key]
+        if (len(set(positions)) < 2 or any(not _gap(track["area"], p) for p in positions)
+                or contact != hit[3].unique[key] or _gap(track["area"], contact) or _gap(track["area"], box)
+                or box[axis] != contact[axis]):
+            continue
+        constraint = fork_constraint(hit, track, contact, markers[key])
+        if not constraint or any(screen.cells(s["gate"]["box"]) != hit[2].cells(s["gate"]["box"])
+                                 for s in constraint["sides"]):
+            continue
+        if any(screen.pixels[y][x] != track["ink"] for x, y in screen.cells(track["area"]).keys()
+               - screen.cells(box).keys()):
+            continue
+        sources = [dict(event=r[0], origin=r[2].unique[key][:2]) for r in old]
+        gap = abs(box[1-axis] - constraint["target"][1-axis])
+        evidence = dict(trigger=trigger, track=track, box=box, flash=markers[key], gap=gap, sources=sources,
+                        fork=constraint)
+        if not gap and trigger in ids:
+            result[trigger].append(dict(evidence, landing=None, remaining=0))
+        if gap:
+            for aid, landing in role_probe(history, screen, key, ids-{trigger}).items():
+                if tuple(landing["target"]) == constraint["target"]:
+                    result[aid].append(dict(evidence, landing=landing, remaining=0))
+
+
+def sweep_probes(history, screen, candidates, *, forks=False):
     ids = {p["action"]["id"] for p in candidates if motion_offer(p)}
     if not ids:
         return {}
@@ -61,10 +202,12 @@ def sweep_probes(history, screen, candidates):
     triggers = {cmd[0] for _, cmd, _, end in history if cmd[0] in range(1, 6) and end.sweep}
     for trigger in sorted(triggers):
         group = [r for r in history if r[1][0] == trigger]
-        if len(group) < 2 or any(not r[3].sweep for r in group):
+        if len(group) < 2 or not group[0][3].sweep:
             continue
         track, markers = group[0][3].sweep
-        if any(r[3].sweep[0] != track for r in group):
+        if any(not r[3].sweep or r[3].sweep[0] != track for r in group):
+            if forks:
+                fork_offers(history, screen, trigger, group, ids, result)
             continue
         for key in sorted(markers.keys() & screen.unique.keys()):
             if any(r[3].sweep[1].get(key) != markers[key] for r in group):

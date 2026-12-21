@@ -110,3 +110,79 @@ class SweepProbes(unittest.TestCase):
         with self.assertRaises(ValueError):
             verify()
         verify(dict(ordinary, repeats=1, eligible_at=14, outcome="revisited", earlier="q4"))
+
+
+def deflected(*, change=1, invert=False, missing=False, both=True):
+    from copy import deepcopy
+
+    def board(x, shade=3):
+        pixels = [[0]*18 for _ in range(17)]
+        pixels[4][x:x+3] = [shade]*3
+        for base, delta in [(7, 1), (11, change)]:
+            for y in (12, 13):
+                for u in range(base, base+delta+2):
+                    if y != 12 or u != base+delta:
+                        pixels[y][u] = 7
+        return pixels
+
+    def images(x, split):
+        current = board(x, 2)
+        yield deepcopy(current)
+        for phase in range(2, 17):
+            if not split or phase <= 4:
+                current[phase-1][10] = 6
+            else:
+                for sense, corner, start in ((-1, 7, 8), (1, 11, 6)):
+                    if phase < start:
+                        current[3][10+sense*(phase-4)] = 6
+                    elif phase < start+8:
+                        if not (missing and sense == 1 and phase == 8):
+                            current[4+phase-start][corner] = 6
+                    elif phase == start+8 and (sense == 1 or both):
+                        for y in (12, 13):
+                            for u in range(corner, corner+(3 if sense < 0 else 2+change)):
+                                if current[y][u] == 7:
+                                    current[y][u] = 4
+            yield deepcopy(current)
+
+    history = []
+    x = 3
+    for i, aid in enumerate([4, 3, 5, 4, 5, 4, 4, 4, 4, 5, 4, 5], 1):
+        target = x + {4: 1, 3: -1}.get(aid, 0)
+        frames = [board(x)]
+        if aid == 5:
+            frames.extend(images(x, x >= 8))
+        frames.append(board(target))
+        if invert:
+            frames = [[list(r) for r in zip(*f[::-1])] for f in frames]
+        a, b = Screen(frames[0]), Screen(frames[-1])
+        b.sweep = measure_sweep(a, frames[1:], b)
+        b.branch_frames = frames[1:]
+        history.append((str(i), (aid, -1, -1), a, b))
+        x = target
+    return history
+
+
+class ForkTest(unittest.TestCase):
+    def test_shared_displacement_is_a_probe_only(self):
+        offers = [dict(action=dict(id=i), source="intervention", control=False, question=f"q{i}",
+                       reason="sample_action_alternative") for i in range(1, 6)]
+
+        def proposals(rows, options=offers):
+            return sweep_probes(rows, rows[-1][3], options, forks=True)
+
+        for vertical in (False, True):
+            rows = deflected(invert=vertical)
+            self.assertFalse(sweep_probes(rows[:10], rows[9][3], offers))
+            trial = proposals(rows[:10])
+            self.assertEqual(list(trial), [4])
+            s, = trial[4]
+            self.assertEqual(s["gap"], 1)
+            self.assertEqual(s["remaining"], 0)
+            self.assertEqual(s["fork"]["target"], (12, 9) if vertical else (9, 4))
+            self.assertEqual([q["count"] for q in s["fork"]["sides"]], [8, 8])
+            self.assertFalse(proposals(rows[:10], offers[:3]))
+            self.assertIsNone(proposals(rows[:11])[5][0]["landing"])
+            self.assertFalse(proposals(rows))
+        for params in (dict(change=2), dict(missing=True), dict(both=False)):
+            self.assertFalse(proposals(deflected(**params)[:10]))
