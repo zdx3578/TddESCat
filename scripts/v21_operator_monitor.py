@@ -189,6 +189,57 @@ def review_forecasts(rows, arb, selected, trace):
     return dict(version=1, decisions=decisions, alternatives=alternatives) if decisions else None
 
 
+def request_comparisons(decision, check, observation):
+    """Tie a later history intervention or queue change to its own sources."""
+    comparisons = {}
+    event = observation["event"]
+    before = observation["before"]
+
+    def origin(owner, request, reply):
+        require(request["owner"] == owner and check["event_ref"] == event
+                and all(request[k] == reply[k] for k in ("id", "window")), "Detached request response")
+        witnesses = request["source"] if owner == "history" else [request["source"]]
+        sources = sorted({r for witness in witnesses for r in witness["events"]})
+        require(sources and event not in sources, "Request used its own receipt")
+        return dict(version=1, owner=owner, before=before, event=event, id=request["id"], window=request["window"],
+                    status=reply["status"], sources=sources, before_outside=before not in sources)
+
+    if history := check.get("window_history_feedback"):
+        review = decision["task_arbitration"]["window_history_review"]
+        comparison = origin("history", review["request"], history)
+        audit = observation["reviews"]
+        choices = [d for d in audit["decisions"] if d["cause"] == "window_history_review"]
+        require(len(choices) == 1 and 1 <= choices[0]["slot"] <= len(audit["alternatives"]),
+                "Missing original history forecast")
+        old = audit["alternatives"][choices[0]["slot"]-1]
+
+        def forecast(offer, branch):
+            cmd = offer["action"]
+            require(tuple(branch["command"]) == (cmd["id"], cmd.get("x", -1), cmd.get("y", -1))
+                    and branch["before"] == before, "Detached history forecast")
+            return dict(question=offer["question"], **{k: branch[k] for k in ("command", "signal", "history", "conditioned")})
+
+        require(old["unissued_outcome"] is None, "History attached an unobserved outcome")
+        consequence = dict(context=history["context"], receipt=history["receipt"], operator_status=observation["status"],
+                           **{k: observation[k] for k in ("changed", "edits", "history_loss", "conditioned_loss")})
+        comparisons["history"] = dict(comparison, baseline=forecast(review["original"], old["judgment"]),
+                                      selected=forecast(review["selected"], observation),
+                                      consequence=consequence, unissued_outcome=None)
+    if reply := check.get("window_construction_feedback"):
+        request = decision["window_construction_request"]
+        comparison = origin("construction", request, reply)
+        queue, question = reply.get("candidates"), request["question"]
+        require(reply["question"] == question and reply["catalog"] == request["catalog"],
+                "Construction feedback changed its task or catalog")
+        comparisons["construction"] = dict(
+            comparison, question=question, catalog=request["catalog"], baseline=reply.get("original"),
+            selected=reply.get("selected"), queued=None if queue is None else len(queue),
+            rank=queue.index(question)+1 if queue and question in queue else None,
+            constructed_in_intervention=reply.get("constructed_in_intervention"),
+            attributed_to_slice=None, without_outcome=None)
+    return comparisons
+
+
 class OperatorMonitorAudit:
     def __init__(self):
         self.rows = []
@@ -223,6 +274,7 @@ class OperatorMonitorAudit:
         motion = comparison.get("motion_experiment")
         require("motion_experiment" not in comparison or explore and bool(motion), "Unlicensed motion experiment")
         if not expected:
+            require("window_comparisons" not in check, "Unbound window comparison")
             return
         frozen = judge(self.rows, decision["response_operator"])
         if session["response_operator_version"] >= 18:
@@ -251,6 +303,9 @@ class OperatorMonitorAudit:
         require(encoded(frozen) == encoded(decision[key]), "Operator judgment used a different prefix")
         actual = feedback(frozen, check["response_operator"], prior, response)
         require(encoded(actual) == encoded(check[key]), "Unverified operator feedback or loss")
+        pairs = request_comparisons(decision, check, actual) if session["response_operator_version"] >= 19 else {}
+        require(("window_comparisons" in check) == bool(pairs) and encoded(check.get("window_comparisons", {})) == encoded(pairs),
+                "Request feedback differs from its frozen comparison")
         if actual["changed"] is None:
             self.rows.clear()
         else:

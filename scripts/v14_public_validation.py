@@ -11372,7 +11372,21 @@ def checked_window_request_feedback(check, proof):
         if preserve != ("preservation_comparison" in check):
             raise ValueError("Original check lacks the preservation comparison")
         expected.update(version=3, preservation=check.get("preservation_comparison"), operator=check["operator_judgment"])
-    elif "preservation_comparison" in check:
+        if "window_comparisons" in check:
+            pairs = check["window_comparisons"]
+            owners = {o for o in ("construction", "history") if expected[o] is not None}
+            if not owners or set(pairs) != owners:
+                raise ValueError("Unbound request comparison")
+            for owner in owners:
+                row, pair = check[f"window_{owner}_feedback"], pairs[owner]
+                if (pair["owner"] != owner or pair["event"] != check["event_ref"]
+                        or pair["before"] != check["operator_judgment"]["before"]
+                        or any(row[k] != pair[k] for k in ("window","id","status"))
+                        or pair.get("unissued_outcome") is not None or pair.get("without_outcome") is not None
+                        or pair.get("attributed_to_slice") is not None):
+                    raise ValueError("Detached request comparison")
+            expected.update(version=4, comparisons=pairs)
+    elif "preservation_comparison" in check or "window_comparisons" in check:
         raise ValueError("Unbound preservation comparison")
     summary = proof["window_request_feedback"]
     if json.dumps(summary, sort_keys=True) != json.dumps(expected, sort_keys=True):

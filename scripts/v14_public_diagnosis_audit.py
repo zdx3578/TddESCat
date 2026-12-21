@@ -283,6 +283,8 @@ def sealed_window_readings(public, action, proof_ref):
                           event=action["event"], step=action["step"], verified=False, source="sealed_check")
             if owner == "preservation" and "preservation_comparison" in check:
                 result["comparison"] = check["preservation_comparison"]
+            elif owner in check.get("window_comparisons", {}):
+                result["comparison"] = check["window_comparisons"][owner]
             yield result
 
 
@@ -973,6 +975,18 @@ def compare_runtime_diagnosis(public, snapshot, report):
                 if (request is None or request["owner"] != read.get("owner", "construction")
                         or request["window"] != read["window"]):
                     raise ValueError("Feedback changed the pending request or its original window")
+                owner = request["owner"]
+                if checked is not None and owner in (checked.get("window_comparisons") or {}):
+                    read["comparison"] = checked["window_comparisons"][owner]
+                if owner in ("construction", "history") and "comparison" in read:
+                    observed = read["comparison"]
+                    evidence = request["source"] if owner == "history" else [request["source"]]
+                    refs = sorted({ref for group in evidence for ref in group["events"]})
+                    if (not refs or refs != observed["sources"] or action["event"] in refs
+                            or observed["event"] != action["event"] or observed["owner"] != owner
+                            or observed["id"] != key or observed["window"] != request["window"]
+                            or observed["before_outside"] is not (observed["before"] not in refs)):
+                        raise ValueError("Window decision used evidence from another request")
                 if verdict is None or (feedback_version and request["owner"] == "preservation"
                                        and read["status"] in ("unread", "preparation_pending")):
                     scope["waiting"].append(read)

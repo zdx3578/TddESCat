@@ -264,3 +264,60 @@ end
     @test_throws ErrorException forecasts((;choice,window_history_review=(;original=choice,selected=choice)))
     @test_throws ErrorException forecasts(merge(arb,(;choice=original)))
 end
+
+@testset "按原请求复算改判与队列费用，原回执和未选分支不可互借" begin
+    T=TddESCat
+    previous=(;command=(6,0,0),signal="held",history=nothing,conditioned=nothing)
+    current=merge(previous,(;command=(6,1,1),signal="unseen"))
+    evidence=(;question="old",selected="new",slot=1,cause="window_history_review")
+    reviews=(;decisions=[evidence],alternatives=[(;judgment=previous,unissued_outcome=nothing)])
+    judgment=merge(current,(;before="prior",event="e",reviews,changed=false,status="abstained",
+        edits=12,history_loss=nothing,conditioned_loss=nothing))
+    hist=(;id="h",owner="history",window="w",source=[(;events=["a","b"]),(;events=["c","prior"])])
+    build=(;id="b",owner="construction",window="w",source=(;events=["a","a","d"]),catalog="f",question="y")
+    decision=Dict{String,Any}("window_construction_request"=>build,
+        "task_arbitration"=>(window_history_review=(request=hist,),))
+    feedback=(;id="h",window="w",context="c",receipt="r",status="same_public_response")
+    construction=(;id="b",window="w",question="y",catalog="f",status="construction_slice_reordered",
+        candidates=["x","y"],original="x",selected="y",constructed_in_intervention=4)
+    check=Dict{String,Any}("operator_judgment"=>judgment,"event_ref"=>"e",
+        "window_history_feedback"=>feedback,"window_construction_feedback"=>construction)
+    pairs=T.compare_window_requests(decision,check)
+    old=pairs["history"]
+    @test !old.before_outside && old.baseline.command==(6,0,0) && old.selected.command==(6,1,1)
+    @test old.consequence.edits==12 && !old.consequence.changed && isnothing(old.unissued_outcome)
+    task=pairs["construction"]
+    @test task.before_outside && task.rank==2 && task.queued==2 && task.sources==["a","d"]
+    @test task.constructed_in_intervention==4 && isnothing(task.attributed_to_slice) && isnothing(task.without_outcome)
+    check["window_comparisons"]=pairs
+    summary=T.summarize_window_request_feedback(check)
+    @test summary.version==4
+    convert_json(x)=T.parse_json(T.JSON.json(x))
+    @test convert_json(T.compare_window_requests(convert_json(decision),convert_json(check)))==convert_json(pairs)
+    @test_throws ErrorException T.compare_window_requests(decision,merge(check,Dict("event_ref"=>"other")))
+    @test_throws ErrorException T.summarize_window_request_feedback(merge(check,
+        Dict("window_comparisons"=>Dict("history"=>old))))
+    mktempdir() do root
+        store=T.RunStore(root)
+        T.atomic_json(T.store_path(store,"events","e.json"),(;command_ref="cmd1"))
+        path=T.store_path(store,"checks","cmd1.json")
+        seal=T.atomic_json(path,check;digest=true)
+        function progress(item)
+            body=(;event="e",stage="event_fit",verdict="L",necessary_complete=true,check=seal,window_request_feedback=item)
+            proof=T.write_blob(store,codeunits(T.JSON.json(body)))
+            return (closed=[(;event="e",verdict="L",proof)],)
+        end
+        pending=convert_json((;pending_requests=[hist,build],retired_requests=String[]))
+        result=T.settled_diagnosis_requests(store,progress(summary),pending)
+        @test isempty(result["pending_requests"])
+        @test Dict(r.owner=>r.comparison for r in result["last_consumptions"])==convert_json(pairs)
+        changed=deepcopy(summary)
+        changed.comparisons["history"]=merge(old,(;before_outside=true))
+        @test_throws ErrorException T.settled_diagnosis_requests(store,progress(changed),pending)
+        reused=deepcopy(pending)
+        reused["pending_requests"][1]["source"][1]["events"][1]="e"
+        @test_throws ErrorException T.settled_diagnosis_requests(store,progress(summary),reused)
+        T.atomic_json(path,merge(check,Dict("event_ref"=>"other")))
+        @test_throws ErrorException T.settled_diagnosis_requests(store,progress(summary),pending)
+    end
+end

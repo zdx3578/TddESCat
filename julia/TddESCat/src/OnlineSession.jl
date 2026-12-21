@@ -1466,6 +1466,11 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
         status=receipt==request["receipt"] ? "same_public_response" : "different_public_response"
         check_record["window_history_feedback"]=(;id=request["id"],window=request["window"],context,receipt,status)
     end
+    if haskey(check_record,"operator_judgment") &&
+            (!isnothing(window_construction_feedback) || !isnothing(request)) &&
+            decision_record["response_operator"].version>=19
+        check_record["window_comparisons"]=compare_window_requests(decision_record,check_record)
+    end
     execution_stage!("persist_check")
     if source_groups isa ReceiptSources
         source_groups.requests==length(query_checks) || error("Source coverage lost a claim")

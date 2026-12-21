@@ -489,22 +489,41 @@ function finalized_window_request_feedback(store,finished)
     blob_path(store,check_seal)
     if haskey(proof,"window_request_feedback")
         summary=proof["window_request_feedback"]
-        proof["stage"]=="event_fit" && proof["necessary_complete"]===true && summary["version"] in (1,2,3) ||
+        proof["stage"]=="event_fit" && proof["necessary_complete"]===true && summary["version"] in (1,2,3,4) ||
             error("Invalid window request feedback proof")
-        if summary["version"]==3 && !isnothing(summary["preservation"])
+        if summary["version"]==4 || summary["version"]==3 && !isnothing(summary["preservation"])
             # Only an addressed comparison needs this second read. Bind
             # both forecasts to their sealed feedback before consumption.
             event=read_json(store_path(store,"events",finished.event*".json"))
             raw=read(store_path(store,"checks",event["command_ref"]*".json"),String)
-            content_hash(raw)==check_seal || error("Changed preservation receipt")
+            content_hash(raw)==check_seal || error("Changed window receipt")
             check=parse_json(raw)
-            check["event_ref"]==finished.event && check["preservation_comparison"]==summary["preservation"] &&
-                check["window_preservation_feedback"]==summary["preservation"]["feedback"] ||
-                error("Detached preservation comparison")
-            return (;construction=window_feedback_outcome(summary["construction"]),
-                history=window_feedback_outcome(summary["history"]),
-                preservation=merge(window_feedback_outcome(summary["preservation"]["feedback"]),
-                    (comparison=summary["preservation"],)))
+            check["event_ref"]==finished.event && get(check,"preservation_comparison",nothing)==summary["preservation"] &&
+                check["operator_judgment"]==summary["operator"] || error("Detached window comparison")
+            comparisons=get(summary,"comparisons",Dict())
+            if summary["version"]==4
+                !isempty(comparisons) && comparisons==check["window_comparisons"] ||
+                    error("Window decision changed after settlement")
+            end
+            function outcome(owner)
+                pair=owner=="preservation" ? summary["preservation"] : get(comparisons,owner,nothing)
+                feedback=get(check,"window_"*owner*"_feedback",nothing)
+                item=window_feedback_outcome(feedback)
+                if owner=="preservation"
+                    (isnothing(pair) ? isnothing(item) : feedback==pair["feedback"]) ||
+                        error("Detached preservation comparison")
+                else
+                    item==window_feedback_outcome(summary[owner]) || error("Changed window request outcome")
+                    if summary["version"]==4
+                        isnothing(item)==isnothing(pair) || error("Incomplete window decision")
+                        isnothing(item) || (item==window_feedback_outcome(pair) && pair["event"]==finished.event &&
+                            pair["owner"]==owner && pair["window"]==feedback["window"]) ||
+                            error("Wrong window decision binding")
+                    end
+                end
+                return isnothing(pair) ? item : merge(item,(comparison=pair,))
+            end
+            return (;construction=outcome("construction"),history=outcome("history"),preservation=outcome("preservation"))
         end
         return (;construction=window_feedback_outcome(summary["construction"]),
             history=window_feedback_outcome(summary["history"]),
@@ -539,7 +558,15 @@ function settled_diagnosis_requests(store,progress,old;preservation_feedback_ver
                 !isnothing(request) && request["owner"]==owner || error("Diagnosis consumed an unavailable request")
                 item=(;id,window=request["window"],owner,event=finished.event,
                     verdict=finished.verdict,proof=finished.proof,status=feedback.status)
-                hasproperty(feedback,:comparison) && (item=merge(item,(;feedback.comparison)))
+                if hasproperty(feedback,:comparison)
+                    if owner!="preservation"
+                        pair=feedback.comparison
+                        pair["window"]==request["window"] && pair["sources"]==request_sources(request) &&
+                            pair["before_outside"]===(pair["before"] ∉ pair["sources"]) ||
+                            error("Window comparison borrowed other discovery evidence")
+                    end
+                    item=merge(item,(;feedback.comparison))
+                end
                 push!(consumed,item)
             end
         end

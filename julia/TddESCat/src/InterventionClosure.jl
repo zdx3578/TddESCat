@@ -763,6 +763,67 @@ function window_feedback_outcome(feedback)
     return (;id,status)
 end
 
+# Reopen the comparison that motivated each addressed request. A new
+# event can still share its before-frame with the discovery evidence.
+function request_sources(request)
+    source=response_field(request,:source)
+    rows=response_field(request,:owner)=="history" ? source : (source,)
+    return sort!(unique!(String[e for row in rows for e in response_field(row,:events)]))
+end
+
+function compare_window_requests(decision,check)
+    pairs=Dict{String,Any}()
+    judgment=check["operator_judgment"]
+    before=response_field(judgment,:before)
+    event=response_field(judgment,:event)
+    function identify(owner,request,feedback)
+        id,window,status=map(k->response_field(feedback,k),(:id,:window,:status))
+        response_field(request,:id)==id && response_field(request,:window)==window &&
+            response_field(request,:owner)==owner && event==check["event_ref"] ||
+            error("Detached window request")
+        sources=request_sources(request)
+        !isempty(sources) && event ∉ sources || error("Window reused its discovery receipt")
+        return (;version=1,owner,id,window,before,event,sources,before_outside=before ∉ sources,status)
+    end
+    history=get(check,"window_history_feedback",nothing)
+    if !isnothing(history)
+        review=response_field(decision["task_arbitration"],:window_history_review)
+        header=identify("history",response_field(review,:request),history)
+        audit=response_field(judgment,:reviews)
+        arm=only(r for r in response_field(audit,:decisions) if response_field(r,:cause)=="window_history_review")
+        previous=response_field(audit,:alternatives)[response_field(arm,:slot)]
+        isnothing(response_field(previous,:unissued_outcome)) || error("Unexpected history outcome")
+        function forecast(q,row)
+            command,signal,past,conditioned=map(k->response_field(row,k),(:command,:signal,:history,:conditioned))
+            return (;question=q,command,signal,history=past,conditioned)
+        end
+        baseline=forecast(response_field(arm,:question),response_field(previous,:judgment))
+        selected=forecast(response_field(arm,:selected),judgment)
+        baseline.command!=selected.command || error("An unchanged history action acquired a comparison")
+        consequence=(;context=response_field(history,:context),receipt=response_field(history,:receipt),
+            changed=response_field(judgment,:changed),edits=response_field(judgment,:edits),
+            operator_status=response_field(judgment,:status),history_loss=response_field(judgment,:history_loss),
+            conditioned_loss=response_field(judgment,:conditioned_loss))
+        pairs["history"]=(;header...,baseline,selected,consequence,unissued_outcome=nothing)
+    end
+    construction=get(check,"window_construction_feedback",nothing)
+    if !isnothing(construction)
+        request=decision["window_construction_request"]
+        header=identify("construction",request,construction)
+        original=response_field(construction,:original)
+        selected=response_field(construction,:selected)
+        candidates=response_field(construction,:candidates)
+        question=response_field(request,:question)
+        rank=isnothing(candidates) ? nothing : findfirst(==(question),candidates)
+        # The total belongs to the intervention, not to the selected slice.
+        pairs["construction"]=(;header...,question,catalog=response_field(request,:catalog),baseline=original,selected,
+            rank,queued=isnothing(candidates) ? nothing : length(candidates),
+            constructed_in_intervention=response_field(construction,:constructed_in_intervention),
+            attributed_to_slice=nothing,without_outcome=nothing)
+    end
+    return pairs
+end
+
 function summarize_window_request_feedback(check)
     summary=(;version=1,
         construction=window_feedback_outcome(get(check,"window_construction_feedback",nothing)),
@@ -771,7 +832,20 @@ function summarize_window_request_feedback(check)
     if haskey(check,"operator_judgment")
         pair=get(check,"preservation_comparison",nothing)
         isnothing(pair)==isnothing(preserved) || error("Incomplete preservation comparison")
-        return merge(summary,(version=3,preservation=pair,operator=check["operator_judgment"]))
+        result=merge(summary,(version=3,preservation=pair,operator=check["operator_judgment"]))
+        if haskey(check,"window_comparisons")
+            comparisons=check["window_comparisons"]
+            for owner in ("history","construction")
+                expected=get(check,"window_"*owner*"_feedback",nothing)
+                ismissing_pair=!haskey(comparisons,owner)
+                ismissing_pair==isnothing(expected) || error("Missing addressed comparison")
+                ismissing_pair && continue
+                all(k->response_field(comparisons[owner],k)==response_field(expected,k),(:id,:window,:status)) ||
+                    error("Window comparison changed its request")
+            end
+            return merge(result,(;version=4,comparisons))
+        end
+        return result
     end
     return isnothing(preserved) ? summary : merge(summary,(version=2,preservation=preserved))
 end

@@ -73,7 +73,18 @@ def verify(public, rows, last_command, *, reviews=False):
             decision["operator_judgment"] = row["judgment"]
             check["operator_judgment"] = row["feedback"]
         if reviews:
-            arb = load(public / "decisions" / (event["command_ref"]+".json")).get("task_arbitration") or {}
+            name = event["command_ref"]+".json"
+            dispatched = load(public / "decisions" / name)
+            arb = dispatched.get("task_arbitration") or {}
+            decision["window_construction_request"] = dispatched.get("window_construction_request")
+            confirmed = load(public / "checks" / name)
+            check["event_ref"] = event["event_id"]
+            for key in ("window_construction_feedback", "window_history_feedback"):
+                if key in confirmed:
+                    check[key] = confirmed[key]
+            if row.get("comparisons") is not None:
+                check["window_comparisons"] = row["comparisons"]
+                counts["addressed_requests"] += len(row["comparisons"])
             comp = arb.get("comparison") or {}
             decision["task_arbitration"] = dict(
                 choice=arb.get("choice"), window_history_review=arb.get("window_history_review"),

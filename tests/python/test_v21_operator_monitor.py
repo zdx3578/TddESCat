@@ -207,3 +207,51 @@ class ContrastReview(unittest.TestCase):
         same["changed_command"] = True
         with self.assertRaises(ValueError):
             review_forecasts([], arb, prediction, ([], screen))
+
+    def test_window_request_consumes_original_branch_without_unissued_reward(self):
+        from scripts.v21_operator_monitor import request_comparisons
+        before = "prior"
+        request = dict(id="h", owner="history", window="w", source=[dict(events=["a", "b"]), dict(events=["c", before])])
+        old = dict(action=dict(id=6, x=0, y=0), question="old")
+        new = dict(action=dict(id=6, x=1, y=1), question="new")
+        view = dict(request=request, original=old, selected=new)
+        build = dict(id="b", window="w", owner="construction", source=dict(events=["a", "a", "d"]),
+                     question="y", catalog="f")
+        decision = dict(task_arbitration=dict(window_history_review=view), window_construction_request=build)
+        origin = dict(command=[6, 0, 0], before=before, signal="held", history=None, conditioned=None)
+        row = dict(judgment=origin, unissued_outcome=None)
+        decisions = [dict(cause="window_history_review", slot=1, question="old", selected="new")]
+        judgment = dict(origin, event="e", command=[6, 1, 1], signal="unseen", changed=False, status="abstained",
+                        edits=12, history_loss=None, conditioned_loss=None,
+                        reviews=dict(decisions=decisions, alternatives=[row]))
+        answer = dict(id="h", window="w", context="c", receipt="r", status="same_public_response")
+        constructed = dict(id="b", window="w", status="construction_slice_reordered", question="y", catalog="f",
+                           candidates=["x", "y"], original="x", selected="y", constructed_in_intervention=4)
+        check = dict(operator_judgment=judgment, event_ref="e",
+                     window_history_feedback=answer, window_construction_feedback=constructed)
+        pairs = request_comparisons(decision, check, judgment)
+        self.assertFalse(pairs["history"]["before_outside"])
+        self.assertEqual(pairs["history"]["consequence"]["edits"], 12)
+        self.assertEqual(pairs["construction"]["sources"], ["a", "d"])
+        self.assertEqual(pairs["construction"]["rank"], 2)
+        self.assertIsNone(pairs["construction"]["attributed_to_slice"])
+        summary = dict(version=4, history=dict(id="h", status=answer["status"]), operator=judgment,
+                       construction=dict(id="b", status=constructed["status"]), comparisons=pairs, preservation=None)
+        proof = dict(window_request_feedback=summary)
+        check["window_comparisons"] = pairs
+        checked_window_request_feedback(check, proof)
+        for poison in (lambda p: p["construction"].update(attributed_to_slice=4),
+                       lambda p: p["history"].update(unissued_outcome=1),
+                       lambda p: p.pop("history")):
+            malformed = deepcopy(pairs)
+            poison(malformed)
+            with self.assertRaises(ValueError):
+                checked_window_request_feedback(dict(check, window_comparisons=malformed),
+                                                dict(window_request_feedback=dict(summary, comparisons=malformed)))
+        row["unissued_outcome"] = "supported"
+        with self.assertRaises(ValueError):
+            request_comparisons(decision, check, judgment)
+        row["unissued_outcome"] = None
+        request["source"][0]["events"].append("e")
+        with self.assertRaises(ValueError):
+            request_comparisons(decision, check, judgment)

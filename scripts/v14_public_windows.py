@@ -99,6 +99,7 @@ def audited_action(event, prior, decision, prediction, check, facts, questions, 
         window_history_review=arbitration.get("window_history_review"),
         window_history_wait=history_wait,
         window_history_feedback=check.get("window_history_feedback"),
+        window_comparisons=check.get("window_comparisons"),
         history=history_contract(decision, check, questions))
 
 
