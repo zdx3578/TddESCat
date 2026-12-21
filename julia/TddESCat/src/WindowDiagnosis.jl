@@ -178,7 +178,7 @@ end
 # A second, purely observational use of the converter. It asks which other
 # menu entries survive one *paid* transition. It cannot issue a control
 # grant, amend a preparation proof, or promote a menu id to a click site.
-function menu_transfer(interventions,learned,previous,groups)
+function menu_transfer(interventions,learned,previous,groups;method_pairs=false)
     problems=NamedTuple[]
     methods=NamedTuple[]
     prior=nothing
@@ -199,14 +199,14 @@ function menu_transfer(interventions,learned,previous,groups)
         strategies=[(;r.event,r.before,group=confirmation_group(groups,r.event),
             prior_group=confirmation_group(groups,r.before),menu=sort(view.after["available_actions"]))]
         cohort=response_digest(["menu",r.before,r.event])
-        found=discover_preservation(learned,needs,strategies;previous=prior,cohort)
+        found=discover_preservation(learned,needs,strategies;previous=prior,cohort,method_pairs)
         push!(problems,(;cohort,needs,strategies,found.result...))
         push!(methods,(;cohort,found.audit))
     end
     return (;problems,methods)
 end
 
-function diagnosis_preservation_requests(store,interventions,window;learned=nothing,previous=nothing,groups=nothing)
+function diagnosis_preservation_requests(store,interventions,window;learned=nothing,previous=nothing,groups=nothing,method_pairs=false)
     scopes=Dict{String,Vector{NamedTuple}}()
     for row in interventions
         r=diagnosed_preparation(store,row)
@@ -224,7 +224,7 @@ function diagnosis_preservation_requests(store,interventions,window;learned=noth
         if !isnothing(learned)
             strategies=[(;s...,r.before,prior_group=confirmation_group(groups,r.before)) for (s,r) in zip(strategies,rows)]
         end
-        found=discover_preservation(learned,needs,strategies;previous,cohort)
+        found=discover_preservation(learned,needs,strategies;previous,cohort,method_pairs)
         isnothing(learned) || push!(methods,(;cohort,found.audit))
         solution=found.result
         (;status,cover)=solution
@@ -679,15 +679,17 @@ function next_window_diagnosis(store,event,phase,progress,prior,parent,run,relea
                          learned.status==:generated && !isnothing(old) && !revision
                 parse_json(String(read_blob(store,old["record"])))
             end
-            invention=diagnosis_preservation_requests(store,interventions,identity;learned,previous,
+            method_pairs=get(run,:method_pair_version,0)===METHOD_PAIR_VERSION && !isnothing(learned)
+            invention=diagnosis_preservation_requests(store,interventions,identity;learned,previous,method_pairs,
                 groups=isnothing(learned) ? nothing : run.state.confirmations.seen)
             if !isnothing(learned)
                 generator_enabled=get(run,:recursive_discovery_version,0)==7
                 discovery=(;version=generator_enabled ? 5 : 4,learning=learned.status,sources,invention.methods,
                     obligations=discovery_window(interventions))
                 if get(run,:recursive_discovery_version,0)>=4
-                    menu=menu_transfer(interventions,learned,previous,run.state.confirmations.seen)
+                    menu=menu_transfer(interventions,learned,previous,run.state.confirmations.seen;method_pairs)
                     discovery=merge(discovery,(;menu))
+                    method_pairs && (discovery=merge(discovery,(method_pair_version=METHOD_PAIR_VERSION,)))
                     if generator_enabled
                         scope=(;game,window=identity,revision,cutoff=event["event_id"])
                         generator=generator_diagnosis(store,run,scope,learned,sources,interventions,

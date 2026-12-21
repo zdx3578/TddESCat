@@ -984,7 +984,9 @@ def compare_runtime_diagnosis(public, snapshot, report):
                     raise ValueError("Generator certificate used outside discovery version 7")
                 if "discovery" in body:
                     from scripts.v19_method_order import checked_method_order
+                    from scripts.v21_method_pairs import checked_pair_window
                     from tests.bench.v14_computation_process import digest
+                    checked_pair_window(session, body)
                     checked_method_order(prior_diagnoses.get(body["previous_record"]), body)
                     if session.get("recursive_discovery_version", 0) >= 4:
                         from scripts.v19_discovery import checked_menu_transfer

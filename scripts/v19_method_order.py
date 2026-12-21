@@ -217,6 +217,7 @@ def checked_lane(previous, body):
         rewrite = audit["rewrite"]
         blocked = {s[k] for s in task["strategies"] for k in fields if k in s}
         preferences, witnesses = {}, []
+        incompatible = False
         old = previous.get("discovery") or {}
         if old.get("learning") == "generated" and previous["phase"] == "settled":
             for prior, item in zip(previous["preservation_problems"], old["methods"], strict=True):
@@ -226,19 +227,41 @@ def checked_lane(previous, body):
                         or adopted and any(s.get(k) is None for s in strategies for k in fields)
                         or any(s[k] in blocked for s in strategies for k in fields if k in s)):
                     continue
-                _, paths, _, _ = replay_order(prior, {}, version=old.get("version", 1))
-                reference = last["rewrite"]["reference_paths"] if last.get("primary") == "learned_order" else last["paths"]
+                paired = last.get("pairs")
+                if paired:
+                    from scripts.v21_method_pairs import checked_pairs
+
+                    checked_pairs(prior, last)
+                    former = {w["field"]: w["preferred"] for w in last.get(
+                        "rewrite", {}).get("order", {}).get("material", {}).get("witnesses", ())}
+                    _, paths, _, _ = replay_order(prior, former, version=old.get("version", 1),
+                                                  body=last["execution"]["generator"]["body"])
+                    reference = last["paths"]
+                else:
+                    _, paths, _, _ = replay_order(prior, {}, version=old.get("version", 1))
+                    reference = (last["rewrite"]["reference_paths"] if last.get("primary") == "learned_order"
+                                 else last["paths"])
                 if paths != reference or not paths or not paths[-1]["accepted"]:
                     raise ValueError("Unverified attempt used to learn a search order")
                 winner = paths[-1]["program"]
                 for field in ("quantifier", "recovery"):
                     rejected = next((i for i, p in enumerate(paths, 1) if not p["accepted"]
                                      and dict(p["program"], **{field: winner[field]}) == winner), None)
-                    if rejected is None:
+                    witness = dict(cohort=prior["cohort"], events=[s["event"] for s in strategies],
+                                   field=field, accepted=len(paths), rejected=rejected, preferred=winner[field])
+                    if paired:
+                        peer = next(p for p in paired["alternatives"] if p["field"] == field)
+                        if peer["accepted"] is not False:
+                            continue
+                        witness["probe"] = dict(seal=paired["seal"], mode=peer["mode"], alternative=peer["alternative"])
+                    elif rejected is None:
                         continue
-                    preferences[field] = winner[field]
-                    witnesses.append(dict(cohort=prior["cohort"], events=[s["event"] for s in strategies],
-                                          field=field, accepted=len(paths), rejected=rejected, preferred=winner[field]))
+                    incompatible |= preferences.setdefault(field, winner[field]) != winner[field]
+                    witnesses.append(witness)
+        if incompatible:
+            if rewrite != dict(status="incompatible") or audit.get("primary") == "learned_order":
+                raise ValueError("Incompatible order witnesses cannot select a primary method")
+            continue
         if not witnesses:
             if rewrite != dict(status="insufficient_history"):
                 raise ValueError("No paired successes and rejections for method rewriting")

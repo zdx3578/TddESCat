@@ -287,12 +287,13 @@ end
 read_method_port(row,path)=foldl(getindex,path;init=row)
 
 include("CoverGenerator.jl")
+include("MethodPairs.jl")
 
 """Synthesize a problem conversion from raw records. The independent
 checker sees a finished proposal and returns only a Boolean. It supplies
 no matrix, program, accepted branch or expected result to the generator."""
 function generate_cover_program(check,learned,columns,rows,sources;max_work=10000,lower=(),
-                                reverse_order=false,order=nothing,generator=cover_generator())
+                                reverse_order=false,order=nothing,generator=cover_generator(),fold_reads=nothing)
     learned.status==:generated || return (;status=:no_method)
     response_digest(learned.method)==learned.definition || return (;status=:withdrawn)
     !isempty(rows) && !isempty(columns) || return (;status=:empty_domain)
@@ -316,7 +317,9 @@ function generate_cover_program(check,learned,columns,rows,sources;max_work=1000
                 discovery_step!(work) || return finish(:work_limit;interrupted=(;base.op,left=string.(a),
                     right=string.(b),quantifier,row=j,column=i))
                 x=read_method_port(column,a)
-                reduce_answers(quantifier,(compare_ports(base.op,x,y) for y in ys)) && push!(choices,i)
+                value=isnothing(fold_reads) ? reduce_answers(quantifier,(compare_ports(base.op,x,y) for y in ys)) :
+                    observed_fold!(fold_reads,base.op,quantifier,x,ys)
+                value && push!(choices,i)
             end
             push!(losses,choices)
         end
@@ -437,7 +440,7 @@ function compare_discovery_transfer(learned,needs,strategies;max_work=10000,refe
 end
 
 function discover_preservation(learned,needs,strategies;previous=nothing,cohort=nothing,max_work=10000,
-                               generator=cover_generator())
+                               generator=cover_generator(),method_pairs=false)
     blocked=isempty(strategies) ? "no_success" : isempty(needs) ? "no_other_use" :
         any(s->isnothing(s.menu),strategies) ? "await_readable_menu" : nothing
     if !isnothing(blocked)
@@ -459,7 +462,8 @@ function discover_preservation(learned,needs,strategies;previous=nothing,cohort=
     order=base ? nothing : learn_method_order(search,previous,cohort,strategies)
     use_order=!isnothing(order) && order.status==:generated
     primary=base ? :base_search : use_order ? :learned_order : :default_order
-    measured=run_preservation(search,needs,strategies;max_work,generator,order=use_order ? order : nothing)
+    fold_reads=method_pairs ? Int[] : nothing
+    measured=run_preservation(search,needs,strategies;max_work,generator,fold_reads,order=use_order ? order : nothing)
     proof=measured.proof
     proof.status==:withdrawn && error("Method changed within the frozen generation")
     result=if proof.status==:verified
@@ -470,6 +474,10 @@ function discover_preservation(learned,needs,strategies;previous=nothing,cohort=
     end
     audit=(;problem,search.definition,search.method,proof.status,proof.paths,proof.executions,proof.work,proof.execution,
         primary,measured.elapsed_ns,producer=proof.status==:verified ? primary : nothing)
+    if method_pairs
+        pairs=compare_method_pairs(problem,proof,fold_reads,needs,strategies)
+        audit=merge(audit,(;pairs))
+    end
     if !base
         comparison=compare_discovery_transfer(search,needs,strategies;max_work,reference=use_order ? nothing : measured)
         audit=merge(audit,(comparison=comparison.results,))

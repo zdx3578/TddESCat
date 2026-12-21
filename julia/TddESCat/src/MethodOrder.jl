@@ -20,9 +20,11 @@ function learn_method_order(learned,previous,cohort,strategies)
         sources=problem["strategies"]
         (isempty(sources) || any(s->any(k->isnothing(get(s,k,nothing)) || s[k] in blocked,
             ("event","group","before","prior_group")),sources)) && continue
-        # A first-try success cannot supply a rejected neighbor. In that
-        # case learn only from the paired trials of its measured control.
-        paths=get(audit,"primary",nothing)=="learned_order" ? audit["rewrite"]["reference_paths"] : audit["paths"]
+        # New records learn from the actual winning path and one-field
+        # siblings. A historical default-order replay remains a different arm.
+        pair=get(audit,"pairs",nothing)
+        paths=isnothing(pair) && get(audit,"primary",nothing)=="learned_order" ?
+            audit["rewrite"]["reference_paths"] : audit["paths"]
         accepted=findall(p->p["accepted"]===true,paths)
         length(accepted)==1 && only(accepted)==length(paths) || continue
         winner=last(paths)["program"]
@@ -33,11 +35,22 @@ function learn_method_order(learned,previous,cohort,strategies)
                 p["accepted"]===false && trial[field] in grammar[field] && trial[field]!=winner[field] &&
                     keys(trial)==keys(winner) && all(k->k==field || trial[k]==winner[k],keys(winner))
             end
-            isnothing(loser) && continue
+            probe=nothing
+            if !isnothing(pair)
+                peer=only(a for a in pair["alternatives"] if a["field"]==field)
+                peer["accepted"]===false || continue
+                peer["alternative"] in grammar[field] && peer["alternative"]!=winner[field] &&
+                    peer["attempt"]==loser && peer["mode"]==(isnothing(loser) ? "after_freeze" : "primary") ||
+                    error("Changed one-field comparison")
+                probe=(;seal=pair["seal"],mode=peer["mode"],alternative=peer["alternative"])
+            elseif isnothing(loser)
+                continue
+            end
             preferred=get!(preferences,field,winner[field])
             preferred==winner[field] || return (;status=:incompatible)
-            push!(witnesses,(;cohort=item["cohort"],events=[s["event"] for s in sources],
-                field,accepted=only(accepted),rejected=loser,preferred))
+            witness=(;cohort=item["cohort"],events=[s["event"] for s in sources],
+                field,accepted=only(accepted),rejected=loser,preferred)
+            push!(witnesses,isnothing(probe) ? witness : merge(witness,(;probe)))
         end
     end
     isempty(witnesses) && return missing
