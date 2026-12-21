@@ -65,6 +65,25 @@ class UnboundQuestions(unittest.TestCase):
         with self.assertRaises(ValueError):
             checked_unbound_role(claim, dict(q, operand=["part", 1, ["role", 1]]), result)
 
+    def test_interacting_unresolved_candidates(self):
+        for reason in ("competing_measurement_successors,incomplete_effect_binding,unresolved_condition",
+                       "competing_measurement_successors,entry_colors_out_of_scope,"
+                       "learned_condition_unknown,unresolved_condition"):
+            case = self.case(reason)
+            self.assertEqual(self.audit(case), {"q": ("pending", "needs_observation")})
+            for field, value in (("ready", False), ("control", True), ("reason", "incomplete_effect_binding")):
+                changed = deepcopy(case)
+                changed[0]["task_arbitration"]["candidates"][0][field] = value
+                with self.assertRaises(ValueError):
+                    self.audit(changed)
+            changed = deepcopy(case)
+            changed[0]["candidates"].clear()
+            with self.assertRaises(ValueError):
+                self.audit(changed)
+        for reason in ("entry_colors_out_of_scope", "unknown,unresolved_condition", "unresolved_condition,",
+                       "published_joint_effects,unresolved_condition", "unresolved_condition,unresolved_condition"):
+            self.assertFalse(self.audit(self.case(reason)))
+
     def test_multiple_unbound_reasons_have_one_canonical_form(self):
         reasons = ["incomplete_effect_binding", "learned_condition_unknown"]
         self.assertEqual(self.audit(self.case(",".join(reasons))), {"q": ("pending", "needs_observation")})
