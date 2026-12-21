@@ -690,7 +690,7 @@ def checked_query_costs(public, refs, original, actions, sequence, outputs, *, d
         require(root == summary["root"] and summary["trials"]=={k:len(v) for k,v in trials.items()} and
                 all(max(v)==len(v) for v in trials.values()), "Broken ordinary cost chain or skipped trial")
         for row in data["decisions"]:
-            if row["consumer"] != "three-relation-join/v2":
+            if row["consumer"] not in ("three-relation-join/v2", "three-relation-join/v3"):
                 continue
             account = plans.pop((row["scope"],row["dependency"]),None)
             require(account is not None and account["calls"]==row["uses"] and

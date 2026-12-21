@@ -5,7 +5,7 @@ const GALLEY_JOIN_SCHEDULER = Galley.galley_scheduler(;cache=true)
 const EXACT_RELATION_JOIN_SCHEDULER = Galley.default_scheduler()
 const EXACT_JOIN_VERSION = "exact-row-pairs/v2"
 const SMALL_JOIN_PAIR_LIMIT = 4096
-const THREE_JOIN_VERSION = "exact-row-triples/v2"
+const THREE_JOIN_VERSION = "exact-row-triples/v3"
 const JOIN_DEFINITION_CONTEXT = Base.ScopedValues.ScopedValue{Tuple}(())
 const GALLEY_JOIN_WAIT = Base.ScopedValues.ScopedValue{Union{Nothing,Ref{Int}}}(nothing)
 
@@ -350,6 +350,78 @@ function three_join_size(path)
         triples+=degree*get(right,path.next_key[i],0)
     end
     return (;inner,triples)
+end
+
+# Counts are already needed to admit a three-way comparison. Reuse the
+# residual support of those reads. Positions, including equal rows, are
+# part of the output contract. Only a missing key can stop its path.
+function selective_join_plan(path)
+    function counts(keys)
+        totals=Dict{Tuple,Int}()
+        for x in keys
+            totals[x]=get(totals,x,0)+1
+        end
+        return totals
+    end
+    left=counts(path.first_key[3-path.middle])
+    right=counts(path.last_key)
+    stopped=Int[]
+    excluded=Int[]
+    live=NTuple{3,Int}[]
+    inner=triples=0
+    for (i,key) in pairs(path.first_key[path.middle])
+        l=get(left,key,0)
+        if iszero(l)
+            push!(stopped,i)
+            continue
+        end
+        inner+=l
+        r=get(right,path.next_key[i],0)
+        if iszero(r)
+            push!(excluded,i)
+            continue
+        end
+        triples+=l*r
+        push!(live,(i,l,r))
+    end
+    return (;sizes=(;inner,triples),support=(;stopped,excluded,live))
+end
+
+# Install one inverse image per needed key. Never enumerate a partially
+# matching Cartesian product; visit exactly the admitted triples.
+function indexed_join_triples(path,plan)
+    function restrict(keys,needed)
+        index=Dict{Tuple,Vector{Int}}()
+        for key in needed
+            get!(Vector{Int},index,key)
+        end
+        kept=Int[]
+        for (i,key) in pairs(keys)
+            ids=get(index,key,nothing)
+            isnothing(ids) && continue
+            push!(ids,i)
+            push!(kept,i)
+        end
+        return (;index,kept)
+    end
+    m=path.middle
+    live=plan.support.live
+    left=restrict(path.first_key[3-m],(path.first_key[m][i] for (i,_,_) in live))
+    right=restrict(path.last_key,(path.next_key[i] for (i,_,_) in live))
+    triples=NTuple{3,Int}[]
+    sizehint!(triples,plan.sizes.triples)
+    for (i,n,k) in live
+        l=left.index[path.first_key[m][i]]
+        r=right.index[path.next_key[i]]
+        length(l)==n && length(r)==k || return nothing
+        for a in l, b in r
+            push!(triples,m==1 ? (i,a,b) : (a,i,b))
+        end
+    end
+    # Use an independent pass over all degrees and check every original
+    # position. A wrong pruning trace cannot grant a valid result.
+    length(triples)==plan.sizes.triples && verified_join_triples(path,triples) || return nothing
+    return (;triples=sort!(triples),index=(;first=left.kept,last=right.kept))
 end
 
 function bounded_three_join(path)

@@ -900,7 +900,8 @@ function prepare_three_join(ledger,evaluation,tables,layout)
     rows=map(t->collect(keys(t.rows)),tables)
     path=three_join_keys(rows,inner,outer)
     (isnothing(path) || !bounded_three_join(path)) && return nothing
-    sizes_join=three_join_size(path)
+    selection=selective_join_plan(path)
+    sizes_join=selection.sizes
     # Only try a sparse plan when pruning whole paths can reduce the first
     # intermediate and every possible trial result remains bounded.
     0<sizes_join.triples<sizes_join.inner && sum(sizes)+sizes_join.triples+sizes_join.inner<=4096 || return nothing
@@ -910,9 +911,9 @@ function prepare_three_join(ledger,evaluation,tables,layout)
     previous=semantic_hash(exact_join_digests("exact-relation-join",galley,"default",types,inner,path.first_key...))
     repeats=lock(() -> get(ledger.exact_joins.census,previous,0),ledger.lock)
     repeats>0 || return nothing
-    scope=semantic_hash([THREE_JOIN_VERSION,galley,"adaptive",layout,[a,b,c]])
+    scope=semantic_hash([THREE_JOIN_VERSION,galley,"supported_paths",layout,[a,b,c]])
     dependencies=sort!([semantic_hash([i,rows[i]]) for i in 1:3])
-    return (;scope,dependencies,galley,previous,repeats,header,rows,path,sizes_join)
+    return (;scope,dependencies,galley,previous,repeats,header,rows,path,sizes_join,selection)
 end
 
 struct RejectedThreeJoin <: Exception
@@ -972,7 +973,7 @@ function deliver_three_join!(ledger,key,evaluation,tables,layout,prepared,reques
     end
     source=Ref{Any}(nothing)
     alternate=Ref{Any}(nothing)
-    triples=Ref{Any}(nothing)
+    contracted=Ref{Any}(nothing)
     route=String[]
     function binary()
         env=isnothing(COMPRESSION_TRIAL[]) ? evaluation : scratch()
@@ -983,18 +984,18 @@ function deliver_three_join!(ledger,key,evaluation,tables,layout,prepared,reques
     function fused()
         env=alternate[]=scratch()
         result=try
-            galley_join_triples(plan.path)
+            indexed_join_triples(plan.path,plan.selection)
         catch err
             err isa Union{InterruptException,OutOfMemoryError,StackOverflowError} && rethrow()
             throw(RejectedThreeJoin(string(typeof(err))))
         end
         isnothing(result) && throw(RejectedThreeJoin("row_identity_or_cardinality"))
-        triples[]=result
-        return materialize_three_join(env,tables,plan.rows,layout,result,plan.header)
+        contracted[]=result
+        return materialize_three_join(env,tables,plan.rows,layout,result.triples,plan.header)
     end
     choice=try
         compression_choice(:relation,plan.scope,plan.dependencies,binary,fused,same_relation;
-            consumer="three-relation-join/v2",default_alternative=false,lookup_ns=compression_ns(prepared),
+            consumer="three-relation-join/v3",default_alternative=false,lookup_ns=compression_ns(prepared),
             lookup_allocated=prepared.bytes)
     catch err
         err isa RejectedThreeJoin || rethrow()
@@ -1015,10 +1016,12 @@ function deliver_three_join!(ledger,key,evaluation,tables,layout,prepared,reques
         selected.sha256==output || error("Three-input delivery changed its selected operand")
     end
     delivery=(;ordinal=decision.uses,paired,binary=route,output,operands=paired ? decision.operands : nothing)
-    fragment=(;version=THREE_JOIN_VERSION,pair_version=EXACT_JOIN_VERSION,generation,request,term,delivery,shape.names,shape.selection,full_third,plan.galley,scheduler="adaptive",plan.previous,
-        plan.repeats,plan.scope,plan.dependencies,plan.path.middle,plan.sizes_join,plan.rows,triples=triples[])
+    fragment=(;version=THREE_JOIN_VERSION,pair_version=EXACT_JOIN_VERSION,generation,request,term,delivery,shape.names,shape.selection,full_third,plan.galley,scheduler="supported_paths",plan.previous,
+        plan.repeats,plan.scope,plan.dependencies,plan.path.middle,plan.sizes_join,plan.rows,plan.selection.support,
+        index=isnothing(contracted[]) ? nothing : contracted[].index,
+        triples=isnothing(contracted[]) ? nothing : contracted[].triples)
     fragment_ref=Ref{Union{Nothing,String}}(nothing)
-    backend=choice.alternate ? "galley" : "binary"
+    backend=choice.alternate ? "indexed_paths" : "binary"
     result=record_relation_operation!(evaluation,"JoinFragment",tables,layout,choice.value,backend;fragment,fragment_ref)
     isnothing(fragment_ref[]) && error("Three-input delivery lost its original query")
     # Fixed-size commitment survives remeasurement, which replaces the

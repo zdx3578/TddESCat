@@ -480,13 +480,41 @@ def three_join_output_digest(table):
         ("columns", "enumerated", "domain_complete", "witnesses_complete", "completion_ref")}))
 
 
-def checked_three_join_routes(delivery, backend, sizes, contracted, output, pair_version="exact-row-pairs/v1"):
+def checked_path_support(fragment, inner, outer, triples):
+    """Rebuild degrees from row comparisons, independently of the indexed implementation."""
+    rows = fragment["rows"]
+    middle = fragment["middle"]-1
+    primary, side, tail = rows[middle], rows[1-middle], rows[2]
+    offset = len(rows[0][0]) if middle == 1 else 0
+    shared = inner["shared"]
+    bridges = [(inner["output"][i]-offset, j) for i,j in outer["shared"]]
+    stopped, excluded, live = [], [], []
+    for i, row in enumerate(primary, 1):
+        a = sum(all(row[p[middle]] == candidate[p[1-middle]] for p in shared) for candidate in side)
+        if not a:
+            stopped.append(i)
+            continue
+        b = sum(all(row[x] == candidate[y] for x,y in bridges) for candidate in tail)
+        if b:
+            live.append([i, a, b])
+        else:
+            excluded.append(i)
+    support = dict(stopped=stopped, excluded=excluded, live=live)
+    index = None
+    if fragment["triples"] is not None:
+        index = dict(first=sorted({t[1-middle] for t in triples}), last=sorted({t[2] for t in triples}))
+    verify(key(support) == key(fragment["support"]) and key(index) == key(fragment["index"]),
+           "Three-input join changed the first failing key, degree or retained index")
+
+
+def checked_three_join_routes(delivery, backend, sizes, contracted, output, pair_version="exact-row-pairs/v1",
+                              alternate_backend="galley"):
     from tests.bench.v14_construction_process import exact_join_routes
     n, m, projected, k = sizes
     paired = delivery["paired"]
     binary = delivery["binary"]
     verify(type(delivery["ordinal"]) is int and delivery["ordinal"] > 0 and type(paired) is bool and
-           backend in ("binary", "galley") and contracted == (paired or backend == "galley") and
+           backend in ("binary", alternate_backend) and contracted == (paired or backend == alternate_backend) and
            isinstance(binary, list) and len(binary) == (2 if paired or backend == "binary" else 0) and
            delivery["output"] == output, "Three-input join did not deliver the recorded physical result")
     for route, (left, right) in zip(binary, [(n,m), (projected,k)]):
@@ -495,7 +523,7 @@ def checked_three_join_routes(delivery, backend, sizes, contracted, output, pair
                "Three-input join changed a binary stage")
     operands = delivery["operands"]
     if paired:
-        selected = "alternative" if backend == "galley" else "direct"
+        selected = "alternative" if backend == alternate_backend else "direct"
         verify(isinstance(operands, dict) and operands.get("context") is None and
                operands[selected]["sha256"] == output, "Three-input join selected a different paired output")
     else:
@@ -507,10 +535,11 @@ def checked_three_join(info, cutoff):
     inner, outer = layout["inner"], layout["outer"]
     request, tables, output = fragment["request"], info["inputs"], info["output"]
     identity = [request[k] for k in ("scope", "cutoff", "binding", "slots", "purpose", "program", "range")]
-    modern = fragment["version"] == "exact-row-triples/v2"
+    indexed = fragment["version"] == "exact-row-triples/v3"
+    modern = indexed or fragment["version"] == "exact-row-triples/v2"
     verify((modern or fragment["version"] == "exact-row-triples/v1" and "delivery" not in fragment) and fragment["galley"] == "0.2.2" and
            isinstance(fragment["generation"], str) and fragment["generation"] and
-           fragment["scheduler"] == "adaptive" and (modern or info["backend"] == "galley") and
+           fragment["scheduler"] == ("supported_paths" if indexed else "adaptive") and (modern or info["backend"] == "galley") and
            request["ref"] == semantic_digest(identity) and request["scope"] == scope and
            request["purpose"] == "observation" and request["slots"] == ["SceneBefore"] and request["binding"] == 0 and
            all(v is None for v in request["range"]) and scope[:2] == ["visible-frame", cutoff] and scope[-1] == "before"
@@ -620,9 +649,13 @@ def checked_three_join(info, cutoff):
            len(output["rows"]) == len(expected) and
            {tuple(row["values"]):row["witness"] for row in output["rows"]} == expected,
            "Three-input join changed a projected result, alternative proof, or completion")
+    if indexed:
+        checked_path_support(fragment, inner, outer, triples)
+    else:
+        verify("index" not in fragment and "support" not in fragment, "Unversioned three-way index")
     if modern:
         checked_three_join_routes(fragment["delivery"], info["backend"], (n,m,len(groups),k), contracted,
-                                  three_join_output_digest(output), pair_version)
+                                  three_join_output_digest(output), pair_version, "indexed_paths" if indexed else "galley")
 
 
 def finite_relation(info, op, state, ref):

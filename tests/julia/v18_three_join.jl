@@ -68,3 +68,31 @@ end
     trial.witnesses[a]=trial.witnesses[b]
     @test_throws ErrorException T.accept_three_join!(live,trial,original,repeat)
 end
+
+@testset "按共同触发键保留支持，计入实际第二读与身份索引" begin
+    T=TddESCat
+    @test T.THREE_JOIN_VERSION=="exact-row-triples/v3"
+    # Repeated keys / equal rows and impossible paths, both middle sides.
+    pool=[(0,),(1,),(1,),(2,)]
+    for first in 0:15,last in 0:15,m in (1,2)
+        x=[row for (i,row) in pairs(pool) if !iszero(first & (1<<(i-1)))]
+        z=[row for (i,row) in pairs(pool) if !iszero(last & (1<<(i-1)))]
+        y=[(1,),(2,),(1,),(3,),(0,)]
+        w=[(0,),(1,),(0,),(2,),(3,)]
+        path=(;middle=m,first_key=m==1 ? (y,x) : (x,y),next_key=w,last_key=z)
+        plan=T.selective_join_plan(path)
+        answer=T.indexed_join_triples(path,plan)
+        all_rows=[m==1 ? (j,i,k) : (i,j,k) for i in eachindex(x) for j in eachindex(y) for k in eachindex(z)
+            if x[i]==y[j] && w[j]==z[k]]
+        @test plan.sizes==T.three_join_size(path)
+        @test answer.triples==sort!(all_rows)
+        @test answer.index.first==sort!(unique([a[3-m] for a in all_rows]))
+        @test answer.index.last==sort!(unique([a[3] for a in all_rows]))
+        @test plan.support.stopped==findall(r->r ∉ x,y)
+        @test plan.support.excluded==[j for j in eachindex(y) if y[j] in x && w[j] ∉ z]
+        if !isempty(plan.support.live)
+            pop!(plan.support.live)
+            @test isnothing(T.indexed_join_triples(path,plan))
+        end
+    end
+end

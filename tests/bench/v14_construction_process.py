@@ -1373,13 +1373,18 @@ def checked_three_join_deliveries(public, row, generation, deliveries):
     """Verify the ordered output commitments, including binary wins and remeasurements."""
     if not deliveries or sorted(deliveries) != list(range(1, row["uses"]+1)):
         raise ValueError("Three-input decision omitted or repeated a delivery")
-    root = digest(["exact-row-triples/v2", generation, row["scope"], row["dependency"]])
+    indexed = row.get("consumer") == "three-relation-join/v3"
+    version = "exact-row-triples/v3" if indexed else "exact-row-triples/v2"
+    accelerated = "indexed_paths" if indexed else "galley"
+    root = digest([version, generation, row["scope"], row["dependency"]])
     arms = Counter()
     paired = 0
     last_operands = None
     refuted = False
     for ordinal in range(1, row["uses"]+1):
         operation, backend, delivery = deliveries[ordinal]
+        if backend not in ("binary", accelerated):
+            raise ValueError("Three-input backend does not match its derivation version")
         root = digest([root, operation])
         arms[backend] += 1
         if delivery["paired"] != (not refuted and ordinal & (ordinal-1) == 0):
@@ -1394,9 +1399,9 @@ def checked_three_join_deliveries(public, row, generation, deliveries):
         if refuted and backend != "binary":
             raise ValueError("A refuted contraction was delivered")
     if (root != row["delivery_root"] or paired != row["paired_trials"] or last_operands != row["operands"]
-            or (row["status"] == "refuted") != refuted or (row["status"] == "materialized") != (backend == "galley")
+            or (row["status"] == "refuted") != refuted or (row["status"] == "materialized") != (backend == accelerated)
             or arms["binary"] != row["account"]["direct_served"]
-            or arms["galley"] != row["account"]["alternative_served"]):
+            or arms[accelerated] != row["account"]["alternative_served"]):
         raise ValueError("Three-input physical decisions disagree with delivered operations")
 
 
@@ -1416,7 +1421,7 @@ def compressions(public):
             checked_three_join(evidence["body"],evidence["cutoff"])
             f=evidence["body"]["fragment"]
             plan=(f["generation"],f["scope"],digest(f["dependencies"]))
-            if f["version"]=="exact-row-triples/v2":
+            if f["version"] in ("exact-row-triples/v2", "exact-row-triples/v3"):
                 delivery=f["delivery"]
                 ordinal=delivery["ordinal"]
                 if ordinal in ordered_fragments[plan]:
@@ -1503,13 +1508,13 @@ def compressions(public):
                 equal=json.loads(a)==json.loads(b)
             if row["status"]=="materialized" and not equal:
                 raise ValueError("Chosen alternate changed its compiled observation")
-            if row["consumer"] in ("three-relation-join","three-relation-join/v2"):
+            if row["consumer"] in ("three-relation-join","three-relation-join/v2","three-relation-join/v3"):
                 joins=data["exact_joins"]
                 if (kind!="relation" or joins["galley"]!="0.2.2" or row["paired_trials"]<1 or
                         row["dependency"]!=digest(row["reads"]) or len(row["reads"])!=3):
                     raise ValueError("Three-input delivery has no paired physical comparison")
                 plan=(joins["generation"],row["scope"],row["dependency"])
-                if row["consumer"]=="three-relation-join/v2":
+                if row["consumer"] in ("three-relation-join/v2","three-relation-join/v3"):
                     checked_three_join_deliveries(public,row,joins["generation"],ordered_fragments.pop(plan,None))
                 elif row["account"]["alternative_served"]:
                     confirmed[plan]+=row["account"]["alternative_served"]

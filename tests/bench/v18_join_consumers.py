@@ -60,7 +60,7 @@ def operation_reader(public, before):
         if kind == "three_join":
             info, _ = load(ref, kinds=("JoinFragment",))
             checked_three_join(info, before)
-            require(info["fragment"]["version"] == "exact-row-triples/v2", "Unversioned three-input delivery")
+            require(info["fragment"]["version"] in ("exact-row-triples/v2", "exact-row-triples/v3"), "Unversioned three-input delivery")
             return info, info["fragment"]
         info, _ = load(ref, kinds=("Join",))
         checked_join_operation(info)
