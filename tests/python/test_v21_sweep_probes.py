@@ -237,3 +237,30 @@ class ForkTest(unittest.TestCase):
             self.assertFalse(proposals(rows))
         for params in (dict(change=2), dict(missing=True), dict(both=False)):
             self.assertFalse(proposals(deflected(**params)[:10]))
+
+
+class PrimitiveDeadlines(unittest.TestCase):
+    def test_only_rebinding_releases_a_deferred_primitive(self):
+        from scripts.v21_operator_monitor import check_release
+        from scripts.v21_response_operator import OperatorAudit
+
+        offer = dict(action=dict(id=5), source="intervention", control=False, reason="sample_action_alternative")
+        resumed = dict(state="NOT_FINISHED", levels_completed=1, available_actions=[5], full_reset=False)
+        for state, level, released in (("GAME_OVER", 1, True), ("NOT_FINISHED", 2, True),
+                                       ("NOT_FINISHED", 1, False)):
+            with self.subTest(state=state, level=level):
+                audit = OperatorAudit()
+                audit.history.append("old")
+                audit.monitor.rows.append("old")
+                audit.monitor.deadlines[(1, 5)] = (1, 34)
+                audit.guides.append("paid")
+                audit.reset(dict(state=state, levels_completed=level), resumed)
+                self.assertFalse(audit.history)
+                self.assertFalse(audit.monitor.rows)
+                self.assertEqual(audit.guides, ["paid"])
+                if released:
+                    self.assertIsNone(check_release(offer, None, audit.monitor.deadlines, resumed, 32))
+                    self.assertFalse(audit.monitor.deadlines)
+                else:
+                    with self.assertRaisesRegex(ValueError, "Premature primitive"):
+                        check_release(offer, None, audit.monitor.deadlines, resumed, 32)

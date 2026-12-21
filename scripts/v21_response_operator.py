@@ -418,6 +418,15 @@ class OperatorAudit:
         self.monitor = OperatorMonitorAudit()
         self.guides = []
 
+    def reset(self, prior, response):
+        # Mirrors the public failure/level boundary in OnlineSession.
+        # A voluntary same-level retry breaks the image trace but does not
+        # release pending primitives. Retain committed advancement guides.
+        self.history.clear()
+        self.monitor.rows.clear()
+        if prior is None or prior["state"] == "GAME_OVER" or prior["levels_completed"] != response["levels_completed"]:
+            self.monitor.deadlines.clear()
+
     def verify(self, session, decision, check, event, prior, response):
         key = "response_operator"
         version = session.get(key+"_version")

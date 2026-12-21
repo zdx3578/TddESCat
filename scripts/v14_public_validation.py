@@ -13333,6 +13333,7 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
         if not action["id"] and frontier_coverage is not None:
             frontier_coverage.previous=None
         if not action["id"]:
+            response_operator.reset(previous[1] if previous else None, response)
             contact_history.reset()
             query_heads.clear()
             selected_goal_graph = None
