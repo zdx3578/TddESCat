@@ -1,0 +1,75 @@
+"""Cross-check the Julia rolling-origin ablation, never a live game score."""
+from collections import Counter, defaultdict
+from pathlib import Path
+import argparse
+import json
+
+from scripts.v20_target_audit import load, require
+from scripts.v21_response_operator import OperatorAudit, Screen, encoded, forecast, settle
+
+
+def verify(public, rows, last_command):
+    require(last_command > 0 and rows, "No replay receipts")
+    game = load(public / "arc-source.json")["game_id"]
+    history = OperatorAudit()
+    prior = ref = None
+    counts = Counter()
+    for file in sorted((public / "events").glob("*.json")):
+        event = load(file)
+        if event["sequence"] > last_command:
+            break
+        require(event["before_ref"] == ref and event["completion"] == "confirmed", "Changed prefix")
+        ref = event["event_id"]
+        blob = event["response_blob"]
+        response = load(public / "blobs" / blob, blob)
+        if not event["action"]["id"]:
+            history.history.clear()
+            prior = response
+            continue
+        require(counts["ordinary"] < len(rows), "Missing executed command")
+        row = rows[counts["ordinary"]]
+        counts["ordinary"] += 1
+        require(row["game"] == game and row["action"] == event["action"], "Different execution")
+        prediction = row["prediction"]
+        old = forecast(history.history, event["before_ref"], Screen(prior["frame"][-1]),
+                       tuple(prediction["command"]), route=False)
+        removed = [dict(kind=p["kind"], mode=p["mode"], paid=[a["paid"] for a in p.get("attempts", [])])
+                   for p in old["parts"]]
+        require(encoded(removed) == encoded(row["removed"]), "Invalid read ablation")
+        require(encoded(settle(old, event, prior, response)) == encoded(row["alternative"]),
+                "Aborted or misreported read ablation")
+        history.verify(dict(response_operator_version=1),
+                       dict(query_batch=dict(transfer=False), response_operator=prediction),
+                       dict(response_operator=row["check"]), event, prior, response)
+        prior = response
+        counts[row["check"]["status"]] += 1
+        counts["settlement_differences"] += int(row["check"] != row["alternative"])
+        for p in prediction["parts"]:
+            for a in p.get("attempts", ()):
+                if a["swap"]:
+                    counts["swaps"] += 1
+                    counts["paired"] += len(a["paired_paid"])
+                    counts["primary"] += len(a["paid"])
+    require(counts["ordinary"] == len(rows), "Extra executed command")
+    return dict(game=game, **counts)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("log", type=Path)
+    parser.add_argument("last_command", type=int)
+    parser.add_argument("public", type=Path, nargs="+")
+    args = parser.parse_args()
+    rows = defaultdict(list)
+    for line in args.log.read_text().splitlines():
+        if line.strip():
+            row = json.loads(line)
+            rows[row["game"]].append(row)
+    for public in args.public:
+        game = load(public / "arc-source.json")["game_id"]
+        print(json.dumps(verify(public, rows.pop(game), args.last_command)))
+    require(not rows, "Unverified games")
+
+
+if __name__ == "__main__":
+    main()

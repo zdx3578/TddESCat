@@ -5,7 +5,7 @@ module OnlineDriver
 Base.Experimental.@compiler_options infer=false optimize=0
 
 using ..TddESCat: TEMPORAL_INPUT_VERSION, NUMERIC_HISTORY_VERSION, METER_GOAL_VERSION
-using ..TddESCat: ENDPOINT_HISTORY_VERSION, PREFIX_HISTORY_VERSION, register_click_query!, freeze_receipt_dimensions, slot_source_seal, slot_route_sources, query_batch, query_experiments!, query_requires_endpoint, freeze_query_batch, ACTIVE_EXECUTION, ExecutionTrace, execution_stage!,
+using ..TddESCat: ENDPOINT_HISTORY_VERSION, PREFIX_HISTORY_VERSION, register_click_query!, freeze_receipt_dimensions, measured_response_operator, slot_source_seal, slot_route_sources, query_batch, query_experiments!, query_requires_endpoint, freeze_query_batch, ACTIVE_EXECUTION, ExecutionTrace, execution_stage!,
     joint_method_state, joint_method_offer!, freeze_joint_method, joint_method_reads,
     BindingMethodState, binding_probe_index!, CognitiveEpoch, ComputeWorker, EffectComparisons, ExperimentSchedule, FrontierBranchRoute, GoalCursor,
     GuardQueryFrame, InterventionClosure, InterventionMemory, JSON, MeterContext, OnlineKnowledge,
@@ -351,6 +351,7 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
     end
     ready_at = time_ns()
     withdrawn_before_dispatch=NamedTuple[]
+    operator_index=IdDict()
     while public_budget_available(rec) && !rec.frozen
         if !isempty(intervention_closure.unfinished)
             state=current_state()
@@ -1800,6 +1801,10 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
             end
             if !transfer
                 decision_record["receipt_dimensions"]=freeze_receipt_dimensions(relations,rec.before_ref,batch.context,item.action)
+                if get(session_contract,"response_operator_version",0)==1
+                    decision_record["response_operator"]=measured_response_operator(knowledge.trials,
+                        rec.before_ref,last(obs.frames),item.action,operator_index)
+                end
             end
         end
         if meter_activation==3 && get(session_contract,"count_plan_version",0)==1

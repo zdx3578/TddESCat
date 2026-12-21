@@ -12718,6 +12718,8 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
     binding_methods = None
     joint_methods = JointMethodAudit()
     from scripts.v21_receipt_dimensions import ReceiptAudit
+    from scripts.v21_response_operator import OperatorAudit
+    response_operator = OperatorAudit()
     receipt_dimensions = ReceiptAudit()
     context_registry = {}
     frontier_visits = defaultdict(list)
@@ -13430,6 +13432,7 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
             from scripts.v21_queries import check_protocol
             check_protocol(closure_session, decision, raw_dispatch)
             receipt_dimensions.verify(closure_session, decision, check, event, prior, response)
+            response_operator.verify(closure_session, decision, check, event, prior, response)
             if raw_dispatch:
                 from scripts.v21_queries import continuous
                 if not continuous(event, prior, response):

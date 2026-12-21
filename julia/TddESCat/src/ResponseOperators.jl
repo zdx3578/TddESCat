@@ -1,0 +1,506 @@
+# Observational hypotheses for the next FINAL public image. Never a
+# control grant. The primitive programs are proposed from actual edits and
+# rebound on current components. Preserve every earlier counterexample.
+const RESPONSE_OPERATOR_VERSION=1
+const ResponseBox=NTuple{5,Int} # screen x, y, width, height, colour
+const ResponseWrite=NTuple{4,Int} # x, y, old, new
+
+function response_rectangles(frame)
+    boxes=ResponseBox[]
+    for cells in color_components(frame).groups
+        a,b=extrema(first,cells)
+        c,d=extrema(t->t[2],cells)
+        length(cells)==(b-a+1)*(d-c+1) || continue
+        push!(boxes,(a,c,b-a+1,d-c+1,Int(first(cells)[3])))
+    end
+    return sort!(boxes)
+end
+
+function response_edits(before,after)
+    writes=ResponseWrite[]
+    for x in axes(before,2),y in axes(before,1)
+        before[y,x]==after[y,x] && continue
+        push!(writes,(x-1,y-1,Int(before[y,x]),Int(after[y,x])))
+    end
+    return writes
+end
+
+function response_rect_value(frame,x,y,w,h)
+    0<=x && 0<=y && y+h<=size(frame,1) && x+w<=size(frame,2) || return nothing
+    v=frame[y+1,x+1]
+    all(==(v),@view(frame[y+1:y+h,x+1:x+w])) || return nothing
+    return Int(v)
+end
+
+function response_role_index(boxes)
+    roles=Dict{NTuple{3,Int},Union{Nothing,ResponseBox}}()
+    for box in boxes
+        key=box[3:5]
+        roles[key]=haskey(roles,key) ? nothing : box
+    end
+    return roles
+end
+
+function response_box_writes!(writes,frame,box,color)
+    x,y,w,h=box
+    for u in x:x+w-1,v in y:y+h-1
+        old=Int(frame[v+1,u+1])
+        old==color || push!(writes,(u,v,old,color))
+    end
+end
+
+# A strip is defined by an unchanged far edge and cross-section. Infer
+# both axes and both signs from the two public components. Do not assign
+# a resource or a causal interpretation to an eroding rectangle.
+function eroded_strips(before,after,post)
+    edges=Dict{NTuple{5,Int},Vector{ResponseBox}}()
+    function face(box,k)
+        x,y,w,h,c=box
+        return k==1 ? (1,x+w,y,h,c) : k==2 ? (2,x,y,h,c) :
+            k==3 ? (3,y+h,x,w,c) : (4,y,x,w,c)
+    end
+    for box in after,k in 1:4
+        push!(get!(Vector{ResponseBox},edges,face(box,k)),box)
+    end
+    rules=NamedTuple[]
+    for b in before,k in 1:4
+        matches=get(edges,face(b,k),())
+        length(matches)==1 || continue
+        a=only(matches)
+        axis=k<=2 ? 3 : 4
+        n=b[axis]-a[axis]
+        n>0 || continue
+        strip=strip_box(b,k,n)
+        value=response_rect_value(post,strip...)
+        isnothing(value) || value==b[5] || push!(rules,(;b,k,n,value))
+    end
+    return rules
+end
+
+function strip_box(b,k,n)
+    x,y,w,h=b
+    return k==1 ? (x,y,n,h) : k==2 ? (x+w-n,y,n,h) :
+        k==3 ? (x,y,w,n) : (x,y+h-n,w,n)
+end
+
+function strip_match(old,now,k)
+    x,y,w,h,c=old
+    i,j,u,v,d=now
+    return c==d && (k<=2 ? y==j && h==v && (k==1 ? x+w==i+u : x==i) :
+        x==i && w==u && (k==3 ? y+h==j+v : y==j))
+end
+
+# Infer candidate permutations from adjacency, without assuming which
+# direction a command means. A tie branches, it never selects an arbitrary
+# neighbour. Sort each axis once to avoid generating all component pairs.
+function response_cycles(pre,post)
+    unchanged=Set(b[1:4] for b in post)
+    bysize=Dict{Pixel,Vector{Pixel}}()
+    for (x,y,w,h,c) in pre
+        (x,y,w,h) in unchanged || continue
+        push!(get!(Vector{Pixel},bysize,(w,h)),(x,y))
+    end
+    cycles=NamedTuple[]
+    for shape in sort!(collect(keys(bysize)))
+        anchors=bysize[shape]
+        length(anchors)>=4 || continue
+        edges=Tuple{Pixel,Pixel,Int}[]
+        for axis in 1:2
+            line=sort(anchors;by=p->(p[3-axis],p[axis]))
+            for i in 2:length(line)
+                a,b=line[i-1],line[i]
+                a[3-axis]==b[3-axis] && push!(edges,(a,b,b[axis]-a[axis]))
+            end
+        end
+        isempty(edges) && continue
+        gap=minimum(last,edges)
+        neighbours=Dict{Pixel,Vector{Pixel}}()
+        for (a,b,d) in edges
+            d==gap || continue
+            push!(get!(Vector{Pixel},neighbours,a),b)
+            push!(get!(Vector{Pixel},neighbours,b),a)
+        end
+        seen=Set{Pixel}()
+        for start in sort!(collect(keys(neighbours)))
+            start in seen && continue
+            todo=Pixel[start]
+            push!(seen,start)
+            for p in todo,other in neighbours[p]
+                other in seen && continue
+                push!(seen,other)
+                push!(todo,other)
+            end
+            all(p->length(neighbours[p])==2,todo) || continue
+            ring=Pixel[start,minimum(neighbours[start])]
+            while length(ring)<length(todo)
+                a,b=neighbours[last(ring)]
+                push!(ring,ring[end-1]==a ? b : a)
+            end
+            push!(cycles,(;shape,ring))
+        end
+    end
+    return cycles
+end
+
+function response_sources(trials,ref,command)
+    ids=Int[]
+    1<=command[1]<=6 || return ids
+    for i in reverse(eachindex(trials))
+        trial=trials[i]
+        sample=trial.sample
+        sample.event_id==ref && 1<=sample.action<=6 || break
+        pattern=isnothing(trial.effects) ? nothing : trial.effects.pattern
+        (!isnothing(pattern) && (pattern.boundary!=:continuous ||
+            any(w->w.alignment!=:aligned,pattern.windows))) && break
+        size(sample.before)==size(sample.after) || break
+        action_key(trial.action)==command && push!(ids,i)
+        ref=sample.before_id
+    end
+    return reverse!(ids)
+end
+
+# A live run owns this index. Entries are keyed by the identity of retained,
+# immutable public frames. A replay can reconstruct it from scratch.
+function response_index!(index,frame)
+    return get!(index,frame) do
+        boxes=response_rectangles(frame)
+        (;boxes,roles=response_role_index(boxes))
+    end
+end
+
+function response_examples(trials,ids,index)
+    return map(ids) do i
+        s=trials[i].sample
+        pre=response_index!(index,s.before)
+        post=response_index!(index,s.after)
+        (;s.event_id,s.before,s.after,pre=pre.boxes,post=post.boxes,roles=pre.roles,later=post.roles)
+    end
+end
+
+# Identify the actual pre-occlusion colours from the continuous public
+# suffix. A prior role template by itself is not a record of those colours.
+function response_underlay(trials,ref,b,index)
+    x,y,w,h,c=b
+    for t in Iterators.reverse(trials)
+        s=t.sample
+        s.event_id==ref && 1<=s.action<=6 && size(s.after)==size(s.before) || break
+        pat=isnothing(t.effects) ? nothing : t.effects.pattern
+        !isnothing(pat) && (pat.boundary!=:continuous || any(v->v.alignment!=:aligned,pat.windows)) && break
+        response_rect_value(s.after,x,y,w,h)==c || break
+        ref=s.before_id
+        field=@view s.before[y+1:y+h,x+1:x+w]
+        all(==(c),field) && continue
+        any(==(c),field) && break
+        prior=get(response_index!(index,s.before).roles,b[3:5],nothing)
+        isnothing(prior) && break
+        return (;source=s.event_id,field)
+    end
+    return nothing
+end
+
+# Partition the candidate role by the actual input at its destination.
+# Recognize a negative outcome only if the same bound role was observed
+# to stay. Record absent or ambiguous roles separately.
+function response_motion(examples,trials,ref,frame,roles,key,shift,index)
+    b=roles[key]
+    x,y,w,h,c=b
+    dx,dy=shift
+    u,v=x+dx,y+dy
+    0<=u && u+w<=size(frame,2) && 0<=v && v+h<=size(frame,1) || return nothing
+    function contact(f,r)
+        i,j=r[1]+dx,r[2]+dy
+        0<=i && i+w<=size(f,2) && 0<=j && j+h<=size(f,1) || return nothing
+        return vec(copy(@view f[j+1:j+h,i+1:i+w]))
+    end
+    site=contact(frame,b)
+    support=String[]
+    stopped=String[]
+    unknown=String[]
+    disagreement=false
+    modes=Set{String}()
+    colors=Set{Int}()
+    for a in examples
+        prior=get(a.roles,key,nothing)
+        after=get(a.later,key,nothing)
+        if isnothing(prior) || isnothing(after)
+            push!(unknown,a.event_id)
+            !isnothing(prior) && contact(a.before,prior)==site && push!(modes,"unknown")
+            continue
+        end
+        delta=after[1:2].-prior[1:2]
+        if delta==shift
+            push!(support,a.event_id)
+            contact(a.before,prior)==site && push!(modes,"move")
+            value=response_rect_value(a.after,prior[1:4]...)
+            isnothing(value) || push!(colors,value)
+        elseif delta==(0,0)
+            push!(stopped,a.event_id)
+            contact(a.before,prior)==site && push!(modes,"hold")
+        else
+            disagreement=true
+            contact(a.before,prior)==site && push!(modes,"unknown")
+        end
+    end
+    isempty(support) && return nothing
+    # Do not extrapolate a contradicted shift over a new contact class.
+    mode="move"
+    if !isempty(stopped) || disagreement
+        mode=length(modes)==1 ? only(modes) : "unknown"
+    end
+    writes=ResponseWrite[]
+    underlay=nothing
+    if mode=="move"
+        coverage=response_underlay(trials,ref,b,index)
+        if isnothing(coverage)
+            # Use a uniform, witnessed reveal as a testable prediction only.
+            length(colors)==1 || return nothing
+            response_box_writes!(writes,frame,b,only(colors))
+        else
+            underlay=coverage.source
+            for i in 1:w,j in 1:h
+                push!(writes,(x+i-1,y+j-1,c,Int(coverage.field[j,i])))
+            end
+        end
+        response_box_writes!(writes,frame,(u,v,w,h),c)
+    end
+    return (;kind="translation",box=b,shift,mode,underlay,support,stopped,unknown,writes)
+end
+
+# A port program maps two reads to one output. A one-read leaf has no
+# dependence on the sibling. A collision on both keys rejects the program.
+function slot_dictionary(call)
+    values=Dict{Tuple{Int,Union{Nothing,Int}},Int}()
+    for (a,b,y) in zip(call.first,call.secondaries,call.targets)
+        get!(values,(a,b),y)==y || return nothing
+    end
+    return values
+end
+
+function read_slot_dictionary(values,first,second;trace=nothing,source=nothing)
+    isnothing(values) && return nothing
+    result=Int[]
+    secondary=Int[]
+    for (i,x) in enumerate(first)
+        value=get(values,(x,nothing),nothing)
+        if isnothing(value)
+            push!(secondary,i)
+            value=get(values,(x,second(i)),nothing)
+            if isnothing(value)
+                isnothing(trace) || push!(trace,(;source,through=i,secondary,stop="absent_pair"))
+                return nothing
+            end
+        end
+        push!(result,value)
+    end
+    isnothing(trace) || push!(trace,(;source,through=length(result),secondary,stop="complete"))
+    return (;result,secondary)
+end
+
+function slot_reads(frame,ring,offset)
+    n=length(ring)
+    function at(i)
+        x,y=ring[mod1(i+offset,n)]
+        return Int(frame[y+1,x+1])
+    end
+    return at
+end
+
+function slot_call(a,ring,direction,swap)
+    target=map(slot_reads(a.after,ring,0),eachindex(ring))
+    first=map(slot_reads(a.before,ring,swap ? direction : 0),eachindex(ring))
+    return observe_reads(first,target,slot_reads(a.before,ring,swap ? 0 : direction))
+end
+
+# Competing equality programs remain visible. Admit a program only when
+# independently equivalent to the read contract on all equality types.
+function slot_route(a,ring,direction)
+    call=slot_call(a,ring,direction,false)
+    paired=slot_call(a,ring,direction,true)
+    model=learn_read_relation((call,paired))
+    passing=filter(p->certified_collision(merge(model,(minimal=[p],))),model.minimal)
+    known=Tuple{Int,Int}[(v,y) for (v,y) in zip(call.secondaries,call.targets) if !isnothing(v)]
+    hidden=findall(!,call.paid)
+    plan=length(passing)==1 ? reread_plan(known,length(hidden),length(known)) : nothing
+    order=reread_decision(i->call.targets[hidden[i]],plan)
+    return (;training=a.event_id,paid=findall(call.paid),other=findall(paired.paid),
+        alternatives=model.minimal,certified=length(passing)==1 ? only(passing).mask : nothing,plan,order)
+end
+
+function slot_evaluation(call,rows,ring,direction,frame,swap)
+    values=slot_dictionary(call)
+    reads=NamedTuple[]
+    function lookup(im,source)
+        h=slot_reads(im,ring,swap ? direction : 0)
+        return read_slot_dictionary(values,(h(i) for i in eachindex(ring)),
+            slot_reads(im,ring,swap ? 0 : direction);trace=reads,source)
+    end
+    result=lookup(frame,nothing)
+    status=isnothing(values) ? "collision" : isnothing(result) ? "new_input" : "fitted"
+    if !isnothing(result)
+        for a in @view(rows[1:end-1])
+            old=lookup(a.before,a.event_id)
+            if isnothing(old) || old.result!=map(slot_reads(a.after,ring,0),eachindex(ring))
+                status="history_conflict"
+                break
+            end
+        end
+    end
+    return (;status,result,reads)
+end
+
+# Training and routing use only completed examples. The proposed order
+# is frozen BEFORE reading the next historical table. The dispatch itself
+# has no access to its own targets. A paired reconstruction is a separate
+# cost, never treated as a saved read or a second intervention.
+function fit_slot_direction(rows,ring,direction,frame;route=true)
+    previous=length(rows)>1 ? rows[end-1] : nothing
+    proposal=isnothing(previous) ? nothing : slot_route(previous,ring,direction)
+    swap=route && !isnothing(proposal) && !isnothing(proposal.order) && proposal.order.swap===true
+    lastrow=last(rows)
+    call=slot_call(lastrow,ring,direction,swap)
+    primary=slot_evaluation(call,rows,ring,direction,frame,swap)
+    count_work!("operator_training_second",count(call.paid))
+    count_work!("operator_training_first",length(call.first))
+    count_work!("operator_route_swaps",Int(swap))
+    # A functional dependency on the historical pair does not imply
+    # identical extrapolation when the current pair has never occurred.
+    compared=slot_call(lastrow,ring,direction,!swap)
+    paired=slot_evaluation(compared,rows,ring,direction,frame,!swap)
+    count_work!("operator_paired_second",count(compared.paid))
+    (primary.status=="collision")== (paired.status=="collision") ||
+        error("Order changed a functional dependency")
+    conflict=primary.status==paired.status=="fitted" && primary.result.result!=paired.result.result
+    status=conflict ? "order_conflict" : primary.status
+    return (;direction,proposal,swap,training=lastrow.event_id,paid=findall(call.paid),
+        paired_paid=findall(compared.paid),status,primary.result,primary.reads,paired)
+end
+
+function cycle_programs(examples,frame,boxes;route=true)
+    lastrow=last(examples)
+    current=Set(b[1:4] for b in boxes)
+    candidates=NamedTuple[]
+    for (;shape,ring) in response_cycles(lastrow.pre,lastrow.post)
+        all(p->(p...,shape...) in current,ring) || continue
+        any(p->lastrow.before[p[2]+1,p[1]+1]!=lastrow.after[p[2]+1,p[1]+1],ring) || continue
+        rows=filter(examples) do a
+            all(p->!isnothing(response_rect_value(a.before,p...,shape...)) &&
+                !isnothing(response_rect_value(a.after,p...,shape...)),ring)
+        end
+        attempts=[fit_slot_direction(rows,ring,d,frame;route) for d in (-1,1)]
+        outcomes=unique([a.result.result for a in attempts if a.status=="fitted"])
+        mode=length(outcomes)==1 && all(a->a.status!="order_conflict",attempts) ? "copy" : "unknown"
+        writes=ResponseWrite[]
+        if mode=="copy"
+            for (p,c) in zip(ring,only(outcomes))
+                response_box_writes!(writes,frame,(p...,shape...),c)
+            end
+        end
+        push!(candidates,(;kind="cycle",shape,ring,mode,attempts,writes))
+    end
+    return candidates
+end
+
+function operator_parts(examples,frame,trials,before,index;route=true)
+    (;boxes,roles)=response_index!(index,frame)
+    parts=cycle_programs(examples,frame,boxes;route)
+    # A stable slot permutation has a different binding from moving a
+    # unique rectangle. Do not reinterpret one of its colours as a mover.
+    slots=Set((p...,part.shape...) for part in parts for p in part.ring)
+    source=last(examples)
+    for r in eroded_strips(source.pre,source.post,source.after)
+        matches=[b for b in boxes if strip_match(r.b,b,r.k)]
+        length(matches)==1 || continue
+        box=only(matches)
+        box[r.k<=2 ? 3 : 4]>=r.n || continue
+        writes=ResponseWrite[]
+        response_box_writes!(writes,frame,strip_box(box,r.k,r.n),r.value)
+        push!(parts,(;kind="strip",box,edge=r.k,size=r.n,color=r.value,mode="advance",writes))
+    end
+    done=Set{NTuple{3,Int}}()
+    for a in Iterators.reverse(examples),key in sort!(collect(keys(a.roles)))
+        key in done && continue
+        pre,post,now=a.roles[key],get(a.later,key,nothing),get(roles,key,nothing)
+        any(isnothing,(pre,post,now)) && continue
+        pre[1:4] in slots && continue
+        shift=post[1:2].-pre[1:2]
+        abs(shift[1])<key[1] && abs(shift[2])<key[2] && continue
+        push!(done,key)
+        part=response_motion(examples,trials,before,frame,roles,key,shift,index)
+        isnothing(part) || push!(parts,part)
+    end
+    return parts
+end
+
+function freeze_response_operator(trials,before,frame,action;route=true,index=IdDict())
+    command=action_key(action)
+    ids=response_sources(trials,before,command)
+    examples=response_examples(trials,ids,index)
+    parts=isempty(ids) ? NamedTuple[] : operator_parts(examples,frame,trials,before,index;route)
+    if isempty(parts) && !isempty(ids) && all(a->a.before==a.after && a.before==frame,examples)
+        push!(parts,(kind="same_image",mode="hold",writes=ResponseWrite[]))
+    end
+    sites=Set{Pixel}()
+    overlap=false
+    for p in parts,w in p.writes
+        point=w[1:2]
+        overlap |= point in sites
+        push!(sites,point)
+    end
+    status=command[1]==7 ? "isolated" : isempty(ids) ? "unseen" : isempty(parts) ? "unbound" :
+        overlap ? "overlap" : any(p->p.mode=="unknown",parts) ? "partial" : "forecast"
+    return (;version=RESPONSE_OPERATOR_VERSION,before,command,sources=[a.event_id for a in examples],
+        status,parts)
+end
+
+function settle_response_operator(contract,prior,entry,pattern)
+    contract.version==RESPONSE_OPERATOR_VERSION && contract.before==pattern.before==prior.event["event_id"] &&
+        contract.command==action_key(entry.event["action"]) &&
+        pattern.event==entry.event["event_id"] || error("Unbound response operator")
+    before=last(prior.observation.frames)
+    after=last(entry.observation.frames)
+    continuous=pattern.boundary==:continuous && all(w->w.alignment==:aligned,pattern.windows)
+    actual=continuous ? response_edits(before,after) : nothing
+    ready=contract.status=="forecast"
+    # A partial or conflicting proposal cannot contribute a joint prediction.
+    correct=predicted=0
+    part_results=map(contract.parts) do p
+        if !continuous || p.mode=="unknown"
+            return (;status=continuous ? "undecided" : "boundary",correct=nothing)
+        end
+        good=count(p.writes) do w
+            x,y,old,new=w
+            before[y+1,x+1]==old && old!=new || error("Wrong preimage in response operator")
+            after[y+1,x+1]==new
+        end
+        agrees=good==length(p.writes)
+        if p.kind=="translation" && p.mode=="hold"
+            agrees=response_rect_value(after,p.box[1:4]...)==p.box[5]
+        elseif p.kind=="same_image"
+            agrees=isempty(actual)
+        elseif p.kind=="cycle"
+            colors=first(a.result.result for a in p.attempts if a.status=="fitted")
+            agrees=all(response_rect_value(after,point...,p.shape...)==c for (point,c) in zip(p.ring,colors))
+        end
+        if ready
+            predicted+=length(p.writes)
+            correct+=good
+        end
+        return (;status=agrees ? "supported" : "refuted",correct=good)
+    end
+    score=if continuous && ready
+        (;predicted,correct,extra=predicted-correct,missed=length(actual)-correct)
+    end
+    status=!continuous ? "boundary" : !ready ? "abstained" :
+        predicted==correct==length(actual) && all(r->r.status=="supported",part_results) ? "supported" : "refuted"
+    return (;event=pattern.event,status,changed=continuous ? length(actual) : nothing,score,parts=part_results)
+end
+
+# This timing includes generation, proof search and both pure paths. The
+# allocation counter is process-wide. Neither enters the dispatch digest.
+function measured_response_operator(trials,before,frame,action,index)
+    work=@timed freeze_response_operator(trials,before,frame,action;index)
+    count_work!("operator_freeze_ns",round(Int,work.time*1e9))
+    count_work!("operator_freeze_allocated_bytes",work.bytes)
+    count_work!("operator_parts",length(work.value.parts))
+    return work.value
+end

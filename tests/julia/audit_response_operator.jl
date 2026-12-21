@@ -1,0 +1,42 @@
+# Read-only rolling-origin check. The callback receives the executed
+# command but the response is not opened until after the prediction.
+module OperatorReplay
+include("audit_partial_public_queries.jl")
+function replay(public,limit)
+    game=pinned_source(public)
+    trials=NamedTuple[]
+    prior=nothing
+    prediction=ablation=nothing
+    function before_action(cmd)
+        cmd.action["id"]==0 && return
+        input=(trials,cmd.before,last(prior.observation.frames),cmd.action)
+        prediction=T.freeze_response_operator(input...)
+        ablation=T.freeze_response_operator(input...;route=false)
+    end
+    each_receipt(public,limit;before_action) do entry
+        action=entry.event["action"]
+        if action["id"]==0
+            empty!(trials)
+        else
+            pattern=T.receipt_pattern(prior,entry)
+            check=T.settle_response_operator(prediction,prior,entry,pattern)
+            alternative=T.settle_response_operator(ablation,prior,entry,pattern)
+            println(T.JSON.json((;game,action,prediction,check,alternative,
+                removed=[(;p.kind,p.mode,paid=[a.paid for a in get(p,:attempts,())]) for p in ablation.parts])))
+            flush(stdout)
+            if pattern.boundary==:continuous && action["id"]!=7 && entry.observation.state=="NOT_FINISHED"
+                sample=(;event_id=pattern.event,before_id=pattern.before,action=action["id"],
+                    before=last(prior.observation.frames),after=last(entry.observation.frames))
+                push!(trials,(;sample,action,effects=(;pattern)))
+            else
+                empty!(trials)
+            end
+        end
+        prior=entry
+    end
+end
+if abspath(PROGRAM_FILE)==@__FILE__
+    limit=parse(Int,first(ARGS))
+    foreach(p->replay(p,limit),ARGS[2:end])
+end
+end
