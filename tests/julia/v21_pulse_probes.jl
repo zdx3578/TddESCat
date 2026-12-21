@@ -243,6 +243,17 @@ end
     end
     @test !colored(predict(b[2:end],10))
     @test !colored(predict(b,11))
+    multiple=issued(b,2,5)
+    again=predict(multiple,6)
+    @test again.status=="forecast" && first(again.parts).color==5
+    @test first(again.parts).sources==["r3"] && again.scope==["r1","r2","r3"]
+    @test !colored(predict(multiple,2)) # no outgoing edge from 5
+    @test !colored(predict(issued(multiple,6,7),10)) # contradictory 4→5 and 4→7
+    open_path=issued(issued(multiple,2,6),6,5)
+    @test first(predict(open_path,6).parts).color==6
+    @test !colored(predict(open_path,2))
+    @test first(predict(issued(open_path,2,7),10).parts).color==4
+    @test !colored(predict(issued(b,2,5;extra=true),6))
     alternating=issued(issued(a,6,4;tick=0),10,4)
     moving=predict(alternating,14)
     @test [p.kind for p in moving.parts]==["recolor","clock"]

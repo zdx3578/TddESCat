@@ -102,8 +102,10 @@ function repeated_repaint(rows,current,point,parts)
     shape=original[i][3:5]
     members=Dict(pulse_center(b)=>b for b in original if b[3:5]==shape)
     length(members)>=2 || return nothing
-    seed=last(shape)
-    marked=tick=nothing
+    # A witnessed successor is a partial function of the old pigment.
+    # No inverse, last-to-first edge or order from a visible legend is implied.
+    successor=Dict{Int,Int}()
+    tick=nothing
     # The same surface operation can accompany a clock with both
     # advancing and stationary exposures. Test the existing forecast
     # against every residual, never fit its next value to this click.
@@ -124,8 +126,7 @@ function repeated_repaint(rows,current,point,parts)
         length(r.edits)>=w*h && b in r.left.boxes || return nothing
         color=response_rect_value(r.after,x,y,w,h)
         (isnothing(color) || color==from) && return nothing
-        isnothing(marked) && (marked=color)
-        color==(from==seed ? marked : seed) || return nothing
+        get!(successor,from,color)==color || return nothing
         next=(x,y,w,h,color)
         next in r.right.boxes || return nothing
         residual=[e for e in r.edits if !(x<=e[1]<x+w && y<=e[2]<y+h)]
@@ -151,7 +152,7 @@ function repeated_repaint(rows,current,point,parts)
     end
     length(touched)>=2 && haskey(mapping,box[5]) || return nothing
     all(in(Set(current.boxes)),values(members)) || return nothing
-    color=box[5]==seed ? marked : seed
+    color=successor[box[5]]
     return (;box,color,sources=mapping[box[5]],scope=support,tick,clock=variable ? only(clocks) : nothing)
 end
 

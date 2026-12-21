@@ -266,6 +266,18 @@ class PulseProbe(unittest.TestCase):
         self.assertEqual(reverse["scope"], ["r1", "r2", "r3"])
         self.assertEqual(reverse["parts"][0]["sources"], ["r3"])
         self.assertEqual(reverse["parts"][0]["writes"], [(i, j, 4, 7) for i in range(5, 8) for j in range(2, 5)])
+        multiple = step(b, 2, 5)
+        again = predict(multiple, 6, 40)
+        self.assertEqual(again["status"], "forecast")
+        self.assertEqual(again["parts"][0]["color"], 5)
+        self.assertEqual(again["parts"][0]["sources"], ["r3"])
+        self.assertEqual(again["scope"], ["r1", "r2", "r3"])
+        open_path = step(step(multiple, 2, 6), 6, 5)
+        self.assertEqual(predict(open_path, 6, 40)["parts"][0]["color"], 6)
+        self.assertEqual(predict(step(open_path, 2, 7), 10, 40)["parts"][0]["color"], 4)
+        for result in (predict(multiple, 6, 39), predict(multiple, 2, 40), predict(open_path, 2, 40),
+                       predict(step(multiple, 6, 7), 10, 40), predict(step(b, 2, 5, extra=True), 6, 40)):
+            self.assertNotIn("recolor", [p["kind"] for p in result["parts"]])
         alternating = step(step(a, 6, 4, tick=0), 10, 4)
         proposal = predict(alternating, 14, 36)
         self.assertEqual([r["kind"] for r in proposal["parts"]], ["recolor", "clock"])

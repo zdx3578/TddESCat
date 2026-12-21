@@ -195,8 +195,8 @@ def guided_probes(history):
     return selected
 
 
-def repeated_repaint(history, screen, point, clocks=()):
-    """Rebuild a two-color transition table independently from the whole prefix."""
+def repeated_repaint(history, screen, point, clocks=(), *, multicolor=False):
+    """Reconstruct all witnessed edges. Earlier contracts permit two pigments only."""
     def center(box):
         x, y, w, h = box[:4]
         return x+(w-1)//2, y+(h-1)//2
@@ -216,6 +216,7 @@ def repeated_repaint(history, screen, point, clocks=()):
     varying = False
     outcomes = defaultdict(list)
     colors = {target[-1]}
+    edges = defaultdict(set)
     for event, cmd, a, b in history:
         pt = cmd[1:]
         if cmd[0] != 6 or pt not in family:
@@ -229,7 +230,8 @@ def repeated_repaint(history, screen, point, clocks=()):
         if not (match := _paint_and_tick(a, b, box, value)):
             return
         colors.add(value)
-        if len(colors) > 2:
+        edges[box[-1]].add(value)
+        if len(edges[box[-1]]) != 1 or (not multicolor and len(colors) > 2):
             return
         effect, = match
         varying |= bool(events) and tick != effect
@@ -242,7 +244,7 @@ def repeated_repaint(history, screen, point, clocks=()):
     current = family[point]
     if len(witnessed) < 2 or current[-1] not in outcomes or not set(family.values()) <= set(screen.boxes):
         return
-    color, = colors - {current[-1]}
+    color, = edges[current[-1]]
     clock = None
     if varying:
         compatible = []
@@ -259,7 +261,7 @@ def repeated_repaint(history, screen, point, clocks=()):
     return current, dict(color=color, sources=outcomes[current[-1]]), tick, events, clock
 
 
-def repaint_response(parts, history, screen, command, *, fresh=True, repeat=False, variable=False):
+def repaint_response(parts, history, screen, command, *, fresh=True, repeat=False, variable=False, multicolor=False):
     if command[0] != 6 or any(p["kind"] not in {"strip", "clock", "same_image"} for p in parts):
         return
     rule = repaint_rule(history) if fresh else None
@@ -269,7 +271,8 @@ def repaint_response(parts, history, screen, command, *, fresh=True, repeat=Fals
         if (target := remaining.get(command[1:])) not in screen.boxes:
             return
         scope = [*experiment["sources"], *transform["sources"]]
-    elif repeat and (effect := repeated_repaint(history, screen, command[1:], parts if variable else ())):
+    elif repeat and (effect := repeated_repaint(history, screen, command[1:], parts if variable else (),
+                                                multicolor=multicolor)):
         target, transform, tick, scope, clock = effect
     else:
         return
