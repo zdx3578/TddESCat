@@ -100,3 +100,52 @@ def measured_base(q, row, raw):
     if row["agreement"] != status or row["status"] != status:
         raise ValueError("Published base output disagrees with its observed value")
     return status
+
+
+def pending_concrete_effect(contract, decision, event, prediction, endpoints):
+    """An unbound relation probe can certify a pending request, never its satisfaction.
+
+    The selected relation task supplies the transition ports only to
+    contracts with the same intent. A co-served question about the very
+    same command must not borrow another task's endpoint readings.
+    """
+    from scripts.v14_public_validation import semantic_digest
+
+    action = event["action"]
+    subject = contract["subject"]
+    reason = contract["reason"]
+    if (contract["source"] != "relation" or reason != "test_concrete_effect" or not isinstance(subject, list)
+            or len(subject) != 5 or subject[4] is not None or subject[2] != [] or not subject[3]
+            or contract.get("model") is not None or set(contract) != {
+                "source", "reason", "subject", "action", "question", "before_ref", "queries", "model"}):
+        return None
+    command = [action["id"], action.get("x", -1), action.get("y", -1)]
+    domain = [reason, command, [], subject[3], [], None, None]
+    key = semantic_digest(["relation", domain])
+    arbitration = decision["task_arbitration"]
+    offers = [p for p in arbitration["candidates"] if p["question"] == key]
+    if (subject[:2] != [reason, command] or not isinstance(subject[3], list)
+            or any(not isinstance(k, str) or len(k) != 64 for k in subject[3])
+            or subject[3] != sorted(set(subject[3])) or contract["question"] != key
+            or contract["before_ref"] != event["before_ref"] or key not in arbitration["served"]
+            or contract["action"] != action or prediction["predicted_values"].get("question-" + key) != contract
+            or len(offers) != 1 or offers[0]["control"] is not False or offers[0]["ready"] is not True
+            or "scientific_question" in offers[0] or any(offers[0][k] != contract[k] for k in
+                                                       ("source", "reason", "subject", "action"))):
+        raise ValueError("Unbound relation probe differs from the paid command or frozen producer")
+    task = decision.get("public_relation_task") or {}
+    if task.get("intent") == reason:
+        if task["action"] != action or subject[3] != sorted({r["producer"] for r in task["contracts"]}):
+            return None
+        ports = {q["query_ref"]: (t["key"], t["version"]) for t in task.get("transitions", ())
+                 for q in t.get("query_refs", ())}
+        if contract["queries"] != sorted(ports):
+            raise ValueError("Unbound relation probe omitted or reassigned a transition port")
+        if not ports.keys() <= endpoints.keys():
+            return None
+        for ref, identity in ports.items():
+            if (endpoints[ref]["key"], endpoints[ref]["version"]) != identity:
+                raise ValueError("Endpoint reading belongs to a different transition")
+    elif contract["queries"] or any(p.get("question") == key for p in decision["adopted_proofs"]):
+        return None
+    return "pending", "requires_further_evidence" if contract["queries"] else "needs_observation"

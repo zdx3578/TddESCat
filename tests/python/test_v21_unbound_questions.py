@@ -132,3 +132,59 @@ class NumericQuestionReadings(unittest.TestCase):
         for change in (dict(status="supported"), dict(joint_status="established"), dict(raw_effect=False), dict(actual=0)):
             with self.assertRaises(ValueError):
                 missing_count(q, dict(r, **change), scope)
+
+
+class PendingConcreteEffects(unittest.TestCase):
+    def data(self, selected=True):
+        from scripts.v14_public_validation import semantic_digest
+
+        reason = "test_concrete_effect"
+        subject = [reason, [1, -1, -1], [], ["a"*64], None]
+        key = semantic_digest(["relation", [*subject[:4], [], None, None]])
+        action = dict(id=1)
+        offer = dict(question=key, subject=subject, reason=reason, action=action, source="relation")
+        contract = dict(offer, before_ref="b", queries=["q"] if selected else [], model=None)
+        transition = dict(key="parent", version="v", query_refs=[dict(query_ref="q")])
+        task = dict(intent=reason if selected else "probe_blocked_query", action=action, transitions=[transition],
+                    contracts=[dict(producer="a"*64)] if selected else [])
+        decision = dict(question_contracts=[contract], adopted_proofs=[], public_relation_task=task,
+                        task_arbitration=dict(candidates=[dict(offer, ready=True, control=False)], served=[key]))
+        row = dict(event="e", source="relation", before_ref="b", question=key, action=action,
+                   queries=contract["queries"], attempted=True, status="pending",
+                   reason="requires_further_evidence" if selected else "needs_observation")
+        prediction = dict(predicted_values={"question-"+key: deepcopy(contract)})
+        args = [decision, dict(question_settlement=dict(questions=[row])),
+                dict(event_id="e", action=action, before_ref="b"), dict(available_actions=[1]), {},
+                [dict(query="q", key="parent", version="v")], []]
+        return key, args, prediction
+
+    def test_a_shared_action_cannot_claim_another_producers_ports(self):
+        for selected in (True, False):
+            key, args, prediction = self.data(selected)
+            self.assertEqual(checked_question_outcomes(*args, prediction=prediction),
+                             {key: ("pending", "requires_further_evidence" if selected else "needs_observation")})
+            args[5].clear()
+            self.assertEqual(bool(checked_question_outcomes(*args, prediction=prediction)), not selected)
+            if not selected:
+                args[0]["adopted_proofs"] = [dict(question=key)]
+                self.assertEqual(checked_question_outcomes(*args, prediction=prediction), {})
+
+    def test_requires_prior_contract_original_transition_and_pending_status(self):
+        for path, val in (
+                ([0, "task_arbitration", "candidates", 0, "control"], True),
+                ([0, "task_arbitration", "served"], []),
+                ([0, "public_relation_task", "transitions", 0, "query_refs"], []),
+                ([1, "question_settlement", "questions", 0, "status"], "resolved"),
+                ([5, 0, "version"], "other")):
+            with self.subTest(path=path):
+                key, args, prediction = self.data()
+                obj = args
+                for k in path[:-1]:
+                    obj = obj[k]
+                obj[path[-1]] = val
+                with self.assertRaises(ValueError):
+                    checked_question_outcomes(*args, prediction=prediction)
+        key, args, prediction = self.data()
+        prediction["predicted_values"].clear()
+        with self.assertRaises(ValueError):
+            checked_question_outcomes(*args, prediction=prediction)

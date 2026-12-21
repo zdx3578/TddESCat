@@ -7991,6 +7991,11 @@ def checked_question_outcomes(decision, check, event, prior, response, endpoint_
                                              *ordered_controls,decision_at,check_at)
         elif (c.get("public_query") or {}).get("kind") == "ordered_control":
             raise ValueError("Unexpected ordered preparation in a different service or session")
+        elif (source == "relation" and c["reason"] == "test_concrete_effect" and legal
+              and prediction is not None and "public_query" not in c and "scientific_question" not in c):
+            from scripts.v21_question_readings import pending_concrete_effect
+
+            expected = pending_concrete_effect(c, decision, event, prediction, endpoints)
         elif source == "relation" and c["reason"] == "probe_blocked_query":
             expected = query_answers[c["question"]]
         elif source == "relation" and c["reason"] == "test_joint_role_method":
