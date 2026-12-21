@@ -68,8 +68,6 @@ function guide_alphabet(template,regions,boxes)
     markers=Set(r.marker for r in regions)
     length(markers)>=2 || return nothing
     required=union(markers,Set(b[5] for r in regions for b in r.peers))
-    index=Dict(b[1:4]=>b for b in boxes)
-    options=Vector{ResponseBox}[]
     w,h=template.tile
     function separate(b)
         return all(regions) do r
@@ -78,6 +76,12 @@ function guide_alphabet(template,regions,boxes)
             b[1]>=u || b[2]>=v || b[1]+b[3]<=x || b[2]+b[4]<=y
         end
     end
+    return distinct_alphabet(boxes,required,separate)
+end
+
+function distinct_alphabet(boxes,required,separate)
+    index=Dict(b[1:4]=>b for b in boxes)
+    options=Vector{ResponseBox}[]
     for b in boxes,step in ((b[3],0),(0,b[4]))
         start=b[1:2]
         cell(pt)=(pt...,b[3],b[4])

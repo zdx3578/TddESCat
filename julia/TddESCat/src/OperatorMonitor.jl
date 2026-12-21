@@ -278,7 +278,7 @@ end
 # Price only the additional commands actually selected by a frozen
 # comparison. Repeated alternatives share one prediction. A change of
 # question with the same command does not need a new operator call.
-function review_forecasts(memory,contract,arb,trials,frame,index)
+function review_forecasts(memory,contract,arb,trials,frame,index;previous_repaint=nothing)
     isnothing(arb) && return nothing
     comparison=response_field(arb,:comparison)
     choice=response_field(arb,:choice)
@@ -300,7 +300,7 @@ function review_forecasts(memory,contract,arb,trials,frame,index)
         if changed
             found=findfirst(p->p.prediction.command==key,alternatives)
             if isnothing(found)
-                prediction=measured_response_operator(trials,contract.before,frame,action,index)
+                prediction=measured_response_operator(trials,contract.before,frame,action,index;previous_repaint)
                 judgment=freeze_operator_judgment(memory,prediction)
                 push!(alternatives,(;prediction,judgment,unissued_outcome=nothing))
                 slot=length(alternatives)
@@ -330,13 +330,13 @@ function review_forecasts(memory,contract,arb,trials,frame,index)
     return (;version=1,decisions,alternatives)
 end
 
-function paired_operator_judgment(memory,contract,comparison,trials,frame,index;arbitration=nothing)
+function paired_operator_judgment(memory,contract,comparison,trials,frame,index;arbitration=nothing,previous_repaint=nothing)
     result=freeze_operator_judgment(memory,contract)
-    reviews=review_forecasts(memory,contract,arbitration,trials,frame,index)
+    reviews=review_forecasts(memory,contract,arbitration,trials,frame,index;previous_repaint)
     isnothing(reviews) || (result=merge(result,(;reviews)))
     motion=get(something(comparison,(;)),:motion_experiment,nothing)
     if !isnothing(motion)
-        previous=measured_response_operator(trials,contract.before,frame,motion.without.action,index)
+        previous=measured_response_operator(trials,contract.before,frame,motion.without.action,index;previous_repaint)
         previous.command!=contract.command && motion.changed_command || error("Unchanged motion experiment")
         alternative=(;prediction=previous,judgment=freeze_operator_judgment(memory,previous),unissued_outcome=nothing)
         result=merge(result,(without_motion=alternative,))
@@ -345,7 +345,7 @@ function paired_operator_judgment(memory,contract,comparison,trials,frame,index;
     isnothing(exp) && return result
     # This is a pure prediction on the original input, with no simulated
     # receipt and no write to the learning or service ledgers.
-    original=measured_response_operator(trials,contract.before,frame,exp.without.action,index)
+    original=measured_response_operator(trials,contract.before,frame,exp.without.action,index;previous_repaint)
     original.command!=contract.command && exp.changed_command || error("Unchanged observation experiment")
     return merge(result,(without=freeze_operator_judgment(memory,original),without_operator=original,unissued_outcome=nothing))
 end

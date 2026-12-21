@@ -94,7 +94,7 @@ end
 # A new scene need not repeat the transient which located the first
 # object. Generalize across actual contacts only when the whole class
 # can be followed from its original image. Keep directions separate.
-function repeated_repaint(rows,current,point,parts)
+function repeated_repaint(rows,current,point,parts;lookup=nothing)
     length(rows)>=2 || return nothing
     original=first(rows).left.boxes
     i=findfirst(b->pulse_center(b)==point,original)
@@ -150,18 +150,23 @@ function repeated_repaint(rows,current,point,parts)
     if variable
         length(clocks)==1 && any(iszero,only(clocks).loss) || return nothing
     end
-    length(touched)>=2 && haskey(mapping,box[5]) || return nothing
-    all(in(Set(current.boxes)),values(members)) || return nothing
-    color=successor[box[5]]
-    return (;box,color,sources=mapping[box[5]],scope=support,tick,clock=variable ? only(clocks) : nothing)
+    length(touched)>=2 && all(in(Set(current.boxes)),values(members)) || return nothing
+    clock=variable ? only(clocks) : nothing
+    if !haskey(mapping,box[5])
+        point in touched && shape[3]!=box[5] || return nothing
+        precedent=transfer_repaint(lookup,shape[3],box,values(members),current.boxes)
+        isnothing(precedent) && return nothing
+        return (;box,precedent.color,sources=[precedent.advance],scope=support,tick,clock,precedent)
+    end
+    return (;box,color=successor[box[5]],sources=mapping[box[5]],scope=support,tick,clock)
 end
 
-function repaint_response!(parts,rows,frame,command,index;fresh=true)
+function repaint_response!(parts,rows,frame,command,index;fresh=true,lookup=nothing)
     command[1]==6 && length(rows)>=2 && all(p->p.kind in ("clock","strip","same_image"),parts) || return nothing
     current=response_index!(index,frame)
     law=fresh ? pulse_repaint(rows) : nothing
     point=command[2:3]
-    clock=nothing
+    clock=precedent=nothing
     if !isnothing(law) && haskey(law.members,point)
         box=law.members[point]
         box in current.boxes || return nothing
@@ -169,13 +174,15 @@ function repaint_response!(parts,rows,frame,command,index;fresh=true)
         tick=law.tick
         scope=[law.experiment.sources;sources]
     else
-        rule=repeated_repaint(rows,current,point,parts)
+        rule=repeated_repaint(rows,current,point,parts;lookup)
         isnothing(rule) && return nothing
         (;box,color,sources,scope,tick,clock)=rule
+        precedent=get(rule,:precedent,nothing)
     end
     writes=ResponseWrite[]
     response_box_writes!(writes,frame,box[1:4],color)
     proposal=NamedTuple[(;kind="recolor",mode="replace",box,color,writes,sources)]
+    isnothing(precedent) || (proposal[1]=(;first(proposal)...,precedent))
     if !isnothing(clock)
         push!(proposal,clock)
     elseif !isnothing(tick)

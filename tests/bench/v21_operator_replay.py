@@ -48,7 +48,9 @@ def verify(public, rows, last_command, *, reviews=False):
         prediction = row["prediction"]
 
         def ablate(**flags):
-            return forecast(history.history, event["before_ref"], Screen(prior["frame"][-1]),
+            current = Screen(prior["frame"][-1])
+            current.precedent = history.precedent
+            return forecast(history.history, event["before_ref"], current,
                             tuple(prediction["command"]), version=prediction["version"], **flags)
 
         old = ablate(route=False)
@@ -113,6 +115,13 @@ def verify(public, rows, last_command, *, reviews=False):
                 counts["domain_" + prediction["domain"]["reason"]] += 1
                 counts["without_domain_" + baseline["status"] + "_to_" + row["check"]["status"]] += 1
             require(encoded(baseline) == encoded(row["domain_removed"]), "Invalid contact domain ablation")
+        if prediction["version"] >= 44:
+            baseline = None
+            if any("precedent" in p for p in prediction["parts"]):
+                baseline = settle(ablate(transfer=False), event, prior, response)
+                counts["transferred_repaint"] += 1
+                counts["without_edge_" + baseline["status"] + "_to_" + row["check"]["status"]] += 1
+            require(encoded(baseline) == encoded(row["edge_removed"]), "Invalid repaint transfer ablation")
         session = dict(response_operator_version=prediction["version"])
         decision = dict(query_batch=dict(transfer=False), response_operator=prediction)
         check = dict(response_operator=row["check"])

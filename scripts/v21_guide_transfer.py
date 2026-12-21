@@ -87,6 +87,10 @@ def _alphabets(regions, template, boxes):
         return all(x+w <= u or y+h <= v or x >= u+extent[0] or y >= v+extent[1]
                    for (u, v), _, _, _ in regions.values())
 
+    yield from distinct_alphabets(boxes, required, isolated)
+
+
+def distinct_alphabets(boxes, required, isolated):
     for axis in range(2):
         lines = defaultdict(list)
         for b in boxes:

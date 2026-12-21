@@ -1,7 +1,7 @@
 # Observational hypotheses for the next FINAL public image. Never a
 # control grant. The primitive programs are proposed from actual edits and
 # rebound on current components. Preserve every earlier counterexample.
-const RESPONSE_OPERATOR_VERSION=43
+const RESPONSE_OPERATOR_VERSION=44
 const ResponseBox=NTuple{5,Int} # screen x, y, width, height, colour
 const ResponseWrite=NTuple{4,Int} # x, y, old, new
 
@@ -443,6 +443,7 @@ end
 
 include("PulseProbes.jl")
 include("GuideTransfer.jl")
+include("RepaintTransfer.jl")
 include("ResponseClocks.jl")
 include("StrokeClocks.jl")
 include("ResponseComposites.jl")
@@ -458,7 +459,7 @@ include("SweepProbes.jl")
 include("OperatorMonitor.jl")
 include("ClickDomains.jl")
 
-function freeze_response_operator(trials,before,frame,action;route=true,contacts=true,companions=true,rank_duration=true,repaint=true,shared_clock=true,reversible=true,placement=true,domains=true,index=IdDict())
+function freeze_response_operator(trials,before,frame,action;route=true,contacts=true,companions=true,rank_duration=true,repaint=true,shared_clock=true,reversible=true,placement=true,domains=true,previous_repaint=nothing,index=IdDict())
     command=action_key(action)
     prefix=response_sources(trials,before,command;all_commands=true)
     ids=filter(i->action_key(trials[i].action)==command,prefix)
@@ -476,7 +477,9 @@ function freeze_response_operator(trials,before,frame,action;route=true,contacts
         phase=nothing
     end
     if repaint && command[1]==6
-        witnesses=repaint_response!(parts,rows,frame,command,index;fresh=isempty(ids))
+        lookup=isnothing(previous_repaint) || isempty(ids) ? nothing :
+            ()->previous_repaint(trials[first(prefix)].sample.before_id)
+        witnesses=repaint_response!(parts,rows,frame,command,index;fresh=isempty(ids),lookup)
         if !isnothing(witnesses)
             scope=witnesses
             phase=nothing
@@ -576,8 +579,8 @@ end
 
 # This timing includes generation, proof search and both pure paths. The
 # allocation counter is process-wide. Neither enters the dispatch digest.
-function measured_response_operator(trials,before,frame,action,index)
-    work=@timed freeze_response_operator(trials,before,frame,action;index)
+function measured_response_operator(trials,before,frame,action,index;previous_repaint=nothing)
+    work=@timed freeze_response_operator(trials,before,frame,action;index,previous_repaint)
     count_work!("operator_freeze_ns",round(Int,work.time*1e9))
     count_work!("operator_freeze_allocated_bytes",work.bytes)
     count_work!("operator_parts",length(work.value.parts))

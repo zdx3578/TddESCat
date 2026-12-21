@@ -14,6 +14,7 @@ from scripts.v21_read_routing import paid_rows, slot_route
 from scripts.v21_receipt_dimensions import encoded
 from scripts import v21_response_clocks as clocks
 from scripts.v21_guide_transfer import guide_template
+from scripts.v21_repaint_transfer import advancing_repaint
 from scripts.v21_pulse_probes import pulse_bounds, repaint_response
 from scripts import v21_placement_effects
 from scripts.v21_click_domains import click_domain, domain_sources
@@ -304,7 +305,7 @@ def translate(history, rows, current, key, delta):
 
 
 def forecast(history, before, screen, command, *, route=True, contacts=True, companion=True, rank_duration=True,
-             repaint=True, shared_clock=True, inverse=True, placement=True, domains=True, version=1):
+             repaint=True, shared_clock=True, inverse=True, placement=True, domains=True, transfer=True, version=1):
     """Version declares available mechanisms. An ablation disables only its own mechanism."""
     rank_duration = version >= 15 and rank_duration
     rows = [row for row in history if row[1] == command and 1 <= command[0] <= 6]
@@ -337,7 +338,8 @@ def forecast(history, before, screen, command, *, route=True, contacts=True, com
         extra = dict(scope=sources, phase=None)
     if repaint and version >= 20 and (not rows or version >= 26) and (sources := repaint_response(
             parts, history, screen, command, fresh=not rows, repeat=version >= 26, variable=version >= 36,
-            multicolor=version >= 40)):
+            multicolor=version >= 40,
+            precedent=getattr(screen, "precedent", None) if version >= 44 and transfer else None)):
         extra = dict(scope=sources, phase=None)
     if (inverse and version >= 23 and rows and extra.get("phase") is None
             and (sources := reversible(parts, history, screen, command, selectors=version >= 32))):
@@ -417,6 +419,7 @@ class OperatorAudit:
         self.history = []
         self.monitor = OperatorMonitorAudit()
         self.guides = []
+        self.precedent = None
 
     def reset(self, prior, response):
         # Mirrors the public failure/level boundary in OnlineSession.
@@ -424,6 +427,7 @@ class OperatorAudit:
         # release pending primitives. Retain committed advancement guides.
         self.history.clear()
         self.monitor.rows.clear()
+        self.precedent = None
         if prior is None or prior["state"] == "GAME_OVER" or prior["levels_completed"] != response["levels_completed"]:
             self.monitor.deadlines.clear()
 
@@ -431,11 +435,12 @@ class OperatorAudit:
         key = "response_operator"
         version = session.get(key+"_version")
         if key+"_version" in session:
-            require(type(version) is int and 1 <= version <= 43, "Invalid response operator version")
+            require(type(version) is int and 1 <= version <= 44, "Invalid response operator version")
         required = version is not None and "query_batch" in decision and not decision["query_batch"]["transfer"]
         require((key in decision) == required and (key in check) == required, "Missing or unbound response operator")
         if version is None or self.history and self.history[-1][0] != event["before_ref"]:
             self.history.clear()
+            self.precedent = None
         if version is None:
             self.monitor.verify(session, decision, check, event, prior, response, required)
             return
@@ -443,6 +448,9 @@ class OperatorAudit:
         command = (a["id"], a.get("x", -1), a.get("y", -1))
         current = self.history[-1][3] if self.history else Screen(prior["frame"][-1])
         current.available_actions = prior.get("available_actions")
+        if not self.history and self.precedent and self.precedent["advance"] != event["before_ref"]:
+            self.precedent = None
+        current.precedent = self.precedent
         if required:
             hypothesis = forecast(self.history, event["before_ref"], current, command, version=version)
             require(encoded(hypothesis) == encoded(decision[key]), "Changed response operator or historical reads")
@@ -479,3 +487,4 @@ class OperatorAudit:
             self.history.append((event["event_id"], command, current, after))
         else:
             self.history.clear()
+            self.precedent = advancing_repaint(event, prior, response, decision.get(key)) if version >= 44 else None
