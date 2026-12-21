@@ -12,7 +12,7 @@ from scripts.v21_slot_probes import slot_probes, verify_slot_probes, encoded, sl
 from tests.bench.check_real_public import frozen_offer_ranking, frozen_history_priority
 
 
-def compare(arbitration, probes, version, prior, history, sources, plans=None):
+def compare(arbitration, probes, version, prior, history, sources, plans=None, plan_version=2):
     if not arbitration:
         return
     offers = [p for p in arbitration["candidates"] if p["ready"]]
@@ -43,7 +43,7 @@ def compare(arbitration, probes, version, prior, history, sources, plans=None):
                 p["question"] in ready and (p["control"] or p["source"] == "repeat_confirmation") for p in offers)):
             ready.update(p["question"] for p in offers
                          if (p.get("permutation_probe") or {}).get("purpose") == "test_composition")
-        verify_plans(dict(permutation_plan_version=2, response_operator_version=7, frozen=False),
+        verify_plans(dict(permutation_plan_version=plan_version, response_operator_version=11 if plan_version >= 3 else 7, frozen=False),
                      dict(task_arbitration=arbitration, query_batch={}), sources, prior, history)
     verify_slot_probes(dict(slot_probe_version=version, frozen=False),
                        dict(task_arbitration=arbitration, query_batch={}), sources, prior, history)
@@ -81,12 +81,13 @@ def main():
             verify_plans(session, decision, sources, prior, history)
             verify_slot_probes(session, decision, sources, prior, history)
             plans = None
+            plan_version = original.get("plan_version", 2)
             if "probes" in original:
-                plans = proposals(sources, prior, history, version=2)
+                plans = proposals(sources, prior, history, version=plan_version)
                 proof = {(p["action"]["x"], p["action"]["y"]): p["permutation_probe"] for p in original["probes"]}
                 require(proof.keys() == plans.keys() and all(encoded(plans[k]) == encoded(proof[k]) for k in plans),
                         "Mapped assignment or shortest intervention differs")
-            alternative = compare(decision.get("task_arbitration"), probes, version, prior, history, sources, plans)
+            alternative = compare(decision.get("task_arbitration"), probes, version, prior, history, sources, plans, plan_version)
             print(json.dumps(dict(sequence=seq, probes=list(probes), observed=key, proposed=alternative,
                                   assignments=list(plans or {}))))
         blob = event["response_blob"]

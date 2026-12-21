@@ -51,3 +51,30 @@ end
     offers[1]=merge(other,(source=:repeat_confirmation,))
     @test rank().choice==offers[1]
 end
+
+@testset "共享位置上的异色目标必须同时满足并保持已对齐颜色" begin
+    T=TddESCat
+    a,b,c,d=(1,1),(5,1),(9,1),(13,1)
+    classes=[(;color=2,start=[a],targets=[b]),(;color=3,start=[b],targets=[a])]
+    one=(;ring=[a,b,c],shift=1)
+    two=(;ring=[b,d],shift=1)
+    @test isempty(T.shortest_slot_path([a,b],[b,a],[one,two]).path)
+    joined=T.shortest_slot_path([a,b],[b,a],[one,two];classes)
+    @test joined.status=="reached" && !isempty(joined.path)
+    @test T.shortest_slot_path([a,b],[b,a],[one];classes).status=="unreachable"
+    @test T.shortest_slot_path([a,b],[b,a],[one,two];classes,limit=1).status=="limited"
+    @test_throws ArgumentError T.shortest_slot_path([a,b],[a,b],[one,two];classes)
+    @test_throws ArgumentError T.shortest_slot_path([a,b],[a,a],[one,two];classes)
+    function marked(p,color)
+        [(x,y,1,1,color) for x in (p[1]-1,p[1]+2) for y in (p[2]-1,p[2]+2)]
+    end
+    tiles=[(a...,2,2,2),(b...,2,2,3),(c...,2,2,1)]
+    source=(;cue=(;marker=(2,2)),extent=(4,4),color=2)
+    boxes=[tiles;vec(marked(a,3));vec(marked(b,2))]
+    @test T.joint_slot_goal(source,(2,2),boxes)==(;shape=(2,2),start=[a,b],targets=[b,a],classes)
+    @test T.joint_slot_goal(source,(2,2),reverse(boxes)).classes==classes
+    @test isnothing(T.joint_slot_goal(source,(2,2),[boxes;vec(marked(c,3))]))
+    @test isnothing(T.joint_slot_goal(source,(2,2),[tiles;vec(marked(a,2));vec(marked(b,3))]))
+    protected=T.joint_slot_goal(source,(2,2),[tiles;vec(marked(a,2));vec(marked(c,3))])
+    @test protected.start==[a,b] && protected.targets==[a,c]
+end

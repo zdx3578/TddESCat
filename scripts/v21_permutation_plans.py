@@ -58,24 +58,32 @@ def inferred_cue(proof, source):
     return witness, size, (actuator[0], unit, mask, 1-axes[0])
 
 
-def shortest(start, targets, laws, limit=65536):
+def shortest(start, targets, laws, limit=65536, *, classes=None):
+    require(len(set(start)) == len(start) == len(set(targets)) == len(targets), "Duplicate slot binding")
+    if classes is not None:
+        require(all(len(c["start"]) == len(c["targets"]) > 0 for c in classes)
+                and [p for c in classes for p in c["start"]] == list(start)
+                and [p for c in classes for p in c["targets"]] == list(targets)
+                and len({c["color"] for c in classes}) == len(classes), "Invalid slot partition")
     maps = []
     for law in laws:
         delta, ring = law["shift"], law["ring"]
         maps.append(dict(zip(ring, ring[delta:] + ring[:delta], strict=True)))
-    root = frozenset(start)
+    groups = classes if classes is not None else [dict(start=start, targets=targets)]
+    root = tuple(frozenset(g["start"]) for g in groups)
+    goal = tuple(frozenset(g["targets"]) for g in groups)
     pending = deque([root])
     parent = {root: None}
     while pending:
         node = pending.popleft()
-        if node == set(targets):
+        if node == goal:
             path = []
             while parent[node] is not None:
                 node, choice = parent[node]
                 path.append(choice)
             return dict(status="reached", path=path[::-1], states=len(parent))
         for i, moves in enumerate(maps, 1):
-            dest = frozenset(moves.get(p, p) for p in node)
+            dest = tuple(frozenset(moves.get(p, p) for p in group) for group in node)
             if dest in parent:
                 continue
             if len(parent) >= limit:
@@ -85,14 +93,14 @@ def shortest(start, targets, laws, limit=65536):
     return dict(status="unreachable", path=[], states=len(parent))
 
 
-def available_laws(history, screen, *, independent=False):
+def available_laws(history, screen, *, independent=False, lattice=False):
     previous = defaultdict(list)
     for row in history:
         if row[1][0] == 6:
             previous[row[1]].append(row)
     motions = defaultdict(list)
     for key, rows in sorted(previous.items()):
-        candidate = witnessed(rows, screen, independent=independent)
+        candidate = witnessed(rows, screen, independent=independent, lattice=lattice)
         if not candidate:
             continue
         current = matched(screen, key[1:])
@@ -101,6 +109,27 @@ def available_laws(history, screen, *, independent=False):
         shape, ring, delta, _ = candidate
         motions[shape].append(dict(command=key, shape=shape, ring=ring, shift=delta, sources=[r[0] for r in rows]))
     return motions
+
+
+def joint_classes(tiles, boxes, shape, color, size, marker):
+    # Independently group a complete set of same-scale, four-corner
+    # observations by their visible ink. Joint occupancy protects even
+    # classes that already meet their own condition.
+    marked = defaultdict(list)
+    for x, y, w, h, c in boxes:
+        if (x+w, y+h) not in tiles or any(q*r != u*v for q, r, u, v in zip((w, h), size, marker, shape, strict=True)):
+            continue
+        if corners(boxes, (x+w, y+h), shape, c) == (w, h):
+            marked[c].append((x+w, y+h))
+    if color not in marked:
+        return []
+    classes = []
+    for ink, targets in sorted(marked.items()):
+        start = sorted(p for p in tiles if tiles[p] == ink)
+        if len(start) != len(targets):
+            return []
+        classes.append(dict(color=ink, start=start, targets=sorted(targets)))
+    return classes
 
 
 def proposals(sources, prior, history, *, version=1):
@@ -121,16 +150,25 @@ def proposals(sources, prior, history, *, version=1):
     routes, hints = [], defaultdict(list)
     tried = {r[1][1:] for r in history if r[1][0] == 6}
     roles = components(screen.pixels)
-    for shape, laws in sorted(available_laws(history, screen, independent=version >= 2).items()):
+    for shape, laws in sorted(available_laws(history, screen, independent=version >= 2, lattice=version >= 3).items()):
         tiles = {b[:2]: b[4] for b in boxes if b[2:4] == shape}
         for source, size, (ink, unit, silhouette0, axis) in origins:
             color, marker = source["color"], source["cue"]["marker"]
-            start = sorted(p for p, c in tiles.items() if c == color)
-            targets = sorted(p for p in tiles if (m := corners(boxes, p, shape, color))
-                             and all(m[i]*size[i] == shape[i]*marker[i] for i in (0, 1)))
+            classes = None
+            if version >= 3:
+                classes = joint_classes(tiles, boxes, shape, color, size, marker)
+                start = [p for group in classes for p in group["start"]]
+                targets = [p for group in classes for p in group["targets"]]
+            else:
+                start = sorted(p for p, c in tiles.items() if c == color)
+                targets = sorted(p for p in tiles if (m := corners(boxes, p, shape, color))
+                                 and all(m[i]*size[i] == shape[i]*marker[i] for i in (0, 1)))
             if len(start) != len(targets) or start == targets:
                 continue
-            plan = dict(source, shape=shape, start=start, targets=targets, laws=laws, **shortest(start, targets, laws))
+            plan = dict(source, shape=shape, start=start, targets=targets, laws=laws,
+                        **shortest(start, targets, laws, classes=classes))
+            if classes and len(classes) > 1:
+                plan["classes"] = classes
             if plan["path"]:
                 routes.append(plan)
                 continue
@@ -151,8 +189,9 @@ def proposals(sources, prior, history, *, version=1):
 def verify_plans(session, decision, sources, prior, history):
     version = session.get("permutation_plan_version", 0)
     operator = session.get("response_operator_version", 0)
-    require(type(version) is int and version in (0, 1, 2) and
-            (not version or version == 1 and 5 <= operator < 7 or version == 2 and operator >= 7),
+    require(type(version) is int and version in (0, 1, 2, 3) and
+            (not version or version == 1 and 5 <= operator < 7 or version == 2 and 7 <= operator < 11
+             or version == 3 and operator >= 11),
             "Unsupported permutation planning version")
     expected = (proposals(sources, prior, history, version=version)
                 if version and not session["frozen"] and "query_batch" in decision else {})

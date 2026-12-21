@@ -21,7 +21,7 @@ function replay(public,limit;composition=false)
         result=(;game,cmd.before,cmd.sequence,selected,version=T.SLOT_PROBE_VERSION)
         if composition
             probes=[(;p.action,p.permutation_probe) for p in offers if hasproperty(p,:permutation_probe)]
-            result=merge(result,(;probes))
+            result=merge(result,(;probes,plan_version=T.PERMUTATION_PLAN_VERSION))
         end
         println(T.JSON.json(result))
     end

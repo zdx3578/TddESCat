@@ -45,3 +45,29 @@ class PermutationPlans(unittest.TestCase):
         verify_plans(session, decision, {}, None, [])
         with self.assertRaises(ValueError):
             verify_plans(dict(session, response_operator_version=4), decision, {}, None, [])
+
+    def test_joint_goals_match_independent_labeled_paths(self):
+        from itertools import permutations
+        from scripts.v21_permutation_plans import joint_classes
+
+        a, b, c, d = sites = [(1, 1), (5, 1), (9, 1), (13, 1)]
+        laws = [dict(ring=[a, b, c], shift=1), dict(ring=[b, d], shift=1)]
+        moves = [{a: b, b: c, c: a}, {b: d, d: b}]
+        paths = {}
+        for depth in range(9):
+            for path in product((1, 2), repeat=depth):
+                node = (a, b, c)
+                for j in path:
+                    node = tuple(moves[j-1].get(p, p) for p in node)
+                paths.setdefault((node[0], *sorted(node[1:])), list(path))
+        for u, v, w in permutations(sites, 3):
+            goal = [u, *sorted((v, w))]
+            classes = [dict(color=2, start=[a], targets=[u]), dict(color=3, start=[b, c], targets=goal[1:])]
+            route = shortest([a, b, c], goal, laws, classes=classes)
+            self.assertEqual(route["path"], paths[tuple(goal)])
+        boxes = {(x+i, y+j, 1, 1, color) for (x, y), color in [(a, 2), (c, 3)] for i, j in product((-1, 2), repeat=2)}
+        groups = joint_classes({a: 2, b: 3, c: 4}, boxes, (2, 2), 2, (4, 4), (2, 2))
+        self.assertEqual(groups, [dict(color=2, start=[a], targets=[a]), dict(color=3, start=[b], targets=[c])])
+        self.assertFalse(joint_classes({a: 2, b: 3, c: 3}, boxes, (2, 2), 2, (4, 4), (2, 2)))
+        with self.assertRaises(ValueError):
+            shortest([a, b], [a, b], laws, classes=groups)

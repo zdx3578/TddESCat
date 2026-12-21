@@ -31,6 +31,40 @@ function slot_contour(points,moved)
     return ring
 end
 
+# A clipped corner can still be inferred when an intervening pair
+# exchanged identical values. Intersect the four pairs of supporting
+# lines, then recover the equally spaced boundary from ALL stable sites.
+# A changed interior site or a skipped lattice step invalidates the fit.
+function lattice_contour(points,moved)
+    length(moved)>=3 || return Pixel[]
+    xs=extrema(first,moved)
+    ys=extrema(last,moved)
+    xs[1]<xs[2] && ys[1]<ys[2] || return Pixel[]
+    normals=((0,-1),(1,-1),(1,0),(1,1),(0,1),(-1,1),(-1,0),(-1,-1))
+    dot2(d,p)=d[1]*p[1]+d[2]*p[2]
+    bounds=map(d->maximum(p->dot2(d,p),moved),normals)
+    interior=Pixel[p for p in points if xs[1]<=p[1]<=xs[2] && ys[1]<=p[2]<=ys[2] &&
+        all(i->dot2(normals[i],p)<=bounds[i],eachindex(normals))]
+    ring=Pixel[]
+    for (d,b) in zip(normals,bounds)
+        side=filter(p->dot2(d,p)==b,interior)
+        sort!(side;by=p->d[1]*p[2]-d[2]*p[1])
+        append!(ring,side)
+    end
+    unique!(ring)
+    length(ring)>=3 && issubset(moved,ring) || return Pixel[]
+    pitch=0
+    area=0
+    for i in eachindex(ring)
+        (a,b),(x,y)=ring[i],ring[mod1(i+1,length(ring))]
+        dx,dy=abs(a-x),abs(b-y)
+        iszero(pitch) && (pitch=max(dx,dy))
+        dx in (0,pitch) && dy in (0,pitch) || return Pixel[]
+        area+=a*y-b*x
+    end
+    return area>0 ? ring : Pixel[]
+end
+
 function slot_shifts(before,after)
     length(before)==length(after)>=3 || return Int[]
     positions=Dict{Int,Vector{Int}}()
@@ -74,6 +108,7 @@ function fit_permutation(r)
         length(points)>=3 || continue
         moved=[p for p in points if response_at(r.before,p)!=response_at(r.after,p)]
         ring=slot_contour(points,moved)
+        isempty(ring) && (ring=lattice_contour(points,moved))
         isempty(ring) && continue
         before=[response_at(r.before,p) for p in ring]
         after=[response_at(r.after,p) for p in ring]
@@ -105,13 +140,25 @@ function permutation_law(rows,current)
             model=law
             shifts=copy(law.shifts)
         else
-            law.shape==model.shape && law.ring==model.ring && same_tick(law.tick,model.tick) || return nothing
+            law.shape==model.shape && law.ring==model.ring || return nothing
+            if !isnothing(law.tick)
+                !isnothing(model.tick) && !same_tick(law.tick,model.tick) && return nothing
+                model=law
+            end
             intersect!(shifts,law.shifts)
             isempty(shifts) && return nothing
         end
     end
     length(shifts)==1 || return nothing
     all(p->any(b->b[1:4]==(p...,model.shape...),current.boxes),model.ring) || return nothing
+    # A zero residual may be a hold only on the same observable face.
+    if !isnothing(model.tick)
+        for r in rows
+            k=model.tick.face
+            isnothing(r.inferred[:permutation].tick) || continue
+            haskey(r.left.faces,k) && get(r.right.faces,k,nothing)==r.left.faces[k] || return nothing
+        end
+    end
     tick=isnothing(model.tick) ? nothing : (face=model.tick.face,value=model.tick.value)
     return (;model.shape,model.ring,shift=only(shifts),tick)
 end
@@ -179,10 +226,16 @@ function permutation_clock(rows,frame,screen,tick)
         law=get!(row.inferred,:permutation) do
             fit_permutation(row)
         end
-        (isnothing(law) || !same_tick(law.tick,tick)) && break
+        isnothing(law) && break
         left=get(row.left.faces,tick.face,nothing)
-        !isnothing(left) && left[axis]-current[axis]==law.tick.n || break
-        push!(loss,law.tick.n)
+        isnothing(left) && break
+        if isnothing(law.tick)
+            left==current || break
+            push!(loss,0)
+        else
+            same_tick(law.tick,tick) && left[axis]-current[axis]==law.tick.n || break
+            push!(loss,law.tick.n)
+        end
         push!(sources,row.event_id)
         current=left
     end

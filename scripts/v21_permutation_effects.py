@@ -1,6 +1,7 @@
 """Independent support, colour conservation and shifted command reconstruction."""
 from collections import defaultdict
 from itertools import pairwise
+from math import atan2
 
 from scripts.v21_response_clocks import section, trace
 from tests.bench.v14_numeric_process import components
@@ -30,7 +31,36 @@ def contour(points, moved):
     return tuple(path) if moved <= set(path) else ()
 
 
-def hypotheses(old, new):
+def lattice_contour(points, moved):
+    """Independently order the boundary by angle about its centre of mass."""
+    if len(moved) < 3:
+        return ()
+
+    def projected(x, y):
+        return x, y, x+y, x-y
+
+    bounds = [(min(axis), max(axis)) for axis in zip(*(projected(*p) for p in moved))]
+    boundary = set()
+    for point in points:
+        coords = projected(*point)
+        if (all(a <= k <= b for (a, b), k in zip(bounds, coords, strict=True))
+                and any(k in pair for pair, k in zip(bounds, coords, strict=True))):
+            boundary.add(point)
+    if not moved <= boundary:
+        return ()
+    n = len(boundary)
+    sx, sy = map(sum, zip(*boundary))
+    ring = sorted(boundary, key=lambda p: atan2(n*p[1]-sy, n*p[0]-sx))
+    start = min(range(n), key=lambda i: ring[i][::-1])
+    ring = ring[start:] + ring[:start]
+    edges = list(pairwise(ring + ring[:1]))
+    steps = {abs(u-v) for p, q in edges for u, v in zip(p, q, strict=True) if u != v}
+    if len(steps) != 1 or sum(x*b-y*a for (x, y), (a, b) in edges) <= 0:
+        return ()
+    return tuple(ring)
+
+
+def hypotheses(old, new, *, lattice=False):
     stable = {b[:4] for b in old.boxes} & {b[:4] for b in new.boxes}
     groups = defaultdict(set)
     for x, y, w, h in stable:
@@ -45,6 +75,8 @@ def hypotheses(old, new):
             continue
         moved = {(x, y) for x, y in points if old.pixels[y][x] != new.pixels[y][x]}
         ring = contour(points, moved)
+        if not ring and lattice:
+            ring = lattice_contour(points, moved)
         if not ring:
             continue
         before, after = old.read(ring), new.read(ring)
@@ -63,15 +95,27 @@ def hypotheses(old, new):
     return found[0] if len(found) == 1 else set()
 
 
-def witnessed(history, current, *, independent=False):
+def fitted(old, new, lattice):
+    key = "lattice_permutations" if lattice else "permutations"
+    if not hasattr(new, key):
+        setattr(new, key, hypotheses(old, new, lattice=lattice))
+    return getattr(new, key)
+
+
+def witnessed(history, current, *, independent=False, lattice=False):
     if not history:
         return None
     common = None
+    ticks = set()
+    holds = []
     for _, _, old, new in history:
-        if not hasattr(new, "permutations"):
-            new.permutations = hypotheses(old, new)
-        proposals = new.permutations
-        if independent:
+        proposals = fitted(old, new, lattice)
+        if lattice and independent:
+            ticks.update((t[0], None, t[2]) for *_, t in proposals if t)
+            if any(t is None for *_, t in proposals):
+                holds.append((old, new))
+            proposals = {(s, r, d, None) for s, r, d, _ in proposals}
+        elif independent:
             proposals = {(s, r, d, (tick[0], None, tick[2]) if tick else None) for s, r, d, tick in proposals}
         common = proposals if common is None else common & proposals
         if not common:
@@ -79,6 +123,14 @@ def witnessed(history, current, *, independent=False):
     if len(common) != 1:
         return None
     rule, = common
+    if ticks:
+        if len(ticks) != 1:
+            return None
+        tick, = ticks
+        key = tick[0]
+        if any(key not in old.faces or old.faces[key] != new.faces.get(key) for old, new in holds):
+            return None
+        rule = (*rule[:3], tick)
     if {p + rule[0] for p in rule[1]} <= {b[:4] for b in current.boxes}:
         return rule
     return None
@@ -91,7 +143,7 @@ def matched(screen, point):
     return None
 
 
-def propose(history, current, command, *, independent=False):
+def propose(history, current, command, *, independent=False, lattice=False):
     if command[0] != 6:
         return None
     previous = defaultdict(list)
@@ -100,12 +152,12 @@ def propose(history, current, command, *, independent=False):
             previous[row[1]].append(row)
     if command in previous:
         rows = previous[command]
-        rule = witnessed(rows, current, independent=independent)
+        rule = witnessed(rows, current, independent=independent, lattice=lattice)
         return (rule, [r[0] for r in rows], "exact") if rule else None
     stable = {b[:4] for b in current.boxes}
     predictions = defaultdict(list)
     for key, rows in sorted(previous.items()):
-        rule = witnessed(rows, current, independent=independent)
+        rule = witnessed(rows, current, independent=independent, lattice=lattice)
         if not rule:
             continue
         size, ring, delta, tick = rule
@@ -121,7 +173,7 @@ def propose(history, current, command, *, independent=False):
     return None
 
 
-def exposure(history, screen, key, color):
+def exposure(history, screen, key, color, *, lattice=False):
     from scripts.v21_stroke_clocks import predict
 
     edge = key[0]
@@ -133,9 +185,10 @@ def exposure(history, screen, key, color):
             break
         if old.pixels == new.pixels:
             continue
-        if not hasattr(new, "permutations"):
-            new.permutations = hypotheses(old, new)
-        measurements = {law[-1] for law in new.permutations}
+        measurements = {law[-1] for law in fitted(old, new, lattice)}
+        if lattice and measurements == {None} and old.faces.get(key) == current:
+            trace_rows.append((ref, 0))
+            continue
         if len(measurements) != 1 or None in measurements or key not in old.faces:
             break
         d = old.faces[key][axis]-current[axis]
@@ -155,10 +208,10 @@ def exposure(history, screen, key, color):
     return n, dict(sources=sources, loss=loss, signal=signal, stroke=stroke)
 
 
-def extend(parts, history, screen, command, *, independent=False):
+def extend(parts, history, screen, command, *, independent=False, lattice=False):
     if any(p["kind"] == "cycle" and p["mode"] == "copy" for p in parts):
         return None
-    result = propose(history, screen, command, independent=independent)
+    result = propose(history, screen, command, independent=independent, lattice=lattice)
     if not result:
         return None
     (shape, ring, delta, tick), sources, binding = result
@@ -175,7 +228,7 @@ def extend(parts, history, screen, command, *, independent=False):
             return None
         extra = {}
         if independent:
-            n, extra["exposure"] = exposure(history, screen, key, color)
+            n, extra["exposure"] = exposure(history, screen, key, color, lattice=lattice)
         mode = "unknown" if n is None else "advance" if n else "hold"
         replacement.append(dict(kind="strip", box=box, edge=edge, size=n, color=color, mode=mode,
                                 writes=screen.paint(section(box, edge, n), color) if n else [], **extra))

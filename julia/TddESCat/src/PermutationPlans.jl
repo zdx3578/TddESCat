@@ -1,6 +1,6 @@
 # An advance after an observed input is evidence for a question, not a goal
 # label for other scenes. Require a unique next site and a visible cue there.
-const PERMUTATION_PLAN_VERSION=2
+const PERMUTATION_PLAN_VERSION=3
 
 function slot_corners(boxes,point,shape,color)
     x,y=point
@@ -33,7 +33,26 @@ end
 # Cartesian product. Bound very large orbits and distinguish a paused search
 # from a proof that the objective is unreachable under the current operators.
 const SLOT_SEARCH_LIMIT=65536
-function shortest_slot_path(start,targets,laws;limit=SLOT_SEARCH_LIMIT)
+function shortest_slot_path(start,targets,laws;limit=SLOT_SEARCH_LIMIT,classes=nothing)
+    length(start)==length(targets) && allunique(start) && allunique(targets) ||
+        throw(ArgumentError("A site cannot bind two marked pieces"))
+    # Only sites within one witnessed pigment class are interchangeable.
+    # Keep occupied positions packed; never materialize the product space.
+    sizes=isnothing(classes) ? [length(start)] : [length(c.start) for c in classes]
+    if !isnothing(classes)
+        all(c->length(c.start)==length(c.targets)>0,classes) &&
+            [p for c in classes for p in c.start]==start &&
+            [p for c in classes for p in c.targets]==targets &&
+            allunique(c.color for c in classes) || throw(ArgumentError("Invalid slot classes"))
+    end
+    ends=cumsum(sizes)
+    segments=[(ends[i]-sizes[i]+1):ends[i] for i in eachindex(sizes) if sizes[i]>1]
+    function canonicalize!(positions)
+        for segment in segments
+            sort!(view(positions,segment))
+        end
+        return positions
+    end
     sites=sort!(unique([start;targets;reduce(vcat,(law.ring for law in laws);init=Pixel[])]))
     labels=Dict(p=>i for (i,p) in pairs(sites))
     moves=map(laws) do law
@@ -43,8 +62,8 @@ function shortest_slot_path(start,targets,laws;limit=SLOT_SEARCH_LIMIT)
         end
         permutation
     end
-    occupied=sort!([labels[p] for p in start])
-    goal=sort!([labels[p] for p in targets])
+    occupied=canonicalize!([labels[p] for p in start])
+    goal=canonicalize!([labels[p] for p in targets])
     queue=[occupied]
     seen=Set(queue)
     parent=Tuple{Int,Int}[(0,0)]
@@ -58,7 +77,7 @@ function shortest_slot_path(start,targets,laws;limit=SLOT_SEARCH_LIMIT)
             return (;status="reached",path=reverse!(path),states=length(seen))
         end
         for (i,p) in pairs(moves)
-            next=sort!(p[state])
+            next=canonicalize!(p[state])
             next in seen && continue
             length(seen)<limit || return (;status="limited",path,states=length(seen))
             push!(seen,next)
@@ -85,6 +104,47 @@ function aligned_goal(source,shape,boxes)
     return (;shape,start,targets)
 end
 
+# A corner marker determines an equality between its colour and the
+# occupying piece. Apply the same equality to every complete instance
+# at this scale, including currently satisfied ones. Omitted colours
+# could otherwise be displaced by a putative solution.
+function joint_slot_goal(source,shape,boxes)
+    isnothing(source.cue) && return nothing
+    tiles=[b for b in boxes if b[3:4]==shape]
+    pigments=Dict{Int,Vector{Pixel}}()
+    for b in tiles
+        push!(get!(Vector{Pixel},pigments,b[5]),b[1:2])
+    end
+    haskey(pigments,source.color) || return nothing
+    scale=shape.*source.cue.marker
+    all(iszero,scale.%source.extent) || return nothing
+    dims=scale.÷source.extent
+    all(i->0<dims[i]<shape[i],1:2) || return nothing
+    # Join on the one possible upper-left corner before checking the rest.
+    bycorner=Dict(b[1:2]=>b[5] for b in boxes if b[3:4]==dims)
+    isempty(bycorner) && return nothing
+    targets=Dict{Int,Vector{Pixel}}()
+    for b in tiles
+        p=b[1:2]
+        color=get(bycorner,p.-dims,nothing)
+        isnothing(color) && continue
+        slot_corners(boxes,p,shape,color)==dims || continue
+        push!(get!(Vector{Pixel},targets,color),p)
+    end
+    haskey(targets,source.color) || return nothing
+    classes=NamedTuple[]
+    for c in sort!(collect(keys(targets)))
+        started=get(pigments,c,Pixel[])
+        length(started)==length(targets[c]) || return nothing
+        push!(classes,(;color=c,start=sort!(started),targets=sort!(targets[c])))
+    end
+    start=Pixel[p for c in classes for p in c.start]
+    goals=Pixel[p for c in classes for p in c.targets]
+    start==goals && return nothing
+    primary=(;shape,start,targets=goals)
+    return length(classes)>1 ? merge(primary,(;classes)) : primary
+end
+
 function permutation_plans(sources,rows,frame,index)
     current=response_index!(index,frame)
     motions=NamedTuple[]
@@ -96,10 +156,10 @@ function permutation_plans(sources,rows,frame,index)
     end
     plans=NamedTuple[]
     for shape in sort!(unique(m.shape for m in motions)),source in sort(sources;by=s->s.proof)
-        goal=aligned_goal(source,shape,current.boxes)
+        goal=joint_slot_goal(source,shape,current.boxes)
         isnothing(goal) && continue
         laws=filter(m->m.shape==shape,motions)
-        result=shortest_slot_path(goal.start,goal.targets,laws)
+        result=shortest_slot_path(goal.start,goal.targets,laws;classes=get(goal,:classes,nothing))
         plan=(;source.proof,source.origin,source.advance,source.cue,source.color,goal...,laws,result...)
         push!(plans,(;plan,source))
     end
