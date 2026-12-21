@@ -91,20 +91,75 @@ function pulse_repaint(rows)
     return nothing
 end
 
-function repaint_response!(parts,rows,frame,command,index)
+# A new scene need not repeat the transient which located the first
+# object. Generalize across actual contacts only when the whole class
+# can be followed from its original image. Keep directions separate.
+function repeated_repaint(rows,current,point)
+    length(rows)>=2 || return nothing
+    original=first(rows).left.boxes
+    i=findfirst(b->pulse_center(b)==point,original)
+    isnothing(i) && return nothing
+    shape=original[i][3:5]
+    members=Dict(pulse_center(b)=>b for b in original if b[3:5]==shape)
+    length(members)>=2 || return nothing
+    seed=last(shape)
+    marked=tick=nothing
+    touched=Set{Pixel}()
+    support=String[]
+    mapping=Dict{Int,Vector{String}}()
+    for r in rows
+        pt=r.command[2:3]
+        b=r.command[1]==6 ? get(members,pt,nothing) : nothing
+        if isnothing(b)
+            isempty(r.edits) || return nothing
+            continue
+        end
+        x,y,w,h,from=b
+        length(r.edits)>=w*h && b in r.left.boxes || return nothing
+        color=response_rect_value(r.after,x,y,w,h)
+        (isnothing(color) || color==from) && return nothing
+        isnothing(marked) && (marked=color)
+        color==(from==seed ? marked : seed) || return nothing
+        next=(x,y,w,h,color)
+        next in r.right.boxes || return nothing
+        residual=[e for e in r.edits if !(x<=e[1]<x+w && y<=e[2]<y+h)]
+        length(r.edits)==length(residual)+w*h || return nothing
+        measured=slot_tick(r,residual)
+        (ismissing(measured) || (!isempty(support) && measured!=tick)) && return nothing
+        tick=measured
+        members[pt]=next
+        push!(touched,pt)
+        push!(support,r.event_id)
+        push!(get!(Vector{String},mapping,from),r.event_id)
+    end
+    box=members[point]
+    length(touched)>=2 && haskey(mapping,box[5]) || return nothing
+    all(in(Set(current.boxes)),values(members)) || return nothing
+    color=box[5]==seed ? marked : seed
+    return (;box,color,sources=mapping[box[5]],scope=support,tick)
+end
+
+function repaint_response!(parts,rows,frame,command,index;fresh=true)
     command[1]==6 && all(p->p.kind in ("clock","strip","same_image"),parts) || return nothing
-    law=pulse_repaint(rows)
-    isnothing(law) && return nothing
-    box=get(law.members,command[2:3],nothing)
-    isnothing(box) && return nothing
     current=response_index!(index,frame)
-    box in current.boxes || return nothing
-    (;color,sources)=law.transform
+    law=fresh ? pulse_repaint(rows) : nothing
+    point=command[2:3]
+    if !isnothing(law) && haskey(law.members,point)
+        box=law.members[point]
+        box in current.boxes || return nothing
+        (;color,sources)=law.transform
+        tick=law.tick
+        scope=[law.experiment.sources;sources]
+    else
+        rule=repeated_repaint(rows,current,point)
+        isnothing(rule) && return nothing
+        (;box,color,sources,scope,tick)=rule
+    end
     writes=ResponseWrite[]
     response_box_writes!(writes,frame,box[1:4],color)
     proposal=NamedTuple[(;kind="recolor",mode="replace",box,color,writes,sources)]
-    if !isnothing(law.tick)
-        (;face,n,value)=law.tick
+    if !isnothing(tick)
+        (;face,n,value)=tick
         edge=first(face)
         b=get(current.faces,face,nothing)
         (isnothing(b) || n>b[edge<=2 ? 3 : 4]) && return nothing
@@ -114,7 +169,7 @@ function repaint_response!(parts,rows,frame,command,index)
     end
     empty!(parts)
     append!(parts,proposal)
-    return [law.experiment.sources;sources]
+    return scope
 end
 
 # Hold out the pulse region. A gap in its regular lattice can carry a

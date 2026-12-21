@@ -193,3 +193,42 @@ class PulseProbe(unittest.TestCase):
         offer["pulse_probe"]["transfer"][0]["marker"] = 6
         with self.assertRaises(ValueError):
             verify_pulse_probes(session, applied, after, [], [t])
+
+    def test_repeated_effects_without_pulse(self):
+        frame = [[0]*17 for y in range(12)] + [[9]*17]
+        for x in (2, 6, 10, 14):
+            for y in range(2, 5):
+                frame[y][x-1:x+2] = [7]*3
+
+        def step(rows, x, color, tick=1, extra=False):
+            old = rows[-1][3] if rows else Screen(frame)
+            f = deepcopy(old.pixels)
+            for y in range(2, 5):
+                f[y][x-1:x+2] = [color]*3
+            n = f[-1].count(9)
+            f[-1][n-tick:n] = [3]*tick
+            if extra:
+                f[6][6] = 6
+            return [*rows, (f"r{len(rows)+1}", (6, x, 3), old, Screen(f))]
+
+        def predict(rows, x, version=26):
+            return forecast(rows, rows[-1][0], rows[-1][3], (6, x, 3), version=version)
+
+        a = step([], 2, 4)
+        b = step(a, 6, 4)
+        c = step(b, 2, 7)
+        for x, prediction in [(10, predict(b, 10)), (2, predict(c, 2))]:
+            self.assertEqual(prediction["status"], "forecast")
+            self.assertEqual([p["kind"] for p in prediction["parts"]], ["recolor", "strip"])
+            self.assertEqual(prediction["parts"][0]["sources"], ["r1", "r2"])
+            self.assertEqual(prediction["parts"][0]["writes"],
+                             [(i, j, 7, 4) for i in range(x-1, x+2) for j in range(2, 5)])
+        self.assertEqual(predict(b, 10)["parts"][1]["writes"], [(14, 12, 9, 3)])
+        reverse = predict(c, 6)
+        self.assertEqual(reverse["scope"], ["r1", "r2", "r3"])
+        self.assertEqual(reverse["parts"][0]["sources"], ["r3"])
+        self.assertEqual(reverse["parts"][0]["writes"], [(i, j, 4, 7) for i in range(5, 8) for j in range(2, 5)])
+        for result in (predict(a, 10), predict(b, 6), predict(b, 10, 25), predict(step(a, 2, 7), 10),
+                       predict(step(a, 6, 4, tick=2), 10), predict(step(a, 6, 7, tick=0), 10),
+                       predict(step(a, 6, 4, extra=True), 10), predict(step(a, 6, 5), 10), predict(b, 11)):
+            self.assertNotIn("recolor", [p["kind"] for p in result["parts"]])

@@ -176,3 +176,49 @@ end
     frame[:,1:32].=0
     @test isnothing(project(frame))
 end
+
+@testset "多处同形实收生成定向改色，逆例与条带独立验证" begin
+    T=TddESCat
+    start=zeros(UInt8,13,17)
+    for x in (2,6,10,14)
+        start[3:5,x:x+2].=7
+    end
+    start[end,:].=9
+    function issued(history,x,c;extra=false,tick=1)
+        f=isempty(history) ? start : last(history).sample.after
+        g=copy(f)
+        g[3:5,x:x+2].=c
+        n=findlast(==(9),g[end,:])
+        g[end,n-tick+1:n].=3
+        extra && (g[7,7]=6)
+        i=length(history)
+        sample=(;event_id="r$(i+1)",before_id="r$i",action=6,before=f,after=g)
+        return NamedTuple[history...,(;sample,action=T.click_action((x,3)),effects=nothing)]
+    end
+    function predict(history,x;kwargs...)
+        last=history[end].sample
+        return T.freeze_response_operator(history,last.event_id,last.after,T.click_action((x,3));kwargs...)
+    end
+    colored(p)=any(part->part.kind=="recolor",p.parts)
+    a=issued([],2,4)
+    @test !colored(predict(a,10))
+    b=issued(a,6,4)
+    got=predict(b,10)
+    @test got.status=="forecast" && got.scope==["r1","r2"]
+    @test [p.kind for p in got.parts]==["recolor","strip"]
+    @test got.parts[1].writes==[(x,y,7,4) for x in 9:11 for y in 2:4]
+    @test got.parts[2].writes==[(14,12,9,3)]
+    @test !colored(predict(b,10;repaint=false))
+    @test !colored(predict(b,6))
+    c=issued(b,2,7)
+    backward=predict(c,6)
+    @test backward.parts[1].sources==["r3"] && backward.scope==["r1","r2","r3"]
+    @test backward.parts[1].writes==[(x,y,4,7) for x in 5:7 for y in 2:4]
+    @test predict(c,2).parts[1].sources==["r1","r2"]
+    @test !colored(predict(issued(a,2,7),10))
+    for bad in (issued(a,6,4;tick=2),issued(a,6,4;extra=true),issued(a,6,5),issued(a,6,7;tick=0))
+        @test !colored(predict(bad,10))
+    end
+    @test !colored(predict(b[2:end],10))
+    @test !colored(predict(b,11))
+end

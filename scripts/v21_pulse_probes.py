@@ -50,6 +50,20 @@ def pulse_probes(history):
     return result
 
 
+def _paint_and_tick(before, after, box, value):
+    """Account for all changed sites. Return an empty tuple on unexplained residuals."""
+    if box not in before.boxes or (*box[:4], value) not in after.boxes or value == box[-1]:
+        return ()
+    edits = {(x, y, v, after.pixels[y][x]) for y, row in enumerate(before.pixels)
+             for x, v in enumerate(row) if v != after.pixels[y][x]}
+    residual = edits - set(before.paint(box, value))
+    if not residual:
+        return (None,)
+    matches = [(k, n, ink) for k, (n, ink) in trace(before, after).items()
+               if set(before.paint(section(before.faces[k], k[0], n), ink)) == residual]
+    return tuple(matches) if len(matches) == 1 else ()
+
+
 def repaint_rule(history):
     """Require exact coverage of every observed edit since the first successful test."""
     for i in range(2, len(history)):
@@ -72,21 +86,9 @@ def repaint_rule(history):
                 if a.pixels != b.pixels:
                     return None
                 continue
-            if box not in a.boxes or (*box[:4], color) not in b.boxes:
+            if not (match := _paint_and_tick(a, b, box, color)):
                 return None
-            changes = {(x, y, v, b.pixels[y][x]) for y, line in enumerate(a.pixels)
-                       for x, v in enumerate(line) if v != b.pixels[y][x]}
-            paint = set(a.paint(box, color))
-            if not paint <= changes:
-                return None
-            rest = changes - paint
-            measured = None
-            if rest:
-                matches = [(k, n, ink) for k, (n, ink) in trace(a, b).items()
-                           if set(a.paint(section(a.faces[k], k[0], n), ink)) == rest]
-                if len(matches) != 1:
-                    return None
-                measured, = matches
+            measured, = match
             if support and measured != tick:
                 return None
             tick = measured
@@ -193,13 +195,66 @@ def guided_probes(history):
     return selected
 
 
-def repaint_response(parts, history, screen, command):
+def repeated_repaint(history, screen, point):
+    """Rebuild a two-color transition table independently from the whole prefix."""
+    def center(box):
+        x, y, w, h = box[:4]
+        return x+(w-1)//2, y+(h-1)//2
+
+    if len(history) < 2:
+        return
+    first = history[0][2]
+    target = next((b for b in first.boxes if center(b) == point), None)
+    if not target:
+        return
+    family = {center(b): b for b in first.boxes if b[2:] == target[2:]}
+    if len(family) < 2:
+        return
+    witnessed = set()
+    events, tick = [], None
+    outcomes = defaultdict(list)
+    colors = {target[-1]}
+    for event, cmd, a, b in history:
+        pt = cmd[1:]
+        if cmd[0] != 6 or pt not in family:
+            if a.pixels != b.pixels:
+                return
+            continue
+        box = family[pt]
+        value = b.single(box)
+        new = (*box[:4], value)
+        if not (match := _paint_and_tick(a, b, box, value)):
+            return
+        colors.add(value)
+        if len(colors) > 2:
+            return
+        effect, = match
+        if events and tick != effect:
+            return
+        tick = effect
+        witnessed.add(pt)
+        family[pt] = new
+        events.append(event)
+        outcomes[box[-1]].append(event)
+    current = family[point]
+    if len(witnessed) < 2 or current[-1] not in outcomes or not set(family.values()) <= set(screen.boxes):
+        return
+    color, = colors - {current[-1]}
+    return current, dict(color=color, sources=outcomes[current[-1]]), tick, events
+
+
+def repaint_response(parts, history, screen, command, *, fresh=True, repeat=False):
     if command[0] != 6 or any(p["kind"] not in {"strip", "clock", "same_image"} for p in parts):
         return
-    if not (rule := repaint_rule(history)):
-        return
-    remaining, experiment, transform, tick = rule
-    if (target := remaining.get(command[1:])) not in screen.boxes:
+    rule = repaint_rule(history) if fresh else None
+    if rule and command[1:] in rule[0]:
+        remaining, experiment, transform, tick = rule
+        if (target := remaining.get(command[1:])) not in screen.boxes:
+            return
+        scope = [*experiment["sources"], *transform["sources"]]
+    elif repeat and (effect := repeated_repaint(history, screen, command[1:])):
+        target, transform, tick, scope = effect
+    else:
         return
     program = [dict(kind="recolor", mode="replace", box=target, writes=screen.paint(target, transform["color"]),
                     **transform)]
@@ -212,7 +267,7 @@ def repaint_response(parts, history, screen, command):
         program.append(dict(kind="strip", mode="advance", box=b, edge=k, size=n, color=ink,
                             writes=screen.paint(section(b, k, n), ink)))
     parts[:] = program
-    return [*experiment["sources"], *transform["sources"]]
+    return scope
 
 
 def verify_pulse_probes(session, decision, prior, history, guides=()):

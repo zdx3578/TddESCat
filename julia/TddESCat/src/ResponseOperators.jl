@@ -1,7 +1,7 @@
 # Observational hypotheses for the next FINAL public image. Never a
 # control grant. The primitive programs are proposed from actual edits and
 # rebound on current components. Preserve every earlier counterexample.
-const RESPONSE_OPERATOR_VERSION=25
+const RESPONSE_OPERATOR_VERSION=26
 const ResponseBox=NTuple{5,Int} # screen x, y, width, height, colour
 const ResponseWrite=NTuple{4,Int} # x, y, old, new
 
@@ -471,8 +471,8 @@ function freeze_response_operator(trials,before,frame,action;route=true,contacts
         scope=evidence
         phase=nothing
     end
-    if repaint && isempty(ids)
-        witnesses=repaint_response!(parts,rows,frame,command,index)
+    if repaint && command[1]==6
+        witnesses=repaint_response!(parts,rows,frame,command,index;fresh=isempty(ids))
         if !isnothing(witnesses)
             scope=witnesses
             phase=nothing
