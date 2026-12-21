@@ -1992,6 +1992,23 @@ def support_phase_aligned(plane, frames, stage):
         len(frame) == len(plane) and len(frame[0]) == len(plane[0]) for frame in frames[:stage+1])
 
 
+def checked_unbound_role(claim, q, result):
+    """An empty role has no readable before-frame recovery colour either."""
+    op = q["operand"]
+    if op[0] == "part":
+        index = op[1]
+        if type(index) is not int or not 1 <= index <= len(claim["claims"]):
+            raise ValueError("Unknown support role index")
+        claim, op = claim["claims"][index-1], op[2]
+    if (claim.get("unbound") is not True or op != ["role", claim["source_color"]]
+            or q["expected"] is not None or result.get("applicability") != "unknown"
+            or result.get("observable") is not False or result.get("raw_value") is not None
+            or result.get("raw_effect") is not None or result["independent"] is not False
+            or q["independent"] is not False):
+        raise ValueError("Endpoint support presented an unbound role as an observation")
+    return "unresolved"
+
+
 def recovery_question_vote(claim, q, result, before, boxes, raw, scoped):
     """Reconstruct the final recovery reading from its own before-frame port."""
     operand=q["operand"]
@@ -2110,7 +2127,9 @@ def checked_endpoint_windows(decision, check, prediction, event, prior, response
             if agreement in ("established", "refuted") and (not applicable or effect is not (agreement == "established")):
                 raise ValueError("Endpoint agreement has no observable support")
             question_vote = None
-            if support_questions and window=="recovery" and continuous and aligned and 0<=stage<len(frames):
+            if support and op[0] == "role":
+                question_vote = checked_unbound_role(claim, q, r)
+            elif support_questions and window=="recovery" and continuous and aligned and 0<=stage<len(frames):
                 question_vote=recovery_question_vote(claim,q,r,before,at(-1),raw,
                     trial.get("numeric_applicability","proven")=="proven")
             elif support and window != "recovery" and continuous and raw is not None and op[0] == "pixel" and r.get("observable") is True:
@@ -2127,11 +2146,6 @@ def checked_endpoint_windows(decision, check, prediction, event, prior, response
                     raise ValueError("Endpoint support changed its scoped applicability")
                 if independent or agreement == "unresolved":
                     question_vote = "unresolved" if not (independent and use) else ("established" if effect else "refuted")
-            elif support and op[0] == "role":
-                if (expected is not None or applicable or r.get("observable") is not False or
-                        r["independent"] is not False or q["independent"] is not False):
-                    raise ValueError("Endpoint support presented an unbound role as an observation")
-                question_vote = "unresolved"
             if question_vote is not None and agreement != question_vote:
                 raise ValueError("Endpoint support settlement differs from its original observation")
             observation = None

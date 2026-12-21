@@ -7661,6 +7661,38 @@ def checked_boundary_base_outputs(contract, decision, declarations, check, predi
     return result
 
 
+def checked_unbound_question(contract, decision, event, prediction, receipt):
+    """Certify only the absence of a requested measurement, never its success."""
+    action, reason = event["action"], contract["reason"]
+    offers = [p for p in decision["task_arbitration"]["candidates"] if p["question"] == contract["question"]]
+    if (len(offers) != 1 or offers[0].get("control") is not False or offers[0].get("ready") is not True
+            or any(offers[0][k] != contract[k] for k in ("source", "reason", "subject", "action"))
+            or contract["queries"] or contract.get("model") is not None
+            or set(contract) - {"source", "reason", "subject", "action", "question", "before_ref", "queries", "model"}):
+        raise ValueError("Unbound question differs from its frozen non-control request")
+    if contract["source"] == "base":
+        key = [action["id"], action.get("x", -1), action.get("y", -1)]
+        if (contract["subject"] != [reason, key] or reason == "click_role_unproved" and key[0] != 6
+                or not any(r["action"] == action and r["reason"] == reason for r in decision["candidates"])):
+            raise ValueError("Unbound base question has no matching command candidate")
+    else:
+        plan = decision.get("spatial_experiment") or {}
+        region = plan.get("region_probe") or {}
+        refs = set(plan.get("reads", ()))
+        if (action != {"id": plan.get("id")} or plan.get("reason") != reason
+                or contract["subject"] != [reason, plan.get("frontier")] or region.get("status") != "unresolved"
+                or region.get("event") not in refs or not refs <= set(prediction["event_reads"])
+                or any(receipt(ref)[0]["sequence"] >= event["sequence"] for ref in refs)):
+            raise ValueError("Unbound approach changed its spatial sources or frontier")
+        point = region["point"]
+        def distance(xy):
+            return sum(abs(a-b) for a, b in zip(xy, point, strict=True))
+
+        if len(point) != 2 or distance(plan["frontier"]) >= distance(plan["role"]):
+            raise ValueError("Unbound approach does not approach its declared region")
+    return "pending", "needs_observation"
+
+
 def checked_question_outcomes(decision, check, event, prior, response, endpoint_windows, effect_facts, *,
                               scoped_control_ranking=False,
                               receipt=None, comparisons=None, first_binding=None, binding_visits=None,
@@ -8086,6 +8118,10 @@ def checked_question_outcomes(decision, check, event, prior, response, endpoint_
             if len(votes)==len(c["queries"]):
                 expected=(("resolved","declared_action_outputs_checked") if all(
                     value in ("supported","refuted") for value in votes.values()) else ("pending","requires_further_evidence"))
+        elif legal and ((source == "base" and c["reason"] in ("click_role_unproved", "incomplete_effect_binding"))
+                        or (source == "spatial" and c["reason"] == "approach_untried_region_relation"
+                            and receipt is not None and prediction is not None)):
+            expected = checked_unbound_question(c, decision, event, prediction, receipt)
         elif source == "repeat_confirmation" and receipt is not None and c["reason"] == "confirm_changed_action":
             expected = checked_sequential_repeat(c,decision,check,event,receipt,decision_at=decision_at)
         elif legal and isinstance(subject, list) and len(subject) >= 2 and subject[1] == public_key:
