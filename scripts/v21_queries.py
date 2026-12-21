@@ -16,6 +16,7 @@ from scripts.v14_public_prefix import (
     temporal_input_protocol,
 )
 from scripts.v20_target_audit import context, load, require
+from scripts.v21_query_roles import QueryRoles, check_role_protocol
 from scripts.v21_numeric_history import check_numeric_history, history_version
 from scripts.v21_query_endpoints import check_same_command, checked_reentry, evidence_version
 from tests.bench.v14_computation_process import digest as wire_hash
@@ -39,6 +40,7 @@ def check_protocol(session, decision=None, raw=False, *, configured=None):
     current = session.get(key)
     from scripts.v21_click_grid import check_grid_protocol
     check_grid_protocol(session, decision)
+    check_role_protocol(session)
     numeric_version = history_version(session)
     meter_key = "meter_goal_version"
     if meter_key in session:
@@ -92,6 +94,7 @@ def check_protocol(session, decision=None, raw=False, *, configured=None):
             "Cognition version or required blocked-query evidence changed")
     if expected:
         batch = decision["query_batch"]
+        check_role_protocol(session, batch)
         require((meter_key in session) == (meter_key in batch) and
                 (meter_key not in batch or type(batch[meter_key]) is int and batch[meter_key] == session[meter_key]),
                 "Meter preparation protocol changed")
@@ -570,6 +573,7 @@ def verify_batch(decision, check, event, prior, response, heads=None, local=None
     groups = None
     from scripts.v21_click_queries import check_click_queries
     check_click_queries(batch, action, frame)
+    roles = QueryRoles(batch)
     attempts = {a["id"]: a for a in batch["attempts"]}
     require(len(attempts) == len(batch["attempts"]), "Repeated evaluation")
     for key, row in attempts.items():
@@ -601,7 +605,8 @@ def verify_batch(decision, check, event, prior, response, heads=None, local=None
                     "Missing-producer claim disagrees with binding")
             if local is not None:
                 require(set(b["reads"]) <= local, "Transferred qualification or future read")
-            for rejected in b["rejections"]:
+            for raw in b["rejections"]:
+                rejected = roles.restore(raw)
                 e = rejected["evidence"]
                 require(rejected["key"] in b["producers"] and
                         (e is None or set(e["reads"]) <= set(b["reads"])), "Incorrect dimension dependencies")
@@ -611,6 +616,7 @@ def verify_batch(decision, check, event, prior, response, heads=None, local=None
                     if "search" in effect:
                         check_numeric_history(effect["contract"], event, receipt, command=b["action"])
                 verify_dimension_evidence(rejected, frame, groups, b["action"], prior["action_input"]["id"], before)
+    roles.finish()
     from scripts.v21_effect_readers import pending_meter_goals
     meter_goals = pending_meter_goals(batch, decision, event, prior, receipt)
     readers = {r["id"]: r for r in batch["readers"]}

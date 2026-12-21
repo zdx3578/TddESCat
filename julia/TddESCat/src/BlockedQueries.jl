@@ -3,9 +3,10 @@ const METER_GOAL_VERSION=2
 # First-instruction questions share one binding pass per concrete command.
 # The batch is private to one proposed dispatch. Only confirmed decisions
 # advance the agenda, so a withdrawn choice cannot consume a wake-up.
-function query_batch(before,obs,context,transfer;goals=())
+function query_batch(before,obs,context,transfer;goals=(),share_roles=false)
+    role_library=share_roles ? query_role_library() : nothing
     meter_goals=transfer || isempty(goals) ? () : pending_meter_goals(goals,obs)
-    return (;before,level=obs.levels_completed,context,transfer,meter_goals,
+    return (;before,level=obs.levels_completed,context,transfer,meter_goals,role_library,
         cache=Dict{PublicActionKey,NamedTuple}(),attempts=Dict{String,NamedTuple}(),
         readers=Dict{String,NamedTuple}())
 end
@@ -67,7 +68,7 @@ function query_binding!(agenda,obs,decision,meters,action,sought)
         for r in bound.rejected
             r.key in producers || continue
             evidence=if !isnothing(r.result)
-                e=joint_dimension_evidence(r.rule,r.result,action;before_ref=batch.before)
+                e=joint_dimension_evidence(r.rule,r.result,action;before_ref=batch.before,library=batch.role_library)
                 append!(reads,e.reads)
                 e
             end
@@ -308,10 +309,12 @@ function freeze_query_batch(batch,arbitration)
         push!(proposals,(;p.question,p.action,o.requests,o.readers,served,selected=p.question==arbitration.choice.question))
     end
     without=arbitration.without_query
-    return (;effect_query_version=2,meter_goal_version=METER_GOAL_VERSION,
+    record=(;effect_query_version=2,meter_goal_version=METER_GOAL_VERSION,
         endpoint_evidence_version=ENDPOINT_EVIDENCE_VERSION,batch.before,batch.context,batch.transfer,attempts,proposals,
         readers=[batch.readers[k] for k in sort!(collect(keys(batch.readers)))],
         without=(;without.action,without.question),changed=arbitration.choice.action!=without.action)
+    isnothing(batch.role_library) && return record
+    return merge(record,(role_library=frozen_query_roles(batch.role_library),))
 end
 
 function read_query_probe(probe,before,after,groups,after_groups,boundary)

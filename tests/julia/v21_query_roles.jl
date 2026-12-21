@@ -1,0 +1,54 @@
+using Test, TddESCat
+
+@testset "受阻数值语言在同次提议内共享，异源和撤回隔离" begin
+    T=TddESCat
+    frame=zeros(UInt8,4,5)
+    frame[2,2]=3
+    groups=T.public_components(frame)
+    model=T.EffectModel(:count,T.shape_template(first(groups)),nothing,[0],T.ColorCell[],false)
+    mk(id)=T.result_model(model,frame,groups,(),Dict("id"=>id);history=[3])
+    part=mk(1)
+    raw=T.numeric_read_contract(model,part)
+    legacy=T.effect_dimension_evidence(1,model,part)
+    @test legacy.contract==T.query_scope!(nothing,raw)
+    library=T.query_role_library()
+    actual=T.effect_dimension_evidence(1,model,part;library)
+    @test haskey(library.states,actual.contract["state"])
+    @test isempty(library.languages[actual.contract["language"]])
+    scope=copy(actual.contract)
+    scope["language"]=Dict()
+    scope["state"]=library.states[scope["state"]]
+    @test merge(actual,(contract=scope,))==legacy
+    other=T.effect_dimension_evidence(1,model,mk(3);library)
+    @test other.contract["state"]!=actual.contract["state"]
+    @test length(library.states)==2 && length(library.languages)==1
+
+    common=(;parent="R",reads=["r1","r2"],occurrences=[(;observed_at="r1")])
+    varying=(;parent="S",reads=["s1"],occurrences=[])
+    roles=Dict("shared"=>common,"local"=>varying)
+    a=merge(raw,(;language=roles))
+    b=merge(raw,(;language=Dict("shared"=>common)))
+    c=merge(raw,(;language=Dict("shared"=>merge(common,(reads=["r2","r3"],)))))
+    ids=[T.query_scope!(library,x)["language"] for x in (a,b,c,a,deepcopy(a))]
+    @test length(unique(ids))==3 && ids[1]==ids[4]==ids[5]
+    @test length(library.roles)==3 && length(library.role_ids)==5
+    @test length(library.languages)==4 && length(library.states)==2
+    frozen=T.frozen_query_roles(library)
+    @test Set(keys(frozen))==Set((:version,:roles,:languages,:states))
+    @test frozen.version===1
+    @test all(T.compute_digest(v)==k for d in (frozen.roles,frozen.languages,frozen.states) for (k,v) in d)
+    @test frozen.languages[ids[1]]["shared"]==frozen.languages[ids[2]]["shared"]
+    @test frozen.languages[ids[1]]["shared"]!=frozen.languages[ids[3]]["shared"]
+    old=T.response_digest(frozen)
+    push!(common.reads,"new")
+    next=T.query_role_library()
+    @test T.query_scope!(next,a)["language"]!=first(ids)
+    @test T.response_digest(frozen)==old
+    obs=(;levels_completed=0)
+    choice=(;action=Dict("id"=>1),question="a")
+    arbitration=(;candidates=[],without_query=choice,choice)
+    legacy_batch=T.query_batch("prev",obs,"context",false)
+    active=T.query_batch("prev",obs,"context",false;share_roles=true)
+    @test !hasproperty(T.freeze_query_batch(legacy_batch,arbitration),:role_library)
+    @test isempty(T.freeze_query_batch(active,arbitration).role_library.roles)
+end

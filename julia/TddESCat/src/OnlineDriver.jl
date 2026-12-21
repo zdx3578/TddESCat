@@ -7,7 +7,7 @@ Base.Experimental.@compiler_options infer=false optimize=0
 using ..TddESCat: OperatorMonitor, paired_operator_judgment, bind_operator_probes!, OPERATOR_MONITOR_VERSION
 using ..TddESCat: bind_slot_probes!, SLOT_PROBE_VERSION, bind_pulse_probes!, PERMUTATION_PLAN_VERSION
 using ..TddESCat: TEMPORAL_INPUT_VERSION, NUMERIC_HISTORY_VERSION, METER_GOAL_VERSION
-using ..TddESCat: ENDPOINT_HISTORY_VERSION, PREFIX_HISTORY_VERSION, register_click_query!, freeze_receipt_dimensions, measured_response_operator, RESPONSE_OPERATOR_VERSION, slot_source_seal, slot_route_sources, query_batch, query_experiments!, query_requires_endpoint, freeze_query_batch, ACTIVE_EXECUTION, ExecutionTrace, execution_stage!,
+using ..TddESCat: ENDPOINT_HISTORY_VERSION, PREFIX_HISTORY_VERSION, register_click_query!, freeze_receipt_dimensions, measured_response_operator, RESPONSE_OPERATOR_VERSION, slot_source_seal, slot_route_sources, QUERY_ROLE_VERSION, query_batch, query_experiments!, query_requires_endpoint, freeze_query_batch, ACTIVE_EXECUTION, ExecutionTrace, execution_stage!,
     joint_method_state, joint_method_offer!, freeze_joint_method, joint_method_reads,
     BindingMethodState, binding_probe_index!, CognitiveEpoch, ComputeWorker, EffectComparisons, ExperimentSchedule, FrontierBranchRoute, GoalCursor,
     GuardQueryFrame, InterventionClosure, InterventionMemory, JSON, MeterContext, OnlineKnowledge,
@@ -826,7 +826,8 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
                     [candidate],nothing,decision,obs,rec.before_ref,remaining))
             end
         end
-        batch=query_batch(rec.before_ref,obs,context,transfer;goals=shared_goals)
+        batch=query_batch(rec.before_ref,obs,context,transfer;goals=shared_goals,
+            share_roles=get(session_contract,"query_role_version",0)===QUERY_ROLE_VERSION)
         decision=merge(decision,(query_batch=batch,))
         relation_policy = if (relation_tasks || transfer) && isnothing(relations.restart)
             relation_policy_choice(knowledge.policies,relation_policy_cursor,attempted_relation_policies,

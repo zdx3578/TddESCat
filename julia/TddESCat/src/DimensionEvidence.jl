@@ -32,7 +32,9 @@ function scalar_branch_material(image,part)
         applicable=string(image.applicable),status,raw,image.value,image.reads,image.definitions)
 end
 
-function effect_dimension_evidence(port,model,part)
+include("QueryRoleLibrary.jl")
+
+function effect_dimension_evidence(port,model,part;library=nothing)
     family=String(model.family)
     definition=getproperty(EFFECT_DIMENSIONS,model.family)
     signature=dimension_material(definition)
@@ -76,7 +78,7 @@ function effect_dimension_evidence(port,model,part)
         search=(;frontier.grammar_revision,cursor=string(frontier.cursor),claims=length(frontier.claims),
             events=copy(frontier.order),obligations)
         return (;port,family,signature,binding,part.expected,branches,projection.complete,
-            projection.known_bounds,gaps=unique!(gaps),reads,search,contract=parse_json(JSON.json(numeric_read_contract(model,part))))
+            projection.known_bounds,gaps=unique!(gaps),reads,search,contract=query_scope!(library,numeric_read_contract(model,part)))
     end
     rows=get(part,:expected_rows,nothing)
     complete=get(part,:output_complete,true) && !isnothing(part.expected)
@@ -135,11 +137,11 @@ end
 """Freeze the reads of a single joint evaluation. Completeness applies only
 to its admitted branch set. The original eligibility verdict is unchanged.
 """
-function joint_dimension_evidence(rule,result,action;before_ref=nothing)
+function joint_dimension_evidence(rule,result,action;before_ref=nothing,library=nothing)
     command=action_key(action)
     command[1]==rule.action_id || error("Joint evidence changed its command")
     length(rule.effects)==length(result.fragments) || error("Joint evidence changed its ports")
-    effects=NamedTuple[effect_dimension_evidence(i,model,part)
+    effects=NamedTuple[effect_dimension_evidence(i,model,part;library)
         for (i,(model,part)) in enumerate(zip(rule.effects,result.fragments))]
     joint=dimension_joint_rows(effects,result.fragments)
     if result.reason in ("unresolved_joint_output","unresolved_joint_role_equality")
