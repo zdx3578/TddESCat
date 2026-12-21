@@ -38,6 +38,15 @@ def verify(public, rows, last_command):
         require(encoded(removed) == encoded(row["removed"]), "Invalid read ablation")
         require(encoded(settle(old, event, prior, response)) == encoded(row["alternative"]),
                 "Aborted or misreported read ablation")
+        if prediction["version"] >= 6:
+            no_contacts = None
+            if prediction["contact"]:
+                simpler = forecast(history.history, event["before_ref"], Screen(prior["frame"][-1]),
+                                   tuple(prediction["command"]), contacts=False, version=prediction["version"])
+                no_contacts = settle(simpler, event, prior, response)
+                counts["contacts"] += 1
+                counts["contact_" + no_contacts["status"] + "_to_" + row["check"]["status"]] += 1
+            require(encoded(no_contacts) == encoded(row["contact_removed"]), "Invalid contact ablation")
         history.verify(dict(response_operator_version=prediction["version"]),
                        dict(query_batch=dict(transfer=False), response_operator=prediction),
                        dict(response_operator=row["check"]), event, prior, response)
