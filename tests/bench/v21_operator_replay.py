@@ -83,6 +83,15 @@ def verify(public, rows, last_command, *, reviews=False):
                 counts["shared"] += 1
                 counts["without_shared_" + baseline["status"] + "_to_" + row["check"]["status"]] += 1
             require(encoded(baseline) == encoded(row["shared_removed"]), "Invalid common stroke ablation")
+        if prediction["version"] >= 23:
+            baseline = None
+            if any(p["kind"] == "reversible" for p in prediction["parts"]):
+                previous = forecast(history.history, event["before_ref"], Screen(prior["frame"][-1]),
+                                    tuple(prediction["command"]), version=22)
+                baseline = settle(previous, event, prior, response)
+                counts["reversible"] += 1
+                counts["without_inverse_" + baseline["status"] + "_to_" + row["check"]["status"]] += 1
+            require(encoded(baseline) == encoded(row["inverse_removed"]), "Invalid inverse ablation")
         session = dict(response_operator_version=prediction["version"])
         decision = dict(query_batch=dict(transfer=False), response_operator=prediction)
         check = dict(response_operator=row["check"])

@@ -14,6 +14,7 @@ from scripts.v21_read_routing import paid_rows, slot_route
 from scripts.v21_receipt_dimensions import encoded
 from scripts import v21_response_clocks as clocks
 from scripts.v21_pulse_probes import pulse_bounds, repaint_response
+from scripts.v21_reversible_effects import reversible
 from scripts import v21_response_composites as composite
 from scripts import v21_permutation_effects as permutations
 from scripts import v21_contact_guards as guards
@@ -328,6 +329,8 @@ def forecast(history, before, screen, command, *, route=True, contacts=True, ver
         extra = dict(scope=sources, phase=None)
     if version >= 20 and not rows and (sources := repaint_response(parts, history, screen, command)):
         extra = dict(scope=sources, phase=None)
+    if version >= 23 and rows and extra.get("phase") is None and (sources := reversible(parts, history, screen, command)):
+        extra = dict(scope=sources, phase=None)
     if version >= 6:
         extra["contact"] = guards.apply(parts, history, screen, command) if contacts else None
     if version >= 12:
@@ -396,7 +399,7 @@ class OperatorAudit:
         key = "response_operator"
         version = session.get(key+"_version")
         if key+"_version" in session:
-            require(type(version) is int and 1 <= version <= 22, "Invalid response operator version")
+            require(type(version) is int and 1 <= version <= 23, "Invalid response operator version")
         required = version is not None and "query_batch" in decision and not decision["query_batch"]["transfer"]
         require((key in decision) == required and (key in check) == required, "Missing or unbound response operator")
         if version is None or self.history and self.history[-1][0] != event["before_ref"]:

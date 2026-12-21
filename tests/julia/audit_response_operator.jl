@@ -6,7 +6,7 @@ function replay(public,limit;reviews=false)
     game=pinned_source(public)
     trials=NamedTuple[]
     prior=nothing
-    prediction=ablation=unguarded=uncoupled=unranked=unpainted=unshared=judgment=decision=nothing
+    prediction=ablation=unguarded=uncoupled=unranked=unpainted=unshared=oneway=judgment=decision=nothing
     monitor=T.OperatorMonitor()
     function before_action(cmd)
         cmd.action["id"]==0 && return
@@ -25,6 +25,7 @@ function replay(public,limit;reviews=false)
             !isnothing(get(exposure,:stroke,nothing)) && !isnothing(exposure.stroke.ranking)
         end
         shared=any(p->hasproperty(get(p,:exposure,(;)),:shared),prediction.parts)
+        oneway=any(p->p.kind=="reversible",prediction.parts) ? T.freeze_response_operator(input...;reversible=false) : nothing
         unshared=shared ? T.freeze_response_operator(input...;shared_clock=false) : nothing
         unpainted=any(p->p.kind=="recolor",prediction.parts) ? T.freeze_response_operator(input...;repaint=false) : nothing
         unranked=ranked ? T.freeze_response_operator(input...;rank_duration=false) : nothing
@@ -49,10 +50,11 @@ function replay(public,limit;reviews=false)
             alternative=T.settle_response_operator(ablation,prior,entry,pattern)
             contact_removed=isnothing(unguarded) ? nothing : T.settle_response_operator(unguarded,prior,entry,pattern)
             companion_removed=isnothing(uncoupled) ? nothing : T.settle_response_operator(uncoupled,prior,entry,pattern)
+            inverse_removed=isnothing(oneway) ? nothing : T.settle_response_operator(oneway,prior,entry,pattern)
             shared_removed=isnothing(unshared) ? nothing : T.settle_response_operator(unshared,prior,entry,pattern)
             repaint_removed=isnothing(unpainted) ? nothing : T.settle_response_operator(unpainted,prior,entry,pattern)
             duration_removed=isnothing(unranked) ? nothing : T.settle_response_operator(unranked,prior,entry,pattern)
-            println(T.JSON.json((;game,action,prediction,check,alternative,contact_removed,companion_removed,duration_removed,repaint_removed,shared_removed,judgment,feedback,comparisons,
+            println(T.JSON.json((;game,action,prediction,check,alternative,contact_removed,companion_removed,duration_removed,repaint_removed,shared_removed,inverse_removed,judgment,feedback,comparisons,
                 removed=[(;p.kind,p.mode,paid=[a.paid for a in get(p,:attempts,())]) for p in ablation.parts])))
             flush(stdout)
             if pattern.boundary==:continuous && action["id"]!=7 && entry.observation.state=="NOT_FINISHED"
