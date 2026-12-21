@@ -140,3 +140,42 @@ class OperatorMonitor(unittest.TestCase):
             mutate(altered)
             with self.assertRaises(ValueError):
                 verified(altered)
+
+
+class ContrastReview(unittest.TestCase):
+    def test_clock_and_overlap_subtraction_retains_real_extra_edits(self):
+        from scripts.v21_operator_monitor import contrast, contrasts
+        from scripts.v21_response_operator import Screen
+
+        screens = [Screen([[2]*(9-i)+[4]*(i+1), [0]*10, [int(i >= 2)]+[0]*9]) for i in range(5)]
+        rows = [(str(i), [i, -1, -1], screens[i-1], screens[i]) for i in range(1, 5)]
+        trace = contrasts(rows, screens[-1])
+        paid = dict(observations=1)
+        self.assertEqual(contrast(trace, 1, paid)["reason"], "no_observed_contrast")
+        self.assertFalse(contrast(trace, 1, paid)["eligible"])
+        self.assertEqual(contrast((rows, trace[1]*2), 2, paid)["witness"],
+                         dict(event="2", residual=1, extra=0))
+        self.assertEqual(contrast((rows[1:], trace[1]), 1, paid)["reason"], "incomplete_prefix")
+        self.assertTrue(contrast(trace, 5, None)["eligible"])
+        screens[1].phases = [dict(changes=2), dict(changes=1)]
+        self.assertEqual(contrast(trace, 1, paid)["witness"], dict(event="1", residual=0, extra=2))
+        screens[1].phases = None
+        shorter = [dict(c, loss=c["loss"][1:]) for c in trace[1]]
+        self.assertEqual(contrast((rows, shorter), 1, paid)["witness"]["residual"], 1)
+
+    def test_silent_alternative_has_no_special_priority(self):
+        from scripts.v21_operator_monitor import probe, reopen
+
+        rows = [dict(command=[1, -1, -1], changed=False)]
+        for i in (1, 2):
+            rows.append(dict(before=str(i-1), event=str(i), command=[6, i, 4], edits=0,
+                             signal="clock_held", quiet=True))
+        click = dict(action=dict(id=6), question="click", source="intervention",
+                     reason="probe_visible_object", control=False)
+        p = dict(click, action=dict(id=1), question="other", reason="sample_action_alternative")
+        arb = dict(service_vote_version=1, action_comparison_version=3)
+        p["operator_probe"] = probe(rows, "2", p)
+        self.assertEqual(reopen(arb, [p, click], {"click"}, [], True), ["other"])
+        p["operator_probe"] = probe(rows, "2", p, context=lambda: ([], []))
+        self.assertEqual(reopen(arb, [p, click], {"click"}, [], True), [])
+        self.assertEqual(p["operator_probe"]["contrast"]["reason"], "incomplete_prefix")

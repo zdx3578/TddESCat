@@ -63,7 +63,59 @@ def calibration(rows):
                 public_brier=float(a/paired) if paired else None, conditioned_brier=float(b/paired) if paired else None)
 
 
-def probe(rows, before, offer):
+def contrast_context(history, screen):
+    """Build the historical scan once and only if a legal pair actually occurs."""
+    from functools import cache
+
+    @cache
+    def read():
+        return contrasts(history, screen)
+    return read
+
+
+def contrasts(history, screen):
+    """Reconstruct suffixes from successive raw images, including zero ticks."""
+    from scripts.v21_response_clocks import predict_clocks, trace
+
+    for _, _, before, after in history:
+        if after.ticks is None:
+            after.ticks = trace(before, after)
+    return history, predict_clocks(history, screen, integral=True)
+
+
+def contrast(trace, aid, rate):
+    from scripts.v21_response_clocks import face, section
+
+    history, clocks = trace
+    reviewed = 0
+    witness = None
+    for offset, (event, command, before, after) in enumerate(reversed(history), 1):
+        if command[0] != aid:
+            continue
+        reviewed += 1
+        writes = {(x, y, old, new) for y, (a, b) in enumerate(zip(before.pixels, after.pixels, strict=True))
+                  for x, (old, new) in enumerate(zip(a, b, strict=True)) if old != new}
+        extra = sum(p["changes"] for p in after.phases)-len(writes) if after.phases else 0
+        for clock in clocks:
+            if not writes or len(clock["loss"]) < offset or not (n := clock["loss"][-offset]):
+                continue
+            k = clock["edge"]
+            key = face(clock["box"], k)
+            if after.ticks.get(key) != (n, clock["color"]):
+                continue
+            x, y, w, h = section(before.faces[key], k, n)
+            writes.difference_update((u, v, clock["box"][4], clock["color"])
+                                     for u in range(x, x+w) for v in range(y, y+h))
+        if writes or extra > 0:
+            witness = dict(event=event, residual=len(writes), extra=extra)
+            break
+    reason = ("observed_contrast" if witness else "incomplete_prefix"
+              if reviewed != (rate or {}).get("observations", 0) else "no_observed_contrast" if reviewed else "untried")
+    return dict(reviewed=reviewed, witness=witness, reason=reason,
+                eligible=reason in ("observed_contrast", "untried"))
+
+
+def probe(rows, before, offer, *, context=None):
     """A paid pair with no unexplained edits can motivate one comparison."""
     aid = offer["action"]["id"]
     if (offer["source"] != "intervention" or offer["reason"] != "sample_action_alternative"
@@ -73,8 +125,11 @@ def probe(rows, before, offer):
     if (a["event"] != b["before"] or b["event"] != before or a["command"] == b["command"]
             or any(not r["quiet"] or r["command"][0] != 6 for r in (a, b))):
         return None
-    return dict(version=1, source=[{k: r[k] for k in ("event", "command", "signal", "edits")} for r in (a, b)],
-                history=rate([r for r in rows if r["command"][0] == aid]))
+    result = dict(version=1, source=[{k: r[k] for k in ("event", "command", "signal", "edits")} for r in (a, b)],
+                  history=rate([r for r in rows if r["command"][0] == aid]))
+    if context is not None:
+        result.update(version=2, contrast=contrast(context(), aid, result["history"]))
+    return result
 
 
 def reopen(arb, offers, ranked, priority, resumed):
@@ -89,7 +144,8 @@ def reopen(arb, offers, ranked, priority, resumed):
                          or {"permutation_probe", "slot_probes", "pulse_probe"} & p.keys() for p in domain):
         return []
     eligible = [(o["question"], (o["operator_probe"]["history"] or {}).get("observations", 0)) for o in offers
-                if "operator_probe" in o and o["question"] not in ranked]
+                if "operator_probe" in o and o["question"] not in ranked
+                and o["operator_probe"].get("contrast", {}).get("eligible", True)]
     minimum = min((n for _, n in eligible), default=None)
     return sorted({q for q, n in eligible if n == minimum})
 
@@ -98,7 +154,7 @@ class OperatorMonitorAudit:
     def __init__(self):
         self.rows = []
 
-    def verify(self, session, decision, check, event, prior, response, required, baseline=None):
+    def verify(self, session, decision, check, event, prior, response, required, baseline=None, *, trace=None):
         version = session.get("operator_monitor_version", 0)
         enabled = session.get("response_operator_version", 0) >= 9
         require(type(version) is int and version == int(enabled), "Invalid operator monitor version")
@@ -109,8 +165,12 @@ class OperatorMonitorAudit:
             self.rows.clear()
         active = expected and session["response_operator_version"] >= 10 and not session.get("frozen")
         arb = decision.get("task_arbitration") or {}
+        context = None
+        if active and session["response_operator_version"] >= 13:
+            require(trace is not None, "Missing observation prefix for contrast review")
+            context = contrast_context(*trace)
         for p in arb.get("candidates", ()):
-            wanted = probe(self.rows, event["before_ref"], p) if active else None
+            wanted = probe(self.rows, event["before_ref"], p, context=context) if active else None
             require(("operator_probe" in p) == bool(wanted) and encoded(wanted) == encoded(p.get("operator_probe")),
                     "Detached operator probe, count or evidence")
         comparison = arb.get("comparison") or {}

@@ -4,12 +4,12 @@ import json
 from pathlib import Path
 
 from scripts.v20_target_audit import load, require
-from scripts.v21_operator_monitor import feedback, judge, probe, reopen
+from scripts.v21_operator_monitor import contrast_context, feedback, judge, probe, reopen
 from scripts.v21_response_operator import OperatorAudit, Screen, forecast, settle
 from tests.bench.check_real_public import frozen_history_priority, frozen_offer_ranking
 
 
-def compare(arb, rows, before):
+def compare(arb, rows, before, context=None):
     if not arb or not arb.get("action_comparison_version"):
         return None
     require("operator_experiment" not in (arb.get("comparison") or {}), "Use a passive capture")
@@ -17,7 +17,7 @@ def compare(arb, rows, before):
     priority = frozen_history_priority(arb)
     ready = set(arb.get("ranking_ready", arb["ready"]))
     for p in offers:
-        value = probe(rows, before, p)
+        value = probe(rows, before, p, context=context)
         if value:
             p["operator_probe"] = value
     # A fresh round already contains all legal alternatives. Any reopened
@@ -49,10 +49,12 @@ def first_change(public, version):
             n += 1
             decision = load(public / "decisions" / f'c{event["sequence"]:09d}.json')
             require(decision["action"] == cmd and decision["before_ref"] == event["before_ref"], "Unbound decision")
-            trial = compare(decision.get("task_arbitration"), history.monitor.rows, event["before_ref"])
+            current = Screen(prior["frame"][-1])
+            context = contrast_context(history.history, current) if version >= 13 else None
+            trial = compare(decision.get("task_arbitration"), history.monitor.rows, event["before_ref"], context)
             if trial:
                 return dict(game=public.parent.name, step=n, **trial)
-            hypothesis = forecast(history.history, event["before_ref"], Screen(prior["frame"][-1]),
+            hypothesis = forecast(history.history, event["before_ref"], current,
                                   (cmd["id"], cmd.get("x", -1), cmd.get("y", -1)), version=version)
             frozen = judge(history.monitor.rows, hypothesis)
         blob = event["response_blob"]
@@ -72,5 +74,7 @@ def first_change(public, version):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("public", nargs="+", type=Path)
-    for public in parser.parse_args().public:
-        print(json.dumps(first_change(public, 10)), flush=True)
+    parser.add_argument("--version", type=int, choices=range(10, 14), default=10)
+    args = parser.parse_args()
+    for public in args.public:
+        print(json.dumps(first_change(public, args.version)), flush=True)

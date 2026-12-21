@@ -142,3 +142,47 @@ end
     @test isnothing(judgment.history) && memory.head=="p6" && length(memory.recent)==2
     @test !hasproperty(T.paired_operator_judgment(memory,chosen,nothing,[],frame,IdDict()),:without)
 end
+
+@testset "普通探测重开须有公共条带以外的区别或确属未试" begin
+    T=TddESCat
+    memory=T.OperatorMonitor()
+    trials=NamedTuple[]
+    frames=[zeros(UInt8,5,10) for _ in 0:4]
+    for (i,frame) in enumerate(frames)
+        frame[1,1:10-i].=2
+        frame[1,11-i:end].=4
+        i>=3 && (frame[3,3]=7)
+    end
+    for (i,id) in enumerate((1,2,6,6))
+        action=id==6 ? T.click_action((i,4)) : Dict("id"=>id)
+        sample=(event_id="p$i",before_id="p$(i-1)",action=id,before=frames[i],after=frames[i+1])
+        edits=1+(id==2)
+        pattern=(boundary=:continuous,windows=[(;alignment=:aligned,edits=zeros(UInt8,4edits))])
+        T.observe_operator!(memory,(;command=T.action_key(action),event=sample.event_id,before=sample.before_id,
+            quiet=id==6,changed=true,signal="clock_advanced",edits))
+        push!(trials,(;sample,action,effects=(;pattern)))
+    end
+    click=(source=:intervention,action=T.click_action((9,2)),reason="probe_visible_object",
+           question="click",ready=true,control=false,goal=nothing)
+    offers=NamedTuple[click]
+    for id in (1,2,3)
+        push!(offers,merge(click,(reason="sample_action_alternative",action=Dict("id"=>id),question="q$id")))
+    end
+    index=IdDict()
+    T.bind_operator_probes!(offers,memory,"p4";trials,frame=frames[end],index)
+    probe=offers[2].operator_probe
+    @test probe.version==2 && !probe.contrast.eligible && probe.contrast.reason=="no_observed_contrast"
+    @test offers[3].operator_probe.contrast.witness==(event="p2",residual=1,extra=0)
+    @test offers[4].operator_probe.contrast.reason=="untried"
+    @test T.operator_reopen(offers,Set(["click"]))==["q3"]
+    @test T.operator_reopen(offers[1:3],Set(["click"]))==["q2"]
+    @test isempty(T.operator_reopen(offers[1:2],Set(["click"])))
+    rows=T.response_timeline(trials,1:4,index)
+    clocks=T.forecast_clocks(rows,frames[end],T.response_index!(index,frames[end]))
+    @test T.operator_residual(first(rows),clocks,4)==0
+    @test T.operator_residual(rows[2],vcat(clocks,clocks),3)==1
+    @test T.operator_residual(first(rows),clocks,5)==1
+    @test T.operator_contrast(rows[2:end],clocks,1,probe.history).reason=="incomplete_prefix"
+    rows[1].pattern.windows[1]=(alignment=:aligned,edits=zeros(UInt8,12))
+    @test T.operator_contrast(rows,clocks,1,probe.history).witness==(event="p1",residual=0,extra=2)
+end

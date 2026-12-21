@@ -80,11 +80,67 @@ function operator_probe(memory,before,id)
     return (;version=1,source=[witness(a),witness(b)],history=monitor_rate(memory,before,id,""))
 end
 
-function bind_operator_probes!(offers,memory,before)
+# A clock can explain a historical edit only inside its demonstrated suffix.
+# Rebuild the actual write set instead of adding strip areas. Different
+# candidates can describe the very same pixels.
+function operator_residual(row,clocks,offset)
+    isempty(row.edits) && return 0
+    covered=Set{ResponseWrite}()
+    for p in clocks
+        offset<=length(p.loss) || continue
+        n=p.loss[end-offset+1]
+        iszero(n) && continue
+        face=response_face(p.box,p.edge)
+        get(row.ticks,face,nothing)==(n,p.color) || continue
+        x,y,w,h=strip_box(row.left.faces[face],p.edge,n)
+        for u in x:x+w-1,v in y:y+h-1
+            push!(covered,(u,v,p.box[5],p.color))
+        end
+    end
+    return count(w->w ∉ covered,row.edits)
+end
+
+# There is no positive evidence of progress here. A truly new command
+# can add information, as can a previous intervention with an observed
+# effect beyond the common clock. A paid hold still belongs to the normal
+# schedule but it does not displace a new point experiment on its own.
+function operator_contrast(rows,clocks,id,history)
+    count_expected=isnothing(history) ? 0 : history.observations
+    reviewed=0
+    witness=nothing
+    for (offset,row) in enumerate(Iterators.reverse(rows))
+        row.command[1]==id || continue
+        reviewed+=1
+        residual=operator_residual(row,clocks,offset)
+        extra=isnothing(row.pattern) ? nothing :
+            sum(w->length(w.edits)÷4,row.pattern.windows;init=0)-row.changes
+        if residual>0 || !isnothing(extra) && extra>0
+            witness=(event=row.event_id,residual,extra)
+            break
+        end
+    end
+    reason=!isnothing(witness) ? "observed_contrast" : reviewed!=count_expected ?
+        "incomplete_prefix" : iszero(reviewed) ? "untried" : "no_observed_contrast"
+    return (;reviewed,witness,reason,eligible=reason in ("observed_contrast","untried"))
+end
+
+function bind_operator_probes!(offers,memory,before;trials=nothing,frame=nothing,index=nothing)
+    trace=nothing
     for (i,p) in pairs(offers)
         p.reason=="sample_action_alternative" && isnothing(p.goal) || continue
-        probe=operator_probe(memory,before,p.action["id"])
-        isnothing(probe) || (offers[i]=merge(p,(operator_probe=probe,)))
+        id=p.action["id"]
+        probe=operator_probe(memory,before,id)
+        isnothing(probe) && continue
+        if !isnothing(trials)
+            if isnothing(trace)
+                ids=response_sources(trials,before,(id,-1,-1);all_commands=true)
+                rows=response_timeline(trials,ids,index)
+                trace=(;rows,clocks=forecast_clocks(rows,frame,response_index!(index,frame)))
+            end
+            contrast=operator_contrast(trace.rows,trace.clocks,id,probe.history)
+            probe=merge(probe,(;version=2,contrast))
+        end
+        offers[i]=merge(p,(operator_probe=probe,))
     end
 end
 
@@ -102,6 +158,7 @@ function operator_reopen(offers,ready)
                 !hasproperty(p,:permutation_probe) && !hasproperty(p,:pulse_probe) &&
                 !hasproperty(p,:slot_probes) || return String[]
         elseif hasproperty(p,:operator_probe)
+            hasproperty(p.operator_probe,:contrast) && !p.operator_probe.contrast.eligible && continue
             h=p.operator_probe.history
             n=isnothing(h) ? 0 : h.observations
             n>best && continue
