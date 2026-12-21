@@ -1,7 +1,7 @@
 # Observational hypotheses for the next FINAL public image. Never a
 # control grant. The primitive programs are proposed from actual edits and
 # rebound on current components. Preserve every earlier counterexample.
-const RESPONSE_OPERATOR_VERSION=11
+const RESPONSE_OPERATOR_VERSION=12
 const ResponseBox=NTuple{5,Int} # screen x, y, width, height, colour
 const ResponseWrite=NTuple{4,Int} # x, y, old, new
 
@@ -442,11 +442,12 @@ include("PulseProbes.jl")
 include("ResponseClocks.jl")
 include("StrokeClocks.jl")
 include("ResponseComposites.jl")
+include("MotionCompanions.jl")
 include("PermutationEffects.jl")
 include("ContactGuards.jl")
 include("OperatorMonitor.jl")
 
-function freeze_response_operator(trials,before,frame,action;route=true,contacts=true,index=IdDict())
+function freeze_response_operator(trials,before,frame,action;route=true,contacts=true,companions=true,index=IdDict())
     command=action_key(action)
     prefix=response_sources(trials,before,command;all_commands=true)
     ids=filter(i->action_key(trials[i].action)==command,prefix)
@@ -464,6 +465,7 @@ function freeze_response_operator(trials,before,frame,action;route=true,contacts
         phase=nothing
     end
     contact=contacts ? contact_guard!(parts,rows,frame,command) : nothing
+    companions && motion_companion!(parts,rows,frame)
     sites=Set{Pixel}()
     overlap=false
     for p in parts,w in p.writes

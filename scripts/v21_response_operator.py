@@ -17,6 +17,7 @@ from scripts.v21_pulse_probes import pulse_bounds
 from scripts import v21_response_composites as composite
 from scripts import v21_permutation_effects as permutations
 from scripts import v21_contact_guards as guards
+from scripts import v21_motion_companions as companions
 from tests.bench.v14_numeric_process import components
 
 
@@ -325,6 +326,8 @@ def forecast(history, before, screen, command, *, route=True, contacts=True, ver
         extra = dict(scope=sources, phase=None)
     if version >= 6:
         extra["contact"] = guards.apply(parts, history, screen, command) if contacts else None
+    if version >= 12:
+        companions.extend(parts, history, screen)
     sites = [w[:2] for p in parts for w in p["writes"]]
     status = ("isolated" if command[0] == 7 else "unseen" if not rows and not extra.get("scope") else "unbound" if not parts
               else "overlap" if len(sites) != len(set(sites))
@@ -389,7 +392,7 @@ class OperatorAudit:
         key = "response_operator"
         version = session.get(key+"_version")
         if key+"_version" in session:
-            require(type(version) is int and 1 <= version <= 11, "Invalid response operator version")
+            require(type(version) is int and 1 <= version <= 12, "Invalid response operator version")
         required = version is not None and "query_batch" in decision and not decision["query_batch"]["transfer"]
         require((key in decision) == required and (key in check) == required, "Missing or unbound response operator")
         if version is None or self.history and self.history[-1][0] != event["before_ref"]:

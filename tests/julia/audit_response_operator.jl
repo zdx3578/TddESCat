@@ -6,7 +6,7 @@ function replay(public,limit)
     game=pinned_source(public)
     trials=NamedTuple[]
     prior=nothing
-    prediction=ablation=unguarded=judgment=nothing
+    prediction=ablation=unguarded=uncoupled=judgment=nothing
     monitor=T.OperatorMonitor()
     function before_action(cmd)
         cmd.action["id"]==0 && return
@@ -14,6 +14,7 @@ function replay(public,limit)
         prediction=T.freeze_response_operator(input...)
         judgment=T.freeze_operator_judgment(monitor,prediction)
         ablation=T.freeze_response_operator(input...;route=false)
+        uncoupled=any(p->p.kind=="companion",prediction.parts) ? T.freeze_response_operator(input...;companions=false) : nothing
         unguarded=isnothing(prediction.contact) ? nothing : T.freeze_response_operator(input...;contacts=false)
     end
     each_receipt(public,limit;before_action) do entry
@@ -27,7 +28,8 @@ function replay(public,limit)
             T.observe_operator!(monitor,feedback)
             alternative=T.settle_response_operator(ablation,prior,entry,pattern)
             contact_removed=isnothing(unguarded) ? nothing : T.settle_response_operator(unguarded,prior,entry,pattern)
-            println(T.JSON.json((;game,action,prediction,check,alternative,contact_removed,judgment,feedback,
+            companion_removed=isnothing(uncoupled) ? nothing : T.settle_response_operator(uncoupled,prior,entry,pattern)
+            println(T.JSON.json((;game,action,prediction,check,alternative,contact_removed,companion_removed,judgment,feedback,
                 removed=[(;p.kind,p.mode,paid=[a.paid for a in get(p,:attempts,())]) for p in ablation.parts])))
             flush(stdout)
             if pattern.boundary==:continuous && action["id"]!=7 && entry.observation.state=="NOT_FINISHED"
