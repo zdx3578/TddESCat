@@ -1,0 +1,63 @@
+import unittest
+
+from scripts.v21_count_observations import count_origin, negative_count
+from tests.bench.v14_numeric_process import components, digest
+
+
+class CountObservations(unittest.TestCase):
+    def setUp(self):
+        template = [[0, 0, 9]]
+        self.key = digest(["discrete-component-count", template, []])
+        self.scope = dict(family="count", instance=self.key, unit="discrete-component", capacity=None, meters=[],
+                          source=dict(template=template, include_displays=False, exclusions=[], visibility=[[1, 0, 3]]))
+        self.origin = dict(before_ref="pre", event_id="post", action=dict(id=1))
+        self.before = dict(game_id="g", guid="s", levels_completed=0, state="NOT_FINISHED", frame=[[[9, 3]]])
+        self.after = dict(self.before, frame=[[[3, 3]]])
+        self.effect = dict(family="count", before=[[0, 0, 9]], after=[], changed=[[0, 0]], values=[-1],
+                           context=dict(prototype=template, domain=dict(include_displays=False, exclusions=[]),
+                                        before_count=1, after_count=0))
+        self.evidence = dict(action=self.origin["action"], before_ref="pre", event_ref="post", effects=[self.effect],
+                             alternatives=[], live_meters=[], uncertain_meters=[], public_delta={}, complete=True)
+
+    def test_count_slice_uses_the_actual_departing_component(self):
+        def verify(evidence=self.evidence, after=self.after):
+            return count_origin(self.origin, self.before, after, evidence, self.scope)
+
+        self.assertEqual(verify(), dict(event="post", before="pre", entry=None, phase=0, reads=[],
+                                        query=digest(["count", self.key, [[0, 0, 9]], [], [-1]])))
+        for field in ("live_meters", "uncertain_meters", "alternatives", "public_delta"):
+            self.assertIsNone(verify(dict(self.evidence, **{field: [1]})))
+        self.assertIsNone(verify(after=dict(self.after, levels_completed=1)))
+        self.assertIsNone(verify(after=self.before))
+        coupled = dict(family="translation", before=[], after=[], changed=[[0, 0]])
+        self.assertIsNone(verify(dict(self.evidence, effects=[coupled, self.effect])))
+        self.assertIsNone(verify(dict(self.evidence, effects=[self.effect, self.effect])))
+        with self.assertRaises(ValueError):
+            verify(dict(self.evidence, event_ref="later"))
+        for wrong in (dict(before=[]), dict(values=[1]), dict(changed=[])):
+            with self.assertRaises(ValueError):
+                verify(dict(self.evidence, effects=[dict(self.effect, **wrong)]))
+
+    def test_negative_total_and_independence(self):
+        support = [[0, 0, 9]]
+        q = dict(value=0, guard="disproven", semantics="total", holds=False,
+                 operand=dict(instance=self.key, count=1, support=support),
+                 binding=digest([self.key, 1, support, [[1, 0, 3]]]))
+        row = dict(raw_value=0, raw_effect=True, actual=0, applicability="inapplicable", observable=True,
+                   status="refuted", agreement="refuted", observation_reason="observed", independent=True)
+        frame = self.before["frame"][-1]
+
+        def verify(query=q, answer=row):
+            return negative_count(query, answer, self.scope, 0, frame, components(frame))
+
+        self.assertEqual(verify(), "refuted")
+        self.assertEqual(verify(dict(q, value=1), dict(row, raw_effect=False, status="supported",
+                                                      agreement="supported")), "supported")
+        for wrong in (dict(semantics="sufficient"), dict(guard="unknown"), dict(holds=True),
+                      dict(binding="other"), dict(operand={})):
+            with self.assertRaises(ValueError):
+                verify(query=dict(q, **wrong))
+        for wrong in (dict(independent=False), dict(raw_effect=False), dict(status="supported"),
+                      dict(actual=False), dict(raw_value=False), dict(observable=False)):
+            with self.assertRaises(ValueError):
+                verify(answer=dict(row, **wrong))

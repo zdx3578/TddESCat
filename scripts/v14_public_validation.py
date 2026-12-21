@@ -8216,6 +8216,15 @@ def checked_question_outcomes(decision, check, event, prior, response, endpoint_
                         raise ValueError("Numerical experiment and control disagree on the same query")
             for ref, status in votes.items():
                 by_channel[declarations[ref]["channel"]].add(status)
+            if (not any({"supported", "refuted"} <= v for v in by_channel.values())
+                    and c["reason"] == "distinguish_effect_definitions" and prediction is not None
+                    and query_local is not None and receipt is not None and check_at is not None):
+                from scripts.v21_count_observations import missing_count_votes
+                extra = missing_count_votes(set(c["queries"]) - votes.keys(), declarations, check, prediction,
+                                            event, prior, response, query_local, receipt, check_at)
+                for ref, status in extra.items():
+                    votes[ref] = status
+                    by_channel[declarations[ref]["channel"]].add(status)
             if any({"supported", "refuted"} <= v for v in by_channel.values()):
                 expected = ("resolved", "distinguished_predictions")
             elif c["queries"] and set(c["queries"]) <= votes.keys():
