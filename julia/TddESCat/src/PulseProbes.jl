@@ -94,7 +94,7 @@ end
 # A new scene need not repeat the transient which located the first
 # object. Generalize across actual contacts only when the whole class
 # can be followed from its original image. Keep directions separate.
-function repeated_repaint(rows,current,point)
+function repeated_repaint(rows,current,point,parts)
     length(rows)>=2 || return nothing
     original=first(rows).left.boxes
     i=findfirst(b->pulse_center(b)==point,original)
@@ -104,14 +104,20 @@ function repeated_repaint(rows,current,point)
     length(members)>=2 || return nothing
     seed=last(shape)
     marked=tick=nothing
+    # The same surface operation can accompany a clock with both
+    # advancing and stationary exposures. Test the existing forecast
+    # against every residual, never fit its next value to this click.
+    clocks=filter(p->p.kind=="clock" && p.start==first(rows).event_id && length(p.loss)==length(rows),parts)
+    variable=false
     touched=Set{Pixel}()
     support=String[]
     mapping=Dict{Int,Vector{String}}()
-    for r in rows
+    for (i,r) in pairs(rows)
         pt=r.command[2:3]
         b=r.command[1]==6 ? get(members,pt,nothing) : nothing
         if isnothing(b)
             isempty(r.edits) || return nothing
+            filter!(p->iszero(p.loss[i]),clocks)
             continue
         end
         x,y,w,h,from=b
@@ -125,7 +131,13 @@ function repeated_repaint(rows,current,point)
         residual=[e for e in r.edits if !(x<=e[1]<x+w && y<=e[2]<y+h)]
         length(r.edits)==length(residual)+w*h || return nothing
         measured=slot_tick(r,residual)
-        (ismissing(measured) || (!isempty(support) && measured!=tick)) && return nothing
+        ismissing(measured) && return nothing
+        variable |= !isempty(support) && measured!=tick
+        filter!(clocks) do p
+            isnothing(measured) ? iszero(p.loss[i]) :
+                measured.face==response_face(p.box,p.edge) && measured.value==p.color && measured.n==p.loss[i]
+        end
+        variable && isempty(clocks) && return nothing
         tick=measured
         members[pt]=next
         push!(touched,pt)
@@ -133,10 +145,14 @@ function repeated_repaint(rows,current,point)
         push!(get!(Vector{String},mapping,from),r.event_id)
     end
     box=members[point]
+    # Two different losses alone do not confirm an intermittent clock.
+    if variable
+        length(clocks)==1 && any(iszero,only(clocks).loss) || return nothing
+    end
     length(touched)>=2 && haskey(mapping,box[5]) || return nothing
     all(in(Set(current.boxes)),values(members)) || return nothing
     color=box[5]==seed ? marked : seed
-    return (;box,color,sources=mapping[box[5]],scope=support,tick)
+    return (;box,color,sources=mapping[box[5]],scope=support,tick,clock=variable ? only(clocks) : nothing)
 end
 
 function repaint_response!(parts,rows,frame,command,index;fresh=true)
@@ -144,6 +160,7 @@ function repaint_response!(parts,rows,frame,command,index;fresh=true)
     current=response_index!(index,frame)
     law=fresh ? pulse_repaint(rows) : nothing
     point=command[2:3]
+    clock=nothing
     if !isnothing(law) && haskey(law.members,point)
         box=law.members[point]
         box in current.boxes || return nothing
@@ -151,14 +168,16 @@ function repaint_response!(parts,rows,frame,command,index;fresh=true)
         tick=law.tick
         scope=[law.experiment.sources;sources]
     else
-        rule=repeated_repaint(rows,current,point)
+        rule=repeated_repaint(rows,current,point,parts)
         isnothing(rule) && return nothing
-        (;box,color,sources,scope,tick)=rule
+        (;box,color,sources,scope,tick,clock)=rule
     end
     writes=ResponseWrite[]
     response_box_writes!(writes,frame,box[1:4],color)
     proposal=NamedTuple[(;kind="recolor",mode="replace",box,color,writes,sources)]
-    if !isnothing(tick)
+    if !isnothing(clock)
+        push!(proposal,clock)
+    elseif !isnothing(tick)
         (;face,n,value)=tick
         edge=first(face)
         b=get(current.faces,face,nothing)

@@ -243,6 +243,17 @@ end
     end
     @test !colored(predict(b[2:end],10))
     @test !colored(predict(b,11))
+    alternating=issued(issued(a,6,4;tick=0),10,4)
+    moving=predict(alternating,14)
+    @test [p.kind for p in moving.parts]==["recolor","clock"]
+    @test moving.parts[2].loss==[1,0,1]
+    @test moving.parts[1].sources==moving.scope==["r1","r2","r3"]
+    @test !colored(predict(issued(issued(a,6,4;tick=0,extra=true),10,4),14))
+    rows=T.response_timeline(alternating,1:3,IdDict())
+    for patch in ((color=12,),(start="r2",),(loss=[1,1,1],),(edge=1,))
+        changed=NamedTuple[merge(moving.parts[2],patch)]
+        @test isnothing(T.repaint_response!(changed,rows,last(rows).after,(6,14,3),IdDict()))
+    end
 end
 
 @testset "重叠区域共同决定补色，只有新位置和实测前驱能重新参加比较" begin

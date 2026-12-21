@@ -3,7 +3,7 @@ from collections import defaultdict
 
 from scripts.v20_target_audit import require
 from scripts.v21_receipt_dimensions import encoded
-from scripts.v21_response_clocks import section, trace
+from scripts.v21_response_clocks import face, section, trace
 
 
 def pulse_bounds(prior, response):
@@ -195,7 +195,7 @@ def guided_probes(history):
     return selected
 
 
-def repeated_repaint(history, screen, point):
+def repeated_repaint(history, screen, point, clocks=()):
     """Rebuild a two-color transition table independently from the whole prefix."""
     def center(box):
         x, y, w, h = box[:4]
@@ -212,6 +212,8 @@ def repeated_repaint(history, screen, point):
         return
     witnessed = set()
     events, tick = [], None
+    residuals = []
+    varying = False
     outcomes = defaultdict(list)
     colors = {target[-1]}
     for event, cmd, a, b in history:
@@ -219,6 +221,7 @@ def repeated_repaint(history, screen, point):
         if cmd[0] != 6 or pt not in family:
             if a.pixels != b.pixels:
                 return
+            residuals.append(None)
             continue
         box = family[pt]
         value = b.single(box)
@@ -229,8 +232,8 @@ def repeated_repaint(history, screen, point):
         if len(colors) > 2:
             return
         effect, = match
-        if events and tick != effect:
-            return
+        varying |= bool(events) and tick != effect
+        residuals.append(effect)
         tick = effect
         witnessed.add(pt)
         family[pt] = new
@@ -240,25 +243,41 @@ def repeated_repaint(history, screen, point):
     if len(witnessed) < 2 or current[-1] not in outcomes or not set(family.values()) <= set(screen.boxes):
         return
     color, = colors - {current[-1]}
-    return current, dict(color=color, sources=outcomes[current[-1]]), tick, events
+    clock = None
+    if varying:
+        compatible = []
+        for p in clocks:
+            if p["kind"] != "clock" or p["start"] != history[0][0]:
+                continue
+            key = face(p["box"], p["edge"])
+            expected = [(key, n, p["color"]) if n else None for n in p["loss"]]
+            if None in residuals and expected == residuals:
+                compatible.append(p)
+        if len(compatible) != 1:
+            return
+        clock, = compatible
+    return current, dict(color=color, sources=outcomes[current[-1]]), tick, events, clock
 
 
-def repaint_response(parts, history, screen, command, *, fresh=True, repeat=False):
+def repaint_response(parts, history, screen, command, *, fresh=True, repeat=False, variable=False):
     if command[0] != 6 or any(p["kind"] not in {"strip", "clock", "same_image"} for p in parts):
         return
     rule = repaint_rule(history) if fresh else None
+    clock = None
     if rule and command[1:] in rule[0]:
         remaining, experiment, transform, tick = rule
         if (target := remaining.get(command[1:])) not in screen.boxes:
             return
         scope = [*experiment["sources"], *transform["sources"]]
-    elif repeat and (effect := repeated_repaint(history, screen, command[1:])):
-        target, transform, tick, scope = effect
+    elif repeat and (effect := repeated_repaint(history, screen, command[1:], parts if variable else ())):
+        target, transform, tick, scope, clock = effect
     else:
         return
     program = [dict(kind="recolor", mode="replace", box=target, writes=screen.paint(target, transform["color"]),
                     **transform)]
-    if tick:
+    if clock:
+        program.append(clock)
+    elif tick:
         key, n, ink = tick
         k = key[0]
         b = screen.faces.get(key)
