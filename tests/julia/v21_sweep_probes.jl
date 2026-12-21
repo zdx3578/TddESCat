@@ -60,6 +60,15 @@ using Test,TddESCat
         @test memory.primitive_schedule[(0,3)]==(feedback.schedule.repeats,feedback.schedule.eligible_at)
         return feedback.schedule
     end
+    function issued(choice)
+        record=Dict("task_arbitration"=>(;choice,candidates=[choice]))
+        return T.receipt_dispatch_inputs(record,"digest","q5",nothing,choice).choice
+    end
+    @test !hasproperty(issued(simple),:operator_probe)
+    reduced=issued(selected)
+    @test !hasproperty(only(reduced.operator_probe.sweeps),:sources)
+    @test settle(5;proposal=reduced)==settle(5)
+    @test settle(4;proposal=reduced)==settle(4)
     actual=settle(5)
     @test actual.eligible_at==6 && actual.reconsideration.ordinary==8
     @test only(actual.reconsideration.measured).gap==3
@@ -76,6 +85,7 @@ using Test,TddESCat
     push!(trials,step(8,3,7,9))
     target=only(propose(trials;ids=[5]))
     @test target.action["id"]==5 && isnothing(only(target.operator_probe.sweeps).landing)
+    @test isnothing(only(issued(target).operator_probe.sweeps).landing)
     @test isempty(propose([trials;step(9,5,9,9)]))
     @test isempty(propose([trials[3],trials[4],trials[5]]))
 end

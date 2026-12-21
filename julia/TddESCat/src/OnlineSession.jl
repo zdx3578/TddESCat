@@ -228,6 +228,17 @@ function receipt_dispatch_inputs(record, content, before, prediction, choice)
     compact = content isa AbstractString
     chosen=(;choice.action,choice.source,choice.question,choice.control)
     hasproperty(choice,:receipt_goal) && (chosen=merge(chosen,(;choice.receipt_goal)))
+    # The receipt ticket, including a restored one, is the only argument
+    # delivered to observation. Keep the bindings needed to measure the gap
+    # without retaining unrelated candidates or the full motion history.
+    sweeps=get(get(choice,:operator_probe,(;)),:sweeps,())
+    if !isempty(sweeps)
+        evidence=map(sweeps) do s
+            landing=isnothing(s.landing) ? nothing : (target=s.landing.target,)
+            (;s.trigger,s.box,s.gap,s.remaining,track=(area=s.track.area,),landing)
+        end
+        chosen=merge(chosen,(operator_probe=(sweeps=evidence,),))
+    end
     arbitration_record=get(record,"task_arbitration",(;))
     review=response_field(arbitration_record,:window_history_review,nothing)
     window_history_request=isnothing(review) ? nothing : response_field(review,:request)
