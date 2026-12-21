@@ -53,7 +53,7 @@ def interventions(arb, action):
     comp = arb.get("comparison") or {}
     out = {}
     for k in ("slot_experiment", "pulse_experiment", "permutation_experiment", "operator_experiment", "motion_experiment",
-              "form_experiment"):
+              "form_experiment", "placement_experiment"):
         entry = comp.get(k)
         if entry is None:
             continue

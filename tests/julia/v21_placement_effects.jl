@@ -36,6 +36,34 @@ using Test,TddESCat
     @test !active(predict([moves[1:2];record(3,9,15;new=damaged)],18))
     @test !active(predict([moves;record(4,15,12;new=frame(15))],18))
     @test !active(predict([moves;record(4,15,12;new=frame(9))],18))
+    function options(h=moves;image=last(h).sample.after)
+        opts=NamedTuple[(source=:intervention,action=T.click_action((x,4)),reason="probe_visible_object",
+            question="point$x",ready=true,control=false,unit=:observation,unvisited=false,
+            comparison_scope="same",goal=nothing) for x in (12,18,21)]
+        T.bind_operator_probes!(opts,T.OperatorMonitor(),"e3";trials=h,frame=image,index=IdDict())
+        return opts
+    end
+    probes=options()
+    @test [o.placement_probe.span for o in probes]==[-3,3,6]
+    @test all(o->o.placement_probe.sources==["e1","e2","e3"],probes)
+    inputs=(;protect=true,compatible=true,enabled=true,remaining=12,experiment_deadline_version=1,
+        branches=Set{String}(),history=Set{String}(),coverage_start=false,scientific_domains=Dict())
+    function choose(opts,request=inputs)
+        ready=Set(o.question for o in opts)
+        return T.select_action_group(opts,ready,ready,0,request)
+    end
+    result=choose(probes)
+    @test result.choice==probes[3] && result.comparison.reason==:placement_frontier
+    @test result.comparison.placement_experiment.without.action==probes[1].action
+    @test choose(probes[2:end]).choice==probes[3]
+    @test choose(probes,merge(inputs,(history=Set(["point12"]),))).choice==probes[1]
+    review=T.review_forecasts(T.OperatorMonitor(),predict(moves,21),result,moves,frame(15),IdDict())
+    @test only(review.decisions).cause=="placement_experiment"
+    @test only(review.alternatives).prediction.command==(6,12,4)
+    @test isnothing(only(review.alternatives).unissued_outcome)
+    @test all(p->!hasproperty(p,:placement_probe),options(moves[2:end]))
+    @test all(p->!hasproperty(p,:placement_probe),options(;image=obstacle))
+    @test all(p->!hasproperty(p,:placement_probe),options([moves[1:2];record(3,9,3)]))
     # When rectangles overlap, the common region must still be occupied.
     function overlapping(x)
         f=zeros(UInt8,9,24)

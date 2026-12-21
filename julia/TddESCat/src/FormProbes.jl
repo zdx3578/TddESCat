@@ -66,6 +66,9 @@ function form_offsets(group)
     return sort!(Pixel[(x-x0,y-y0) for (x,y,_) in group])
 end
 
+point_offer(p)=isnothing(p.goal) && p.reason=="probe_visible_object" && p.action["id"]==6 &&
+    !hasproperty(p,:permutation_probe) && !hasproperty(p,:slot_probes) && !hasproperty(p,:pulse_probe)
+
 function bind_form_probes!(offers,trials,before,frame)
     isempty(trials) && return
     last_trial=last(trials)
@@ -73,9 +76,7 @@ function bind_form_probes!(offers,trials,before,frame)
     s.action==6 && s.event_id==before && !isnothing(last_trial.effects) || return
     pattern=last_trial.effects.pattern
     !isnothing(pattern) && length(pattern.windows)==1 && s.before==s.after==frame || return
-    eligible(p)=isnothing(p.goal) && p.reason=="probe_visible_object" && p.action["id"]==6 &&
-        !hasproperty(p,:permutation_probe) && !hasproperty(p,:slot_probes) && !hasproperty(p,:pulse_probe)
-    available=Set{Pixel}(action_key(p.action)[2:3] for p in offers if eligible(p))
+    available=Set{Pixel}(action_key(p.action)[2:3] for p in offers if point_offer(p))
     length(available)>=3 || return
     command=action_key(last_trial.action)
     ids=response_sources(trials,before,command;all_commands=true)
@@ -84,7 +85,7 @@ function bind_form_probes!(offers,trials,before,frame)
     probes=form_probes(frame,command[2:3],before,available,visited)
     isempty(probes) && return
     for (i,p) in pairs(offers)
-        eligible(p) || continue
+        point_offer(p) || continue
         q=action_key(p.action)[2:3]
         haskey(probes,q) && (offers[i]=merge(p,(form_probe=probes[q],)))
     end

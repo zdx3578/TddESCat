@@ -58,3 +58,27 @@ class ClickPlacements(unittest.TestCase):
         self.setUp()
         self.rows[-1][-1].pixels[4][6] = 1
         self.assertNotIn("placement", [p["kind"] for p in self.call()["parts"]])
+
+    def test_compare_only_observed_shifts_and_preserve_unissued_alternative(self):
+        from scripts.v21_placement_probes import placement_choice, placement_probes, bound_placement
+        from tests.bench.v21_operator_replay import reviewed_arbitration
+
+        candidates = {x: dict(question=f"test{x}", source="intervention", control=False, reason="probe_visible_object",
+                              action=dict(id=6, x=x, y=4)) for x in (8, 10, 14, 18, 20)}
+        evidence = placement_probes(self.rows, self.rows[-1][-1], candidates.values())
+        self.assertEqual({k[0]: p["span"] for k, p in evidence.items()}, {10: -2, 14: 2, 18: 6})
+        for (x, _), probe in evidence.items():
+            candidates[x]["placement_probe"] = probe
+        for tied in ([10, 14, 18], [14, 18]):
+            winner, trial = placement_choice(candidates, tied)
+            self.assertEqual(winner, 18)
+            self.assertEqual(trial["without"]["action"], candidates[tied[0]]["action"])
+            arb = dict(choice=candidates[winner], service_index=7, candidates=list(candidates.values()),
+                       comparison=dict(placement_experiment=trial))
+            check = reviewed_arbitration(arb)
+            self.assertTrue(bound_placement(check, candidates[winner]["action"]))
+            self.assertFalse(bound_placement(dict(check, candidates=[candidates[winner]]), candidates[winner]["action"]))
+        self.assertIsNone(placement_choice(candidates, [8, 14, 18]))
+        self.assertIsNone(placement_choice(candidates, [18, 14]))
+        candidates[18]["control"] = True
+        self.assertIsNone(placement_choice(candidates, [14, 18]))

@@ -144,7 +144,10 @@ end
 
 function bind_operator_probes!(offers,memory,before;trials=nothing,frame=nothing,index=nothing,delays=nothing)
     eligible(p)=p.reason=="sample_action_alternative" && isnothing(p.goal) && 1<=p.action["id"]<=5
-    isnothing(trials) || bind_form_probes!(offers,trials,before,frame)
+    if !isnothing(trials)
+        bind_form_probes!(offers,trials,before,frame)
+        bind_placement_probes!(offers,trials,before,frame,index)
+    end
     offered=Set(p.action["id"] for p in offers if eligible(p))
     # Keep the ordinary schedule intact. Only a newly measured contact
     # comparison may request a deferred primitive from the legal menu.
@@ -308,7 +311,7 @@ function review_forecasts(memory,contract,arb,trials,frame,index)
         push!(decisions,(;cause,question,selected,slot))
     end
     if !isnothing(comparison)
-        for cause in (:permutation_experiment,:slot_experiment,:pulse_experiment,:form_experiment)
+        for cause in (:permutation_experiment,:slot_experiment,:pulse_experiment,:form_experiment,:placement_experiment)
             experiment=response_field(comparison,cause)
             isnothing(experiment) || consider(string(cause),response_field(experiment,:without),experiment)
         end

@@ -52,13 +52,14 @@ def learn(history, marker):
         return active, observations, evidence, prices[0]
 
 
-def placement(parts, history, screen, command):
+def placement(parts, history, screen, command, *, model=None):
     if command[0] != 6 or len(history) < 3 or any(p["kind"] not in ("clock", "strip") for p in parts):
         return
     _, u, v = command
     if not (0 <= v < len(screen.pixels) and 0 <= u < len(screen.pixels[v])):
         return
-    model = learn(history, screen.pixels[v][u])
+    if model is None:
+        model = learn(history, screen.pixels[v][u])
     if not model:
         return
     origin, pattern, sources, tick = model

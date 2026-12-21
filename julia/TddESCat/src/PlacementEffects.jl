@@ -13,10 +13,7 @@ function placement_observe!(surface,frame,box,hidden)
     return true
 end
 
-function placement_trial(rows,frame,point)
-    x,y=point
-    checkbounds(Bool,frame,y+1,x+1) || return nothing
-    marker=frame[y+1,x+1]
+function placement_model(rows,marker)
     current=tick=nothing
     surface=Dict{Pixel,Int}()
     sources=String[]
@@ -46,8 +43,15 @@ function placement_trial(rows,frame,point)
     end
     # A single displacement is also explained by an ordinary translation.
     length(shifts)>=2 || return nothing
+    length(surface)==current[3]*current[4] || return nothing
+    return (;current,marker,surface,shifts,sources,tick)
+end
+
+function placement_trial(model,frame,point)
+    (;current,surface,sources,tick)=model
+    x,y=point
+    checkbounds(Bool,frame,y+1,x+1) && frame[y+1,x+1]==model.marker || return nothing
     a,b,w,h,c=current
-    length(surface)==w*h || return nothing
     u,v=x-(w-1)÷2,y-(h-1)÷2
     0<=u && 0<=v && u+w<=size(frame,2) && v+h<=size(frame,1) || return nothing
     destination=(u,v,w,h,c)
@@ -67,9 +71,13 @@ function placement_trial(rows,frame,point)
     return (;current,destination,underlay,writes=sort!(writes),sources,tick)
 end
 
-function placement_response!(parts,rows,frame,command,index)
+function placement_response!(parts,rows,frame,command,index;model=nothing)
     command[1]==6 && length(rows)>=3 && all(p->p.kind in ("clock","strip"),parts) || return nothing
-    trial=placement_trial(rows,frame,command[2:3])
+    x,y=command[2:3]
+    checkbounds(Bool,frame,y+1,x+1) || return nothing
+    isnothing(model) && (model=placement_model(rows,frame[y+1,x+1]))
+    isnothing(model) && return nothing
+    trial=placement_trial(model,frame,(x,y))
     isnothing(trial) && return nothing
     (;current,destination,underlay,writes,sources,tick)=trial
     screen=response_index!(index,frame)

@@ -2,6 +2,7 @@
 from fractions import Fraction
 
 from scripts.v21_form_probes import bound_trial, form_probes, ordinary, position
+from scripts.v21_placement_probes import bound_placement, placement_probes
 from scripts.v21_motion_frontier import motion_offer, motion_probes
 from scripts.v21_operator_projection import projection_losses, verify_projection
 from scripts.v21_operator_regulation import settlement, verify_regulation
@@ -217,7 +218,7 @@ def review_forecasts(rows, arb, selected, trace):
             slots[original] = len(alternatives)
         decisions.append(dict(cause=key, question=before["question"], selected=choice["question"], slot=slots[original]))
 
-    for cause in ("permutation_experiment", "slot_experiment", "pulse_experiment", "form_experiment"):
+    for cause in ("permutation_experiment", "slot_experiment", "pulse_experiment", "form_experiment", "placement_experiment"):
         if cause in comparison:
             experiment = comparison[cause]
             consider(cause, experiment["without"], experiment)
@@ -316,6 +317,8 @@ class OperatorMonitorAudit:
         explore = active and session["response_operator_version"] >= 16
         forms = active and session["response_operator_version"] >= 39
         matches = form_probes(*trace, candidates) if forms else {}
+        placed = active and session["response_operator_version"] >= 43
+        landings = placement_probes(*trace, candidates) if placed else {}
         probes = motion_probes(*trace, candidates) if explore else {}
         sweeps = (sweep_probes(*trace, candidates, forks=session["response_operator_version"] >= 30,
                                contacts=session["response_operator_version"] >= 37)
@@ -324,6 +327,9 @@ class OperatorMonitorAudit:
             match = matches.get(position(p)) if matches and ordinary(p) else None
             require(("form_probe" in p) == bool(match) and encoded(match) == encoded(p.get("form_probe")),
                     "Form probe changed its original click, geometry or comparison")
+            landing = landings.get(position(p)) if landings and ordinary(p) else None
+            require(("placement_probe" in p) == bool(landing) and encoded(landing) == encoded(p.get("placement_probe")),
+                    "Changed prior placements or deferred landing")
             motion = probes.get(p["action"]["id"]) if motion_offer(p) else None
             require(("motion_probe" in p) == bool(motion) and encoded(motion) == encoded(p.get("motion_probe")),
                     "Motion probe lacks a reversible witness or changed its landing")
@@ -336,6 +342,8 @@ class OperatorMonitorAudit:
             verify_reconsideration(arb, check, event, prior, response, trace[0])
         comparison = arb.get("comparison") or {}
         require(("operator_experiment" in comparison) == (baseline is not None), "Unbound operator experiment")
+        if "placement_experiment" in comparison:
+            require(placed and landings and bound_placement(arb, event["action"]), "Unbound placement experiment")
         if "form_experiment" in comparison:
             require(forms and matches and bound_trial(arb, event["action"]), "Unbound shape experiment")
         motion = comparison.get("motion_experiment")

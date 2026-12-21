@@ -1,7 +1,7 @@
 # Observational hypotheses for the next FINAL public image. Never a
 # control grant. The primitive programs are proposed from actual edits and
 # rebound on current components. Preserve every earlier counterexample.
-const RESPONSE_OPERATOR_VERSION=42
+const RESPONSE_OPERATOR_VERSION=43
 const ResponseBox=NTuple{5,Int} # screen x, y, width, height, colour
 const ResponseWrite=NTuple{4,Int} # x, y, old, new
 
@@ -449,6 +449,7 @@ include("ResponseComposites.jl")
 include("MotionCompanions.jl")
 include("PermutationEffects.jl")
 include("PlacementEffects.jl")
+include("PlacementProbes.jl")
 include("ReversibleEffects.jl")
 include("ContactGuards.jl")
 include("MotionFrontier.jl")

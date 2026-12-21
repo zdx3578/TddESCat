@@ -1104,10 +1104,11 @@ def frozen_offer_ranking(offers, ready, index, *, priority=(), compatible=False,
     order = sorted(range(len(keys)), key=lambda i: (-scores[i], -counts[keys[i]], keys[i]))
     review = checked_preserving_choice(rows, order, counts, leaders, offers, ready, arbitration) if protected else None
     winner = tuple(review["winner"]) if review else keys[order[0]]
-    motion = form = None
+    motion = form = placement = None
     if (comparison and not review and not constraints and not start and not coverage
             and not (schedule and schedule["due"]) and unit == "fair_service"
-            and ("motion_probe" in leaders[winner] or "form_probe" in leaders[winner])):
+            and ("motion_probe" in leaders[winner] or "form_probe" in leaders[winner]
+                 or "placement_probe" in leaders[winner])):
         from scripts.v21_motion_frontier import frontier_choice
         tied = [keys[i] for i in order if scores[i] == scores[order[0]] and counts[keys[i]] == counts[winner]]
         motion = frontier_choice(leaders, tied)
@@ -1118,8 +1119,14 @@ def frozen_offer_ranking(offers, ready, index, *, priority=(), compatible=False,
             form = form_choice(leaders, tied)
             if form:
                 winner = form[0]
+            else:
+                from scripts.v21_placement_probes import placement_choice
+                placement = placement_choice(leaders, tied)
+                if placement:
+                    winner = placement[0]
     if comparison and check_report:
         reason = ("unvisited_landing" if motion else "matched_form" if form else
+                  "placement_frontier" if placement else
                   "preserve_legal_commands" if winner != keys[order[0]] else
                   "only_in_service_domain" if len(order) == 1 else
                   "comparison_value" if scores[order[0]] != scores[order[1]] else
@@ -1143,6 +1150,8 @@ def frozen_offer_ranking(offers, ready, index, *, priority=(), compatible=False,
             expected["motion_experiment"] = motion[1]
         if form:
             expected["form_experiment"] = form[1]
+        if placement:
+            expected["placement_experiment"] = placement[1]
         if experiment:
             annotation, report = experiment
             previous = ready
