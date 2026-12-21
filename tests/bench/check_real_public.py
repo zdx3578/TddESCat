@@ -2,7 +2,6 @@
 
 import json
 import re
-import subprocess
 import sys
 import tomllib
 from contextlib import ExitStack
@@ -1105,16 +1104,23 @@ def frozen_offer_ranking(offers, ready, index, *, priority=(), compatible=False,
     order = sorted(range(len(keys)), key=lambda i: (-scores[i], -counts[keys[i]], keys[i]))
     review = checked_preserving_choice(rows, order, counts, leaders, offers, ready, arbitration) if protected else None
     winner = tuple(review["winner"]) if review else keys[order[0]]
-    motion = None
+    motion = form = None
     if (comparison and not review and not constraints and not start and not coverage
-            and not (schedule and schedule["due"]) and unit == "fair_service" and "motion_probe" in leaders[winner]):
+            and not (schedule and schedule["due"]) and unit == "fair_service"
+            and ("motion_probe" in leaders[winner] or "form_probe" in leaders[winner])):
         from scripts.v21_motion_frontier import frontier_choice
         tied = [keys[i] for i in order if scores[i] == scores[order[0]] and counts[keys[i]] == counts[winner]]
         motion = frontier_choice(leaders, tied)
         if motion:
             winner = motion[0]
+        elif not arbitration.get("branch_continuations") and not arbitration.get("history_continuations"):
+            from scripts.v21_form_probes import form_choice
+            form = form_choice(leaders, tied)
+            if form:
+                winner = form[0]
     if comparison and check_report:
-        reason = ("unvisited_landing" if motion else "preserve_legal_commands" if winner != keys[order[0]] else
+        reason = ("unvisited_landing" if motion else "matched_form" if form else
+                  "preserve_legal_commands" if winner != keys[order[0]] else
                   "only_in_service_domain" if len(order) == 1 else
                   "comparison_value" if scores[order[0]] != scores[order[1]] else
                   "distinct_service" if counts[winner] != counts[keys[order[1]]] else "action_key")
@@ -1135,6 +1141,8 @@ def frozen_offer_ranking(offers, ready, index, *, priority=(), compatible=False,
             expected.update(preservation=review)
         if motion:
             expected["motion_experiment"] = motion[1]
+        if form:
+            expected["form_experiment"] = form[1]
         if experiment:
             annotation, report = experiment
             previous = ready

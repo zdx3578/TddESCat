@@ -331,3 +331,51 @@ end
         @test_throws ErrorException T.settled_diagnosis_requests(store,progress(summary),pending)
     end
 end
+
+@testset "无变化点击后的同色异形与同形异色对照，保持公平服务和未执行反馈" begin
+    T=TddESCat
+    a=zeros(UInt8,9,18)
+    a[3,3]=a[6,3]=8
+    a[3:5,8:10].=8
+    a[3:5,14:16].=9
+    points=[(2,5),(8,3),(14,3)]
+    function held(prior=a,post=a;windows=1,point=(2,2),event="held")
+        sample=(event_id=event,before_id="prior",action=6,before=prior,after=post)
+        pattern=(boundary=:continuous,windows=fill((;alignment=:aligned),windows))
+        return (;sample,action=T.click_action(point),effects=(;pattern))
+    end
+    function offers(rows=[held()],frame=a)
+        opts=NamedTuple[(source=:intervention,action=T.click_action(q),reason="probe_visible_object",
+            question="test$i",ready=true,control=false,unit=:observation,unvisited=false,
+            comparison_scope="tied",goal=nothing) for (i,q) in pairs(points)]
+        T.bind_operator_probes!(opts,T.OperatorMonitor(),"held";trials=rows,frame,index=IdDict())
+        return opts
+    end
+    granted=offers()
+    @test granted[1].form_probe.role=="repeat"
+    @test granted[2].form_probe.peer==(14,3) && granted[2].form_probe.rim==0
+    @test !hasproperty(granted[3],:form_probe)
+    ready=Set(p.question for p in granted)
+    inputs=(;protect=true,compatible=true,enabled=true,remaining=12,experiment_deadline_version=1,
+        branches=Set{String}(),history=Set{String}(),coverage_start=false,scientific_domains=Dict())
+    rank(opts,d=ready,c=inputs)=T.select_action_group(opts,d,d,0,c)
+    selected=rank(granted)
+    @test selected.choice==granted[2] && selected.comparison.reason==:matched_form
+    @test selected.comparison.form_experiment.without.action==T.click_action(points[1])
+    @test rank(granted,Set(["test1","test2"])).choice==granted[1]
+    @test rank(granted,ready,merge(inputs,(;history=Set(["test1"])))).choice==granted[1]
+    guess=T.freeze_response_operator([held()],"held",a,granted[2].action)
+    review=T.review_forecasts(T.OperatorMonitor(),guess,selected,[held()],a,IdDict())
+    @test only(review.decisions).cause=="form_experiment"
+    @test only(review.alternatives).prediction.command==(6,2,5)
+    @test isnothing(only(review.alternatives).unissued_outcome)
+    broken=copy(a)
+    broken[2,15]=6
+    mixed=copy(a)
+    mixed[3:5,14:16].=8
+    for (history,current) in (([held(event="detached")],a),([held(windows=2)],a),
+            ([held(broken,a)],a),([held(broken,broken)],broken),([held(mixed,mixed)],mixed),
+            ([held(point=(3,2))],a),([held(event="prior",point=points[3]),held()],a))
+        @test all(p->!hasproperty(p,:form_probe),offers(history,current))
+    end
+end

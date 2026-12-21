@@ -506,10 +506,10 @@ function select_action_group(offers,ready_questions,service_ready,service_index,
             winner=review.winner
             comparison=merge(comparison,(;preservation=review))
         end
-        motion=nothing
+        motion=form=nothing
         if isnothing(review) && isnothing(opportunities) && isnothing(start) && !cover &&
                 (isnothing(deadline) || isempty(deadline.due)) && unit==:fair_service &&
-                hasproperty(leaders[winner],:motion_probe)
+                (hasproperty(leaders[winner],:motion_probe) || hasproperty(leaders[winner],:form_probe))
             # Only break an otherwise exact tie. The service rotation, vote
             # counts, deadline and proof-preservation rules remain intact.
             tied=[keys_in_order[i] for i in order if scores[i]==scores[first(order)] &&
@@ -518,9 +518,15 @@ function select_action_group(offers,ready_questions,service_ready,service_index,
             if !isnothing(motion)
                 winner=motion.winner
                 comparison=merge(comparison,(motion_experiment=motion.trial,))
+            elseif isempty(get(comparison_inputs,:branches,())) && isempty(get(comparison_inputs,:history,()))
+                form=form_frontier(leaders,tied)
+                if !isnothing(form)
+                    winner=form.winner
+                    comparison=merge(comparison,(form_experiment=form.trial,))
+                end
             end
         end
-        reason=!isnothing(motion) ? :unvisited_landing :
+        reason=!isnothing(motion) ? :unvisited_landing : !isnothing(form) ? :matched_form :
             winner!=keys_in_order[first(order)] ? :preserve_legal_commands :
             length(order)==1 ? :only_in_service_domain : scores[order[1]]!=scores[order[2]] ?
             :comparison_value : counts[winner]!=counts[keys_in_order[order[2]]] ? :distinct_service : :action_key
@@ -1058,6 +1064,10 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
         scientific=isnothing(science_scope) || option.reason!="extend_observed_object_effect" || !isnothing(option.goal) ? nothing :
             bound_effect_question(purpose,get(option,:tests,()))
         add(:intervention,option.action,option.reason,subject;control=!isnothing(option.goal),scientific)
+        if hasproperty(option,:form_probe)
+            ordinary_click(last(proposals)) || error("Form contrast requires a visible intervention")
+            proposals[end]=merge(last(proposals),(;option.form_probe))
+        end
         if hasproperty(option,:motion_probe)
             isnothing(option.goal) && option.reason=="sample_action_alternative" && 1<=option.action["id"]<=5 ||
                 error("A prospective landing is only an experimental question")
