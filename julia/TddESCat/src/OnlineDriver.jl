@@ -71,7 +71,7 @@ using ..TddESCat: ENDPOINT_HISTORY_VERSION, PREFIX_HISTORY_VERSION, register_cli
     sync_support_language!, take_site_surveys!, task_arbitration, terminal_residual_omission_route,
     timed_dispatch_exception, train_program_corpus!, transition_experiments,
     typed_prediction_training_reader, unknown_truth, visual_exhaustion_proven, wait_worker,
-    write_public_decision
+    write_public_decision, freeze_relation_reads!
 
 # Before a relation, response or spatial experiment creates the first prediction,
 # no forecast has carried the selected plan's shared evidence into the payload.
@@ -1838,6 +1838,7 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
             settle_computation_plan!(decision_record)
         end
         execution_stage!("persist_decision")
+        frozen || freeze_relation_reads!(rec.store,knowledge,decision_record)
         decision_digest = write_public_decision(rec.store,id * ".json",decision_record)
         if meter_activation==3 && get(session_contract,"count_plan_version",0)==1
             execution_stage!("count_plan_feedback")

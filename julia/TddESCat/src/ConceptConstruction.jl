@@ -2643,6 +2643,52 @@ function construct_relation(examples;index=AssociationIndex(),registered=false,o
         library,[entry["stable_id"] for entry in library])
 end
 
+function relation_certificate_parents(predicate)
+    entries=[row["entry"] for row in predicate.certificate["candidates"]]
+    required=[id for entry in entries for id in entry["definition"]["dependencies"]]
+    parents=dependency_entries(predicate.library,required)
+    registry_from(predicate.signature,unique(e->e["stable_id"],[parents;entries]))
+    return parents
+end
+
+function write_relation_certificate(path,predicate,parents)
+    semantic_hash(predicate.certificate)==predicate.certificate_sha ||
+        error("Relation evidence changed before publication")
+    packet=Dict{String,Any}("certificate"=>predicate.certificate,"signature"=>predicate.signature,
+        "certificate_sha256"=>predicate.certificate_sha)
+    isempty(parents) || (packet["definition_library"]=parents)
+    atomic_json(path,packet)
+end
+
+# A fit between two receipts can change again on the very next outcome.
+# Freeze the evidence actually read before exposing the decision. Do not
+# promote this reading to a learned method or change the library head.
+function freeze_relation_reads!(store,knowledge,decision)
+    refs=Set{String}()
+    for candidate in decision["candidates"], reading in candidate["relation_reads"]
+        predicate=get(reading,"predicate",reading)
+        push!(refs,predicate["certificate_sha256"])
+    end
+    for claim in get(decision,"effect_declarations",()), reading in response_field(claim,:relation_reads,())
+        ref=response_field(reading,:certificate,nothing)
+        isnothing(ref) || push!(refs,ref)
+    end
+    missing=String[]
+    for ref in refs
+        occursin(r"^[a-f0-9]{64}\z",ref) || error("Invalid relation certificate reference")
+        isfile(store_path(store,"publication","constructed",ref*".json")) || push!(missing,ref)
+    end
+    isempty(missing) && return missing
+    predicates=current_relation_predicates(knowledge)
+    all(ref->haskey(predicates,ref),missing) || error("A relation read has no current proof")
+    for ref in sort!(missing)
+        predicate=predicates[ref]
+        path=store_path(store,"publication","constructed",ref*".json")
+        write_relation_certificate(path,predicate,relation_certificate_parents(predicate))
+    end
+    return missing
+end
+
 function persist_relation_certificates!(store, models;knowledge=nothing)
     for model in models, term in model.condition.atoms, atom in guard_leaves(term)
         predicate = inner_predicate(atom)
@@ -2661,10 +2707,7 @@ function persist_relation_certificates!(store, models;knowledge=nothing)
         if recorded && (isempty(eligible) || (!isnothing(state) && get(state,:guard_sources_published,false)))
             continue
         end
-        entries = [row["entry"] for row in records]
-        required = [id for entry in entries for id in entry["definition"]["dependencies"]]
-        parents = dependency_entries(predicate.library,required)
-        registry_from(predicate.signature,unique(e->e["stable_id"],[parents;entries]))
+        parents=relation_certificate_parents(predicate)
         schemas = NamedTuple[]
         for i in eligible
             record = records[i]
@@ -2681,12 +2724,7 @@ function persist_relation_certificates!(store, models;knowledge=nothing)
                 slot_sorts=fill(["SceneBefore"],length(rows)),ports=fill(port,length(rows)))
             push!(schemas,isnothing(application) ? schema : merge(schema,(guard_method_application=application,)))
         end
-        if !recorded
-            packet = Dict{String,Any}("certificate"=>predicate.certificate,"signature"=>predicate.signature,
-                "certificate_sha256"=>predicate.certificate_sha)
-            isempty(parents) || (packet["definition_library"]=parents)
-            atomic_json(path,packet)
-        end
+        recorded || write_relation_certificate(path,predicate,parents)
         if !isempty(schemas)
             head = publish_constructed_definitions!(store_path(store,"publication"),schemas,predicate.signature)
             if !isnothing(knowledge)

@@ -1580,6 +1580,39 @@ def count_operation_reader(public, before, dependency):
     return operation
 
 
+def relation_packet(public, guards, certificate):
+    verify(isinstance(certificate, str) and re.fullmatch(r"[a-f0-9]{64}", certificate),
+           "Invalid relation certificate")
+    if certificate not in guards:
+        raw, _ = read_public_file(public, Path("publication/constructed") / (certificate+".json"))
+        packet = json.loads(raw)
+        verify(semantic_digest(packet["certificate"]) == packet["certificate_sha256"] == certificate,
+               "Relation certificate changed")
+        guards[certificate] = packet
+    return guards[certificate]
+
+
+def checked_relation_receipts(public, decision):
+    """Verify the reads of rejected candidates as well as the dispatched one."""
+    guards = {}
+    for offer in decision.get("candidates", ()):
+        for call in offer.get("relation_reads", ()):
+            predicate = call["predicate"] if call["kind"] == "effect_port" else call
+            packet = relation_packet(public, guards, predicate["certificate_sha256"])
+            definitions = [row["entry"]["stable_id"] for row in packet["certificate"]["candidates"]]
+            verify(predicate["kind"] == "relation_predicate" and predicate["definition_ids"] == definitions,
+                   "Candidate differs from its original relation proof")
+    for claim in decision.get("effect_declarations", ()):
+        for call in claim.get("relation_reads") or ():
+            if call.get("certificate") is None:
+                continue
+            packet = relation_packet(public, guards, call["certificate"])
+            verify(any(row["entry"]["stable_id"] == call["definition"]
+                       for row in packet["certificate"]["candidates"]),
+                   "Claim refers to an unrelated relation proof")
+    return guards
+
+
 def checked_count_consumers(public, decision, check, prediction, event, prior, *, on_distinction=None, on_joins=None):
     from tests.bench.v18_join_consumers import checked_guard_joins, fold_reader, guard_program, join_consumption, operation_reader
     from scripts.v14_public_validation import QUANTITY_OUTPUT_ATOMS, open_effect_registry, read_open_effect_value, typed_output_read_scopes
@@ -1587,7 +1620,7 @@ def checked_count_consumers(public, decision, check, prediction, event, prior, *
     from tests.bench.v16_relation_evidence import component_relations, guard_method_replay
     from tests.bench.v18_joint_count_consumers import checked_joint_counts
 
-    guards = {}
+    guards = checked_relation_receipts(public, decision) if count_dependency_version(public, "relation_receipt_version") else {}
     dependency = count_dependency_version(public)
     joins = count_dependency_version(public, "join_dependency_version")
     joint = count_dependency_version(public, "joint_count_reads_version")
@@ -1684,14 +1717,7 @@ def checked_count_consumers(public, decision, check, prediction, event, prior, *
                 links.append(reader("output",(ref,link["definition"],link["scope"],link["operation"]),info))
         for row in guard_rows:
             certificate = row["certificate"]
-            if certificate not in guards:
-                verify(isinstance(certificate,str) and re.fullmatch(r"[a-f0-9]{64}",certificate), "Invalid count guard certificate")
-                raw, _ = read_public_file(public,Path("publication/constructed")/(certificate+".json"))
-                packet = json.loads(raw)
-                verify(semantic_digest(packet["certificate"]) == packet["certificate_sha256"] == certificate,
-                       "CountDistinct guard certificate changed")
-                guards[certificate] = packet
-            packet = guards[certificate]
+            packet = relation_packet(public, guards, certificate)
             verify(joins or not (row.get("join_reads") or row.get("guard_program")), "Unversioned guard join read")
             if not joins and not row.get("count_reads") and not uses_count(packet["signature"]):
                 continue
