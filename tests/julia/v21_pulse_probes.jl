@@ -280,6 +280,31 @@ end
     end
     offers=candidates()
     @test offers[(2,2)].desired==6
+    wide=hcat(frame,zeros(UInt8,13,6))
+    for (i,ink) in enumerate((8,6,7))
+        wide[2i:2i+1,23:24].=ink
+    end
+    palette=candidates(wide)
+    @test isnothing(palette[(2,2)].desired)
+    @test only(palette[(2,2)].transfer).palette.allowed==[6,7]
+    @test palette[(10,10)].desired==6
+    @test length(palette[(10,10)].transfer)==2
+    @test !haskey(palette,(10,2))
+    @test isnothing(palette[(2,2)].joint_slot.previous)
+    # Two exclusions on the same tile force the third colour.
+    excluded=copy(wide)
+    excluded[7,14]=3
+    @test candidates(excluded)[(10,6)].desired==7
+    conflict=copy(wide)
+    conflict[6,14]=1
+    @test isempty(candidates(conflict))
+    duplicate=copy(wide)
+    duplicate[:,26:27]=wide[:,23:24]
+    @test isempty(candidates(duplicate))
+    unknown=copy(wide)
+    unknown[2:4,2:4].=7
+    @test !haskey(candidates(unknown),(2,2))
+    @test isempty(candidates(wide,merge(t,(;symmetries=[(0,0,0),(0,1,0)]))))
     @test only(offers[(2,2)].transfer).contrast==(;slot=(9,5),other=(13,5),base=6)
     @test length(offers[(10,10)].transfer)==2
     @test !haskey(offers,(10,2))

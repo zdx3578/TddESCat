@@ -74,7 +74,67 @@ def guide_template(event, prior, response, decision):
                 seed=seed, marked=marked, keep=colors[seed].pop(), fill=colors[marked].pop(), symmetries=symmetries)
 
 
-def transfer_probes(templates, screen, *, same_command=False, shared_slots=False, history=()):
+def _alphabets(regions, template, boxes):
+    """Independently scan maximal rows and columns of disjoint equal patches."""
+    markers = {ink for _, ink, _, _ in regions.values()}
+    if len(markers) < 2:
+        return
+    required = markers | {b[4] for _, _, _, readings in regions.values() for b in readings}
+    extent = tuple(w+(n-1)*d for w, n, d in zip(template["tile"], template["shape"], template["pitch"]))
+
+    def isolated(p):
+        x, y, w, h, _ = p
+        return all(x+w <= u or y+h <= v or x >= u+extent[0] or y >= v+extent[1]
+                   for (u, v), _, _, _ in regions.values())
+
+    for axis in range(2):
+        lines = defaultdict(list)
+        for b in boxes:
+            lines[b[1-axis], b[2:4]].append(b)
+        for line in lines.values():
+            run = []
+            for b in [*sorted(line), None]:
+                if run and (not b or b[axis] != run[-1][axis] + b[2+axis]):
+                    colors = {q[4] for q in run}
+                    if len(run) == len(colors) >= 3 and required <= colors and all(map(isolated, run)):
+                        yield run
+                    run = []
+                if b:
+                    run.append(b)
+
+
+def _meet(regions, template, strip):
+    claims = defaultdict(list)
+    for cue, (origin, marker, guide, codes) in regions.items():
+        for b, roles in codes.items():
+            if len(roles) != 1:
+                return
+            claims[b].append(dict(advance=template["advance"], origin=origin, cue=cue, marker=marker,
+                                  guide=guide, matches=template["fill"] in roles))
+    for group in claims.values():
+        domain = {b[4] for b in strip}
+        for c in group:
+            if c["matches"]:
+                domain.intersection_update([c["marker"]])
+            else:
+                domain.discard(c["marker"])
+        if not domain:
+            return
+        desired = next(iter(domain)) if len(domain) == 1 else None
+        for c in group:
+            c.update(desired=desired, palette=dict(strip=strip, allowed=sorted(domain)))
+    return claims
+
+
+def _holds(c, ink):
+    return ink in c["palette"]["allowed"] if "palette" in c else c["desired"] == ink
+
+
+def _linked(group):
+    return any("contrast" in c or "palette" in c for c in group)
+
+
+def transfer_probes(templates, screen, *, same_command=False, shared_slots=False, history=(), palettes=False):
     constraints = defaultdict(list)
     for t in sorted(templates, key=lambda t: t["advance"]):
         slots, orders = _orders(t["shape"], t["hole"], t["symmetries"])
@@ -106,6 +166,17 @@ def transfer_probes(templates, screen, *, same_command=False, shared_slots=False
                         anchors[box].append(((u, v), marker))
         if any(len({ink for _, ink in marks}) > 1 for marks in anchors.values()):
             return {}
+        if palettes:
+            strips = list(_alphabets(regions, t, screen.boxes))
+            if len(strips) > 1:
+                return {}
+            if strips:
+                bound = _meet(regions, t, strips[0])
+                if not bound:
+                    return {}
+                for box, group in bound.items():
+                    constraints[box].extend(group)
+                continue
         dependencies, resolved = set(), set()
         for cue, (origin, marker, guide, codes) in regions.items():
             # Rebuild all forced equalities before emitting any target.
@@ -139,33 +210,35 @@ def transfer_probes(templates, screen, *, same_command=False, shared_slots=False
     result = {}
     progress = None
     touched = set()
-    if shared_slots and history and any("contrast" in c for group in constraints.values() for c in group):
+    if shared_slots and history and any(map(_linked, constraints.values())):
         from scripts.v21_pulse_probes import _paint_and_tick
         touched = {cmd[1:] for _, cmd, _, _ in history if cmd[0] == 6}
         event, cmd, before, after = history[-1]
         for box, claims in constraints.items():
             x, y, w, h, ink = box
-            if (cmd != (6, x+(w-1)//2, y+(h-1)//2) or ink != claims[0]["desired"]
-                    or not any("contrast" in c for c in claims)):
+            if (cmd != (6, x+(w-1)//2, y+(h-1)//2) or not _holds(claims[0], ink) or not _linked(claims)):
                 continue
             old = before.single(box)
-            if _paint_and_tick(before, after, (x, y, w, h, old), ink):
+            if not _holds(claims[0], old) and _paint_and_tick(before, after, (x, y, w, h, old), ink):
                 progress = dict(event_id=event, box=box, ink=old)
                 break
     for box, claims in constraints.items():
         values = {c["desired"] for c in claims}
-        if len(values) != 1:
+        if len(values) != 1 or any(c.get("palette") != claims[0].get("palette") for c in claims):
             return {}
         desired = values.pop()
         x, y, w, h, ink = box
-        if ink != desired:
+        if not _holds(claims[0], ink):
             probe = dict(target=box, transfer=claims, desired=desired)
             if same_command:
                 probe["same_command"] = True
             point = x+(w-1)//2, y+(h-1)//2
-            if point not in touched and any("contrast" in c for c in claims):
+            fresh = point not in touched or ("palette" in claims[0] and all(
+                cmd != (6, *point) or box not in old.boxes for _, cmd, old, _ in history))
+            if fresh and _linked(claims):
                 previous = None
-                if progress and progress["ink"] == ink and progress["box"][2:] == (w, h, desired):
+                if (progress and progress["ink"] == ink and progress["box"][2:4] == (w, h)
+                        and _holds(claims[0], progress["box"][4])):
                     previous = progress
                 probe["joint_slot"] = dict(previous=previous)
             result[point] = probe

@@ -300,6 +300,47 @@ class SharedGuideTiles(unittest.TestCase):
         return transfer_probes([self.template], Screen(image or self.image), same_command=True,
                                shared_slots=shared, history=history)
 
+    def test_multicolour_domains_keep_unknown_and_intersect_exclusions(self):
+        from scripts.v21_guide_transfer import transfer_probes
+
+        def paint(image, point, ink, w=2):
+            x, y = point
+            for i in range(y, y+w):
+                image[i][x:x+w] = [ink]*w
+
+        def read(image, history=()):
+            return transfer_probes([self.template], Screen(image), same_command=True,
+                                   shared_slots=True, history=history, palettes=True)
+
+        wide = [row+[0]*6 for row in self.image]
+        for i, value in enumerate((8, 6, 7)):
+            paint(wide, (22, 2*i+1), value)
+        probes = read(wide)
+        self.assertIsNone(probes[2, 2]["desired"])
+        self.assertEqual(probes[2, 2]["transfer"][0]["palette"]["allowed"], [6, 7])
+        self.assertEqual(probes[10, 10]["desired"], 6)
+        self.assertNotIn((10, 2), probes)
+        excluded = deepcopy(wide)
+        excluded[6][13] = 3
+        self.assertEqual(read(excluded)[10, 6]["desired"], 7)
+        conflict = deepcopy(wide)
+        conflict[5][13] = 1
+        self.assertFalse(read(conflict))
+        duplicate = deepcopy(wide)
+        for row in duplicate:
+            row[25:27] = row[22:24]
+        self.assertFalse(read(duplicate))
+        shifted = deepcopy(wide)
+        paint(shifted, (1, 1), 7, w=3)
+        self.assertNotIn((2, 2), read(shifted))
+        self.assertIsNone(read(shifted, [("tick", (6, 2, 2), Screen(wide), Screen(shifted))])[10, 10][
+            "joint_slot"]["previous"])
+        paint(shifted, (1, 1), 6, w=3)
+        paid = [("tick", (6, 2, 2), Screen(wide), Screen(shifted))]
+        self.assertEqual(read(shifted, paid)[10, 10]["joint_slot"]["previous"]["ink"], 8)
+        self.template["symmetries"].append((0, 1, 0))
+        self.assertFalse(read(wide))
+
     def test_shared_site_selects_live_complement_and_rejects_conflicts(self):
         self.assertFalse(self.probes(shared=False))
         offers = self.probes()

@@ -61,6 +61,67 @@ function guide_order(slots,shape,symmetry)
     return [position[orient_slot(pt,shape,symmetry)] for pt in slots]
 end
 
+# A contiguous strip of equally sized, distinct patches disjoint from
+# the guides can give a candidate alphabet. It does not prove how a
+# click cycles colours. Keep that question for the response operator.
+function guide_alphabet(template,regions,boxes)
+    markers=Set(r.marker for r in regions)
+    length(markers)>=2 || return nothing
+    required=union(markers,Set(b[5] for r in regions for b in r.peers))
+    index=Dict(b[1:4]=>b for b in boxes)
+    options=Vector{ResponseBox}[]
+    w,h=template.tile
+    function separate(b)
+        return all(regions) do r
+            x,y=r.origin
+            u,v=r.origin.+(template.shape.-1).*template.pitch.+(w,h)
+            b[1]>=u || b[2]>=v || b[1]+b[3]<=x || b[2]+b[4]<=y
+        end
+    end
+    for b in boxes,step in ((b[3],0),(0,b[4]))
+        start=b[1:2]
+        cell(pt)=(pt...,b[3],b[4])
+        haskey(index,cell(start.-step)) && continue
+        haskey(index,cell(start.+2 .*step)) || continue
+        run=ResponseBox[]
+        while haskey(index,cell(start))
+            push!(run,index[cell(start)])
+            start=start.+step
+        end
+        colors=last.(run)
+        length(run)>=3 && allunique(colors) && issubset(required,colors) && all(separate,run) || continue
+        push!(options,run)
+    end
+    return isempty(options) ? nothing : length(options)==1 ? only(options) : missing
+end
+
+# A binary complementary colour ceases to be unique on a wider alphabet.
+# Meet all equality and exclusion constraints at the physical tile before
+# proposing any test. Never break a tie by picking the first colour.
+function palette_bindings(template,regions,strip)
+    domain=sort!(last.(strip))
+    rules=Dict{ResponseBox,Vector{NamedTuple}}()
+    for (;origin,cue,marker,guide,peers,symbols) in regions
+        for (box,codes) in zip(peers,symbols)
+            allequal(codes) || return nothing
+            push!(get!(Vector{NamedTuple},rules,box),(;template.advance,origin,cue,marker,guide,
+                matches=first(codes)==template.fill))
+        end
+    end
+    bindings=Dict{ResponseBox,Vector{NamedTuple}}()
+    for (box,claims) in rules
+        allowed=filter(v->all(c->(v==c.marker)==c.matches,claims),domain)
+        isempty(allowed) && return nothing
+        desired=length(allowed)==1 ? only(allowed) : nothing
+        palette=(;strip,allowed)
+        bindings[box]=NamedTuple[merge(c,(;desired,palette)) for c in claims]
+    end
+    return bindings
+end
+
+guide_linked(c)=hasproperty(c,:contrast) || hasproperty(c,:palette)
+guide_holds(c,ink)=hasproperty(c,:palette) ? ink in c.palette.allowed : c.desired==ink
+
 function guide_bindings(template,frame,boxes)
     (;tile,shape,pitch,hole,seed,keep,fill,symmetries)=template
     tiles=Dict(b[1:2]=>b for b in boxes if b[3:4]==tile)
@@ -92,6 +153,9 @@ function guide_bindings(template,frame,boxes)
     # Contradictory direct claims must not disappear if one of their
     # regions cannot yet bind the complementary ink.
     all(allequal(last.(marks)) for marks in values(marked_at)) || return nothing
+    strip=guide_alphabet(template,regions,boxes)
+    ismissing(strip) && return nothing
+    isnothing(strip) || return palette_bindings(template,regions,strip)
     used=Set{Pixel}()
     resolved=Set{Pixel}()
     for (;origin,cue,marker,guide,peers,symbols) in regions
@@ -136,11 +200,12 @@ function guide_progress(rows,proposals)
     r.command[1]==6 || return nothing
     for (box,claims) in proposals
         pulse_center(box)==r.command[2:3] || continue
-        any(c->hasproperty(c,:contrast),claims) || continue
+        any(guide_linked,claims) || continue
         x,y,w,h,value=box
-        value==first(claims).desired || continue
+        guide_holds(first(claims),value) || continue
         ink=response_rect_value(r.before,x,y,w,h)
         (isnothing(ink) || ink==value || (x,y,w,h,ink) ∉ r.left.boxes || box ∉ r.right.boxes) && continue
+        guide_holds(first(claims),ink) && continue
         residual=[e for e in r.edits if !(x<=e[1]<x+w && y<=e[2]<y+h)]
         length(residual)+w*h==length(r.edits) && !ismissing(slot_tick(r,residual)) || continue
         return (;r.event_id,box,ink)
@@ -161,9 +226,9 @@ function transfer_guides!(offers,templates,frame,boxes;history=()->())
     isempty(proposals) && return
     # Resolve all overlapping constraints jointly. A conflict invalidates
     # the combined test, even if the contested slot would not be clicked.
-    all(claims->allequal(c.desired for c in claims),values(proposals)) || return
-    selected=Dict(pulse_center(b)=>b for (b,claims) in proposals if b[5]!=first(claims).desired)
-    linked=any(b->any(c->hasproperty(c,:contrast),proposals[b]),values(selected))
+    all(claims->allequal((c.desired,get(c,:palette,nothing)) for c in claims),values(proposals)) || return
+    selected=Dict(pulse_center(b)=>b for (b,claims) in proposals if !guide_holds(first(claims),b[5]))
+    linked=any(b->any(guide_linked,proposals[b]),values(selected))
     rows=linked ? history() : ()
     touched=Set(r.command[2:3] for r in rows if r.command[1]==6)
     progress=guide_progress(rows,proposals)
@@ -173,9 +238,11 @@ function transfer_guides!(offers,templates,frame,boxes;history=()->())
         isnothing(target) && continue
         transfer=proposals[target]
         probe=(;target,transfer,desired=first(transfer).desired,same_command=true)
-        if any(c->hasproperty(c,:contrast),transfer) && p.candidate.point ∉ touched
+        fresh=p.candidate.point ∉ touched || (hasproperty(first(transfer),:palette) &&
+            !any(r->r.command==(6,p.candidate.point...) && target in r.left.boxes,rows))
+        if any(guide_linked,transfer) && fresh
             measured=!isnothing(progress) && target[3:5]==(progress.box[3:4]...,progress.ink) &&
-                probe.desired==progress.box[5]
+                guide_holds(first(transfer),progress.box[5])
             probe=merge(probe,(;joint_slot=(;previous=measured ? progress : nothing)))
         end
         offers[i]=merge(p,(;pulse_probe=probe))
