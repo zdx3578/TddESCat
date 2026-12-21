@@ -900,6 +900,9 @@ function program_port_domain(required,syntax,model,part,action)
     return all(isnothing(t.variable) ? value==t.literal : true for (t,value) in zip(syntax,raw))
 end
 
+# The interface is a semantic digest. Program applications are separate records.
+program_interface_cache()=Dict{Any,String}()
+
 function program_step_interface(program,stage,action,roles,conditions,command;numeric_inputs=())
     # The stable library ID includes the typed body and its transitive semantic
     # digests. The current interpretation binds the role and operand domain.
@@ -1401,7 +1404,7 @@ function program_numeric_probes(cursor,decision,knowledge,meters;
     scopes = [(;publication=cursor.program.publication,definition=cursor.program.definition,
         stage,training,version=active_id(model)) for model in models]
     numeric_cache = IdDict{ScalarFrontier,Dict{Any,NamedTuple}}()
-    interfaces = Dict{Any,NamedTuple}()
+    interfaces = program_interface_cache()
     offers = NamedTuple[]
     for row in decision.ranked
         action = row.action
