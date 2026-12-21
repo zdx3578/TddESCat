@@ -2774,6 +2774,13 @@ def checked_query_contracts(decision, check, prediction, event, prior, response,
     typed_updates, joint_updates, joint_inputs = {}, {}, {}
     numeric_scopes = {}
     component_views = {}
+    from scripts.v21_question_readings import check_numeric_receipt, count_residual, measured_base, missing_count
+    published = {ref for c in decision.get("question_contracts", ())
+                 if c["source"] == "base" and c["reason"] == "published_joint_effects"
+                 for ref in c["queries"]}
+    incomplete_counts = None
+    event_reads = set(prediction.get("event_reads", ()))
+    scope_keys = set(prediction.get("query_scope", ()))
     def numeric_groups(index):
         from tests.bench.v14_numeric_process import components
         if index not in component_views:
@@ -2863,6 +2870,21 @@ def checked_query_contracts(decision, check, prediction, event, prior, response,
                         row.get("agreement")!="unknown" or row["status"]!="unknown" or row.get("event")!=event["event_id"]):
                     raise ValueError("Unobservable numeric query asserted a measured value")
                 question_effects[ref]="unknown"
+            elif row.get("observation_reason") == "local_receipt_incomplete":
+                if incomplete_counts is None:
+                    incomplete_counts = count_residual(check.get("evidence"), event, prior, response, numeric_groups)
+                if incomplete_counts and missing_count(q, row, numeric_scope):
+                    check_numeric_receipt(q, pre, row, event, scope_keys, event_reads)
+                    question_effects[ref] = "unknown"
+        if (question_effects is not None and ref in published and key and not typed_quantity
+                and row.get("observation_reason") == "observed" and row.get("independent") is True
+                and isinstance(expression, dict) and expression.get("code") is not None
+                and receipt_boundary(event, prior, response) == "continuous"):
+            from tests.bench.v14_numeric_process import compare_numeric
+            check_numeric_receipt(q, pre, row, event, scope_keys, event_reads)
+            compare_numeric(q, row, prediction, earlier, prior, response, event["action"],
+                            open_reads["previous_action"], numeric_groups, numeric_scopes)
+            question_effects[ref] = measured_base(q, row, numeric_scopes[key][2])
         positive_guard = q["guard"] == "proven"
         negative_total = (question_effects is not None and q["guard"] == "disproven" and
                           q.get("semantics") == "total" and q["holds"] is False)
@@ -7705,6 +7727,7 @@ def checked_question_outcomes(decision, check, event, prior, response, endpoint_
                               numeric_votes=None, effect_preparation=None, query_heads=None, query_local=None,
                               slot_sources=None):
     """Only return question results that can be recomputed from the public evidence."""
+    from scripts.v21_question_readings import unbound_base_reason
     query_answers = {}
     if "query_batch" in decision:
         from scripts.v21_queries import verify_batch
@@ -8118,7 +8141,7 @@ def checked_question_outcomes(decision, check, event, prior, response, endpoint_
             if len(votes)==len(c["queries"]):
                 expected=(("resolved","declared_action_outputs_checked") if all(
                     value in ("supported","refuted") for value in votes.values()) else ("pending","requires_further_evidence"))
-        elif legal and ((source == "base" and c["reason"] in ("click_role_unproved", "incomplete_effect_binding"))
+        elif legal and ((source == "base" and unbound_base_reason(c["reason"]))
                         or (source == "spatial" and c["reason"] == "approach_untried_region_relation"
                             and receipt is not None and prediction is not None)):
             expected = checked_unbound_question(c, decision, event, prediction, receipt)

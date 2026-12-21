@@ -64,3 +64,71 @@ class UnboundQuestions(unittest.TestCase):
                 checked_unbound_role(claim, q, dict(result, **{field: value}))
         with self.assertRaises(ValueError):
             checked_unbound_role(claim, dict(q, operand=["part", 1, ["role", 1]]), result)
+
+    def test_multiple_unbound_reasons_have_one_canonical_form(self):
+        reasons = ["incomplete_effect_binding", "learned_condition_unknown"]
+        self.assertEqual(self.audit(self.case(",".join(reasons))), {"q": ("pending", "needs_observation")})
+        for wrong in (reasons[::-1], reasons * 2, reasons + ["unknown_reason"]):
+            self.assertFalse(self.audit(self.case(",".join(wrong))))
+
+
+class NumericQuestionReadings(unittest.TestCase):
+    def test_scalar_vote_is_tied_to_earlier_reads_and_the_original_joint_question(self):
+        from scripts.v21_question_readings import check_numeric_receipt, measured_base
+
+        event = dict(event_id="after", before_ref="before")
+        q = dict(definition_version="v", semantic_digest="d", context="c", qualification="q",
+                 channel="count-a", phase=-1, window="final", before_ref="before", port=1, guard="proven",
+                 holds=True, semantics="sufficient", value=0, reads=["before"], query_ref="id", definition="D")
+        row = dict(q, event="after", independent=True, observable=True, observation_reason="observed",
+                   applicability="applicable", raw_value=0, actual=0, raw_effect=True,
+                   status="supported", agreement="supported")
+
+        def verify(measured, scope=("claim-id",), reads=("before",)):
+            check_numeric_receipt(q, q, measured, event, scope, set(reads))
+            return measured_base(q, measured, 0)
+
+        self.assertEqual(verify(row), "supported")
+        for key, value in (("observable", False), ("actual", False), ("actual", 1), ("raw_value", 1),
+                           ("agreement", "refuted"), ("raw_effect", False), ("event", "another"),
+                           ("independent", False), ("channel", "count-b"), ("definition", "other")):
+            with self.assertRaises(ValueError):
+                verify(dict(row, **{key: value}))
+        for override in (dict(scope=()), dict(reads=("after",))):
+            with self.assertRaises(ValueError):
+                verify(row, **override)
+        opposite = dict(row, actual=1, raw_value=1, raw_effect=False, status="refuted", agreement="refuted")
+        self.assertEqual(measured_base(q, opposite, 1), "refuted")
+
+    def test_anchored_residual_proves_only_non_observation(self):
+        from scripts.v21_question_readings import count_residual, missing_count
+        from tests.bench.v14_numeric_process import components
+
+        prior = dict(frame=[[[2, 0, 0, 7, 7, 7, 3, 3]]])
+        response = dict(frame=[[[0, 0, 0, 7, 7, 3, 3, 3]]])
+        frames = {-1: components(prior["frame"][-1]), 0: components(response["frame"][-1])}
+        event = dict(action=dict(id=3), before_ref="a", event_id="b")
+        effect = dict(family="count", changed=[[0, 0]], values=[-1], context=dict(
+            prototype=[[0, 0, 2]], domain=dict(exclusions=[], include_displays=False), before_count=1, after_count=0))
+        evidence = dict(action=event["action"], before_ref="a", event_ref="b", residual=[[5, 0]], complete=True,
+                        effects=[effect], alternatives=[], live_meters=[], uncertain_meters=[], public_delta={})
+
+        def proof(**overrides):
+            return count_residual(dict(evidence, **overrides), event, prior, response, frames.__getitem__)
+
+        self.assertTrue(proof())
+        for change in (dict(residual=[]), dict(residual=[[6, 0]]), dict(residual=[[0, 0]]), dict(effects=[])):
+            self.assertFalse(proof(**change))
+        with self.assertRaises(ValueError):
+            proof(effects=[dict(effect, values=[1])])
+        scope = dict(family="count", source=dict(include_displays=False))
+        q = dict(guard="proven", holds=True, semantics="total")
+        r = dict(observation_reason="local_receipt_incomplete", observable=False, joint_status="unresolved",
+                 status="unknown", agreement="unknown", applicability="applicable", actual=None,
+                 raw_value=None, raw_effect=None)
+        self.assertTrue(missing_count(q, r, scope))
+        self.assertTrue(missing_count(dict(q, guard="disproven", holds=False), dict(r, applicability="inapplicable"), scope))
+        self.assertFalse(missing_count(q, r, dict(scope, source=dict(include_displays=True))))
+        for change in (dict(status="supported"), dict(joint_status="established"), dict(raw_effect=False), dict(actual=0)):
+            with self.assertRaises(ValueError):
+                missing_count(q, dict(r, **change), scope)
