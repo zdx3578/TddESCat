@@ -447,8 +447,9 @@ def checked_menu_transfer(body, groups):
                             status=status, cover=cover))
     if targets != menu["problems"]:
         raise ValueError("The held-out tasks no longer enumerate the public menus")
+    active = (discovery.get("modifier") or {}).get("active") or {}
     checked_transfers(targets, menu["methods"], sources, discovery.get("version", 1),
-                      generator=window_generator(discovery))
+                      generator=window_generator(discovery), modifier=active.get("program"))
     for lane, methods in ((targets, menu["methods"]), (body["preservation_problems"], discovery["methods"])):
         for target, result in zip(lane, methods, strict=True):
             proof = result["audit"]
@@ -500,7 +501,7 @@ def checked_primary_problem(row, audit, sources, *, generator=None):
     return True
 
 
-def checked_transfers(problems, methods, sources, version=1, *, generator=None):
+def checked_transfers(problems, methods, sources, version=1, *, generator=None, modifier=None):
     from tests.bench.v14_computation_process import digest
 
     for row, result in zip(problems, methods, strict=True):
@@ -512,7 +513,7 @@ def checked_transfers(problems, methods, sources, version=1, *, generator=None):
         if "execution" in audit:
             from scripts.v19_method_order import checked_generator, generator_body
 
-            checked_generator(row, audit, generator or generator_body())
+            checked_generator(row, audit, generator or generator_body(), modifier=modifier)
         if version in (4, 5) and checked_primary_problem(row, audit, sources, generator=generator):
             continue
         triggered = bool(len(sources) == 2 and row["needs"] and row["strategies"]

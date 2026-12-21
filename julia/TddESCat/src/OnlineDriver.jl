@@ -345,6 +345,7 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
             diagnosis_version=get(session_contract,"self_diagnosis_version",0),preservation_feedback_version,
             method_pair_version=get(session_contract,"method_pair_version",0),
             generator_lineage_version=get(session_contract,"generator_lineage_version",0),
+            cover_modifier_version=get(session_contract,"cover_modifier_version",0),
             recursive_discovery_version,window_effect_reference_version,diagnosis_final)),
             build;response_refs=response_artifact_refs(responses),epoch)
     end

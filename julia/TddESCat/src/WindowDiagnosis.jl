@@ -184,7 +184,7 @@ end
 # A second, purely observational use of the converter. It asks which other
 # menu entries survive one *paid* transition. It cannot issue a control
 # grant, amend a preparation proof, or promote a menu id to a click site.
-function menu_transfer(interventions,learned,previous,groups;method_pairs=false,generator=cover_generator())
+function menu_transfer(interventions,learned,previous,groups;method_pairs=false,generator=cover_generator(),modifier=nothing)
     problems=NamedTuple[]
     methods=NamedTuple[]
     prior=nothing
@@ -205,7 +205,7 @@ function menu_transfer(interventions,learned,previous,groups;method_pairs=false,
         strategies=[(;r.event,r.before,group=confirmation_group(groups,r.event),
             prior_group=confirmation_group(groups,r.before),menu=sort(view.after["available_actions"]))]
         cohort=response_digest(["menu",r.before,r.event])
-        found=discover_preservation(learned,needs,strategies;previous=prior,cohort,method_pairs,generator)
+        found=discover_preservation(learned,needs,strategies;previous=prior,cohort,method_pairs,generator,modifier)
         push!(problems,(;cohort,needs,strategies,found.result...))
         push!(methods,(;cohort,found.audit))
     end
@@ -723,6 +723,11 @@ function next_window_diagnosis(store,event,phase,progress,prior,parent,run,relea
                     run.state.confirmations.seen,run.state.knowledge.dependencies.invalid,game)
             end
             parent_generator=isnothing(lineage) ? cover_generator() : lineage.generator
+            frozen_modifier=if !isnothing(lineage) && get(run,:cover_modifier_version,0)===COVER_MODIFIER_VERSION
+                @timed modifier_state(lineage,run.state.generator,run.state.knowledge.dependencies.invalid)
+            end
+            modifier=isnothing(frozen_modifier) || isempty(frozen_modifier.value.active.claims) ? nothing :
+                frozen_modifier.value.active.program
             invention=diagnosis_preservation_requests(store,interventions,identity;learned,previous,method_pairs,generator=parent_generator,
                 groups=isnothing(learned) ? nothing : run.state.confirmations.seen)
             if !isnothing(learned)
@@ -730,7 +735,7 @@ function next_window_diagnosis(store,event,phase,progress,prior,parent,run,relea
                 discovery=(;version=generator_enabled ? 5 : 4,learning=learned.status,sources,invention.methods,
                     obligations=discovery_window(interventions))
                 if get(run,:recursive_discovery_version,0)>=4
-                    menu=menu_transfer(interventions,learned,previous,run.state.confirmations.seen;method_pairs,generator=parent_generator)
+                    menu=menu_transfer(interventions,learned,previous,run.state.confirmations.seen;method_pairs,generator=parent_generator,modifier)
                     discovery=merge(discovery,(;menu))
                     method_pairs && (discovery=merge(discovery,(method_pair_version=METHOD_PAIR_VERSION,)))
                     if generator_enabled
@@ -738,6 +743,12 @@ function next_window_diagnosis(store,event,phase,progress,prior,parent,run,relea
                         generator=generator_diagnosis(store,run,scope,learned,sources,interventions,
                             Iterators.flatten((invention.problems,menu.problems)),progress.open;lineage)
                         discovery=merge(discovery,(;generator))
+                        if !isnothing(frozen_modifier)
+                            lookup=(elapsed_ns=compression_ns(frozen_modifier),allocated=frozen_modifier.bytes)
+                            revised=modifier_diagnosis(menu,lineage,frozen_modifier.value,run.state.generator,
+                                run.state.knowledge.dependencies.invalid,scope,progress.open,lookup)
+                            discovery=merge(discovery,(modifier=revised,))
+                        end
                     end
                 end
             end

@@ -1,0 +1,139 @@
+"""Reconstruct the active modifier, its training sources and the first legal trial."""
+from scripts.v20_target_audit import require
+from scripts.v21_cover_modifiers import checked_steps, fit, inputs, program, specialize, verify_arms, verify_cost
+from tests.bench.v14_computation_process import canonical, digest
+
+
+def state(lineage, ledger, invalid):
+    parent = lineage["generator"]["definition"]
+    active = dict(parent=parent, ancestors=lineage["claims"], program=program(), claims=[])
+    groups = lineage["groups"]
+    reads = sorted({*lineage["reads"], parent, active["program"]["definition"]})
+    installed = sorted((v for k, v in ledger.items() if k.startswith("installed/")),
+                       key=lambda x: (x["sequence"], x["id"]))
+    for use in installed:
+        if use["status"] != "adopted" or not invalid.isdisjoint(use["reads"]):
+            continue
+        edit = ledger["edit/" + use["id"]]
+        if (edit["status"] != "comparison" or edit["sequence"] >= use["sequence"]
+                or not invalid.isdisjoint(edit["reads"]) or edit["basis"] != digest(active)):
+            continue
+        child = edit["next"]
+        require(use["definition"] == child["definition"]
+                and checked_steps(child)[:-1] == checked_steps(active["program"]), "Broken modifier lineage")
+        active = dict(active, program=child, claims=[*active["claims"], use["id"]])
+        groups, reads = use["groups"], use["reads"]
+    return dict(active=active, groups=groups, reads=reads)
+
+
+def row_reads(r):
+    return {r["id"], r["cohort"], r["before"], r["source"], r["answer"], *r["groups"]}
+
+
+def pending_modifier(current, ledger, invalid):
+    basis = digest(current["active"])
+    return min((e for k, e in ledger.items() if k.startswith("edit/") and e["basis"] == basis
+                and e["status"] == "comparison" and invalid.isdisjoint(e["reads"])
+                and "installed/" + e["id"] not in ledger),
+               key=lambda e: (e["sequence"], e["id"]), default=None)
+
+
+def expected_record(record, current, ledger, invalid):
+    discovery = record["discovery"]
+    active = current["active"]
+    scope = dict(game=record["game"], window=record["id"], revision=record["revision"], cutoff=record["raw_cutoff"])
+    prefix = dict(version=1, active=active, scope=scope)
+    if record["cognition"]["open"]:
+        return dict(prefix, status="open_receipts")
+    if not invalid.isdisjoint(current["reads"]):
+        return dict(prefix, status="invalid_parent")
+    rows = [r for r in inputs(discovery["menu"], active["parent"]) if invalid.isdisjoint(row_reads(r))]
+    pending = pending_modifier(current, ledger, invalid)
+    if pending is None:
+        evidence = fit(active["program"], rows, current["groups"])
+        if evidence["status"] != "generated":
+            return dict(prefix, evidence=evidence, status=evidence["status"])
+        proposal = dict(prefix, evidence=evidence, status="proposed", permission="comparison")
+        return dict(proposal, id=digest(proposal))
+    request = dict(prefix, claim=pending["id"])
+    for r in rows:
+        if set(r["groups"]).isdisjoint(pending["groups"]) and specialize(pending["next"], [r["columns"]]):
+            trial = discovery["modifier"]["trial"]
+            verify_arms(active["program"], pending["next"], r, trial)
+            return dict(request, status="compared", trial=trial)
+    return dict(request, status="no_independent_target")
+
+
+def verify_record(record, lineage, ledger, invalid):
+    current = state(lineage, ledger, invalid)
+    report = dict(record["discovery"]["modifier"])
+    price = verify_cost(report.pop("price"))
+    require(set(price) == {"lookup"} and not verify_cost(price["lookup"]), "Incomplete modifier costs")
+    expected = expected_record(record, current, ledger, invalid)
+    require(canonical(report) == canonical(expected), "Unverified modifier, source or opportunity")
+    return expected
+
+
+def publish_modifier(after, results, before, parent, record, ref, event, sequence, invalid):
+    report = record["discovery"].get("modifier")
+    if not report or report["status"] not in ("proposed", "compared"):
+        return
+    if canonical(record["discovery"]["generator"]["active"]) != canonical(
+            dict(generator=parent["generator"], claims=parent["claims"])):
+        return
+    current = state(parent, before, invalid)
+    if canonical(report["active"]) != canonical(current["active"]):
+        return
+    proof = verify_record(record, parent, before, invalid)
+    commit = dict(record=ref, window=record["id"], claimed=event, sequence=sequence)
+    if proof["status"] == "proposed":
+        uid = proof["id"]
+        child = proof["evidence"]["next"]
+        roots = [r["row"] for r in proof["evidence"]["roots"]]
+        groups = sorted(set(current["groups"]).union(*(r["groups"] for r in roots)))
+        reads = sorted({*current["reads"], ref, uid, child["definition"]}.union(*(row_reads(r) for r in roots)))
+        if "edit/" + uid in after or not invalid.isdisjoint(reads):
+            return
+        after["edit/" + uid] = dict(commit, id=uid, basis=digest(current["active"]), reads=reads, groups=groups,
+                                    status="comparison", next=child)
+        results.append(dict(id=uid, record=ref, kind="modifier", status="comparison"))
+    elif proof["trial"]["status"] == "reduced":
+        uid = proof["claim"]
+        claim = before["edit/" + uid]
+        target = proof["trial"]["target"]
+        reads = sorted({*claim["reads"], ref, *row_reads(target)})
+        if ("installed/" + uid in after or not claim["sequence"] < record["source_sequence"] < sequence
+                or not invalid.isdisjoint(reads)):
+            return
+        groups = sorted({*claim["groups"], *target["groups"]})
+        after["installed/" + uid] = dict(commit, id=uid, reads=reads, groups=groups, status="adopted",
+                                         definition=claim["next"]["definition"])
+        results.append(dict(id=uid, record=ref, kind="modifier_adoption", status="adopted"))
+
+
+def account_execution(totals, discovery):
+    """Charge comparison arms only once. Count primary calls separately from selected solutions."""
+    report = discovery["modifier"]
+    price = report["price"]
+    totals["windows"] += 1
+    totals["lookup_ns"] += price["lookup"]["elapsed_ns"]
+    totals["search_ns"] += price["elapsed_ns"]
+    totals["allocated"] += price["allocated"] + price["lookup"]["allocated"]
+    totals["trials"] += report.get("evidence", {}).get("work", 0)
+    if report["status"] == "compared":
+        totals["comparisons"] += 1
+        for arm, name in zip(report["trial"]["arms"], ("prior", "revised", "restored"), strict=True):
+            totals[name + "_supplied"] += arm["supplied"]
+            totals[name + "_solves"] += arm["solves"]
+            totals[name + "_ns"] += arm["elapsed_ns"]
+    if report["active"]["claims"]:
+        totals["descendants"] += int(report["status"] == "proposed")
+    for problem, result in zip(discovery["menu"]["problems"], discovery["menu"]["methods"], strict=True):
+        execution = result["audit"].get("execution") or {}
+        for call in execution.get("calls", ()):
+            if call["mode"] != "modified":
+                continue
+            totals["primary_calls"] += 1
+            totals["direct_returns"] += int(call["edit"]["emit"])
+            totals["primary_ns"] += sum(call[k] for k in ("reduction_ns", "solve_ns", "restore_check_ns"))
+            totals["matching_solution"] += int(canonical(call["answer"]) == canonical(problem["cover"]))

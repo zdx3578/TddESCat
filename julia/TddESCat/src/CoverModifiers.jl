@@ -65,27 +65,41 @@ end
 
 # Extract only actual, nonempty calls. Reused results, interrupted paths
 # without a call and an absent method are not extra training examples.
+# Access the small dependency slice directly on a live Julia menu and on
+# the subsequently committed wire format. Never copy the comparison arms.
+modifier_field(r::NamedTuple,k)=getproperty(r,k)
+modifier_field(r,k)=r[String(k)]
+modifier_execution(r::NamedTuple)=get(r,:execution,nothing)
+modifier_execution(r)=get(r,"execution",nothing)
+
 function modifier_inputs(menu,parent)
     rows=NamedTuple[]
-    for (problem,method) in zip(menu["problems"],menu["methods"])
-        problem["cohort"]==method["cohort"] || error("Unmatched modifier target")
-        execution=get(method["audit"],"execution",nothing)
+    problems=modifier_field(menu,:problems)
+    methods=modifier_field(menu,:methods)
+    length(problems)==length(methods) || error("Unpaired modifier inputs")
+    for (problem,method) in zip(problems,methods)
+        cohort=modifier_field(problem,:cohort)
+        cohort==modifier_field(method,:cohort) || error("Unmatched modifier target")
+        execution=modifier_execution(modifier_field(method,:audit))
         isnothing(execution) && continue
-        execution["generator"]["definition"]==parent || error("Wrong modifier parent")
-        length(problem["strategies"])==1 || continue
-        strategy=only(problem["strategies"])
-        groups=unique([strategy["prior_group"],strategy["group"]])
+        modifier_field(modifier_field(execution,:generator),:definition)==parent || error("Wrong modifier parent")
+        strategies=modifier_field(problem,:strategies)
+        length(strategies)==1 || continue
+        strategy=only(strategies)
+        groups=unique([modifier_field(strategy,:prior_group),modifier_field(strategy,:group)])
         nothing in groups && continue
-        for (i,call) in pairs(execution["calls"])
-            result=call["answer"]
-            result["status"]=="covered" && length(result["requirements"])==1 || continue
-            requirement=only(result["requirements"])
-            source=requirement["source"]
-            columns=Int[requirement["columns"]...]
-            strategy["event"]==source && !isempty(columns) && issorted(columns) &&
+        before=modifier_field(strategy,:before)
+        for (i,call) in pairs(modifier_field(execution,:calls))
+            result=modifier_field(call,:answer)
+            modifier_field(result,:status) in ("covered",:covered) || continue
+            requirements=modifier_field(result,:requirements)
+            length(requirements)==1 || continue
+            requirement=only(requirements)
+            source=modifier_field(requirement,:source)
+            columns=Int[modifier_field(requirement,:columns)...]
+            modifier_field(strategy,:event)==source && !isempty(columns) && issorted(columns) &&
                 allunique(columns) && first(columns)>0 || error("Unbound modifier input")
-            task=(;cohort=method["cohort"],call=i,before=strategy["before"],source,
-                groups=sort!(String[groups...]),columns)
+            task=(;cohort,call=i,before,source,groups=sort!(String[groups...]),columns)
             push!(rows,(;task...,id=response_digest(task),answer=response_digest(result)))
         end
     end

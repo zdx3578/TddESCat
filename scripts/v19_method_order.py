@@ -85,7 +85,22 @@ def generator_body(solver="original"):
                 recoveries=["strategy", "requirement"])
 
 
-def checked_generator(problem, audit, expected, budget=10000, *, support=False):
+def checked_call(expected, call):
+    timing = ("elapsed_ns",) if expected["mode"] == "original" else (
+        "reduction_ns", "solve_ns", "restore_check_ns")
+    material = {k: v for k, v in call.items() if k not in timing}
+    if expected["mode"] == "modified":
+        if type(call.get("inner")) is not list:
+            raise ValueError("Missing modified solver call")
+        for inner, actual in zip(expected["inner"], call["inner"], strict=True):
+            checked_call(inner, actual)
+        material["inner"] = expected["inner"]
+    if (any(type(call.get(k)) is not int or call[k] < 0 for k in timing)
+            or canonical(material) != canonical(expected)):
+        raise ValueError("Lost original rows, recovery, or first private witness")
+
+
+def checked_generator(problem, audit, expected, budget=10000, *, support=False, modifier=None):
     """Interpret the sealed definition, then independently restore all raw requirements."""
     from scripts.v14_public_validation import minimal_distinction_cover
 
@@ -121,7 +136,9 @@ def checked_generator(problem, audit, expected, budget=10000, *, support=False):
     if canonical(replay) != canonical([audit[k] for k in ("status", "paths", "executions", "work")]) or (
             canonical(stop or None) != canonical(trace["interrupted"])):
         raise ValueError("Search or interruption differs from the generator")
-    seen, hits, calls = set(), 0, []
+    from scripts.v21_cover_modifiers import specialize
+
+    seen, hits, direct, calls = set(), 0, 0, []
     sources = [r["event"] for r in problem["strategies"]]
     for path in replay[1]:
         if path["reused"] or path["source"] is not None:
@@ -132,7 +149,17 @@ def checked_generator(problem, audit, expected, budget=10000, *, support=False):
                       if fold((read(n, p["left"]) == y) == (p["op"] == "equal") for y in read(s, p["right"])))
                 for s in problem["strategies"]]
         raw = minimal_distinction_cover(rows, sources)
-        if body["solver"] == "original" or not all(rows):
+        if modifier is not None and (edit := specialize(modifier, rows)) is not None:
+            inner = []
+            if edit["emit"]:
+                direct += 1
+            else:
+                reduced = [[edit["retained"]]]
+                answer = minimal_distinction_cover(reduced, sources)
+                inner.append(dict(mode="original", rows=1, answer=answer) if body["solver"] == "original" else
+                             dict(mode=body["solver"], hit=False, minima=reduced, recovery=[1], answer=answer))
+            calls.append(dict(mode="modified", edit=edit, answer=raw, inner=inner))
+        elif body["solver"] == "original" or not all(rows):
             calls.append(dict(mode="original", rows=len(rows), answer=raw))
         else:
             copies = body.get("rule", {}).get("scope") == "equal_rows"
@@ -144,14 +171,10 @@ def checked_generator(problem, audit, expected, budget=10000, *, support=False):
             hits += int(key in seen)
             seen.add(key)
     if (type(trace["hits"]) is not int or type(trace["solves"]) is not int
-            or (trace["hits"], trace["solves"]) != (hits, len(calls)-hits)):
+            or (trace["hits"], trace["solves"]) != (hits, len(calls)-hits-direct)):
         raise ValueError("Changed solve count")
     for expected_call, call in zip(calls, trace["calls"], strict=True):
-        timing = ("elapsed_ns",) if expected_call["mode"] == "original" else (
-            "reduction_ns", "solve_ns", "restore_check_ns")
-        if (any(type(call.get(k)) is not int or call[k] < 0 for k in timing)
-                or canonical({k: v for k, v in call.items() if k not in timing}) != canonical(expected_call)):
-            raise ValueError("Lost original rows, recovery, or first private witness")
+        checked_call(expected_call, call)
 
 
 def checked_ablation(problem, audit, sources, version=2):

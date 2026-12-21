@@ -49,6 +49,7 @@ function revision_materials(sources,interventions)
 end
 
 include("GeneratorLineage.jl")
+include("ModifierPublication.jl")
 
 function propose_cover_revision(materials,groups,scope;lineage=nothing)
     parent=isnothing(lineage) ? original_lineage() : lineage
@@ -114,14 +115,16 @@ function stage_cover_revisions(load,ledger,head,event,groups,invalid)
     results=NamedTuple[]
     now=event["event_id"]
     for key in sort!(collect(keys(ledger)))
-        (startswith(key,"claim/") || startswith(key,"adopt/")) || continue
+        any(p->startswith(key,p),("claim/","adopt/","edit/","installed/")) || continue
         old=parse_json(ledger[key])
         old["status"] in ("comparison","adopted") && !isdisjoint(old["reads"],invalid) || continue
         old["status"]="withdrawn"
         old["retired"]=now
         next[key]=JSON.json(old)
         item=(;id=old["id"],record=old["record"],status=:withdrawn)
-        push!(results,startswith(key,"adopt/") ? merge(item,(;kind=:adoption)) : item)
+        kind=startswith(key,"adopt/") ? :adoption : startswith(key,"edit/") ? :modifier :
+            startswith(key,"installed/") ? :modifier_adoption : nothing
+        push!(results,isnothing(kind) ? item : merge(item,(;kind)))
     end
     seen=Set{String}()
     replaced=Set{String}()
@@ -158,6 +161,7 @@ function stage_cover_revisions(load,ledger,head,event,groups,invalid)
             end
             if live && window ∉ replaced && isdisjoint(lineage.reads,invalid)
                 activate_transfer!(next,results,load,ledger,record,ref,event,groups,invalid,lineage)
+                publish_modifier!(next,results,ledger,lineage,record,ref,event,invalid)
             end
         end
         push!(replaced,window)

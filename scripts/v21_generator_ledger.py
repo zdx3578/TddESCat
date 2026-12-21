@@ -1,4 +1,5 @@
 """Check the committed generator ledger directly from immutable cognitive pages."""
+from collections import Counter
 from functools import lru_cache
 import json
 
@@ -7,6 +8,7 @@ from scripts.v18_numeric_dispatch import DispatchGraph
 from scripts.v20_target_audit import require
 from scripts.v21_cover_revisions import checked_proposal
 from scripts.v21_generator_lineage import active_lineage, original, successor, unique, verify_transfer
+from scripts.v21_modifier_publication import account_execution, publish_modifier, verify_record
 from tests.bench.v14_computation_process import canonical, digest
 
 
@@ -18,7 +20,7 @@ def proposal_dependencies(p):
 def logical_ledger(saved):
     result = {}
     for key, value in saved.items():
-        require(type(value) is str and (key == "cursor" or key.startswith(("claim/", "adopt/"))), "Unknown generator state")
+        require(type(value) is str and (key == "cursor" or key.startswith(("claim/", "adopt/", "edit/", "installed/"))), "Unknown generator state")
         result[key] = value if key == "cursor" else json.loads(value)
     return result
 
@@ -40,6 +42,10 @@ def check_transition(before, after, ticket, source, event, sequence, invalid, lo
             row = dict(id=claim["id"], record=claim["record"], status="withdrawn")
             if key.startswith("adopt/"):
                 row.update(kind="adoption")
+            elif key.startswith("edit/"):
+                row.update(kind="modifier")
+            elif key.startswith("installed/"):
+                row.update(kind="modifier_adoption")
             results.append(row)
     cursor = before.get("cursor")
     seen, windows = set(), set()
@@ -85,6 +91,10 @@ def check_transition(before, after, ticket, source, event, sequence, invalid, lo
                                      ancestors=current["claims"], definition=child["generator"]["definition"],
                                      parent=current["generator"]["definition"], claimed=event, sequence=sequence)
                 results.append(receipt)
+        if (live and window not in windows and invalid.isdisjoint(current["reads"])
+                and record["source_sequence"] < sequence and record["game"] == game
+                and record["phase"] == "settled" and not record["frozen"] and not record["cognition"]["open"]):
+            publish_modifier(expected, results, previous, current, record, ref, event, sequence, invalid)
         windows.add(window)
         ref = record["previous_record"]
     expected["cursor"] = source
@@ -125,6 +135,7 @@ def check_publications(public, order, ordinary, groups, game, frozen):
     commits = claims = retired = probes = 0
     transfers = adoptions = active_calls = descendants = 0
     inherited = False
+    modifiers = Counter()
     for ref in sorted(order, key=order.get, reverse=True):
         m = load(ref)
         require(m["parent"] == previous, "Detached generator epoch")
@@ -139,9 +150,13 @@ def check_publications(public, order, ordinary, groups, game, frozen):
         if ticket is not None:
             require("generator" in m["changes"]["writers"], "Unannounced generator update")
             commits += 1
-            claims += sum(r["status"] == "comparison" for r in ticket["results"])
-            retired += sum(r["status"] == "withdrawn" for r in ticket["results"])
-            adoptions += sum(r["status"] == "adopted" for r in ticket["results"])
+            for row in ticket["results"]:
+                if row.get("kind") in {"modifier", "modifier_adoption"}:
+                    modifiers[row["status"]] += 1
+                else:
+                    claims += int(row["status"] == "comparison")
+                    retired += int(row["status"] == "withdrawn")
+                    adoptions += int(row["status"] == "adopted")
         new_head = (m.get("self_diagnosis") or {}).get("record")
         if new_head is not None and new_head != head:
             record = load(new_head)
@@ -153,6 +168,9 @@ def check_publications(public, order, ordinary, groups, game, frozen):
                 prior = logical_ledger(current)
                 parent = active_lineage(prior, invalid, load)
                 verify_transfer(record, parent, prior, groups, invalid, load)
+                if "modifier" in discovery:
+                    verify_record(record, parent, prior, invalid)
+                    account_execution(modifiers, discovery)
                 transfers += int(certificate["transfer"]["status"] == "fewer_rows")
                 if parent["claims"]:
                     descendants += int(certificate["proposal"]["status"] == "proposed")
@@ -171,6 +189,8 @@ def check_publications(public, order, ordinary, groups, game, frozen):
                 probes += 1
         previous, ledger, head = ref, current, new_head
     result = dict(checkpoints=len(order), transactions=commits, comparisons=claims, withdrawals=retired, probes=probes)
+    if modifiers:
+        result["modifier"] = dict(modifiers)
     if inherited:
         result.update(reduced_transfers=transfers, adoptions=adoptions, active_calls=active_calls, descendants=descendants)
     return result

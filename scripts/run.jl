@@ -59,6 +59,8 @@ function resume_session(config,public_dir)
             error("Cannot resume a different slot probe protocol")
         get(session,"generator_lineage_version",nothing)===TddESCat.GENERATOR_LINEAGE_VERSION ||
             error("Generator inheritance contract changed")
+        get(session,"cover_modifier_version",nothing)===TddESCat.COVER_MODIFIER_VERSION ||
+            error("Cover modifier contract changed")
         get(session,"method_pair_version",nothing)===TddESCat.METHOD_PAIR_VERSION ||
             error("Cannot resume a different method comparison protocol")
         if get(session,"click_binding_version",0)===1
@@ -147,6 +149,7 @@ function capture(config, public_dir; supervised=false, collect_only=false)
                 "permutation_plan_version"=>TddESCat.PERMUTATION_PLAN_VERSION,
                 "method_pair_version"=>TddESCat.METHOD_PAIR_VERSION,
                 "generator_lineage_version"=>TddESCat.GENERATOR_LINEAGE_VERSION,
+                "cover_modifier_version"=>TddESCat.COVER_MODIFIER_VERSION,
                 "endpoint_evidence_version"=>TddESCat.ENDPOINT_EVIDENCE_VERSION,
                 "effect_query_version"=>2,
                 "meter_goal_version"=>TddESCat.METER_GOAL_VERSION,

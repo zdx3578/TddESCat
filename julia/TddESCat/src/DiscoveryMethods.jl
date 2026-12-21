@@ -293,7 +293,7 @@ include("MethodPairs.jl")
 checker sees a finished proposal and returns only a Boolean. It supplies
 no matrix, program, accepted branch or expected result to the generator."""
 function generate_cover_program(check,learned,columns,rows,sources;max_work=10000,lower=(),
-                                reverse_order=false,order=nothing,generator=cover_generator(),fold_reads=nothing)
+                                reverse_order=false,order=nothing,generator=cover_generator(),fold_reads=nothing,modifier=nothing)
     learned.status==:generated || return (;status=:no_method)
     response_digest(learned.method)==learned.definition || return (;status=:withdrawn)
     !isempty(rows) && !isempty(columns) || return (;status=:empty_domain)
@@ -329,7 +329,7 @@ function generate_cover_program(check,learned,columns,rows,sources;max_work=1000
             reused=haskey(evaluated,key)
             result=get!(evaluated,key) do
                 rebound=reuse_cover_template(lower,losses,sources)
-                isnothing(rebound) ? (;source=nothing,cover=checked_cover_solve!(memo,losses,sources,plan.solver,plan.rule)) : rebound
+                isnothing(rebound) ? (;source=nothing,cover=modified_cover_solve!(memo,losses,sources,plan,modifier)) : rebound
             end
             candidate=(;program,result.cover)
             accepted=check(candidate)===true
@@ -440,7 +440,7 @@ function compare_discovery_transfer(learned,needs,strategies;max_work=10000,refe
 end
 
 function discover_preservation(learned,needs,strategies;previous=nothing,cohort=nothing,max_work=10000,
-                               generator=cover_generator(),method_pairs=false)
+                               generator=cover_generator(),method_pairs=false,modifier=nothing)
     blocked=isempty(strategies) ? "no_success" : isempty(needs) ? "no_other_use" :
         any(s->isnothing(s.menu),strategies) ? "await_readable_menu" : nothing
     if !isnothing(blocked)
@@ -463,7 +463,7 @@ function discover_preservation(learned,needs,strategies;previous=nothing,cohort=
     use_order=!isnothing(order) && order.status==:generated
     primary=base ? :base_search : use_order ? :learned_order : :default_order
     fold_reads=method_pairs ? Int[] : nothing
-    measured=run_preservation(search,needs,strategies;max_work,generator,fold_reads,order=use_order ? order : nothing)
+    measured=run_preservation(search,needs,strategies;max_work,generator,fold_reads,modifier,order=use_order ? order : nothing)
     proof=measured.proof
     proof.status==:withdrawn && error("Method changed within the frozen generation")
     result=if proof.status==:verified

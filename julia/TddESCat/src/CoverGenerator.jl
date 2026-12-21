@@ -107,7 +107,8 @@ end
 function cover_execution(memo,generator,interrupted)
     calls=memo.receipts
     hits=count(r->get(r,:hit,false),calls)
-    return (;version=1,generator,calls,hits,solves=length(calls)-hits,interrupted)
+    direct=count(r->r.mode==:modified && r.edit.emit,calls)
+    return (;version=1,generator,calls,hits,solves=length(calls)-hits-direct,interrupted)
 end
 
 include("CoverModifiers.jl")
