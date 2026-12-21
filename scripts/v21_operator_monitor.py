@@ -152,6 +152,43 @@ def reopen(arb, offers, ranked, priority, resumed):
     return sorted({q for q, n in eligible if n == minimum})
 
 
+def review_forecasts(rows, arb, selected, trace):
+    """Rebuild the unissued arms on the same pre-action input. Slot zero is the issued command."""
+    from scripts.v21_response_operator import forecast
+
+    comparison = arb.get("comparison") or {}
+    decisions, alternatives = [], []
+    slots = {tuple(selected["command"]): 0}
+    choice = arb.get("choice") or {}
+
+    def consider(key, before, reported=None):
+        def command(action):
+            return action["id"], action.get("x", -1), action.get("y", -1)
+
+        original = command(before["action"])
+        issued = command(choice["action"])
+        require(issued == tuple(selected["command"]), "Comparison changed the confirmed action")
+        if reported is not None:
+            require(reported["changed_command"] is (original != issued)
+                    and reported["changed_question"] is (before["question"] != choice["question"]),
+                    "Earlier action or question changed")
+        if original not in slots:
+            prediction = forecast(trace[0], selected["before"], trace[1], original, version=selected["version"])
+            alternatives.append(dict(prediction=prediction, judgment=judge(rows, prediction), unissued_outcome=None))
+            slots[original] = len(alternatives)
+        decisions.append(dict(cause=key, question=before["question"], selected=choice["question"], slot=slots[original]))
+
+    for cause in ("permutation_experiment", "slot_experiment", "pulse_experiment"):
+        if cause in comparison:
+            experiment = comparison[cause]
+            consider(cause, experiment["without"], experiment)
+    if history := arb.get("window_history_review"):
+        require(all(history["selected"][k] == choice[k] for k in ("action", "question"))
+                and history["original"]["action"] != choice["action"], "Detached history command")
+        consider("window_history_review", history["original"])
+    return dict(version=1, decisions=decisions, alternatives=alternatives) if decisions else None
+
+
 class OperatorMonitorAudit:
     def __init__(self):
         self.rows = []
@@ -188,6 +225,10 @@ class OperatorMonitorAudit:
         if not expected:
             return
         frozen = judge(self.rows, decision["response_operator"])
+        if session["response_operator_version"] >= 18:
+            reviews = review_forecasts(self.rows, arb, decision["response_operator"], trace)
+            if reviews:
+                frozen["reviews"] = reviews
         if motion:
             from scripts.v21_response_operator import forecast
             old = motion["without"]["action"]

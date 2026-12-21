@@ -179,3 +179,31 @@ class ContrastReview(unittest.TestCase):
         p["operator_probe"] = probe(rows, "2", p, context=lambda: ([], []))
         self.assertEqual(reopen(arb, [p, click], {"click"}, [], True), [])
         self.assertEqual(p["operator_probe"]["contrast"]["reason"], "incomplete_prefix")
+
+    def test_previous_commands_share_just_one_unissued_prediction(self):
+        from scripts.v21_operator_monitor import review_forecasts
+        from scripts.v21_response_operator import Screen, forecast
+
+        screen = Screen([[0]*8 for _ in range(8)])
+        original = dict(action=dict(id=6, x=1, y=2), question="old")
+        selected = dict(action=dict(id=6, x=3, y=4), question="new")
+        history = dict(original=original, selected=selected)
+        plan = dict(without=original, changed_command=True, changed_question=True)
+        arb = dict(choice=selected, comparison=dict(permutation_experiment=plan), window_history_review=history)
+        prediction = forecast([], "p", screen, (6, 3, 4), version=18)
+        report = review_forecasts([], arb, prediction, ([], screen))
+        self.assertEqual([r["slot"] for r in report["decisions"]], [1, 1])
+        old, = report["alternatives"]
+        self.assertEqual(old["prediction"], forecast([], "p", screen, (6, 1, 2), version=18))
+        self.assertIsNone(old["unissued_outcome"])
+        same = dict(without=dict(selected, question="prior"), changed_command=False, changed_question=True)
+        arb = dict(choice=selected, comparison=dict(pulse_experiment=same))
+        report = review_forecasts([], arb, prediction, ([], screen))
+        self.assertEqual(report["decisions"][0]["slot"], 0)
+        self.assertEqual(report["alternatives"], [])
+        with self.assertRaises(ValueError):
+            review_forecasts([], dict(arb, window_history_review=dict(original=selected, selected=selected)),
+                             prediction, ([], screen))
+        same["changed_command"] = True
+        with self.assertRaises(ValueError):
+            review_forecasts([], arb, prediction, ([], screen))

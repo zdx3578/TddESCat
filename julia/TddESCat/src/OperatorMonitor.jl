@@ -183,8 +183,65 @@ function operator_reopen(offers,ready)
     return sort!(unique!(extra))
 end
 
-function paired_operator_judgment(memory,contract,comparison,trials,frame,index)
+# Price only the additional commands actually selected by a frozen
+# comparison. Repeated alternatives share one prediction. A change of
+# question with the same command does not need a new operator call.
+function review_forecasts(memory,contract,arb,trials,frame,index)
+    isnothing(arb) && return nothing
+    comparison=response_field(arb,:comparison)
+    choice=response_field(arb,:choice)
+    decisions=NamedTuple[]
+    alternatives=NamedTuple[]
+    function consider(cause,base,reported)
+        selected=response_field(choice,:question)
+        question=response_field(base,:question)
+        action=response_field(base,:action)
+        key=action_key(action)
+        action_key(response_field(choice,:action))==contract.command || error("Detached reviewed command")
+        changed=key!=contract.command
+        if !isnothing(reported)
+            changed===response_field(reported,:changed_command) &&
+                (question!=selected)===response_field(reported,:changed_question) ||
+                error("Changed action comparison")
+        end
+        slot=0
+        if changed
+            found=findfirst(p->p.prediction.command==key,alternatives)
+            if isnothing(found)
+                prediction=measured_response_operator(trials,contract.before,frame,action,index)
+                judgment=freeze_operator_judgment(memory,prediction)
+                push!(alternatives,(;prediction,judgment,unissued_outcome=nothing))
+                slot=length(alternatives)
+            else
+                slot=found
+            end
+        end
+        push!(decisions,(;cause,question,selected,slot))
+    end
+    if !isnothing(comparison)
+        for cause in (:permutation_experiment,:slot_experiment,:pulse_experiment)
+            experiment=response_field(comparison,cause)
+            isnothing(experiment) || consider(string(cause),response_field(experiment,:without),experiment)
+        end
+    end
+    history=response_field(arb,:window_history_review)
+    if !isnothing(history)
+        response_field(response_field(history,:selected),:action)==response_field(choice,:action) &&
+            response_field(response_field(history,:selected),:question)==response_field(choice,:question) ||
+            error("History experiment selected a different intervention")
+        consider("window_history_review",response_field(history,:original),nothing)
+        iszero(last(decisions).slot) && error("History experiment left the command unchanged")
+    end
+    isempty(decisions) && return nothing
+    count_work!("operator_review_comparisons",length(decisions))
+    count_work!("operator_review_alternatives",length(alternatives))
+    return (;version=1,decisions,alternatives)
+end
+
+function paired_operator_judgment(memory,contract,comparison,trials,frame,index;arbitration=nothing)
     result=freeze_operator_judgment(memory,contract)
+    reviews=review_forecasts(memory,contract,arbitration,trials,frame,index)
+    isnothing(reviews) || (result=merge(result,(;reviews)))
     motion=get(something(comparison,(;)),:motion_experiment,nothing)
     if !isnothing(motion)
         previous=measured_response_operator(trials,contract.before,frame,motion.without.action,index)

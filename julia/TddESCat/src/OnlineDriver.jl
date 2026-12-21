@@ -1829,7 +1829,7 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
                     if get(session_contract,"operator_monitor_version",0)===OPERATOR_MONITOR_VERSION
                         decision_record["operator_judgment"]=paired_operator_judgment(
                             operator_monitor,decision_record["response_operator"],arbitration.action_comparison_report,
-                            knowledge.trials,last(obs.frames),operator_index)
+                            knowledge.trials,last(obs.frames),operator_index;arbitration=get(decision_record,"task_arbitration",nothing))
                     end
                 end
             end

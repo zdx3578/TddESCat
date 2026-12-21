@@ -234,3 +234,33 @@ end
         @test all(p->!hasproperty(p,:motion_probe),bind([rows;more]))
     end
 end
+
+@testset "改判前原命令逐一复算，同一命令只读一次" begin
+    T=TddESCat
+    frame=zeros(Int,8,8)
+    choice=(;action=Dict("id"=>6,"x"=>3,"y"=>4),question="selected")
+    original=(;action=Dict("id"=>6,"x"=>1,"y"=>2),question="old")
+    history=(;original,selected=choice)
+    plan=(;without=original,changed_command=true,changed_question=true)
+    comparison=(;permutation_experiment=plan)
+    arb=(;choice,comparison,window_history_review=history)
+    memory=T.OperatorMonitor()
+    contract=T.freeze_response_operator([],"p",frame,choice.action)
+    function forecasts(arm)
+        T.paired_operator_judgment(memory,contract,nothing,[],frame,IdDict();arbitration=arm)
+    end
+    outcome=forecasts(arb)
+    @test length(outcome.reviews.alternatives)==1
+    old=only(outcome.reviews.alternatives)
+    @test old.prediction==T.freeze_response_operator([],"p",frame,original.action)
+    @test isnothing(old.unissued_outcome) && old.judgment.before==contract.before
+    @test [a.slot for a in outcome.reviews.decisions]==[1,1] && isempty(memory.counts)
+    @test [a.cause for a in outcome.reviews.decisions]==["permutation_experiment","window_history_review"]
+    same=(;without=merge(choice,(;question="other")),changed_command=false,changed_question=true)
+    alt=forecasts((;choice,comparison=(;pulse_experiment=same)))
+    @test isempty(alt.reviews.alternatives) && only(alt.reviews.decisions).slot==0
+    @test !hasproperty(forecasts((;choice)),:reviews)
+    @test_throws ErrorException forecasts((;choice,comparison=(;slot_experiment=merge(same,(;changed_command=true)),)))
+    @test_throws ErrorException forecasts((;choice,window_history_review=(;original=choice,selected=choice)))
+    @test_throws ErrorException forecasts(merge(arb,(;choice=original)))
+end

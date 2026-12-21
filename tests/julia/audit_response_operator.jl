@@ -2,7 +2,7 @@
 # command but the response is not opened until after the prediction.
 module OperatorReplay
 include("audit_partial_public_queries.jl")
-function replay(public,limit)
+function replay(public,limit;reviews=false)
     game=pinned_source(public)
     trials=NamedTuple[]
     prior=nothing
@@ -13,6 +13,11 @@ function replay(public,limit)
         input=(trials,cmd.before,last(prior.observation.frames),cmd.action)
         prediction=T.freeze_response_operator(input...)
         judgment=T.freeze_operator_judgment(monitor,prediction)
+        if reviews
+            decision=T.read_json(joinpath(public,"decisions",cmd.id*".json"))
+            arb=get(decision,"task_arbitration",nothing)
+            judgment=T.paired_operator_judgment(monitor,prediction,nothing,trials,input[3],IdDict();arbitration=arb)
+        end
         ablation=T.freeze_response_operator(input...;route=false)
         uncoupled=any(p->p.kind=="companion",prediction.parts) ? T.freeze_response_operator(input...;companions=false) : nothing
         ranked=any(prediction.parts) do p
@@ -50,7 +55,9 @@ function replay(public,limit)
     end
 end
 if abspath(PROGRAM_FILE)==@__FILE__
-    limit=parse(Int,first(ARGS))
-    foreach(p->replay(p,limit),ARGS[2:end])
+    reviews=first(ARGS)=="--reviews"
+    offset=1+Int(reviews)
+    limit=parse(Int,ARGS[offset])
+    foreach(p->replay(p,limit;reviews),ARGS[offset+1:end])
 end
 end

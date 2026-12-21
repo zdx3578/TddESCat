@@ -8,7 +8,7 @@ from scripts.v20_target_audit import load, require
 from scripts.v21_response_operator import OperatorAudit, Screen, encoded, forecast, settle
 
 
-def verify(public, rows, last_command):
+def verify(public, rows, last_command, *, reviews=False):
     require(last_command > 0 and rows, "No replay receipts")
     game = load(public / "arc-source.json")["game_id"]
     history = OperatorAudit()
@@ -72,7 +72,18 @@ def verify(public, rows, last_command):
             session["operator_monitor_version"] = 1
             decision["operator_judgment"] = row["judgment"]
             check["operator_judgment"] = row["feedback"]
+        if reviews:
+            arb = load(public / "decisions" / (event["command_ref"]+".json")).get("task_arbitration") or {}
+            comp = arb.get("comparison") or {}
+            decision["task_arbitration"] = dict(
+                choice=arb.get("choice"), window_history_review=arb.get("window_history_review"),
+                comparison={k: comp[k] for k in ("permutation_experiment", "slot_experiment", "pulse_experiment")
+                            if k in comp})
         history.verify(session, decision, check, event, prior, response)
+        if reviews and (audit := row["judgment"].get("reviews")):
+            counts["reviews"] += len(audit["decisions"])
+            counts["additional_forecasts"] += len(audit["alternatives"])
+            counts["changed_commands"] += sum(bool(r["slot"]) for r in audit["decisions"])
         prior = response
         counts[row["check"]["status"]] += 1
         counts["settlement_differences"] += int(row["check"] != row["alternative"])
@@ -88,6 +99,7 @@ def verify(public, rows, last_command):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--reviews", action="store_true")
     parser.add_argument("log", type=Path)
     parser.add_argument("last_command", type=int)
     parser.add_argument("public", type=Path, nargs="+")
@@ -99,7 +111,7 @@ def main():
             rows[row["game"]].append(row)
     for public in args.public:
         game = load(public / "arc-source.json")["game_id"]
-        print(json.dumps(verify(public, rows.pop(game), args.last_command)))
+        print(json.dumps(verify(public, rows.pop(game), args.last_command, reviews=args.reviews)))
     require(not rows, "Unverified games")
 
 
