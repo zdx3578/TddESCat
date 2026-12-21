@@ -374,6 +374,7 @@ function select_action_group(offers,ready_questions,service_ready,service_index,
     elseif cover
         scopes=coverage_scopes
     end
+    permutation_experiment=false
     slot_experiment=false
     pulse_experiment=false
     # Only a previously blocked, now measurable question can take this
@@ -395,6 +396,10 @@ function select_action_group(offers,ready_questions,service_ready,service_index,
                 scopes=sort!(unique(p.comparison_scope for p in reopened))
             elseif isempty(get(comparison_inputs,:branches,())) && isempty(get(comparison_inputs,:history,()))
                 tests=filter(p->hasproperty(p,:endpoint_repetition),eligible_round)
+                if isempty(tests) && get(comparison_inputs,:permutation_experiments,true)
+                    tests=filter(p->hasproperty(p,:permutation_probe),eligible_round)
+                    permutation_experiment=!isempty(tests)
+                end
                 if isempty(tests) && get(comparison_inputs,:slot_experiments,true)
                     tests=filter(p->hasproperty(p,:slot_probes),eligible_round)
                     slot_experiment=!isempty(tests)
@@ -475,17 +480,18 @@ function select_action_group(offers,ready_questions,service_ready,service_index,
             length(order)==1 ? :only_in_service_domain : scores[order[1]]!=scores[order[2]] ?
             :comparison_value : counts[winner]!=counts[keys_in_order[order[2]]] ? :distinct_service : :action_key
         comparison=merge(comparison,(;winner,reason))
-        if slot_experiment || pulse_experiment
+        if permutation_experiment || slot_experiment || pulse_experiment
             # Cost the unassisted decision on exactly these offers. The
             # unexecuted command never receives an outcome or a vote.
-            inputs=merge(comparison_inputs,slot_experiment ?
-                (slot_experiments=false,) : (pulse_experiments=false,))
+            disabled=permutation_experiment ? (permutation_experiments=false,) :
+                slot_experiment ? (slot_experiments=false,) : (pulse_experiments=false,)
+            inputs=merge(comparison_inputs,disabled)
             base=select_action_group(offers,ready_questions,service_ready,service_index,inputs).choice
             trial=(;version=slot_experiment ? SLOT_PROBE_VERSION : 1,without=(;base.action,base.question),
                 changed_command=base.action!=leaders[winner].action,
                 changed_question=base.question!=leaders[winner].question)
-            comparison=merge(comparison,slot_experiment ?
-                (slot_experiment=trial,) : (pulse_experiment=trial,))
+            comparison=merge(comparison,permutation_experiment ? (permutation_experiment=trial,) :
+                slot_experiment ? (slot_experiment=trial,) : (pulse_experiment=trial,))
         end
         if !isnothing(deadline)
             record=experiment_deadline_report(deadline,grouped[winner],leaders[winner],service_ready)
@@ -992,6 +998,11 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
         scientific=isnothing(science_scope) || option.reason!="extend_observed_object_effect" || !isnothing(option.goal) ? nothing :
             bound_effect_question(purpose,get(option,:tests,()))
         add(:intervention,option.action,option.reason,subject;control=!isnothing(option.goal),scientific)
+        if hasproperty(option,:permutation_probe)
+            isnothing(option.goal) && option.reason=="probe_visible_object" ||
+                error("A hypothetical assignment can only motivate a visible intervention")
+            proposals[end]=merge(last(proposals),(;option.permutation_probe))
+        end
         if hasproperty(option,:slot_probes)
             isnothing(option.goal) && option.reason=="probe_visible_object" && !isempty(option.slot_probes) ||
                 error("An untested slot analogy can only request a visible probe")
@@ -1225,7 +1236,8 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
     # The input to a newly testable permutation may disappear on the next
     # command. It still competes under the existing control and deadline rules.
     if !committed_control && isempty(history_continuations) && isempty(branch_continuations)
-        union!(round_ready,(p.question for p in available if hasproperty(p,:endpoint_repetition)))
+        union!(round_ready,(p.question for p in available if hasproperty(p,:endpoint_repetition) ||
+            (hasproperty(p,:permutation_probe) && p.permutation_probe.purpose=="test_composition")))
     end
     history_starts=isempty(history_continuations) && !committed_control ?
         Set(p.question for p in available if starts_history(p)) : Set{String}()

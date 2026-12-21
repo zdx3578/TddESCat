@@ -3292,7 +3292,8 @@ class Fairness:
         if not (continued or arb.get("history_continuations") or any(
                 p["question"] in expected and (p["control"] or p["source"] == "repeat_confirmation")
                 for p in offers)):
-            expected.update(p["question"] for p in offers if "endpoint_repetition" in p)
+            expected.update(p["question"] for p in offers if "endpoint_repetition" in p or
+                            (p.get("permutation_probe") or {}).get("purpose") == "test_composition")
         expected.update(priority)
         aliases=[p for p in offers if "scientific_question" in p]
         def vote_domain(p):

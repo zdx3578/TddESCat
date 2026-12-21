@@ -12833,6 +12833,7 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
     closure_session=json.loads((public/"learning/session.json").read_bytes()) if closure_tracked else {}
     from scripts.v21_slot_routes import observe_outcome, prior_routes
     from scripts.v21_slot_probes import verify_slot_probes
+    from scripts.v21_permutation_plans import verify_plans
     from scripts.v21_pulse_probes import verify_pulse_probes
     slot_sources = prior_routes(public, closure_session)
     if closure_tracked and (public / "agent.toml").is_file():
@@ -13345,6 +13346,7 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
             evidence = check.get("evidence", {})
             relation = check.get("public_relation_feedback") or {}
             verify_slot_probes(closure_session, decision, slot_sources, prior, response_operator.history)
+            verify_plans(closure_session, decision, slot_sources, prior, response_operator.history)
             verify_pulse_probes(closure_session, decision, prior, response_operator.history)
             if relation.get("public_outcome"):
                 observe_outcome(slot_sources, relation["public_outcome"], event, receipt)

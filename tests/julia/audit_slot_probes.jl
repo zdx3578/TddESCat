@@ -3,7 +3,7 @@
 # inferred from the outcome of another command.
 module SlotProbeReplay
 include("audit_partial_public_queries.jl")
-function replay(public,limit)
+function replay(public,limit;composition=false)
     game=pinned_source(public)
     entries=Dict{String,Any}()
     outcomes=NamedTuple[]
@@ -16,9 +16,14 @@ function replay(public,limit)
         f=last(obs.frames)
         scene=T.intervention_scene(f,T.public_components(f))
         offers=NamedTuple[(;candidate=c,action=T.click_action(c.point),reason="probe_visible_object") for c in scene]
-        T.bind_slot_probes!(offers,outcomes,obs,trials,cmd.before,index,cache,ref->entries[ref])
+        T.bind_slot_probes!(offers,outcomes,obs,trials,cmd.before,index,cache,ref->entries[ref];composition)
         selected=[(;p.action,p.slot_probes) for p in offers if hasproperty(p,:slot_probes)]
-        println(T.JSON.json((;game,cmd.before,cmd.sequence,selected)))
+        result=(;game,cmd.before,cmd.sequence,selected)
+        if composition
+            probes=[(;p.action,p.permutation_probe) for p in offers if hasproperty(p,:permutation_probe)]
+            result=merge(result,(;probes))
+        end
+        println(T.JSON.json(result))
     end
     each_receipt(public,limit;before_action=freeze) do e
         entries[e.event["event_id"]]=e
@@ -44,6 +49,8 @@ function replay(public,limit)
     end
 end
 if abspath(PROGRAM_FILE)==@__FILE__
-    foreach(p->replay(p,parse(Int,first(ARGS))),ARGS[2:end])
+    composition=first(ARGS)=="--composition"
+    args=composition ? ARGS[2:end] : ARGS
+    foreach(p->replay(p,parse(Int,first(args));composition),args[2:end])
 end
 end

@@ -4,7 +4,7 @@
 module OnlineDriver
 Base.Experimental.@compiler_options infer=false optimize=0
 
-using ..TddESCat: bind_slot_probes!, SLOT_PROBE_VERSION, bind_pulse_probes!
+using ..TddESCat: bind_slot_probes!, SLOT_PROBE_VERSION, bind_pulse_probes!, PERMUTATION_PLAN_VERSION
 using ..TddESCat: TEMPORAL_INPUT_VERSION, NUMERIC_HISTORY_VERSION, METER_GOAL_VERSION
 using ..TddESCat: ENDPOINT_HISTORY_VERSION, PREFIX_HISTORY_VERSION, register_click_query!, freeze_receipt_dimensions, measured_response_operator, RESPONSE_OPERATOR_VERSION, slot_source_seal, slot_route_sources, query_batch, query_experiments!, query_requires_endpoint, freeze_query_batch, ACTIVE_EXECUTION, ExecutionTrace, execution_stage!,
     joint_method_state, joint_method_offer!, freeze_joint_method, joint_method_reads,
@@ -759,7 +759,8 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
         if object_probes && !frozen && relation_tasks &&
                 get(session_contract,"slot_probe_version",0)===SLOT_PROBE_VERSION
             bind_slot_probes!(interventions,relations.outcomes,obs,knowledge.trials,rec.before_ref,
-                operator_index,slot_probe_cache,ref->experiment_entry(rec.store,experiment_event(rec.store,ref)))
+                operator_index,slot_probe_cache,ref->experiment_entry(rec.store,experiment_event(rec.store,ref));
+                composition=get(session_contract,"permutation_plan_version",0)===PERMUTATION_PLAN_VERSION)
         end
         if object_probes && !frozen && relation_tasks &&
                 get(session_contract,"response_operator_version",0)===RESPONSE_OPERATOR_VERSION

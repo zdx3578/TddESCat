@@ -39,7 +39,8 @@ function slot_probe_source(proof,source)
     # A uniform tile alone fails to distinguish actuator and operand.
     length(shape.cells)<(maximum(first,shape.cells)+1)*(maximum(last,shape.cells)+1) || return nothing
     return (;proof=proof.id,origin=proof.refs[end-1],advance=last(proof.refs),level=proof.level,
-        source=action,shape,axis=only(axis),color=a.color,extent=box_size(box))
+        source=action,shape,axis=only(axis),color=a.color,extent=box_size(box),
+        cue=advancement_cue(proof,a,last(source.frames)))
 end
 
 function slot_probe_match(source,candidate,tiles)
@@ -59,7 +60,7 @@ function slot_probe_match(source,candidate,tiles)
         scale=(current.unit,source.shape.unit),target=candidate.point,seats)
 end
 
-function bind_slot_probes!(offers,outcomes,obs,trials,before,index,cache,read_entry)
+function bind_slot_probes!(offers,outcomes,obs,trials,before,index,cache,read_entry;composition=false)
     isempty(outcomes) && return
     6 in obs.available_actions && obs.state=="NOT_FINISHED" || return
     sources=NamedTuple[]
@@ -79,6 +80,10 @@ function bind_slot_probes!(offers,outcomes,obs,trials,before,index,cache,read_en
     isempty(sources) && return
     prefix=response_sources(trials,before,(6,-1,-1);all_commands=true)
     tried=Set(action_key(trials[i].action) for i in prefix)
+    if composition && !isempty(prefix) && any(s->!isnothing(s.cue),sources)
+        rows=response_timeline(trials,prefix,index)
+        bind_permutation_plans!(offers,sources,rows,last(obs.frames),index,tried)
+    end
     tiles=response_index!(index,last(obs.frames)).boxes
     for (i,offer) in pairs(offers)
         offer.reason=="probe_visible_object" && action_key(offer.action) ∉ tried || continue

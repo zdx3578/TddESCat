@@ -6,11 +6,13 @@ from pathlib import Path
 from scripts.v14_public_prefix import continuous_history
 from scripts.v20_target_audit import load, require
 from scripts.v21_slot_routes import observe_outcome
+from scripts.v21_permutation_plans import proposals, verify_plans
+from scripts.v21_response_operator import Screen
 from scripts.v21_slot_probes import slot_probes, verify_slot_probes, encoded
 from tests.bench.check_real_public import frozen_offer_ranking, frozen_history_priority
 
 
-def compare(arbitration, probes, version, prior, history, sources):
+def compare(arbitration, probes, version, prior, history, sources, plans=None):
     if not arbitration:
         return
     offers = [p for p in arbitration["candidates"] if p["ready"]]
@@ -26,6 +28,16 @@ def compare(arbitration, probes, version, prior, history, sources):
         if (p["source"] == "intervention" and p["reason"] == "probe_visible_object"
                 and point in probes and not p["control"]):
             p["slot_probes"] = probes[point]
+        if (plans and p["source"] == "intervention" and p["reason"] == "probe_visible_object"
+                and point in plans and not p["control"]):
+            p["permutation_probe"] = plans[point]
+    if plans is not None:
+        if not (arbitration.get("branch_continuations") or arbitration.get("history_continuations") or any(
+                p["question"] in ready and (p["control"] or p["source"] == "repeat_confirmation") for p in offers)):
+            ready.update(p["question"] for p in offers
+                         if (p.get("permutation_probe") or {}).get("purpose") == "test_composition")
+        verify_plans(dict(permutation_plan_version=1, response_operator_version=5, frozen=False),
+                     dict(task_arbitration=arbitration, query_batch={}), sources, prior, history)
     verify_slot_probes(dict(slot_probe_version=version, frozen=False),
                        dict(task_arbitration=arbitration, query_batch={}), sources, prior, history)
     return rank()["action"]
@@ -55,8 +67,15 @@ def main():
             require(probes.keys() == expected.keys() and all(encoded(probes[k]) == encoded(expected[k]) for k in probes),
                     "Slot rebind differs between implementations")
             decision = load(public / "decisions" / cmd)
-            alternative = compare(decision.get("task_arbitration"), probes, 1, prior, history, sources)
-            print(json.dumps(dict(sequence=seq, probes=list(probes), observed=key, proposed=alternative)))
+            plans = None
+            if "probes" in original:
+                plans = proposals(sources, prior, history)
+                proof = {(p["action"]["x"], p["action"]["y"]): p["permutation_probe"] for p in original["probes"]}
+                require(proof.keys() == plans.keys() and all(encoded(plans[k]) == encoded(proof[k]) for k in plans),
+                        "Mapped assignment or shortest intervention differs")
+            alternative = compare(decision.get("task_arbitration"), probes, 1, prior, history, sources, plans)
+            print(json.dumps(dict(sequence=seq, probes=list(probes), observed=key, proposed=alternative,
+                                  assignments=list(plans or {}))))
         blob = event["response_blob"]
         response = load(public / "blobs" / blob, blob)
         receipts[event["event_id"]] = event, response
@@ -65,7 +84,9 @@ def main():
             if "public_outcome" in feedback and feedback["public_outcome"]:
                 observe_outcome(sources, feedback["public_outcome"], event, receipts.__getitem__)
         if key["id"] and continuous_history(event, prior, response):
-            history.append((event["event_id"], (key["id"], key.get("x", -1), key.get("y", -1)), None, None))
+            before = history[-1][3] if history else Screen(prior["frame"][-1])
+            history.append((event["event_id"], (key["id"], key.get("x", -1), key.get("y", -1)),
+                            before, Screen(response["frame"][-1])))
         else:
             history.clear()
         prior = response

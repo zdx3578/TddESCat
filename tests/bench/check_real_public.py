@@ -1045,6 +1045,10 @@ def frozen_offer_ranking(offers, ready, index, *, priority=(), compatible=False,
                       or (arbitration or {}).get("history_continuations")):
                 tests = [p for p in eligible_round if "endpoint_repetition" in p]
                 if not tests:
+                    tests = [p for p in eligible_round if "permutation_probe" in p]
+                    if tests:
+                        experiment = "permutation_probe", "permutation_experiment"
+                if not tests:
                     tests = [p for p in eligible_round if "slot_probes" in p]
                     if tests:
                         experiment = "slot_probes", "slot_experiment"
