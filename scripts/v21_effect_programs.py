@@ -22,6 +22,52 @@ def program_kind(ticket):
     return next(iter(match))
 
 
+def checked_empty_image(ticket, event, check, prediction, stage):
+    """A set with no bound roles has a decision ticket but no endpoint forecast."""
+    from tests.bench.v14_numeric_process import checked_unbound_role
+
+    expected = ticket["expected"]
+    key = ticket["key"]
+    parts = ticket["domain_definition"]["rule"]["parts"]
+    n = len(parts)
+    values = prediction["predicted_values"]
+    require("endpoint-" + key not in values and "endpoint-domain-" + key not in values
+            and expected["kind"] == "joint_support" and n and len(expected["claims"]) == expected["total"] == n
+            and expected["pending"] == list(range(1, n+1)) and not expected["write_set"]
+            and ticket["signature"] == semantic_digest([None]*n) and ticket["supported_here"] is False
+            and check["status"] == check["query_status"] == "unresolved",
+            "Unbound image acquired a target, endpoint forecast or verdict")
+    wanted = {}
+    for i, (part, claim) in enumerate(zip(parts, expected["claims"], strict=True), 1):
+        require(claim["kind"] == "support_transform" and claim["unbound"] is True
+                and not claim["cells"] and not claim["missing"] and claim["known"] == 0 and claim["total"] == 1
+                and (claim["source_color"], claim["query_color"]) == (part["input_color"], part["query_color"]),
+                "Changed unbound role")
+        wanted[i, "final" if stage < 0 else "indexed"] = stage
+        if stage >= 0:
+            wanted[i, "recovery"] = -1
+    results = {r["query_ref"]: r for r in check["queries"]}
+    require(len(wanted) == len(ticket["query_refs"]) == len(results) == len(check["queries"]),
+            "Missing or duplicated unbound set ports")
+    for q in ticket["query_refs"]:
+        operand = q["operand"]
+        ref = q["query_ref"]
+        row = results.pop(ref, None)
+        phase = wanted.pop((operand[1], q["window"]), None)
+        require(operand[0] == "part" and phase is not None and q["phase"] == phase and row is not None
+                and q["definition_version"] == ticket["version"] and q["domain_ref"] == ticket["domain_ref"]
+                and q["before_ref"] == event["before_ref"] and q["semantic_digest"] == key
+                and ref == semantic_digest(dict(definition_version=ticket["version"], obligation=[key, operand, None],
+                                                binding=[ticket["signature"], operand], before_ref=event["before_ref"],
+                                                action=event["action"], context=q["context"], window=q["window"],
+                                                phase=phase))
+                and all(row.get(k) == v for k, v in q.items()) and row["event"] == event["event_id"]
+                and row["agreement"] == row["status"] == "unresolved",
+                "Unbound set port differs from its frozen request or observation")
+        checked_unbound_role(expected, q, row)
+    return dict(status="unbound", pixels=0)
+
+
 def checked_image(ticket, event, prior, response, check, prediction, scene):
     key = ticket["key"]
     domain = ticket["domain_definition"]
@@ -29,7 +75,7 @@ def checked_image(ticket, event, prior, response, check, prediction, scene):
     expected = ticket["expected"]
     stage = domain["phase"] - 1
     require(domain["key"] == key and semantic_digest(domain) == ticket["domain_ref"]
-            and expected == prediction["predicted_values"]["endpoint-" + key]
+            and (expected["known"] == 0 or expected == prediction["predicted_values"].get("endpoint-" + key))
             and expected.get("frame_index", -1) == stage,
             "Set program differs from frozen definition or claim")
     require(event["before_ref"] in prediction["event_reads"] and prediction["action"] == event["action"]
@@ -41,9 +87,7 @@ def checked_image(ticket, event, prior, response, check, prediction, scene):
     require(len(coords) == len(ports) == expected["known"] and not expected["conflict"] and not expected["overlap"],
             "Changed coverage or overlapping set image")
     if not ports:
-        require(all(part["unbound"] and not part["cells"] for part in expected["claims"]),
-                "Unbound set image had known claims")
-        return dict(status="unbound", pixels=0)
+        return checked_empty_image(ticket, event, check, prediction, stage)
     require(len(ports) == expected["total"] and not expected["pending"], "Incomplete target partition")
     claims = {("part", i, ("pixel", x, y, flag, part["query_color"])): c
               for i, part in enumerate(expected["claims"], 1) for x, y, flag, c in part["cells"]}

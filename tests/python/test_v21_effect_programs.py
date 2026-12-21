@@ -65,3 +65,39 @@ class SetImageAccounting(unittest.TestCase):
         self.ticket["reads"].append("e3")
         with self.assertRaises(ValueError):
             self.compute()
+
+    def test_empty_set_freezes_role_requests_without_predicting_pixels(self):
+        self.before["frame"][0][0] = [0]*4
+        self.scene = transition_condition_scene(self.before["frame"][-1], self.event["action"])
+        signature = semantic_digest([None, None])
+        claims = [dict(kind="support_transform", source_color=c, query_color=9, unbound=True,
+                       known=0, total=1, cells=[], missing=[]) for c in [2, 4]]
+        expected = dict(kind="joint_support", claims=claims, known=0, total=2, conflict=False,
+                        write_set=[], overlap=[], pending=[1, 2])
+        self.ticket.update(expected=expected, signature=signature)
+        self.pred["predicted_values"].clear()
+        self.check.update(status="unresolved", query_status="unresolved")
+        for i, (q, row, part) in enumerate(zip(self.ticket["query_refs"], self.check["queries"], claims, strict=True), 1):
+            op = ["part", i, ["role", part["source_color"]]]
+            ref = semantic_digest(dict(definition_version="v", obligation=["k", op, None], binding=[signature, op],
+                                       before_ref="e2", action=self.event["action"], context="ctx", window="final", phase=-1))
+            q.update(operand=op, query_ref=ref, independent=False, expected=None)
+            row.update(q, observable=False, raw_value=None, raw_effect=None, agreement="unresolved",
+                       applicability="unknown", status="unresolved")
+        self.assertEqual(self.compute(), dict(status="unbound", pixels=0))
+        self.pred["predicted_values"]["endpoint-k"] = expected
+        with self.assertRaises(ValueError):
+            self.compute()
+        self.pred["predicted_values"].clear()
+        self.check["queries"][0]["observable"] = True
+        with self.assertRaises(ValueError):
+            self.compute()
+        self.check["queries"][0]["observable"] = False
+        self.ticket["query_refs"].pop()
+        with self.assertRaises(ValueError):
+            self.compute()
+
+    def test_known_claim_cannot_hide_its_prediction_as_unbound(self):
+        self.pred["predicted_values"].clear()
+        with self.assertRaisesRegex(ValueError, "frozen definition"):
+            self.compute()
