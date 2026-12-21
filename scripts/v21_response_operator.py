@@ -301,7 +301,10 @@ def translate(history, rows, current, key, delta):
                 support=support, stopped=stopped, unknown=unknown, writes=writes)
 
 
-def forecast(history, before, screen, command, *, route=True, contacts=True, version=1):
+def forecast(history, before, screen, command, *, route=True, contacts=True, companion=True, rank_duration=True,
+             repaint=True, shared_clock=True, inverse=True, version=1):
+    """Version declares available mechanisms. An ablation disables only its own mechanism."""
+    rank_duration = version >= 15 and rank_duration
     rows = [row for row in history if row[1] == command and 1 <= command[0] <= 6]
     parts = []
     if rows:
@@ -322,20 +325,21 @@ def forecast(history, before, screen, command, *, route=True, contacts=True, ver
         if not parts and all(a.pixels == b.pixels == screen.pixels for _, _, a, b in rows):
             parts.append(dict(kind="same_image", mode="hold", writes=[]))
     extra = clocks.extend(parts, history, screen, command, spatial=version >= 4, integral=version >= 7,
-                          rank_duration=version >= 15) if version >= 2 else {}
+                          rank_duration=rank_duration) if version >= 2 else {}
     if version >= 3:
         composite.extend(parts, history, screen, command)
     if version >= 5 and (sources := permutations.extend(
-            parts, history, screen, command, independent=version >= 7, lattice=version >= 11, rank_duration=version >= 15,
-            parallel=version >= 17, shared_clock=version >= 21)):
+            parts, history, screen, command, independent=version >= 7, lattice=version >= 11, rank_duration=rank_duration,
+            parallel=version >= 17, shared_clock=version >= 21 and shared_clock)):
         extra = dict(scope=sources, phase=None)
-    if version >= 20 and not rows and (sources := repaint_response(parts, history, screen, command)):
+    if repaint and version >= 20 and not rows and (sources := repaint_response(parts, history, screen, command)):
         extra = dict(scope=sources, phase=None)
-    if version >= 23 and rows and extra.get("phase") is None and (sources := reversible(parts, history, screen, command)):
+    if (inverse and version >= 23 and rows and extra.get("phase") is None
+            and (sources := reversible(parts, history, screen, command))):
         extra = dict(scope=sources, phase=None)
     if version >= 6:
         extra["contact"] = guards.apply(parts, history, screen, command) if contacts else None
-    if version >= 12:
+    if companion and version >= 12:
         companions.extend(parts, history, screen)
     sites = [w[:2] for p in parts for w in p["writes"]]
     status = ("isolated" if command[0] == 7 else "unseen" if not rows and not extra.get("scope") else "unbound" if not parts

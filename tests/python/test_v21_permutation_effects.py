@@ -79,6 +79,13 @@ class PermutationEffects(unittest.TestCase):
         self.assertEqual(now["parts"][1]["exposure"]["sources"], ["0", "1", "2"])
         old = forecast(history, "2", screens[-1], command, version=20)
         self.assertEqual(now["parts"][:1], old["parts"])
+        held = forecast(history, "2", screens[-1], command, version=25, rank_duration=False)
+        self.assertEqual(held["version"], 25)
+        self.assertEqual(held["parts"], now["parts"])
+        withdrawn = forecast(history, "2", screens[-1], command, version=25, shared_clock=False)
+        self.assertEqual(withdrawn["version"], 25)
+        self.assertEqual(withdrawn["parts"], old["parts"])
+        self.assertEqual(forecast(history, "2", screens[-1], command, version=20, shared_clock=True), old)
         mixed = [history[0], ("1", (1, -1, -1), screens[1], screens[2]), history[2]]
         for missing in (history[1:], mixed):
             self.assertEqual(forecast(missing, "2", screens[-1], command, version=21)["parts"], old["parts"])

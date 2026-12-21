@@ -31,8 +31,12 @@ def verify(public, rows, last_command, *, reviews=False):
         counts["ordinary"] += 1
         require(row["game"] == game and row["action"] == event["action"], "Different execution")
         prediction = row["prediction"]
-        old = forecast(history.history, event["before_ref"], Screen(prior["frame"][-1]),
-                       tuple(prediction["command"]), route=False, version=prediction["version"])
+
+        def ablate(**flags):
+            return forecast(history.history, event["before_ref"], Screen(prior["frame"][-1]),
+                            tuple(prediction["command"]), version=prediction["version"], **flags)
+
+        old = ablate(route=False)
         removed = [dict(kind=p["kind"], mode=p["mode"], paid=[a["paid"] for a in p.get("attempts", [])])
                    for p in old["parts"]]
         require(encoded(removed) == encoded(row["removed"]), "Invalid read ablation")
@@ -41,54 +45,42 @@ def verify(public, rows, last_command, *, reviews=False):
         if prediction["version"] >= 6:
             no_contacts = None
             if prediction["contact"]:
-                simpler = forecast(history.history, event["before_ref"], Screen(prior["frame"][-1]),
-                                   tuple(prediction["command"]), contacts=False, version=prediction["version"])
-                no_contacts = settle(simpler, event, prior, response)
+                no_contacts = settle(ablate(contacts=False), event, prior, response)
                 counts["contacts"] += 1
                 counts["contact_" + no_contacts["status"] + "_to_" + row["check"]["status"]] += 1
             require(encoded(no_contacts) == encoded(row["contact_removed"]), "Invalid contact ablation")
         if prediction["version"] >= 12:
             baseline = None
             if any(p["kind"] == "companion" for p in prediction["parts"]):
-                previous = forecast(history.history, event["before_ref"], Screen(prior["frame"][-1]),
-                                    tuple(prediction["command"]), version=11)
-                baseline = settle(previous, event, prior, response)
+                baseline = settle(ablate(companion=False), event, prior, response)
                 counts["companions"] += 1
                 counts["uncoupled_" + baseline["status"] + "_to_" + row["check"]["status"]] += 1
             require(encoded(baseline) == encoded(row["companion_removed"]), "Invalid motion companion ablation")
         if prediction["version"] >= 15:
             baseline = None
             if any((p.get("exposure", p).get("stroke") or {}).get("ranking") for p in prediction["parts"]):
-                previous = forecast(history.history, event["before_ref"], Screen(prior["frame"][-1]),
-                                    tuple(prediction["command"]), version=14)
-                baseline = settle(previous, event, prior, response)
+                baseline = settle(ablate(rank_duration=False), event, prior, response)
                 counts["duration_rankings"] += 1
                 counts["unranked_" + baseline["status"] + "_to_" + row["check"]["status"]] += 1
             require(encoded(baseline) == encoded(row["duration_removed"]), "Invalid duration ablation")
         if prediction["version"] >= 20:
             baseline = None
             if any(p["kind"] == "recolor" for p in prediction["parts"]):
-                previous = forecast(history.history, event["before_ref"], Screen(prior["frame"][-1]),
-                                    tuple(prediction["command"]), version=19)
-                baseline = settle(previous, event, prior, response)
+                baseline = settle(ablate(repaint=False), event, prior, response)
                 counts["repaint"] += 1
                 counts["without_repaint_" + baseline["status"] + "_to_" + row["check"]["status"]] += 1
             require(encoded(baseline) == encoded(row["repaint_removed"]), "Invalid repaint ablation")
         if prediction["version"] >= 21:
             baseline = None
             if any("shared" in p.get("exposure", {}) for p in prediction["parts"]):
-                previous = forecast(history.history, event["before_ref"], Screen(prior["frame"][-1]),
-                                    tuple(prediction["command"]), version=20)
-                baseline = settle(previous, event, prior, response)
+                baseline = settle(ablate(shared_clock=False), event, prior, response)
                 counts["shared"] += 1
                 counts["without_shared_" + baseline["status"] + "_to_" + row["check"]["status"]] += 1
             require(encoded(baseline) == encoded(row["shared_removed"]), "Invalid common stroke ablation")
         if prediction["version"] >= 23:
             baseline = None
             if any(p["kind"] == "reversible" for p in prediction["parts"]):
-                previous = forecast(history.history, event["before_ref"], Screen(prior["frame"][-1]),
-                                    tuple(prediction["command"]), version=22)
-                baseline = settle(previous, event, prior, response)
+                baseline = settle(ablate(inverse=False), event, prior, response)
                 counts["reversible"] += 1
                 counts["without_inverse_" + baseline["status"] + "_to_" + row["check"]["status"]] += 1
             require(encoded(baseline) == encoded(row["inverse_removed"]), "Invalid inverse ablation")
