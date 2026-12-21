@@ -22,7 +22,14 @@ def compare(arbitration, probes, version, prior, history, sources, plans=None):
             offers, ready, arbitration["service_index"], priority=frozen_history_priority(arbitration),
             compatible=arbitration.get("service_vote_version") == 1, arbitration=arbitration)[0]
     require(rank() == arbitration["choice"], "Original ranking cannot be reproduced")
-    for p in offers:
+    # Replace all descriptors on a copy, including a former request to
+    # seek a missing actuator that now has a legal continuation.
+    arbitration = dict(arbitration, candidates=[p.copy() for p in arbitration["candidates"]])
+    offers = [p for p in arbitration["candidates"] if p["ready"]]
+    for p in arbitration["candidates"]:
+        if plans is not None:
+            p.pop("permutation_probe", None)
+        p.pop("slot_probes", None)
         cmd = p["action"]
         point = cmd.get("x"), cmd.get("y")
         if (p["source"] == "intervention" and p["reason"] == "probe_visible_object"
@@ -36,7 +43,7 @@ def compare(arbitration, probes, version, prior, history, sources, plans=None):
                 p["question"] in ready and (p["control"] or p["source"] == "repeat_confirmation") for p in offers)):
             ready.update(p["question"] for p in offers
                          if (p.get("permutation_probe") or {}).get("purpose") == "test_composition")
-        verify_plans(dict(permutation_plan_version=1, response_operator_version=5, frozen=False),
+        verify_plans(dict(permutation_plan_version=2, response_operator_version=7, frozen=False),
                      dict(task_arbitration=arbitration, query_batch={}), sources, prior, history)
     verify_slot_probes(dict(slot_probe_version=version, frozen=False),
                        dict(task_arbitration=arbitration, query_batch={}), sources, prior, history)
@@ -50,6 +57,7 @@ def main():
     args = parser.parse_args()
     rows = {r["sequence"]: r for r in map(json.loads, args.log.read_text().splitlines())}
     public = args.public
+    session = load(public / "learning/session.json")
     receipts, sources, history = {}, {}, []
     prior = None
     for path in sorted((public / "events").glob("*.json")):
@@ -67,9 +75,11 @@ def main():
             require(probes.keys() == expected.keys() and all(encoded(probes[k]) == encoded(expected[k]) for k in probes),
                     "Slot rebind differs between implementations")
             decision = load(public / "decisions" / cmd)
+            verify_plans(session, decision, sources, prior, history)
+            verify_slot_probes(session, decision, sources, prior, history)
             plans = None
             if "probes" in original:
-                plans = proposals(sources, prior, history)
+                plans = proposals(sources, prior, history, version=2)
                 proof = {(p["action"]["x"], p["action"]["y"]): p["permutation_probe"] for p in original["probes"]}
                 require(proof.keys() == plans.keys() and all(encoded(plans[k]) == encoded(proof[k]) for k in plans),
                         "Mapped assignment or shortest intervention differs")

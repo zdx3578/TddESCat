@@ -113,7 +113,8 @@ function forecast_clocks(rows,frame,screen)
             push!(loss,n)
             current=left
         end
-        signal=predicted_tick(reverse!(loss))
+        full=length(loss)==length(rows) && current[axis]==size(frame,k<=2 ? 2 : 1)
+        (;signal,stroke)=stroke_prediction(reverse!(loss),full ? current[axis] : nothing)
         isnothing(signal) && continue
         signal.next<=b[axis] || continue
         writes=ResponseWrite[]
@@ -122,7 +123,7 @@ function forecast_clocks(rows,frame,screen)
         end
         start=length(rows)-length(loss)+1
         push!(clocks,(;kind="clock",box=b,edge=k,size=signal.next,color,loss,
-            signal.period,signal.rate,start=rows[start].event_id,
+            signal.period,signal.rate,stroke,start=rows[start].event_id,
             mode=signal.next==0 ? "hold" : "advance",writes))
     end
     return clocks

@@ -1,6 +1,6 @@
 # An advance after an observed input is evidence for a question, not a goal
 # label for other scenes. Require a unique next site and a visible cue there.
-const PERMUTATION_PLAN_VERSION=1
+const PERMUTATION_PLAN_VERSION=2
 
 function slot_corners(boxes,point,shape,color)
     x,y=point

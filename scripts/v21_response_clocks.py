@@ -47,7 +47,7 @@ def next_tick(loss):
     return None
 
 
-def predict_clocks(history, screen):
+def predict_clocks(history, screen, *, integral=False):
     predicted, seen = [], set()
     for _, _, before, after in reversed(history):
         ticks = after.ticks
@@ -70,7 +70,14 @@ def predict_clocks(history, screen):
                 loss.append(n)
                 last = old
             loss.reverse()
-            result = next_tick(loss)
+            extra = {}
+            if integral:
+                from scripts.v21_stroke_clocks import predict
+                extent = len(screen.pixels) if k > 2 else len(screen.pixels[0])
+                full = len(loss) == len(history) and last[axis] == extent
+                result, extra["stroke"] = predict(loss, extent if full else None)
+            else:
+                result = next_tick(loss)
             if not result:
                 continue
             n, period, rate = result
@@ -79,7 +86,7 @@ def predict_clocks(history, screen):
                 predicted.append(dict(kind="clock", box=box, edge=k, size=n, color=color, loss=loss,
                                       period=period, rate=rate, start=history[-len(loss)][0],
                                       mode="advance" if n else "hold",
-                                      writes=screen.paint(section(box, k, n), color) if n else []))
+                                      writes=screen.paint(section(box, k, n), color) if n else [], **extra))
     return predicted
 
 
@@ -131,13 +138,13 @@ def phase_prediction(history, screen, command, *, spatial=False):
                 phases=windows)
 
 
-def extend(parts, history, screen, command, *, spatial=False):
+def extend(parts, history, screen, command, *, spatial=False, integral=False):
     if not 1 <= command[0] <= 6:
         return dict(scope=[], phase=None)
     for _, _, a, b in history:
         if b.ticks is None:
             b.ticks = trace(a, b)
-    clocks = predict_clocks(history, screen)
+    clocks = predict_clocks(history, screen, integral=integral)
     active = {face(p["box"], p["edge"]) for p in clocks}
     parts[:] = [p for p in parts if p["kind"] != "strip" or face(p["box"], p["edge"]) not in active]
     phase = phase_prediction(history, screen, command, spatial=spatial)

@@ -63,14 +63,17 @@ def hypotheses(old, new):
     return found[0] if len(found) == 1 else set()
 
 
-def witnessed(history, current):
+def witnessed(history, current, *, independent=False):
     if not history:
         return None
     common = None
     for _, _, old, new in history:
         if not hasattr(new, "permutations"):
             new.permutations = hypotheses(old, new)
-        common = new.permutations if common is None else common & new.permutations
+        proposals = new.permutations
+        if independent:
+            proposals = {(s, r, d, (tick[0], None, tick[2]) if tick else None) for s, r, d, tick in proposals}
+        common = proposals if common is None else common & proposals
         if not common:
             return None
     if len(common) != 1:
@@ -88,7 +91,7 @@ def matched(screen, point):
     return None
 
 
-def propose(history, current, command):
+def propose(history, current, command, *, independent=False):
     if command[0] != 6:
         return None
     previous = defaultdict(list)
@@ -97,12 +100,12 @@ def propose(history, current, command):
             previous[row[1]].append(row)
     if command in previous:
         rows = previous[command]
-        rule = witnessed(rows, current)
+        rule = witnessed(rows, current, independent=independent)
         return (rule, [r[0] for r in rows], "exact") if rule else None
     stable = {b[:4] for b in current.boxes}
     predictions = defaultdict(list)
     for key, rows in sorted(previous.items()):
-        rule = witnessed(rows, current)
+        rule = witnessed(rows, current, independent=independent)
         if not rule:
             continue
         size, ring, delta, tick = rule
@@ -118,10 +121,44 @@ def propose(history, current, command):
     return None
 
 
-def extend(parts, history, screen, command):
+def exposure(history, screen, key, color):
+    from scripts.v21_stroke_clocks import predict
+
+    edge = key[0]
+    axis = 2 + (edge > 2)
+    current = box = screen.faces[key]
+    trace_rows = []
+    for ref, _, old, new in reversed(history):
+        if new.faces.get(key) != current:
+            break
+        if old.pixels == new.pixels:
+            continue
+        if not hasattr(new, "permutations"):
+            new.permutations = hypotheses(old, new)
+        measurements = {law[-1] for law in new.permutations}
+        if len(measurements) != 1 or None in measurements or key not in old.faces:
+            break
+        d = old.faces[key][axis]-current[axis]
+        if measurements != {(key, d, color)}:
+            break
+        trace_rows.append((ref, d))
+        current = old.faces[key]
+    trace_rows.reverse()
+    sources = [r for r, _ in trace_rows]
+    loss = [d for _, d in trace_rows]
+    size = len(screen.pixels) if edge > 2 else len(screen.pixels[0])
+    simple, stroke = predict(loss, size if size == current[axis] else None)
+    signal = dict(zip(("next", "period", "rate"), simple, strict=True)) if simple else None
+    n = loss[0] if len(loss) == 1 else simple[0] if simple else None
+    if n is not None and n > box[axis]:
+        n = None
+    return n, dict(sources=sources, loss=loss, signal=signal, stroke=stroke)
+
+
+def extend(parts, history, screen, command, *, independent=False):
     if any(p["kind"] == "cycle" and p["mode"] == "copy" for p in parts):
         return None
-    result = propose(history, screen, command)
+    result = propose(history, screen, command, independent=independent)
     if not result:
         return None
     (shape, ring, delta, tick), sources, binding = result
@@ -134,9 +171,13 @@ def extend(parts, history, screen, command):
         key, n, color = tick
         box = screen.faces.get(key)
         edge = key[0]
-        if not box or box[2 + (edge > 2)] < n:
+        if not box or (not independent and box[2 + (edge > 2)] < n):
             return None
-        replacement.append(dict(kind="strip", box=box, edge=edge, size=n, color=color, mode="advance",
-                                writes=screen.paint(section(box, edge, n), color)))
+        extra = {}
+        if independent:
+            n, extra["exposure"] = exposure(history, screen, key, color)
+        mode = "unknown" if n is None else "advance" if n else "hold"
+        replacement.append(dict(kind="strip", box=box, edge=edge, size=n, color=color, mode=mode,
+                                writes=screen.paint(section(box, edge, n), color) if n else [], **extra))
     parts[:] = replacement
     return sources

@@ -89,6 +89,8 @@ function fit_permutation(r)
     return found
 end
 
+same_tick(a,b)=isnothing(a) || isnothing(b) ? a===b : a.face==b.face && a.value==b.value
+
 function permutation_law(rows,current)
     # Use all same-command receipts, including prior contradictions. A new
     # preimage can disambiguate shifts that had agreed on repeated colours.
@@ -103,14 +105,15 @@ function permutation_law(rows,current)
             model=law
             shifts=copy(law.shifts)
         else
-            law.shape==model.shape && law.ring==model.ring && law.tick==model.tick || return nothing
+            law.shape==model.shape && law.ring==model.ring && same_tick(law.tick,model.tick) || return nothing
             intersect!(shifts,law.shifts)
             isempty(shifts) && return nothing
         end
     end
     length(shifts)==1 || return nothing
     all(p->any(b->b[1:4]==(p...,model.shape...),current.boxes),model.ring) || return nothing
-    return (;model.shape,model.ring,shift=only(shifts),model.tick)
+    tick=isnothing(model.tick) ? nothing : (face=model.tick.face,value=model.tick.value)
+    return (;model.shape,model.ring,shift=only(shifts),tick)
 end
 
 function translated_actuator(r,frame,command)
@@ -159,6 +162,43 @@ function propose_permutation(rows,frame,command,index;transfer=true)
     return (;rule...,sources,binding="translated")
 end
 
+# Reconstruct a separate exposure sequence for the residual strip. Rows
+# with no image change have no demonstrated permutation. Stop at the first
+# unexplained edit and keep the board law even if timing is unresolved.
+function permutation_clock(rows,frame,screen,tick)
+    k=first(tick.face)
+    axis=k<=2 ? 3 : 4
+    box=get(screen.faces,tick.face,nothing)
+    isnothing(box) && return nothing
+    current=box
+    loss=Int[]
+    sources=String[]
+    for row in Iterators.reverse(rows)
+        get(row.right.faces,tick.face,nothing)==current || break
+        isempty(row.edits) && continue
+        law=get!(row.inferred,:permutation) do
+            fit_permutation(row)
+        end
+        (isnothing(law) || !same_tick(law.tick,tick)) && break
+        left=get(row.left.faces,tick.face,nothing)
+        !isnothing(left) && left[axis]-current[axis]==law.tick.n || break
+        push!(loss,law.tick.n)
+        push!(sources,row.event_id)
+        current=left
+    end
+    extent=current[axis]==size(frame,k<=2 ? 2 : 1) ? current[axis] : nothing
+    (;signal,stroke)=stroke_prediction(reverse!(loss),extent)
+    n=length(loss)==1 ? only(loss) : isnothing(signal) ? nothing : signal.next
+    !isnothing(n) && n>box[axis] && (n=nothing)
+    writes=ResponseWrite[]
+    if !isnothing(n) && n>0
+        response_box_writes!(writes,frame,strip_box(box,k,n),tick.value)
+    end
+    mode=isnothing(n) ? "unknown" : iszero(n) ? "hold" : "advance"
+    return (;kind="strip",box,edge=k,size=n,color=tick.value,mode,writes,
+        exposure=(;sources=reverse!(sources),loss,signal,stroke))
+end
+
 function permutation_response!(parts,rows,frame,command,index)
     command[1]==6 && !isempty(rows) || return nothing
     # Preserve the existing read-order comparison on isolated rings.
@@ -173,12 +213,9 @@ function permutation_response!(parts,rows,frame,command,index)
     end
     next=NamedTuple[(;kind="permutation",mode="copy",shape,ring,shift,colors,sources,binding,writes)]
     if !isnothing(tick)
-        box=get(response_index!(index,frame).faces,tick.face,nothing)
-        edge=first(tick.face)
-        (isnothing(box) || box[edge<=2 ? 3 : 4]<tick.n) && return nothing
-        strip=ResponseWrite[]
-        response_box_writes!(strip,frame,strip_box(box,edge,tick.n),tick.value)
-        push!(next,(;kind="strip",box,edge,size=tick.n,color=tick.value,mode="advance",writes=strip))
+        clock=permutation_clock(rows,frame,response_index!(index,frame),tick)
+        isnothing(clock) && return nothing
+        push!(next,clock)
     end
     empty!(parts)
     append!(parts,next)

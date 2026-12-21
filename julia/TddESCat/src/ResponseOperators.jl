@@ -1,7 +1,7 @@
 # Observational hypotheses for the next FINAL public image. Never a
 # control grant. The primitive programs are proposed from actual edits and
 # rebound on current components. Preserve every earlier counterexample.
-const RESPONSE_OPERATOR_VERSION=6
+const RESPONSE_OPERATOR_VERSION=7
 const ResponseBox=NTuple{5,Int} # screen x, y, width, height, colour
 const ResponseWrite=NTuple{4,Int} # x, y, old, new
 
@@ -425,6 +425,7 @@ end
 
 include("PulseProbes.jl")
 include("ResponseClocks.jl")
+include("StrokeClocks.jl")
 include("ResponseComposites.jl")
 include("PermutationEffects.jl")
 include("ContactGuards.jl")
@@ -481,7 +482,7 @@ function settle_response_operator(contract,prior,entry,pattern)
             after[y+1,x+1]==new
         end
         agrees=good==length(p.writes)
-        if p.kind=="clock"
+        if p.kind=="clock" || p.kind=="strip"
             x,y,w,h,c=p.box
             n=p.size
             rect=(x+(p.edge==1 ? n : 0),y+(p.edge==3 ? n : 0),

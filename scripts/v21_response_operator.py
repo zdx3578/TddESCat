@@ -305,10 +305,10 @@ def forecast(history, before, screen, command, *, route=True, contacts=True, ver
                     parts.append(part)
         if not parts and all(a.pixels == b.pixels == screen.pixels for _, _, a, b in rows):
             parts.append(dict(kind="same_image", mode="hold", writes=[]))
-    extra = clocks.extend(parts, history, screen, command, spatial=version >= 4) if version >= 2 else {}
+    extra = clocks.extend(parts, history, screen, command, spatial=version >= 4, integral=version >= 7) if version >= 2 else {}
     if version >= 3:
         composite.extend(parts, history, screen, command)
-    if version >= 5 and (sources := permutations.extend(parts, history, screen, command)):
+    if version >= 5 and (sources := permutations.extend(parts, history, screen, command, independent=version >= 7)):
         extra = dict(scope=sources, phase=None)
     if version >= 6:
         extra["contact"] = guards.apply(parts, history, screen, command) if contacts else None
@@ -335,7 +335,7 @@ def settle(prediction, event, prior, response):
         writes = set(map(tuple, p["writes"]))
         expected.update(writes)
         ok = writes <= actual
-        if p["kind"] == "clock":
+        if p["kind"] == "clock" or prediction["version"] >= 7 and p["kind"] == "strip":
             ok = ok and clocks.retained(after, p)
         if p["kind"] == "rigid":
             ok = ok and composite.retained(after, p)
@@ -373,7 +373,7 @@ class OperatorAudit:
         key = "response_operator"
         version = session.get(key+"_version")
         if key+"_version" in session:
-            require(type(version) is int and version in (1, 2, 3, 4, 5, 6), "Invalid response operator version")
+            require(type(version) is int and version in (1, 2, 3, 4, 5, 6, 7), "Invalid response operator version")
         required = version is not None and "query_batch" in decision and not decision["query_batch"]["transfer"]
         require((key in decision) == required and (key in check) == required, "Missing or unbound response operator")
         if version is None or self.history and self.history[-1][0] != event["before_ref"]:
