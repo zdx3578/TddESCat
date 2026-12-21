@@ -129,6 +129,7 @@ class PulseProbe(unittest.TestCase):
                      action=dict(id=6, x=48, y=7), pulse_probe=suggestions[48, 7])
         decision = dict(task_arbitration=dict(candidates=[offer]), query_batch={})
         verify_pulse_probes(session, decision, prior, history)
+        self.check_template(frame, suggestions[48, 7], prior, decision)
         report["examples"].pop()
         with self.assertRaises(ValueError):
             verify_pulse_probes(session, decision, prior, history)
@@ -149,3 +150,46 @@ class PulseProbe(unittest.TestCase):
             for k in range(3):
                 symmetric[10+k][x:x+11] = frame[2+k][x:x+11]
         self.assertEqual(guided_probes(rows(symmetric)), repaint_probes(rows(symmetric)))
+
+    def check_template(self, frame, proposal, prior, decision):
+        from scripts.v21_guide_transfer import guide_template, transfer_probes
+
+        source = deepcopy(frame)
+        for x in (7, 22, 37, 52):
+            source[7][x] = 6
+        for x, y in ((47, 10), (55, 6)):
+            for i in range(y, y+3):
+                source[i][x:x+3] = [6]*3
+        visible = deepcopy(source)
+        for i in range(6, 9):
+            visible[i][47:50] = [6]*3
+        scene = [[0]*45+row[45:] for row in frame]
+        scene[7][52] = 8
+        before = dict(prior, game_id="sample", guid="same", levels_completed=0, frame=[source])
+        after = dict(before, frame=[visible, scene], levels_completed=1)
+        cmd = dict(id=6, x=48, y=7)
+        evt = dict(event_id="goal", before_ref="pre", command_ref="cmd", action=cmd)
+        pulse = dict(proposal, transform=dict(color=6, sources=["b"]))
+        choice = dict(action=cmd, pulse_probe=pulse)
+        answer = dict(command_id="cmd", before_ref="pre", action=cmd, task_arbitration=dict(choice=choice))
+        t = guide_template(evt, before, after, answer)
+        self.assertEqual((t["keep"], t["fill"], t["marked"]), (3, 1, 6))
+        for frames in ([scene], [source, scene]):
+            self.assertIsNone(guide_template(evt, before, dict(after, frame=frames), answer))
+        with self.assertRaises(ValueError):
+            guide_template(evt, before, after, dict(answer, command_id="other"))
+        probes = transfer_probes([t], Screen(scene))
+        self.assertEqual(set(probes), {(48, 7), (48, 11), (56, 7)})
+        self.assertEqual(probes[48, 7]["desired"], 8)
+        self.assertFalse(transfer_probes([t, dict(t, advance="x", keep=1, fill=3)], Screen(scene)))
+        applied = deepcopy(decision)
+        offer = applied["task_arbitration"]["candidates"][0]
+        offer["pulse_probe"] = probes[48, 7]
+        session = dict(response_operator_version=25, frozen=False)
+        verify_pulse_probes(session, applied, after, [], [t])
+        for sources in ([], [dict(t, game="other")], [dict(t, guid="other")], [dict(t, level=1)]):
+            with self.assertRaises(ValueError):
+                verify_pulse_probes(session, applied, after, [], sources)
+        offer["pulse_probe"]["transfer"][0]["marker"] = 6
+        with self.assertRaises(ValueError):
+            verify_pulse_probes(session, applied, after, [], [t])

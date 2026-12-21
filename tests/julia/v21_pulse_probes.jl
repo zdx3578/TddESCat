@@ -127,6 +127,46 @@ end
         (;peers,target=b,transform=(;color)),projection))]
     @test T.pulse_center.(eligible(6))==[(48,7),(48,11),(56,7)]
     @test isempty(eligible(5))
+    # The intermediate image must independently show the entire final fill.
+    source=copy(frame)
+    for x in (8,23,38,53)
+        source[8,x]=6
+    end
+    source[11:13,48:50].=6
+    source[7:9,56:58].=6
+    visible=copy(source)
+    visible[7:9,48:50].=6
+    action=T.click_action((48,7))
+    event=Dict("event_id"=>"next","before_ref"=>"prev","command_ref"=>"c","action"=>action)
+    probe=(;peers,target=peers[2],projection,bounds=(46,1,58,13),transform=(;color=6,sources=["test"]))
+    d=T.parse_json(T.JSON.json((;before_ref="prev",command_id="c",action,
+        task_arbitration=(;choice=(;action,pulse_probe=probe)))))
+    scene=copy(frame)
+    scene[:,1:45].=0
+    scene[8,53]=8
+    view(frames,level)=T.PublicObservation("example","same",frames,"NOT_FINISHED",level,2,action,[6],false)
+    prior=view([source],0)
+    restore(f,decision=d)=T.guide_template(event,prior,view(f,1),decision)
+    t=restore([visible,scene])
+    @test (t.keep,t.fill,t.marked)==(3,1,6)
+    @test isnothing(restore([scene]))
+    @test isnothing(restore([source,scene]))
+    @test isnothing(restore([visible,scene],Dict()))
+    @test_throws ErrorException restore([visible,scene],merge(d,Dict("before_ref"=>"other")))
+    function propose(templates,screen=scene)
+        offers=NamedTuple[(;candidate=(;point=T.pulse_center(b)),reason="probe_visible_object",goal=nothing)
+            for b in peers]
+        T.transfer_guides!(offers,templates,screen,T.response_rectangles(screen))
+        return [o for o in offers if hasproperty(o,:pulse_probe)]
+    end
+    recovered=propose([t])
+    @test [p.candidate.point for p in recovered]==[(48,7),(48,11),(56,7)]
+    @test all(p->p.pulse_probe.desired==8 && only(p.pulse_probe.transfer).advance=="next",recovered)
+    @test isempty(propose(NamedTuple[]))
+    @test isempty(propose([t,merge(t,(;advance="other",keep=1,fill=3))]))
+    bad=copy(scene)
+    bad[8,53]=7
+    @test isempty(propose([t],bad))
     # Symmetric references can admit competing orientations on the query.
     @test isnothing(project(board(("13133313","31311313","13133313","31133313"))))
     @test isnothing(project(board(("13313131","13313131","13313131","31133313"))))

@@ -5,7 +5,7 @@ module OnlineDriver
 Base.Experimental.@compiler_options infer=false optimize=0
 
 using ..TddESCat: OperatorMonitor, paired_operator_judgment, bind_operator_probes!, OPERATOR_MONITOR_VERSION
-using ..TddESCat: bind_slot_probes!, SLOT_PROBE_VERSION, bind_pulse_probes!, PERMUTATION_PLAN_VERSION
+using ..TddESCat: bind_slot_probes!, SLOT_PROBE_VERSION, bind_pulse_probes!, bind_guide_probes!, PERMUTATION_PLAN_VERSION
 using ..TddESCat: TEMPORAL_INPUT_VERSION, NUMERIC_HISTORY_VERSION, METER_GOAL_VERSION
 using ..TddESCat: ENDPOINT_HISTORY_VERSION, PREFIX_HISTORY_VERSION, register_click_query!, freeze_receipt_dimensions, measured_response_operator, RESPONSE_OPERATOR_VERSION, slot_source_seal, slot_route_sources, QUERY_ROLE_VERSION, query_batch, query_experiments!, query_requires_endpoint, freeze_query_batch, ACTIVE_EXECUTION, ExecutionTrace, execution_stage!,
     joint_method_state, joint_method_offer!, freeze_joint_method, joint_method_reads,
@@ -359,6 +359,7 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
     withdrawn_before_dispatch=NamedTuple[]
     operator_index=IdDict()
     slot_probe_cache=Dict{String,Any}()
+    guide_cache=Dict{String,Any}()
     while public_budget_available(rec) && !rec.frozen
         if !isempty(intervention_closure.unfinished)
             state=current_state()
@@ -768,6 +769,7 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
         if object_probes && !frozen && relation_tasks &&
                 get(session_contract,"response_operator_version",0)===RESPONSE_OPERATOR_VERSION
             bind_pulse_probes!(interventions,obs,knowledge.trials,rec.before_ref,operator_index)
+            bind_guide_probes!(interventions,relations.outcomes,obs,operator_index,guide_cache,rec.store)
             get(session_contract,"operator_monitor_version",0)===OPERATOR_MONITOR_VERSION &&
                 bind_operator_probes!(interventions,operator_monitor,rec.before_ref;
                     trials=knowledge.trials,frame=last(obs.frames),index=operator_index)

@@ -215,12 +215,20 @@ def repaint_response(parts, history, screen, command):
     return [*experiment["sources"], *transform["sources"]]
 
 
-def verify_pulse_probes(session, decision, prior, history):
+def verify_pulse_probes(session, decision, prior, history, guides=()):
     enabled = (session.get("response_operator_version", 0) >= 4 and not session["frozen"]
                and 6 in prior["available_actions"] and prior["state"] == "NOT_FINISHED" and "query_batch" in decision)
     version = session.get("response_operator_version", 0)
     recover = guided_probes if version >= 22 else repaint_probes if version >= 20 else pulse_probes
     probes = recover(history) if enabled else {}
+    if enabled and version >= 25 and guides:
+        from scripts.v21_guide_transfer import transfer_probes
+        from scripts.v21_response_operator import Screen
+
+        eligible = [t for t in guides if t["game"] == prior["game_id"] and t["guid"] == prior["guid"]
+                    and t["level"] < prior["levels_completed"]]
+        if eligible:
+            probes = transfer_probes(eligible, Screen(prior["frame"][-1])) | probes
     for offer in (decision.get("task_arbitration") or {}).get("candidates", ()):
         cmd = offer["action"]
         allowed = (offer["source"] == "intervention" and offer["reason"] == "probe_visible_object"

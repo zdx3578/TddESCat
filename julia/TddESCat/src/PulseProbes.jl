@@ -120,6 +120,12 @@ end
 # Hold out the pulse region. A gap in its regular lattice can carry a
 # smaller image indexed by the same slots. Infer orientation and palette
 # from disjoint visible examples before proposing any contact.
+function orient_slot(pt,shape,symmetry)
+    swap,left,up=symmetry
+    i,j=swap==1 ? reverse(pt) : pt
+    return (left==1 ? shape[1]-1-i : i,up==1 ? shape[2]-1-j : j)
+end
+
 function pulse_projection(frame,boxes,peers,bounds)
     xs=sort!(unique(first.(peers)))
     ys=sort!(unique(getindex.(peers,2)))
@@ -173,12 +179,9 @@ function pulse_projection(frame,boxes,peers,bounds)
     symmetries=NTuple{3,Int}[]
     for swap in 0:1, left in 0:1, up in 0:1
         swap==1 && nx!=ny && continue
-        function orient(pt)
-            i,j=swap==1 ? reverse(pt) : pt
-            return (left==1 ? nx-1-i : i,up==1 ? ny-1-j : j)
-        end
-        orient(hole)==hole || continue
-        take=[position[orient(pt)] for pt in slots]
+        symmetry=(swap,left,up)
+        orient_slot(hole,(nx,ny),symmetry)==hole || continue
+        take=[position[orient_slot(pt,(nx,ny),symmetry)] for pt in slots]
         palette=Dict{Int,Int}()
         all(get!(palette,g[src],result[k])==result[k]
             for (g,result) in data for (k,src) in enumerate(take)) || continue

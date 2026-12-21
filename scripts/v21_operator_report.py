@@ -168,7 +168,7 @@ class EffectReport:
         history = self.replay.history
         verify_slot_probes(self.session, decision, self.slots, prior, history)
         verify_plans(self.session, decision, self.slots, prior, history)
-        verify_pulse_probes(self.session, decision, prior, history)
+        verify_pulse_probes(self.session, decision, prior, history, self.replay.guides)
         self.replay.verify(self.session, decision, check, event, prior, response)
         relation = check.get("public_relation_feedback") or {}
         if relation.get("public_outcome"):

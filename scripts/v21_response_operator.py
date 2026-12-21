@@ -13,6 +13,7 @@ from scripts.v21_operator_monitor import OperatorMonitorAudit
 from scripts.v21_read_routing import paid_rows, slot_route
 from scripts.v21_receipt_dimensions import encoded
 from scripts import v21_response_clocks as clocks
+from scripts.v21_guide_transfer import guide_template
 from scripts.v21_pulse_probes import pulse_bounds, repaint_response
 from scripts.v21_reversible_effects import reversible
 from scripts.v21_sweep_probes import measure_sweep
@@ -395,12 +396,13 @@ class OperatorAudit:
     def __init__(self):
         self.history = []
         self.monitor = OperatorMonitorAudit()
+        self.guides = []
 
     def verify(self, session, decision, check, event, prior, response):
         key = "response_operator"
         version = session.get(key+"_version")
         if key+"_version" in session:
-            require(type(version) is int and 1 <= version <= 24, "Invalid response operator version")
+            require(type(version) is int and 1 <= version <= 25, "Invalid response operator version")
         required = version is not None and "query_batch" in decision and not decision["query_batch"]["transfer"]
         require((key in decision) == required and (key in check) == required, "Missing or unbound response operator")
         if version is None or self.history and self.history[-1][0] != event["before_ref"]:
@@ -425,6 +427,13 @@ class OperatorAudit:
                                 (old["id"], old.get("x", -1), old.get("y", -1)), version=version)
         self.monitor.verify(session, decision, check, event, prior, response, required, original,
                             trace=(self.history, current))
+        if version >= 25 and not session.get("frozen"):
+            outcome = (check.get("public_relation_feedback") or {}).get("public_outcome") or {}
+            if outcome.get("result") == "advancement" and (source := guide_template(event, prior, response, decision)):
+                require(outcome["event"] == event["event_id"] and outcome["before"] == event["before_ref"]
+                        and outcome["level"] == prior["levels_completed"] and source not in self.guides,
+                        "Changed or duplicated advancing guide")
+                self.guides.append(source)
         if continuous_history(event, prior, response):
             after = Screen(response["frame"][-1])
             if version >= 2 and len(response["frame"]) > 1:

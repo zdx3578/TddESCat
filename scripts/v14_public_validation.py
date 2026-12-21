@@ -13465,7 +13465,7 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
             relation = check.get("public_relation_feedback") or {}
             verify_slot_probes(closure_session, decision, slot_sources, prior, response_operator.history)
             verify_plans(closure_session, decision, slot_sources, prior, response_operator.history)
-            verify_pulse_probes(closure_session, decision, prior, response_operator.history)
+            verify_pulse_probes(closure_session, decision, prior, response_operator.history, response_operator.guides)
             if relation.get("public_outcome"):
                 observe_outcome(slot_sources, relation["public_outcome"], event, receipt)
             raw_context = response_context(prior)
