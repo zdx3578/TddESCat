@@ -314,7 +314,43 @@ function permutation_clock(rows,frame,screen,tick;rank_duration=true)
         exposure=(;sources=reverse!(sources),loss,signal,stroke))
 end
 
-function permutation_response!(parts,rows,frame,command,index;rank_duration=true)
+# A particular command can have shown only holds on a strip which
+# advances on other permutations. Reconstruct the contiguous suffix of
+# the same slot shape. A partial repeat is an explicit competing forecast,
+# with its prior (no strip change) retained for subsequent adjudication.
+function shared_permutation_clock(rows,frame,screen,law;rank_duration=true)
+    law.binding=="exact" && length(rows)>=3 || return nothing
+    tick=nothing
+    domain=NamedTuple[]
+    for r in Iterators.reverse(rows)
+        isempty(r.edits) && continue
+        first(r.command)==6 || break
+        effect=get!(r.inferred,:permutation) do
+            fit_permutation(r)
+        end
+        (isnothing(effect) || effect.shape!=law.shape) && break
+        if !isnothing(effect.tick)
+            !isnothing(tick) && !same_tick(effect.tick,tick) && break
+            tick=effect.tick
+        end
+        push!(domain,r)
+    end
+    (isnothing(tick) || length(domain)<3) && return nothing
+    bound=permutation_clock(reverse!(domain),frame,screen,tick;rank_duration)
+    isnothing(bound) && return nothing
+    (;sources,loss)=bound.exposure
+    length(loss)>=3 && all(in(sources),law.sources) && any(iszero,loss) && any(>(0),loss) || return nothing
+    period=tick_period(loss;complete=false)
+    isnothing(period) && return nothing
+    n=loss[end+1-period]
+    n>0 && (isnothing(bound.size) || bound.size==n) && n<=bound.box[bound.edge<=2 ? 3 : 4] || return nothing
+    writes=ResponseWrite[]
+    response_box_writes!(writes,frame,strip_box(bound.box,bound.edge,n),tick.value)
+    shared=(;period,prior=0,next=n,complete=2period<=length(loss))
+    return merge(bound,(;mode="advance",size=n,writes,exposure=merge(bound.exposure,(;shared))))
+end
+
+function permutation_response!(parts,rows,frame,command,index;rank_duration=true,shared_clock=true)
     command[1]==6 && !isempty(rows) || return nothing
     # Preserve the existing read-order comparison on isolated rings.
     any(p->p.kind=="cycle" && p.mode=="copy",parts) && return nothing
@@ -331,6 +367,9 @@ function permutation_response!(parts,rows,frame,command,index;rank_duration=true
         clock=permutation_clock(rows,frame,response_index!(index,frame),tick;rank_duration)
         isnothing(clock) && return nothing
         push!(next,clock)
+    elseif shared_clock
+        clock=shared_permutation_clock(rows,frame,response_index!(index,frame),law;rank_duration)
+        isnothing(clock) || push!(next,clock)
     end
     empty!(parts)
     append!(parts,next)

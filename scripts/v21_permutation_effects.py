@@ -250,7 +250,45 @@ def exposure(history, screen, key, color, *, lattice=False, rank_duration=False,
     return n, dict(sources=sources, loss=loss, signal=signal, stroke=stroke)
 
 
-def extend(parts, history, screen, command, *, independent=False, lattice=False, rank_duration=False, parallel=False):
+def shared_exposure(history, screen, shape, sources, *, lattice, rank_duration, parallel):
+    # Derive the common paid sequence independently from the public suffix.
+    pending = []
+    tick = None
+    for row in reversed(history):
+        ref, cmd, old, new = row
+        if old.pixels == new.pixels:
+            continue
+        if cmd[0] != 6:
+            break
+        laws = fitted(old, new, lattice, parallel)
+        if {law[0] for law in laws} != {shape}:
+            break
+        residuals = {(law[-1][0], law[-1][2]) for law in laws if law[-1]}
+        if residuals:
+            if len(residuals) != 1 or tick and tick not in residuals:
+                break
+            tick, = residuals
+        pending.append(row)
+    if len(pending) < 3 or not tick or tick[0] not in screen.faces:
+        return
+    k, color = tick
+    n, record = exposure(pending[::-1], screen, k, color, lattice=lattice,
+                         rank_duration=rank_duration, parallel=parallel)
+    loss = record["loss"]
+    if len(loss) < 3 or not set(sources) <= set(record["sources"]) or not any(loss) or 0 not in loss:
+        return
+    for p in range(1, len(loss)):
+        if loss[:-p] != loss[p:]:
+            continue
+        target = loss[-p]
+        if not target or n not in (None, target) or target > screen.faces[k][2 + (k[0] > 2)]:
+            return
+        record["shared"] = dict(period=p, prior=0, next=target, complete=2*p <= len(loss))
+        return (k, target, color), record
+
+
+def extend(parts, history, screen, command, *, independent=False, lattice=False, rank_duration=False, parallel=False,
+           shared_clock=False):
     if any(p["kind"] == "cycle" and p["mode"] == "copy" for p in parts):
         return None
     result = propose(history, screen, command, independent=independent, lattice=lattice, parallel=parallel)
@@ -262,6 +300,12 @@ def extend(parts, history, screen, command, *, independent=False, lattice=False,
     writes = [w for p, color in zip(ring, colors, strict=True) for w in screen.paint(p + shape, color)]
     replacement = [dict(kind="permutation", mode="copy", shape=shape, ring=ring, shift=delta, colors=colors,
                         sources=sources, binding=binding, writes=writes)]
+    shared = None
+    if not tick and shared_clock and binding == "exact":
+        shared = shared_exposure(history, screen, shape, sources, lattice=lattice, rank_duration=rank_duration,
+                                 parallel=parallel)
+        if shared:
+            tick = shared[0]
     if tick:
         key, n, color = tick
         box = screen.faces.get(key)
@@ -269,7 +313,9 @@ def extend(parts, history, screen, command, *, independent=False, lattice=False,
         if not box or (not independent and box[2 + (edge > 2)] < n):
             return None
         extra = {}
-        if independent:
+        if shared:
+            extra["exposure"] = shared[1]
+        elif independent:
             n, extra["exposure"] = exposure(history, screen, key, color, lattice=lattice, rank_duration=rank_duration,
                                             parallel=parallel)
         mode = "unknown" if n is None else "advance" if n else "hold"

@@ -74,6 +74,15 @@ def verify(public, rows, last_command, *, reviews=False):
                 counts["repaint"] += 1
                 counts["without_repaint_" + baseline["status"] + "_to_" + row["check"]["status"]] += 1
             require(encoded(baseline) == encoded(row["repaint_removed"]), "Invalid repaint ablation")
+        if prediction["version"] >= 21:
+            baseline = None
+            if any("shared" in p.get("exposure", {}) for p in prediction["parts"]):
+                previous = forecast(history.history, event["before_ref"], Screen(prior["frame"][-1]),
+                                    tuple(prediction["command"]), version=20)
+                baseline = settle(previous, event, prior, response)
+                counts["shared"] += 1
+                counts["without_shared_" + baseline["status"] + "_to_" + row["check"]["status"]] += 1
+            require(encoded(baseline) == encoded(row["shared_removed"]), "Invalid common stroke ablation")
         session = dict(response_operator_version=prediction["version"])
         decision = dict(query_batch=dict(transfer=False), response_operator=prediction)
         check = dict(response_operator=row["check"])
@@ -117,6 +126,29 @@ def verify(public, rows, last_command, *, reviews=False):
     return dict(game=game, **counts)
 
 
+def take_capture(rows, public, limit):
+    """Keep runs of one game separate, in the same order as the Julia command line."""
+    game = load(public / "arc-source.json")["game_id"]
+    group = rows.get(game)
+    require(group, "No replay for this capture")
+    used = 0
+    for path in sorted((public / "events").glob("*.json")):
+        event = load(path)
+        if event["sequence"] > limit:
+            break
+        if not event["action"]["id"]:
+            continue
+        require(used < len(group) and group[used]["prediction"]["before"] == event["before_ref"],
+                "Wrong capture or missing command in replay")
+        used += 1
+    require(used, "Empty capture")
+    result = group[:used]
+    del group[:used]
+    if not group:
+        del rows[game]
+    return result
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--reviews", action="store_true")
@@ -130,8 +162,8 @@ def main():
             row = json.loads(line)
             rows[row["game"]].append(row)
     for public in args.public:
-        game = load(public / "arc-source.json")["game_id"]
-        print(json.dumps(verify(public, rows.pop(game), args.last_command, reviews=args.reviews)))
+        batch = take_capture(rows, public, args.last_command)
+        print(json.dumps(verify(public, batch, args.last_command, reviews=args.reviews)))
     require(not rows, "Unverified games")
 
 

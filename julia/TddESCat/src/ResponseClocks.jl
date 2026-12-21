@@ -48,7 +48,7 @@ end
 
 # Find the shortest exact period using the longest proper prefix which
 # also occurs at the end. A single traversal is insufficient evidence.
-function tick_period(loss)
+function tick_period(loss;complete=true)
     n=length(loss)
     pi=zeros(Int,n)
     for i in 2:n
@@ -59,7 +59,7 @@ function tick_period(loss)
         pi[i]=k+(loss[k+1]==loss[i])
     end
     p=n-pi[end]
-    return 2p<=n ? p : nothing
+    return (complete ? 2p<=n : p<n) ? p : nothing
 end
 
 # Alternative to periodic differences: an accumulated rational rate

@@ -88,6 +88,33 @@ end
     clock=T.permutation_clock(rows,last(frames),last(rows).right,law.tick)
     @test clock.exposure.loss==[1,0,1]
     @test isnothing(T.permutation_law(rows[2:2],last(rows).right).tick)
+    prefix=[scene(0,14),scene(1,14),scene(2,13),scene(3,13)]
+    samples=NamedTuple[]
+    for i in 1:3
+        before,after=prefix[i:i+1]
+        push!(samples,(;before,after,event_id=string(i),command=(6,i,0),
+            left=T.response_index!(idx,before),right=T.response_index!(idx,after),
+            edits=T.response_edits(before,after),inferred=Dict{Symbol,Any}()))
+    end
+    function prediction(input;kwargs...)
+        parts=NamedTuple[]
+        T.permutation_response!(parts,input,last(input).after,last(input).command,idx;kwargs...)
+        return parts
+    end
+    @test length(prediction(samples;shared_clock=false))==1
+    @test length(prediction(samples[2:3]))==1
+    clock=last(prediction(samples))
+    @test clock.writes==[(12,17,10,0)]
+    @test clock.exposure.loss==[0,1,0] && clock.exposure.sources==["1","2","3"]
+    @test clock.exposure.shared==(;period=2,prior=0,next=1,complete=false)
+    @test length(prediction([samples[1],merge(samples[2],(command=(1,-1,-1),)),samples[3]]))==1
+    @test isnothing(T.tick_period([0,1,0])) && T.tick_period([0,1,0];complete=false)==2
+    @test isnothing(T.tick_period([0,1,2];complete=false))
+    for n in 1:8, v in 0:(2^n-1)
+        bits=digits(v;base=2,pad=n)
+        candidates=[k for k in 1:n-1 if bits[1:end-k]==bits[k+1:end]]
+        @test T.tick_period(bits;complete=false)==(isempty(candidates) ? nothing : first(candidates))
+    end
 end
 
 @testset "同色端点需要跨次区别串接和同步平移" begin

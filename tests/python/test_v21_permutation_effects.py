@@ -69,6 +69,20 @@ class PermutationEffects(unittest.TestCase):
         self.assertEqual(exposure(history, frames[-1], key, color, lattice=True)[1]["loss"], [1, 0, 1])
         self.assertEqual(forecast(history, "2", frames[-1], (6, 0, 0), version=11)["parts"][0]["ring"], ring)
 
+        screens = [scene(i, t) for i, t in enumerate([14, 14, 13, 13])]
+        history = [(str(i), (6, i, 0), screens[i], screens[i+1]) for i in range(3)]
+        command = history[-1][1]
+        now = forecast(history, "2", screens[-1], command, version=21)
+        self.assertEqual(len(now["parts"]), 2)
+        self.assertEqual(now["parts"][1]["writes"], [(12, 17, 10, 0)])
+        self.assertEqual(now["parts"][1]["exposure"]["shared"], dict(prior=0, next=1, period=2, complete=False))
+        self.assertEqual(now["parts"][1]["exposure"]["sources"], ["0", "1", "2"])
+        old = forecast(history, "2", screens[-1], command, version=20)
+        self.assertEqual(now["parts"][:1], old["parts"])
+        mixed = [history[0], ("1", (1, -1, -1), screens[1], screens[2]), history[2]]
+        for missing in (history[1:], mixed):
+            self.assertEqual(forecast(missing, "2", screens[-1], command, version=21)["parts"], old["parts"])
+
     def test_parallel_lines_disambiguate_wrap_by_another_observation(self):
         from scripts.v21_permutation_effects import hypotheses, parallel_orders, witnessed
 
