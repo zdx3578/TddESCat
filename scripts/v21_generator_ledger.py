@@ -124,15 +124,32 @@ def check_projection(plan, epoch, ledger, invalid, load):
     from scripts.v21_modifier_publication import state
 
     require(epoch and plan["epoch"] == epoch, "Operator projection read a different dispatch epoch")
+    from scripts.v21_operator_projection import replay_modifiers
+
+    def bind(withdrawn):
+        parent = active_lineage(prior, withdrawn, load)
+        if parent["generator"]["definition"] == original()["generator"]["definition"]:
+            eligible = state(parent, prior, withdrawn)
+            if eligible["active"]["claims"] and withdrawn.isdisjoint(eligible["reads"]):
+                return eligible["active"]
+        return None
+
     active = None
     if len(plan["call"]["answer"]["requirements"]) == 1 and any(k.startswith("installed/") for k in ledger):
         prior = logical_ledger(ledger)
-        parent = active_lineage(prior, invalid, load)
-        if parent["generator"]["definition"] == original()["generator"]["definition"]:
-            eligible = state(parent, prior, invalid)
-            if eligible["active"]["claims"] and invalid.isdisjoint(eligible["reads"]):
-                active = eligible["active"]
+        active = bind(invalid)
     require(canonical(plan["active"]) == canonical(active), "Projection without its adopted, live modifier")
+    if plan["call"]["mode"] != "modified":
+        return None
+    require(active, "Modified projection without installation")
+    # Use precisely the page visible before dispatch. Re-run selection so
+    # that an independent alternative may still win after a withdrawal.
+    claims = active["claims"]
+    last = bind(invalid | {claims[-1]})
+    root = bind(invalid | {claims[0]})
+    require((not last or claims[-1] not in last["claims"]) and
+            (not root or set(claims).isdisjoint(root["claims"])), "Revoked lineage still selected")
+    return replay_modifiers(plan, last, root)
 
 
 def check_publications(public, order, ordinary, groups, game, frozen, *, projections=None):
@@ -148,6 +165,7 @@ def check_publications(public, order, ordinary, groups, game, frozen, *, project
     head = previous = None
     prior_invalid = set()
     pending = dict(projections or {})
+    replays = {}
     ledger = {}
     commits = claims = retired = probes = 0
     transfers = adoptions = active_calls = descendants = 0
@@ -160,7 +178,9 @@ def check_publications(public, order, ordinary, groups, game, frozen, *, project
         progress = m.get("cognitive_progress") or {}
         event = m["event"]
         if m["changes"]["phase"] == "dispatch" and event in pending:
-            check_projection(pending.pop(event), previous, ledger, prior_invalid, load)
+            replay = check_projection(pending.pop(event), previous, ledger, prior_invalid, load)
+            if replay is not None:
+                replays[event] = replay
         eligible = (live and not frozen and event in ordinary and m["changes"]["phase"] == "settled"
                     and not progress["open"] and any(r["event"] == event for r in progress["closed"]))
         ticket = m.get("generator_revision")
@@ -214,6 +234,8 @@ def check_publications(public, order, ordinary, groups, game, frozen, *, project
     if projections:
         result["projection_calls"] = len(projections)
         result["projection_modifications"] = sum(p["call"]["mode"] == "modified" for p in projections.values())
+    if replays:
+        result["projection_replays"] = replays
     if inherited:
         result.update(reduced_transfers=transfers, adoptions=adoptions, active_calls=active_calls, descendants=descendants)
     return result

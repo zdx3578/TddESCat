@@ -28,7 +28,39 @@ def call_for(rows, sources, active):
     if edit is None:
         return dict(mode="original", rows=len(rows), answer=answer)
     inner = [] if edit["emit"] else [call_for([[edit["retained"]]], sources, None)]
+    # Check the modifier's own output before using the reference proof.
+    # A bypass must preserve both the unresolved sources and the first
+    # private witness. A matching column count alone is insufficient.
+    selected = [] if edit["retained"] is None else (
+        [edit["retained"]] if edit["emit"] else inner[0]["answer"]["selected"])
+    require(selected == answer["selected"] and
+            answer["unresolved"] == (sources if edit["retained"] is None else []),
+            "Projection edit changed a selected or unresolved source")
     return dict(mode="modified", edit=edit, answer=answer, inner=inner)
+
+
+def replay_modifiers(plan, without_last, without_first):
+    """Compare work on the same pre-action rows. No clock or outcome is imputed."""
+    from tests.bench.v14_computation_process import canonical, digest
+
+    requirements = plan["call"]["answer"]["requirements"]
+    rows = [r["columns"] for r in requirements]
+    sources = [r["source"] for r in requirements]
+    reference = call_for(rows, sources, None)["answer"]
+    arms = {}
+    for name, active in (("installed", plan["active"]), ("without_last", without_last),
+                         ("without_first", without_first), ("original", None)):
+        call = call_for(rows, sources, active)
+        if name == "installed":
+            checked_call(call, plan["call"])
+        require(canonical(call["answer"]) == canonical(reference), "Withdrawal changed the obligation")
+        # Charge each argument occurrence passed to the underlying solver,
+        # including repeated rows. An empty unresolved row still costs a solve.
+        inner = call.get("inner", [call])
+        supplied = sum(len(r["columns"]) for c in inner for r in c["answer"]["requirements"])
+        arms[name] = dict(claims=active["claims"] if active else [], mode=call["mode"],
+                          supplied=supplied, solves=len(inner))
+    return dict(epoch=plan["epoch"], answer=digest(reference), status=reference["status"], arms=arms)
 
 
 def projected_rate(past, ports, answer):

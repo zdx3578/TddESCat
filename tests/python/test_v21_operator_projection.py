@@ -27,10 +27,10 @@ def row(event, visible, changed, x=0):
     return dict(command=p["command"], event=str(event), ports=readings(p), changed=changed)
 
 
-def published():
+def published(programs=(["first"], ["first", "only"])):
     parent = original()
     ledger = {}
-    for i, steps in enumerate((["first"], ["first", "only"])):
+    for i, steps in enumerate(programs):
         active = state(parent, ledger, set())
         child, uid = program(steps), str(i)
         ledger["edit/"+uid] = dict(id=uid, reads=[uid], status="comparison", basis=digest(active["active"]),
@@ -64,6 +64,43 @@ class ProjectionTests(unittest.TestCase):
             check_projection(fallback, EPOCH, self.ledger, set(), None)
         self.assertEqual(fallback["call"]["mode"], "original")
         self.assertEqual(fallback["call"]["answer"], self.plan["call"]["answer"])
+
+    def test_fixed_input_replay_separates_generations(self):
+        keep = deepcopy(self.ledger)
+        replay = check_projection(self.plan, EPOCH, self.ledger, set(), None)
+        self.assertEqual(self.ledger, keep)
+        arms = replay["arms"]
+        self.assertEqual(arms["installed"], dict(mode="modified", claims=["0", "1"], supplied=0, solves=0))
+        self.assertEqual(arms["without_last"], dict(mode="modified", claims=["0"], supplied=1, solves=1))
+        self.assertEqual(arms["without_first"], dict(mode="original", claims=[], supplied=3, solves=1))
+        self.assertEqual(arms["original"], arms["without_first"])
+        self.assertEqual(replay["epoch"], EPOCH)
+        for key in ("selected", "deletion"):
+            p = deepcopy(self.plan)
+            p["call"]["answer"][key].clear()
+            with self.assertRaises(ValueError):
+                check_projection(p, EPOCH, self.ledger, set(), None)
+
+    def test_restoration_may_select_a_sibling(self):
+        ledger = deepcopy(self.ledger)
+        for prefix in ("edit/", "installed/"):
+            row = json.loads(ledger[prefix+"0"])
+            ledger[prefix+"sibling"] = json.dumps(dict(row, sequence=row["sequence"]+8,
+                                                        id="sibling", reads=["sibling"]))
+        arms = check_projection(self.plan, EPOCH, ledger, set(), None)["arms"]
+        self.assertEqual(arms["without_first"]["claims"], ["sibling"])
+        self.assertEqual(arms["without_first"]["supplied"], 1)
+
+    def test_empty_requirement_costs_a_parent_call(self):
+        active, ledger = published([["unresolved"]])
+        past = [row(1, False, False), row(2, False, True)]
+        plan = build(past, self.ports, EPOCH, active)
+        plan["call"].update(reduction_ns=1, solve_ns=0, restore_check_ns=2)
+        replay = check_projection(plan, EPOCH, ledger, set(), None)
+        self.assertEqual(replay["status"], "unseparated")
+        self.assertEqual(replay["arms"]["installed"]["solves"], 0)
+        for name in ("original", "without_first", "without_last"):
+            self.assertEqual(replay["arms"][name], dict(mode="original", claims=[], supplied=0, solves=1))
 
     def test_tampering(self):
         for key, value in [("solve_ns", True), ("inner", [{}]), ("answer", {}), ("extra", 0)]:
