@@ -13276,7 +13276,7 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
                     # Only a checked receipt can supply evidence to a fresh read-only replay.
                     replay_groups[ref] = control_groups[ref]
             check_source_capability(closure_session.get("source_capability_version", 0), control_groups,
-                                    ref, decision, check)
+                                    ref, decision, check, derivations=closure_session.get("origin_derivations_version", 0))
             query_obligations=decision.get("abstract_query_obligations")
             if query_obligations != check.get("abstract_query_obligations"):
                 raise ValueError("Receipt settlement changed the frozen abstraction queries")

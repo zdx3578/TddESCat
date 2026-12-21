@@ -1472,6 +1472,10 @@ function verify_cognitive_decision(store,ticket;verify_storage=false)
             capability isa Int && capability in (0,1) &&
                 get(ticket.decision_record,"source_capability_version",0)===capability ||
                 error("Recovered source capability differs from the public decision")
+            derivations=get(record,"origin_derivations_version",0)
+            derivations isa Int && derivations in (0,1) &&
+                get(ticket.decision_record,"origin_derivations_version",0)===derivations ||
+                error("Recovered origin routing differs from the public decision")
             replication=get(record,"spatial_replication_version",0)
             replication isa Int && replication in (0,1) &&
                 get(ticket.decision_record,"spatial_replication_version",0)===replication ||

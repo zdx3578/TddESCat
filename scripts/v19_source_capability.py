@@ -75,19 +75,25 @@ def _stage_totals(rows):
     return dict(stages=dict(version=1, measured=len(measured), unmeasured=len(rows)-len(measured), **totals))
 
 
-def check_source_capability(version, groups, event, decision, check):
+def check_source_capability(version, groups, event, decision, check, *, derivations=0):
     """One occupied ordinal per declaration, with exact witness and missing-source identities."""
     if (type(version) is not int or version not in (0, 1)
             or type(decision.get("source_capability_version", 0)) is not int
             or decision.get("source_capability_version", 0) != version
             or bool(version) != ("source_independence" in check)):
         raise ValueError("Source capability changed between launch, dispatch and settlement")
+    if (type(derivations) is not int or derivations not in (0, 1) or (derivations and not version)
+            or type(decision.get("origin_derivations_version", 0)) is not int
+            or decision.get("origin_derivations_version", 0) != derivations):
+        raise ValueError("Changed origin routing contract")
     if not version:
         return None
     record = check["source_independence"]
     if (not isinstance(groups, ConfirmationGroups) or event not in groups
             or not isinstance(record, dict) or record.get("version") != 1 or type(record["version"]) is not int
-            or record["steps"] != _STEPS or any(type(s["version"]) is not int for s in record["steps"])
+            or ("derivations" in record) != bool(derivations)
+            or (not derivations and record["steps"] != _STEPS)
+            or any(type(s["version"]) is not int for s in record["steps"])
             or check["event_ref"] != event or record["event"] != event
             or record["group"] != groups[event] or record["group"] != check["coverage"]["confirmation_group"]):
         raise ValueError("Wrong source capability, version, group or receipt")
@@ -131,7 +137,10 @@ def check_source_capability(version, groups, event, decision, check):
                   constructions=record["construction_count"], eligibility=sum(uses),
                   shared_eligibility=sum(uses[i - 1] for i in direct), direct=dict(answers),
                   setup_ns=record["setup_ns"], service_ns=record["service_ns"], execution_ns=record["execution_ns"])
-    if "stages" in record:
+    if derivations:
+        from scripts.v21_origin_derivations import checked_calls
+        result["derivations"] = checked_calls(record, _STEPS)
+    if "stages" in record or derivations:
         result["stages"] = _check_source_stages(record, len(direct), result["eligibility"])
     return result
 
@@ -327,7 +336,8 @@ def review_source_capability(public: Path, *, legacy=False):
         declared = list(effect_declaration_rows(public, decision))
         check = expand_effect_verdicts(check, declared, evidence["decision_sha256"])
         if version:
-            result = check_source_capability(version, groups, event, dict(decision, effect_declarations=declared), check)
+            result = check_source_capability(version, groups, event, dict(decision, effect_declarations=declared),
+                                             check, derivations=session.get("origin_derivations_version", 0))
         actual, broad, projected, unresolved, changes = (Counter() for _ in range(5))
         with_output = with_origin = 0
         projections, cache = {}, {}

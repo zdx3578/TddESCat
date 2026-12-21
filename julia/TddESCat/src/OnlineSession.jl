@@ -668,7 +668,9 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
     execution_stage!("settle_queries")
     capability=get(decision_record,"source_capability_version",0)
     capability===0 || capability===1 || error("Unsupported source capability version")
-    source_groups=capability==1 ? receipt_sources(confirmations.seen,effects.event_id) : confirmations.seen
+    derivations=get(decision_record,"origin_derivations_version",0)
+    derivations===0 || derivations===1 && capability===1 || error("Unsupported origin derivations")
+    source_groups=capability==1 ? receipt_sources(confirmations.seen,effects.event_id;routing=derivations==1) : confirmations.seen
     settlement_phase!("effect_queries")
     query_checks = settle_effect_queries!(knowledge,item.forecasts,sample.after,effects,after_groups;track_joint,
         learn=!frozen,boundary,before_frame=sample.before,original_program_outputs,sequence=event["sequence"],joint_output_gains,
@@ -1961,6 +1963,8 @@ function run_online!(rec, entry, config, repo_root; knowledge=OnlineKnowledge(),
     source_version=get(session_contract,"source_capability_version",0)
     source_version===0 || (source_version===1 && get(session_contract,"confirmation_source_version",0)===1) ||
         error("Source capability requires a strict confirmation ledger")
+    derivations=get(session_contract,"origin_derivations_version",0)
+    derivations===0 || derivations===1 && source_version===1 || error("Missing confirmation reader")
     count_version=get(session_contract,"count_expression_reads_version",0)
     relevance==1 && count_version!=1 && error("Numeric relevance requires per-expression evidence")
     count_version===0 || count_version===1 || error("Unsupported count expression read version")

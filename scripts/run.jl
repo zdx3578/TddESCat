@@ -158,6 +158,7 @@ function capture(config, public_dir; supervised=false, collect_only=false)
                 "stationary_spatial_effect_version"=>1,
                 "raw_action_dispatch_version"=>1,"effect_read_dependencies_version"=>8,"effect_choice_rechecks_version"=>4,
                 "effect_read_grouping_version"=>1,"source_capability_version"=>1,"execution_trace_version"=>1,
+                "origin_derivations_version"=>1,
                 "phase_response_contract_version"=>2,"action_object_contract_version"=>6,"control_object_proof_version"=>1,"spatial_replication_version"=>1,"family_audit_version"=>1,"binding_method_version"=>2,
                 "action_object_stability_version"=>1,"confirmation_source_version"=>1,"joint_role_method_version"=>1,
                 "receipt_endpoint_reuse_version"=>1,

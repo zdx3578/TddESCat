@@ -1765,6 +1765,7 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
             get(session_contract,key,0)===1 && (decision_record[key]=1)
         end
         get(session_contract,"source_capability_version",0)==1 && (decision_record["source_capability_version"]=1)
+        get(session_contract,"origin_derivations_version",0)==1 && (decision_record["origin_derivations_version"]=1)
         get(session_contract,"count_expression_reads_version",0)==1 && (decision_record["count_expression_reads_version"]=1)
         replication_version==1 && (decision_record["spatial_replication_version"]=1)
         get(session_contract,"control_object_proof_version",0)==1 && (decision_record["control_object_proof_version"]=1)

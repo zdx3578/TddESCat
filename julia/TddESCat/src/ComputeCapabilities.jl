@@ -30,11 +30,13 @@ withdraw_capability!(catalog,name,version)=push!(catalog.withdrawn,(name,version
 capability_available(catalog,c)=c.effect===:pure && (c.name,c.version) ∉ catalog.withdrawn
 
 """Reverse reachability first. A cyclic dependency without a grounded input cannot produce a fact."""
-function resolve_capability(catalog,goal,inputs)
+function resolve_capability(catalog,goal,inputs;bindings=())
     known=Set{Symbol}(inputs)
     pending=Symbol[goal]
     relevant=Set{Symbol}()
     candidates=ComputeCapability[]
+    catalogue=ComputeCapability[]
+    selected(c)=all(p->first(p)!=c.output || last(p)==(c.name,c.version),bindings)
     gaps=Symbol[]
     while !isempty(pending)
         key=pop!(pending)
@@ -42,7 +44,8 @@ function resolve_capability(catalog,goal,inputs)
         push!(relevant,key)
         found=false
         for c in get(catalog.producers,key,())
-            capability_available(catalog,c) || continue
+            push!(catalogue,c)
+            capability_available(catalog,c) && selected(c) || continue
             found=true
             push!(candidates,c)
             append!(pending,c.inputs)
@@ -64,7 +67,6 @@ function resolve_capability(catalog,goal,inputs)
     end
     owner=Dict{Symbol,ComputeCapability}()
     for i in ready
-        goal in known && break
         c=candidates[i]
         c.output in known && continue
         owner[c.output]=c
@@ -96,7 +98,45 @@ function resolve_capability(catalog,goal,inputs)
     elseif isempty(gaps)
         append!(gaps,setdiff(relevant,known))
     end
-    return (;goal,catalog,inputs=Tuple(inputs),ready=goal in known,steps,missing=sort!(gaps))
+    # Keep a factored AND/OR graph, including candidates that woke after
+    # delivery. No Cartesian product of independent derivations is built.
+    # A local readiness fact can depend on its rival. Check it by pinning
+    # the producer and grounding the whole query again before substitution.
+    frontier=(;catalogue,known,bindings=Tuple(bindings))
+    return (;goal,catalog,inputs=Tuple(inputs),ready=goal in known,steps,missing=sort!(gaps),frontier)
+end
+
+capability_description(c)=(;c.name,c.version,c.inputs,c.output,c.kind,c.effect)
+
+function capability_derivations(plan)
+    used=Set((c.name,c.version) for c in plan.steps)
+    return map(plan.frontier.catalogue) do c
+        id=(c.name,c.version)
+        missing=filter(x->x ∉ plan.frontier.known,c.inputs)
+        status=if c.effect!==:pure
+            :effectful
+        elseif id in plan.catalog.withdrawn
+            :withdrawn
+        elseif any(p->first(p)==c.output && last(p)!=id,plan.frontier.bindings)
+            :excluded
+        elseif id in used
+            :selected
+        elseif !isempty(missing)
+            :unmet
+        else
+            :inputs_ready
+        end
+        (;capability_description(c)...,missing,status)
+    end
+end
+
+function rebind_capability(plan,output,producer,version)
+    constraints=filter(p->first(p)!=output,plan.frontier.bindings)
+    next=resolve_capability(plan.catalog,plan.goal,plan.inputs;
+        bindings=(constraints...,output=>(producer,version)))
+    # Pinning an unrelated, unused producer does not certify an alternative.
+    any(c->c.output==output && (c.name,c.version)==(producer,version),next.steps) || return nothing
+    return next
 end
 
 function execute_capability(plan,inputs::NamedTuple)
@@ -159,14 +199,20 @@ function check_independence_witness(answer,origins,event,sources)
         answer.status==(overlap>0 ? :overlap : missing>0 ? :unknown : :separate)
 end
 
-function compute_capabilities()
+function compute_capabilities(;retained=false)
     catalog=ComputeCapabilities()
     register_capability!(catalog,:read_confirmation_origins,:origins,(:groups,:event,:sources),
         read_confirmation_origins,check_confirmation_origins)
     register_capability!(catalog,:assess_source_independence,:source_independence,(:origins,:event,:sources),
         assess_source_independence,check_independence_witness)
+    if retained
+        register_capability!(catalog,:reuse_verified_origins,:origins,(:groups,:event,:sources,:retained),
+            reuse_verified_origins,verify_reused_origins;kind=:derived_method)
+    end
     return catalog
 end
+
+include("OriginDerivations.jl")
 
 """One exact event-set index for one paid receipt. Never stores authorization or feedback.
 Only ordered, sealed receipt inputs may use the identity shortcut. Control readers
@@ -175,7 +221,7 @@ can request a different subset or include ordering witnesses and must use their 
 mutable struct ReceiptSources
     event::String
     origins::Dict{String,Union{Nothing,String}}
-    plan::NamedTuple
+    plan::Union{Nothing,NamedTuple}
     ordered::IdDict{Any,Int}
     positions::Dict{Vector{String},Int}
     proofs::Vector{NamedTuple}
@@ -189,14 +235,21 @@ mutable struct ReceiptSources
     execution_ns::UInt64
     construction_ns::UInt64
     recovery_ns::UInt64
+    routing::Union{Nothing,OriginDerivations}
 end
 
-function receipt_sources(groups,event;catalog=compute_capabilities())
+function receipt_sources(groups,event;routing=false,catalog=nothing)
     start=time_ns()
-    plan=resolve_capability(catalog,:source_independence,(:groups,:event,:sources))
-    plan.ready || error("Source assessment unavailable: $(plan.missing)")
-    return ReceiptSources(event,copy(groups),plan,IdDict(),Dict(),NamedTuple[],Tuple{Int,Int}[],
-        Dict(),Int[],0,0,time_ns()-start,0,0,0,0)
+    plan=if !routing
+        book=isnothing(catalog) ? compute_capabilities() : catalog
+        p=resolve_capability(book,:source_independence,(:groups,:event,:sources))
+        p.ready || error("Source assessment unavailable: $(p.missing)")
+        p
+    end
+    batch=ReceiptSources(event,copy(groups),plan,IdDict(),Dict(),NamedTuple[],Tuple{Int,Int}[],
+        Dict(),Int[],0,0,0,0,0,0,0,routing ? OriginDerivations(catalog) : nothing)
+    batch.setup_ns=time_ns()-start
+    return batch
 end
 
 confirmation_group(service::ReceiptSources,ref)=confirmation_group(service.origins,ref)
@@ -208,7 +261,11 @@ function source_position!(service,sources)
     service.construction_ns+=time_ns()-start
     return get!(service.positions,canonical) do
         t=time_ns()
-        result=execute_capability(service.plan,(;groups=service.origins,event=service.event,sources=canonical))
+        result=if isnothing(service.routing)
+            execute_capability(service.plan,(;groups=service.origins,event=service.event,sources=canonical))
+        else
+            resolve_origins!(service.routing,service.origins,service.event,canonical)
+        end
         solved=time_ns()
         service.execution_ns+=solved-t
         push!(service.proofs,(;reads=canonical,result...))
@@ -252,7 +309,7 @@ end
 
 function source_independence_record(service::ReceiptSources)
     (;event,requests,proofs,runs,consumers,construction_count,setup_ns,service_ns,execution_ns)=service
-    steps=[(;c.name,c.version,c.inputs,c.output,c.kind,c.effect) for c in service.plan.steps]
+    steps=isnothing(service.routing) ? map(capability_description,service.plan.steps) : NamedTuple[]
     eligibility=sum(service.eligibility)
     calls=requests+eligibility
     # The outer service timer covers lookups, hashing, memo insertion and
@@ -267,6 +324,8 @@ function source_independence_record(service::ReceiptSources)
     count_work!("source_requests",requests)
     count_work!("source_executions",length(proofs))
     count_work!("source_eligibility",eligibility)
-    return (;version=1,event,group=confirmation_group(service,event),steps,proofs,runs,service.eligibility,
+    record=(;version=1,event,group=confirmation_group(service,event),steps,proofs,runs,service.eligibility,
             requests,consumers,construction_count,executions=length(proofs),setup_ns,service_ns,execution_ns,stages)
+    isnothing(service.routing) && return record
+    return merge(record,(;derivations=origin_derivations_record(service.routing)))
 end
