@@ -4,6 +4,7 @@
 module OnlineDriver
 Base.Experimental.@compiler_options infer=false optimize=0
 
+using ..TddESCat: read_repaint_precedent, click_withdrawal
 using ..TddESCat: project_operator, projection_modifier, regulate_operator, ProjectionCache
 using ..TddESCat: OperatorMonitor, paired_operator_judgment, bind_operator_probes!, OPERATOR_MONITOR_VERSION
 using ..TddESCat: bind_slot_probes!, SLOT_PROBE_VERSION, bind_pulse_probes!, bind_guide_probes!, PERMUTATION_PLAN_VERSION

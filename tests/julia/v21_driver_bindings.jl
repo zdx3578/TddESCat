@@ -15,15 +15,13 @@ using Test, TddESCat
         end
     end
     scanned=Set{Symbol}()
-    for name in names(driver;all=true)
-        isdefined(driver,name) || continue
-        f=getfield(driver,name)
-        f isa Function || continue
-        for m in methods(f)
-            m.module===driver || continue
-            push!(scanned,m.name)
-            foreach(inspect,Base.uncompressed_ast(m).code)
-        end
+    # Julia stores captured local functions as callable types. Walking
+    # named functions alone skips lazy callbacks such as the repaint lookup.
+    table=Base.get_methodtable(first(methods(driver.run_online_recorded!)))
+    Base.visit(table) do m
+        m isa Method && m.module===driver && isdefined(m,:source) || return
+        push!(scanned,m.name)
+        foreach(inspect,Base.uncompressed_ast(m).code)
     end
     @test :run_traced! in scanned
     @test isempty(missing)
