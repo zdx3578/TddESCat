@@ -6,6 +6,7 @@ from scripts.v14_public_prefix import public_blob
 from scripts.v18_numeric_dispatch import DispatchGraph
 from scripts.v20_target_audit import require
 from scripts.v21_cover_revisions import checked_proposal
+from scripts.v21_generator_lineage import active_lineage, original, successor, unique, verify_transfer
 from tests.bench.v14_computation_process import canonical, digest
 
 
@@ -17,7 +18,7 @@ def proposal_dependencies(p):
 def logical_ledger(saved):
     result = {}
     for key, value in saved.items():
-        require(type(value) is str and (key == "cursor" or key.startswith("claim/")), "Unknown generator state")
+        require(type(value) is str and (key == "cursor" or key.startswith(("claim/", "adopt/"))), "Unknown generator state")
         result[key] = value if key == "cursor" else json.loads(value)
     return result
 
@@ -28,14 +29,18 @@ def check_transition(before, after, ticket, source, event, sequence, invalid, lo
         require(before == after and ticket is None, "Change outside an ordinary receipt transaction")
         return
     actual, expected = logical_ledger(after), logical_ledger(before)
+    previous = logical_ledger(before)
     results = []
     for key in sorted(expected):
         if key == "cursor":
             continue
         claim = expected[key]
-        if claim["status"] == "comparison" and not invalid.isdisjoint(claim["reads"]):
+        if claim["status"] in ("comparison", "adopted") and not invalid.isdisjoint(claim["reads"]):
             claim.update(status="withdrawn", retired=event)
-            results.append(dict(id=claim["id"], record=claim["record"], status="withdrawn"))
+            row = dict(id=claim["id"], record=claim["record"], status="withdrawn")
+            if key.startswith("adopt/"):
+                row.update(kind="adoption")
+            results.append(row)
     cursor = before.get("cursor")
     seen, windows = set(), set()
     ref = source
@@ -43,19 +48,42 @@ def check_transition(before, after, ticket, source, event, sequence, invalid, lo
         require(ref and ref not in seen, "Lost generator cursor")
         seen.add(ref)
         record = load(ref)
-        p = ((record.get("discovery") or {}).get("generator") or {}).get("proposal", {})
+        certificate = (record.get("discovery") or {}).get("generator") or {}
+        p = certificate.get("proposal", {})
+        live = certificate.get("version") == 3
+        current = active_lineage(previous, invalid, load) if live else original()
         window = record["id"]
         if p.get("status") == "proposed" and record["source_sequence"] < sequence:
             key = "claim/" + p["id"]
             if key not in expected:
                 require(record["game"] == game, "Generator changed game")
-                checked_proposal(record, groups)
-                deps = proposal_dependencies(p)
-                status = ("superseded" if window in windows else
+                stale = (p["parent"] != current["generator"]["definition"] or
+                         p.get("ancestors", []) != current["claims"])
+                if not stale:
+                    checked_proposal(record, groups, current)
+                deps = unique([*proposal_dependencies(p), *current["reads"]])
+                status = ("superseded" if window in windows else "stale_parent" if stale else
                           "comparison" if invalid.isdisjoint(deps) else "withdrawn")
                 receipt = dict(id=p["id"], record=ref, status=status)
                 expected[key] = dict(receipt, window=window, reads=deps if status == "comparison" else [],
                                      claimed=event, sequence=sequence)
+                results.append(receipt)
+        transfer = certificate.get("transfer") or {}
+        if (live and window not in windows and transfer.get("status") == "fewer_rows"
+                and record["source_sequence"] < sequence and record["game"] == game
+                and record["phase"] == "settled" and not record["frozen"] and not record["cognition"]["open"]
+                and certificate["active"]["claims"] == current["claims"]):
+            claim = transfer["claim"]
+            key = "adopt/" + claim["id"]
+            proposal = load(claim["record"])["discovery"]["generator"]["proposal"]
+            child = successor(current, claim, proposal, ref, transfer)
+            if (key not in expected and claim["sequence"] < record["source_sequence"]
+                    and invalid.isdisjoint(child["reads"])):
+                verify_transfer(record, current, previous, groups, invalid, load)
+                receipt = dict(id=claim["id"], record=ref, status="adopted")
+                expected[key] = dict(receipt, reads=child["reads"], groups=child["groups"],
+                                     ancestors=current["claims"], definition=child["generator"]["definition"],
+                                     parent=current["generator"]["definition"], claimed=event, sequence=sequence)
                 results.append(receipt)
         windows.add(window)
         ref = record["previous_record"]
@@ -95,6 +123,8 @@ def check_publications(public, order, ordinary, groups, game, frozen):
     head = previous = None
     ledger = {}
     commits = claims = retired = probes = 0
+    transfers = adoptions = active_calls = descendants = 0
+    inherited = False
     for ref in sorted(order, key=order.get, reverse=True):
         m = load(ref)
         require(m["parent"] == previous, "Detached generator epoch")
@@ -111,11 +141,28 @@ def check_publications(public, order, ordinary, groups, game, frozen):
             commits += 1
             claims += sum(r["status"] == "comparison" for r in ticket["results"])
             retired += sum(r["status"] == "withdrawn" for r in ticket["results"])
+            adoptions += sum(r["status"] == "adopted" for r in ticket["results"])
         new_head = (m.get("self_diagnosis") or {}).get("record")
         if new_head is not None and new_head != head:
             record = load(new_head)
             require(record["previous_record"] == head, "Broken generator diagnosis chain")
-            probe = ((record.get("discovery") or {}).get("generator") or {}).get("probe", {})
+            discovery = record.get("discovery") or {}
+            certificate = discovery.get("generator") or {}
+            if certificate.get("version") == 3:
+                inherited = True
+                prior = logical_ledger(current)
+                parent = active_lineage(prior, invalid, load)
+                verify_transfer(record, parent, prior, groups, invalid, load)
+                transfers += int(certificate["transfer"]["status"] == "fewer_rows")
+                if parent["claims"]:
+                    descendants += int(certificate["proposal"]["status"] == "proposed")
+                    for tasks in (discovery, discovery.get("menu", {})):
+                        for call in tasks.get("methods", []):
+                            if execution := call["audit"].get("execution"):
+                                require(canonical(execution["generator"]) == canonical(parent["generator"]),
+                                        "Primary ignored a committed parent")
+                                active_calls += 1
+            probe = certificate.get("probe", {})
             if probe.get("status") == "compared":
                 claim = probe["claim"]
                 actual = logical_ledger(current).get("claim/" + claim["id"])
@@ -123,4 +170,7 @@ def check_publications(public, order, ordinary, groups, game, frozen):
                         and invalid.isdisjoint(actual["reads"]), "Probe without a live committed version")
                 probes += 1
         previous, ledger, head = ref, current, new_head
-    return dict(checkpoints=len(order), transactions=commits, comparisons=claims, withdrawals=retired, probes=probes)
+    result = dict(checkpoints=len(order), transactions=commits, comparisons=claims, withdrawals=retired, probes=probes)
+    if inherited:
+        result.update(reduced_transfers=transfers, adoptions=adoptions, active_calls=active_calls, descendants=descendants)
+    return result

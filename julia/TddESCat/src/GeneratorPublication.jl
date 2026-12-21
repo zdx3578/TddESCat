@@ -2,7 +2,7 @@
 # A settled checkpoint, final save or startup by itself is not such an event.
 const GENERATOR_SETTLEMENT=Base.ScopedValues.ScopedValue{Union{Nothing,String}}(nothing)
 
-function revision_roots(materials,groups)
+function revision_roots(materials,groups;excluded=())
     candidates=NamedTuple[]
     repeated=NamedTuple[]
     pair=nothing
@@ -13,6 +13,7 @@ function revision_roots(materials,groups)
         origins=unique([confirmation_group(groups,e) for e in reads])
         nothing in origins && continue
         refs=sort!(String[origins...])
+        isdisjoint(excluded,refs) || continue
         rows=[Int[r["columns"]...] for r in m["proof"]["requirements"]]
         2<=length(rows)<=64 && all(r->!isempty(r) && issorted(r) && allunique(r),rows) || continue
         unique_rows=unique(rows)
@@ -47,19 +48,25 @@ function revision_materials(sources,interventions)
     return result
 end
 
-function propose_cover_revision(materials,groups,scope)
-    base=cover_generator()
-    roots=revision_roots(materials,groups)
+include("GeneratorLineage.jl")
+
+function propose_cover_revision(materials,groups,scope;lineage=nothing)
+    parent=isnothing(lineage) ? original_lineage() : lineage
+    base=parent.generator
+    roots=revision_roots(materials,groups;excluded=parent.groups)
     prefix=(;version=1,parent=base.definition,scope,roots)
+    isnothing(lineage) || (prefix=merge(prefix,(;version=2,ancestors=parent.claims)))
     length(roots)==2 || return (;prefix...,status=:insufficient_roots)
     evidence=revision_trials(roots)
     evidence.status==:observed || return (;prefix...,status=evidence.status,evidence)
     method=deletion_definition(evidence.trials)
     rule=emit_deletion_rule(method,cover_reader())
     isnothing(rule) && return (;prefix...,status=method.status,evidence)
-    proposal=(;prefix...,status=:proposed,evidence,
-        method=(;method.status,method.roots,method.body,method.definition),
-        child=cover_generator(;solver=:learned,rule),permission=:comparison)
+    candidate=revise_generator(base,rule)
+    proof=(;method.status,method.roots,method.body,method.definition)
+    isnothing(candidate) && return (;prefix...,status=:no_extension,evidence,method=proof)
+    proposal=(;prefix...,status=:proposed,evidence,method=proof,
+        child=candidate,permission=:comparison)
     return (;proposal...,id=response_digest(proposal))
 end
 
@@ -74,17 +81,19 @@ end
 
 # Replay on the immutable source, including its version, public roots and
 # earliest witnesses. An invalid proposal has no effect on receipt ingestion.
-function verify_cover_proposal(record,groups,invalid,game)
+function verify_cover_proposal(record,groups,invalid,game;lineage=original_lineage())
     d=record["discovery"]
     p=d["generator"]["proposal"]
     p["status"]=="proposed" || return :no_proposal
-    d["version"]===5 && d["generator"]["version"]===2 && record["game"]==game &&
+    live=d["generator"]["version"]===3
+    d["version"]===5 && (live || d["generator"]["version"]===2) && record["game"]==game &&
         record["phase"]=="settled" && !record["frozen"] && isempty(record["cognition"]["open"]) ||
         return :ineligible
-    p["parent"]==cover_generator().definition || return :stale_parent
+    p["parent"]==lineage.generator.definition==d["generator"]["parent"] || return :stale_parent
+    live && !same_lineage(d["generator"],lineage) && return :stale_parent
     isdisjoint(proposal_reads(p),invalid) || return :withdrawn
     materials=revision_materials(d["sources"],record["interventions"])
-    actual=propose_cover_revision(materials,groups,revision_scope(record))
+    actual=propose_cover_revision(materials,groups,revision_scope(record);lineage=live ? lineage : nothing)
     response_digest(actual)==response_digest(p) || return :invalid_proof
     return :comparison
 end
@@ -105,13 +114,14 @@ function stage_cover_revisions(load,ledger,head,event,groups,invalid)
     results=NamedTuple[]
     now=event["event_id"]
     for key in sort!(collect(keys(ledger)))
-        startswith(key,"claim/") || continue
+        (startswith(key,"claim/") || startswith(key,"adopt/")) || continue
         old=parse_json(ledger[key])
-        old["status"]=="comparison" && !isdisjoint(old["reads"],invalid) || continue
+        old["status"] in ("comparison","adopted") && !isdisjoint(old["reads"],invalid) || continue
         old["status"]="withdrawn"
         old["retired"]=now
         next[key]=JSON.json(old)
-        push!(results,(;id=old["id"],record=old["record"],status=:withdrawn))
+        item=(;id=old["id"],record=old["record"],status=:withdrawn)
+        push!(results,startswith(key,"adopt/") ? merge(item,(;kind=:adoption)) : item)
     end
     seen=Set{String}()
     replaced=Set{String}()
@@ -125,6 +135,8 @@ function stage_cover_revisions(load,ledger,head,event,groups,invalid)
         d=get(record,"discovery",nothing)
         if record["source_sequence"]<event["sequence"] && !isnothing(d) && haskey(d,"generator")
             p=d["generator"]["proposal"]
+            live=d["generator"]["version"]===3
+            lineage=live ? active_lineage(load,ledger,groups,invalid,event["version_refs"]["game"]) : original_lineage()
             if p["status"]=="proposed"
                 id=p["id"]
                 key="claim/"*id
@@ -133,16 +145,19 @@ function stage_cover_revisions(load,ledger,head,event,groups,invalid)
                         :superseded
                     else
                         try
-                            verify_cover_proposal(record,groups,invalid,event["version_refs"]["game"])
+                            verify_cover_proposal(record,groups,invalid,event["version_refs"]["game"];lineage)
                         catch e
                             e isa InterruptException && rethrow()
                             :invalid_proof
                         end
                     end
-                    reads=status==:comparison ? proposal_reads(p) : String[]
+                    reads=status==:comparison ? union(proposal_reads(p),lineage.reads) : String[]
                     next[key]=JSON.json((;id,record=ref,window,status,reads,claimed=now,sequence=event["sequence"]))
                     push!(results,(;id,record=ref,status))
                 end
+            end
+            if live && window ∉ replaced && isdisjoint(lineage.reads,invalid)
+                activate_transfer!(next,results,load,ledger,record,ref,event,groups,invalid,lineage)
             end
         end
         push!(replaced,window)
@@ -173,7 +188,7 @@ function generator_transaction(store,event,phase,previous,owners,progress)
         stage.results,before=response_digest(ledger),after=response_digest(stage.next)))
 end
 
-function published_revision_probe(store,run,learned,tasks,interventions,sources,game)
+function published_revision_probe(store,run,learned,tasks,interventions,sources,game;lineage=original_lineage())
     learned.status==:generated || return (;status=:missing_knowledge)
     groups=run.state.confirmations.seen
     invalid=run.state.knowledge.dependencies.invalid
@@ -181,30 +196,39 @@ function published_revision_probe(store,run,learned,tasks,interventions,sources,
         record=parse_json(String(read_blob(store,entry.claim["record"])))
         p=record["discovery"]["generator"]["proposal"]
         (p["id"]==entry.claim["id"] && entry.claim["window"]==record["id"] &&
-            verify_cover_proposal(record,groups,invalid,game)==:comparison) || continue
-        blocked=Set(g for r in p["roots"] for g in r["groups"])
+            verify_cover_proposal(record,groups,invalid,game;lineage)==:comparison) || continue
+        blocked=union(Set(g for r in p["roots"] for g in r["groups"]),lineage.groups)
         refs=[id for r in interventions for id in (r.event,r.before)]
         append!(refs,[ref for s in sources for ref in [s.event;s.reads]])
         incoming=[confirmation_group(groups,id) for id in refs]
         (nothing in incoming || !isdisjoint(incoming,blocked)) && continue
         evidence=revision_trials(revision_roots(revision_materials(record["discovery"]["sources"],
-            record["interventions"]),groups))
+            record["interventions"]),groups;excluded=lineage.groups))
         method=deletion_definition(evidence.trials)
         for task in tasks
             task.status in ("new_requirement","reuse_available") || continue
-            controls=compare_cover_revision(learned,method,task.needs,task.strategies)
+            controls=compare_cover_revision(learned,method,task.needs,task.strategies;parent=lineage.generator)
             return (;status=:compared,claim=entry.claim,task.cohort,controls)
         end
     end
     return (;status=:no_independent_target)
 end
 
-function generator_diagnosis(store,run,scope,learned,sources,interventions,tasks,open)
+function generator_diagnosis(store,run,scope,learned,sources,interventions,tasks,open;lineage=nothing)
     observed=[Dict("discovery"=>Dict("sources"=>get(r.discovery,:sources,()))) for r in interventions
         if hasproperty(r,:discovery) && !isnothing(r.discovery)]
     inputs=parse_json(JSON.json((;sources,observed)))
     materials=revision_materials(inputs["sources"],inputs["observed"])
-    proposal=isempty(open) ? propose_cover_revision(materials,run.state.confirmations.seen,scope) : (;status=:open_receipts)
-    probe=published_revision_probe(store,run,learned,tasks,interventions,sources,scope.game)
-    return (;version=2,parent=cover_generator().definition,proposal,probe)
+    groups=run.state.confirmations.seen
+    active=isnothing(lineage) ? original_lineage() : lineage
+    probe=published_revision_probe(store,run,learned,tasks,interventions,sources,scope.game;lineage=active)
+    if isnothing(lineage)
+        proposal=isempty(open) ? propose_cover_revision(materials,groups,scope) : (;status=:open_receipts)
+        return (;version=2,parent=active.generator.definition,proposal,probe)
+    end
+    load(ref)=parse_json(String(read_blob(store,ref)))
+    transfer=isempty(open) ? compare_live_revision(load,run.state.generator,active,groups,
+        run.state.knowledge.dependencies.invalid,scope.game,inputs["observed"]) : (;status=:open_receipts)
+    proposal=isempty(open) ? propose_cover_revision(materials,groups,scope;lineage) : (;status=:open_receipts)
+    return (;version=3,parent=active.generator.definition,active=lineage_material(active),proposal,probe,transfer)
 end

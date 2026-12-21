@@ -178,7 +178,7 @@ end
 # A second, purely observational use of the converter. It asks which other
 # menu entries survive one *paid* transition. It cannot issue a control
 # grant, amend a preparation proof, or promote a menu id to a click site.
-function menu_transfer(interventions,learned,previous,groups;method_pairs=false)
+function menu_transfer(interventions,learned,previous,groups;method_pairs=false,generator=cover_generator())
     problems=NamedTuple[]
     methods=NamedTuple[]
     prior=nothing
@@ -199,14 +199,14 @@ function menu_transfer(interventions,learned,previous,groups;method_pairs=false)
         strategies=[(;r.event,r.before,group=confirmation_group(groups,r.event),
             prior_group=confirmation_group(groups,r.before),menu=sort(view.after["available_actions"]))]
         cohort=response_digest(["menu",r.before,r.event])
-        found=discover_preservation(learned,needs,strategies;previous=prior,cohort,method_pairs)
+        found=discover_preservation(learned,needs,strategies;previous=prior,cohort,method_pairs,generator)
         push!(problems,(;cohort,needs,strategies,found.result...))
         push!(methods,(;cohort,found.audit))
     end
     return (;problems,methods)
 end
 
-function diagnosis_preservation_requests(store,interventions,window;learned=nothing,previous=nothing,groups=nothing,method_pairs=false)
+function diagnosis_preservation_requests(store,interventions,window;learned=nothing,previous=nothing,groups=nothing,method_pairs=false,generator=cover_generator())
     scopes=Dict{String,Vector{NamedTuple}}()
     for row in interventions
         r=diagnosed_preparation(store,row)
@@ -224,7 +224,7 @@ function diagnosis_preservation_requests(store,interventions,window;learned=noth
         if !isnothing(learned)
             strategies=[(;s...,r.before,prior_group=confirmation_group(groups,r.before)) for (s,r) in zip(strategies,rows)]
         end
-        found=discover_preservation(learned,needs,strategies;previous,cohort,method_pairs)
+        found=discover_preservation(learned,needs,strategies;previous,cohort,method_pairs,generator)
         isnothing(learned) || push!(methods,(;cohort,found.audit))
         solution=found.result
         (;status,cover)=solution
@@ -680,20 +680,28 @@ function next_window_diagnosis(store,event,phase,progress,prior,parent,run,relea
                 parse_json(String(read_blob(store,old["record"])))
             end
             method_pairs=get(run,:method_pair_version,0)===METHOD_PAIR_VERSION && !isnothing(learned)
-            invention=diagnosis_preservation_requests(store,interventions,identity;learned,previous,method_pairs,
+            # Freeze the committed parent before either preservation solve. No
+            # proposal or comparison from this window can change those calls.
+            lineage=if get(run,:generator_lineage_version,0)===GENERATOR_LINEAGE_VERSION &&
+                    get(run,:recursive_discovery_version,0)==7 && !isnothing(learned)
+                active_lineage(ref->parse_json(String(read_blob(store,ref))),run.state.generator,
+                    run.state.confirmations.seen,run.state.knowledge.dependencies.invalid,game)
+            end
+            parent_generator=isnothing(lineage) ? cover_generator() : lineage.generator
+            invention=diagnosis_preservation_requests(store,interventions,identity;learned,previous,method_pairs,generator=parent_generator,
                 groups=isnothing(learned) ? nothing : run.state.confirmations.seen)
             if !isnothing(learned)
                 generator_enabled=get(run,:recursive_discovery_version,0)==7
                 discovery=(;version=generator_enabled ? 5 : 4,learning=learned.status,sources,invention.methods,
                     obligations=discovery_window(interventions))
                 if get(run,:recursive_discovery_version,0)>=4
-                    menu=menu_transfer(interventions,learned,previous,run.state.confirmations.seen;method_pairs)
+                    menu=menu_transfer(interventions,learned,previous,run.state.confirmations.seen;method_pairs,generator=parent_generator)
                     discovery=merge(discovery,(;menu))
                     method_pairs && (discovery=merge(discovery,(method_pair_version=METHOD_PAIR_VERSION,)))
                     if generator_enabled
                         scope=(;game,window=identity,revision,cutoff=event["event_id"])
                         generator=generator_diagnosis(store,run,scope,learned,sources,interventions,
-                            Iterators.flatten((invention.problems,menu.problems)),progress.open)
+                            Iterators.flatten((invention.problems,menu.problems)),progress.open;lineage)
                         discovery=merge(discovery,(;generator))
                     end
                 end

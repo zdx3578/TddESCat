@@ -88,7 +88,7 @@ def checked_deletion(samples, method):
     return rule
 
 
-def checked_controls(problem, controls, rule, knowledge, budget=10000, *, support=False):
+def checked_controls(problem, controls, rule, knowledge, budget=10000, *, support=False, parent=None):
     if controls["status"] != "equivalent":
         raise ValueError("Inconclusive arms cannot certify equivalence")
     base = dict(version=1, programs=[dict(op=o, outer="all", inner="any") for o in ("equal", "different")],
@@ -105,7 +105,8 @@ def checked_controls(problem, controls, rule, knowledge, budget=10000, *, suppor
         _, expected = preservation_problem(problem["needs"], problem["strategies"])
     for (updated, edited), arm in zip(choices, [*controls["arms"], controls["removed"]], strict=True):
         method = knowledge if updated else base
-        g = dict(generator_body("learned"), rule=rule) if edited else generator_body()
+        source = parent or generator_body()
+        g = dict(source, solver="learned", rule=rule) if edited else source
         checked_generator(problem, dict(arm, primary="default_order" if updated else "base_search"), g, budget,
                           support=support)
         paths = replay_order(problem, {}, cold=not updated, body=g, version=5, budget=budget, support=support)[1]
@@ -116,7 +117,7 @@ def checked_controls(problem, controls, rule, knowledge, budget=10000, *, suppor
             raise ValueError("A comparison arm changed its parent or outcome")
 
 
-def revision_roots(record, groups):
+def revision_roots(record, groups, excluded=()):
     materials = list(record["discovery"]["sources"])
     for row in record["interventions"]:
         for source in (row.get("discovery") or {}).get("sources", ()):
@@ -124,14 +125,14 @@ def revision_roots(record, groups):
                 raise ValueError("Revision source was replaced")
             materials.append(source["material"])
     pool, repeated, pair = [], [], []
-    allow_copies = record["discovery"]["generator"]["version"] == 2
+    allow_copies = record["discovery"]["generator"]["version"] in (2, 3)
     for m in materials:
         if ("receipt" not in m or "role_cover" in m["receipt"]
                 or m["family"] not in ("numeric_guard", "count_decoder")):
             continue
         reads = list(dict.fromkeys([m["event"], *m["reads"]]))
         ancestry = {groups.get(r) for r in reads}
-        if None in ancestry:
+        if None in ancestry or not ancestry.isdisjoint(excluded):
             continue
         rows = [r["columns"] for r in m["proof"]["requirements"]]
         if not 2 <= len(rows) <= 64 or any(not row or sorted(set(row)) != row for row in rows):
@@ -156,13 +157,20 @@ def revision_roots(record, groups):
     return pair or pool[:1] or repeated[:1]
 
 
-def checked_proposal(record, groups):
+def checked_proposal(record, groups, active=None):
+    from scripts.v21_generator_lineage import original, active_material
+
     discovery = record["discovery"]
     certificate = discovery["generator"]
-    parent = digest(generator_body())
+    active = active or original()
+    live = certificate["version"] == 3
+    if live and canonical(certificate["active"]) != canonical(active_material(active)):
+        raise ValueError("Wrong proposal ancestor")
+    base = active["generator"]["body"]
+    parent = digest(base)
     if (record["phase"] != "settled" or record["frozen"] or discovery["version"] != 5
             or certificate["parent"] != parent or type(certificate["version"]) is not int
-            or certificate["version"] not in (1, 2)):
+            or certificate["version"] not in (1, 2, 3) or not live and active["claims"]):
         raise ValueError("Changed generator parent or eligibility")
     actual = certificate["proposal"]
     if record["cognition"]["open"]:
@@ -170,8 +178,10 @@ def checked_proposal(record, groups):
             raise ValueError("An unsettled window proposed a revision")
         return
     scope = dict(game=record["game"], cutoff=record["raw_cutoff"], window=record["id"], revision=record["revision"])
-    roots = revision_roots(record, groups)
+    roots = revision_roots(record, groups, active["groups"])
     expected = dict(version=1, parent=parent, scope=scope, roots=roots, status="insufficient_roots")
+    if live:
+        expected.update(version=2, ancestors=active["claims"])
     if len(roots) == 2:
         copies = all(len({tuple(row) for row in r["rows"]}) == 1 for r in roots)
         evidence = replay_repetitions(roots) if copies else replay_trials(roots)
@@ -187,17 +197,24 @@ def checked_proposal(record, groups):
                 rule = checked_deletion(samples, method)
                 if set(method) != {"status", "body", "definition", "roots"}:
                     raise ValueError("Unexpected edit parameters")
-                child = dict(generator_body("learned"), rule=rule)
-                expected.update(status="proposed", method=method, permission="comparison",
-                                child=dict(body=child, definition=digest(child)))
-                expected["id"] = digest(expected)
+                if base["solver"] == "original" or (base["solver"] == "learned" and
+                                                     base["rule"]["version"] == 2 and rule["version"] == 1):
+                    child = dict(base, solver="learned", rule=rule)
+                    expected.update(status="proposed", method=method, permission="comparison",
+                                    child=dict(body=child, definition=digest(child)))
+                    expected["id"] = digest(expected)
+                else:
+                    expected.update(status="no_extension", method=method)
     if canonical(expected) != canonical(actual):
         raise ValueError("Generator proposal differs from frozen independent roots")
 
 
 def checked_revision_window(record, groups, previous):
-    checked_proposal(record, groups)
+    from scripts.v21_generator_lineage import parent_from_records
+
     d = record["discovery"]
+    active = parent_from_records(d["generator"], previous)
+    checked_proposal(record, groups, active)
     probe = d["generator"]["probe"]
     if d["learning"] != "generated":
         if probe != dict(status="missing_knowledge"):
@@ -212,7 +229,9 @@ def checked_revision_window(record, groups, previous):
             or p["status"] != "proposed" or p["id"] != claim["id"] or source["id"] != claim["window"]
             or not source["source_sequence"] < claim["sequence"] < record["source_sequence"]):
         raise ValueError("Stale or uncommitted modification")
-    blocked = {g for r in p["roots"] for g in r["groups"]}
+    if p["parent"] != active["generator"]["definition"] or p.get("ancestors", []) != active["claims"]:
+        raise ValueError("Probe compared a stale parent")
+    blocked = {g for r in p["roots"] for g in r["groups"]} | set(active["groups"])
     incoming = [r[k] for r in record["interventions"] for k in ("event", "before")]
     incoming.extend(ref for src in d["sources"] for ref in [src["event"], *src["reads"]])
     if any(groups.get(ref) is None or groups[ref] in blocked for ref in incoming):
@@ -224,4 +243,4 @@ def checked_revision_window(record, groups, previous):
     rule = p["child"]["body"]["rule"]
     knowledge = dict(version=1, programs=[dict(op="different", outer="all", inner="any")],
                      sources=sorted(digest(s) for s in d["sources"]))
-    checked_controls(task, probe["controls"], rule, knowledge)
+    checked_controls(task, probe["controls"], rule, knowledge, parent=active["generator"]["body"])

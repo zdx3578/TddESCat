@@ -226,14 +226,15 @@ end
 
 # Task knowledge and generator changes are orthogonal. No cache, selected
 # column, or checker result is transferred between these executions.
-function compare_cover_revision(knowledge,method,needs,strategies;max_work=10000)
+function compare_cover_revision(knowledge,method,needs,strategies;max_work=10000,parent=cover_generator())
     knowledge.status==:generated || return (;status=:missing_knowledge)
     rule=emit_deletion_rule(method,cover_reader())
     isnothing(rule) && return (;status=:missing_rule)
     function arm(updated,program)
         has_edit=!isnothing(program)
         producer=updated ? knowledge : base_cover_search()
-        generator=has_edit ? cover_generator(;solver=:learned,rule=program) : cover_generator()
+        generator=has_edit ? revise_generator(parent,program) : parent
+        isnothing(generator) && throw(ArgumentError("Redundant or narrowing generator edit"))
         measured=run_preservation(producer,needs,strategies;generator,max_work)
         p=measured.proof
         return (;updated,has_edit,producer.definition,p.status,p.paths,p.work,p.executions,p.execution,

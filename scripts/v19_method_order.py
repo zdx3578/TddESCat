@@ -159,7 +159,8 @@ def checked_ablation(problem, audit, sources, version=2):
     for arm in audit["comparison"]:
         order = {"quantifier": "all"} if arm["reverse_order"] else {}
         status, paths, executions, work = replay_order(problem, order, cold=not arm["method"],
-                                                      lower=sources if arm["lower"] else (), version=version)
+                                                      lower=sources if arm["lower"] else (), version=version,
+                                                      body=audit.get("execution", {}).get("generator", {}).get("body"))
         transferred = list(dict.fromkeys(s for p in paths for s in p.get("sources", ())))
         chosen = paths[-1]["program"] if status == "verified" else None
         if (arm["status"], arm["executions"], arm["work"], arm["attempts"], arm["transfer"], arm["chosen"]) != (
@@ -270,15 +271,17 @@ def checked_lane(previous, body):
         order = dict(status="generated", material=material, definition=canonical(material))
         if (rewrite["order"] != order or type(rewrite["elapsed_ns"]) is not int or rewrite["elapsed_ns"] < 0):
             raise ValueError("Changed method rewrite or invalid measurement")
+        active = audit.get("execution", {}).get("generator", {}).get("body")
         if adopted:
             if (audit.get("primary") != "learned_order"
-                    or rewrite.get("reference_paths") != replay_order(task, {}, version=version)[1]
+                    or rewrite.get("reference_paths") != replay_order(task, {}, version=version, body=active)[1]
                     or rewrite["elapsed_ns"] != audit.get("elapsed_ns")):
                 raise ValueError("A learned order was recorded but did not run as primary")
         for run, pref in ((audit, preferences if adopted else {}), (rewrite, preferences)):
-            if (run["status"], run["paths"], run["executions"], run["work"]) != replay_order(task, pref, version=version):
+            if (run["status"], run["paths"], run["executions"], run["work"]) != replay_order(
+                    task, pref, version=version, body=active):
                 raise ValueError("Method comparison no longer starts with the same raw inputs")
-        standard = replay_order(task, {}, version=version)[0] if adopted else audit["status"]
+        standard = replay_order(task, {}, version=version, body=active)[0] if adopted else audit["status"]
         same = True if rewrite["status"] == standard == "verified" else None
         if rewrite["same_result"] is not same:
             raise ValueError("Different recovery in the method rewrite")

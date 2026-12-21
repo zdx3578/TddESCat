@@ -378,6 +378,12 @@ def checked_discovery_sources(sources, excluded):
     return sorted(definitions)
 
 
+def window_generator(discovery):
+    cert = discovery.get("generator") or {}
+    if cert.get("version") == 3:
+        return cert["active"]["generator"]["body"]
+
+
 def checked_discovery_window(body):
     """Audit attribution separately from the already reconstructed preservation result."""
     from tests.bench.v14_computation_process import digest
@@ -401,7 +407,8 @@ def checked_discovery_window(body):
     sources = checked_discovery_sources(discovery.get("sources", []), {r["event"] for r in rows})
     if (discovery["learning"] == "generated") != (len(sources) == 2):
         raise ValueError("Insufficient prior source families for a discovery claim")
-    checked_transfers(body["preservation_problems"], discovery["methods"], sources, discovery["version"])
+    checked_transfers(body["preservation_problems"], discovery["methods"], sources, discovery["version"],
+                      generator=window_generator(discovery))
 
 
 def checked_menu_transfer(body, groups):
@@ -440,7 +447,8 @@ def checked_menu_transfer(body, groups):
                             status=status, cover=cover))
     if targets != menu["problems"]:
         raise ValueError("The held-out tasks no longer enumerate the public menus")
-    checked_transfers(targets, menu["methods"], sources, discovery.get("version", 1))
+    checked_transfers(targets, menu["methods"], sources, discovery.get("version", 1),
+                      generator=window_generator(discovery))
     for lane, methods in ((targets, menu["methods"]), (body["preservation_problems"], discovery["methods"])):
         for target, result in zip(lane, methods, strict=True):
             proof = result["audit"]
@@ -454,7 +462,7 @@ def primary_outcome(status, cover, audit):
     return "pending_method", None
 
 
-def checked_primary_problem(row, audit, sources):
+def checked_primary_problem(row, audit, sources, *, generator=None):
     from scripts.v14_public_diagnosis_audit import preservation_problem
     from scripts.v19_method_order import replay_order
     from tests.bench.v14_computation_process import digest
@@ -483,7 +491,7 @@ def checked_primary_problem(row, audit, sources):
         return False
     grammar = dict(version=1, programs=[dict(op=op, outer="all", inner="any") for op in ("equal", "different")],
                    sources=[])
-    replay = replay_order(task, {}, cold=True, version=4)
+    replay = replay_order(task, {}, cold=True, version=4, body=generator)
     if (audit.get("primary") != "base_search" or audit["method"] != grammar or audit["definition"] != digest(grammar)
             or "comparison" in audit or "rewrite" in audit or type(audit["elapsed_ns"]) is not int
             or audit["elapsed_ns"] < 0 or audit["producer"] != ("base_search" if replay[0] == "verified" else None)
@@ -492,7 +500,7 @@ def checked_primary_problem(row, audit, sources):
     return True
 
 
-def checked_transfers(problems, methods, sources, version=1):
+def checked_transfers(problems, methods, sources, version=1, *, generator=None):
     from tests.bench.v14_computation_process import digest
 
     for row, result in zip(problems, methods, strict=True):
@@ -504,8 +512,8 @@ def checked_transfers(problems, methods, sources, version=1):
         if "execution" in audit:
             from scripts.v19_method_order import checked_generator, generator_body
 
-            checked_generator(row, audit, generator_body())
-        if version in (4, 5) and checked_primary_problem(row, audit, sources):
+            checked_generator(row, audit, generator or generator_body())
+        if version in (4, 5) and checked_primary_problem(row, audit, sources, generator=generator):
             continue
         triggered = bool(len(sources) == 2 and row["needs"] and row["strategies"]
                          and all(s["menu"] is not None for s in row["strategies"]))
@@ -545,7 +553,7 @@ def checked_transfers(problems, methods, sources, version=1):
 
             preferences = {w["field"]: w["preferred"] for w in
                            audit.get("rewrite", {}).get("order", {}).get("material", {}).get("witnesses", ())}
-            result = replay_order(row, preferences, version=version)
+            result = replay_order(row, preferences, version=version, body=generator)
             if result != (audit["status"], audit["paths"], audit["executions"], audit["work"]):
                 raise ValueError("Conversion did not restore the original task on all its rows")
             continue

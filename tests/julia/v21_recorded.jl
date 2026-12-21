@@ -8,7 +8,7 @@ function v21_suites(paths)
     end
     try
         for file in (
-            "control_components","generator_publication","method_pairs","cover_revisions","cover_generator","extent_inversion","role_occurrences","scene_clocks",
+            "control_components","generator_publication","generator_lineage","method_pairs","cover_revisions","cover_generator","extent_inversion","role_occurrences","scene_clocks",
             "temporal_inputs","sequence_history_recovery","numeric_history","cover_cost","click_queries","click_grid",
             "meter_goal_preparation","scene_method_fit","contrast_revision","gap_dimensions","policy_conflicts",
             "driver_bindings","program_interface_cache","response_operator","response_clocks","response_composites","slot_probes","pulse_probes","read_routing","receipt_dimensions","guard_history","spatial_crossing","time_coverage",

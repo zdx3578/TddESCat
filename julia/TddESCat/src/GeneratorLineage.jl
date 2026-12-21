@@ -1,0 +1,175 @@
+# Only a committed, later receipt can promote a comparison. The two
+# reductions form a finite extension order (equal rows, then implication).
+# This does not establish that the procedure learning them improved.
+const GENERATOR_LINEAGE_VERSION=1
+
+original_lineage()=(;generator=cover_generator(),claims=String[],reads=String[],groups=String[])
+lineage_material(l)=(;l.generator,l.claims)
+same_lineage(c,l)=response_digest(c["active"])==response_digest(lineage_material(l))
+
+function revise_generator(parent,rule)
+    b=parent.body
+    response_digest(b)==parent.definition || throw(ArgumentError("Changed generator parent"))
+    if b.solver!=:original
+        b.solver==:learned && b.rule.version==2 && rule.version==1 || return nothing
+    end
+    body=merge(b,(;solver=:learned,rule))
+    return (;body,definition=response_digest(body))
+end
+
+# Recompile from typed evidence, never evaluate an arbitrary serialized body.
+function revision_candidate(record,groups,current)
+    material=revision_materials(record["discovery"]["sources"],record["interventions"])
+    return propose_cover_revision(material,groups,revision_scope(record);lineage=current)
+end
+
+function transfer_rows(m,groups)
+    haskey(m,"receipt") && !haskey(m["receipt"],"role_cover") &&
+        m["family"] in ("numeric_guard","count_decoder") || return nothing
+    requirements=m["proof"]["requirements"]
+    2<=length(requirements)<=64 || return nothing
+    rows=[Int[r["columns"]...] for r in requirements]
+    all(row->!isempty(row) && first(row)>0 && issorted(row) && allunique(row),rows) || return nothing
+    reads=unique(String[m["event"];m["reads"]])
+    origins=unique([confirmation_group(groups,e) for e in reads])
+    nothing in origins && return nothing
+    id=response_digest(m)
+    target=(;id,owner=method_owner(m["family"],id),reads,groups=sort!(String[origins...]))
+    return (;target,rows,sources=[r["source"] for r in requirements],reference=m["proof"])
+end
+
+function transfer_applicable(rows,parent,child)
+    distinct=unique(rows)
+    length(distinct)<length(rows) && parent.body.solver==:original && return true
+    child.body.rule.version==1 || return false
+    return any(a->any(b->length(a)<length(b) && issubset(a,b),distinct),distinct)
+end
+
+# The lower conversion has a separate set of arguments: no task-specific
+# learned grammar is read. Check the entire proof including the restoration
+# and first private source, not just the selected columns.
+function transfer_arm(generator,t)
+    memo=CoverSolves()
+    b=generator.body
+    cost=@timed checked_cover_solve!(memo,t.rows,t.sources,b.solver,get(b,:rule,nothing))
+    witness=only(memo.receipts)
+    supplied=witness.mode==:original ? length(t.rows) : length(witness.minima)
+    return (;generator=generator.definition,supplied,call=witness,
+        elapsed_ns=compression_ns(cost),allocated=cost.bytes)
+end
+
+# Eligibility uses reads and the shape of requirements, never the answer or
+# a timing measurement. A shared earlier knowledge source is irrelevant
+# only for this pure lower solver and remains excluded for grammar transfer.
+function select_transfer(load,ledger,active,groups,invalid,game,observed)
+    eligible=current_cover_revisions(ledger,invalid)
+    isempty(eligible) && return nothing
+    materials=revision_materials((),observed)
+    for entry in eligible
+        claim=entry.claim
+        record=load(claim["record"])
+        c=record["discovery"]["generator"]
+        c["version"]===3 && c["parent"]==active.generator.definition &&
+            c["proposal"]["id"]==claim["id"] && claim["window"]==record["id"] || continue
+        verify_cover_proposal(record,groups,invalid,game;lineage=active)==:comparison || continue
+        p=revision_candidate(record,groups,active)
+        blocked=union(active.groups,[g for r in p.roots for g in r.groups])
+        for m in materials
+            t=transfer_rows(m,groups)
+            isnothing(t) && continue
+            target=t.target
+            isdisjoint(blocked,target.groups) && isdisjoint([target.id;target.owner;target.reads;target.groups],invalid) ||
+                continue
+            transfer_applicable(t.rows,active.generator,p.child) || continue
+            return (;claim,p,t,blocked)
+        end
+    end
+    return nothing
+end
+
+function measure_transfer(active,selected)
+    (;claim,p,t)=selected
+    parent=active.generator
+    arms=[transfer_arm(g,t) for g in (parent,p.child,parent)]
+    restored=all(a->response_digest(a.call.answer)==response_digest(t.reference),arms)
+    status=!restored ? :regression : arms[2].supplied<arms[1].supplied==arms[3].supplied ?
+        :fewer_rows : :no_reduction
+    return (;status,claim,t.target,arms)
+end
+
+function compare_live_revision(load,ledger,active,groups,invalid,game,observed)
+    selected=select_transfer(load,ledger,active,groups,invalid,game,observed)
+    isnothing(selected) && return (;status=:no_independent_target)
+    return measure_transfer(active,selected)
+end
+
+# Timing cannot be replayed. Require each price dimension, then compare
+# every other field with a fresh, independent invocation.
+function transfer_evidence(x)
+    v=parse_json(JSON.json(x))
+    for a in v["arms"]
+        for (obj,fields) in ((a,("elapsed_ns","allocated")),(a["call"],a["call"]["mode"]=="original" ?
+                ("elapsed_ns",) : ("reduction_ns","solve_ns","restore_check_ns")))
+            for field in fields
+                cost=pop!(obj,field)
+                strict_integer(cost) && cost>=0 || throw(ArgumentError("Invalid transfer cost"))
+            end
+        end
+    end
+    return response_digest(v)
+end
+
+function adopted_dependency(active,claim,transfer,ref)
+    t=transfer["target"]
+    return union(active.reads,claim["reads"],[claim["id"],claim["record"],ref,t["id"],t["owner"]],
+        t["reads"],t["groups"])
+end
+
+function activate_transfer!(next,results,load,ledger,record,ref,event,groups,invalid,active)
+    c=record["discovery"]["generator"]
+    t=c["transfer"]
+    t["status"]=="fewer_rows" && record["phase"]=="settled" && !record["frozen"] &&
+        isempty(record["cognition"]["open"]) && record["game"]==event["version_refs"]["game"] &&
+        c["parent"]==active.generator.definition && same_lineage(c,active) || return
+    id=t["claim"]["id"]
+    key="adopt/"*id
+    haskey(next,key) && return
+    selected=select_transfer(load,ledger,active,groups,invalid,record["game"],record["interventions"])
+    isnothing(selected) && return
+    claim=selected.claim
+    claim["id"]==id && claim["sequence"]<record["source_sequence"]<event["sequence"] || return
+    reads=adopted_dependency(active,claim,t,ref)
+    isdisjoint(reads,invalid) || return
+    transfer_evidence(measure_transfer(active,selected))==transfer_evidence(t) || return
+    dependencies=sort!(union(selected.blocked,t["target"]["groups"]))
+    receipt=(;id,record=ref,status=:adopted)
+    next[key]=JSON.json((;receipt...,reads,groups=dependencies,ancestors=active.claims,
+        definition=selected.p.child.definition,parent=active.generator.definition,
+        claimed=event["event_id"],sequence=event["sequence"]))
+    push!(results,receipt)
+end
+
+function active_lineage(load,ledger,groups,invalid,game)
+    current=original_lineage()
+    adopted=[parse_json(v) for (k,v) in ledger if startswith(k,"adopt/")]
+    for a in sort!(adopted;by=r->(r["sequence"],r["id"]))
+        a["status"]=="adopted" && isdisjoint(a["reads"],invalid) &&
+            a["ancestors"]==current.claims && a["parent"]==current.generator.definition || continue
+        claim=parse_json(ledger["claim/"*a["id"]])
+        claim["status"]=="comparison" && isdisjoint(claim["reads"],invalid) || continue
+        proposed=load(claim["record"])
+        verify_cover_proposal(proposed,groups,invalid,game;lineage=current)==:comparison || continue
+        p=revision_candidate(proposed,groups,current)
+        proof=load(a["record"])
+        c=proof["discovery"]["generator"]
+        t=c["transfer"]
+        t["status"]=="fewer_rows" && proof["game"]==game && same_lineage(c,current) &&
+            p.id==claim["id"]==a["id"] && t["claim"]==claim && p.child.definition==a["definition"] &&
+            claim["sequence"]<proof["source_sequence"]<a["sequence"] || continue
+        reads=adopted_dependency(current,claim,t,a["record"])
+        blocked=sort!(union(current.groups,[g for r in p.roots for g in r.groups],t["target"]["groups"]))
+        reads==a["reads"] && blocked==a["groups"] || continue
+        current=(;generator=p.child,claims=[current.claims;p.id],reads,groups=blocked)
+    end
+    return current
+end

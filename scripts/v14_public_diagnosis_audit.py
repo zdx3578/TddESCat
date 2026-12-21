@@ -994,6 +994,11 @@ def compare_runtime_diagnosis(public, snapshot, report):
                     if body["discovery"]["version"] == 5:
                         from scripts.v21_cover_revisions import checked_revision_window
 
+                        lineage = session.get("generator_lineage_version", 0)
+                        cert = body["discovery"]["generator"]
+                        if (type(lineage) is not int or lineage not in (0, 1)
+                                or (cert["version"] == 3) != bool(lineage)):
+                            raise ValueError("Changed generator lineage protocol")
                         checked_revision_window(body, discovery_groups, prior_diagnoses)
                     prior_diagnoses[ref] = body
                     for source in body["discovery"].get("sources", ()):

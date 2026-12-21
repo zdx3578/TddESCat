@@ -419,7 +419,7 @@ end
 
 """Run controls only after freezing the primary result. Reuse the exact
 measurement if the default-order arm was already the primary computation."""
-function compare_discovery_transfer(learned,needs,strategies;max_work=10000,reference=nothing)
+function compare_discovery_transfer(learned,needs,strategies;max_work=10000,reference=nothing,generator=cover_generator())
     cold=base_cover_search()
     results=NamedTuple[]
     baseline=nothing
@@ -428,7 +428,7 @@ function compare_discovery_transfer(learned,needs,strategies;max_work=10000,refe
         standard=method && !lower && !reverse_order
         measured=standard && !isnothing(reference) ? reference :
             run_preservation(method ? learned : cold,needs,strategies;
-                max_work,lower=lower ? learned.lower : (),reverse_order)
+                max_work,generator,lower=lower ? learned.lower : (),reverse_order)
         run=measured.proof
         standard && (baseline=run)
         chosen=isnothing(run.solution) ? nothing : run.solution.program
@@ -479,7 +479,7 @@ function discover_preservation(learned,needs,strategies;previous=nothing,cohort=
         audit=merge(audit,(;pairs))
     end
     if !base
-        comparison=compare_discovery_transfer(search,needs,strategies;max_work,reference=use_order ? nothing : measured)
+        comparison=compare_discovery_transfer(search,needs,strategies;max_work,generator,reference=use_order ? nothing : measured)
         audit=merge(audit,(comparison=comparison.results,))
         if !isnothing(previous)
             rewrite=order_comparison(order,measured,comparison.baseline)

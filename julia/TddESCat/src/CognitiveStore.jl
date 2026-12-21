@@ -1347,7 +1347,7 @@ Base.@nospecializeinfer function commit_cognitive_graph!(store,event,@nospeciali
             if !isnothing(release)
                 manifest=merge(manifest,(knowledge_release=release,))
             end
-            diagnosis=haskey(owners,:run) ? next_window_diagnosis(store,event,phase,progress,previous,parent,owners.run,release) : nothing
+            diagnosis=haskey(owners,:run) ? next_window_diagnosis(store,event,phase,progress,previous,parent,to_pack.run,release) : nothing
             isnothing(diagnosis) || (manifest=merge(manifest,(self_diagnosis=diagnosis,)))
             digest = write_blob(store,codeunits(JSON.json(manifest)))
             pointer()==parent || error("Cognitive epoch changed during commit")
