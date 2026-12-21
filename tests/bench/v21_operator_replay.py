@@ -9,6 +9,20 @@ from scripts.v21_response_operator import OperatorAudit, Screen, encoded, foreca
 from tests.bench.v14_computation_process import digest
 
 
+def reviewed_arbitration(arb):
+    """Retain the actual comparison and exactly the public operands needed to check it."""
+    comp = arb.get("comparison") or {}
+    causes = ("permutation_experiment", "slot_experiment", "pulse_experiment", "form_experiment")
+    selected = dict(choice=arb.get("choice"), window_history_review=arb.get("window_history_review"),
+                    comparison={k: comp[k] for k in causes if k in comp})
+    if "form_experiment" in comp:
+        from scripts.v21_form_probes import ordinary
+
+        selected.update(service_index=arb["service_index"],
+                        candidates=[p for p in arb["candidates"] if ordinary(p)])
+    return selected
+
+
 def verify(public, rows, last_command, *, reviews=False):
     require(last_command > 0 and rows, "No replay receipts")
     game = load(public / "arc-source.json")["game_id"]
@@ -105,11 +119,7 @@ def verify(public, rows, last_command, *, reviews=False):
             if row.get("comparisons") is not None:
                 check["window_comparisons"] = row["comparisons"]
                 counts["addressed_requests"] += len(row["comparisons"])
-            comp = arb.get("comparison") or {}
-            decision["task_arbitration"] = dict(
-                choice=arb.get("choice"), window_history_review=arb.get("window_history_review"),
-                comparison={k: comp[k] for k in ("permutation_experiment", "slot_experiment", "pulse_experiment")
-                            if k in comp})
+            decision["task_arbitration"] = reviewed_arbitration(arb)
         history.verify(session, decision, check, event, prior, response)
         if prediction["version"] >= 29 and (plan := row["judgment"]["projection"]):
             require(plan["epoch"] == digest(event["before_ref"]) and plan["active"] is None,

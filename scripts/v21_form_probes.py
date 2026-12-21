@@ -79,3 +79,22 @@ def form_choice(leaders, tied):
             return k, dict(version=1, without=dict(action=base["action"], question=base["question"]),
                            peer=leaders[peer]["question"], changed_command=True, changed_question=True)
     return None
+
+
+def bound_trial(arb, action):
+    """Bind the selected query, the alternative and its twin to the same offer set."""
+    trial = arb["comparison"]["form_experiment"]
+    candidates = arb.get("candidates", ())
+    choice = arb.get("choice") or {}
+    if choice not in candidates or choice["action"] != action or not ordinary(choice):
+        return False
+    base = trial["without"]
+    evidence = choice.get("form_probe") or {}
+    if evidence.get("role") != "contrast" or base["action"] == action:
+        return False
+    for p in candidates:
+        if (p["question"] == base["question"] and p["action"] == base["action"]
+                and ordinary(p) and p.get("form_probe") == dict(source=evidence["source"], role="repeat")):
+            return any(ordinary(q) and q["question"] == trial["peer"]
+                       and position(q) == tuple(evidence["peer"]) for q in candidates)
+    return False

@@ -1,7 +1,8 @@
 from copy import deepcopy
 import unittest
 
-from scripts.v21_form_probes import form_choice, form_probes, position
+from tests.bench.v21_operator_replay import reviewed_arbitration
+from scripts.v21_form_probes import bound_trial, form_choice, form_probes, position
 from scripts.v21_response_operator import Screen
 from scripts.v21_operator_monitor import review_forecasts
 
@@ -39,6 +40,15 @@ class MatchedRoles(unittest.TestCase):
         self.assertEqual(review["decisions"][0]["cause"], "form_experiment")
         self.assertIsNone(review["alternatives"][0]["unissued_outcome"])
         self.assertEqual(tuple(review["alternatives"][0]["prediction"]["command"]), self.tied[0])
+        replay = reviewed_arbitration(dict(arb, candidates=list(self.leaders.values()), service_index=1))
+        self.assertTrue(bound_trial(replay, self.leaders[selected]["action"]))
+        for missing in self.leaders.values():
+            self.assertFalse(bound_trial(dict(replay, candidates=[v for v in replay["candidates"] if v != missing]),
+                                         self.leaders[selected]["action"]))
+        wrong = deepcopy(replay)
+        wrong["comparison"]["form_experiment"]["peer"] = "q1"
+        self.assertFalse(bound_trial(wrong, self.leaders[selected]["action"]))
+        self.assertFalse(bound_trial(replay, self.leaders[self.tied[0]]["action"]))
         self.leaders[self.tied[-1]]["control"] = True
         self.assertIsNone(form_choice(self.leaders, self.tied))
 

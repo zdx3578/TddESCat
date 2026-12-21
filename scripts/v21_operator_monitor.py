@@ -1,7 +1,7 @@
 """Check prequential operator judgments against the earlier public prefix."""
 from fractions import Fraction
 
-from scripts.v21_form_probes import form_probes, ordinary, position
+from scripts.v21_form_probes import bound_trial, form_probes, ordinary, position
 from scripts.v21_motion_frontier import motion_offer, motion_probes
 from scripts.v21_operator_projection import projection_losses, verify_projection
 from scripts.v21_operator_regulation import settlement, verify_regulation
@@ -331,9 +331,7 @@ class OperatorMonitorAudit:
         comparison = arb.get("comparison") or {}
         require(("operator_experiment" in comparison) == (baseline is not None), "Unbound operator experiment")
         if "form_experiment" in comparison:
-            require(forms and matches and arb["choice"]["action"] == event["action"]
-                    and (arb["choice"].get("form_probe") or {}).get("role") == "contrast",
-                    "Unbound shape experiment")
+            require(forms and matches and bound_trial(arb, event["action"]), "Unbound shape experiment")
         motion = comparison.get("motion_experiment")
         require("motion_experiment" not in comparison or explore and bool(motion), "Unlicensed motion experiment")
         if not expected:
