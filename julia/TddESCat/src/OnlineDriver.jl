@@ -74,6 +74,14 @@ using ..TddESCat: ENDPOINT_HISTORY_VERSION, PREFIX_HISTORY_VERSION, register_cli
     typed_prediction_training_reader, unknown_truth, visual_exhaustion_proven, wait_worker,
     write_public_decision, freeze_relation_reads!
 
+# The action ticket's world projection is consumed by check_projection!
+# after dispatch. Operator rates belong exclusively to the frozen judgment.
+function regulate_dispatch!(lookup,record,monitor,epoch)
+    judgment=project_operator(lookup,monitor,record["operator_judgment"],record["response_operator"],epoch)
+    record["operator_judgment"]=regulate_operator(monitor,judgment)
+    return nothing
+end
+
 # Before a relation, response or spatial experiment creates the first prediction,
 # no forecast has carried the selected plan's shared evidence into the payload.
 function freeze_late_plan_reads!(prediction,plan_reads)
@@ -1829,11 +1837,9 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
                             operator_monitor,decision_record["response_operator"],arbitration.action_comparison_report,
                             knowledge.trials,last(obs.frames),operator_index;arbitration=get(decision_record,"task_arbitration",nothing))
                         if !frozen
-                            projected=project_operator(operator_monitor,
-                                    decision_record["operator_judgment"],decision_record["response_operator"],epoch.parent) do
+                            regulate_dispatch!(decision_record,operator_monitor,epoch.parent) do
                                 projection_modifier(rec.store,generator,confirmations.seen,knowledge.dependencies.invalid,obs.game_id)
                             end
-                            decision_record["operator_judgment"]=regulate_operator(operator_monitor,projected)
                         end
                     end
                 end
