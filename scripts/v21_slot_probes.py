@@ -27,7 +27,7 @@ def representative(cells):
     return min(cells, key=lambda p: ((2*p[0]-x-u)**2+(2*p[1]-y-v)**2, p))
 
 
-def displaced_cue(record, proof, source, boxes, shape, roles):
+def displaced_cue(record, proof, source, boxes, shape, roles, *, goal_projection=False):
     from scripts.v21_permutation_plans import corners, inferred_cue
 
     cue = inferred_cue(proof, source)
@@ -45,9 +45,17 @@ def displaced_cue(record, proof, source, boxes, shape, roles):
     if len(occupied) != len(targets) or occupied == set(targets):
         return None
     axis = 2-record["axis"]
-    if any(b[axis] <= p[axis] < b[axis]+shape[axis] for b in targets for p in roles):
-        return None
-    return dict(cue=witness["cue"], targets=sorted(targets))
+    def projections(seats):
+        return {q[axis]+k for q in seats for k in range(shape[axis])}
+
+    coords = {p[axis] for p in roles}
+    result = dict(cue=witness["cue"], targets=sorted(targets))
+    if coords & projections(targets):
+        if not goal_projection or coords & projections(occupied):
+            return None
+        return {p: dict(result, matched=sorted(q for q in targets if p[axis] in projections([q])))
+                for p in roles if p[axis] in projections(targets)}
+    return {p: result for p in roles}
 
 
 def slot_reopen(arb, offers, ready, priority, resumed, *, repaint=False):
@@ -117,14 +125,16 @@ def slot_probes(sources, prior, history, *, version=1):
                 continue
             shape = tuple(n*scale//unit for n in extent)
             seats = sorted(b for b in boxes if b[4] == color and b[2:4] == shape)
-            displaced = None
+            alternatives = {}
             if version >= 2:
                 proof, _, source = sources[record["proof"]]
-                displaced = displaced_cue(record, proof, source, set(boxes), shape, points)
+                alternatives = displaced_cue(record, proof, source, set(boxes), shape, points,
+                                             goal_projection=version >= 3) or {}
             for target in points:
                 if target in tried:
                     continue
                 aligned = [b for b in seats if b[axis] <= target[axis] < b[axis]+b[axis+2]]
+                displaced = alternatives.get(target)
                 if aligned or displaced:
                     row = dict(record, target=target, seats=aligned or seats, scale=(scale, unit))
                     if not aligned:
@@ -135,7 +145,7 @@ def slot_probes(sources, prior, history, *, version=1):
 
 def verify_slot_probes(session, decision, sources, prior, history):
     version = session.get("slot_probe_version", 0)
-    require(type(version) is int and version in (0, 1, 2), "Unsupported slot probe version")
+    require(type(version) is int and version in (0, 1, 2, 3), "Unsupported slot probe version")
     offers = (decision.get("task_arbitration") or {}).get("candidates", ())
     probes = (slot_probes(sources, prior, history, version=version)
               if version and not session["frozen"] and sources and "query_batch" in decision else {})

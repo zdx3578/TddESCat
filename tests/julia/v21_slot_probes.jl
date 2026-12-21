@@ -73,6 +73,18 @@ end
     g=copy(f)
     g[1:3,13:15].=f[10:12,3:5]
     @test isempty(roles(g))
+    # A source and a destination aligned to different roles still have
+    # a source probe. Removing that alignment admits the destination only.
+    g[2:3,8:9].=0
+    g[6:7,8:9].=5
+    target=only(values(roles(g)))
+    @test target.target==(13,1) && target.displaced.matched==[(1,1)]
+    @test target.seats==[(7,5,2,2,5)]
+    g[6:7,8:9].=0
+    g[10:11,8:9].=5
+    @test isempty(roles(g))
+    g[1,1]=0
+    @test isempty(roles(g))
     click=(source=:intervention,action=T.click_action(witness.target),reason="probe_visible_object",
         question="b",ready=true,control=false,unit=:observation,unvisited=false,comparison_scope="b",slot_probes=[witness])
     unchanged=(source=:experiment,action=T.click_action((1,3)),reason="distinguish_public_experiment",

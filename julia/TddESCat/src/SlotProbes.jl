@@ -2,7 +2,7 @@
 # probe in a later scene. Neither a goal nor a route is copied between
 # levels. Only untried representative points already admitted by the
 # ordinary intervention path can receive this annotation.
-const SLOT_PROBE_VERSION=2
+const SLOT_PROBE_VERSION=3
 
 # The greatest integer replication factor is the gcd of horizontal and
 # vertical boundary offsets. Interior points supply no new constraint.
@@ -63,7 +63,9 @@ end
 # A changed actuator placement can invalidate the axis while preserving
 # both the exact silhouette and a separately witnessed destination cue.
 # Recheck every homologous role, including previously tried ones. A single
-# aligned target still permits the older, more specific explanation.
+# aligned target only justifies the original explanation if an actuator
+# lines up with an actual operand. If none does, preserve the same axis
+# and require alignment to an independently evidenced destination.
 function displaced_slot_roles(source,scene,tiles)
     roles=Dict{Pixel,NamedTuple}()
     isnothing(source.cue) && return roles
@@ -81,11 +83,19 @@ function displaced_slot_roles(source,scene,tiles)
         goal=aligned_goal(source,shape,tiles)
         isnothing(goal) && continue
         transverse=3-source.axis
-        any(p->any(q->q[transverse]<=p[transverse]<q[transverse]+shape[transverse],goal.targets),points) && continue
+        aligned(p,q)=q[transverse]<=p[transverse]<q[transverse]+shape[transverse]
+        by_goal=any(p->any(q->aligned(p,q),goal.targets),points)
+        by_goal && any(p->any(q->aligned(p,q),goal.start),points) && continue
         seats=[b for b in tiles if b[3:4]==shape && b[5]==source.color]
         for target in points
+            displaced=(;source.cue,goal.targets)
+            if by_goal
+                matched=filter(q->aligned(target,q),goal.targets)
+                isempty(matched) && continue
+                displaced=merge(displaced,(;matched))
+            end
             roles[target]=(;source.proof,source.origin,source.advance,source.level,source.source,source.axis,
-                scale=(unit,source.shape.unit),target,seats,displaced=(;source.cue,goal.targets))
+                scale=(unit,source.shape.unit),target,seats,displaced)
         end
     end
     return roles

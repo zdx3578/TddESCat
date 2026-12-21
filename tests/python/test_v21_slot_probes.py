@@ -83,6 +83,19 @@ class SlotProbe(unittest.TestCase):
         probes = slot_probes(sources, live, [], version=2)
         self.assertEqual(probes[2, 7][0]["displaced"]["targets"], [(8, 2)])
         self.assertFalse(slot_probes(sources, live, [("e", (6, 2, 7), None, None)], version=2))
+        shifted = deepcopy(live)
+        view = shifted["frame"][-1]
+        for y in range(1, 4):
+            view[y][1:4] = view[y+5][1:4]
+        for y in (2, 3):
+            view[y+2][12:14], view[y][12:14] = view[y][12:14], [0, 0]
+        self.assertFalse(slot_probes(sources, shifted, [], version=2))
+        projected = slot_probes(sources, shifted, [], version=3)
+        self.assertEqual(list(projected), [(2, 2)])
+        self.assertEqual(projected[2, 2][0]["displaced"]["matched"], [(8, 2)])
+        self.assertFalse(slot_probes(sources, shifted, [("e", (6, 2, 2), None, None)], version=3))
+        view[4][10] = 0
+        self.assertFalse(slot_probes(sources, shifted, [], version=3))
         frame[4][10] = 0
         self.assertFalse(slot_probes(sources, live, [], version=2))
         offer = dict(source="intervention", reason="probe_visible_object", question="b", control=False,
