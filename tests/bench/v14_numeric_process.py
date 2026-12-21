@@ -2112,6 +2112,17 @@ def recovery_question_vote(claim, q, result, before, boxes, raw, scoped, *, join
     return "established" if raw==expected else "refuted"
 
 
+def _independent_pixel(claim, operand, expected):
+    if expected is None:
+        return False
+    if operand[0] != "part":
+        return True
+    parts, index, point = claim["claims"], operand[1]-1, operand[2][1:3]
+    return point not in claim["overlap"] and not any(
+        i != index and part["unbound"] and part["source_color"] == parts[index]["source_color"]
+        for i, part in enumerate(parts))
+
+
 def checked_endpoint_windows(decision, check, prediction, event, prior, response, earlier, *, support_questions=False):
     """Bind endpoint ports to dispatch and independently read the original ordered frames."""
     task = decision.get("public_relation_task") or {}
@@ -2184,6 +2195,8 @@ def checked_endpoint_windows(decision, check, prediction, event, prior, response
                 raw, measured = read_endpoint_port(q, before, frames[stage], at(-1), at(stage))
             else:
                 raw, measured = None, None
+            if window == "indexed" and 0 <= stage < len(frames) and r.get("observation_reason") == "missing_phase":
+                raise ValueError("Existing endpoint phase was reported missing")
             if r.get("observable") is True or applicable:
                 if (r.get("raw_value") != raw or r.get("observable") != (raw is not None) or
                         q.get("variable") and r.get("observed_value") != measured):
@@ -2205,13 +2218,19 @@ def checked_endpoint_windows(decision, check, prediction, event, prior, response
                     recovery = joint_recovery_ports(claim, before)
                 question_vote=recovery_question_vote(claim,q,r,before,at(-1),raw,
                     trial.get("numeric_applicability","proven")=="proven", joint=recovery)
+            elif support and op[0] == "pixel" and window == "indexed" and stage >= len(frames):
+                # A short receipt (including a terminal one) proves the phase
+                # absent. The dispatched port remains in the denominator.
+                if (type(stage) is not int or q.get("independent") is not _independent_pixel(claim, operand, expected)
+                        or r.get("observation_reason") != "missing_phase" or r.get("observable") is not False
+                        or r.get("independent") is not False or r.get("applicability") != "unknown"
+                        or r.get("raw_value", False) is not None or r.get("raw_effect", False) is not None
+                        or r.get("observed_value") is not None or r.get("status") != "unresolved"
+                        or r.get("joint_status") != "unresolved"):
+                    raise ValueError("Missing endpoint phase has a fabricated reading or vote")
+                question_vote = "unresolved"
             elif support and window != "recovery" and continuous and raw is not None and op[0] == "pixel" and r.get("observable") is True:
-                independent = expected is not None
-                if operand[0] == "part":
-                    parts, index = claim["claims"], operand[1] - 1
-                    independent = independent and op[1:3] not in claim["overlap"] and not any(
-                        i != index and part["unbound"] and part["source_color"] == parts[index]["source_color"]
-                        for i, part in enumerate(parts))
+                independent = _independent_pixel(claim, operand, expected)
                 if r["independent"] is not independent or q["independent"] is not independent:
                     raise ValueError("Endpoint support changed its joint independence")
                 use = expected is not None and trial.get("numeric_applicability", "proven") == "proven"

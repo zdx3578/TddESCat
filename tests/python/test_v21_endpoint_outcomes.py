@@ -8,7 +8,7 @@ from tests.bench.v14_numeric_process import checked_endpoint_windows, digest
 
 
 class EndpointOutcomes(unittest.TestCase):
-    def verify(self, forecasts, result):
+    def verify(self, forecasts, result, *, mutate=None):
         action = {"id": 4}
         event = dict(action=action, before_ref="before", event_id="after")
         prior = dict(game_id="test", guid="session", available_actions=[4], frame=[[[1]]],
@@ -29,10 +29,17 @@ class EndpointOutcomes(unittest.TestCase):
                          frame_index=phase)
             trials.append(dict(key=key, version=key, reads=["before"], expected=claim, signature=key,
                                query_refs=[query]))
-            raw = response["frame"][phase][0][0]
-            reading = dict(query, observable=True, event="after", applicability="applicable",
-                           raw_value=raw, raw_effect=raw == expected,
-                           agreement="established" if raw == expected else "refuted")
+            if phase >= len(response["frame"]):
+                reading = dict(query, observable=False, event="after", applicability="unknown",
+                               independent=False, raw_value=None, raw_effect=None, observation_reason="missing_phase",
+                               agreement="unresolved", status="unresolved", joint_status="unresolved")
+            else:
+                raw = response["frame"][phase][0][0]
+                reading = dict(query, observable=True, event="after", applicability="applicable",
+                               raw_value=raw, raw_effect=raw == expected,
+                               agreement="established" if raw == expected else "refuted")
+            if mutate:
+                reading.update(mutate)
             checks.append(dict(key=key, version=key, queries=[reading]))
         reason = "test_endpoint_transform"
         subject = [reason, [4, -1, -1], [trial["key"] for trial in trials]]
@@ -56,6 +63,22 @@ class EndpointOutcomes(unittest.TestCase):
                 self.verify(forecasts, ("pending", "requires_further_evidence"))
                 with self.assertRaisesRegex(ValueError, "contradicts its own public observations"):
                     self.verify(forecasts, ("resolved", "distinguished_predictions"))
+
+    def test_missing_frame_requires_explicit_unresolved_evidence(self):
+        pending = ("pending", "requires_further_evidence")
+        resolved = ("resolved", "distinguished_predictions")
+        self.verify([(0, 9), (3, 10)], pending)
+        self.verify([(3, 9), (3, 10)], pending)
+        self.verify([(0, 9), (0, 10), (3, 10)], resolved)
+        with self.assertRaisesRegex(ValueError, "contradicts its own public observations"):
+            self.verify([(3, 9), (3, 10)], resolved)
+        for field, value in (("observable", True), ("independent", True), ("raw_effect", False), ("raw_value", 10),
+                             ("applicability", "applicable"), ("observation_reason", "observed"),
+                             ("status", "established"), ("joint_status", "resolved"), ("agreement", "refuted")):
+            with self.subTest(field=field), self.assertRaises(ValueError):
+                self.verify([(3, 10)], pending, mutate={field: value})
+        with self.assertRaisesRegex(ValueError, "reported missing"):
+            self.verify([(2, 10)], pending, mutate=dict(observation_reason="missing_phase"))
 
     def test_opposing_forecasts_for_one_frame_do_resolve(self):
         forecasts = [(0, 9), (0, 10)]
