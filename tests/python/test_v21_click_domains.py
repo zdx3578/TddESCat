@@ -47,6 +47,21 @@ class TestClickDomains(unittest.TestCase):
         self.assertEqual(p["status"], "unseen")
         self.assertEqual(p["domain"]["reason"], "new_form")
 
+    def test_withdraw_only_domain_membership(self):
+        before = predict(self.mixed, version=42)
+        masked = predict(self.mixed, version=42, domain_excluded={"3"})
+        self.assertEqual(masked["domain"]["reason"], "uniform")
+        self.assertEqual(masked["domain"]["events"], ["1", "2"])
+        self.assertEqual(before["parts"], masked["parts"])
+        self.assertEqual(before["scope"], masked["scope"])
+        self.assertEqual(predict(self.mixed, version=42), before)
+        held = self.paid + [("3", (6, 12, 4), screen(2), screen(2))]
+        self.assertEqual(predict(held, 18, version=42, domain_excluded={"3"})["domain"]["reason"], "uniform")
+        self.assertEqual(predict(held, 18, version=42, domain_excluded={"future"})["domain"]["reason"], "new_form")
+        self.assertEqual(predict(self.mixed, 18, version=42, domain_excluded={"3"}),
+                         predict(self.mixed, 18, version=42))
+        self.assertNotIn("domain", predict(self.mixed, version=42, domain_excluded={"1", "3"}))
+
     def test_writes_and_temporary_changes(self):
         clocks = predict(self.mixed, version=42)["parts"]
         a, b = self.paid[0][2:]

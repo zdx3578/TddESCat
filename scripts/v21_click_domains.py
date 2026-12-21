@@ -41,8 +41,10 @@ def minimal_keys(rows, quiet):
     return sorted(result)
 
 
-def click_domain(history, current, command, clocks):
-    samples = [(len(history)-i, *row) for i, row in enumerate(history) if row[1][0] == 6]
+def click_domain(history, current, command, clocks, *, excluded=()):
+    # The excluded receipt still advances time. Never compact before indexing.
+    samples = [(len(history)-i, *row) for i, row in enumerate(history)
+               if row[1][0] == 6 and row[0] not in excluded]
     if len(samples) < 2:
         return None
     flags = [contact_residual(a, b, clocks, offset) == (0, 0) for offset, _, _, a, b in samples]
@@ -50,8 +52,8 @@ def click_domain(history, current, command, clocks):
         return None
     base = dict(events=[r[1] for r in samples], quiet=flags)
     if all(flags):
-        _, prev, old, after = history[-1]
-        if prev[0] == 6 and old.pixels == after.pixels == current.pixels:
+        last, prev, old, after = history[-1]
+        if last not in excluded and prev[0] == 6 and old.pixels == after.pixels == current.pixels:
             a, b = readings(current, prev), readings(current, command)
             if (a and b and a[0] == b[0] and a != b
                     and all(readings(s, k) != b for _, _, k, s, _ in samples)):

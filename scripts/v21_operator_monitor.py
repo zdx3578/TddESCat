@@ -192,7 +192,7 @@ def reopen(arb, offers, ranked, priority, resumed):
     return sorted({q for q, n in eligible if n == minimum})
 
 
-def review_forecasts(rows, arb, selected, trace):
+def review_forecasts(rows, arb, selected, trace, *, domain_excluded=()):
     """Rebuild the unissued arms on the same pre-action input. Slot zero is the issued command."""
     from scripts.v21_response_operator import forecast
 
@@ -213,7 +213,8 @@ def review_forecasts(rows, arb, selected, trace):
                     and reported["changed_question"] is (before["question"] != choice["question"]),
                     "Earlier action or question changed")
         if original not in slots:
-            prediction = forecast(trace[0], selected["before"], trace[1], original, version=selected["version"])
+            prediction = forecast(trace[0], selected["before"], trace[1], original, version=selected["version"],
+                                  domain_excluded=domain_excluded)
             alternatives.append(dict(prediction=prediction, judgment=judge(rows, prediction), unissued_outcome=None))
             slots[original] = len(alternatives)
         decisions.append(dict(cause=key, question=before["question"], selected=choice["question"], slot=slots[original]))

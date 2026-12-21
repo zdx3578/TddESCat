@@ -120,20 +120,25 @@ def read_state(graph, blob):
     return ledger, set(invalid), run["enforce_ordinary_closure"] and not run["diagnosis_final"]
 
 
-def check_projection(plan, epoch, ledger, invalid, load):
+def projection_modifier(prior, withdrawn, load):
+    """Select the actual available parent even if the original input needed no lookup."""
     from scripts.v21_modifier_publication import state
 
+    parent = active_lineage(prior, withdrawn, load)
+    if parent["generator"]["definition"] == original()["generator"]["definition"]:
+        eligible = state(parent, prior, withdrawn)
+        if eligible["active"]["claims"] and withdrawn.isdisjoint(eligible["reads"]):
+            return eligible["active"]
+    return None
+
+
+def check_projection(plan, epoch, ledger, invalid, load):
     from scripts.v21_operator_projection import replay_modifiers, representative
 
     require(epoch and plan["epoch"] == epoch, "Operator projection read a different dispatch epoch")
 
     def bind(withdrawn):
-        parent = active_lineage(prior, withdrawn, load)
-        if parent["generator"]["definition"] == original()["generator"]["definition"]:
-            eligible = state(parent, prior, withdrawn)
-            if eligible["active"]["claims"] and withdrawn.isdisjoint(eligible["reads"]):
-                return eligible["active"]
-        return None
+        return projection_modifier(prior, withdrawn, load)
 
     active = None
     rows = [r["columns"] for r in plan["call"]["answer"]["requirements"]]

@@ -459,7 +459,7 @@ include("SweepProbes.jl")
 include("OperatorMonitor.jl")
 include("ClickDomains.jl")
 
-function freeze_response_operator(trials,before,frame,action;route=true,contacts=true,companions=true,rank_duration=true,repaint=true,shared_clock=true,reversible=true,placement=true,domains=true,previous_repaint=nothing,index=IdDict())
+function freeze_response_operator(trials,before,frame,action;route=true,contacts=true,companions=true,rank_duration=true,repaint=true,shared_clock=true,reversible=true,placement=true,domains=true,domain_excluded=(),previous_repaint=nothing,index=IdDict())
     command=action_key(action)
     prefix=response_sources(trials,before,command;all_commands=true)
     ids=filter(i->action_key(trials[i].action)==command,prefix)
@@ -499,7 +499,7 @@ function freeze_response_operator(trials,before,frame,action;route=true,contacts
     domain=nothing
     if domains && command[1]==6 && isempty(ids) && isnothing(phase) &&
         !isempty(parts) && all(p->p.kind=="clock",parts)
-        domain=click_domain(rows,frame,command,parts)
+        domain=click_domain(rows,frame,command,parts;excluded=domain_excluded)
         scope=domain_sources(domain)
     end
     sites=Set{Pixel}()

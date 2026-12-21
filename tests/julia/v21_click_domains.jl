@@ -37,6 +37,16 @@ using Test,TddESCat
     @test predict(held,18).domain.reason=="new_form"
     @test predict(held,18).status=="unseen" && predict(held,18;domains=false).status=="forecast"
 
+    # Masking the negative leaves the same clock and the same positive
+    # support but removes the need for a distinguishing column.
+    without=predict(mixed,12;domain_excluded=("e3",))
+    @test without.domain.reason=="uniform" && without.domain.events==["e1","e2"]
+    @test p.scope==without.scope && p.parts==without.parts && p.domain!=without.domain
+    @test predict(mixed,12)==p
+    @test predict(held,18;domain_excluded=("e3",)).domain.reason=="uniform"
+    @test predict(held,18;domain_excluded=("future",)).domain.reason=="new_form"
+    @test predict(mixed,18;domain_excluded=("e3",))==predict(mixed,18)
+    @test !hasproperty(predict(mixed,12;domain_excluded=("e1","e3")),:domain)
     clocks=filter(t->t.kind=="clock",p.parts)
     rows=T.response_timeline(mixed,1:3,IdDict())
     @test T.strip_contact(rows[1],[clocks;clocks],3)

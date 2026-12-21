@@ -305,7 +305,8 @@ def translate(history, rows, current, key, delta):
 
 
 def forecast(history, before, screen, command, *, route=True, contacts=True, companion=True, rank_duration=True,
-             repaint=True, shared_clock=True, inverse=True, placement=True, domains=True, transfer=True, version=1):
+             repaint=True, shared_clock=True, inverse=True, placement=True, domains=True, transfer=True, version=1,
+             domain_excluded=()):
     """Version declares available mechanisms. An ablation disables only its own mechanism."""
     rank_duration = version >= 15 and rank_duration
     rows = [row for row in history if row[1] == command and 1 <= command[0] <= 6]
@@ -353,7 +354,7 @@ def forecast(history, before, screen, command, *, route=True, contacts=True, com
         companions.extend(parts, history, screen)
     if (version >= 42 and domains and command[0] == 6 and not rows and extra["phase"] is None
             and parts and all(p["kind"] == "clock" for p in parts)):
-        domain = click_domain(history, screen, command, parts)
+        domain = click_domain(history, screen, command, parts, excluded=domain_excluded)
         extra["scope"] = domain_sources(domain)
         if domain is not None:
             extra["domain"] = domain

@@ -24,8 +24,10 @@ function strip_contact(row,clocks,offset)
         sum(w->length(w.edits)÷4,row.pattern.windows;init=0)==row.changes
 end
 
-function click_domain(rows,frame,command,clocks)
-    ids=findall(r->r.command[1]==6,rows)
+# A withdrawal concerns only membership in the training set. Absolute
+# clock offsets, the last paid command and all other consumers stay put.
+function click_domain(rows,frame,command,clocks;excluded=())
+    ids=findall(r->r.command[1]==6 && r.event_id ∉ excluded,rows)
     length(ids)>=2 || return nothing
     quiet=[strip_contact(rows[i],clocks,length(rows)-i+1) for i in ids]
     sources=findall(quiet)
@@ -35,7 +37,7 @@ function click_domain(rows,frame,command,clocks)
         # Direct matched comparison. The previous unchanged image gives
         # no evidence for a *different* form in the same ink on that image.
         r=last(rows)
-        if r.command[1]==6 && r.before==frame && r.after==frame
+        if r.event_id ∉ excluded && r.command[1]==6 && r.before==frame && r.after==frame
             a=contact_readings(frame,r.command)
             b=contact_readings(frame,command)
             if !isnothing(a) && !isnothing(b) && first(a)==first(b) && a!=b &&
