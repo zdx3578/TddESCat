@@ -224,7 +224,7 @@ function receipt_dispatch_inputs(record, content, before, prediction, choice)
                  "history_prediction", "context_coverage", "click_binding_domain", "public_relation_task", "adopted_proofs",
                  "control_experiment_sources", "effect_choice_rechecks", "effect_control_alternatives",
                  "effect_control_primary", "window_preservation", "window_construction_request", "visual_preparation", "construction_use_lineage",
-                 "abstract_query_obligations", "discovery_obligations", "discovery_offers", "query_batch", "receipt_dimensions", "response_operator")
+                 "abstract_query_obligations", "discovery_obligations", "discovery_offers", "query_batch", "receipt_dimensions", "response_operator", "operator_judgment")
     compact = content isa AbstractString
     chosen=(;choice.action,choice.source,choice.question,choice.control)
     hasproperty(choice,:receipt_goal) && (chosen=merge(chosen,(;choice.receipt_goal)))
@@ -1369,6 +1369,10 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
     if haskey(decision_record,"response_operator")
         check_record["response_operator"]=settle_response_operator(decision_record["response_operator"],
             entry,resulting,after_regions.pattern)
+        if haskey(decision_record,"operator_judgment")
+            check_record["operator_judgment"]=settle_operator_judgment(decision_record["operator_judgment"],
+                check_record["response_operator"],after_regions.pattern,item.action)
+        end
     end
     if haskey(decision_record,"receipt_dimensions")
         check_record["receipt_dimensions"]=settle_receipt_dimensions(decision_record["receipt_dimensions"],
@@ -1448,6 +1452,10 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
     preserved=get(decision_record,"window_preservation",nothing)
     if !isnothing(preserved)
         check_record["window_preservation_feedback"]=preservation_outcome(preserved,control_answers_by_question,obs,resulting.observation)
+        if haskey(check_record,"operator_judgment")
+            check_record["preservation_comparison"]=preservation_comparison(preserved,
+                check_record["window_preservation_feedback"])
+        end
     end
     waiting=get(ticket,:window_history_wait,nothing)
     isnothing(waiting) || (check_record["window_history_wait"]=waiting)
@@ -1486,6 +1494,8 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
         (;results...,effect_trace,check=stored_check,required_open,continuations,
             required_program,required_recovered_programs,open_limits=limits)
     end
+    haskey(check_record,"operator_judgment") &&
+        observe_operator!(state.operator_monitor,check_record["operator_judgment"])
     knowledge.receipt = after_regions
     attempts[action_key(item.action)] = get(attempts,action_key(item.action),0) + 1
     append_command_history!(history,entry,resulting)

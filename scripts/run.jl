@@ -49,6 +49,8 @@ function resume_session(config,public_dir)
             error("Cannot resume a different endpoint history protocol")
         get(session,"receipt_dimensions_version",nothing)===TddESCat.RECEIPT_DIMENSIONS_VERSION ||
             error("Cannot resume a different receipt dimension protocol")
+        get(session,"operator_monitor_version",nothing)===TddESCat.OPERATOR_MONITOR_VERSION ||
+            error("Cannot resume a different operator monitor")
         get(session,"response_operator_version",nothing)===TddESCat.RESPONSE_OPERATOR_VERSION ||
             error("Cannot resume a different response operator protocol")
         get(session,"permutation_plan_version",nothing)===TddESCat.PERMUTATION_PLAN_VERSION ||
@@ -140,6 +142,7 @@ function capture(config, public_dir; supervised=false, collect_only=false)
                 "endpoint_history_version"=>TddESCat.ENDPOINT_HISTORY_VERSION,
                 "receipt_dimensions_version"=>TddESCat.RECEIPT_DIMENSIONS_VERSION,"click_query_version"=>1,
                 "response_operator_version"=>TddESCat.RESPONSE_OPERATOR_VERSION,
+                "operator_monitor_version"=>TddESCat.OPERATOR_MONITOR_VERSION,
                 "slot_probe_version"=>TddESCat.SLOT_PROBE_VERSION,
                 "permutation_plan_version"=>TddESCat.PERMUTATION_PLAN_VERSION,
                 "method_pair_version"=>TddESCat.METHOD_PAIR_VERSION,

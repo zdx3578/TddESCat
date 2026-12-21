@@ -47,9 +47,14 @@ def verify(public, rows, last_command):
                 counts["contacts"] += 1
                 counts["contact_" + no_contacts["status"] + "_to_" + row["check"]["status"]] += 1
             require(encoded(no_contacts) == encoded(row["contact_removed"]), "Invalid contact ablation")
-        history.verify(dict(response_operator_version=prediction["version"]),
-                       dict(query_batch=dict(transfer=False), response_operator=prediction),
-                       dict(response_operator=row["check"]), event, prior, response)
+        session = dict(response_operator_version=prediction["version"])
+        decision = dict(query_batch=dict(transfer=False), response_operator=prediction)
+        check = dict(response_operator=row["check"])
+        if prediction["version"] >= 9:
+            session["operator_monitor_version"] = 1
+            decision["operator_judgment"] = row["judgment"]
+            check["operator_judgment"] = row["feedback"]
+        history.verify(session, decision, check, event, prior, response)
         prior = response
         counts[row["check"]["status"]] += 1
         counts["settlement_differences"] += int(row["check"] != row["alternative"])

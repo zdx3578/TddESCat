@@ -17,7 +17,7 @@ const COGNITIVE_TYPES = let
         EffectModel FramePatch ClickBinding JointMechanism ActiveMechanism OnlineKnowledge PublicTrial
         JointTrialAssessment ProjectionTrial ProjectionScope ProjectionMemory EffectConfirmationGroup FrozenReceiptClaims SharedReceiptClaims
         EffectConfirmationState EffectSeries EffectComparisons ExperimentSchedule PublicFrontier BindingMethodState
-        RelationHistoryScope FrontierRoute FrontierBranchRoute InterventionMemory RelationSample RelationAgenda RelationProducer
+        RelationHistoryScope FrontierRoute FrontierBranchRoute OperatorMonitor InterventionMemory RelationSample RelationAgenda RelationProducer
         OutcomeRelationWitness RelationUseIndex TransitionMemory TransitionCandidate EndpointTransform
         EdgeTransform EdgeExpression SupportTransform JointSupportTransform SupportFrontier SupportRelationSearch SlotSearch EdgeDisplacement SlotTransfer TransitionCondition OutcomeIncidence
         ScalarEffect ScalarProgram ScalarFrontier FrozenProofColumn FrozenReadColumn ServiceRound InterventionClosure SpatialLearning ObservedMove MotionContext

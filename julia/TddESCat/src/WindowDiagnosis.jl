@@ -98,6 +98,12 @@ function diagnosis_intervention(store,event,state,progress;version=1,reference_v
     proof=parse_json(String(read_blob(store,verdict.proof)))
     proof["event"]==ref && proof["check"]==check_digest && proof["verdict"]==verdict.verdict ||
         error("Window diagnosis changed the original adjudication")
+    if haskey(check,"operator_judgment")
+        record=check["operator_judgment"]
+        get(proof,"window_request_feedback",Dict())["operator"]==record && record["event"]==ref ||
+            error("Window changed the adjudicated operator judgment")
+        result=merge(result,(operator_judgment=record,))
+    end
     learning=get(proof,"learning",nothing)
     if !isnothing(learning) && learning["version"]==2
         learning["event"]==ref || error("Window diagnosis changed the original learning event")
@@ -300,6 +306,18 @@ function preservation_outcome(frozen,results,obs,after)
         changed=review.baseline!=review.winner,source_outside=q.source_outside)
 end
 
+# Keep predictions conditional on the actual two plans. Only the issued
+# one can acquire a menu observation or an independent control result.
+function preservation_comparison(frozen,feedback)
+    review=frozen.review
+    function forecast(action)
+        reading=only(filter(r->r.action==action,review.readings))
+        return (;action,reading.states,reading.missing)
+    end
+    return (;version=1,baseline=forecast(review.baseline),selected=forecast(review.winner),
+        feedback,unissued_outcome=nothing)
+end
+
 function diagnosis_construction_requests(state,interventions,window)
     bank=state.knowledge.constructions
     isempty(bank.queue) && return NamedTuple[]
@@ -471,8 +489,23 @@ function finalized_window_request_feedback(store,finished)
     blob_path(store,check_seal)
     if haskey(proof,"window_request_feedback")
         summary=proof["window_request_feedback"]
-        proof["stage"]=="event_fit" && proof["necessary_complete"]===true && summary["version"] in (1,2) ||
+        proof["stage"]=="event_fit" && proof["necessary_complete"]===true && summary["version"] in (1,2,3) ||
             error("Invalid window request feedback proof")
+        if summary["version"]==3 && !isnothing(summary["preservation"])
+            # Only an addressed comparison needs this second read. Bind
+            # both forecasts to their sealed feedback before consumption.
+            event=read_json(store_path(store,"events",finished.event*".json"))
+            raw=read(store_path(store,"checks",event["command_ref"]*".json"),String)
+            content_hash(raw)==check_seal || error("Changed preservation receipt")
+            check=parse_json(raw)
+            check["event_ref"]==finished.event && check["preservation_comparison"]==summary["preservation"] &&
+                check["window_preservation_feedback"]==summary["preservation"]["feedback"] ||
+                error("Detached preservation comparison")
+            return (;construction=window_feedback_outcome(summary["construction"]),
+                history=window_feedback_outcome(summary["history"]),
+                preservation=merge(window_feedback_outcome(summary["preservation"]["feedback"]),
+                    (comparison=summary["preservation"],)))
+        end
         return (;construction=window_feedback_outcome(summary["construction"]),
             history=window_feedback_outcome(summary["history"]),
             preservation=window_feedback_outcome(get(summary,"preservation",nothing)))
@@ -504,8 +537,10 @@ function settled_diagnosis_requests(store,progress,old;preservation_feedback_ver
                 end
                 request=pop!(outstanding,id,nothing)
                 !isnothing(request) && request["owner"]==owner || error("Diagnosis consumed an unavailable request")
-                push!(consumed,(;id,window=request["window"],owner,event=finished.event,
-                    verdict=finished.verdict,proof=finished.proof,status=feedback.status))
+                item=(;id,window=request["window"],owner,event=finished.event,
+                    verdict=finished.verdict,proof=finished.proof,status=feedback.status)
+                hasproperty(feedback,:comparison) && (item=merge(item,(;feedback.comparison)))
+                push!(consumed,item)
             end
         end
     end

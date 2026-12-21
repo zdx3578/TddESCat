@@ -11341,6 +11341,8 @@ def checked_history_protocol_learning(changes, decision, check, event, verified_
 
 def checked_window_request_feedback(check, proof):
     if "window_request_feedback" not in proof:
+        if "operator_judgment" in check:
+            raise ValueError("Operator judgment missing from event fit")
         return
     preserve = "window_preservation_feedback" in check
     expected = {"version": 2 if preserve else 1}
@@ -11350,8 +11352,14 @@ def checked_window_request_feedback(check, proof):
                                 not all(isinstance(row.get(key), str) for key in ("id", "status"))):
             raise ValueError("Original check lacks the window request feedback identity or status")
         expected[owner] = None if row is None else {key: row[key] for key in ("id", "status")}
+    if "operator_judgment" in check:
+        if preserve != ("preservation_comparison" in check):
+            raise ValueError("Original check lacks the preservation comparison")
+        expected.update(version=3, preservation=check.get("preservation_comparison"), operator=check["operator_judgment"])
+    elif "preservation_comparison" in check:
+        raise ValueError("Unbound preservation comparison")
     summary = proof["window_request_feedback"]
-    if summary != expected or type(summary["version"]) is not int:
+    if json.dumps(summary, sort_keys=True) != json.dumps(expected, sort_keys=True):
         raise ValueError("Window request feedback proof differs from the original check")
 
 

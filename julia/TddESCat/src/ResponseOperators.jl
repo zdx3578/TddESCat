@@ -1,7 +1,7 @@
 # Observational hypotheses for the next FINAL public image. Never a
 # control grant. The primitive programs are proposed from actual edits and
 # rebound on current components. Preserve every earlier counterexample.
-const RESPONSE_OPERATOR_VERSION=8
+const RESPONSE_OPERATOR_VERSION=9
 const ResponseBox=NTuple{5,Int} # screen x, y, width, height, colour
 const ResponseWrite=NTuple{4,Int} # x, y, old, new
 
@@ -444,6 +444,7 @@ include("StrokeClocks.jl")
 include("ResponseComposites.jl")
 include("PermutationEffects.jl")
 include("ContactGuards.jl")
+include("OperatorMonitor.jl")
 
 function freeze_response_operator(trials,before,frame,action;route=true,contacts=true,index=IdDict())
     command=action_key(action)

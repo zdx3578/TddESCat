@@ -9,6 +9,7 @@ from functools import cached_property
 
 from scripts.v14_public_prefix import continuous_history, receipt_boundary
 from scripts.v20_target_audit import require
+from scripts.v21_operator_monitor import OperatorMonitorAudit
 from scripts.v21_read_routing import paid_rows, slot_route
 from scripts.v21_receipt_dimensions import encoded
 from scripts import v21_response_clocks as clocks
@@ -381,17 +382,19 @@ def settle(prediction, event, prior, response):
 class OperatorAudit:
     def __init__(self):
         self.history = []
+        self.monitor = OperatorMonitorAudit()
 
     def verify(self, session, decision, check, event, prior, response):
         key = "response_operator"
         version = session.get(key+"_version")
         if key+"_version" in session:
-            require(type(version) is int and version in (1, 2, 3, 4, 5, 6, 7, 8), "Invalid response operator version")
+            require(type(version) is int and version in (1, 2, 3, 4, 5, 6, 7, 8, 9), "Invalid response operator version")
         required = version is not None and "query_batch" in decision and not decision["query_batch"]["transfer"]
         require((key in decision) == required and (key in check) == required, "Missing or unbound response operator")
         if version is None or self.history and self.history[-1][0] != event["before_ref"]:
             self.history.clear()
         if version is None:
+            self.monitor.verify(session, decision, check, event, prior, response, required)
             return
         a = event["action"]
         command = (a["id"], a.get("x", -1), a.get("y", -1))
@@ -401,6 +404,7 @@ class OperatorAudit:
             require(encoded(hypothesis) == encoded(decision[key]), "Changed response operator or historical reads")
             require(encoded(settle(hypothesis, event, prior, response)) == encoded(check[key]),
                     "Wrong response effect, boundary or support")
+        self.monitor.verify(session, decision, check, event, prior, response, required)
         if continuous_history(event, prior, response):
             after = Screen(response["frame"][-1])
             if version >= 2 and len(response["frame"]) > 1:

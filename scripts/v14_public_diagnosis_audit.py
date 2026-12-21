@@ -196,7 +196,7 @@ def checked_preservation_consumer(action, requests):
     if candidates and not arb["ranking_verified"]:
         raise ValueError("An active preservation question lost its frozen policy comparison")
     if review is None:
-        if frozen is not None or feedback is not None:
+        if frozen is not None or feedback is not None or audit.get("preservation_comparison") is not None:
             raise ValueError("A preservation outcome has no original comparison")
         return None
     choice = arb["choice"]
@@ -219,7 +219,17 @@ def checked_preservation_consumer(action, requests):
         raise ValueError("A preservation question changed its original joint outcome")
     external = {p["question"] for p in audit["verified_grants"]}
     verified = item["verified"] and all(r["question"] in external for r in request["requirements"])
-    return dict(owner="preservation", event=action["event"], step=action["step"], verified=verified, **feedback)
+    result = dict(owner="preservation", event=action["event"], step=action["step"], verified=verified, **feedback)
+    if audit.get("operator_judgment") is not None:
+        def forecast(key):
+            row, = [r for r in review["readings"] if r["action"] == review[key]]
+            return dict(action=row["action"], states=row["states"], missing=row["missing"])
+        pair = dict(version=1, baseline=forecast("baseline"), selected=forecast("winner"),
+                    feedback=feedback, unissued_outcome=None)
+        if canonical(pair) != canonical(audit.get("preservation_comparison")):
+            raise ValueError("Changed original or revised preservation prediction")
+        result["comparison"] = pair
+    return result
 
 
 def checked_window_consumer(action, requests, *, require_feedback=False):
@@ -269,8 +279,11 @@ def sealed_window_readings(public, action, proof_ref):
     for owner in ("construction", "history", "preservation"):
         answer = check.get(f"window_{owner}_feedback")
         if answer is not None:
-            yield dict(owner=owner, id=answer["id"], status=answer["status"], window=answer["window"],
-                       event=action["event"], step=action["step"], verified=False, source="sealed_check")
+            result = dict(owner=owner, id=answer["id"], status=answer["status"], window=answer["window"],
+                          event=action["event"], step=action["step"], verified=False, source="sealed_check")
+            if owner == "preservation" and "preservation_comparison" in check:
+                result["comparison"] = check["preservation_comparison"]
+            yield result
 
 
 def checked_diagnosis_consumptions(body, requests, unpublished, order, cutoff):
@@ -967,6 +980,8 @@ def compare_runtime_diagnosis(public, snapshot, report):
                 event = action["event"]
                 unpublished[key] = (verdict["manifest"], dict(id=key, owner=request["owner"], window=request["window"],
                     event=event, proof=verdict["proof"], verdict=outcomes[event], status=read["status"]))
+                if "comparison" in read:
+                    unpublished[key][1]["comparison"] = read["comparison"]
                 scope["consumers"].append(read)
                 del available[key]
         if variants:
@@ -1036,7 +1051,11 @@ def compare_runtime_diagnosis(public, snapshot, report):
                     if (action["event"] in adjudicated and checked is not None
                             and row.get("history_wait") != checked.get("window_history_wait")):
                         raise ValueError("Runtime diagnosis changed the recorded waiting decision")
+                    if action["event"] not in adjudicated and "operator_judgment" in row:
+                        raise ValueError("Used a later operator judgment before adjudication")
                     if action["event"] in adjudicated and checked is not None:
+                        if canonical(row.get("operator_judgment")) != canonical(checked.get("operator_judgment")):
+                            raise ValueError("Window operator feedback differs from the original receipt")
                         if session.get("recursive_discovery_version", 0) >= 5:
                             answers[action["event"]] = checked_effect_query_table(
                                 row, checked, action=action, reference_version=reference_version)

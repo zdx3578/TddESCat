@@ -768,6 +768,11 @@ function summarize_window_request_feedback(check)
         construction=window_feedback_outcome(get(check,"window_construction_feedback",nothing)),
         history=window_feedback_outcome(get(check,"window_history_feedback",nothing)))
     preserved=window_feedback_outcome(get(check,"window_preservation_feedback",nothing))
+    if haskey(check,"operator_judgment")
+        pair=get(check,"preservation_comparison",nothing)
+        isnothing(pair)==isnothing(preserved) || error("Incomplete preservation comparison")
+        return merge(summary,(version=3,preservation=pair,operator=check["operator_judgment"]))
+    end
     return isnothing(preserved) ? summary : merge(summary,(version=2,preservation=preserved))
 end
 
