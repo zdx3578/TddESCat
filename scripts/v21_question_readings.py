@@ -149,3 +149,65 @@ def pending_concrete_effect(contract, decision, event, prediction, endpoints):
     elif contract["queries"] or any(p.get("question") == key for p in decision["adopted_proofs"]):
         return None
     return "pending", "requires_further_evidence" if contract["queries"] else "needs_observation"
+
+
+def established_joint_ports(trial, readings, before, frame):
+    """Prove one complete joint observation without granting any new independent votes.
+
+    A shared pixel can be settled by a successful conjunction even though it
+    cannot separate the participating roles. Rebuild the physical ports and all
+    their aliases from the parts. An unbound, contradictory or partially read
+    conjunction cannot justify any of these dependent votes.
+    """
+    from collections import Counter, defaultdict
+
+    claim = trial["expected"]
+    if (claim["kind"] != "joint_support" or trial.get("joint_applicable", True) is not True
+            or trial.get("numeric_applicability", "proven") != "proven" or claim["conflict"]
+            or claim["conflicts"] or claim["pending"] or not claim["claims"]):
+        raise ValueError("Dependent vote lacks a complete applicable joint claim")
+    writers = Counter()
+    aliases = defaultdict(list)
+    for index, part in enumerate(claim["claims"], 1):
+        if (part["kind"] != "support_transform" or part["unbound"] or part["missing"]
+                or not part["cells"] or part["total"] != part["known"] or part["known"] != len(part["cells"])):
+            raise ValueError("Dependent vote borrowed an incomplete joint role")
+        seen = set()
+        for x, y, positive, ink in part["cells"]:
+            if ((x, y) in seen or not 0 <= y < len(before) or not 0 <= x < len(before[y])
+                    or before[y][x] != part["source_color"] or positive not in (0, 1)
+                    or not 0 <= y < len(frame) or not 0 <= x < len(frame[y])
+                    or (frame[y][x] == ink) != bool(positive)):
+                raise ValueError("Joint role disagrees with a required pixel")
+            seen.add((x, y))
+            writers[x, y] += 1
+            aliases[x, y, positive, part["query_color"], ink].append(index)
+    overlap = sorted([x, y] for (x, y), count in writers.items() if count > 1)
+    if (claim["overlap"] != overlap or claim["write_set"] != sorted(map(list, writers))
+            or claim["known"] != len(writers) or claim["total"] != len(writers)):
+        raise ValueError("Joint role changed its physical writes or overlap")
+    ports = set()
+    phase = claim.get("frame_index", -1)
+    for q in trial["query_refs"]:
+        if q["window"] == "recovery":
+            continue
+        operand = q["operand"]
+        if operand[0] != "part" or operand[2][0] != "pixel":
+            raise ValueError("Complete joint role has an unbound port")
+        _, x, y, positive, color = operand[2]
+        owners = aliases.pop((x, y, positive, color, q["expected"]), None)
+        ref = q["query_ref"]
+        row = readings.get(ref, {})
+        if (not owners or ref in ports or operand[1] != owners[0] or q.get("aliases") != owners
+                or row.get("aliases") != owners or q["phase"] != phase
+                or q["window"] != ("final" if phase == -1 else "indexed")
+                or q["independent"] is not (writers[x, y] == 1)
+                or row.get("independent") is not q["independent"] or row.get("joint_status") != "established"
+                or row.get("observable") is not True or row.get("applicability") != "applicable"
+                or row.get("raw_value") != frame[y][x] or row.get("raw_effect") is not True
+                or row.get("agreement") != "established"):
+            raise ValueError("Joint pixel is missing or has inconsistent owners or readings")
+        ports.add(ref)
+    if aliases:
+        raise ValueError("Joint result omitted a required pixel")
+    return ports

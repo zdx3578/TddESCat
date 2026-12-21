@@ -2117,6 +2117,7 @@ def checked_endpoint_windows(decision, check, prediction, event, prior, response
         if known and frozen.get("endpoint-" + trial["key"]) != claim:
             raise ValueError("Endpoint expectation differs from the frozen prediction")
         results = {r["query_ref"]: r for r in responses.get(identity, {}).get("queries", ())}
+        joint_ports = None
         for q in trial.get("query_refs", ()):
             ref, operand, expected = q["query_ref"], q["operand"], q["expected"]
             window, phase = q["window"], q["phase"]
@@ -2178,6 +2179,13 @@ def checked_endpoint_windows(decision, check, prediction, event, prior, response
                     raise ValueError("Endpoint support changed its scoped applicability")
                 if independent or agreement == "unresolved":
                     question_vote = "unresolved" if not (independent and use) else ("established" if effect else "refuted")
+                elif support_questions and claim["kind"] == "joint_support":
+                    from scripts.v21_question_readings import established_joint_ports
+
+                    if joint_ports is None:
+                        joint_ports = established_joint_ports(trial, results, before, frames[stage])
+                    if ref in joint_ports:
+                        question_vote = "established"
             if question_vote is not None and agreement != question_vote:
                 raise ValueError("Endpoint support settlement differs from its original observation")
             observation = None
