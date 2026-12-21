@@ -12,6 +12,7 @@ from scripts.v14_public_windows import original_launch_identity
 from scripts.v19_count_demand_audit import audit as count_audit
 from scripts.v20_target_audit import audit as target_audit, load, require
 from scripts.v21_queries import audit
+from scripts.v21_operator_report import EffectReport, operator_summary
 from scripts.v21_effect_programs import dispatch_images
 from tests.bench.check_real_public import public_scorecard_win
 
@@ -187,11 +188,14 @@ def summarize(public, *, diagnostic=None):
     prior = None
     chain = sha256()
     contrasts = VisibleContrasts()
+    effects = EffectReport(public, session) if session.get("response_operator_version") else None
     for path in ordered_event_paths(public):
         event = load(path)
         key = event["event_id"]
         require(path.stem == key, "Wrong public event file")
         chain.update(sha256(path.read_bytes()).digest())
+        if effects:
+            effects.seen.add(key)
         receipts.append((key, event["response_blob"], event["frame_count"]))
         response = json.loads(public_blob(public, event["response_blob"]))
         peak = max(peak, response["levels_completed"])
@@ -267,6 +271,8 @@ def summarize(public, *, diagnostic=None):
                         attempt=request["attempt"], previous=request["previous"], missing_since=request["pending_since"],
                         reason=request["reason"], outcome=outcome["status"], readers=len(readings),
                         excluded=sorted(set(rejected))))
+        if effects:
+            details["operator"] = effects.add(decision, check, event, prior, response)
         ordinary.append(details)
         prior = response
     require(type(learned["actions"]) is int and len(ordinary) == learned["actions"]
@@ -288,6 +294,10 @@ def summarize(public, *, diagnostic=None):
                    menu_opportunities=opportunities, action_counts=actions, unique_clicks=len(parameters),
                    queried={k: v for k, v in queries.items() if k != "trace"},
                    control=dict(controls, scopes=len(scopes)), effect_on_win=None, net_time_gain=None)
+    if effects:
+        summary["operators"] = operator_summary(ordinary)
+        for window in windows:
+            window["operators"] = operator_summary(ordinary[window["first"]-1:window["last"]])
     if diagnostic is not None:
         from scripts.v14_public_validation import checked_capture
         capture = checked_capture(diagnostic)
