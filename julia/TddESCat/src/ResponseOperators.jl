@@ -1,7 +1,7 @@
 # Observational hypotheses for the next FINAL public image. Never a
 # control grant. The primitive programs are proposed from actual edits and
 # rebound on current components. Preserve every earlier counterexample.
-const RESPONSE_OPERATOR_VERSION=13
+const RESPONSE_OPERATOR_VERSION=14
 const ResponseBox=NTuple{5,Int} # screen x, y, width, height, colour
 const ResponseWrite=NTuple{4,Int} # x, y, old, new
 
@@ -324,13 +324,16 @@ function slot_route(a,ring,direction)
     call=slot_call(a,ring,direction,false)
     paired=slot_call(a,ring,direction,true)
     model=learn_read_relation((call,paired))
+    count_work!("operator_relation_masks",model.proof.checks)
+    count_work!("operator_relation_pairs",model.proof.inspected)
+    count_work!("operator_relation_reused",model.proof.reused)
     passing=filter(p->certified_collision(merge(model,(minimal=[p],))),model.minimal)
     known=Tuple{Int,Int}[(v,y) for (v,y) in zip(call.secondaries,call.targets) if !isnothing(v)]
     hidden=findall(!,call.paid)
     plan=length(passing)==1 ? reread_plan(known,length(hidden),length(known)) : nothing
     order=reread_decision(i->call.targets[hidden[i]],plan)
     return (;training=a.event_id,paid=findall(call.paid),other=findall(paired.paid),
-        alternatives=model.minimal,certified=length(passing)==1 ? only(passing).mask : nothing,plan,order)
+        search=model.proof,alternatives=model.minimal,certified=length(passing)==1 ? only(passing).mask : nothing,plan,order)
 end
 
 function slot_evaluation(call,rows,ring,direction,frame,swap)

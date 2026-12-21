@@ -28,12 +28,18 @@ function comparison_bits(row)
     return bits
 end
 
-function minimal_witness_relations(positives,negatives)
+# Learn a necessary comparison directly from the unresolved observations.
+# If a later projection refines this one, a shortest surviving rival is
+# still shortest in the smaller set. Reuse requires both inclusion and a
+# fresh collision. Keep the next shortest rival too. If the first is
+# separated, the second can certify the child without a second full scan.
+function minimal_witness_relations(positives,negatives;reuse=true)
     pending=Int[0]
     seen=Set(pending)
     minimal=NamedTuple[]
-    inspected=0
-    checks=0
+    branches=NamedTuple[]
+    learned=Dict{Int,NTuple{3,Int}}()
+    inspected=checks=reused=probes=second=0
     for mask in pending
         any(p->p.mask & mask==p.mask,minimal) && continue
         checks+=1
@@ -43,45 +49,71 @@ function minimal_witness_relations(positives,negatives)
         end
         allowed=Set{Int}()
         required=Set{Int}()
-        split=nothing
-        for group in positives
+        cut=nothing
+        for (i,group) in pairs(positives)
             options=Set{Int}()
             for s in group
                 v=s & mask
                 haskey(blocked,v) || push!(options,v)
             end
             if isempty(options)
-                # This group cannot be satisfied unless one of its signatures
-                # differs from every negative. For each alternative take a
-                # shortest unresolved conflict. Their union covers all ways
-                # of satisfying this group, including interchangeable keys.
-                options_mask=0
+                # One matching negative for EACH peer makes a proof of
+                # failure. Every possible refinement must distinguish at
+                # least one of the pairs, including substitutable peers.
+                split=0
+                against=Int[]
                 for s in group
                     rivals=blocked[s & mask]
-                    shortest=xor(s,first(rivals))
-                    for n in rivals
-                        inspected+=1
-                        difference=xor(s,n)
-                        count_ones(difference)<count_ones(shortest) && (shortest=difference)
-                        iszero(shortest) && break
+                    old,n,reserve=get(learned,s,(-1,-1,-1))
+                    best=-1
+                    if reuse && (old & mask)==old
+                        probes+=1
+                        if (xor(s,n) & mask)==0
+                            best=n
+                        elseif reserve>=0
+                            probes+=1
+                            if (xor(s,reserve) & mask)==0
+                                second+=1
+                                best=reserve
+                            end
+                        end
                     end
-                    options_mask |= shortest
+                    if best>=0
+                        reused+=1
+                    else
+                        reserve=-1
+                        low=next=typemax(Int)
+                        for rival in rivals
+                            inspected+=1
+                            size=count_ones(xor(s,rival))
+                            if size<low
+                                reserve,next=best,low
+                                best,low=rival,size
+                                iszero(size) && break
+                            elseif reuse && size<next
+                                reserve,next=rival,size
+                            end
+                        end
+                        reuse && (learned[s]=(mask,best,reserve))
+                    end
+                    push!(against,best)
+                    split |= xor(s,best)
                 end
-                if isnothing(split) || count_ones(options_mask)<count_ones(split)
-                    split=options_mask
+                if isnothing(cut) || count_ones(split)<count_ones(cut.split)
+                    cut=(;mask,group=i,against,split)
                 end
-                # A one-bit conflict forces the next comparison. A
-                # zero-bit conflict rules out this entire branch.
-                count_ones(split)<=1 && break
+                count_ones(cut.split)<=1 && break
                 continue
             end
             union!(allowed,options)
             length(options)==1 && push!(required,only(options))
         end
-        if isnothing(split)
+        if isnothing(cut)
             push!(minimal,(;mask,allowed=sort!(collect(allowed)),required=sort!(collect(required)),
                 denied=sort!(collect(keys(blocked)))))
         else
+            push!(branches,cut)
+            split=cut.split
             while split!=0
                 next=mask | (split & -split)
                 if !(next in seen)
@@ -92,7 +124,8 @@ function minimal_witness_relations(positives,negatives)
             end
         end
     end
-    return (;minimal=sort!(minimal;by=p->p.mask),checks,inspected)
+    proof=(;version=1,branches,checks,inspected,reused,probes,second)
+    return (;minimal=sort!(minimal;by=p->p.mask),checks,inspected,proof)
 end
 
 function learn_read_relation(calls;peers=true)

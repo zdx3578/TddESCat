@@ -169,11 +169,21 @@ function method_contrast()
             any(p->(p & mask) in blocked,yes) && continue
             any(i->(i & mask)==i,exact) || push!(exact,mask)
         end
-        result=T.minimal_witness_relations([[p] for p in yes],no)
+        groups=[[p] for p in yes]
+        old=T.minimal_witness_relations(groups,no;reuse=false)
+        result=T.minimal_witness_relations(groups,no)
+        restored=T.minimal_witness_relations(groups,no;reuse=false)
+        @test old==restored && result.minimal==old.minimal && result.proof.branches==old.proof.branches
+        @test result.inspected+result.proof.probes<old.inspected && result.proof.reused>0
+        for branch in result.proof.branches
+            @test all(n->n in no,branch.against)
+            @test reduce(|,xor.(groups[branch.group],branch.against);init=0)==branch.split
+            @test branch.split & branch.mask==0
+        end
         @test [p.mask for p in result.minimal]==exact
         @test result.checks <= 4
         @test length(exact)==(mode==3 ? 2 : 1)
-        println((;mode,exact,result.checks,result.inspected))
+        println((;mode,exact,result.checks,result.inspected,result.proof.reused,result.proof.second,result.proof.probes,prior=old.inspected))
     end
 end
 

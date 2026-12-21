@@ -14,8 +14,7 @@ def signature(values):
     return sum((a == b) << i for i, (a, b) in enumerate(combinations(values, 2)))
 
 
-def explain_reads(calls):
-    # Exhaust the small language independently of conflict-guided search.
+def examples(calls):
     positive, negative = set(), set()
     for first, targets in calls:
         costs = set(paid_rows(first, targets))
@@ -30,6 +29,12 @@ def explain_reads(calls):
                 positive.add(signs[row])
             else:
                 negative.update(signs[row])
+    return positive, negative
+
+
+def explain_reads(calls):
+    # Exhaust the small language independently of conflict-guided search.
+    positive, negative = examples(calls)
     answers = []
     for mask in range(64):
         if any(model["mask"] & mask == model["mask"] for model in answers):
@@ -41,6 +46,98 @@ def explain_reads(calls):
                                 required=sorted({next(iter(s)) for s in available if len(s) == 1}),
                                 denied=sorted(forbidden)))
     return answers
+
+
+def verify_branches(positive, negative, minima, proof):
+    """Verify coverage independently of any cost heuristic or rival ordering.
+
+    A terminal mask is either a solution or a superset of one. At an
+    unresolved mask the listed rivals prove that no extension can succeed
+    without at least one of the supplied bits. Check the entire frontier.
+    """
+    todo = {0}
+    seen = set()
+    cuts = {b["mask"]: b for b in proof["branches"]}
+    if len(cuts) != len(proof["branches"]):
+        raise ValueError("Repeated search branch")
+    visited = set()
+    while todo:
+        mask = todo.pop()
+        if mask in seen:
+            continue
+        seen.add(mask)
+        if mask in minima:
+            visited.add(mask)
+        if any(m & mask == m for m in minima):
+            continue
+        cut = cuts.pop(mask, None)
+        if not cut or not 1 <= cut["group"] <= len(positive):
+            raise ValueError("Unexplained branch elimination")
+        bits = 0
+        for pos, rival in zip(positive[cut["group"]-1], cut["against"], strict=True):
+            if rival not in negative or (pos ^ rival) & mask:
+                raise ValueError("Missing or distinguishable negative")
+            bits |= pos ^ rival
+        if bits != cut["split"]:
+            raise ValueError("Incomplete alternatives for a failed group")
+        todo.update(mask | (1 << i) for i in range(bits.bit_length()) if bits & (1 << i))
+    if cuts or visited != set(minima) or proof["checks"] != len(minima)+len(proof["branches"]):
+        raise ValueError("Unreachable proof or absent minimal answer")
+
+
+def search_proof(positive, negative, minima):
+    """Reproduce the work ledger, with solutions supplied by full enumeration."""
+    groups = sorted(tuple(sorted(g)) for g in positive)
+    forbidden = sorted(negative)
+    pending = [0]
+    learned, branches = {}, []
+    inspected = reused = probes = second = 0
+    for mask in pending:
+        if any(a & mask == a for a in minima):
+            continue
+        index = defaultdict(list)
+        for rival in forbidden:
+            index[rival & mask].append(rival)
+        best = None
+        for i, group in enumerate(groups, 1):
+            if any((peer & mask) not in index for peer in group):
+                continue
+            split, against = 0, []
+            for peer in group:
+                old, rivals = learned.get(peer, (-1, ()))
+                rival = None
+                if old & mask == old:
+                    for position, n in enumerate(rivals):
+                        probes += 1
+                        if not (peer ^ n) & mask:
+                            rival = n
+                            second += position
+                            break
+                if rival is not None:
+                    reused += 1
+                else:
+                    candidates = index[peer & mask]
+                    ranked = sorted(candidates, key=lambda n: (n ^ peer).bit_count())[:2]
+                    rival = ranked[0]
+                    inspected += candidates.index(peer)+1 if peer == rival else len(candidates)
+                    learned[peer] = mask, ranked
+                against.append(rival)
+                split |= peer ^ rival
+            if best is None or split.bit_count() < best["split"].bit_count():
+                best = dict(mask=mask, group=i, against=against, split=split)
+            if best["split"].bit_count() <= 1:
+                break
+        if best is None:
+            raise ValueError("An enumerated failure lacks a collision")
+        branches.append(best)
+        for k in range(best["split"].bit_length()):
+            child = mask | (1 << k)
+            if best["split"] & (1 << k) and child not in pending:
+                pending.append(child)
+    result = dict(version=1, branches=branches, checks=len(branches)+len(minima),
+                  inspected=inspected, reused=reused, probes=probes, second=second)
+    verify_branches(groups, negative, minima, result)
+    return result
 
 
 def equivalent(h):
@@ -98,7 +195,7 @@ def decide(plan, read):
         seen[v] += 1
 
 
-def slot_route(source, own, neighbour, targets):
+def slot_route(source, own, neighbour, targets, *, certified_search=False):
     calls = [(own, targets), (neighbour, targets)]
     paid, other = (paid_rows(*c) for c in calls)
     models = explain_reads(calls)
@@ -108,5 +205,8 @@ def slot_route(source, own, neighbour, targets):
     plan = None if certified is None else plan_order(
         [(neighbour[i - 1], targets[i - 1]) for i in paid], len(sealed))
     order = decide(plan, lambda index: targets[sealed[index]])
-    return dict(training=source, paid=paid, other=other, alternatives=models, certified=certified,
-                plan=plan, order=order)
+    result = dict(training=source, paid=paid, other=other, alternatives=models, certified=certified,
+                  plan=plan, order=order)
+    if certified_search:
+        result["search"] = search_proof(*examples(calls), [p["mask"] for p in models])
+    return result

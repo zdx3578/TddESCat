@@ -185,12 +185,12 @@ def evaluate(data, current, d, swapped):
     return paid, dict(status=status, result=result, reads=reads)
 
 
-def attempt(rows, current, ring, direction, route):
+def attempt(rows, current, ring, direction, route, *, certified_search=False):
     data = [(e, a.read(ring), b.read(ring)) for e, _, a, b in rows]
     proposal = None
     if len(rows) > 1:
         _, src, target = data[-2]
-        proposal = slot_route(rows[-2][0], src, shifted(src, direction), target)
+        proposal = slot_route(rows[-2][0], src, shifted(src, direction), target, certified_search=certified_search)
     swap = bool(route and proposal and proposal["order"] and proposal["order"]["swap"])
     ports = current.read(ring)
     paid, primary = evaluate(data, ports, direction, swap)
@@ -202,13 +202,13 @@ def attempt(rows, current, ring, direction, route):
                 paired_paid=paired_paid, status=status, result=primary["result"], reads=primary["reads"], paired=paired)
 
 
-def cycles(rows, current, route):
+def cycles(rows, current, route, *, certified_search=False):
     boxes = {b[:4] for b in current.boxes}
     for size, ring in rings(rows[-1]):
         if not all(p+size in boxes for p in ring) or rows[-1][2].read(ring) == rows[-1][3].read(ring):
             continue
         examples = [row for row in rows if all(s.single(p+size) is not None for p in ring for s in row[2:])]
-        attempts = [attempt(examples, current, ring, d, route) for d in (-1, 1)]
+        attempts = [attempt(examples, current, ring, d, route, certified_search=certified_search) for d in (-1, 1)]
         choices = {tuple(a["result"]["result"]) for a in attempts if a["status"] == "fitted"}
         writes = []
         mode = "unknown"
@@ -302,7 +302,7 @@ def forecast(history, before, screen, command, *, route=True, contacts=True, ver
     rows = [row for row in history if row[1] == command and 1 <= command[0] <= 6]
     parts = []
     if rows:
-        parts.extend(cycles(rows, screen, route))
+        parts.extend(cycles(rows, screen, route, certified_search=version >= 14))
         slots = {p+t["shape"] for t in parts for p in t["ring"]}
         parts.extend(strips(rows[-1], screen))
         used = set()
@@ -392,7 +392,7 @@ class OperatorAudit:
         key = "response_operator"
         version = session.get(key+"_version")
         if key+"_version" in session:
-            require(type(version) is int and 1 <= version <= 13, "Invalid response operator version")
+            require(type(version) is int and 1 <= version <= 14, "Invalid response operator version")
         required = version is not None and "query_batch" in decision and not decision["query_batch"]["transfer"]
         require((key in decision) == required and (key in check) == required, "Missing or unbound response operator")
         if version is None or self.history and self.history[-1][0] != event["before_ref"]:
