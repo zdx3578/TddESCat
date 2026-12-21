@@ -1,0 +1,3549 @@
+{
+  "version": 1,
+  "entry": "scripts/v14_public_validation.py diagnostic",
+  "audit": "verify-diagnostic --check-windows --recheck-context --recheck-categories --recheck-discovery",
+  "report": "scripts.v21_native_report.summarize",
+  "runs": [
+    {
+      "host": "82",
+      "run": "inherit-10",
+      "initial_exit": 0,
+      "verify": "passed",
+      "source_sha256": "afdc4f56d5b8eddcf0eb18815f3fd7a06c75c9a9d7e8b0c3e37247a37df9b526",
+      "commit": "ef8e5536f95e68980bb7ff1c5b673b40e4859d7f",
+      "game": "ar25-e3c63847",
+      "actions": 10,
+      "resets": 1,
+      "event_chain_sha256": "8a99a9baa23fb841f26c584f48824425b730e55767577c89833f0fc304b87089",
+      "state": "NOT_FINISHED",
+      "win": false,
+      "levels": 0,
+      "target_levels": 8,
+      "status": {
+        "abstained": 10
+      },
+      "supported_effects": {},
+      "parts": {
+        "clock": {
+          "supported": 3
+        }
+      },
+      "pixels": {
+        "actual": 546,
+        "unassessed": 546
+      },
+      "progress": [],
+      "experiments": {},
+      "calibration": {
+        "issued": 10,
+        "observed": 9,
+        "paired": 2,
+        "quiet": 0,
+        "public_brier": 0.0,
+        "conditioned_brier": 0.0
+      }
+    },
+    {
+      "host": "82",
+      "run": "inherit-10",
+      "initial_exit": 0,
+      "verify": "passed",
+      "source_sha256": "a4c4ef03acf0c9840713549c4467a13d6d59df4f25c736a46eb6652fc31f9dbd",
+      "commit": "ef8e5536f95e68980bb7ff1c5b673b40e4859d7f",
+      "game": "bp35-0a0ad940",
+      "actions": 10,
+      "resets": 1,
+      "event_chain_sha256": "0b72e4e40da54251ad930be4f089326d5aa370e6f18b245a0e445549c713fc80",
+      "state": "NOT_FINISHED",
+      "win": false,
+      "levels": 0,
+      "target_levels": 9,
+      "status": {
+        "abstained": 6,
+        "supported": 4
+      },
+      "supported_effects": {
+        "strip_only": 4
+      },
+      "parts": {
+        "clock": {
+          "supported": 5
+        }
+      },
+      "pixels": {
+        "actual": 148,
+        "unassessed": 144,
+        "predicted": 4,
+        "correct": 4,
+        "extra": 0,
+        "missed": 0,
+        "assessed": 4
+      },
+      "progress": [],
+      "experiments": {
+        "operator_experiment": {
+          "performed": 1,
+          "changed": 1,
+          "abstained": 1,
+          "progress": 0
+        }
+      },
+      "calibration": {
+        "issued": 10,
+        "observed": 9,
+        "paired": 4,
+        "quiet": 4,
+        "public_brier": 0.0,
+        "conditioned_brier": 0.0
+      }
+    },
+    {
+      "host": "82",
+      "run": "inherit-10",
+      "initial_exit": 0,
+      "verify": "passed",
+      "source_sha256": "98448c7605feb3f66688f56c54d5ffab377343e37b935f29fe09bae3face343f",
+      "commit": "ef8e5536f95e68980bb7ff1c5b673b40e4859d7f",
+      "game": "cd82-fb555c5d",
+      "actions": 10,
+      "resets": 1,
+      "event_chain_sha256": "4c7beaebe9986c2fa74823975ac14b901eefd0fd63e2ee5b16548ed3491c7a3a",
+      "state": "NOT_FINISHED",
+      "win": false,
+      "levels": 0,
+      "target_levels": 6,
+      "status": {
+        "abstained": 7,
+        "supported": 3
+      },
+      "supported_effects": {
+        "strip_only": 2,
+        "no_final_change": 1
+      },
+      "parts": {
+        "clock": {
+          "refuted": 2,
+          "supported": 5
+        }
+      },
+      "pixels": {
+        "actual": 456,
+        "unassessed": 454,
+        "predicted": 2,
+        "correct": 2,
+        "extra": 0,
+        "missed": 0,
+        "assessed": 2
+      },
+      "progress": [],
+      "experiments": {
+        "operator_experiment": {
+          "performed": 1,
+          "changed": 1,
+          "supported": 1,
+          "progress": 0
+        }
+      },
+      "calibration": {
+        "issued": 10,
+        "observed": 10,
+        "paired": 2,
+        "quiet": 3,
+        "public_brier": 0.5555555555555556,
+        "conditioned_brier": 0.5
+      }
+    },
+    {
+      "host": "82",
+      "run": "inherit-10",
+      "initial_exit": 0,
+      "verify": "passed",
+      "source_sha256": "420ad7b77cd1f14b92fd4a943efe5fd4c350908d17dcb97c001ea27ea7d5984d",
+      "commit": "ef8e5536f95e68980bb7ff1c5b673b40e4859d7f",
+      "game": "cn04-65d47d14",
+      "actions": 10,
+      "resets": 1,
+      "event_chain_sha256": "b65ba1dec75485911efd60ad33a02d0698643ac6a2266659ea0d93aa5f9364db",
+      "state": "NOT_FINISHED",
+      "win": false,
+      "levels": 0,
+      "target_levels": 5,
+      "status": {
+        "abstained": 8,
+        "refuted": 2
+      },
+      "supported_effects": {},
+      "parts": {
+        "clock": {
+          "supported": 2
+        }
+      },
+      "pixels": {
+        "actual": 1577,
+        "unassessed": 1235,
+        "predicted": 0,
+        "correct": 0,
+        "extra": 0,
+        "missed": 342,
+        "assessed": 342
+      },
+      "progress": [],
+      "experiments": {},
+      "calibration": {
+        "issued": 10,
+        "observed": 10,
+        "paired": 1,
+        "quiet": 0,
+        "public_brier": 1.0,
+        "conditioned_brier": 1.0
+      }
+    },
+    {
+      "host": "82",
+      "run": "inherit-10",
+      "initial_exit": 0,
+      "verify": "passed",
+      "source_sha256": "d37066517ed061a0541184fa6b3860ab134210b806a4d87fbae7bc5a2e1631f4",
+      "commit": "ef8e5536f95e68980bb7ff1c5b673b40e4859d7f",
+      "game": "dc22-4c9bff3e",
+      "actions": 10,
+      "resets": 1,
+      "event_chain_sha256": "9ce45731fe0d4830c7a545df80fe11a60c05ff2689c107edbea2847e423cc3ee",
+      "state": "NOT_FINISHED",
+      "win": false,
+      "levels": 0,
+      "target_levels": 6,
+      "status": {
+        "abstained": 6,
+        "supported": 4
+      },
+      "supported_effects": {
+        "strip_only": 1,
+        "no_final_change": 1,
+        "other_changes": 2
+      },
+      "parts": {
+        "clock": {
+          "supported": 7
+        },
+        "translation": {
+          "supported": 2
+        }
+      },
+      "pixels": {
+        "actual": 53,
+        "unassessed": 35,
+        "predicted": 18,
+        "correct": 18,
+        "extra": 0,
+        "missed": 0,
+        "assessed": 18
+      },
+      "progress": [],
+      "experiments": {
+        "operator_experiment": {
+          "performed": 1,
+          "changed": 1,
+          "supported": 1,
+          "progress": 0
+        }
+      },
+      "calibration": {
+        "issued": 10,
+        "observed": 10,
+        "paired": 1,
+        "quiet": 2,
+        "public_brier": 1.0,
+        "conditioned_brier": 1.0
+      }
+    },
+    {
+      "host": "82",
+      "run": "inherit-10",
+      "initial_exit": 0,
+      "verify": "passed",
+      "source_sha256": "3de063d8f21e49e3bc1047f07740e2ba011ed11a2d9c989fb37d3f512227d595",
+      "commit": "ef8e5536f95e68980bb7ff1c5b673b40e4859d7f",
+      "game": "ft09-0d8bbf25",
+      "actions": 10,
+      "resets": 1,
+      "event_chain_sha256": "aadc8d8b9b0fc6069e77f97a66af1b536ab4bc7ca96219c73d349f23386c4845",
+      "state": "NOT_FINISHED",
+      "win": false,
+      "levels": 0,
+      "target_levels": 6,
+      "status": {
+        "abstained": 5,
+        "supported": 5
+      },
+      "supported_effects": {
+        "no_final_change": 5
+      },
+      "parts": {
+        "same_image": {
+          "supported": 5
+        },
+        "phase": {
+          "supported": 5
+        }
+      },
+      "pixels": {
+        "actual": 38,
+        "unassessed": 38,
+        "predicted": 0,
+        "correct": 0,
+        "extra": 0,
+        "missed": 0,
+        "assessed": 0
+      },
+      "progress": [],
+      "experiments": {
+        "pulse_experiment": {
+          "performed": 1,
+          "changed": 1,
+          "abstained": 1,
+          "progress": 0
+        }
+      },
+      "calibration": {
+        "issued": 10,
+        "observed": 10,
+        "paired": 8,
+        "quiet": 0,
+        "public_brier": 0.1562209663958176,
+        "conditioned_brier": 0.1467013888888889
+      }
+    },
+    {
+      "host": "82",
+      "run": "inherit-10",
+      "initial_exit": 0,
+      "verify": "passed",
+      "source_sha256": "03954f23174f0e21788942d60ac9e3f6feef2c4ed7fb8dd407c093cbb29349b5",
+      "commit": "ef8e5536f95e68980bb7ff1c5b673b40e4859d7f",
+      "game": "g50t-5849a774",
+      "actions": 10,
+      "resets": 1,
+      "event_chain_sha256": "276a5dae4036c050b359765e2b5ddb80e3c085a65b62c7e63b8cab93402ef444",
+      "state": "NOT_FINISHED",
+      "win": false,
+      "levels": 0,
+      "target_levels": 7,
+      "status": {
+        "abstained": 6,
+        "supported": 3,
+        "refuted": 1
+      },
+      "supported_effects": {
+        "no_final_change": 1,
+        "other_changes": 2
+      },
+      "parts": {
+        "clock": {
+          "supported": 6
+        },
+        "rigid": {
+          "supported": 2,
+          "undecided": 1
+        }
+      },
+      "pixels": {
+        "actual": 293,
+        "unassessed": 147,
+        "predicted": 98,
+        "correct": 98,
+        "extra": 0,
+        "missed": 48,
+        "assessed": 146
+      },
+      "progress": [],
+      "experiments": {},
+      "calibration": {
+        "issued": 10,
+        "observed": 10,
+        "paired": 2,
+        "quiet": 1,
+        "public_brier": 0.5,
+        "conditioned_brier": 0.5
+      }
+    },
+    {
+      "host": "82",
+      "run": "inherit-10",
+      "initial_exit": 0,
+      "verify": "passed",
+      "source_sha256": "fd4025f5e9814071652f20bed65417037a404545be0faf9e14edff488be4e37e",
+      "commit": "ef8e5536f95e68980bb7ff1c5b673b40e4859d7f",
+      "game": "ka59-9f096b4a",
+      "actions": 10,
+      "resets": 1,
+      "event_chain_sha256": "ec57fee11bc15f8ba8dae487b7bfa7127c8661d7ff5041c8e79179180f980f44",
+      "state": "NOT_FINISHED",
+      "win": false,
+      "levels": 0,
+      "target_levels": 7,
+      "status": {
+        "abstained": 7,
+        "supported": 2,
+        "refuted": 1
+      },
+      "supported_effects": {
+        "other_changes": 1,
+        "strip_only": 1
+      },
+      "parts": {
+        "strip": {
+          "supported": 1
+        },
+        "rigid": {
+          "supported": 1
+        },
+        "clock": {
+          "refuted": 2,
+          "supported": 5
+        }
+      },
+      "pixels": {
+        "actual": 98,
+        "unassessed": 75,
+        "predicted": 21,
+        "correct": 21,
+        "extra": 0,
+        "missed": 2,
+        "assessed": 23
+      },
+      "progress": [],
+      "experiments": {},
+      "calibration": {
+        "issued": 10,
+        "observed": 10,
+        "paired": 3,
+        "quiet": 1,
+        "public_brier": 0.5578703703703703,
+        "conditioned_brier": 0.4166666666666667
+      }
+    },
+    {
+      "host": "82",
+      "run": "inherit-10",
+      "initial_exit": 0,
+      "verify": "passed",
+      "source_sha256": "09ce66877d99f057c850238a7cbd0f21360e0bda8e4ffd8ab38f33abec7d0552",
+      "commit": "ef8e5536f95e68980bb7ff1c5b673b40e4859d7f",
+      "game": "lf52-271a04aa",
+      "actions": 10,
+      "resets": 1,
+      "event_chain_sha256": "a8a789bd6a43df0504e452c53986a276b79567318ec7f8d2815c32f721884c48",
+      "state": "NOT_FINISHED",
+      "win": false,
+      "levels": 0,
+      "target_levels": 10,
+      "status": {
+        "abstained": 10
+      },
+      "supported_effects": {},
+      "parts": {
+        "clock": {
+          "supported": 8
+        }
+      },
+      "pixels": {
+        "actual": 122,
+        "unassessed": 122
+      },
+      "progress": [],
+      "experiments": {},
+      "calibration": {
+        "issued": 10,
+        "observed": 10,
+        "paired": 5,
+        "quiet": 0,
+        "public_brier": 0.0,
+        "conditioned_brier": 0.0
+      }
+    },
+    {
+      "host": "82",
+      "run": "inherit-10",
+      "initial_exit": 0,
+      "verify": "passed",
+      "source_sha256": "4a65bc474194bd9b03d04ab99620ad078012b037221db1862c5b4cf9782fd84e",
+      "commit": "ef8e5536f95e68980bb7ff1c5b673b40e4859d7f",
+      "game": "lp85-305b61c3",
+      "actions": 10,
+      "resets": 1,
+      "event_chain_sha256": "db0a3c9377605e802dec9d5111b07fce7b88fb4df8f9b2a2e24ac1ad82539269",
+      "state": "NOT_FINISHED",
+      "win": false,
+      "levels": 1,
+      "target_levels": 8,
+      "status": {
+        "abstained": 6,
+        "supported": 3,
+        "boundary": 1
+      },
+      "supported_effects": {
+        "other_changes": 3
+      },
+      "parts": {
+        "cycle": {
+          "supported": 3,
+          "boundary": 1
+        },
+        "strip": {
+          "supported": 3,
+          "boundary": 1
+        }
+      },
+      "pixels": {
+        "actual": 1265,
+        "unassessed": 386,
+        "predicted": 879,
+        "correct": 879,
+        "extra": 0,
+        "missed": 0,
+        "assessed": 879
+      },
+      "progress": [
+        "e-03da7a538247dee7-c000000010"
+      ],
+      "experiments": {
+        "slot_experiment": {
+          "performed": 1,
+          "changed": 1,
+          "abstained": 1,
+          "progress": 0
+        }
+      },
+      "calibration": {
+        "issued": 10,
+        "observed": 9,
+        "paired": 6,
+        "quiet": 0,
+        "public_brier": 0.435,
+        "conditioned_brier": 0.3333333333333333
+      }
+    },
+    {
+      "host": "82",
+      "run": "inherit-10",
+      "initial_exit": 0,
+      "verify": "passed",
+      "source_sha256": "2a5525e2a53e5ab353cf2bd6ca45f3148812b37e6df428facdf1f0d3b289f0d9",
+      "commit": "ef8e5536f95e68980bb7ff1c5b673b40e4859d7f",
+      "game": "ls20-9607627b",
+      "actions": 10,
+      "resets": 1,
+      "event_chain_sha256": "ab439adf849e589f17154306eb2aa24172ab5324f98d374c90a0ba477eb9c482",
+      "state": "NOT_FINISHED",
+      "win": false,
+      "levels": 0,
+      "target_levels": 7,
+      "status": {
+        "abstained": 4,
+        "supported": 6
+      },
+      "supported_effects": {
+        "other_changes": 6
+      },
+      "parts": {
+        "clock": {
+          "supported": 8
+        },
+        "translation": {
+          "supported": 12
+        }
+      },
+      "pixels": {
+        "actual": 520,
+        "unassessed": 208,
+        "predicted": 312,
+        "correct": 312,
+        "extra": 0,
+        "missed": 0,
+        "assessed": 312
+      },
+      "progress": [],
+      "experiments": {},
+      "calibration": {
+        "issued": 10,
+        "observed": 10,
+        "paired": 5,
+        "quiet": 0,
+        "public_brier": 0.0,
+        "conditioned_brier": 0.0
+      }
+    },
+    {
+      "host": "82",
+      "run": "inherit-10",
+      "initial_exit": 0,
+      "verify": "passed",
+      "source_sha256": "e54eaf4e2bc17ef9c4fdb13eb7d065920d4bc9ea4dbdbcf736da70d910e57250",
+      "commit": "ef8e5536f95e68980bb7ff1c5b673b40e4859d7f",
+      "game": "m0r0-dadda488",
+      "actions": 10,
+      "resets": 1,
+      "event_chain_sha256": "ff0bc307eff01e2dcc91f12975f5b87297761f4e4036b9f7912640b101b2d69e",
+      "state": "NOT_FINISHED",
+      "win": false,
+      "levels": 0,
+      "target_levels": 6,
+      "status": {
+        "abstained": 7,
+        "refuted": 1,
+        "supported": 2
+      },
+      "supported_effects": {
+        "strip_only": 1,
+        "no_final_change": 1
+      },
+      "parts": {
+        "clock": {
+          "supported": 10,
+          "refuted": 2
+        }
+      },
+      "pixels": {
+        "actual": 408,
+        "unassessed": 406,
+        "predicted": 4,
+        "correct": 2,
+        "extra": 2,
+        "missed": 0,
+        "assessed": 2
+      },
+      "progress": [],
+      "experiments": {},
+      "calibration": {
+        "issued": 10,
+        "observed": 10,
+        "paired": 2,
+        "quiet": 2,
+        "public_brier": 0.7222222222222222,
+        "conditioned_brier": 1.0
+      }
+    },
+    {
+      "host": "82",
+      "run": "inherit-10",
+      "initial_exit": 0,
+      "verify": "passed",
+      "source_sha256": "b1359928b6e52676dad43c94869397952fd03fedd99d200f30d96d16de05344e",
+      "commit": "ef8e5536f95e68980bb7ff1c5b673b40e4859d7f",
+      "game": "r11l-aa269680",
+      "actions": 10,
+      "resets": 1,
+      "event_chain_sha256": "54c146be1e6d3632e4d53091eeb8ac5d63a281eb04279fb64b0bef079516125c",
+      "state": "NOT_FINISHED",
+      "win": false,
+      "levels": 0,
+      "target_levels": 6,
+      "status": {
+        "abstained": 7,
+        "supported": 2,
+        "refuted": 1
+      },
+      "supported_effects": {
+        "strip_only": 2
+      },
+      "parts": {
+        "clock": {
+          "supported": 7,
+          "refuted": 1
+        }
+      },
+      "pixels": {
+        "actual": 161,
+        "unassessed": 104,
+        "predicted": 3,
+        "correct": 3,
+        "extra": 0,
+        "missed": 54,
+        "assessed": 57
+      },
+      "progress": [],
+      "experiments": {},
+      "calibration": {
+        "issued": 10,
+        "observed": 10,
+        "paired": 8,
+        "quiet": 2,
+        "public_brier": 0.0,
+        "conditioned_brier": 0.0
+      }
+    },
+    {
+      "host": "82",
+      "run": "inherit-10",
+      "initial_exit": 0,
+      "verify": "passed",
+      "source_sha256": "9304d9747c27571993842164e536dacf451d8432f5a1e8a41c06f071b939340e",
+      "commit": "ef8e5536f95e68980bb7ff1c5b673b40e4859d7f",
+      "game": "re86-4e57566e",
+      "actions": 10,
+      "resets": 1,
+      "event_chain_sha256": "32fab9b12854197458a6e52169474f258a995acdb9684ab4f35d05dd17e733ed",
+      "state": "NOT_FINISHED",
+      "win": false,
+      "levels": 0,
+      "target_levels": 8,
+      "status": {
+        "abstained": 5,
+        "supported": 3,
+        "refuted": 2
+      },
+      "supported_effects": {
+        "other_changes": 3
+      },
+      "parts": {
+        "strip": {
+          "supported": 1
+        },
+        "rigid": {
+          "supported": 4
+        },
+        "clock": {
+          "refuted": 2,
+          "supported": 5
+        },
+        "translation": {
+          "supported": 1
+        }
+      },
+      "pixels": {
+        "actual": 540,
+        "unassessed": 246,
+        "predicted": 245,
+        "correct": 244,
+        "extra": 1,
+        "missed": 50,
+        "assessed": 294
+      },
+      "progress": [],
+      "experiments": {},
+      "calibration": {
+        "issued": 10,
+        "observed": 10,
+        "paired": 1,
+        "quiet": 0,
+        "public_brier": 0.0,
+        "conditioned_brier": 0.0
+      }
+    },
+    {
+      "host": "82",
+      "run": "inherit-10",
+      "initial_exit": 0,
+      "verify": "passed",
+      "source_sha256": "d4337452f9d1b524937ca060c0ac9e6d0961ebdb2ed140e36b07a84b5f806cde",
+      "commit": "ef8e5536f95e68980bb7ff1c5b673b40e4859d7f",
+      "game": "s5i5-a48e4b1d",
+      "actions": 10,
+      "resets": 1,
+      "event_chain_sha256": "fb6702612a5ffa49a7b52646a6bef506fe24edb89a1868fb7f5d48345d6d1b89",
+      "state": "NOT_FINISHED",
+      "win": false,
+      "levels": 0,
+      "target_levels": 8,
+      "status": {
+        "abstained": 2,
+        "supported": 5,
+        "refuted": 3
+      },
+      "supported_effects": {
+        "strip_only": 5
+      },
+      "parts": {
+        "clock": {
+          "supported": 6,
+          "refuted": 2
+        }
+      },
+      "pixels": {
+        "actual": 22,
+        "unassessed": 3,
+        "predicted": 10,
+        "correct": 9,
+        "extra": 1,
+        "missed": 10,
+        "assessed": 19
+      },
+      "progress": [],
+      "experiments": {},
+      "calibration": {
+        "issued": 10,
+        "observed": 10,
+        "paired": 8,
+        "quiet": 5,
+        "public_brier": 0.0,
+        "conditioned_brier": 0.0
+      }
+    },
+    {
+      "host": "82",
+      "run": "inherit-10",
+      "initial_exit": 0,
+      "verify": "passed",
+      "source_sha256": "189ccd68494e8fcf1fbfe90b534cedea61380a1f1ef276cc0e86b2b3a3e95ec5",
+      "commit": "ef8e5536f95e68980bb7ff1c5b673b40e4859d7f",
+      "game": "sb26-7fbdac44",
+      "actions": 10,
+      "resets": 1,
+      "event_chain_sha256": "aaf024023b827b4f794197d5f48fc40e9f9e67f467d14f8957eab58f429cdcc5",
+      "state": "NOT_FINISHED",
+      "win": false,
+      "levels": 0,
+      "target_levels": 8,
+      "status": {
+        "abstained": 7,
+        "supported": 3
+      },
+      "supported_effects": {
+        "no_final_change": 3
+      },
+      "parts": {
+        "same_image": {
+          "supported": 3
+        }
+      },
+      "pixels": {
+        "actual": 1,
+        "unassessed": 1,
+        "predicted": 0,
+        "correct": 0,
+        "extra": 0,
+        "missed": 0,
+        "assessed": 0
+      },
+      "progress": [],
+      "experiments": {},
+      "calibration": {
+        "issued": 10,
+        "observed": 10,
+        "paired": 7,
+        "quiet": 3,
+        "public_brier": 0.0,
+        "conditioned_brier": 0.0
+      }
+    },
+    {
+      "host": "82",
+      "run": "inherit-10",
+      "initial_exit": 0,
+      "verify": "passed",
+      "source_sha256": "71c837072588a78557a777ba089b3fa536a1ea21c6acf579ac03a083151f3435",
+      "commit": "ef8e5536f95e68980bb7ff1c5b673b40e4859d7f",
+      "game": "sc25-f9b21a2f",
+      "actions": 10,
+      "resets": 1,
+      "event_chain_sha256": "35ef9246f623109b5632a250f69c6601c9f7406c6146176d631d89e08d4a8289",
+      "state": "NOT_FINISHED",
+      "win": false,
+      "levels": 0,
+      "target_levels": 6,
+      "status": {
+        "abstained": 9,
+        "supported": 1
+      },
+      "supported_effects": {
+        "no_final_change": 1
+      },
+      "parts": {
+        "same_image": {
+          "supported": 1
+        },
+        "phase": {
+          "supported": 1
+        }
+      },
+      "pixels": {
+        "actual": 88,
+        "unassessed": 88,
+        "predicted": 0,
+        "correct": 0,
+        "extra": 0,
+        "missed": 0,
+        "assessed": 0
+      },
+      "progress": [],
+      "experiments": {},
+      "calibration": {
+        "issued": 10,
+        "observed": 10,
+        "paired": 3,
+        "quiet": 0,
+        "public_brier": 0.0,
+        "conditioned_brier": 0.0
+      }
+    },
+    {
+      "host": "82",
+      "run": "inherit-10",
+      "initial_exit": 0,
+      "verify": "passed",
+      "source_sha256": "af5aff76d722ceeaf14b5c4dc4874740df1a4c52ef50e8f4fc3f725dd33e4e2c",
+      "commit": "ef8e5536f95e68980bb7ff1c5b673b40e4859d7f",
+      "game": "sk48-41055498",
+      "actions": 10,
+      "resets": 1,
+      "event_chain_sha256": "237fada5c341918924746421f272b7af012248ce20c4a50fb94631480ccbc73c",
+      "state": "NOT_FINISHED",
+      "win": false,
+      "levels": 0,
+      "target_levels": 8,
+      "status": {
+        "abstained": 10
+      },
+      "supported_effects": {},
+      "parts": {},
+      "pixels": {
+        "actual": 217,
+        "unassessed": 217
+      },
+      "progress": [],
+      "experiments": {},
+      "calibration": {
+        "issued": 10,
+        "observed": 10,
+        "paired": 5,
+        "quiet": 0,
+        "public_brier": 0.0,
+        "conditioned_brier": 0.0
+      }
+    },
+    {
+      "host": "82",
+      "run": "inherit-10",
+      "initial_exit": 0,
+      "verify": "passed",
+      "source_sha256": "ca6088ab6a3c975050d8c8c99cd45620a79bb01016b119bb0ff7524b60fea815",
+      "commit": "ef8e5536f95e68980bb7ff1c5b673b40e4859d7f",
+      "game": "sp80-0ee2d095",
+      "actions": 10,
+      "resets": 1,
+      "event_chain_sha256": "16c7b19e2d8b46a6618c24b4264dfe90537f6f2fd248791cabdf8910bd118bd4",
+      "state": "NOT_FINISHED",
+      "win": false,
+      "levels": 0,
+      "target_levels": 6,
+      "status": {
+        "abstained": 7,
+        "supported": 3
+      },
+      "supported_effects": {
+        "strip_only": 2,
+        "other_changes": 1
+      },
+      "parts": {
+        "clock": {
+          "supported": 7,
+          "refuted": 1
+        },
+        "translation": {
+          "supported": 1
+        }
+      },
+      "pixels": {
+        "actual": 565,
+        "unassessed": 399,
+        "predicted": 166,
+        "correct": 166,
+        "extra": 0,
+        "missed": 0,
+        "assessed": 166
+      },
+      "progress": [],
+      "experiments": {
+        "operator_experiment": {
+          "performed": 1,
+          "changed": 1,
+          "supported": 1,
+          "progress": 0
+        }
+      },
+      "calibration": {
+        "issued": 10,
+        "observed": 10,
+        "paired": 2,
+        "quiet": 2,
+        "public_brier": 0.0,
+        "conditioned_brier": 0.0
+      }
+    },
+    {
+      "host": "82",
+      "run": "inherit-10",
+      "initial_exit": 0,
+      "verify": "passed",
+      "source_sha256": "eef9622f569d7596462611ffd00863cae493aca6c75d1b868b2cedd1fae7eccf",
+      "commit": "ef8e5536f95e68980bb7ff1c5b673b40e4859d7f",
+      "game": "su15-4c352900",
+      "actions": 10,
+      "resets": 1,
+      "event_chain_sha256": "4e8de4d649af512e7893f9496d0bbfb2625d2e1222d4a9fbea3089e72e6cc9be",
+      "state": "NOT_FINISHED",
+      "win": false,
+      "levels": 0,
+      "target_levels": 9,
+      "status": {
+        "abstained": 10
+      },
+      "supported_effects": {},
+      "parts": {},
+      "pixels": {
+        "actual": 169,
+        "unassessed": 169
+      },
+      "progress": [],
+      "experiments": {},
+      "calibration": {
+        "issued": 10,
+        "observed": 10,
+        "paired": 9,
+        "quiet": 0,
+        "public_brier": 0.17108530346294898,
+        "conditioned_brier": 0.17108530346294898
+      }
+    },
+    {
+      "host": "82",
+      "run": "inherit-10",
+      "initial_exit": 0,
+      "verify": "passed",
+      "source_sha256": "e667e7d0d81fa336a72ce1e05f4dce0089b79485396397ec6dc2605fbf7d1f2b",
+      "commit": "ef8e5536f95e68980bb7ff1c5b673b40e4859d7f",
+      "game": "tn36-ab4f63cc",
+      "actions": 10,
+      "resets": 1,
+      "event_chain_sha256": "1a8d50c3dc54af1ba089aaccd8f4b5a072db7558a1f006a82cc650c9106b8174",
+      "state": "NOT_FINISHED",
+      "win": false,
+      "levels": 0,
+      "target_levels": 7,
+      "status": {
+        "abstained": 2,
+        "supported": 8
+      },
+      "supported_effects": {
+        "strip_only": 8
+      },
+      "parts": {
+        "clock": {
+          "supported": 8
+        }
+      },
+      "pixels": {
+        "actual": 10,
+        "unassessed": 2,
+        "predicted": 8,
+        "correct": 8,
+        "extra": 0,
+        "missed": 0,
+        "assessed": 8
+      },
+      "progress": [],
+      "experiments": {},
+      "calibration": {
+        "issued": 10,
+        "observed": 10,
+        "paired": 8,
+        "quiet": 8,
+        "public_brier": 0.0,
+        "conditioned_brier": 0.0
+      }
+    },
+    {
+      "host": "82",
+      "run": "inherit-10",
+      "initial_exit": 0,
+      "verify": "passed",
+      "source_sha256": "8862aa01914a40427ee76dd991db6a5f516663b6f1e3cd837db1eb2c21111cb7",
+      "commit": "ef8e5536f95e68980bb7ff1c5b673b40e4859d7f",
+      "game": "tr87-cd924810",
+      "actions": 10,
+      "resets": 1,
+      "event_chain_sha256": "611748d9cebf7ed4b53d0c3a82aac1b030bbf3dcada718eda220cd1751e47581",
+      "state": "NOT_FINISHED",
+      "win": false,
+      "levels": 0,
+      "target_levels": 6,
+      "status": {
+        "abstained": 4,
+        "refuted": 5,
+        "supported": 1
+      },
+      "supported_effects": {
+        "other_changes": 1
+      },
+      "parts": {
+        "strip": {
+          "supported": 1
+        },
+        "clock": {
+          "supported": 6
+        },
+        "rigid": {
+          "supported": 1
+        }
+      },
+      "pixels": {
+        "actual": 178,
+        "unassessed": 83,
+        "predicted": 32,
+        "correct": 32,
+        "extra": 0,
+        "missed": 63,
+        "assessed": 95
+      },
+      "progress": [],
+      "experiments": {},
+      "calibration": {
+        "issued": 10,
+        "observed": 10,
+        "paired": 3,
+        "quiet": 0,
+        "public_brier": 0.0,
+        "conditioned_brier": 0.0
+      }
+    },
+    {
+      "host": "82",
+      "run": "inherit-10",
+      "initial_exit": 0,
+      "verify": "passed",
+      "source_sha256": "90970a1183d6125d14138323025abd3dd2194158e7f16ac701acaa9f2b67fc69",
+      "commit": "ef8e5536f95e68980bb7ff1c5b673b40e4859d7f",
+      "game": "tu93-2b534c15",
+      "actions": 10,
+      "resets": 1,
+      "event_chain_sha256": "5dbc343731ec2093d9953e6efc7fe0968462cbe7cec5b852d776c7840a64a7ab",
+      "state": "NOT_FINISHED",
+      "win": false,
+      "levels": 0,
+      "target_levels": 9,
+      "status": {
+        "abstained": 4,
+        "supported": 2,
+        "refuted": 4
+      },
+      "supported_effects": {
+        "strip_only": 2
+      },
+      "parts": {
+        "clock": {
+          "supported": 6,
+          "refuted": 2
+        }
+      },
+      "pixels": {
+        "actual": 85,
+        "unassessed": 24,
+        "predicted": 7,
+        "correct": 6,
+        "extra": 1,
+        "missed": 55,
+        "assessed": 61
+      },
+      "progress": [],
+      "experiments": {},
+      "calibration": {
+        "issued": 10,
+        "observed": 10,
+        "paired": 3,
+        "quiet": 2,
+        "public_brier": 0.0,
+        "conditioned_brier": 0.0
+      }
+    },
+    {
+      "host": "82",
+      "run": "inherit-10",
+      "initial_exit": 0,
+      "verify": "passed",
+      "source_sha256": "286ec1e9ed63d96be93869ba566d9e906d7ae30fc13e02809c7b1a76ba99d46a",
+      "commit": "ef8e5536f95e68980bb7ff1c5b673b40e4859d7f",
+      "game": "vc33-9851e02b",
+      "actions": 10,
+      "resets": 1,
+      "event_chain_sha256": "30493d05b78281dd08e144da6710a45ce669763cd07bebbd0a8a610222338b87",
+      "state": "NOT_FINISHED",
+      "win": false,
+      "levels": 0,
+      "target_levels": 7,
+      "status": {
+        "abstained": 3,
+        "supported": 5,
+        "refuted": 2
+      },
+      "supported_effects": {
+        "strip_only": 5
+      },
+      "parts": {
+        "clock": {
+          "supported": 6,
+          "refuted": 2
+        }
+      },
+      "pixels": {
+        "actual": 541,
+        "unassessed": 269,
+        "predicted": 9,
+        "correct": 8,
+        "extra": 1,
+        "missed": 264,
+        "assessed": 272
+      },
+      "progress": [],
+      "experiments": {},
+      "calibration": {
+        "issued": 10,
+        "observed": 10,
+        "paired": 8,
+        "quiet": 5,
+        "public_brier": 0.0,
+        "conditioned_brier": 0.0
+      }
+    },
+    {
+      "host": "82",
+      "run": "inherit-10",
+      "initial_exit": 0,
+      "verify": "passed",
+      "source_sha256": "c555258d180401bedf70592795494dac892ced88ecfe02aa1dd47d0b7dcef847",
+      "commit": "ef8e5536f95e68980bb7ff1c5b673b40e4859d7f",
+      "game": "wa30-ee6fef47",
+      "actions": 10,
+      "resets": 1,
+      "event_chain_sha256": "22222cfd7401d90103617f8646d9a6d3eef80db788850e8f432676acd770e665",
+      "state": "NOT_FINISHED",
+      "win": false,
+      "levels": 0,
+      "target_levels": 9,
+      "status": {
+        "abstained": 5,
+        "supported": 5
+      },
+      "supported_effects": {
+        "other_changes": 3,
+        "no_final_change": 2
+      },
+      "parts": {
+        "clock": {
+          "supported": 5
+        },
+        "rigid": {
+          "supported": 3
+        }
+      },
+      "pixels": {
+        "actual": 227,
+        "unassessed": 130,
+        "predicted": 97,
+        "correct": 97,
+        "extra": 0,
+        "missed": 0,
+        "assessed": 97
+      },
+      "progress": [],
+      "experiments": {},
+      "calibration": {
+        "issued": 10,
+        "observed": 10,
+        "paired": 1,
+        "quiet": 2,
+        "public_brier": 0.25,
+        "conditioned_brier": 0.0
+      }
+    },
+    {
+      "host": "82",
+      "run": "ranked-10",
+      "initial_exit": 0,
+      "verify": "passed",
+      "source_sha256": "bad65776f6430d15fc992a6f415eaed9ed47e454d7d25e36a48c41594ee37d63",
+      "commit": "b73d3fdb836af10e77b4506f837440abe2167c4c",
+      "game": "ar25-e3c63847",
+      "actions": 10,
+      "resets": 1,
+      "event_chain_sha256": "8ee4a5f756060431b6f0f6566552949a2c1fd93ce5260ea897eba6568424a55a",
+      "state": "NOT_FINISHED",
+      "win": false,
+      "levels": 0,
+      "target_levels": 8,
+      "status": {
+        "abstained": 10
+      },
+      "supported_effects": {},
+      "parts": {
+        "clock": {
+          "supported": 3
+        }
+      },
+      "pixels": {
+        "actual": 546,
+        "unassessed": 546
+      },
+      "progress": [],
+      "experiments": {},
+      "calibration": {
+        "issued": 10,
+        "observed": 9,
+        "paired": 2,
+        "quiet": 0,
+        "public_brier": 0.0,
+        "conditioned_brier": 0.0
+      }
+    },
+    {
+      "host": "82",
+      "run": "ranked-10",
+      "initial_exit": 0,
+      "verify": "passed",
+      "source_sha256": "8581fdda950a522f9587f7a0608c1baffcfa59846f0323720d223685334e7bf0",
+      "commit": "b73d3fdb836af10e77b4506f837440abe2167c4c",
+      "game": "bp35-0a0ad940",
+      "actions": 10,
+      "resets": 1,
+      "event_chain_sha256": "2875005bd04a54eeefa0d26dbf076c3ba8f6bd9e9855d9c25753504813cc0599",
+      "state": "NOT_FINISHED",
+      "win": false,
+      "levels": 0,
+      "target_levels": 9,
+      "status": {
+        "abstained": 6,
+        "supported": 4
+      },
+      "supported_effects": {
+        "strip_only": 4
+      },
+      "parts": {
+        "clock": {
+          "supported": 5
+        }
+      },
+      "pixels": {
+        "actual": 148,
+        "unassessed": 144,
+        "predicted": 4,
+        "correct": 4,
+        "extra": 0,
+        "missed": 0,
+        "assessed": 4
+      },
+      "progress": [],
+      "experiments": {
+        "operator_experiment": {
+          "performed": 1,
+          "changed": 1,
+          "abstained": 1,
+          "progress": 0
+        }
+      },
+      "calibration": {
+        "issued": 10,
+        "observed": 9,
+        "paired": 4,
+        "quiet": 4,
+        "public_brier": 0.0,
+        "conditioned_brier": 0.0
+      }
+    },
+    {
+      "host": "82",
+      "run": "ranked-10",
+      "initial_exit": 0,
+      "verify": "passed",
+      "source_sha256": "f3d4a9db297354b2f2285934e3b6c4303a4c647c4db2ba7f02736a732b0503ea",
+      "commit": "b73d3fdb836af10e77b4506f837440abe2167c4c",
+      "game": "cd82-fb555c5d",
+      "actions": 10,
+      "resets": 1,
+      "event_chain_sha256": "ab9abb14bb2d55ab769b0aaacdd9894355d7592ce6ab0267998afb9fadaeadf7",
+      "state": "NOT_FINISHED",
+      "win": false,
+      "levels": 0,
+      "target_levels": 6,
+      "status": {
+        "abstained": 7,
+        "supported": 2,
+        "refuted": 1
+      },
+      "supported_effects": {
+        "strip_only": 2
+      },
+      "parts": {
+        "clock": {
+          "refuted": 2,
+          "supported": 5
+        }
+      },
+      "pixels": {
+        "actual": 656,
+        "unassessed": 454,
+        "predicted": 2,
+        "correct": 2,
+        "extra": 0,
+        "missed": 200,
+        "assessed": 202
+      },
+      "progress": [],
+      "experiments": {
+        "operator_experiment": {
+          "performed": 1,
+          "changed": 1,
+          "refuted": 1,
+          "progress": 0
+        }
+      },
+      "calibration": {
+        "issued": 10,
+        "observed": 10,
+        "paired": 2,
+        "quiet": 2,
+        "public_brier": 0.5555555555555556,
+        "conditioned_brier": 0.5
+      }
+    },
+    {
+      "host": "82",
+      "run": "ranked-10",
+      "initial_exit": 0,
+      "verify": "passed",
+      "source_sha256": "3a6b833905b8b9c1724f07aed18f45365bbb98fdae3d8fd3d194c5a6732fc7a1",
+      "commit": "b73d3fdb836af10e77b4506f837440abe2167c4c",
+      "game": "cn04-65d47d14",
+      "actions": 10,
+      "resets": 1,
+      "event_chain_sha256": "cfeeac805c0d2d994e06081645bab0998a3babc3577c551b355291d19eeb2466",
+      "state": "NOT_FINISHED",
+      "win": false,
+      "levels": 0,
+      "target_levels": 5,
+      "status": {
+        "abstained": 8,
+        "refuted": 2
+      },
+      "supported_effects": {},
+      "parts": {
+        "clock": {
+          "supported": 2
+        }
+      },
+      "pixels": {
+        "actual": 1577,
+        "unassessed": 1235,
+        "predicted": 0,
+        "correct": 0,
+        "extra": 0,
+        "missed": 342,
+        "assessed": 342
+      },
+      "progress": [],
+      "experiments": {},
+      "calibration": {
+        "issued": 10,
+        "observed": 10,
+        "paired": 1,
+        "quiet": 0,
+        "public_brier": 1.0,
+        "conditioned_brier": 1.0
+      }
+    },
+    {
+      "host": "82",
+      "run": "ranked-10",
+      "initial_exit": 0,
+      "verify": "passed",
+      "source_sha256": "519aac085a9edda72bfa96c412ce026b88fbaffaa9d3f482a98b0352c9580f4a",
+      "commit": "b73d3fdb836af10e77b4506f837440abe2167c4c",
+      "game": "dc22-4c9bff3e",
+      "actions": 10,
+      "resets": 1,
+      "event_chain_sha256": "07a4ad004b7291276df0daca4f9580e59d2ec273318ec5623d8bc81cb40ed433",
+      "state": "NOT_FINISHED",
+      "win": false,
+      "levels": 0,
+      "target_levels": 6,
+      "status": {
+        "abstained": 6,
+        "supported": 4
+      },
+      "supported_effects": {
+        "strip_only": 1,
+        "no_final_change": 1,
+        "other_changes": 2
+      },
+      "parts": {
+        "clock": {
+          "supported": 7
+        },
+        "translation": {
+          "supported": 2
+        }
+      },
+      "pixels": {
+        "actual": 53,
+        "unassessed": 35,
+        "predicted": 18,
+        "correct": 18,
+        "extra": 0,
+        "missed": 0,
+        "assessed": 18
+      },
+      "progress": [],
+      "experiments": {
+        "operator_experiment": {
+          "performed": 1,
+          "changed": 1,
+          "supported": 1,
+          "progress": 0
+        }
+      },
+      "calibration": {
+        "issued": 10,
+        "observed": 10,
+        "paired": 1,
+        "quiet": 2,
+        "public_brier": 1.0,
+        "conditioned_brier": 1.0
+      }
+    },
+    {
+      "host": "82",
+      "run": "ranked-10",
+      "initial_exit": 0,
+      "verify": "passed",
+      "source_sha256": "81cea91e00b411be49b773992fc55070904c4445293f7c68e6be233abb92d913",
+      "commit": "b73d3fdb836af10e77b4506f837440abe2167c4c",
+      "game": "ft09-0d8bbf25",
+      "actions": 10,
+      "resets": 1,
+      "event_chain_sha256": "97db07d367e8a3e21b86b760a9923566bee883792adab9c3bf808ce34f8a97b9",
+      "state": "NOT_FINISHED",
+      "win": false,
+      "levels": 0,
+      "target_levels": 6,
+      "status": {
+        "abstained": 5,
+        "supported": 5
+      },
+      "supported_effects": {
+        "no_final_change": 5
+      },
+      "parts": {
+        "same_image": {
+          "supported": 5
+        },
+        "phase": {
+          "supported": 5
+        }
+      },
+      "pixels": {
+        "actual": 38,
+        "unassessed": 38,
+        "predicted": 0,
+        "correct": 0,
+        "extra": 0,
+        "missed": 0,
+        "assessed": 0
+      },
+      "progress": [],
+      "experiments": {
+        "pulse_experiment": {
+          "performed": 1,
+          "changed": 1,
+          "abstained": 1,
+          "progress": 0
+        }
+      },
+      "calibration": {
+        "issued": 10,
+        "observed": 10,
+        "paired": 8,
+        "quiet": 0,
+        "public_brier": 0.1562209663958176,
+        "conditioned_brier": 0.1467013888888889
+      }
+    },
+    {
+      "host": "82",
+      "run": "ranked-10",
+      "initial_exit": 0,
+      "verify": "passed",
+      "source_sha256": "db731b34929eafe5a24c55575d58eaddf23e89313c28808fa99f750263a3d3b7",
+      "commit": "b73d3fdb836af10e77b4506f837440abe2167c4c",
+      "game": "g50t-5849a774",
+      "actions": 10,
+      "resets": 1,
+      "event_chain_sha256": "0dcb312cf139cb8b81c1c7758c229c112fbfb368740bad780feeec1d307b914c",
+      "state": "NOT_FINISHED",
+      "win": false,
+      "levels": 0,
+      "target_levels": 7,
+      "status": {
+        "abstained": 6,
+        "supported": 3,
+        "refuted": 1
+      },
+      "supported_effects": {
+        "no_final_change": 1,
+        "other_changes": 2
+      },
+      "parts": {
+        "clock": {
+          "supported": 6
+        },
+        "rigid": {
+          "supported": 2,
+          "undecided": 1
+        }
+      },
+      "pixels": {
+        "actual": 293,
+        "unassessed": 147,
+        "predicted": 98,
+        "correct": 98,
+        "extra": 0,
+        "missed": 48,
+        "assessed": 146
+      },
+      "progress": [],
+      "experiments": {},
+      "calibration": {
+        "issued": 10,
+        "observed": 10,
+        "paired": 2,
+        "quiet": 1,
+        "public_brier": 0.5,
+        "conditioned_brier": 0.5
+      }
+    },
+    {
+      "host": "82",
+      "run": "ranked-10",
+      "initial_exit": 0,
+      "verify": "passed",
+      "source_sha256": "4e612f2dd0ee436e7a852343004b2a1aa56e8772de8eb2ef2fdb3dd0cd6e5e13",
+      "commit": "b73d3fdb836af10e77b4506f837440abe2167c4c",
+      "game": "ka59-9f096b4a",
+      "actions": 10,
+      "resets": 1,
+      "event_chain_sha256": "c8e3bbdb5a2d2669f0df230920957c305d32e0a2c7f5cf888f550085ffebd673",
+      "state": "NOT_FINISHED",
+      "win": false,
+      "levels": 0,
+      "target_levels": 7,
+      "status": {
+        "abstained": 7,
+        "supported": 2,
+        "refuted": 1
+      },
+      "supported_effects": {
+        "other_changes": 1,
+        "strip_only": 1
+      },
+      "parts": {
+        "strip": {
+          "supported": 1
+        },
+        "rigid": {
+          "supported": 1
+        },
+        "clock": {
+          "refuted": 2,
+          "supported": 5
+        }
+      },
+      "pixels": {
+        "actual": 98,
+        "unassessed": 75,
+        "predicted": 21,
+        "correct": 21,
+        "extra": 0,
+        "missed": 2,
+        "assessed": 23
+      },
+      "progress": [],
+      "experiments": {},
+      "calibration": {
+        "issued": 10,
+        "observed": 10,
+        "paired": 3,
+        "quiet": 1,
+        "public_brier": 0.5578703703703703,
+        "conditioned_brier": 0.4166666666666667
+      }
+    },
+    {
+      "host": "82",
+      "run": "ranked-10",
+      "initial_exit": 0,
+      "verify": "passed",
+      "source_sha256": "01d046dc36e84472c7d5e7cddf38b954d5621caf38e9b009930fec7fb1d4c3b7",
+      "commit": "b73d3fdb836af10e77b4506f837440abe2167c4c",
+      "game": "lf52-271a04aa",
+      "actions": 10,
+      "resets": 1,
+      "event_chain_sha256": "16c7f172b874920b7c1f1d8a21a83d80d558143562065a76e695db1c0f4be320",
+      "state": "NOT_FINISHED",
+      "win": false,
+      "levels": 0,
+      "target_levels": 10,
+      "status": {
+        "abstained": 10
+      },
+      "supported_effects": {},
+      "parts": {
+        "clock": {
+          "supported": 8
+        }
+      },
+      "pixels": {
+        "actual": 122,
+        "unassessed": 122
+      },
+      "progress": [],
+      "experiments": {},
+      "calibration": {
+        "issued": 10,
+        "observed": 10,
+        "paired": 5,
+        "quiet": 0,
+        "public_brier": 0.0,
+        "conditioned_brier": 0.0
+      }
+    },
+    {
+      "host": "82",
+      "run": "ranked-10",
+      "initial_exit": 0,
+      "verify": "passed",
+      "source_sha256": "be1e9648197ecca1a402796389bae44c3e9678bf7e7c40ef81506c5d3cf00440",
+      "commit": "b73d3fdb836af10e77b4506f837440abe2167c4c",
+      "game": "lp85-305b61c3",
+      "actions": 10,
+      "resets": 1,
+      "event_chain_sha256": "8512d76b9e8ab0fe2d447dc81aa273a9971790906054aa22d8eb73603964151f",
+      "state": "NOT_FINISHED",
+      "win": false,
+      "levels": 1,
+      "target_levels": 8,
+      "status": {
+        "abstained": 6,
+        "supported": 3,
+        "boundary": 1
+      },
+      "supported_effects": {
+        "other_changes": 3
+      },
+      "parts": {
+        "cycle": {
+          "supported": 3,
+          "boundary": 1
+        },
+        "strip": {
+          "supported": 3,
+          "boundary": 1
+        }
+      },
+      "pixels": {
+        "actual": 1265,
+        "unassessed": 386,
+        "predicted": 879,
+        "correct": 879,
+        "extra": 0,
+        "missed": 0,
+        "assessed": 879
+      },
+      "progress": [
+        "e-aa034ebe3a92b4e9-c000000010"
+      ],
+      "experiments": {
+        "slot_experiment": {
+          "performed": 1,
+          "changed": 1,
+          "abstained": 1,
+          "progress": 0
+        }
+      },
+      "calibration": {
+        "issued": 10,
+        "observed": 9,
+        "paired": 6,
+        "quiet": 0,
+        "public_brier": 0.435,
+        "conditioned_brier": 0.3333333333333333
+      }
+    },
+    {
+      "host": "82",
+      "run": "ranked-10",
+      "initial_exit": 0,
+      "verify": "passed",
+      "source_sha256": "e226ab08d1359a714bfa6b7bc679787cef035e7cd5272f519d40c044c2da5c8d",
+      "commit": "b73d3fdb836af10e77b4506f837440abe2167c4c",
+      "game": "ls20-9607627b",
+      "actions": 10,
+      "resets": 1,
+      "event_chain_sha256": "e73991e86f35ef2ee8f0c1227ca33556d1b901b44239da0a49c8400dbf894cb8",
+      "state": "NOT_FINISHED",
+      "win": false,
+      "levels": 0,
+      "target_levels": 7,
+      "status": {
+        "abstained": 4,
+        "supported": 6
+      },
+      "supported_effects": {
+        "other_changes": 6
+      },
+      "parts": {
+        "clock": {
+          "supported": 8
+        },
+        "translation": {
+          "supported": 12
+        }
+      },
+      "pixels": {
+        "actual": 520,
+        "unassessed": 208,
+        "predicted": 312,
+        "correct": 312,
+        "extra": 0,
+        "missed": 0,
+        "assessed": 312
+      },
+      "progress": [],
+      "experiments": {},
+      "calibration": {
+        "issued": 10,
+        "observed": 10,
+        "paired": 5,
+        "quiet": 0,
+        "public_brier": 0.0,
+        "conditioned_brier": 0.0
+      }
+    },
+    {
+      "host": "82",
+      "run": "ranked-10",
+      "initial_exit": 0,
+      "verify": "passed",
+      "source_sha256": "fcdbc275474d22eefc9830bec4d61adac71a679fa9606965181af85054c9f9fd",
+      "commit": "b73d3fdb836af10e77b4506f837440abe2167c4c",
+      "game": "m0r0-dadda488",
+      "actions": 10,
+      "resets": 1,
+      "event_chain_sha256": "47746fc257df5977ce01cd3f8857ce399fc133dd22fdd5b4238b006f0064bad3",
+      "state": "NOT_FINISHED",
+      "win": false,
+      "levels": 0,
+      "target_levels": 6,
+      "status": {
+        "abstained": 7,
+        "refuted": 1,
+        "supported": 2
+      },
+      "supported_effects": {
+        "strip_only": 1,
+        "no_final_change": 1
+      },
+      "parts": {
+        "clock": {
+          "supported": 10,
+          "refuted": 2
+        }
+      },
+      "pixels": {
+        "actual": 408,
+        "unassessed": 406,
+        "predicted": 4,
+        "correct": 2,
+        "extra": 2,
+        "missed": 0,
+        "assessed": 2
+      },
+      "progress": [],
+      "experiments": {},
+      "calibration": {
+        "issued": 10,
+        "observed": 10,
+        "paired": 2,
+        "quiet": 2,
+        "public_brier": 0.7222222222222222,
+        "conditioned_brier": 1.0
+      }
+    },
+    {
+      "host": "82",
+      "run": "ranked-10",
+      "initial_exit": 0,
+      "verify": "passed",
+      "source_sha256": "8aae1457b129adfa920437e8aaeac8ec44cc33a555ee6dbfa8bbebf3f51aa096",
+      "commit": "b73d3fdb836af10e77b4506f837440abe2167c4c",
+      "game": "r11l-aa269680",
+      "actions": 10,
+      "resets": 1,
+      "event_chain_sha256": "8baf0e935eecb51b1582a7a49325e3ec935689b21068a5d5ffff61c24ddd9357",
+      "state": "NOT_FINISHED",
+      "win": false,
+      "levels": 0,
+      "target_levels": 6,
+      "status": {
+        "abstained": 7,
+        "supported": 2,
+        "refuted": 1
+      },
+      "supported_effects": {
+        "strip_only": 2
+      },
+      "parts": {
+        "clock": {
+          "supported": 7,
+          "refuted": 1
+        }
+      },
+      "pixels": {
+        "actual": 161,
+        "unassessed": 104,
+        "predicted": 3,
+        "correct": 3,
+        "extra": 0,
+        "missed": 54,
+        "assessed": 57
+      },
+      "progress": [],
+      "experiments": {},
+      "calibration": {
+        "issued": 10,
+        "observed": 10,
+        "paired": 8,
+        "quiet": 2,
+        "public_brier": 0.0,
+        "conditioned_brier": 0.0
+      }
+    },
+    {
+      "host": "82",
+      "run": "ranked-10",
+      "initial_exit": 0,
+      "verify": "passed",
+      "source_sha256": "5441f8dd2fc1a0fe92724e05651d36fe014fef6cf4fb29f04875ec09c7fb5bfd",
+      "commit": "b73d3fdb836af10e77b4506f837440abe2167c4c",
+      "game": "re86-4e57566e",
+      "actions": 10,
+      "resets": 1,
+      "event_chain_sha256": "8c62b37cb6c1da7a3b8a32ecb1386dee537aaa6318abefecfc06a3182e0f3bab",
+      "state": "NOT_FINISHED",
+      "win": false,
+      "levels": 0,
+      "target_levels": 8,
+      "status": {
+        "abstained": 5,
+        "supported": 3,
+        "refuted": 2
+      },
+      "supported_effects": {
+        "other_changes": 3
+      },
+      "parts": {
+        "strip": {
+          "supported": 1
+        },
+        "rigid": {
+          "supported": 4
+        },
+        "clock": {
+          "refuted": 2,
+          "supported": 5
+        },
+        "translation": {
+          "supported": 1
+        }
+      },
+      "pixels": {
+        "actual": 540,
+        "unassessed": 246,
+        "predicted": 245,
+        "correct": 244,
+        "extra": 1,
+        "missed": 50,
+        "assessed": 294
+      },
+      "progress": [],
+      "experiments": {},
+      "calibration": {
+        "issued": 10,
+        "observed": 10,
+        "paired": 1,
+        "quiet": 0,
+        "public_brier": 0.0,
+        "conditioned_brier": 0.0
+      }
+    },
+    {
+      "host": "82",
+      "run": "ranked-10",
+      "initial_exit": 0,
+      "verify": "passed",
+      "source_sha256": "8a9ebec4a8227490c23e2bd9697d44ca7df9194919530813edbed9393c6b9921",
+      "commit": "b73d3fdb836af10e77b4506f837440abe2167c4c",
+      "game": "s5i5-a48e4b1d",
+      "actions": 10,
+      "resets": 1,
+      "event_chain_sha256": "48659fcc6fe8823ef5c4b4b26142f7fb7fb2b392dc9e18667c386ef5b5aeb1e8",
+      "state": "NOT_FINISHED",
+      "win": false,
+      "levels": 0,
+      "target_levels": 8,
+      "status": {
+        "abstained": 2,
+        "supported": 6,
+        "refuted": 2
+      },
+      "supported_effects": {
+        "strip_only": 6
+      },
+      "parts": {
+        "clock": {
+          "supported": 7,
+          "refuted": 1
+        }
+      },
+      "pixels": {
+        "actual": 22,
+        "unassessed": 3,
+        "predicted": 11,
+        "correct": 10,
+        "extra": 1,
+        "missed": 9,
+        "assessed": 19
+      },
+      "progress": [],
+      "experiments": {},
+      "calibration": {
+        "issued": 10,
+        "observed": 10,
+        "paired": 8,
+        "quiet": 6,
+        "public_brier": 0.0,
+        "conditioned_brier": 0.0
+      }
+    },
+    {
+      "host": "82",
+      "run": "ranked-10",
+      "initial_exit": 0,
+      "verify": "passed",
+      "source_sha256": "987a65f9fc12c9889e72db2ede1d8023d908a647e5db2177c534d67483f36a74",
+      "commit": "b73d3fdb836af10e77b4506f837440abe2167c4c",
+      "game": "sb26-7fbdac44",
+      "actions": 10,
+      "resets": 1,
+      "event_chain_sha256": "7d8e19b3a4b7f6b3623137135e459528983dd5a7afa56a9a0d26e4a4caf33890",
+      "state": "NOT_FINISHED",
+      "win": false,
+      "levels": 0,
+      "target_levels": 8,
+      "status": {
+        "abstained": 7,
+        "supported": 3
+      },
+      "supported_effects": {
+        "no_final_change": 3
+      },
+      "parts": {
+        "same_image": {
+          "supported": 3
+        }
+      },
+      "pixels": {
+        "actual": 1,
+        "unassessed": 1,
+        "predicted": 0,
+        "correct": 0,
+        "extra": 0,
+        "missed": 0,
+        "assessed": 0
+      },
+      "progress": [],
+      "experiments": {},
+      "calibration": {
+        "issued": 10,
+        "observed": 10,
+        "paired": 7,
+        "quiet": 3,
+        "public_brier": 0.0,
+        "conditioned_brier": 0.0
+      }
+    },
+    {
+      "host": "82",
+      "run": "ranked-10",
+      "initial_exit": 0,
+      "verify": "passed",
+      "source_sha256": "fec88c9c76afcc2035c58c32d94852c3408bfaa284dc78eb0c686f1db4932ba2",
+      "commit": "b73d3fdb836af10e77b4506f837440abe2167c4c",
+      "game": "sc25-f9b21a2f",
+      "actions": 10,
+      "resets": 1,
+      "event_chain_sha256": "52f8a8ac54114b09bc1e891386fdc24547a8f5b1b85561a2306c433d96df8396",
+      "state": "NOT_FINISHED",
+      "win": false,
+      "levels": 0,
+      "target_levels": 6,
+      "status": {
+        "abstained": 9,
+        "supported": 1
+      },
+      "supported_effects": {
+        "no_final_change": 1
+      },
+      "parts": {
+        "same_image": {
+          "supported": 1
+        },
+        "phase": {
+          "supported": 1
+        }
+      },
+      "pixels": {
+        "actual": 88,
+        "unassessed": 88,
+        "predicted": 0,
+        "correct": 0,
+        "extra": 0,
+        "missed": 0,
+        "assessed": 0
+      },
+      "progress": [],
+      "experiments": {},
+      "calibration": {
+        "issued": 10,
+        "observed": 10,
+        "paired": 3,
+        "quiet": 0,
+        "public_brier": 0.0,
+        "conditioned_brier": 0.0
+      }
+    },
+    {
+      "host": "82",
+      "run": "ranked-10",
+      "initial_exit": 0,
+      "verify": "passed",
+      "source_sha256": "b402eb9d8b50273adf4dc629f5413bbcc27e34b2b778d2a509779f4e2058720c",
+      "commit": "b73d3fdb836af10e77b4506f837440abe2167c4c",
+      "game": "sk48-41055498",
+      "actions": 10,
+      "resets": 1,
+      "event_chain_sha256": "87edef009411e6b39b5979191655386c8638cf60f5e7cebed1f7000f4a03d99f",
+      "state": "NOT_FINISHED",
+      "win": false,
+      "levels": 0,
+      "target_levels": 8,
+      "status": {
+        "abstained": 10
+      },
+      "supported_effects": {},
+      "parts": {},
+      "pixels": {
+        "actual": 217,
+        "unassessed": 217
+      },
+      "progress": [],
+      "experiments": {},
+      "calibration": {
+        "issued": 10,
+        "observed": 10,
+        "paired": 5,
+        "quiet": 0,
+        "public_brier": 0.0,
+        "conditioned_brier": 0.0
+      }
+    },
+    {
+      "host": "82",
+      "run": "ranked-10",
+      "initial_exit": 0,
+      "verify": "passed",
+      "source_sha256": "36afced22fb5dcf1dda6dcf1a9c742e63e57483c8b401b31b78d4ba0e163f042",
+      "commit": "b73d3fdb836af10e77b4506f837440abe2167c4c",
+      "game": "sp80-0ee2d095",
+      "actions": 10,
+      "resets": 1,
+      "event_chain_sha256": "913165e41aafd2cb24398e899e55bfbbe56b13834de6ab147e8e28873aa97ba8",
+      "state": "NOT_FINISHED",
+      "win": false,
+      "levels": 0,
+      "target_levels": 6,
+      "status": {
+        "abstained": 7,
+        "supported": 3
+      },
+      "supported_effects": {
+        "strip_only": 2,
+        "other_changes": 1
+      },
+      "parts": {
+        "clock": {
+          "supported": 7,
+          "refuted": 1
+        },
+        "translation": {
+          "supported": 1
+        }
+      },
+      "pixels": {
+        "actual": 565,
+        "unassessed": 399,
+        "predicted": 166,
+        "correct": 166,
+        "extra": 0,
+        "missed": 0,
+        "assessed": 166
+      },
+      "progress": [],
+      "experiments": {
+        "operator_experiment": {
+          "performed": 1,
+          "changed": 1,
+          "supported": 1,
+          "progress": 0
+        }
+      },
+      "calibration": {
+        "issued": 10,
+        "observed": 10,
+        "paired": 2,
+        "quiet": 2,
+        "public_brier": 0.0,
+        "conditioned_brier": 0.0
+      }
+    },
+    {
+      "host": "82",
+      "run": "ranked-10",
+      "initial_exit": 0,
+      "verify": "passed",
+      "source_sha256": "99e3ed8828bd47974940b79e36e7fd0b08a23fe7a209c324298d1f803e7cb8ba",
+      "commit": "b73d3fdb836af10e77b4506f837440abe2167c4c",
+      "game": "su15-4c352900",
+      "actions": 10,
+      "resets": 1,
+      "event_chain_sha256": "05d29be624c678956cd971a96e73ca301893705a7a3f1e655307cfa0de3760ca",
+      "state": "NOT_FINISHED",
+      "win": false,
+      "levels": 0,
+      "target_levels": 9,
+      "status": {
+        "abstained": 10
+      },
+      "supported_effects": {},
+      "parts": {},
+      "pixels": {
+        "actual": 169,
+        "unassessed": 169
+      },
+      "progress": [],
+      "experiments": {},
+      "calibration": {
+        "issued": 10,
+        "observed": 10,
+        "paired": 9,
+        "quiet": 0,
+        "public_brier": 0.17108530346294898,
+        "conditioned_brier": 0.17108530346294898
+      }
+    },
+    {
+      "host": "82",
+      "run": "ranked-10",
+      "initial_exit": 0,
+      "verify": "passed",
+      "source_sha256": "e82d7e04249c3b982b32fb46e6c7613ec1b9feab36ea48440afa84c50a65ffa5",
+      "commit": "b73d3fdb836af10e77b4506f837440abe2167c4c",
+      "game": "tn36-ab4f63cc",
+      "actions": 10,
+      "resets": 1,
+      "event_chain_sha256": "49175bb7a55b91024feb861c7138ebb13bb925e9071441b78455cfce4a71b3ef",
+      "state": "NOT_FINISHED",
+      "win": false,
+      "levels": 0,
+      "target_levels": 7,
+      "status": {
+        "abstained": 2,
+        "supported": 8
+      },
+      "supported_effects": {
+        "strip_only": 8
+      },
+      "parts": {
+        "clock": {
+          "supported": 8
+        }
+      },
+      "pixels": {
+        "actual": 10,
+        "unassessed": 2,
+        "predicted": 8,
+        "correct": 8,
+        "extra": 0,
+        "missed": 0,
+        "assessed": 8
+      },
+      "progress": [],
+      "experiments": {},
+      "calibration": {
+        "issued": 10,
+        "observed": 10,
+        "paired": 8,
+        "quiet": 8,
+        "public_brier": 0.0,
+        "conditioned_brier": 0.0
+      }
+    },
+    {
+      "host": "82",
+      "run": "ranked-10",
+      "initial_exit": 0,
+      "verify": "passed",
+      "source_sha256": "758dc3cd3813dc6164baf243adc64d7368be8ea46583aa21227f029094ac46e4",
+      "commit": "b73d3fdb836af10e77b4506f837440abe2167c4c",
+      "game": "tr87-cd924810",
+      "actions": 10,
+      "resets": 1,
+      "event_chain_sha256": "6651b18aee65e85dbe2026199b7284ae916f0a71bf0d6586cf11002a4c13bb99",
+      "state": "NOT_FINISHED",
+      "win": false,
+      "levels": 0,
+      "target_levels": 6,
+      "status": {
+        "abstained": 4,
+        "refuted": 5,
+        "supported": 1
+      },
+      "supported_effects": {
+        "other_changes": 1
+      },
+      "parts": {
+        "strip": {
+          "supported": 1
+        },
+        "clock": {
+          "supported": 6
+        },
+        "rigid": {
+          "supported": 1
+        }
+      },
+      "pixels": {
+        "actual": 178,
+        "unassessed": 83,
+        "predicted": 32,
+        "correct": 32,
+        "extra": 0,
+        "missed": 63,
+        "assessed": 95
+      },
+      "progress": [],
+      "experiments": {},
+      "calibration": {
+        "issued": 10,
+        "observed": 10,
+        "paired": 3,
+        "quiet": 0,
+        "public_brier": 0.0,
+        "conditioned_brier": 0.0
+      }
+    },
+    {
+      "host": "82",
+      "run": "ranked-10",
+      "initial_exit": 0,
+      "verify": "passed",
+      "source_sha256": "ef215cec16a5c2c2cd61e0356c44ad64be7caaaa65e06e76dd59fc15353fa75e",
+      "commit": "b73d3fdb836af10e77b4506f837440abe2167c4c",
+      "game": "tu93-2b534c15",
+      "actions": 10,
+      "resets": 1,
+      "event_chain_sha256": "5254e75b8d505920703a5355230d21f17b1cc86184460625aabacd803b47beda",
+      "state": "NOT_FINISHED",
+      "win": false,
+      "levels": 0,
+      "target_levels": 9,
+      "status": {
+        "abstained": 4,
+        "supported": 2,
+        "refuted": 4
+      },
+      "supported_effects": {
+        "strip_only": 2
+      },
+      "parts": {
+        "clock": {
+          "supported": 7,
+          "refuted": 1
+        }
+      },
+      "pixels": {
+        "actual": 85,
+        "unassessed": 24,
+        "predicted": 8,
+        "correct": 7,
+        "extra": 1,
+        "missed": 54,
+        "assessed": 61
+      },
+      "progress": [],
+      "experiments": {},
+      "calibration": {
+        "issued": 10,
+        "observed": 10,
+        "paired": 3,
+        "quiet": 2,
+        "public_brier": 0.0,
+        "conditioned_brier": 0.0
+      }
+    },
+    {
+      "host": "82",
+      "run": "ranked-10",
+      "initial_exit": 0,
+      "verify": "passed",
+      "source_sha256": "c5f822a88e4ed0cdde9455af2f0ab534e3c36e73a992fb7e3991b967351b3e8f",
+      "commit": "b73d3fdb836af10e77b4506f837440abe2167c4c",
+      "game": "vc33-9851e02b",
+      "actions": 10,
+      "resets": 1,
+      "event_chain_sha256": "caa168af24ec4cad23ecbddb4158f5e9de353eb1e0f19769b092de8dabc28c2c",
+      "state": "NOT_FINISHED",
+      "win": false,
+      "levels": 0,
+      "target_levels": 7,
+      "status": {
+        "abstained": 3,
+        "supported": 5,
+        "refuted": 2
+      },
+      "supported_effects": {
+        "strip_only": 5
+      },
+      "parts": {
+        "clock": {
+          "supported": 7,
+          "refuted": 1
+        }
+      },
+      "pixels": {
+        "actual": 541,
+        "unassessed": 269,
+        "predicted": 9,
+        "correct": 8,
+        "extra": 1,
+        "missed": 264,
+        "assessed": 272
+      },
+      "progress": [],
+      "experiments": {},
+      "calibration": {
+        "issued": 10,
+        "observed": 10,
+        "paired": 8,
+        "quiet": 5,
+        "public_brier": 0.0,
+        "conditioned_brier": 0.0
+      }
+    },
+    {
+      "host": "82",
+      "run": "ranked-10",
+      "initial_exit": 0,
+      "verify": "passed",
+      "source_sha256": "b78178af6409d76678e586c869b2ad4ddd3e0c7160851be11d873d2fb2c2f9ad",
+      "commit": "b73d3fdb836af10e77b4506f837440abe2167c4c",
+      "game": "wa30-ee6fef47",
+      "actions": 10,
+      "resets": 1,
+      "event_chain_sha256": "79cf0bc39614bb1ea5fc87135528b403752908fc0ffc1d1f785869cdd29c37fe",
+      "state": "NOT_FINISHED",
+      "win": false,
+      "levels": 0,
+      "target_levels": 9,
+      "status": {
+        "abstained": 5,
+        "supported": 5
+      },
+      "supported_effects": {
+        "other_changes": 3,
+        "no_final_change": 2
+      },
+      "parts": {
+        "clock": {
+          "supported": 5
+        },
+        "rigid": {
+          "supported": 3
+        }
+      },
+      "pixels": {
+        "actual": 227,
+        "unassessed": 130,
+        "predicted": 97,
+        "correct": 97,
+        "extra": 0,
+        "missed": 0,
+        "assessed": 97
+      },
+      "progress": [],
+      "experiments": {},
+      "calibration": {
+        "issued": 10,
+        "observed": 10,
+        "paired": 1,
+        "quiet": 2,
+        "public_brier": 0.25,
+        "conditioned_brier": 0.0
+      }
+    },
+    {
+      "host": "local",
+      "run": "cross-50",
+      "initial_exit": 0,
+      "verify": "passed",
+      "source_sha256": "680d6007324118a7d46c04c73269e78dadc19d87b5f9dca6b2729a3449336ba9",
+      "commit": "dd612a2381286664e5350bc631fb9781e6b0f4c7",
+      "game": "lp85-305b61c3",
+      "actions": 50,
+      "resets": 1,
+      "event_chain_sha256": "749979303057f29483a1fd1e215247057359e3a289af27d8a99508debfb93f74",
+      "state": "NOT_FINISHED",
+      "win": false,
+      "levels": 3,
+      "target_levels": 8,
+      "status": {
+        "abstained": 13,
+        "supported": 31,
+        "boundary": 3,
+        "refuted": 3
+      },
+      "supported_effects": {
+        "other_changes": 31
+      },
+      "parts": {
+        "cycle": {
+          "supported": 3,
+          "boundary": 1
+        },
+        "strip": {
+          "supported": 31,
+          "boundary": 3,
+          "refuted": 2
+        },
+        "permutation": {
+          "supported": 31,
+          "boundary": 2
+        }
+      },
+      "pixels": {
+        "actual": 3604,
+        "unassessed": 709,
+        "predicted": 2894,
+        "correct": 2893,
+        "extra": 1,
+        "missed": 2,
+        "assessed": 2895
+      },
+      "progress": [
+        "e-9eb404bb6576a666-c000000010",
+        "e-9eb404bb6576a666-c000000027",
+        "e-9eb404bb6576a666-c000000044"
+      ],
+      "experiments": {
+        "slot_experiment": {
+          "performed": 5,
+          "changed": 4,
+          "abstained": 4,
+          "progress": 0,
+          "supported": 1
+        },
+        "permutation_experiment": {
+          "performed": 34,
+          "changed": 27,
+          "abstained": 2,
+          "progress": 2,
+          "supported": 27,
+          "refuted": 3,
+          "boundary": 2
+        }
+      },
+      "calibration": {
+        "issued": 50,
+        "observed": 47,
+        "paired": 39,
+        "quiet": 0,
+        "public_brier": 0.12734659951155528,
+        "conditioned_brier": 0.10113960113960115
+      }
+    },
+    {
+      "host": "82",
+      "run": "accepted-20",
+      "initial_exit": 0,
+      "verify": "passed",
+      "source_sha256": "4cbd77dfc3a7ba1412e0f45686a022aa3309072168d69b870eb0ea2b7f420bbf",
+      "commit": "54d06ab31cdb98be2d91c5801889cd9e140daa8e",
+      "game": "bp35-0a0ad940",
+      "actions": 20,
+      "resets": 1,
+      "event_chain_sha256": "22bd43307e58f6789ca3c0732ad2d695b2b33c1b5da29a48d3225586706e2506",
+      "state": "NOT_FINISHED",
+      "win": false,
+      "levels": 0,
+      "target_levels": 9,
+      "status": {
+        "abstained": 7,
+        "supported": 12,
+        "refuted": 1
+      },
+      "supported_effects": {
+        "strip_only": 10,
+        "other_changes": 2
+      },
+      "parts": {
+        "clock": {
+          "supported": 15
+        },
+        "translation": {
+          "supported": 2
+        },
+        "companion": {
+          "supported": 2
+        }
+      },
+      "pixels": {
+        "actual": 342,
+        "unassessed": 191,
+        "predicted": 105,
+        "correct": 105,
+        "extra": 0,
+        "missed": 46,
+        "assessed": 151
+      },
+      "progress": [],
+      "experiments": {
+        "operator_experiment": {
+          "performed": 4,
+          "changed": 4,
+          "abstained": 2,
+          "progress": 0,
+          "refuted": 1,
+          "supported": 1
+        }
+      },
+      "calibration": {
+        "issued": 20,
+        "observed": 19,
+        "paired": 10,
+        "quiet": 10,
+        "public_brier": 0.0,
+        "conditioned_brier": 0.0
+      }
+    },
+    {
+      "host": "82",
+      "run": "accepted-20",
+      "initial_exit": 0,
+      "verify": "passed",
+      "source_sha256": "d667e62927fa89f8f38eaf75ebcf347c298c2872277b4716cbc629365abb5fd8",
+      "commit": "54d06ab31cdb98be2d91c5801889cd9e140daa8e",
+      "game": "dc22-4c9bff3e",
+      "actions": 20,
+      "resets": 1,
+      "event_chain_sha256": "8c7acfbbcfc4287c8a68ee1cc5f1eebd544f5f1255fce1af5f2863c63bd7547b",
+      "state": "NOT_FINISHED",
+      "win": false,
+      "levels": 0,
+      "target_levels": 6,
+      "status": {
+        "abstained": 6,
+        "supported": 14
+      },
+      "supported_effects": {
+        "strip_only": 3,
+        "no_final_change": 3,
+        "other_changes": 8
+      },
+      "parts": {
+        "clock": {
+          "supported": 17
+        },
+        "translation": {
+          "supported": 8
+        }
+      },
+      "pixels": {
+        "actual": 106,
+        "unassessed": 35,
+        "predicted": 71,
+        "correct": 71,
+        "extra": 0,
+        "missed": 0,
+        "assessed": 71
+      },
+      "progress": [],
+      "experiments": {
+        "operator_experiment": {
+          "performed": 3,
+          "changed": 3,
+          "supported": 3,
+          "progress": 0
+        }
+      },
+      "calibration": {
+        "issued": 20,
+        "observed": 20,
+        "paired": 9,
+        "quiet": 6,
+        "public_brier": 0.24294784580498865,
+        "conditioned_brier": 0.1111111111111111
+      }
+    },
+    {
+      "host": "82",
+      "run": "accepted-20",
+      "initial_exit": 0,
+      "verify": "passed",
+      "source_sha256": "af8ea8e30df69c6f58a567b270702c8350535b62a8653cbc244b8522849e23ad",
+      "commit": "54d06ab31cdb98be2d91c5801889cd9e140daa8e",
+      "game": "ft09-0d8bbf25",
+      "actions": 20,
+      "resets": 1,
+      "event_chain_sha256": "4dd374109f5dafe42c2cd9b9344cc32508dd337af06fd3abd12e5a793c76d927",
+      "state": "NOT_FINISHED",
+      "win": false,
+      "levels": 0,
+      "target_levels": 6,
+      "status": {
+        "abstained": 7,
+        "supported": 13
+      },
+      "supported_effects": {
+        "no_final_change": 13
+      },
+      "parts": {
+        "same_image": {
+          "supported": 13
+        },
+        "phase": {
+          "supported": 13
+        }
+      },
+      "pixels": {
+        "actual": 38,
+        "unassessed": 38,
+        "predicted": 0,
+        "correct": 0,
+        "extra": 0,
+        "missed": 0,
+        "assessed": 0
+      },
+      "progress": [],
+      "experiments": {
+        "pulse_experiment": {
+          "performed": 1,
+          "changed": 1,
+          "abstained": 1,
+          "progress": 0
+        }
+      },
+      "calibration": {
+        "issued": 20,
+        "observed": 20,
+        "paired": 18,
+        "quiet": 0,
+        "public_brier": 0.07242573577294574,
+        "conditioned_brier": 0.06896604938271605
+      }
+    },
+    {
+      "host": "82",
+      "run": "accepted-20",
+      "initial_exit": 0,
+      "verify": "passed",
+      "source_sha256": "9e2b1276ede08dc98b44d73be4a168a5c44eeb073766f44911503fbb52ec76c1",
+      "commit": "54d06ab31cdb98be2d91c5801889cd9e140daa8e",
+      "game": "sp80-0ee2d095",
+      "actions": 20,
+      "resets": 1,
+      "event_chain_sha256": "318c3952781ff0b35743d6401adf59598f962ad1f7680465ca5bdab2b74441a3",
+      "state": "NOT_FINISHED",
+      "win": false,
+      "levels": 0,
+      "target_levels": 6,
+      "status": {
+        "abstained": 7,
+        "supported": 13
+      },
+      "supported_effects": {
+        "strip_only": 8,
+        "other_changes": 5
+      },
+      "parts": {
+        "clock": {
+          "supported": 17,
+          "refuted": 1
+        },
+        "translation": {
+          "supported": 5
+        }
+      },
+      "pixels": {
+        "actual": 971,
+        "unassessed": 399,
+        "predicted": 572,
+        "correct": 572,
+        "extra": 0,
+        "missed": 0,
+        "assessed": 572
+      },
+      "progress": [],
+      "experiments": {
+        "operator_experiment": {
+          "performed": 2,
+          "changed": 2,
+          "supported": 2,
+          "progress": 0
+        }
+      },
+      "calibration": {
+        "issued": 20,
+        "observed": 20,
+        "paired": 8,
+        "quiet": 7,
+        "public_brier": 0.0,
+        "conditioned_brier": 0.0
+      }
+    },
+    {
+      "host": "82",
+      "run": "accepted-20",
+      "initial_exit": 0,
+      "verify": "passed",
+      "source_sha256": "66750cd252c752a6a74ce133df700468951ed41b7d0b29786223539f99114165",
+      "commit": "54d06ab31cdb98be2d91c5801889cd9e140daa8e",
+      "game": "wa30-ee6fef47",
+      "actions": 20,
+      "resets": 1,
+      "event_chain_sha256": "7951eadf71665f5ea4999310213c80053bbbcfbe26a2267a9ea57d95a9e77bd0",
+      "state": "NOT_FINISHED",
+      "win": false,
+      "levels": 0,
+      "target_levels": 9,
+      "status": {
+        "abstained": 5,
+        "supported": 14,
+        "refuted": 1
+      },
+      "supported_effects": {
+        "other_changes": 8,
+        "no_final_change": 5,
+        "strip_only": 1
+      },
+      "parts": {
+        "clock": {
+          "supported": 14,
+          "refuted": 1
+        },
+        "rigid": {
+          "supported": 9
+        }
+      },
+      "pixels": {
+        "actual": 422,
+        "unassessed": 130,
+        "predicted": 293,
+        "correct": 292,
+        "extra": 1,
+        "missed": 0,
+        "assessed": 292
+      },
+      "progress": [],
+      "experiments": {},
+      "calibration": {
+        "issued": 20,
+        "observed": 20,
+        "paired": 9,
+        "quiet": 6,
+        "public_brier": 0.08567901234567901,
+        "conditioned_brier": 0.0
+      }
+    },
+    {
+      "host": "82",
+      "run": "companion-30",
+      "initial_exit": 1,
+      "verify": "passed",
+      "source_sha256": "76f59c458e57b559ca3f3fc280d049cfd8dbd694e44fb92a1695f5152e707291",
+      "commit": "b8de15fdb499a60768907668b892e213165635e5",
+      "game": "bp35-0a0ad940",
+      "actions": 30,
+      "resets": 1,
+      "event_chain_sha256": "39d025076a9c77f109aa400ced19e30a9c2867391d2a00b2bfd54bc50df88ab4",
+      "state": "NOT_FINISHED",
+      "win": false,
+      "levels": 0,
+      "target_levels": 9,
+      "recheck": "bp35-fixed-45",
+      "recheck_commit": "23b77bf",
+      "status": {
+        "abstained": 9,
+        "supported": 17,
+        "refuted": 4
+      },
+      "supported_effects": {
+        "strip_only": 15,
+        "other_changes": 2
+      },
+      "parts": {
+        "clock": {
+          "supported": 25
+        },
+        "translation": {
+          "supported": 4,
+          "refuted": 1
+        },
+        "companion": {
+          "supported": 3
+        }
+      },
+      "pixels": {
+        "actual": 1194,
+        "unassessed": 193,
+        "predicted": 163,
+        "correct": 161,
+        "extra": 2,
+        "missed": 840,
+        "assessed": 1001
+      },
+      "progress": [],
+      "experiments": {
+        "operator_experiment": {
+          "performed": 6,
+          "changed": 6,
+          "abstained": 2,
+          "progress": 0,
+          "refuted": 2,
+          "supported": 2
+        }
+      },
+      "calibration": {
+        "issued": 30,
+        "observed": 29,
+        "paired": 20,
+        "quiet": 14,
+        "public_brier": 0.0,
+        "conditioned_brier": 0.0
+      }
+    },
+    {
+      "host": "82",
+      "run": "companion-30",
+      "initial_exit": 0,
+      "verify": "passed",
+      "source_sha256": "9f09ddb103273eaedb2426fe2e70defa860f1ca5eaa54c5503cd73a04eba804f",
+      "commit": "b8de15fdb499a60768907668b892e213165635e5",
+      "game": "wa30-ee6fef47",
+      "actions": 30,
+      "resets": 1,
+      "event_chain_sha256": "ea77585e968e8d09886a5a792c6308d9e6cda3d2c26bcbd4fd8b9feda7d83600",
+      "state": "NOT_FINISHED",
+      "win": false,
+      "levels": 0,
+      "target_levels": 9,
+      "status": {
+        "abstained": 5,
+        "supported": 24,
+        "refuted": 1
+      },
+      "supported_effects": {
+        "other_changes": 14,
+        "no_final_change": 7,
+        "strip_only": 3
+      },
+      "parts": {
+        "clock": {
+          "supported": 24,
+          "refuted": 1
+        },
+        "rigid": {
+          "supported": 15
+        }
+      },
+      "pixels": {
+        "actual": 618,
+        "unassessed": 130,
+        "predicted": 489,
+        "correct": 488,
+        "extra": 1,
+        "missed": 0,
+        "assessed": 488
+      },
+      "progress": [],
+      "experiments": {},
+      "calibration": {
+        "issued": 30,
+        "observed": 30,
+        "paired": 19,
+        "quiet": 10,
+        "public_brier": 0.10681426615480501,
+        "conditioned_brier": 0.0
+      }
+    },
+    {
+      "host": "local",
+      "run": "lineage-30",
+      "initial_exit": 0,
+      "verify": "passed",
+      "source_sha256": "d3e7699e9a5e7eae392631d83ea8eb7604e38198352fb4b8b0d7277a42216e21",
+      "commit": "22993f9e98765ae61f43b350014f96bf5db91657",
+      "game": "dc22-4c9bff3e",
+      "actions": 30,
+      "resets": 1,
+      "event_chain_sha256": "0c91fcee1169522cd52a9dccefd3162fba2c1360a43a23758b7684a376d5eb1a",
+      "state": "NOT_FINISHED",
+      "win": false,
+      "levels": 0,
+      "target_levels": 6,
+      "status": {
+        "abstained": 6,
+        "supported": 24
+      },
+      "supported_effects": {
+        "strip_only": 6,
+        "no_final_change": 6,
+        "other_changes": 12
+      },
+      "parts": {
+        "clock": {
+          "supported": 27
+        },
+        "translation": {
+          "supported": 12
+        }
+      },
+      "pixels": {
+        "actual": 143,
+        "unassessed": 35,
+        "predicted": 108,
+        "correct": 108,
+        "extra": 0,
+        "missed": 0,
+        "assessed": 108
+      },
+      "progress": [],
+      "experiments": {
+        "operator_experiment": {
+          "performed": 6,
+          "changed": 6,
+          "supported": 6,
+          "progress": 0
+        }
+      },
+      "calibration": {
+        "issued": 30,
+        "observed": 30,
+        "paired": 19,
+        "quiet": 12,
+        "public_brier": 0.20171758300594378,
+        "conditioned_brier": 0.05263157894736842
+      }
+    },
+    {
+      "host": "local",
+      "run": "coupled-30",
+      "initial_exit": 0,
+      "verify": "passed",
+      "source_sha256": "cbb997fd56574e97dad6e459df09a9a0ac28739f231bc8a176b78f9da2c63afe",
+      "commit": "2b0a2adf9eef8e0a9ecdf7649b19c2831b7f16a2",
+      "game": "lp85-305b61c3",
+      "actions": 30,
+      "resets": 1,
+      "event_chain_sha256": "3d608dcf47de25bb0d8a923786097e61fdac7bfa70931efb88af8a7af7537f8c",
+      "state": "NOT_FINISHED",
+      "win": false,
+      "levels": 2,
+      "target_levels": 8,
+      "status": {
+        "abstained": 8,
+        "supported": 18,
+        "boundary": 2,
+        "refuted": 2
+      },
+      "supported_effects": {
+        "other_changes": 18
+      },
+      "parts": {
+        "cycle": {
+          "supported": 3,
+          "boundary": 1
+        },
+        "strip": {
+          "supported": 18,
+          "boundary": 2,
+          "refuted": 2
+        },
+        "permutation": {
+          "supported": 17,
+          "boundary": 1
+        }
+      },
+      "pixels": {
+        "actual": 2508,
+        "unassessed": 484,
+        "predicted": 2024,
+        "correct": 2023,
+        "extra": 1,
+        "missed": 1,
+        "assessed": 2024
+      },
+      "progress": [
+        "e-2e1ffc6f8fd05de0-c000000010",
+        "e-2e1ffc6f8fd05de0-c000000027"
+      ],
+      "experiments": {
+        "slot_experiment": {
+          "performed": 3,
+          "changed": 2,
+          "abstained": 2,
+          "progress": 0,
+          "supported": 1
+        },
+        "permutation_experiment": {
+          "performed": 18,
+          "changed": 17,
+          "abstained": 1,
+          "progress": 1,
+          "supported": 14,
+          "refuted": 2,
+          "boundary": 1
+        }
+      },
+      "calibration": {
+        "issued": 30,
+        "observed": 28,
+        "paired": 22,
+        "quiet": 0,
+        "public_brier": 0.139969507833358,
+        "conditioned_brier": 0.10227272727272728
+      }
+    },
+    {
+      "host": "local",
+      "run": "offspring-30",
+      "initial_exit": 0,
+      "verify": "passed",
+      "source_sha256": "44a809fb702a860ecc23cd1f3a54357522a61188faf2269d227e294dd6a86a52",
+      "commit": "b8de15fdb499a60768907668b892e213165635e5",
+      "game": "sp80-0ee2d095",
+      "actions": 30,
+      "resets": 1,
+      "event_chain_sha256": "3cf0ae4589104834daaef972569f04230d39d3ef89b4bb14cb77bbf080bbb7c4",
+      "state": "GAME_OVER",
+      "win": false,
+      "levels": 0,
+      "target_levels": 6,
+      "status": {
+        "abstained": 7,
+        "supported": 23
+      },
+      "supported_effects": {
+        "strip_only": 15,
+        "other_changes": 8
+      },
+      "parts": {
+        "clock": {
+          "supported": 27,
+          "refuted": 1
+        },
+        "translation": {
+          "supported": 8
+        }
+      },
+      "pixels": {
+        "actual": 1216,
+        "unassessed": 399,
+        "predicted": 817,
+        "correct": 817,
+        "extra": 0,
+        "missed": 0,
+        "assessed": 817
+      },
+      "progress": [],
+      "experiments": {
+        "operator_experiment": {
+          "performed": 2,
+          "changed": 2,
+          "supported": 2,
+          "progress": 0
+        }
+      },
+      "calibration": {
+        "issued": 30,
+        "observed": 30,
+        "paired": 18,
+        "quiet": 13,
+        "public_brier": 0.0,
+        "conditioned_brier": 0.0
+      }
+    },
+    {
+      "host": "local",
+      "run": "composed-40",
+      "initial_exit": 0,
+      "verify": "passed",
+      "source_sha256": "d78cb0dcc9f41b3dfabd96d72930dcfc2f7423c710d29b8d1d39eecd6d43831b",
+      "commit": "b8de15fdb499a60768907668b892e213165635e5",
+      "game": "lp85-305b61c3",
+      "actions": 40,
+      "resets": 1,
+      "event_chain_sha256": "48be2f38806bfe752b5b298d2008042f7ae26c83b249b011bba7d89e368c2b02",
+      "state": "NOT_FINISHED",
+      "win": false,
+      "levels": 2,
+      "target_levels": 8,
+      "status": {
+        "abstained": 8,
+        "supported": 27,
+        "boundary": 2,
+        "refuted": 3
+      },
+      "supported_effects": {
+        "other_changes": 27
+      },
+      "parts": {
+        "cycle": {
+          "supported": 3,
+          "boundary": 1
+        },
+        "strip": {
+          "supported": 27,
+          "boundary": 2,
+          "refuted": 3
+        },
+        "permutation": {
+          "supported": 27,
+          "boundary": 1
+        }
+      },
+      "pixels": {
+        "actual": 3100,
+        "unassessed": 484,
+        "predicted": 2615,
+        "correct": 2614,
+        "extra": 1,
+        "missed": 2,
+        "assessed": 2616
+      },
+      "progress": [
+        "e-003679bfe96b5390-c000000010",
+        "e-003679bfe96b5390-c000000027"
+      ],
+      "experiments": {
+        "slot_experiment": {
+          "performed": 3,
+          "changed": 2,
+          "abstained": 2,
+          "progress": 0,
+          "supported": 1
+        },
+        "permutation_experiment": {
+          "performed": 28,
+          "changed": 22,
+          "abstained": 1,
+          "progress": 1,
+          "supported": 23,
+          "refuted": 3,
+          "boundary": 1
+        }
+      },
+      "calibration": {
+        "issued": 40,
+        "observed": 38,
+        "paired": 32,
+        "quiet": 0,
+        "public_brier": 0.09622903663543363,
+        "conditioned_brier": 0.0703125
+      }
+    },
+    {
+      "host": "local",
+      "run": "return-40",
+      "initial_exit": 0,
+      "verify": "passed",
+      "source_sha256": "7f3097cc5ae5e76d46c571bb032216fe57f406f25f9a3155d270e780b3db9f5f",
+      "commit": "54d06ab31cdb98be2d91c5801889cd9e140daa8e",
+      "game": "dc22-4c9bff3e",
+      "actions": 40,
+      "resets": 1,
+      "event_chain_sha256": "ef5834262b356c8f31b766d45c8c6e4ba292c5a6ab405fd2b0b8fd9e94a93d06",
+      "state": "NOT_FINISHED",
+      "win": false,
+      "levels": 0,
+      "target_levels": 6,
+      "status": {
+        "abstained": 6,
+        "supported": 34
+      },
+      "supported_effects": {
+        "strip_only": 8,
+        "no_final_change": 8,
+        "other_changes": 18
+      },
+      "parts": {
+        "clock": {
+          "supported": 37
+        },
+        "translation": {
+          "supported": 18
+        }
+      },
+      "pixels": {
+        "actual": 196,
+        "unassessed": 35,
+        "predicted": 161,
+        "correct": 161,
+        "extra": 0,
+        "missed": 0,
+        "assessed": 161
+      },
+      "progress": [],
+      "experiments": {
+        "operator_experiment": {
+          "performed": 8,
+          "changed": 8,
+          "supported": 8,
+          "progress": 0
+        }
+      },
+      "calibration": {
+        "issued": 40,
+        "observed": 40,
+        "paired": 29,
+        "quiet": 16,
+        "public_brier": 0.168874322005737,
+        "conditioned_brier": 0.034482758620689655
+      }
+    },
+    {
+      "host": "local",
+      "run": "landing-40",
+      "initial_exit": 0,
+      "verify": "passed",
+      "source_sha256": "7f2bc3ca5c39bf4ede84b992c955d29acd035078f7c5867ef920993d4bd066c8",
+      "commit": "33af5134087bf3a8047b782d35c24e23734801fc",
+      "game": "dc22-4c9bff3e",
+      "actions": 40,
+      "resets": 1,
+      "event_chain_sha256": "48a015d105aba7c2df801699b0f835e7b53f67b68f9f0b6471254dc7bfb399b2",
+      "state": "NOT_FINISHED",
+      "win": false,
+      "levels": 0,
+      "target_levels": 6,
+      "status": {
+        "abstained": 6,
+        "supported": 34
+      },
+      "supported_effects": {
+        "strip_only": 8,
+        "no_final_change": 8,
+        "other_changes": 18
+      },
+      "parts": {
+        "clock": {
+          "supported": 37
+        },
+        "translation": {
+          "supported": 18
+        }
+      },
+      "pixels": {
+        "actual": 196,
+        "unassessed": 35,
+        "predicted": 161,
+        "correct": 161,
+        "extra": 0,
+        "missed": 0,
+        "assessed": 161
+      },
+      "progress": [],
+      "experiments": {
+        "operator_experiment": {
+          "performed": 8,
+          "changed": 8,
+          "supported": 8,
+          "progress": 0
+        },
+        "motion_experiment": {
+          "performed": 2,
+          "changed": 2,
+          "supported": 2,
+          "progress": 0
+        }
+      },
+      "calibration": {
+        "issued": 40,
+        "observed": 40,
+        "paired": 29,
+        "quiet": 16,
+        "public_brier": 0.168874322005737,
+        "conditioned_brier": 0.034482758620689655
+      }
+    },
+    {
+      "host": "local",
+      "run": "landing-40",
+      "initial_exit": 1,
+      "verify": "passed",
+      "source_sha256": "b7ae545691bb441c7e63df17994a235d734a20bd940bc2d67c0b336b5ccfb5b6",
+      "commit": "33af5134087bf3a8047b782d35c24e23734801fc",
+      "game": "sp80-0ee2d095",
+      "actions": 40,
+      "resets": 2,
+      "event_chain_sha256": "7ff1dbc0ba86ff80bb767b863d412f6ace2244d90835bd75cff76e6e27e2088e",
+      "state": "NOT_FINISHED",
+      "win": false,
+      "levels": 0,
+      "target_levels": 6,
+      "recheck": "sp80-fixed-49",
+      "recheck_commit": "2c53882",
+      "status": {
+        "abstained": 14,
+        "supported": 25,
+        "refuted": 1
+      },
+      "supported_effects": {
+        "strip_only": 15,
+        "other_changes": 10
+      },
+      "parts": {
+        "clock": {
+          "supported": 34,
+          "refuted": 2
+        },
+        "translation": {
+          "supported": 10,
+          "refuted": 1
+        }
+      },
+      "pixels": {
+        "actual": 1941,
+        "unassessed": 798,
+        "predicted": 1303,
+        "correct": 1143,
+        "extra": 160,
+        "missed": 0,
+        "assessed": 1143
+      },
+      "progress": [],
+      "experiments": {
+        "operator_experiment": {
+          "performed": 2,
+          "changed": 2,
+          "supported": 2,
+          "progress": 0
+        }
+      },
+      "calibration": {
+        "issued": 40,
+        "observed": 40,
+        "paired": 19,
+        "quiet": 11,
+        "public_brier": 0.0,
+        "conditioned_brier": 0.0
+      }
+    },
+    {
+      "host": "local",
+      "run": "proof-50",
+      "initial_exit": 0,
+      "verify": "passed",
+      "source_sha256": "d448e6bf6adfdf6a9ed18ec108068fa76993d5b32f279a0797ec8f8c02ed3ee4",
+      "commit": "54d06ab31cdb98be2d91c5801889cd9e140daa8e",
+      "game": "lp85-305b61c3",
+      "actions": 50,
+      "resets": 1,
+      "event_chain_sha256": "ff6c27f1e4eab8da368378030a7a99267c5ce4b90e62bb7bb286b1b213ff540b",
+      "state": "NOT_FINISHED",
+      "win": false,
+      "levels": 3,
+      "target_levels": 8,
+      "status": {
+        "abstained": 16,
+        "supported": 28,
+        "boundary": 3,
+        "refuted": 3
+      },
+      "supported_effects": {
+        "other_changes": 28
+      },
+      "parts": {
+        "cycle": {
+          "supported": 3,
+          "boundary": 1
+        },
+        "strip": {
+          "supported": 28,
+          "boundary": 3,
+          "refuted": 3
+        },
+        "permutation": {
+          "supported": 28,
+          "boundary": 2
+        }
+      },
+      "pixels": {
+        "actual": 3451,
+        "unassessed": 778,
+        "predicted": 2672,
+        "correct": 2671,
+        "extra": 1,
+        "missed": 2,
+        "assessed": 2673
+      },
+      "progress": [
+        "e-99f30b80954d52b5-c000000010",
+        "e-99f30b80954d52b5-c000000027",
+        "e-99f30b80954d52b5-c000000044"
+      ],
+      "experiments": {
+        "slot_experiment": {
+          "performed": 5,
+          "changed": 4,
+          "abstained": 4,
+          "progress": 0,
+          "supported": 1
+        },
+        "permutation_experiment": {
+          "performed": 30,
+          "changed": 23,
+          "abstained": 1,
+          "progress": 2,
+          "supported": 24,
+          "refuted": 3,
+          "boundary": 2
+        }
+      },
+      "calibration": {
+        "issued": 50,
+        "observed": 47,
+        "paired": 40,
+        "quiet": 0,
+        "public_brier": 0.14275760572558047,
+        "conditioned_brier": 0.12202437641723356
+      }
+    }
+  ]
+}
