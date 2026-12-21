@@ -16,18 +16,31 @@ def readings(contract):
                 status=contract["status"], x=contract["command"][1], y=contract["command"][2])
 
 
-def call_for(rows, sources, active):
+def representative(rows, version):
+    require(type(version) is int and version in (1, 2), "Unknown projection protocol")
+    if len(rows) == 1:
+        return 1
+    if version == 1 or not rows or not all(rows):
+        return None
+    # Preserve the earliest occurrence on a tie. Intersection by itself
+    # cannot predict which column the uncompressed selector would take.
+    first = min(range(len(rows)), key=lambda i: (len(rows[i]), rows[i]))
+    return first + 1 if all(rows[first][0] in row for row in rows) else None
+
+
+def call_for(rows, sources, active, *, version=1):
     from scripts.v14_public_validation import minimal_distinction_cover
 
     answer = minimal_distinction_cover(rows, sources)
     edit = None
     if active is not None:
-        require(len(rows) == 1 and active["claims"] and active["program"]["body"]["version"] == 2,
-                "Modifier outside its one-requirement domain")
-        edit = specialize(active["program"], rows)
+        at = representative(rows, version)
+        require(at and active["claims"] and active["program"]["body"]["version"] == 2
+                and all(sorted(set(r)) == r for r in rows), "Modifier outside its proven domain")
+        edit = specialize(active["program"], [rows[at-1]])
     if edit is None:
         return dict(mode="original", rows=len(rows), answer=answer)
-    inner = [] if edit["emit"] else [call_for([[edit["retained"]]], sources, None)]
+    inner = [] if edit["emit"] else [call_for([[edit["retained"]]], [sources[at-1]], None)]
     # Check the modifier's own output before using the reference proof.
     # A bypass must preserve both the unresolved sources and the first
     # private witness. A matching column count alone is insufficient.
@@ -50,7 +63,7 @@ def replay_modifiers(plan, without_last, without_first):
     arms = {}
     for name, active in (("installed", plan["active"]), ("without_last", without_last),
                          ("without_first", without_first), ("original", None)):
-        call = call_for(rows, sources, active)
+        call = call_for(rows, sources, active, version=plan["version"])
         if name == "installed":
             checked_call(call, plan["call"])
         require(canonical(call["answer"]) == canonical(reference), "Withdrawal changed the obligation")
@@ -74,7 +87,7 @@ def projected_rate(past, ports, answer):
     return dict(observations=len(matches), changes=sum(matches))
 
 
-def build(past, ports, epoch, active):
+def build(past, ports, epoch, active, *, version=1):
     from scripts.v14_public_validation import minimal_distinction_cover
 
     rows, sources = [], []
@@ -85,17 +98,20 @@ def build(past, ports, epoch, active):
                 rows.append([k for k, name in enumerate(FIELDS, 1) if left["ports"][name] != right["ports"][name]])
     if not rows:
         return None
-    call = call_for(rows, sources, active)
+    call = call_for(rows, sources, active, version=version)
     outside = [[k for k in row if FIELDS[k-1] in ("x", "y")] for row in rows]
     baseline = minimal_distinction_cover(outside, sources)
     internal = projected_rate(past, ports, call["answer"])
     history = dict(observations=len(past), changes=sum(r["changed"] for r in past))
-    return dict(version=1, epoch=epoch, events=[r["event"] for r in past], active=active, call=call,
+    plan = dict(version=version, epoch=epoch, events=[r["event"] for r in past], active=active, call=call,
                 baseline=baseline, history=history, external=projected_rate(past, ports, baseline),
                 internal=internal, route="projection" if internal else "history")
+    if version >= 2:
+        plan["representative"] = representative(rows, version)
+    return plan
 
 
-def verify_projection(rows, contract, actual):
+def verify_projection(rows, contract, actual, *, version=1):
     """Programs and epoch are bound to committed pages in check_publications."""
     ports = readings(contract)
     past = [r for r in rows[-5:] if r["command"][0] == contract["command"][0]]
@@ -103,7 +119,11 @@ def verify_projection(rows, contract, actual):
     if len({r["changed"] for r in past}) > 1:
         require(type(actual) is dict and type(actual.get("epoch")) is str
                 and re.fullmatch("[0-9a-f]{64}", actual["epoch"]), "Lost the projection epoch")
-        plan = build(past, ports, actual["epoch"], actual.get("active"))
+        plan = build(past, ports, actual["epoch"], actual.get("active"), version=version)
+        require(type(actual.get("version")) is int and actual["version"] == version
+                and ("representative" in actual) == (version == 2)
+                and type(actual.get("representative")) is type(plan.get("representative"))
+                and actual.get("representative") == plan.get("representative"), "Changed projection domain")
         require(not verify_cost(actual["price"]), "Unexpected projection charge")
         checked_call(plan["call"], actual["call"])
         plan.update(call=actual["call"], price=actual["price"])

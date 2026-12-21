@@ -296,7 +296,8 @@ class OperatorMonitorAudit:
             return
         frozen = judge(self.rows, decision["response_operator"])
         if session["response_operator_version"] >= 29 and not session.get("frozen"):
-            frozen.update(verify_projection(self.rows, decision["response_operator"], decision[key].get("projection")))
+            frozen.update(verify_projection(self.rows, decision["response_operator"], decision[key].get("projection"),
+                                            version=2 if session["response_operator_version"] >= 34 else 1))
             if session["response_operator_version"] >= 31:
                 frozen["regulation"] = verify_regulation(self.rows, frozen, decision[key].get("regulation"))
         if session["response_operator_version"] >= 18:

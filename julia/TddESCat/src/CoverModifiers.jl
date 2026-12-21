@@ -56,11 +56,19 @@ function unresolved_cover(source)
         deletion=NamedTuple[],unresolved=[source])
 end
 
-function modified_cover_solve!(memo,losses,sources,plan,program)
+function modified_cover_solve!(memo,losses,sources,plan,program;representative=nothing)
     isnothing(program) && return checked_cover_solve!(memo,losses,sources,plan.solver,plan.rule)
     length(losses)==length(sources) || throw(DimensionMismatch("Missing source for specialized cover"))
     start=time_ns()
-    edit=specialize_cover(program,losses)
+    # The modifier still sees just one row. Only the projection consumer
+    # may supply a witness for a larger problem under the original solver.
+    project=length(losses)>1 && !isnothing(representative)
+    if project
+        plan.solver==:original && representative==projection_representative(losses) &&
+            all(r->issorted(r) && allunique(r) && first(r)>0,losses) ||
+            throw(ArgumentError("Unverified projection representative"))
+    end
+    edit=specialize_cover(program,project ? [losses[representative]] : losses)
     isnothing(edit) && return checked_cover_solve!(memo,losses,sources,plan.solver,plan.rule)
     reduced=time_ns()
     # A projection still executes the actual parent. Check direct returns
@@ -72,9 +80,11 @@ function modified_cover_solve!(memo,losses,sources,plan,program)
         isempty(only(losses)) && answer.unresolved==sources || error("Lost an unresolved requirement")
     else
         selected=edit.emit ? [edit.retained] :
-            checked_cover_solve!(inner,[[edit.retained]],sources,plan.solver,plan.rule).selected
+            checked_cover_solve!(inner,[[edit.retained]],project ? [sources[representative]] : sources,
+                plan.solver,plan.rule).selected
         solved=time_ns()
-        selected==[first(only(losses))] || error("Specialization changed the selected witness")
+        row=project ? losses[representative] : only(losses)
+        selected==[first(row)] || error("Specialization changed the selected witness")
         answer=recovered_cover(losses,sources,selected)
     end
     finished=time_ns()

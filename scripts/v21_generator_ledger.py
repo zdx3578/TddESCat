@@ -123,8 +123,9 @@ def read_state(graph, blob):
 def check_projection(plan, epoch, ledger, invalid, load):
     from scripts.v21_modifier_publication import state
 
+    from scripts.v21_operator_projection import replay_modifiers, representative
+
     require(epoch and plan["epoch"] == epoch, "Operator projection read a different dispatch epoch")
-    from scripts.v21_operator_projection import replay_modifiers
 
     def bind(withdrawn):
         parent = active_lineage(prior, withdrawn, load)
@@ -135,7 +136,12 @@ def check_projection(plan, epoch, ledger, invalid, load):
         return None
 
     active = None
-    if len(plan["call"]["answer"]["requirements"]) == 1 and any(k.startswith("installed/") for k in ledger):
+    rows = [r["columns"] for r in plan["call"]["answer"]["requirements"]]
+    at = representative(rows, plan["version"])
+    if plan["version"] == 2:
+        require("representative" in plan and canonical(plan["representative"]) == canonical(at),
+                "Incorrect projection representative in dispatch")
+    if at and any(k.startswith("installed/") for k in ledger):
         prior = logical_ledger(ledger)
         active = bind(invalid)
     require(canonical(plan["active"]) == canonical(active), "Projection without its adopted, live modifier")

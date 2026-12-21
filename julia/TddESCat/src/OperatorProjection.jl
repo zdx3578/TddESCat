@@ -32,6 +32,21 @@ function projection_rate(past,ports,answer)
     return (;observations=known,changes=changed)
 end
 
+# In the canonical greedy order the first row takes its least column.
+# If it hits every row then no other column is ever added, and deleting
+# this one would violate every requirement. Preserve the original order
+# for recovery, including duplicates and their distinct event pairs.
+function projection_representative(rows)
+    length(rows)==1 && return 1
+    (isempty(rows) || any(isempty,rows)) && return nothing
+    best=1
+    for i in eachindex(rows)
+        guard_clause_less(rows[i],rows[best]) && (best=i)
+    end
+    key=first(rows[best])
+    return all(row->key in row,rows) ? best : nothing
+end
+
 function operator_projection(lookup,past,ports,epoch)
     # At most one diagnostic interval. Bind pairs only to opposing
     # outcomes, and retain the exact source pair even for duplicate rows.
@@ -46,10 +61,12 @@ function operator_projection(lookup,past,ports,epoch)
         end
     end
     isempty(sources) && return nothing
-    active=length(rows)==1 ? lookup() : nothing
+    representative=projection_representative(rows)
+    active=isnothing(representative) ? nothing : lookup()
     memo=CoverSolves()
     plan=(solver=:original,rule=nothing)
-    solution=modified_cover_solve!(memo,rows,sources,plan,isnothing(active) ? nothing : active.program)
+    program=isnothing(active) ? nothing : active.program
+    solution=modified_cover_solve!(memo,rows,sources,plan,program;representative)
     # The ablation keeps the same paid rows, command family, coordinate
     # ports and target. Do not turn unseen keys into votes.
     outside=[[i for i in row if keys(ports)[i] in (:x,:y)] for row in rows]
@@ -58,7 +75,7 @@ function operator_projection(lookup,past,ports,epoch)
     external=projection_rate(past,ports,baseline)
     internal=projection_rate(past,ports,solution)
     route=isnothing(internal) ? :history : :projection
-    return (;version=1,epoch,events=[r.event for r in past],active,call=only(memo.receipts),
+    return (;version=2,epoch,representative,events=[r.event for r in past],active,call=only(memo.receipts),
         baseline,history,external,internal,route)
 end
 

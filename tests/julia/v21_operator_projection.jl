@@ -35,7 +35,10 @@ using Test,TddESCat
     @test f.projection_loss.external==f.projection_loss.history==(numerator=1,denominator=4)
     @test p.price.elapsed_ns>=0 && p.price.allocated>=0
     f=issue(4,false,true)
-    @test lookup[]==1 && f.projection.call.mode==:original
+    @test lookup[]==2 && f.projection.call.mode==:modified
+    @test f.projection.representative==1 && f.projection.version==2
+    @test length(f.projection.call.answer.requirements)==2
+    @test only(f.projection.call.answer.deletion).source==("e1","e2")
     @test f.projection_loss.selected==(numerator=1,denominator=1)
     f=issue(5,false,true)
     @test f.projection.call.answer.status==:unseparated && f.projection.route==:history
@@ -57,4 +60,40 @@ using Test,TddESCat
     @test f.projection.call.answer.selected==[6] && isnothing(f.projection.internal)
     @test f.projection.route==:history && f.projection.call.mode==:modified
     @test isnothing(T.projection_modifier(nothing,Dict{String,String}(),nothing,Set{String}(),""))
+end
+
+@testset "多项区别的代表行只缩减计算，保留原顺序和首个删除证据" begin
+    T=TddESCat
+    plan=(solver=:original,rule=nothing)
+    source=[("a","b"),("a","c"),("a","d")]
+    @test T.projection_representative([[2,3],[1,3]])===nothing
+    @test T.projection_representative([[1,2],[2],[2]])==2
+    @test T.projection_representative([[1],[1,2],Int[]])===nothing
+    @test T.projection_representative([Int[]])==1
+    @test isnothing(T.projection_representative([]))
+    @test_throws ArgumentError T.modified_cover_solve!(T.CoverSolves(),[[1,2],[2],[2]],source,
+        plan,T.cover_modifier((:first,));representative=1)
+    clauses=[[k for k in 1:3 if isodd(i>>(k-1))] for i in 0:7]
+    for t in Iterators.product(clauses,clauses,clauses)
+        rows=collect(t)
+        expected=T.minimal_distinction_cover(rows;sources=source)
+        rep=T.projection_representative(rows)
+        for steps in ((:only,),(:first,),(:first,:only))
+            memo=T.CoverSolves()
+            program=isnothing(rep) ? nothing : T.cover_modifier(steps)
+            answer=T.modified_cover_solve!(memo,rows,source,plan,program;representative=rep)
+            @test answer==expected
+            receipt=only(memo.receipts)
+            edited=!isnothing(rep) && ((length(rows[rep])==1)==(first(steps)==:only))
+            @test (receipt.mode==:modified)==edited
+            if edited
+                @test only(answer.deletion).source==source[1]
+                @test isempty(receipt.inner)==(:only in steps)
+                if !isempty(receipt.inner)
+                    inner=only(receipt.inner).answer
+                    @test only(inner.requirements).source==source[rep]
+                end
+            end
+        end
+    end
 end
