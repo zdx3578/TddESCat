@@ -48,3 +48,23 @@ end
     @test isnothing(TddESCat.three_join_keys((a,b,c),inner,Dict("shared"=>Tuple{Int,Int}[])))
     @test isnothing(TddESCat.three_join_keys((a,b,Tuple[]),inner,inner))
 end
+
+@testset "三表首发和复核的计费先验不被字典见证覆盖" begin
+    T=TddESCat
+    scope=T.RelationScope("join","columns","terms","integer","before")
+    live=T.RelationEvaluation(scope,Dict{String,Int}(),1)
+    trial=T.RelationEvaluation(scope,Dict{String,Int}(),1)
+    a=T.relation_witness!(live,"literal",();detail=1)
+    @test a==T.relation_witness!(trial,"literal",();detail=1)
+    b=T.relation_witness!(trial,"literal",();detail=2)
+    @test live.witnesses[a]!==trial.witnesses[a] && !haskey(live.witnesses,b)
+    original=(;total=merge(T.EMPTY_COMPRESSION_COSTS,(direct_ns=17,alternative_ns=11)))
+    repeat=(;total=merge(original.total,(direct_ns=21,verification_ns=8)))
+    @test T.accept_three_join!(live,trial,nothing,original)==original.total
+    @test live.witnesses==trial.witnesses
+    delta=merge(T.EMPTY_COMPRESSION_COSTS,(direct_ns=4,verification_ns=8))
+    @test T.accept_three_join!(live,trial,original,repeat)==delta
+    @test T.accept_three_join!(live,live,original,repeat)==delta
+    trial.witnesses[a]=trial.witnesses[b]
+    @test_throws ErrorException T.accept_three_join!(live,trial,original,repeat)
+end

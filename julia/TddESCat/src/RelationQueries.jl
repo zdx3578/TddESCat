@@ -941,6 +941,19 @@ function execute_three_join(evaluation,tables,layout,prepared,request,term,shape
     end
 end
 
+# The previous compression decision belongs to the physical plan, not to a
+# proof digest. Keep its baseline separate from all imported witnesses.
+function accept_three_join!(evaluation,env,prior,decision)
+    if env!==evaluation
+        for (ref,proof) in env.witnesses
+            existing=get!(evaluation.witnesses,ref,proof)
+            (existing===proof || canonical_bytes(existing)==canonical_bytes(proof)) || error("Join witness collision")
+        end
+    end
+    before=isnothing(prior) ? EMPTY_COMPRESSION_COSTS : prior.total
+    return (;(k=>v-before[k] for (k,v) in pairs(decision.total))...)
+end
+
 function deliver_three_join!(ledger,key,evaluation,tables,layout,prepared,request,term,shape,meter,delivery_ref)
     plan=prepared.value
     inner,outer=layout.inner,layout.outer
@@ -992,14 +1005,9 @@ function deliver_three_join!(ledger,key,evaluation,tables,layout,prepared,reques
     end
     query_mark!(meter,:choice)
     env=choice.alternate ? alternate[] : source[]
-    if env!==evaluation
-        for (ref,proof) in env.witnesses
-            prior=get!(evaluation.witnesses,ref,proof)
-            (prior===proof || canonical_bytes(prior)==canonical_bytes(proof)) || error("Join witness collision")
-        end
-    end
     full_third=isnothing(shape.selection) ? nothing : sort!(collect(keys(evaluation.atoms[shape.names[3]].rows));by=canonical_bytes)
     decision=lock(() -> ledger.choices[key],ledger.lock)
+    charges=accept_three_join!(evaluation,env,prior,decision)
     paired=!isnothing(source[]) && !isnothing(alternate[])
     output=three_join_output_digest(choice.value)
     if paired
@@ -1020,8 +1028,6 @@ function deliver_three_join!(ledger,key,evaluation,tables,layout,prepared,reques
         ledger.choices[key]=merge(decision,(;delivery_root))
     end
     query_mark!(meter,:publication)
-    before=isnothing(prior) ? EMPTY_COMPRESSION_COSTS : prior.total
-    charges=(;(k=>v-before[k] for (k,v) in pairs(decision.total))...)
     publish_query_cost!(meter,"three_join",(;operation=fragment_ref[],charges))
     isnothing(delivery_ref) || (delivery_ref[]=fragment_ref[])
     return result
