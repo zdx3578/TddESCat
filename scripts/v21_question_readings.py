@@ -166,20 +166,14 @@ def measured_base(q, row, raw):
     return status
 
 
-def pending_concrete_effect(contract, decision, event, prediction, endpoints):
-    """An unbound relation probe can certify a pending request, never its satisfaction.
-
-    The selected relation task supplies the transition ports only to
-    contracts with the same intent. A co-served question about the very
-    same command must not borrow another task's endpoint readings.
-    """
+def _unbound_offer(contract, decision, event, prediction):
     from scripts.v14_public_validation import semantic_digest
 
     action = event["action"]
     subject = contract["subject"]
     reason = contract["reason"]
-    if (contract["source"] != "relation" or reason != "test_concrete_effect" or not isinstance(subject, list)
-            or len(subject) != 5 or subject[4] is not None or subject[2] != [] or not subject[3]
+    if (contract["source"] != "relation" or not isinstance(subject, list)
+            or len(subject) != 5 or subject[2] != [] or not subject[3]
             or contract.get("model") is not None or set(contract) != {
                 "source", "reason", "subject", "action", "question", "before_ref", "queries", "model"}):
         return None
@@ -197,6 +191,63 @@ def pending_concrete_effect(contract, decision, event, prediction, endpoints):
             or "scientific_question" in offers[0] or any(offers[0][k] != contract[k] for k in
                                                        ("source", "reason", "subject", "action"))):
         raise ValueError("Unbound relation probe differs from the paid command or frozen producer")
+    return key
+
+
+def pending_observed_relation(contract, decision, event, prediction, prior, receipt, check_at):
+    """An older producer can motivate a replay. It cannot settle the current question."""
+    from tests.bench.v14_computation_process import response_context
+
+    if (contract["reason"] != "establish_observed_relation" or contract["queries"] != []
+            or receipt is None or check_at is None or decision.get("coverage_predecessor_version") != 1):
+        return None
+    key = _unbound_offer(contract, decision, event, prediction)
+    task = decision.get("public_relation_task") or {}
+    if (key is None or task.get("intent") == contract["reason"]
+            or any(p.get("question") == key for p in decision["adopted_proofs"])):
+        return None
+    _, command, _, producers, obligation = contract["subject"]
+    if not isinstance(obligation, dict) or set(obligation) != {"prior", "route"}:
+        raise ValueError("Missing observed relation replay obligation")
+    source = obligation["prior"]
+    reads = prediction["event_reads"]
+    if source not in reads or source == event["event_id"]:
+        raise ValueError("Relation replay did not read the earlier intervention")
+    old, after = receipt(source)
+    before = old["before_ref"]
+    if (old["event_id"] != source or old["sequence"] >= event["sequence"] or old["action"] != event["action"]
+            or before not in reads or after["state"] != "NOT_FINISHED" or after["game_id"] != prior["game_id"]):
+        raise ValueError("Relation replay changed the earlier action or its temporal scope")
+    # CoverageHistory.consume has already verified the live pre-action suffix, including
+    # reset boundaries, against the original actions and intermediate frames.
+    coverage = decision["context_coverage"]
+    context = response_context(prior)
+    original, raw = receipt(before)
+    if (original["event_id"] != before or original["sequence"] >= old["sequence"]
+            or raw["game_id"] != prior["game_id"] or response_context(raw) != context
+            or coverage["context"] != context
+            or obligation["route"] != [context, coverage["history"]["value"], command]):
+        raise ValueError("Observed relation replay has a different public context or suffix")
+    feedback = check_at(source)["public_relation_feedback"]
+    if (feedback["event"] != source or feedback["before"] != before or feedback["context"] != context
+            or (feedback["producer"] or {}).get("key") not in producers):
+        raise ValueError("Observed relation lacks its original producer")
+    return "pending", "needs_observation"
+
+
+def pending_concrete_effect(contract, decision, event, prediction, endpoints):
+    """An unbound relation probe can certify a pending request, never its satisfaction.
+
+    The selected relation task supplies the transition ports only to
+    contracts with the same intent. A co-served question about the very
+    same command must not borrow another task's endpoint readings.
+    """
+    if contract["reason"] != "test_concrete_effect":
+        return None
+    key = _unbound_offer(contract, decision, event, prediction)
+    if key is None or contract["subject"][4] is not None:
+        return None
+    action, subject, reason = event["action"], contract["subject"], contract["reason"]
     task = decision.get("public_relation_task") or {}
     if task.get("intent") == reason:
         if task["action"] != action or subject[3] != sorted({r["producer"] for r in task["contracts"]}):

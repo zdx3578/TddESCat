@@ -247,3 +247,75 @@ class PendingConcreteEffects(unittest.TestCase):
         prediction["predicted_values"].clear()
         with self.assertRaises(ValueError):
             checked_question_outcomes(*args, prediction=prediction)
+
+
+class PendingObservedRelation(unittest.TestCase):
+    def fixture(self):
+        from scripts.v14_public_validation import semantic_digest
+        from tests.bench.v14_computation_process import response_context
+
+        reason = "establish_observed_relation"
+        raw = dict(game_id="sample", state="NOT_FINISHED", levels_completed=0, frame=[[[1]]], available_actions=[1])
+        context = response_context(raw)
+        action = dict(id=1)
+        history = [[6, 2, 3]]
+        route = [context, deepcopy(history), [1, -1, -1]]
+        subject = [reason, [1, -1, -1], [], ["a"*64], dict(prior="old", route=route)]
+        key = semantic_digest(["relation", [*subject[:4], [], None, None]])
+        offer = dict(question=key, subject=subject, reason=reason, action=action, source="relation")
+        contract = dict(offer, before_ref="b", queries=[], model=None)
+        decision = dict(question_contracts=[contract], adopted_proofs=[], coverage_predecessor_version=1,
+                        context_coverage=dict(context=context, history=dict(value=history)),
+                        public_relation_task=dict(intent="test_endpoint_transform", action=action),
+                        task_arbitration=dict(candidates=[dict(offer, ready=True, control=False)], served=[key]))
+        prediction = dict(event_reads=["old", "original", "b"], predicted_values={"question-"+key: contract})
+        row = dict(event="e", source="relation", before_ref="b", question=key, action=action,
+                   queries=contract["queries"], attempted=True, status="pending", reason="needs_observation")
+        feedback = dict(event="old", before="original", context=context, producer=dict(key="a"*64))
+        events = {"original": (dict(event_id="original", sequence=1), deepcopy(raw)),
+                  "old": (dict(event_id="old", sequence=2, action=deepcopy(action), before_ref="original"), deepcopy(raw))}
+        args = [decision, dict(question_settlement=dict(questions=[row])),
+                dict(event_id="e", action=action, before_ref="b", sequence=5), raw, {}, [dict(query="endpoint")], []]
+        opts = dict(prediction=prediction, receipt=events.__getitem__,
+                    check_at={"old": dict(public_relation_feedback=feedback)}.__getitem__)
+        return key, args, opts, events, feedback, route
+
+    def test_only_pending_can_be_certified(self):
+        key, args, opts, *_ = self.fixture()
+        self.assertEqual(checked_question_outcomes(*args, **opts), {key: ("pending", "needs_observation")})
+        self.assertEqual(checked_question_outcomes(*args, prediction=opts["prediction"]), {})
+        for field, value in (("status", "resolved"), ("reason", "requires_further_evidence")):
+            _, args, opts, *_ = self.fixture()
+            args[1]["question_settlement"]["questions"][0][field] = value
+            with self.assertRaises(ValueError):
+                checked_question_outcomes(*args, **opts)
+
+    def test_replay_requires_same_event_context_producer_and_route(self):
+        for field in ("reads", "state", "future", "action", "context", "producer", "route", "coverage", "event"):
+            with self.subTest(field=field):
+                key, args, opts, events, feedback, route = self.fixture()
+                target, name, value = {
+                    "reads": (opts["prediction"], "event_reads", ["old", "b"]),
+                    "state": (events["old"][1], "state", "GAME_OVER"),
+                    "future": (events["old"][0], "sequence", 6),
+                    "action": (events["old"][0], "action", dict(id=2)),
+                    "context": (events["original"][1], "levels_completed", 1),
+                    "producer": (feedback["producer"], "key", "b"*64),
+                    "route": (route, 1, [[6, 2, 4]]),
+                    "coverage": (args[0]["context_coverage"], "context", "c"*64),
+                    "event": (feedback, "event", "other"),
+                }[field]
+                target[name] = value
+                with self.assertRaises(ValueError):
+                    checked_question_outcomes(*args, **opts)
+
+    def test_foreign_measurements_never_qualify(self):
+        for kind in ("adoption", "binding", "selected"):
+            key, args, opts, *_ = self.fixture()
+            if kind == "adoption":
+                args[0]["adopted_proofs"].append(dict(question=key))
+            elif kind == "binding":
+                args[0]["question_contracts"][0]["queries"].append("endpoint")
+            else:
+                args[0]["public_relation_task"]["intent"] = "establish_observed_relation"
+            self.assertEqual(checked_question_outcomes(*args, **opts), {})
