@@ -27,7 +27,44 @@ def representative(cells):
     return min(cells, key=lambda p: ((2*p[0]-x-u)**2+(2*p[1]-y-v)**2, p))
 
 
-def slot_probes(sources, prior, history):
+def displaced_cue(record, proof, source, boxes, shape, roles):
+    from scripts.v21_permutation_plans import corners, inferred_cue
+
+    cue = inferred_cue(proof, source)
+    if not cue:
+        return None
+    witness, old, _ = cue
+    color = witness["color"]
+    group = {b for b in boxes if b[2:4] == shape}
+    occupied = {b[:2] for b in group if b[-1] == color}
+    targets = []
+    for b in group:
+        mark = corners(boxes, b[:2], shape, color)
+        if mark and all(mark[i]*old[i] == witness["cue"]["marker"][i]*shape[i] for i in range(2)):
+            targets.append(b[:2])
+    if len(occupied) != len(targets) or occupied == set(targets):
+        return None
+    axis = 2-record["axis"]
+    if any(b[axis] <= p[axis] < b[axis]+shape[axis] for b in targets for p in roles):
+        return None
+    return dict(cue=witness["cue"], targets=sorted(targets))
+
+
+def slot_reopen(arb, offers, ready, priority, resumed):
+    if (not ready or not resumed or priority or arb.get("window_history_wait") or arb.get("window_history_review")
+            or arb.get("branch_continuations") or arb.get("service_vote_version") != 1
+            or not arb.get("action_comparison_version")):
+        return []
+    ordinary = {("intervention", "probe_visible_object"), ("intervention", "distinguish_uncovered_coordinate"),
+                ("experiment", "distinguish_public_experiment")}
+    if any((p["source"], p["reason"]) not in ordinary or p["control"]
+           or {"slot_probes", "pulse_probe", "permutation_probe"} & p.keys() for p in offers if p["question"] in ready):
+        return []
+    return sorted({p["question"] for p in offers if p["question"] not in ready and "permutation_probe" not in p
+                   and any("displaced" in r for r in p.get("slot_probes", ()))})
+
+
+def slot_probes(sources, prior, history, *, version=1):
     if 6 not in prior["available_actions"] or prior["state"] != "NOT_FINISHED":
         return {}
     tried = {key[1:] for _, key, _, _ in history if key[0] == 6}
@@ -65,25 +102,38 @@ def slot_probes(sources, prior, history):
     probes = {}
     for record, support, unit, ink, extent, color in witnesses:
         axis = 2-record["axis"]
+        roles = {}
         for c, cells in groups:
-            if c != ink or (target := representative(cells)) in tried:
+            if c == ink:
+                scale, mask = silhouette(cells)
+                if mask == support:
+                    roles.setdefault(scale, []).append(representative(cells))
+        for scale, points in roles.items():
+            if any(n*scale % unit for n in extent):
                 continue
-            scale, mask = silhouette(cells)
-            if mask != support:
-                continue
-            seats = sorted(b for b in boxes if b[4] == color
-                           and (b[2]*unit, b[3]*unit) == (extent[0]*scale, extent[1]*scale)
-                           and b[axis] <= target[axis] < b[axis]+b[axis+2])
-            if seats:
-                probes.setdefault(target, []).append(dict(record, target=target, seats=seats, scale=(scale, unit)))
+            shape = tuple(n*scale//unit for n in extent)
+            seats = sorted(b for b in boxes if b[4] == color and b[2:4] == shape)
+            displaced = None
+            if version >= 2:
+                proof, _, source = sources[record["proof"]]
+                displaced = displaced_cue(record, proof, source, set(boxes), shape, points)
+            for target in points:
+                if target in tried:
+                    continue
+                aligned = [b for b in seats if b[axis] <= target[axis] < b[axis]+b[axis+2]]
+                if aligned or displaced:
+                    row = dict(record, target=target, seats=aligned or seats, scale=(scale, unit))
+                    if not aligned:
+                        row["displaced"] = displaced
+                    probes.setdefault(target, []).append(row)
     return probes
 
 
 def verify_slot_probes(session, decision, sources, prior, history):
     version = session.get("slot_probe_version", 0)
-    require(type(version) is int and version in (0, 1), "Unsupported slot probe version")
+    require(type(version) is int and version in (0, 1, 2), "Unsupported slot probe version")
     offers = (decision.get("task_arbitration") or {}).get("candidates", ())
-    probes = (slot_probes(sources, prior, history)
+    probes = (slot_probes(sources, prior, history, version=version)
               if version and not session["frozen"] and sources and "query_batch" in decision else {})
     if not probes and not any("slot_probes" in p for p in offers):
         return

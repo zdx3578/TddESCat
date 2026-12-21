@@ -3301,8 +3301,15 @@ class Fairness:
         active_votes={vote_domain(p) for p in aliases if p["question"] in expected}
         expected_ranked=expected | {p["question"] for p in aliases if vote_domain(p) in active_votes}
         from scripts.v21_operator_monitor import reopen
-        added=reopen(arb,offers,expected_ranked,priority,active)
-        experiment=(arb.get("comparison") or {}).get("operator_experiment")
+        from scripts.v21_slot_probes import slot_reopen
+        rebound=slot_reopen(arb,offers,expected_ranked,priority,active)
+        comparison=arb.get("comparison") or {}
+        verify(rebound==(comparison.get("slot_experiment") or {}).get("reopened",[]),
+               "A displaced object experiment lost the original round")
+        added=[] if rebound else reopen(arb,offers,expected_ranked,priority,active)
+        expected_ranked.update(rebound)
+        expected.update(rebound)
+        experiment=comparison.get("operator_experiment")
         verify(bool(added)==(experiment is not None) and (not added or experiment["reopened"]==added),
                "Operator experiment changed the paid service round or displaced a protected question")
         expected_ranked.update(added)

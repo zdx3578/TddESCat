@@ -485,15 +485,15 @@ function select_action_group(offers,ready_questions,service_ready,service_index,
             length(order)==1 ? :only_in_service_domain : scores[order[1]]!=scores[order[2]] ?
             :comparison_value : counts[winner]!=counts[keys_in_order[order[2]]] ? :distinct_service : :action_key
         comparison=merge(comparison,(;winner,reason))
-        if operator_experiment
-            reopened=comparison_inputs.operator_reopened
-            inputs=merge(comparison_inputs,(operator_reopened=String[],))
+        if operator_experiment || slot_experiment && !isempty(get(comparison_inputs,:slot_reopened,()))
+            reopened=operator_experiment ? comparison_inputs.operator_reopened : comparison_inputs.slot_reopened
+            inputs=merge(comparison_inputs,(operator_reopened=String[],slot_reopened=String[],))
             initial=setdiff(service_ready,reopened)
             base=select_action_group(offers,initial,initial,service_index,inputs).choice
             trial=(;version=1,reopened,without=(;base.action,base.question),
                 changed_command=base.action!=leaders[winner].action,
                 changed_question=base.question!=leaders[winner].question)
-            comparison=merge(comparison,(operator_experiment=trial,))
+            comparison=merge(comparison,operator_experiment ? (operator_experiment=trial,) : (slot_experiment=trial,))
         elseif permutation_experiment || slot_experiment || pulse_experiment
             # Cost the unassisted decision on exactly these offers. The
             # unexecuted command never receives an outcome or a vote.
@@ -501,7 +501,7 @@ function select_action_group(offers,ready_questions,service_ready,service_index,
                 slot_experiment ? (slot_experiments=false,) : (pulse_experiments=false,)
             inputs=merge(comparison_inputs,disabled)
             base=select_action_group(offers,ready_questions,service_ready,service_index,inputs).choice
-            trial=(;version=slot_experiment ? SLOT_PROBE_VERSION : 1,without=(;base.action,base.question),
+            trial=(;version=1,without=(;base.action,base.question),
                 changed_command=base.action!=leaders[winner].action,
                 changed_question=base.question!=leaders[winner].question)
             comparison=merge(comparison,permutation_experiment ? (permutation_experiment=trial,) :
@@ -1290,19 +1290,17 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
             empty!(spatial_starts)
         end
     end
-    operator_reopened=if compatible_service_votes && action_comparison && isempty(priority) &&
-            isempty(branch_continuations) && isnothing(window_history) && !fresh && !committed_control
-        operator_reopen(available,round_ready)
-    else
-        String[]
-    end
-    isempty(operator_reopened) || union!(round_ready,operator_reopened)
+    can_reopen=compatible_service_votes && action_comparison && isempty(priority) &&
+        isempty(branch_continuations) && isnothing(window_history) && !fresh && !committed_control
+    slot_reopened=can_reopen ? slot_reopen(available,round_ready) : String[]
+    operator_reopened=can_reopen && isempty(slot_reopened) ? operator_reopen(available,round_ready) : String[]
+    union!(round_ready,slot_reopened,operator_reopened)
     selection=isempty(priority) ? round_ready : priority
     service_index = length(service.receipts)
     coverage_start=coverage_service && fresh && isempty(priority) && isempty(branch_continuations) &&
         !any(p->p.question in round_ready && p.control,available) &&
         any(p->p.question in round_ready && unexplored_command_offer(p),available)
-    comparison_inputs=(;operator_reopened,preservation,preservation_feedback_version,planning_proofs,enabled=action_comparison,tradeoffs=action_tradeoffs,compatible=compatible_service_votes,
+    comparison_inputs=(;slot_reopened,operator_reopened,preservation,preservation_feedback_version,planning_proofs,enabled=action_comparison,tradeoffs=action_tradeoffs,compatible=compatible_service_votes,
         before_ref=get(something(science_scope,(;)),:before_ref,nothing),records=scientific_questions,scientific_domains,
         coverage_start,compact=compact_distinction,finite_route,protect=protect_opportunities,branches=branch_continuations,history=history_continuations,
         remaining=remaining_actions,experiment_deadline_version,joint_service,control_routing)

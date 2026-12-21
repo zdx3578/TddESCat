@@ -762,7 +762,7 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
                 get(session_contract,"slot_probe_version",0)===SLOT_PROBE_VERSION
             bind_slot_probes!(interventions,relations.outcomes,obs,knowledge.trials,rec.before_ref,
                 operator_index,slot_probe_cache,ref->experiment_entry(rec.store,experiment_event(rec.store,ref));
-                composition=get(session_contract,"permutation_plan_version",0)===PERMUTATION_PLAN_VERSION)
+                composition=get(session_contract,"permutation_plan_version",0)===PERMUTATION_PLAN_VERSION,scene=click_scene)
         end
         if object_probes && !frozen && relation_tasks &&
                 get(session_contract,"response_operator_version",0)===RESPONSE_OPERATOR_VERSION

@@ -57,3 +57,40 @@ class SlotProbe(unittest.TestCase):
                          arbitration={"history_continuations": ["a"]})[0], ordinary)
         del probe["slot_probes"]
         self.assertEqual(frozen_offer_ranking([ordinary, probe], ready, 0)[0], ordinary)
+
+    def test_changed_alignment_needs_a_complete_new_marker(self):
+        from scripts.v21_slot_probes import slot_reopen
+
+        source = observation(1, 0)
+        old = source["frame"][-1]
+        for x in (7, 10):
+            for y in (1, 4):
+                old[y][x] = 5
+        for y in (2, 3):
+            old[y][8:10] = [3, 3]
+            old[y][12:14] = [5, 5]
+        proof = dict(id="q", status="hypothesis", game="g", refs=["a", "b", "c"], level=0,
+                     action=dict(id=6, x=2, y=2), fields=[
+                         dict(box=[12, 2, 13, 3], sources=[2], color=5, negative=[3]),
+                         dict(box=[8, 2, 9, 3], sources=[1], color=3, negative=[3])])
+        live = deepcopy(source)
+        live["levels_completed"] = 1
+        frame = live["frame"][-1]
+        for y in range(1, 4):
+            frame[y+5][1:4], frame[y][1:4] = frame[y][1:4], [0]*3
+        sources = {"q": (proof, "local", source)}
+        self.assertFalse(slot_probes(sources, live, [], version=1))
+        probes = slot_probes(sources, live, [], version=2)
+        self.assertEqual(probes[2, 7][0]["displaced"]["targets"], [(8, 2)])
+        self.assertFalse(slot_probes(sources, live, [("e", (6, 2, 7), None, None)], version=2))
+        frame[4][10] = 0
+        self.assertFalse(slot_probes(sources, live, [], version=2))
+        offer = dict(source="intervention", reason="probe_visible_object", question="b", control=False,
+                     slot_probes=probes[2, 7])
+        regular = dict(source="experiment", reason="distinguish_public_experiment", question="a", control=False)
+        arb = dict(action_comparison_version=3, service_vote_version=1)
+        pair = [regular, offer]
+        self.assertEqual(slot_reopen(arb, pair, {"a"}, [], True), ["b"])
+        self.assertFalse(slot_reopen(arb, pair, {"a"}, ["p"], True))
+        self.assertFalse(slot_reopen(arb, pair, {"a"}, [], False))
+        self.assertFalse(slot_reopen(arb, [dict(regular, control=True), offer], {"a"}, [], True))

@@ -1115,11 +1115,16 @@ def frozen_offer_ranking(offers, ready, index, *, priority=(), compatible=False,
         if experiment:
             annotation, report = experiment
             previous = ready
-            if annotation == "operator_probe":
+            reopened = annotation == "operator_probe" or (
+                annotation == "slot_probes" and "reopened" in arbitration["comparison"].get(report, {}))
+            if reopened:
                 from scripts.v21_operator_monitor import reopen
+                from scripts.v21_slot_probes import slot_reopen
+                rebuild = reopen if annotation == "operator_probe" else slot_reopen
                 admitted = arbitration["comparison"][report]["reopened"]
                 previous = ready - set(admitted)
-                if admitted != reopen(arbitration, offers, previous, priority, True) or not set(admitted) <= ready:
+                if (not admitted or admitted != rebuild(arbitration, offers, previous, priority, True)
+                        or not set(admitted) <= ready):
                     raise ValueError("Invalid operator service exception")
             alternative, _, _ = frozen_offer_ranking(
                 [{k: v for k, v in p.items() if k != annotation} for p in offers], previous, index,
@@ -1129,7 +1134,7 @@ def frozen_offer_ranking(offers, ready, index, *, priority=(), compatible=False,
                 version=1, without={k: alternative[k] for k in ("action", "question")},
                 changed_command=alternative["action"] != selected["action"],
                 changed_question=alternative["question"] != selected["question"])
-            if annotation == "operator_probe":
+            if reopened:
                 expected[report]["reopened"] = admitted
         if arbitration.get("comparison") != expected:
             raise ValueError("Joint action report differs from the original offers")

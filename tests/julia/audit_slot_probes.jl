@@ -16,9 +16,9 @@ function replay(public,limit;composition=false)
         f=last(obs.frames)
         scene=T.intervention_scene(f,T.public_components(f))
         offers=NamedTuple[(;candidate=c,action=T.click_action(c.point),reason="probe_visible_object") for c in scene]
-        T.bind_slot_probes!(offers,outcomes,obs,trials,cmd.before,index,cache,ref->entries[ref];composition)
+        T.bind_slot_probes!(offers,outcomes,obs,trials,cmd.before,index,cache,ref->entries[ref];composition,scene)
         selected=[(;p.action,p.slot_probes) for p in offers if hasproperty(p,:slot_probes)]
-        result=(;game,cmd.before,cmd.sequence,selected)
+        result=(;game,cmd.before,cmd.sequence,selected,version=T.SLOT_PROBE_VERSION)
         if composition
             probes=[(;p.action,p.permutation_probe) for p in offers if hasproperty(p,:permutation_probe)]
             result=merge(result,(;probes))
