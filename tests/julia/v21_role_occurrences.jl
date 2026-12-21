@@ -50,3 +50,42 @@ using Test,TddESCat
     T.invalidate_order_read!(index.orders,"first")
     @test length(T.access_bindings(index,"role",(object=[("parent",T.semantic_hash(template))],)).rows)==1
 end
+
+@testset "裁去未确定写入后，源角色仍引用原始回执端口" begin
+    T=TddESCat
+    frame=zeros(UInt8,6,8)
+    frame[2:3,2:3].=3
+    frame[4:5,6:7].=8
+    function paint(color)
+        before=only(g for g in T.public_components(frame) if first(g)[3]==color)
+        T.LocalEffect(:pigment,before,[(x,y,2) for (x,y,_) in before],[color,2],
+            sort!(collect(T.effect_points(before))),(;))
+    end
+    effects=paint.([3,8])
+    function packet(competing)
+        T.PublicEffects("event","prior",Dict("id"=>1),0,1,effects,T.Pixel[],
+            ["competing_support_correspondences"],Dict("competing_supports"=>competing),
+            true,2,T.MeterBinding[],String[])
+    end
+    full=packet([])
+    @test T.local_effect_projection(full)==(full,[1,2])
+    raw=packet([first(effects).before])
+    output,receipt_ports=T.local_effect_projection(raw)
+    @test output.effects==effects[2:2]
+    @test receipt_ports==[2]
+    @test output.residual==first(effects).changed
+    @test isempty(last(T.local_effect_projection(packet([e.before for e in effects]))))
+    proof=Dict("consumer_event"=>"event","port"=>1,"source_before"=>"anchor",
+        "event"=>"witness","before_ref"=>"prior")
+    schema=(;ref="parent",sources=["event"],residual_sources=[proof])
+    for port in (0,1)
+        language=Dict{String,NamedTuple}()
+        T.register_source_roles!(language,schema,(;output,receipt_ports),port,frame)
+        key,role=only(language)
+        @test role.port==2
+        @test role.observed_at==raw.event_id
+        @test role.template==T.shape_template(raw.effects[role.port].before)
+        @test key=="definition-role/parent/"*T.semantic_hash([2,role.template])
+        @test role.reads==["anchor","event","prior","witness"]
+    end
+end

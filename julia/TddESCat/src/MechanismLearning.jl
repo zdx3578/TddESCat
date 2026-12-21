@@ -1095,7 +1095,8 @@ function revise_observed_conditions!(knowledge,agenda,proposal,observed,limits;f
     return revisions
 end
 
-function register_source_roles!(language,schema,output,port,before)
+function register_source_roles!(language,schema,compiled,port,before)
+    output=compiled.output
     groups=public_components(before)
     for i in (iszero(port) ? eachindex(output.effects) : (port:port))
         effect=output.effects[i]
@@ -1112,13 +1113,16 @@ function register_source_roles!(language,schema,output,port,before)
             # definition and port does not confer its effect/control eligibility.
             any(==(g),groups) || continue
             template=shape_template(g)
-            ref="definition-role/"*schema.ref*"/"*semantic_hash([i,template])
+            # The schema and residual links use sliced ports. Consumers of
+            # role evidence reopen the unsliced public effect confirmation.
+            receipt_port=compiled.receipt_ports[i]
+            ref="definition-role/"*schema.ref*"/"*semantic_hash([receipt_port,template])
             reads=String[schema.sources...;output.before_id;output.event_id]
             for proof in get(schema,:residual_sources,())
                 proof["consumer_event"]==output.event_id && proof["port"]==i || continue
                 union!(reads,[proof["source_before"],proof["event"],proof["before_ref"]])
             end
-            add_role_occurrences!(language,ref,(;parent=schema.ref,port=i,template,
+            add_role_occurrences!(language,ref,(;parent=schema.ref,port=receipt_port,template,
                 observed_at=output.event_id,reads=sort!(unique!(reads))))
         end
     end
@@ -1269,7 +1273,7 @@ function activate_constructed_schemas!(knowledge,corpus,pairs,limits;library=not
             pre,post=events[event]
             before=last(pre.observation.frames)
             after=last(post.observation.frames)
-            register_source_roles!(knowledge.role_language,schema,output,port,before)
+            register_source_roles!(knowledge.role_language,schema,compiled[event],port,before)
             if port==0 && isnothing(joint_plan)
                 all(e->e.family in (:count,:measurement),output.effects) || continue
             end

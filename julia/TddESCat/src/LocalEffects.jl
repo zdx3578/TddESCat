@@ -499,17 +499,22 @@ end
 
 """Compile confirmed endpoint writes and retain every omitted write as a
 residual that later code must check against its own required inputs."""
-function local_effect_slice(output)
-    accepted = filter(e->local_output_observed(output,e),output.effects)
-    length(accepted) == length(output.effects) && return output
+function local_effect_projection(output)
+    # Keep the projection back to the original receipt. A filtered-out write
+    # can precede a valid port, including another write of the same family.
+    ports = findall(e->local_output_observed(output,e),output.effects)
+    length(ports) == length(output.effects) && return output,ports
+    accepted = output.effects[ports]
     pending = Set(output.residual)
     for e in output.effects
         e in accepted || union!(pending,e.changed)
     end
     return PublicEffects(output.event_id,output.before_id,output.action,output.frame_before,
         output.frame_after,accepted,sort!(collect(pending)),output.alternatives,output.public_delta,
-        false,output.candidate_roles,output.live_meters,output.uncertain_meters,output.pattern)
+        false,output.candidate_roles,output.live_meters,output.uncertain_meters,output.pattern),ports
 end
+
+local_effect_slice(output)=first(local_effect_projection(output))
 
 function local_query_observation(output,effect,phase=output.frame_after)
     local_output_observed(output,effect;phase) || return nothing
@@ -760,7 +765,7 @@ function relation_corpus(pairs; previous_signature=nothing, observations=Dict{St
             continue
         end
         raw = output
-        output = local_effect_slice(raw)
+        output,receipt_ports = local_effect_projection(raw)
         if isempty(output.effects)
             dispositions[raw.event_id] = scene_translation_unresolved(raw) ?
                 "ambiguous_scene_transform" : "unresolved_effect_queries"
@@ -841,7 +846,7 @@ function relation_corpus(pairs; previous_signature=nothing, observations=Dict{St
         index = length(programs)
         push!(programs, rendered)
         dispositions[output.event_id] = output.complete ? "compiled" : "compiled_with_unresolved_interpretation"
-        push!(compiled,(output=output,roles=role_slots,applications))
+        push!(compiled,(;output,roles=role_slots,applications,receipt_ports))
         reference = "effects-" * output.event_id
         bindings[reference] = merge(public_effect_record(output),
             Dict("definition_applications"=>applications,"type_rejections"=>type_rejections,"qualified_queries"=>local_effect_key.(output.effects),
