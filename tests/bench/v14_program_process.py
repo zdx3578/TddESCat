@@ -3300,6 +3300,13 @@ class Fairness:
             return p["scientific_question"], p["comparison_scope"], offer_merit(p)
         active_votes={vote_domain(p) for p in aliases if p["question"] in expected}
         expected_ranked=expected | {p["question"] for p in aliases if vote_domain(p) in active_votes}
+        from scripts.v21_operator_monitor import reopen
+        added=reopen(arb,offers,expected_ranked,priority,active)
+        experiment=(arb.get("comparison") or {}).get("operator_experiment")
+        verify(bool(added)==(experiment is not None) and (not added or experiment["reopened"]==added),
+               "Operator experiment changed the paid service round or displaced a protected question")
+        expected_ranked.update(added)
+        expected.update(added)
         expected.update(arb.get("shared_context_questions",()))
         expected.update(arb.get("program_binding_questions",()))
         phase = arb.get("phase_companion")

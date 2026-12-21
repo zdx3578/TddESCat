@@ -388,7 +388,7 @@ class OperatorAudit:
         key = "response_operator"
         version = session.get(key+"_version")
         if key+"_version" in session:
-            require(type(version) is int and version in (1, 2, 3, 4, 5, 6, 7, 8, 9), "Invalid response operator version")
+            require(type(version) is int and 1 <= version <= 10, "Invalid response operator version")
         required = version is not None and "query_batch" in decision and not decision["query_batch"]["transfer"]
         require((key in decision) == required and (key in check) == required, "Missing or unbound response operator")
         if version is None or self.history and self.history[-1][0] != event["before_ref"]:
@@ -404,7 +404,14 @@ class OperatorAudit:
             require(encoded(hypothesis) == encoded(decision[key]), "Changed response operator or historical reads")
             require(encoded(settle(hypothesis, event, prior, response)) == encoded(check[key]),
                     "Wrong response effect, boundary or support")
-        self.monitor.verify(session, decision, check, event, prior, response, required)
+        original = None
+        trial = ((decision.get("task_arbitration") or {}).get("comparison") or {}).get("operator_experiment")
+        if trial is not None:
+            require(required and version >= 10, "Operator experiment outside the active version")
+            old = trial["without"]["action"]
+            original = forecast(self.history, event["before_ref"], current,
+                                (old["id"], old.get("x", -1), old.get("y", -1)), version=version)
+        self.monitor.verify(session, decision, check, event, prior, response, required, original)
         if continuous_history(event, prior, response):
             after = Screen(response["frame"][-1])
             if version >= 2 and len(response["frame"]) > 1:

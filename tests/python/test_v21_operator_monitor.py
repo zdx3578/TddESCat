@@ -82,3 +82,61 @@ class OperatorMonitor(unittest.TestCase):
             mutate(altered)
             with self.assertRaises(ValueError):
                 checked_window_request_feedback(check, altered)
+
+    def test_paid_comparison_keeps_control_and_abstains_for_unissued_action(self):
+        from scripts.v21_operator_monitor import probe, reopen
+
+        trials = list(observations())
+        rows = [r[2]["operator_judgment"] for r in trials[:2]]
+        click = dict(question="click", action=dict(id=6, x=2, y=2), source="intervention",
+                     control=False, reason="probe_visible_object")
+        other = dict(question="other", action=dict(id=2), source="intervention",
+                     control=False, reason="sample_action_alternative")
+        other["operator_probe"] = probe(rows, "2", other)
+        for old in ([rows[0]], [dict(rows[0], quiet=False), rows[1]],
+                    [dict(rows[0], event="stale"), rows[1]], [dict(rows[0], command=rows[1]["command"]), rows[1]]):
+            self.assertIsNone(probe(old, "2", other))
+        self.assertIsNone(probe(rows, "2", dict(other, control=True)))
+        trial = dict(changed_command=True, changed_question=True, reopened=["other"],
+                     without=dict(action=click["action"], question="click"))
+        arb = dict(service_vote_version=1, action_comparison_version=3, candidates=[click, other], choice=other,
+                   comparison=dict(operator_experiment=trial))
+        self.assertEqual(reopen(arb, arb["candidates"], {"click"}, [], True), ["other"])
+        for protected in ({"window_history_wait": {"reason": "continuing_history"}},
+                          {"branch_continuations": ["q"]}, {"service_vote_version": 0}):
+            self.assertEqual(reopen(arb | protected, arb["candidates"], {"click"}, [], True), [])
+        for guard in (dict(control=True), dict(slot_probes=[]), dict(pulse_probe={}), dict(source="base")):
+            self.assertEqual(reopen(arb, [click | guard, other], {"click"}, [], True), [])
+        session, dec, check, event, prior, response, _ = trials[2]
+        baseline = dec["response_operator"]
+        selected = dict(before="2", command=[2, -1, -1], status="unseen", parts=[])
+        frozen = dict(judge(rows, selected), without=judge(rows, baseline),
+                      without_operator=baseline, unissued_outcome=None)
+        dec.update(task_arbitration=arb, response_operator=selected, operator_judgment=frozen)
+        event["action"] = other["action"]
+        check["response_operator"]["status"] = "abstained"
+        check["operator_judgment"] = feedback(frozen, check["response_operator"], prior, response)
+        session["response_operator_version"] = 10
+        args = session, dec, check, event, prior, response, True, baseline
+
+        def verified(sample):
+            audit = OperatorMonitorAudit()
+            for original in trials[:2]:
+                audit.verify(*original)
+            audit.verify(*sample)
+            return audit
+
+        actual = verified(args)
+        self.assertEqual(len(actual.rows), 3)
+        self.assertIsNone(actual.rows[-1]["history_loss"])
+        for mutate in (lambda a: a[0].update(response_operator_version=9),
+                       lambda a: a[1]["operator_judgment"].update(unissued_outcome="success"),
+                       lambda a: a[1]["operator_judgment"]["without"].update(signal="other"),
+                       lambda a: a[1]["task_arbitration"]["choice"]["operator_probe"].update(history={}),
+                       lambda a: a[1]["task_arbitration"]["choice"].pop("operator_probe"),
+                       lambda a: a[1]["task_arbitration"]["choice"]["operator_probe"]["source"][0].update(edits=0),
+                       lambda a: a[1]["task_arbitration"]["comparison"]["operator_experiment"].update(reopened=[])):
+            altered = deepcopy(args)
+            mutate(altered)
+            with self.assertRaises(ValueError):
+                verified(altered)

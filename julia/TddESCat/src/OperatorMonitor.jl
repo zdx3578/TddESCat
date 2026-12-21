@@ -67,3 +67,61 @@ function observe_operator!(memory,feedback)
     length(memory.recent)>=2 && popfirst!(memory.recent)
     push!(memory.recent,feedback)
 end
+
+# A pair of paid, correctly predicted, distinct point interventions which
+# only exposed a strip (or left every frame fixed) supplies a contrast.
+# It does not establish that every point or future click is ineffective.
+function operator_probe(memory,before,id)
+    memory.head==before && 1<=id<=5 && length(memory.recent)==2 || return nothing
+    a,b=memory.recent
+    a.command[1]==b.command[1]==6 && a.command!=b.command && a.quiet && b.quiet &&
+        a.event==b.before && b.event==before || return nothing
+    witness(r)=(;r.event,r.command,r.signal,r.edits)
+    return (;version=1,source=[witness(a),witness(b)],history=monitor_rate(memory,before,id,""))
+end
+
+function bind_operator_probes!(offers,memory,before)
+    for (i,p) in pairs(offers)
+        p.reason=="sample_action_alternative" && isnothing(p.goal) || continue
+        probe=operator_probe(memory,before,p.action["id"])
+        isnothing(probe) || (offers[i]=merge(p,(operator_probe=probe,)))
+    end
+end
+
+# Reopen only already scheduled, otherwise eligible primitives. No new
+# action may interrupt a protected question, a paid continuation or a
+# spatial trial. On the remaining tied alternatives prefer the ones with
+# fewer real samples, without treating an unknown outcome as a success.
+function operator_reopen(offers,ready)
+    isempty(ready) && return String[]
+    best=typemax(Int)
+    extra=String[]
+    for p in offers
+        if p.question in ready
+            p.source==:intervention && !p.control && p.reason=="probe_visible_object" && p.action["id"]==6 &&
+                !hasproperty(p,:permutation_probe) && !hasproperty(p,:pulse_probe) &&
+                !hasproperty(p,:slot_probes) || return String[]
+        elseif hasproperty(p,:operator_probe)
+            h=p.operator_probe.history
+            n=isnothing(h) ? 0 : h.observations
+            n>best && continue
+            if n<best
+                best=n
+                empty!(extra)
+            end
+            push!(extra,p.question)
+        end
+    end
+    return sort!(unique!(extra))
+end
+
+function paired_operator_judgment(memory,contract,comparison,trials,frame,index)
+    result=freeze_operator_judgment(memory,contract)
+    exp=get(something(comparison,(;)),:operator_experiment,nothing)
+    isnothing(exp) && return result
+    # This is a pure prediction on the original input, with no simulated
+    # receipt and no write to the learning or service ledgers.
+    original=measured_response_operator(trials,contract.before,frame,exp.without.action,index)
+    original.command!=contract.command && exp.changed_command || error("Unchanged observation experiment")
+    return merge(result,(without=freeze_operator_judgment(memory,original),without_operator=original,unissued_outcome=nothing))
+end

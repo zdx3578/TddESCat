@@ -86,3 +86,59 @@ end
         @test_throws ErrorException T.settled_diagnosis_requests(store,progress,old;preservation_feedback_version=1)
     end
 end
+
+@testset "按连续实收重开动作实验，同一前缀结算实发项" begin
+    T=TddESCat
+    memory=T.OperatorMonitor()
+    function paid(i,cmd;quiet=true,changed=false)
+        T.observe_operator!(memory,(;command=cmd,event="p$i",before="p$(i-1)",quiet,changed,
+            signal="clock_held",edits=0))
+    end
+    function alternative(id)
+        return (source=:intervention,action=Dict("id"=>id),reason="sample_action_alternative",
+            question="x$id",ready=true,control=false,unit=:observation,unvisited=false,
+            comparison_scope="b$id",goal=nothing)
+    end
+    click=(source=:intervention,action=T.click_action((5,4)),reason="probe_visible_object",
+        question="a",ready=true,control=false,unit=:observation,unvisited=false,
+        comparison_scope="a",goal=nothing)
+    paid(1,(2,-1,-1);changed=true)
+    paid(2,(6,1,2))
+    @test isnothing(T.operator_probe(memory,"p2",1))
+    paid(3,(6,1,2))
+    @test isnothing(T.operator_probe(memory,"p3",1))
+    paid(4,(6,2,3);quiet=false)
+    paid(5,(6,2,4))
+    @test isnothing(T.operator_probe(memory,"p5",1))
+    paid(6,(6,1,3))
+    @test isnothing(T.operator_probe(memory,"p6",7)) && isnothing(T.operator_probe(memory,"p5",2))
+    offers=NamedTuple[click,alternative(2),alternative(1),alternative(7)]
+    T.bind_operator_probes!(offers,memory,"p6")
+    @test !hasproperty(offers[4],:operator_probe)
+    @test offers[2].operator_probe.history==(observations=1,changes=1)
+    @test [row.event for row in offers[3].operator_probe.source]==["p5","p6"]
+    old=Set(["a"])
+    extra=T.operator_reopen(offers,old)
+    @test extra==["x1"]
+    for protect in ((;control=true),(;pulse_probe=true),(;source=:base),(;slot_probes=[]),(;permutation_probe=true))
+        @test isempty(T.operator_reopen([merge(click,protect),offers[2:end]...],old))
+    end
+    @test isempty(T.operator_reopen(offers,Set{String}()))
+    ready=union(old,extra)
+    inputs=(;protect=true,compatible=true,enabled=true,remaining=12,experiment_deadline_version=1,
+        branches=Set{String}(),history=Set{String}(),coverage_start=false,scientific_domains=Dict(),
+        operator_reopened=extra)
+    r=T.select_action_group(offers,ready,ready,0,inputs)
+    trial=r.comparison.operator_experiment
+    @test r.choice==offers[3] && !r.choice.control
+    @test trial.without==(action=click.action,question="a") && trial.changed_command
+    @test trial.changed_question && trial.reopened==extra
+    frame=zeros(Int,8,8)
+    chosen=T.freeze_response_operator([],"p6",frame,r.choice.action)
+    judgment=T.paired_operator_judgment(memory,chosen,r.comparison,[],frame,IdDict())
+    @test judgment.without.command==(6,5,4) && isnothing(judgment.unissued_outcome)
+    @test judgment.without_operator==T.freeze_response_operator([],"p6",frame,click.action)
+    @test judgment.without.history==(observations=5,changes=0)
+    @test isnothing(judgment.history) && memory.head=="p6" && length(memory.recent)==2
+    @test !hasproperty(T.paired_operator_judgment(memory,chosen,nothing,[],frame,IdDict()),:without)
+end

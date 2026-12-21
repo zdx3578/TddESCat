@@ -63,23 +63,70 @@ def calibration(rows):
                 public_brier=float(a/paired) if paired else None, conditioned_brier=float(b/paired) if paired else None)
 
 
+def probe(rows, before, offer):
+    """A paid pair with no unexplained edits can motivate one comparison."""
+    aid = offer["action"]["id"]
+    if (offer["source"] != "intervention" or offer["reason"] != "sample_action_alternative"
+            or offer["control"] or aid not in range(1, 6) or len(rows) < 2):
+        return None
+    a, b = rows[-2:]
+    if (a["event"] != b["before"] or b["event"] != before or a["command"] == b["command"]
+            or any(not r["quiet"] or r["command"][0] != 6 for r in (a, b))):
+        return None
+    return dict(version=1, source=[{k: r[k] for k in ("event", "command", "signal", "edits")} for r in (a, b)],
+                history=rate([r for r in rows if r["command"][0] == aid]))
+
+
+def reopen(arb, offers, ranked, priority, resumed):
+    """Rebuild the service exception on the unmodified current round."""
+    if (not resumed or not ranked or priority or arb.get("branch_continuations")
+            or arb.get("window_history_wait") or arb.get("window_history_review")
+            or arb.get("service_vote_version") != 1 or not arb.get("action_comparison_version")):
+        return []
+    domain = [p for p in offers if p["question"] in ranked]
+    if not domain or any(p["source"] != "intervention" or p["control"] or p["action"]["id"] != 6
+                         or p["reason"] != "probe_visible_object"
+                         or {"permutation_probe", "slot_probes", "pulse_probe"} & p.keys() for p in domain):
+        return []
+    eligible = [(o["question"], (o["operator_probe"]["history"] or {}).get("observations", 0)) for o in offers
+                if "operator_probe" in o and o["question"] not in ranked]
+    minimum = min((n for _, n in eligible), default=None)
+    return sorted({q for q, n in eligible if n == minimum})
+
+
 class OperatorMonitorAudit:
     def __init__(self):
         self.rows = []
 
-    def verify(self, session, decision, check, event, prior, response, required):
+    def verify(self, session, decision, check, event, prior, response, required, baseline=None):
         version = session.get("operator_monitor_version", 0)
         enabled = session.get("response_operator_version", 0) >= 9
         require(type(version) is int and version == int(enabled), "Invalid operator monitor version")
         expected = enabled and required
         key = "operator_judgment"
         require((key in decision) == expected and (key in check) == expected, "Missing or unbound operator judgment")
+        if not expected or self.rows and self.rows[-1]["event"] != event["before_ref"]:
+            self.rows.clear()
+        active = expected and session["response_operator_version"] >= 10 and not session.get("frozen")
+        arb = decision.get("task_arbitration") or {}
+        for p in arb.get("candidates", ()):
+            wanted = probe(self.rows, event["before_ref"], p) if active else None
+            require(("operator_probe" in p) == bool(wanted) and encoded(wanted) == encoded(p.get("operator_probe")),
+                    "Detached operator probe, count or evidence")
+        comparison = arb.get("comparison") or {}
+        require(("operator_experiment" in comparison) == (baseline is not None), "Unbound operator experiment")
         if not expected:
-            self.rows.clear()
             return
-        if self.rows and self.rows[-1]["event"] != event["before_ref"]:
-            self.rows.clear()
         frozen = judge(self.rows, decision["response_operator"])
+        if baseline is not None:
+            trial = comparison["operator_experiment"]
+            choice = arb["choice"]
+            require(active and trial["changed_command"] is True and trial["changed_question"] is True
+                    and baseline["command"][0] == 6 and baseline["before"] == frozen["before"]
+                    and "operator_probe" in choice and choice["question"] in trial["reopened"]
+                    and choice["action"] == event["action"] and not choice["control"]
+                    and frozen["command"][0] in range(1, 6), "Invalid operator comparison")
+            frozen.update(without=judge(self.rows, baseline), without_operator=baseline, unissued_outcome=None)
         require(encoded(frozen) == encoded(decision[key]), "Operator judgment used a different prefix")
         actual = feedback(frozen, check["response_operator"], prior, response)
         require(encoded(actual) == encoded(check[key]), "Unverified operator feedback or loss")

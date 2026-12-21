@@ -1056,6 +1056,11 @@ def frozen_offer_ranking(offers, ready, index, *, priority=(), compatible=False,
                         tests = [p for p in eligible_round if "pulse_probe" in p]
                         if tests:
                             experiment = "pulse_probe", "pulse_experiment"
+                trial = ((arbitration or {}).get("comparison") or {}).get("operator_experiment")
+                if not tests and trial is not None:
+                    tests = [p for p in eligible_round if "operator_probe" in p and p["question"] in trial["reopened"]]
+                    if tests:
+                        experiment = "operator_probe", "operator_experiment"
                 if tests:
                     if fresh_visual:
                         selection = ready
@@ -1109,14 +1114,23 @@ def frozen_offer_ranking(offers, ready, index, *, priority=(), compatible=False,
             expected.update(preservation=review)
         if experiment:
             annotation, report = experiment
+            previous = ready
+            if annotation == "operator_probe":
+                from scripts.v21_operator_monitor import reopen
+                admitted = arbitration["comparison"][report]["reopened"]
+                previous = ready - set(admitted)
+                if admitted != reopen(arbitration, offers, previous, priority, True) or not set(admitted) <= ready:
+                    raise ValueError("Invalid operator service exception")
             alternative, _, _ = frozen_offer_ranking(
-                [{k: v for k, v in p.items() if k != annotation} for p in offers], ready, index,
+                [{k: v for k, v in p.items() if k != annotation} for p in offers], previous, index,
                 priority=priority, compatible=compatible, arbitration=arbitration)
             selected = leaders[winner]
             expected[report] = dict(
                 version=1, without={k: alternative[k] for k in ("action", "question")},
                 changed_command=alternative["action"] != selected["action"],
                 changed_question=alternative["question"] != selected["question"])
+            if annotation == "operator_probe":
+                expected[report]["reopened"] = admitted
         if arbitration.get("comparison") != expected:
             raise ValueError("Joint action report differs from the original offers")
     if routing is not None and check_report:

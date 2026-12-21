@@ -4,7 +4,7 @@
 module OnlineDriver
 Base.Experimental.@compiler_options infer=false optimize=0
 
-using ..TddESCat: OperatorMonitor, freeze_operator_judgment, OPERATOR_MONITOR_VERSION
+using ..TddESCat: OperatorMonitor, paired_operator_judgment, bind_operator_probes!, OPERATOR_MONITOR_VERSION
 using ..TddESCat: bind_slot_probes!, SLOT_PROBE_VERSION, bind_pulse_probes!, PERMUTATION_PLAN_VERSION
 using ..TddESCat: TEMPORAL_INPUT_VERSION, NUMERIC_HISTORY_VERSION, METER_GOAL_VERSION
 using ..TddESCat: ENDPOINT_HISTORY_VERSION, PREFIX_HISTORY_VERSION, register_click_query!, freeze_receipt_dimensions, measured_response_operator, RESPONSE_OPERATOR_VERSION, slot_source_seal, slot_route_sources, query_batch, query_experiments!, query_requires_endpoint, freeze_query_batch, ACTIVE_EXECUTION, ExecutionTrace, execution_stage!,
@@ -767,6 +767,8 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
         if object_probes && !frozen && relation_tasks &&
                 get(session_contract,"response_operator_version",0)===RESPONSE_OPERATOR_VERSION
             bind_pulse_probes!(interventions,obs,knowledge.trials,rec.before_ref,operator_index)
+            get(session_contract,"operator_monitor_version",0)===OPERATOR_MONITOR_VERSION &&
+                bind_operator_probes!(interventions,operator_monitor,rec.before_ref)
         end
         experiment_offers = if frozen
             NamedTuple[]
@@ -1822,8 +1824,9 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
                     decision_record["response_operator"]=measured_response_operator(knowledge.trials,
                         rec.before_ref,last(obs.frames),item.action,operator_index)
                     if get(session_contract,"operator_monitor_version",0)===OPERATOR_MONITOR_VERSION
-                        decision_record["operator_judgment"]=freeze_operator_judgment(
-                            operator_monitor,decision_record["response_operator"])
+                        decision_record["operator_judgment"]=paired_operator_judgment(
+                            operator_monitor,decision_record["response_operator"],arbitration.action_comparison_report,
+                            knowledge.trials,last(obs.frames),operator_index)
                     end
                 end
             end
