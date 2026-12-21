@@ -51,6 +51,8 @@ function resume_session(config,public_dir)
             error("Cannot resume a different receipt dimension protocol")
         get(session,"response_operator_version",nothing)===TddESCat.RESPONSE_OPERATOR_VERSION ||
             error("Cannot resume a different response operator protocol")
+        get(session,"slot_probe_version",nothing)===TddESCat.SLOT_PROBE_VERSION ||
+            error("Cannot resume a different slot probe protocol")
         if get(session,"click_binding_version",0)===1
             get(session,"click_grid_version",nothing)===TddESCat.CLICK_GRID_VERSION ||
                 error("Cannot resume a different public click mapping protocol")
@@ -132,6 +134,7 @@ function capture(config, public_dir; supervised=false, collect_only=false)
                 "endpoint_history_version"=>TddESCat.ENDPOINT_HISTORY_VERSION,
                 "receipt_dimensions_version"=>TddESCat.RECEIPT_DIMENSIONS_VERSION,"click_query_version"=>1,
                 "response_operator_version"=>TddESCat.RESPONSE_OPERATOR_VERSION,
+                "slot_probe_version"=>TddESCat.SLOT_PROBE_VERSION,
                 "endpoint_evidence_version"=>TddESCat.ENDPOINT_EVIDENCE_VERSION,
                 "effect_query_version"=>2,
                 "meter_goal_version"=>TddESCat.METER_GOAL_VERSION,

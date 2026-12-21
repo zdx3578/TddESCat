@@ -374,6 +374,7 @@ function select_action_group(offers,ready_questions,service_ready,service_index,
     elseif cover
         scopes=coverage_scopes
     end
+    slot_experiment=false
     # Only a previously blocked, now measurable question can take this
     # turn. Protected continuations, deadlines and control retain priority.
     if isnothing(opportunities) && isnothing(recheck) && isnothing(start) && !cover &&
@@ -393,6 +394,10 @@ function select_action_group(offers,ready_questions,service_ready,service_index,
                 scopes=sort!(unique(p.comparison_scope for p in reopened))
             elseif isempty(get(comparison_inputs,:branches,())) && isempty(get(comparison_inputs,:history,()))
                 tests=filter(p->hasproperty(p,:endpoint_repetition),eligible_round)
+                if isempty(tests) && get(comparison_inputs,:slot_experiments,true)
+                    tests=filter(p->hasproperty(p,:slot_probes),eligible_round)
+                    slot_experiment=!isempty(tests)
+                end
                 if !isempty(tests)
                     fresh_visual && (priority=service_ready)
                     admissible=tests
@@ -465,6 +470,16 @@ function select_action_group(offers,ready_questions,service_ready,service_index,
             length(order)==1 ? :only_in_service_domain : scores[order[1]]!=scores[order[2]] ?
             :comparison_value : counts[winner]!=counts[keys_in_order[order[2]]] ? :distinct_service : :action_key
         comparison=merge(comparison,(;winner,reason))
+        if slot_experiment
+            # Cost the unassisted decision on exactly these offers. The
+            # unexecuted command never receives an outcome or a vote.
+            inputs=merge(comparison_inputs,(slot_experiments=false,))
+            base=select_action_group(offers,ready_questions,service_ready,service_index,inputs).choice
+            trial=(;version=SLOT_PROBE_VERSION,without=(;base.action,base.question),
+                changed_command=base.action!=leaders[winner].action,
+                changed_question=base.question!=leaders[winner].question)
+            comparison=merge(comparison,(slot_experiment=trial,))
+        end
         if !isnothing(deadline)
             record=experiment_deadline_report(deadline,grouped[winner],leaders[winner],service_ready)
             comparison=merge(comparison,(deadline=record,))
@@ -970,6 +985,11 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
         scientific=isnothing(science_scope) || option.reason!="extend_observed_object_effect" || !isnothing(option.goal) ? nothing :
             bound_effect_question(purpose,get(option,:tests,()))
         add(:intervention,option.action,option.reason,subject;control=!isnothing(option.goal),scientific)
+        if hasproperty(option,:slot_probes)
+            isnothing(option.goal) && option.reason=="probe_visible_object" && !isempty(option.slot_probes) ||
+                error("An untested slot analogy can only request a visible probe")
+            proposals[end]=merge(last(proposals),(;option.slot_probes))
+        end
         intervention_tickets[ticket_key(last(proposals))] = option
     end
     relation_tickets = Dict{Tuple{String,PublicActionKey},NamedTuple}()

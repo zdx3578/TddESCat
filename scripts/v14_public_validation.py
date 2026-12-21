@@ -12809,6 +12809,7 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
     closure_tracked = tracks_cognitive_closure(public)
     closure_session=json.loads((public/"learning/session.json").read_bytes()) if closure_tracked else {}
     from scripts.v21_slot_routes import observe_outcome, prior_routes
+    from scripts.v21_slot_probes import verify_slot_probes
     slot_sources = prior_routes(public, closure_session)
     if closure_tracked and (public / "agent.toml").is_file():
         agent_config = tomllib.loads((public / "agent.toml").read_text())
@@ -13312,6 +13313,7 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
                 levels.append({"event": ref, "from": prior["levels_completed"], "to": response["levels_completed"]})
             evidence = check.get("evidence", {})
             relation = check.get("public_relation_feedback") or {}
+            verify_slot_probes(closure_session, decision, slot_sources, prior, response_operator.history)
             if relation.get("public_outcome"):
                 observe_outcome(slot_sources, relation["public_outcome"], event, receipt)
             raw_context = response_context(prior)
