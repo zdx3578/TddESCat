@@ -1,10 +1,11 @@
 """Audit learned set images at the dispatch and per-public-pixel level."""
 from collections import Counter
+import json
 
 from scripts.v14_public_validation import (
     independent_support_condition_ports, semantic_digest, transition_condition_scene,
 )
-from scripts.v14_public_prefix import receipt_boundary
+from scripts.v14_public_prefix import public_blob, receipt_boundary
 from scripts.v20_target_audit import load, require
 from tests.bench.v14_residual_process import verify_published_source
 
@@ -22,7 +23,38 @@ def program_kind(ticket):
     return next(iter(match))
 
 
-def checked_empty_image(ticket, event, check, prediction, stage):
+def historical_image(ticket, event, stage, public, history):
+    """Rebuild an unrestricted prior witness, never a forecast on the current unbound view."""
+    domain = ticket["domain_definition"]
+    reads = set(ticket["reads"])
+    require(history and public is not None and reads <= history.keys() and len(reads) == len(ticket["reads"])
+            and all(history[ref]["sequence"] < event["sequence"] for ref in reads)
+            and ticket["scope"] == "hypothesis" and ticket["contrast"] is True and not domain["restricted"]
+            and not domain["guard"] and not domain["excluded"] and not ticket.get("transfer")
+            and ticket["numeric_applicability"] == "proven" and ticket["version"] == ticket["key"],
+            "Unconfirmed historical support of an unbound image")
+    for ref in ticket["reads"]:
+        response = history[ref]
+        before = response["before_ref"]
+        if (before not in reads or response["action"] != event["action"] or response["completion"] != "confirmed"
+                or history[before]["sequence"] + 1 != response["sequence"]):
+            continue
+        left, right = [json.loads(public_blob(public, history[k]["response_blob"])) for k in (before, ref)]
+        if receipt_boundary(response, left, right) != "continuous" or stage >= len(right["frame"]):
+            continue
+        frame = left["frame"][-1]
+        scene = transition_condition_scene(frame, response["action"])
+        ports = list(independent_support_condition_ports(domain, frame, scene))
+        if {key[1] for key, ink in ports} != set(range(1, len(domain["rule"]["parts"])+1)):
+            continue
+        after = right["frame"][stage]
+        if all(0 <= y < len(after) and 0 <= x < len(after[y]) and after[y][x] == color
+               for (_, _, (_, x, y, _, _)), color in ports):
+            return dict(before=before, event=ref, pixels=len(ports))
+    raise ValueError("Unbound image lacks a verified earlier set of outputs")
+
+
+def checked_empty_image(ticket, event, check, prediction, stage, *, public=None, history=None):
     """A set with no bound roles has a decision ticket but no endpoint forecast."""
     from tests.bench.v14_numeric_process import checked_unbound_role
 
@@ -34,7 +66,7 @@ def checked_empty_image(ticket, event, check, prediction, stage):
     require("endpoint-" + key not in values and "endpoint-domain-" + key not in values
             and expected["kind"] == "joint_support" and n and len(expected["claims"]) == expected["total"] == n
             and expected["pending"] == list(range(1, n+1)) and not expected["write_set"]
-            and ticket["signature"] == semantic_digest([None]*n) and ticket["supported_here"] is False
+            and ticket["signature"] == semantic_digest([None]*n) and type(ticket["supported_here"]) is bool
             and check["status"] == check["query_status"] == "unresolved",
             "Unbound image acquired a target, endpoint forecast or verdict")
     wanted = {}
@@ -65,10 +97,13 @@ def checked_empty_image(ticket, event, check, prediction, stage):
                 and row["agreement"] == row["status"] == "unresolved",
                 "Unbound set port differs from its frozen request or observation")
         checked_unbound_role(expected, q, row)
-    return dict(status="unbound", pixels=0)
+    result = dict(status="unbound", pixels=0)
+    if ticket["supported_here"]:
+        result["historical_support"] = historical_image(ticket, event, stage, public, history)
+    return result
 
 
-def checked_image(ticket, event, prior, response, check, prediction, scene):
+def checked_image(ticket, event, prior, response, check, prediction, scene, *, public=None, history=None):
     key = ticket["key"]
     domain = ticket["domain_definition"]
     before = prior["frame"][-1]
@@ -87,7 +122,7 @@ def checked_image(ticket, event, prior, response, check, prediction, scene):
     require(len(coords) == len(ports) == expected["known"] and not expected["conflict"] and not expected["overlap"],
             "Changed coverage or overlapping set image")
     if not ports:
-        return checked_empty_image(ticket, event, check, prediction, stage)
+        return checked_empty_image(ticket, event, check, prediction, stage, public=public, history=history)
     require(len(ports) == expected["total"] and not expected["pending"], "Incomplete target partition")
     claims = {("part", i, ("pixel", x, y, flag, part["query_color"])): c
               for i, part in enumerate(expected["claims"], 1) for x, y, flag, c in part["cells"]}
@@ -134,7 +169,7 @@ def checked_image(ticket, event, prior, response, check, prediction, scene):
                 preserved=len(ports)-writes, read_supported=ticket["supported_here"])
 
 
-def dispatch_images(public, decision, check, event, prior, response):
+def dispatch_images(public, decision, check, event, prior, response, *, history=None):
     task = decision.get("public_relation_task") or {}
     tickets = [(t, program_kind(t)) for t in task.get("transitions", ())]
     if not any(kind for _, kind in tickets):
@@ -150,7 +185,7 @@ def dispatch_images(public, decision, check, event, prior, response):
             continue
         row = settled.get((ticket["key"], ticket["version"]))
         require(row is not None, "Missing joint image settlement")
-        outcome = checked_image(ticket, event, prior, response, row, prediction, scene)
+        outcome = checked_image(ticket, event, prior, response, row, prediction, scene, public=public, history=history)
         gaps = Counter()
         for gap in row.get("residual_checks", ()):
             status = verify_published_source(public, event, gap, records=(prediction, decision, check))

@@ -87,6 +87,7 @@ def observations(rows):
                   definitions=len({r["key"] for r in programs}),
                   bindings=len({(r["key"], r["signature"]) for r in programs}),
                   by_status=Counter(r["status"] for r in programs),
+                  unbound_supported_earlier=sum("historical_support" in r for r in programs),
                   claimed=sum(r["pixels"] for r in programs),
                   matched=sum(r.get("matched", 0) for r in programs),
                   residual_pixels=totals(programs, "residual_pixels"))
@@ -178,6 +179,7 @@ def summarize(public, *, diagnostic=None):
     learned = run["learned"]
     queries = audit(public)
     index = {r["event"]: r for r in queries["trace"]}
+    earlier_events = {}
     receipts = []
     ordinary = []
     actions, controls = Counter(), Counter()
@@ -192,7 +194,8 @@ def summarize(public, *, diagnostic=None):
     for path in ordered_event_paths(public):
         event = load(path)
         key = event["event_id"]
-        require(path.stem == key, "Wrong public event file")
+        require(path.stem == key and key not in earlier_events, "Wrong or duplicate public event file")
+        earlier_events[key] = {k: event[k] for k in ("before_ref", "action", "sequence", "completion", "response_blob")}
         chain.update(sha256(path.read_bytes()).digest())
         if effects:
             effects.seen.add(key)
@@ -235,7 +238,7 @@ def summarize(public, *, diagnostic=None):
         details = dict(event=key, action=action, primary=primary["reason"], control=primary["control"],
                        before=event["before_ref"], boundary=receipt_boundary(event, prior, response),
                        visual=visual_response(event, prior, response), contrast=contrast,
-                       set_images=dispatch_images(public, decision, check, event, prior, response),
+                       set_images=dispatch_images(public, decision, check, event, prior, response, history=earlier_events),
                        residuals=Counter(set(feedback.get("unresolved", ()))),
                        producer=feedback.get("producer") is not None,
                        effects=Counter(q["status"] for q in check.get("effect_query_checks", ())),

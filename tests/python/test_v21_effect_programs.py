@@ -1,8 +1,11 @@
 import json
+from hashlib import sha256
+from pathlib import Path
+from tempfile import TemporaryDirectory
 import unittest
 
 from scripts.v14_public_validation import semantic_digest, transition_condition_scene
-from scripts.v21_effect_programs import checked_image
+from scripts.v21_effect_programs import checked_image, historical_image
 from scripts.v21_native_report import observations
 
 
@@ -85,6 +88,10 @@ class SetImageAccounting(unittest.TestCase):
             row.update(q, observable=False, raw_value=None, raw_effect=None, agreement="unresolved",
                        applicability="unknown", status="unresolved")
         self.assertEqual(self.compute(), dict(status="unbound", pixels=0))
+        self.ticket["supported_here"] = True
+        with self.assertRaisesRegex(ValueError, "historical"):
+            self.compute()
+        self.ticket["supported_here"] = False
         self.pred["predicted_values"]["endpoint-k"] = expected
         with self.assertRaises(ValueError):
             self.compute()
@@ -96,6 +103,41 @@ class SetImageAccounting(unittest.TestCase):
         self.ticket["query_refs"].pop()
         with self.assertRaises(ValueError):
             self.compute()
+
+    def test_unbound_now_can_only_use_a_complete_earlier_witness(self):
+        with TemporaryDirectory() as folder:
+            public = Path(folder)
+            (public / "blobs").mkdir()
+
+            def store(record):
+                data = json.dumps(record).encode()
+                key = sha256(data).hexdigest()
+                (public / "blobs" / key).write_bytes(data)
+                return key
+
+            history = {"e1": dict(before_ref=None, action=dict(id=0), completion="confirmed", sequence=1,
+                                  response_blob=store(self.before)),
+                       "e2": dict(before_ref="e1", action=self.event["action"], completion="confirmed", sequence=2,
+                                  response_blob=store(self.after))}
+            domain = dict(self.ticket["domain_definition"], restricted=False, guard=[], excluded=[])
+            trial = dict(self.ticket, domain_definition=domain, version="k", scope="hypothesis",
+                         contrast=True, numeric_applicability="proven", reads=["e1", "e2"], supported_here=True)
+            result = historical_image(trial, self.event, -1, public, history)
+            self.assertEqual(result, dict(before="e1", event="e2", pixels=2))
+            current = dict(status="unbound", pixels=0, historical_support=result,
+                           residual_pixels={}, key="k", signature="absent")
+            step = dict(set_images=[current], producer=False, visual="level_boundary", contrast=dict(kind="excluded"))
+            counts = observations([step])["set_image_trials"]
+            self.assertEqual((counts["unbound_supported_earlier"], counts["matched"], counts["claimed"]), (1, 0, 0))
+            for mutation in (dict(version="other"), dict(reads=["e1"]), dict(reads=["e1", "e3"]),
+                             dict(domain_definition=dict(domain, restricted=True))):
+                with self.assertRaises(ValueError):
+                    historical_image(dict(trial, **mutation), self.event, -1, public, history)
+            for mutation in (dict(action=dict(id=2)), dict(sequence=3), dict(before_ref="other"),
+                             dict(response_blob=store(self.before)),
+                             dict(response_blob=store(dict(self.after, levels_completed=1)))):
+                with self.assertRaises(ValueError):
+                    historical_image(trial, self.event, -1, public, dict(history, e2=dict(history["e2"], **mutation)))
 
     def test_known_claim_cannot_hide_its_prediction_as_unbound(self):
         self.pred["predicted_values"].clear()
