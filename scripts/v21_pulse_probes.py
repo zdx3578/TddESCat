@@ -283,7 +283,8 @@ def verify_pulse_probes(session, decision, prior, history, guides=()):
         eligible = [t for t in guides if t["game"] == prior["game_id"] and t["guid"] == prior["guid"]
                     and t["level"] < prior["levels_completed"]]
         if eligible:
-            probes = transfer_probes(eligible, Screen(prior["frame"][-1]), same_command=version >= 28) | probes
+            probes = transfer_probes(eligible, Screen(prior["frame"][-1]), same_command=version >= 28,
+                                     shared_slots=version >= 33, history=history) | probes
     for offer in (decision.get("task_arbitration") or {}).get("candidates", ()):
         cmd = offer["action"]
         allowed = (offer["source"] == "intervention" and offer["reason"] == "probe_visible_object"

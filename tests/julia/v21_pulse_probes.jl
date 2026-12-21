@@ -244,3 +244,53 @@ end
     @test !colored(predict(b[2:end],10))
     @test !colored(predict(b,11))
 end
+
+@testset "重叠区域共同决定补色，只有新位置和实测前驱能重新参加比较" begin
+    T=TddESCat
+    t=(;advance="prior",tile=(3,3),shape=(3,3),pitch=(4,4),hole=(1,1),
+        seed=7,keep=3,fill=1,symmetries=[(0,0,0)])
+    frame=zeros(UInt8,13,21)
+    for x in 1:4:17,y in 1:4:9
+        frame[y+1:y+3,x+1:x+3].=(x,y)==(9,5) ? 6 : 8
+    end
+    for (x,ink) in ((5,8),(13,6))
+        frame[6:8,x+1:x+3].=3
+        frame[7,x+2]=ink
+    end
+    frame[6,8]=frame[7,14]=frame[8,14]=1
+    function candidates(f=frame,template=t;attempt=false)
+        boxes=T.response_rectangles(f)
+        options=NamedTuple[(;candidate=(;point=T.pulse_center(b)),reason="probe_visible_object",goal=nothing)
+            for b in boxes if b[3:4]==(3,3)]
+        history()=attempt ? T.response_timeline([(;sample=(;before=frame,after=f,event_id="paid"),
+            action=T.click_action((2,2)),effects=nothing)],1:1,IdDict()) : ()
+        T.transfer_guides!(options,[template],f,boxes;history)
+        return Dict(o.candidate.point=>o.pulse_probe for o in options if hasproperty(o,:pulse_probe))
+    end
+    offers=candidates()
+    @test offers[(2,2)].desired==6
+    @test only(offers[(2,2)].transfer).contrast==(;slot=(9,5),other=(13,5),base=6)
+    @test length(offers[(10,10)].transfer)==2
+    @test !haskey(offers,(10,2))
+    @test isnothing(offers[(10,10)].joint_slot.previous)
+    bad=copy(frame)
+    bad[6,14]=1
+    @test isempty(candidates(bad))
+    @test isempty(candidates(frame,merge(t,(;symmetries=[(0,0,0),(0,1,0)]))))
+    @test !hasproperty(candidates(;attempt=true)[(2,2)],:joint_slot)
+    painted=copy(frame)
+    painted[2:4,2:4].=6
+    paid=candidates(painted;attempt=true)[(10,10)]
+    @test paid.joint_slot.previous==(;event_id="paid",box=(1,1,3,3,6),ink=8)
+    ordinary=(;question="a",control=false,source=:intervention,reason="probe_visible_object")
+    candidate=merge(ordinary,(;question="b"))
+    contrast=(;question="a",control=false,source=:endpoint,reason="test_endpoint_transform",unit=:controlled_contrast)
+    resume(a,p)=T.slot_reopen(NamedTuple[a,merge(candidate,(;pulse_probe=p))],Set(["a"]);repaint=true)
+    @test resume(ordinary,offers[(10,10)])==["b"]
+    @test isempty(resume(contrast,offers[(10,10)]))
+    @test resume(contrast,paid)==["b"]
+    @test isempty(resume(merge(contrast,(;endpoint_repetition=true)),paid))
+    @test isempty(resume(merge(contrast,(;control=true)),paid))
+    painted[1,1]=5
+    @test isnothing(candidates(painted;attempt=true)[(10,10)].joint_slot.previous)
+end

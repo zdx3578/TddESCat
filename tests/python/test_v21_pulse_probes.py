@@ -270,3 +270,66 @@ class PulseProbe(unittest.TestCase):
                        predict(step(a, 6, 4, tick=2), 10), predict(step(a, 6, 7, tick=0), 10),
                        predict(step(a, 6, 4, extra=True), 10), predict(step(a, 6, 5), 10), predict(b, 11)):
             self.assertNotIn("recolor", [p["kind"] for p in result["parts"]])
+
+
+class SharedGuideTiles(unittest.TestCase):
+    def setUp(self):
+        self.template = dict(advance="prior", tile=(3, 3), shape=(3, 3), pitch=(4, 4), hole=(1, 1),
+                             seed=7, keep=3, fill=1, symmetries=[(0, 0, 0)])
+        self.image = [[0]*21 for _ in range(13)]
+        for x in range(1, 18, 4):
+            for y in range(1, 10, 4):
+                for j in range(y, y+3):
+                    self.image[j][x:x+3] = [6 if (x, y) == (9, 5) else 8]*3
+        for x, marker in ((5, 8), (13, 6)):
+            for j in range(5, 8):
+                self.image[j][x:x+3] = [3]*3
+            self.image[6][x+1] = marker
+        self.image[5][7] = self.image[6][13] = self.image[7][13] = 1
+
+    def probes(self, *, image=None, history=(), shared=True):
+        from scripts.v21_guide_transfer import transfer_probes
+
+        return transfer_probes([self.template], Screen(image or self.image), same_command=True,
+                               shared_slots=shared, history=history)
+
+    def test_shared_site_selects_live_complement_and_rejects_conflicts(self):
+        self.assertFalse(self.probes(shared=False))
+        offers = self.probes()
+        self.assertEqual(offers[2, 2]["desired"], 6)
+        self.assertEqual(offers[2, 2]["transfer"][0]["contrast"], dict(slot=(9, 5), other=(13, 5), base=6))
+        self.assertEqual(len(offers[10, 10]["transfer"]), 2)
+        self.assertNotIn((10, 2), offers)
+        self.assertIsNone(offers[2, 2]["joint_slot"]["previous"])
+        bad = deepcopy(self.image)
+        bad[5][13] = 1
+        self.assertFalse(self.probes(image=bad))
+        self.template["symmetries"].append((0, 1, 0))
+        self.assertFalse(self.probes())
+
+    def test_only_fresh_slots_and_a_measured_transition_reopen_ordinary_contrasts(self):
+        old = Screen(self.image)
+        paint = deepcopy(self.image)
+        for y in range(1, 4):
+            paint[y][1:4] = [6]*3
+        history = [("paid", (6, 2, 2), old, Screen(paint))]
+        probe = self.probes(image=paint, history=history)[10, 10]
+        self.assertEqual(probe["joint_slot"]["previous"], dict(event_id="paid", box=(1, 1, 3, 3, 6), ink=8))
+        unchanged = self.probes(history=[("miss", (6, 2, 2), old, old)])
+        self.assertNotIn("joint_slot", unchanged[2, 2])
+        arb = dict(service_vote_version=1, action_comparison_version=3)
+        request = dict(question="b", control=False, source="intervention", reason="probe_visible_object")
+        endpoint = dict(question="a", source="endpoint", reason="test_endpoint_transform", control=False,
+                        unit="controlled_contrast")
+        ordinary = dict(request, question="a")
+
+        def reopen(a, test):
+            return slot_reopen(arb, [a, dict(request, pulse_probe=test)], {"a"}, [], True, repaint=True)
+
+        self.assertEqual(reopen(ordinary, unchanged[10, 10]), ["b"])
+        self.assertFalse(reopen(endpoint, unchanged[10, 10]))
+        self.assertEqual(reopen(endpoint, probe), ["b"])
+        self.assertFalse(reopen(dict(endpoint, endpoint_repetition={}), probe))
+        self.assertFalse(reopen(dict(endpoint, control=True), probe))
+        paint[0][0] = 5
+        self.assertIsNone(self.probes(image=paint, history=history)[10, 10]["joint_slot"]["previous"])

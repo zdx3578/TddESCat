@@ -104,22 +104,35 @@ end
 function slot_reopen(offers,ready;repaint=false)
     isempty(ready) && return String[]
     result=String[]
+    measured=String[]
+    endpoint=false
     for p in offers
         if p.question in ready
             ordinary=(p.source==:intervention && p.reason in ("probe_visible_object","distinguish_uncovered_coordinate")) ||
                 (p.source==:experiment && p.reason=="distinguish_public_experiment")
-            ordinary && !p.control && !hasproperty(p,:slot_probes) && !hasproperty(p,:pulse_probe) &&
+            !p.control && !hasproperty(p,:slot_probes) && !hasproperty(p,:pulse_probe) &&
                 !hasproperty(p,:permutation_probe) || return String[]
+            if !ordinary
+                repaint && p.source==:endpoint && p.reason=="test_endpoint_transform" &&
+                    p.unit==:controlled_contrast && !hasproperty(p,:endpoint_repetition) || return String[]
+                endpoint=true
+            end
         elseif !hasproperty(p,:permutation_probe)
             if repaint
-                !hasproperty(p,:slot_probes) && hasproperty(get(p,:pulse_probe,(;)),:transform) &&
-                    !p.control && push!(result,p.question)
+                (hasproperty(p,:slot_probes) || p.control) && continue
+                probe=get(p,:pulse_probe,(;))
+                if hasproperty(probe,:joint_slot)
+                    push!(result,p.question)
+                    isnothing(probe.joint_slot.previous) || push!(measured,p.question)
+                elseif hasproperty(probe,:transform)
+                    push!(result,p.question)
+                end
             elseif any(r->hasproperty(r,:displaced),get(p,:slot_probes,()))
                 push!(result,p.question)
             end
         end
     end
-    return sort!(unique!(result))
+    return sort!(unique!(endpoint ? measured : result))
 end
 
 function bind_slot_probes!(offers,outcomes,obs,trials,before,index,cache,read_entry;composition=false,scene=nothing)

@@ -778,7 +778,8 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
         if object_probes && !frozen && relation_tasks &&
                 get(session_contract,"response_operator_version",0)===RESPONSE_OPERATOR_VERSION
             bind_pulse_probes!(interventions,obs,knowledge.trials,rec.before_ref,operator_index)
-            bind_guide_probes!(interventions,relations.outcomes,obs,operator_index,guide_cache,rec.store)
+            bind_guide_probes!(interventions,relations.outcomes,obs,operator_index,guide_cache,rec.store;
+                trials=knowledge.trials,before=rec.before_ref)
             get(session_contract,"operator_monitor_version",0)===OPERATOR_MONITOR_VERSION &&
                 bind_operator_probes!(interventions,operator_monitor,rec.before_ref;
                     trials=knowledge.trials,frame=last(obs.frames),index=operator_index)

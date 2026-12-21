@@ -66,6 +66,8 @@ function guide_bindings(template,frame,boxes)
     tiles=Dict(b[1:2]=>b for b in boxes if b[3:4]==tile)
     slots=guide_slots(shape,hole)
     allocations=Dict{ResponseBox,Vector{NamedTuple}}()
+    regions=NamedTuple[]
+    marked_at=Dict{ResponseBox,Vector{Tuple{Pixel,Int}}}()
     length(tiles)>=length(slots) || return allocations
     orders=[guide_order(slots,shape,s) for s in symmetries]
     small=tile.÷shape
@@ -74,26 +76,85 @@ function guide_bindings(template,frame,boxes)
         all(pt->haskey(tiles,origin.+pt.*pitch),slots) || continue
         cue=origin.+hole.*pitch
         marker=response_rect_value(frame,(cue.+hole.*small)...,small...)
-        (isnothing(marker) || marker==seed) && continue
+        isnothing(marker) && continue
         guide=[response_rect_value(frame,(cue.+pt.*small)...,small...) for pt in slots]
         Set(guide)==Set((keep,fill)) || continue
         peers=[tiles[origin.+pt.*pitch] for pt in slots]
-        all(b->b[5] in (seed,marker),peers) || continue
-        for (i,box) in enumerate(peers),take in orders
-            desired=guide[take[i]]==keep ? seed : marker
+        # Only a slot marked under every surviving orientation can be
+        # used to rebind the other ink of a neighbouring guide.
+        symbols=[[guide[take[i]] for take in orders] for i in eachindex(peers)]
+        for (box,codes) in zip(peers,symbols)
+            all(==(fill),codes) || continue
+            push!(get!(Vector{Tuple{Pixel,Int}},marked_at,box),(cue,marker))
+        end
+        push!(regions,(;origin,cue,marker,guide,peers,symbols))
+    end
+    # Contradictory direct claims must not disappear if one of their
+    # regions cannot yet bind the complementary ink.
+    all(allequal(last.(marks)) for marks in values(marked_at)) || return nothing
+    used=Set{Pixel}()
+    resolved=Set{Pixel}()
+    for (;origin,cue,marker,guide,peers,symbols) in regions
+        # The original seed can change. The same physical tile is one
+        # variable, even when two regions give it different local roles.
+        witnesses=Tuple{Pixel,Pixel,Int}[]
+        for (box,codes) in zip(peers,symbols)
+            all(==(keep),codes) || continue
+            for (other,ink) in get(marked_at,box,())
+                other!=cue && push!(witnesses,(box[1:2],other,ink))
+            end
+        end
+        contrast=nothing
+        base=seed
+        if !isempty(witnesses)
+            slot,other,base=minimum(witnesses)
+            base!=marker && all(t->last(t)==base,witnesses) || return nothing
+            all(b->b[5] in (base,marker),peers) || return nothing
+            contrast=(;slot,other,base)
+            push!(used,other)
+        else
+            marker!=seed && all(b->b[5] in (seed,marker),peers) || continue
+        end
+        push!(resolved,cue)
+        for (box,codes) in zip(peers,symbols)
+            allequal(codes) || return nothing
+            desired=first(codes)==keep ? base : marker
             claim=(;template.advance,origin,cue,marker,guide,desired)
-            claims=get!(Vector{NamedTuple},allocations,box)
-            claim in claims || push!(claims,claim)
+            isnothing(contrast) || (claim=merge(claim,(;contrast)))
+            push!(get!(Vector{NamedTuple},allocations,box),claim)
         end
     end
-    return allocations
+    return issubset(used,resolved) ? allocations : nothing
 end
 
-function transfer_guides!(offers,templates,frame,boxes)
+# Only the most recent paid action can justify continuing a series in
+# competition with an ordinary endpoint contrast. The tile and any strip
+# must explain the entire change. A different destination proves nothing.
+function guide_progress(rows,proposals)
+    isempty(rows) && return nothing
+    r=last(rows)
+    r.command[1]==6 || return nothing
+    for (box,claims) in proposals
+        pulse_center(box)==r.command[2:3] || continue
+        any(c->hasproperty(c,:contrast),claims) || continue
+        x,y,w,h,value=box
+        value==first(claims).desired || continue
+        ink=response_rect_value(r.before,x,y,w,h)
+        (isnothing(ink) || ink==value || (x,y,w,h,ink) ∉ r.left.boxes || box ∉ r.right.boxes) && continue
+        residual=[e for e in r.edits if !(x<=e[1]<x+w && y<=e[2]<y+h)]
+        length(residual)+w*h==length(r.edits) && !ismissing(slot_tick(r,residual)) || continue
+        return (;r.event_id,box,ink)
+    end
+    return nothing
+end
+
+function transfer_guides!(offers,templates,frame,boxes;history=()->())
     isempty(templates) && return
     proposals=Dict{ResponseBox,Vector{NamedTuple}}()
     for source in sort(templates;by=t->t.advance)
-        for (box,claims) in guide_bindings(source,frame,boxes)
+        bindings=guide_bindings(source,frame,boxes)
+        isnothing(bindings) && return
+        for (box,claims) in bindings
             append!(get!(Vector{NamedTuple},proposals,box),claims)
         end
     end
@@ -102,17 +163,26 @@ function transfer_guides!(offers,templates,frame,boxes)
     # the combined test, even if the contested slot would not be clicked.
     all(claims->allequal(c.desired for c in claims),values(proposals)) || return
     selected=Dict(pulse_center(b)=>b for (b,claims) in proposals if b[5]!=first(claims).desired)
+    linked=any(b->any(c->hasproperty(c,:contrast),proposals[b]),values(selected))
+    rows=linked ? history() : ()
+    touched=Set(r.command[2:3] for r in rows if r.command[1]==6)
+    progress=guide_progress(rows,proposals)
     for (i,p) in pairs(offers)
         p.reason=="probe_visible_object" && isnothing(p.goal) && !hasproperty(p,:pulse_probe) || continue
         target=get(selected,p.candidate.point,nothing)
         isnothing(target) && continue
         transfer=proposals[target]
         probe=(;target,transfer,desired=first(transfer).desired,same_command=true)
+        if any(c->hasproperty(c,:contrast),transfer) && p.candidate.point ∉ touched
+            measured=!isnothing(progress) && target[3:5]==(progress.box[3:4]...,progress.ink) &&
+                probe.desired==progress.box[5]
+            probe=merge(probe,(;joint_slot=(;previous=measured ? progress : nothing)))
+        end
         offers[i]=merge(p,(;pulse_probe=probe))
     end
 end
 
-function bind_guide_probes!(offers,outcomes,obs,index,cache,store)
+function bind_guide_probes!(offers,outcomes,obs,index,cache,store;trials=(),before=nothing)
     isempty(outcomes) && return
     6 in obs.available_actions && obs.state=="NOT_FINISHED" || return
     any(p->p.reason=="probe_visible_object" && isnothing(p.goal),offers) || return
@@ -135,5 +205,9 @@ function bind_guide_probes!(offers,outcomes,obs,index,cache,store)
     end
     isempty(templates) && return
     frame=last(obs.frames)
-    transfer_guides!(offers,templates,frame,response_index!(index,frame).boxes)
+    function history()
+        ids=response_sources(trials,before,(6,-1,-1);all_commands=true)
+        return response_timeline(trials,ids,index)
+    end
+    transfer_guides!(offers,templates,frame,response_index!(index,frame).boxes;history)
 end

@@ -65,13 +65,24 @@ def slot_reopen(arb, offers, ready, priority, resumed, *, repaint=False):
         return []
     ordinary = {("intervention", "probe_visible_object"), ("intervention", "distinguish_uncovered_coordinate"),
                 ("experiment", "distinguish_public_experiment")}
-    if any((p["source"], p["reason"]) not in ordinary or p["control"]
-           or {"slot_probes", "pulse_probe", "permutation_probe"} & p.keys() for p in offers if p["question"] in ready):
+    live = [p for p in offers if p["question"] in ready]
+    if any(p["control"] or {"slot_probes", "pulse_probe", "permutation_probe"} & p.keys() for p in live):
+        return []
+    contrasts = [p for p in live if (p["source"], p["reason"]) not in ordinary]
+    if contrasts and (not repaint or any((p["source"], p["reason"], p.get("unit")) !=
+                                         ("endpoint", "test_endpoint_transform", "controlled_contrast")
+                                         or "endpoint_repetition" in p for p in contrasts)):
         return []
     if repaint:
+        def eligible(probe):
+            if not isinstance(probe, dict):
+                return False
+            if contrasts:
+                return (probe.get("joint_slot") or {}).get("previous") is not None
+            return "transform" in probe or "joint_slot" in probe
+
         return sorted({p["question"] for p in offers if p["question"] not in ready and not p["control"]
-                       and "permutation_probe" not in p and "slot_probes" not in p
-                       and isinstance(p.get("pulse_probe"), dict) and "transform" in p["pulse_probe"]})
+                       and "permutation_probe" not in p and "slot_probes" not in p and eligible(p.get("pulse_probe"))})
     return sorted({p["question"] for p in offers if p["question"] not in ready and "permutation_probe" not in p
                    and any("displaced" in r for r in p.get("slot_probes", ()))})
 

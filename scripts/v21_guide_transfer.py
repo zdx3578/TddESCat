@@ -74,7 +74,7 @@ def guide_template(event, prior, response, decision):
                 seed=seed, marked=marked, keep=colors[seed].pop(), fill=colors[marked].pop(), symmetries=symmetries)
 
 
-def transfer_probes(templates, screen, *, same_command=False):
+def transfer_probes(templates, screen, *, same_command=False, shared_slots=False, history=()):
     constraints = defaultdict(list)
     for t in sorted(templates, key=lambda t: t["advance"]):
         slots, orders = _orders(t["shape"], t["hole"], t["symmetries"])
@@ -84,6 +84,8 @@ def transfer_probes(templates, screen, *, same_command=False):
         dx, dy = t["pitch"]
         sx, sy = (n//m for n, m in zip(t["tile"], t["shape"]))
         hx, hy = t["hole"]
+        regions = {}
+        anchors = defaultdict(list)
         for ax, ay in sorted(tiles):
             x, y = ax-slots[0][0]*dx, ay-slots[0][1]*dy
             peers = [tiles.get((x+i*dx, y+j*dy)) for i, j in slots]
@@ -91,19 +93,65 @@ def transfer_probes(templates, screen, *, same_command=False):
                 continue
             u, v = x+hx*dx, y+hy*dy
             marker = screen.single((u+hx*sx, v+hy*sy, sx, sy))
-            if marker in (None, t["seed"]) or any(b[4] not in (marker, t["seed"]) for b in peers):
+            if marker is None:
                 continue
             guide = [screen.single((u+i*sx, v+j*sy, sx, sy)) for i, j in slots]
             if set(guide) != {t["keep"], t["fill"]}:
                 continue
-            for order in orders:
-                for b, i in zip(peers, order):
-                    value = t["seed"] if guide[i] == t["keep"] else marker
-                    item = dict(advance=t["advance"], origin=(x, y), cue=(u, v), marker=marker,
-                                guide=guide, desired=value)
-                    if item not in constraints[b]:
-                        constraints[b].append(item)
+            codes = {box: {guide[o[k]] for o in orders} for k, box in enumerate(peers)}
+            regions[u, v] = (x, y), marker, guide, codes
+            if shared_slots:
+                for box, roles in codes.items():
+                    if roles == {t["fill"]}:
+                        anchors[box].append(((u, v), marker))
+        if any(len({ink for _, ink in marks}) > 1 for marks in anchors.values()):
+            return {}
+        dependencies, resolved = set(), set()
+        for cue, (origin, marker, guide, codes) in regions.items():
+            # Rebuild all forced equalities before emitting any target.
+            proof = [(box[:2], other, ink) for box, roles in codes.items() if roles == {t["keep"]}
+                     for other, ink in anchors.get(box, ()) if other != cue]
+            if proof:
+                colors = {ink for _, _, ink in proof}
+                if len(colors) != 1 or marker in colors:
+                    return {}
+                base = colors.pop()
+                if any(box[4] not in (base, marker) for box in codes):
+                    return {}
+            else:
+                base = t["seed"]
+                if marker == base or any(box[4] not in (base, marker) for box in codes):
+                    continue
+            resolved.add(cue)
+            for box, roles in codes.items():
+                if len(roles) != 1:
+                    return {}
+                item = dict(advance=t["advance"], origin=origin, cue=cue, marker=marker, guide=guide,
+                            desired=base if t["keep"] in roles else marker)
+                if proof:
+                    slot, other, _ = min(proof)
+                    item["contrast"] = dict(slot=slot, other=other, base=base)
+                    dependencies.add(other)
+                if item not in constraints[box]:
+                    constraints[box].append(item)
+        if not dependencies <= resolved:
+            return {}
     result = {}
+    progress = None
+    touched = set()
+    if shared_slots and history and any("contrast" in c for group in constraints.values() for c in group):
+        from scripts.v21_pulse_probes import _paint_and_tick
+        touched = {cmd[1:] for _, cmd, _, _ in history if cmd[0] == 6}
+        event, cmd, before, after = history[-1]
+        for box, claims in constraints.items():
+            x, y, w, h, ink = box
+            if (cmd != (6, x+(w-1)//2, y+(h-1)//2) or ink != claims[0]["desired"]
+                    or not any("contrast" in c for c in claims)):
+                continue
+            old = before.single(box)
+            if _paint_and_tick(before, after, (x, y, w, h, old), ink):
+                progress = dict(event_id=event, box=box, ink=old)
+                break
     for box, claims in constraints.items():
         values = {c["desired"] for c in claims}
         if len(values) != 1:
@@ -114,5 +162,11 @@ def transfer_probes(templates, screen, *, same_command=False):
             probe = dict(target=box, transfer=claims, desired=desired)
             if same_command:
                 probe["same_command"] = True
-            result[x+(w-1)//2, y+(h-1)//2] = probe
+            point = x+(w-1)//2, y+(h-1)//2
+            if point not in touched and any("contrast" in c for c in claims):
+                previous = None
+                if progress and progress["ink"] == ink and progress["box"][2:] == (w, h, desired):
+                    previous = progress
+                probe["joint_slot"] = dict(previous=previous)
+            result[point] = probe
     return result
