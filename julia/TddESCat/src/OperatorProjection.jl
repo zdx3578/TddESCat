@@ -11,12 +11,64 @@ end
 
 # Rebind the learned modifier only to its actual solver. The new consumer
 # has the canonical distinction selector as its only compatible parent.
-function projection_modifier(store,ledger,groups,invalid,game)
+function projection_modifier(store,ledger,groups,invalid,game;access=nothing)
     any(k->startswith(k,"installed/"),keys(ledger)) || return nothing
     lineage=active_lineage(ref->parse_json(String(read_blob(store,ref))),ledger,groups,invalid,game)
     lineage.generator.definition==cover_generator().definition || return nothing
-    state=modifier_state(lineage,ledger,invalid)
-    return isempty(state.active.claims) || !isdisjoint(invalid,state.reads) ? nothing : state.active
+    state=modifier_state(lineage,ledger,invalid;access)
+    return isempty(state.active.claims) || !modifier_eligible(state.reads,invalid,access) ? nothing : state.active
+end
+
+# One transient entry per solver invocation. Never serialize this derived
+# result into the ledger. Any generator adoption needs the full chain of
+# external proofs and confirmation groups, so take the ordinary path.
+mutable struct ProjectionCache
+    entry::Union{Nothing,NamedTuple}
+end
+ProjectionCache()=ProjectionCache(nothing)
+
+function projection_valid(entry,ledger,invalid,game,installed)
+    isnothing(entry) && return false
+    entry.game==game && length(entry.installed)==installed || return false
+    for cells in (entry.installed,entry.access.edits), (key,value) in cells
+        get(ledger,key,nothing)==value || return false
+    end
+    return all((key in invalid)==retired for (key,retired) in entry.access.membership)
+end
+
+# The digest and program are immutable. Keep the two vectors private to
+# the cache so that a consumer cannot change a later dispatch's ancestry.
+copy_projection(active)=isnothing(active) ? nothing :
+    merge(active,(ancestors=copy(active.ancestors),claims=copy(active.claims)))
+
+function projection_modifier(cache::ProjectionCache,store,ledger,groups,invalid,game)
+    installed=0
+    for key in keys(ledger)
+        if startswith(key,"adopt/")
+            cache.entry=nothing
+            count_work!("projection_lineage_full")
+            return projection_modifier(store,ledger,groups,invalid,game)
+        end
+        installed+=startswith(key,"installed/")
+    end
+    if iszero(installed)
+        cache.entry=nothing
+        count_work!("projection_lineage_absent")
+        return nothing
+    end
+    entry=cache.entry
+    if projection_valid(entry,ledger,invalid,game,installed)
+        count_work!("projection_lineage_reused")
+        return copy_projection(entry.active)
+    end
+    count_work!(isnothing(entry) ? "projection_lineage_first" : "projection_lineage_changed")
+    cache.entry=nothing
+    cells=Dict(k=>v for (k,v) in ledger if startswith(k,"installed/"))
+    access=(edits=Dict{String,String}(),membership=Dict{String,Bool}())
+    active=projection_modifier(store,ledger,groups,invalid,game;access)
+    cache.entry=(;game,installed=cells,access,active=copy_projection(active))
+    count_work!("projection_lineage_membership",length(access.membership))
+    return active
 end
 
 function projection_rate(past,ports,answer)

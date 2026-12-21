@@ -4,7 +4,7 @@
 module OnlineDriver
 Base.Experimental.@compiler_options infer=false optimize=0
 
-using ..TddESCat: project_operator, projection_modifier, regulate_operator
+using ..TddESCat: project_operator, projection_modifier, regulate_operator, ProjectionCache
 using ..TddESCat: OperatorMonitor, paired_operator_judgment, bind_operator_probes!, OPERATOR_MONITOR_VERSION
 using ..TddESCat: bind_slot_probes!, SLOT_PROBE_VERSION, bind_pulse_probes!, bind_guide_probes!, PERMUTATION_PLAN_VERSION
 using ..TddESCat: TEMPORAL_INPUT_VERSION, NUMERIC_HISTORY_VERSION, METER_GOAL_VERSION
@@ -333,6 +333,7 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
     frozen_publication = frozen ? read_published_stitch(store_path(rec.store,"publication")) : nothing
     build = cognitive_build(rec.store,config)
     generator=isnothing(restored) ? Dict{String,String}() : get(restored.state,:generator,Dict{String,String}())
+    projection_cache=ProjectionCache()
     operator_monitor=isnothing(restored) ? OperatorMonitor() : get(restored.state,:operator_monitor,OperatorMonitor())
     current_state() = (;knowledge,relations,generator,operator_monitor,unified_cognition_version=1,prefix_history_version=PREFIX_HISTORY_VERSION,endpoint_history_version=ENDPOINT_HISTORY_VERSION,transfer_version,slot_seal,target_withdrawals,binding_methods,joint_methods,attempts,history,pairs,experiments,service,intervention_memory,
         numeric_history_version=NUMERIC_HISTORY_VERSION,
@@ -1839,7 +1840,7 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
                             knowledge.trials,last(obs.frames),operator_index;arbitration=get(decision_record,"task_arbitration",nothing))
                         if !frozen
                             regulate_dispatch!(decision_record,operator_monitor,epoch.parent) do
-                                projection_modifier(rec.store,generator,confirmations.seen,knowledge.dependencies.invalid,obs.game_id)
+                                projection_modifier(projection_cache,rec.store,generator,confirmations.seen,knowledge.dependencies.invalid,obs.game_id)
                             end
                         end
                     end

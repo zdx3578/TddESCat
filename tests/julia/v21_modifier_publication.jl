@@ -153,3 +153,60 @@ end
         T.atomic_json(ENV["TDDE_MODIFIER_CASE_V2"],(;records,groups,receipts))
     end
 end
+
+@testset "实发前只复用读取依据仍有效的修改器，包含撤证后的否定判断" begin
+    T=TddESCat
+    (;window,stage,groups,wire)=modifier_publication_fixture(2)
+    cache=T.ProjectionCache()
+    function read(l,invalid=Set{String}();game="game")
+        old=T.projection_modifier(nothing,l,groups,invalid,game)
+        new=T.projection_modifier(cache,nothing,l,groups,invalid,game)
+        @test old==new
+        return new
+    end
+    ledger=Dict{String,String}()
+    @test isnothing(read(ledger)) && isnothing(cache.entry)
+    for n in 1:6
+        window(ledger,n)
+        previous=cache.entry
+        ledger=stage(ledger,n)
+        current=read(ledger)
+        n<2 && continue
+        @test (cache.entry===previous)==isodd(n)
+        original=cache.entry
+        empty!(current.claims)
+        push!(current.ancestors,"detached")
+        restored=read(ledger,Set(["unrelated"]))
+        @test cache.entry===original && length(restored.claims)==div(n,2)
+        @test isempty(restored.ancestors)
+    end
+    prior=cache.entry
+    @test prior.active.program.body.steps==(:unresolved,:first,:only)
+    @test isempty(prior.active.ancestors) && !isempty(prior.access.membership)
+    @test read(ledger,Set(["w4"])).program.body.steps==(:unresolved,)
+    @test cache.entry!==prior
+    @test isnothing(read(ledger,Set(["w2"])))
+    rejected=cache.entry
+    @test isnothing(read(ledger,Set(["w2"]))) && cache.entry===rejected
+    @test read(ledger).program==prior.active.program && cache.entry!==rejected
+    @test read(ledger;game="second")==prior.active && cache.entry.game=="second"
+    # Same count, different cells or membership. Never use just the
+    # number of rows, the head epoch, or the final accepted evidence.
+    id=last(prior.active.claims)
+    for key in ("edit/"*id,"installed/"*id)
+        changed=copy(ledger)
+        cell=T.parse_json(changed[key])
+        cell["status"]="withdrawn"
+        changed[key]=T.JSON.json(cell)
+        @test read(changed).program.body.steps==(:unresolved,:first)
+        @test read(ledger)==prior.active
+    end
+    replaced=copy(ledger)
+    replaced["installed/other"]=pop!(replaced,"installed/"*id)
+    previous=cache.entry
+    @test read(replaced)==prior.active && cache.entry!==previous
+    @test read(merge(ledger,Dict("adopt/x"=>T.JSON.json((;status="withdrawn",sequence=1,id="x")))))==prior.active
+    @test isnothing(cache.entry)
+    @test read(ledger)==prior.active
+    @test isnothing(read(Dict{String,String}())) && isnothing(cache.entry)
+end

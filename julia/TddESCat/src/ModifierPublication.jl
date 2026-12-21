@@ -12,17 +12,33 @@ function read_modifier(p)
     return program
 end
 
-function modifier_state(lineage,ledger,invalid;version=COVER_MODIFIER_VERSION)
+# Observe just the membership questions actually asked. On rejection the
+# first invalid prerequisite is a sufficient witness. Its disappearance
+# must wake this calculation even if the old result was "no program".
+function modifier_eligible(reads,invalid,access)
+    isnothing(access) && return isdisjoint(reads,invalid)
+    for key in reads
+        retired=key in invalid
+        access.membership[key]=retired
+        retired && return false
+    end
+    return true
+end
+
+function modifier_state(lineage,ledger,invalid;version=COVER_MODIFIER_VERSION,access=nothing)
     claims=String[]
     groups=copy(lineage.groups)
     program=cover_modifier(;version)
     reads=sort!(unique([lineage.reads;lineage.generator.definition;program.definition]))
     installed=[parse_json(v) for (k,v) in ledger if startswith(k,"installed/")]
     for use in sort!(installed;by=r->(r["sequence"],r["id"]))
-        use["status"]=="adopted" && isdisjoint(use["reads"],invalid) || continue
-        claim=parse_json(ledger["edit/"*use["id"]])
+        use["status"]=="adopted" && modifier_eligible(use["reads"],invalid,access) || continue
+        key="edit/"*use["id"]
+        value=ledger[key]
+        isnothing(access) || (access.edits[key]=value)
+        claim=parse_json(value)
         claim["status"]=="comparison" && claim["sequence"]<use["sequence"] &&
-            isdisjoint(claim["reads"],invalid) && claim["basis"]==response_digest(modifier_basis(lineage,program,claims)) ||
+            modifier_eligible(claim["reads"],invalid,access) && claim["basis"]==response_digest(modifier_basis(lineage,program,claims)) ||
             continue
         next=read_modifier(claim["next"])
         use["definition"]==next.definition && next.body.version==version && Base.front(next.body.steps)==program.body.steps ||
