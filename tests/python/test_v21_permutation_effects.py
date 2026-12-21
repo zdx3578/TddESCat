@@ -2,11 +2,34 @@
 from copy import deepcopy
 import unittest
 
-from scripts.v21_permutation_effects import contour, propose
+from scripts.v21_permutation_effects import chain_order, contour, propose
 from scripts.v21_response_operator import Screen, forecast
 
 
 class PermutationEffects(unittest.TestCase):
+    def test_bent_path_preserves_equal_neighbours(self):
+        points = ((1, 1), (3, 1), (5, 1), (5, 3), (5, 5), (3, 5), (1, 5), (1, 7), (1, 9), (3, 9), (5, 9))
+        self.assertEqual(chain_order(set(points), points[2:]), points)
+        for extra in ({(3, 3)}, {(11, 1), (13, 1), (11, 3), (13, 3)}, {(7, 5)}):
+            self.assertFalse(chain_order(set(points) | extra, points))
+        before = [[0]*9 for _ in range(11)]
+        after = deepcopy(before)
+        colors = [2, 2, 3, 4, 5, 6, 2, 1, 2, 3, 4]
+        for i, (x, y) in enumerate(points):
+            before[y][x] = colors[i]
+            after[y][x] = colors[i-1]
+        command = (6, 0, 0)
+        old, new = Screen(before), Screen(after)
+        history = [("e1", command, old, new)]
+        self.assertIsNone(propose(history, new, command, parallel=True, lattice=True))
+        law, _, _ = propose(history, new, command, parallel=True, lattice=True, chain=True)
+        self.assertEqual(law[:3], ((1, 1), points, 1))
+        self.assertIsNone(propose([("e1", command, Screen(after), new)], new, command, chain=True,
+                                  parallel=True, lattice=True))
+        self.assertIsNone(propose(history, new, command, parallel=True, lattice=True))
+        history.append(("e2", command, new, Screen(after)))
+        self.assertIsNone(propose(history, new, command, parallel=True, lattice=True, chain=True))
+
     def frames(self):
         board = [[0] * 11 for _ in range(9)]
         for y in (2, 6):

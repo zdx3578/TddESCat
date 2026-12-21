@@ -93,14 +93,14 @@ def shortest(start, targets, laws, limit=65536, *, classes=None):
     return dict(status="unreachable", path=[], states=len(parent))
 
 
-def available_laws(history, screen, *, independent=False, lattice=False, parallel=False):
+def available_laws(history, screen, *, independent=False, lattice=False, parallel=False, chain=False):
     previous = defaultdict(list)
     for row in history:
         if row[1][0] == 6:
             previous[row[1]].append(row)
     motions = defaultdict(list)
     for key, rows in sorted(previous.items()):
-        candidate = witnessed(rows, screen, independent=independent, lattice=lattice, parallel=parallel)
+        candidate = witnessed(rows, screen, independent=independent, lattice=lattice, parallel=parallel, chain=chain)
         if not candidate:
             continue
         current = matched(screen, key[1:])
@@ -171,7 +171,8 @@ def proposals(sources, prior, history, *, version=1):
     routes, hints, tests = [], defaultdict(list), defaultdict(list)
     tried = {r[1][1:] for r in history if r[1][0] == 6}
     roles = components(screen.pixels)
-    available = available_laws(history, screen, independent=version >= 2, lattice=version >= 3, parallel=version >= 4)
+    available = available_laws(history, screen, independent=version >= 2, lattice=version >= 3,
+                               parallel=version >= 4, chain=version >= 5)
     for shape, laws in sorted(available.items()):
         tiles = {b[:2]: b[4] for b in boxes if b[2:4] == shape}
         for source, size, (ink, unit, silhouette0, axis) in origins:
@@ -224,9 +225,10 @@ def proposals(sources, prior, history, *, version=1):
 def verify_plans(session, decision, sources, prior, history):
     version = session.get("permutation_plan_version", 0)
     operator = session.get("response_operator_version", 0)
-    require(type(version) is int and version in (0, 1, 2, 3, 4) and
+    require(type(version) is int and version in (0, 1, 2, 3, 4, 5) and
             (not version or version == 1 and 5 <= operator < 7 or version == 2 and 7 <= operator < 11
-             or version == 3 and 11 <= operator < 17 or version == 4 and operator >= 17),
+             or version == 3 and 11 <= operator < 17 or version == 4 and 17 <= operator < 35
+             or version == 5 and operator >= 35),
             "Unsupported permutation planning version")
     expected = (proposals(sources, prior, history, version=version)
                 if version and not session["frozen"] and "query_batch" in decision else {})

@@ -43,7 +43,8 @@ def compare(arbitration, probes, version, prior, history, sources, plans=None, p
                 p["question"] in ready and (p["control"] or p["source"] == "repeat_confirmation") for p in offers)):
             ready.update(p["question"] for p in offers
                          if (p.get("permutation_probe") or {}).get("purpose") in ("test_composition", "seek_uncovered_site"))
-        verify_plans(dict(permutation_plan_version=plan_version, response_operator_version=17 if plan_version >= 4 else 11 if plan_version >= 3 else 7, frozen=False),
+        operator = 35 if plan_version >= 5 else 17 if plan_version >= 4 else 11 if plan_version >= 3 else 7
+        verify_plans(dict(permutation_plan_version=plan_version, response_operator_version=operator, frozen=False),
                      dict(task_arbitration=arbitration, query_batch={}), sources, prior, history)
     verify_slot_probes(dict(slot_probe_version=version, frozen=False),
                        dict(task_arbitration=arbitration, query_batch={}), sources, prior, history)

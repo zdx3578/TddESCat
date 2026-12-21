@@ -151,3 +151,15 @@ end
     @test isempty(T.parallel_slot_motions(r,sites[2:end],sites[2:end]))
     @test isempty(T.parallel_slot_motions(r,sites,sites[1:5]))
 end
+
+@testset "等距折线首尾相接，拒绝分叉、断裂和孤立回路" begin
+    T=TddESCat
+    path=[(1,1),(3,1),(5,1),(5,3),(5,5),(3,5),(1,5),(1,7),(1,9),(3,9),(5,9)]
+    @test T.slot_chain(reverse(path),path[2:end])==path
+    @test T.slot_chain(path[[3,4,6,7,2,5,8,11,10,9,1]],path)==path
+    @test isempty(T.slot_chain([path;[(3,3)]],path))
+    @test isempty(T.slot_chain(path[1:2:end],path[1:2:end]))
+    @test isempty(T.slot_chain([path;[(11,1),(13,1),(11,3),(13,3)]],path))
+    @test isempty(T.slot_chain(path,path[1:2]))
+    @test isempty(T.slot_chain([(1,1),(1,3),(1,5)],path))
+end

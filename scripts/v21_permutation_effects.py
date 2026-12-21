@@ -2,6 +2,7 @@
 from collections import Counter, defaultdict
 from itertools import pairwise
 from math import atan2
+import weakref
 
 from scripts.v21_response_clocks import section, trace
 from tests.bench.v14_numeric_process import components
@@ -79,7 +80,28 @@ def parallel_orders(points, moved):
         yield tuple(p for cross in zip(*rows, strict=True) for p in cross), len(rows)
 
 
-def hypotheses(old, new, *, lattice=False, parallel=False):
+def chain_order(points, moved):
+    if len(moved) < 3:
+        return ()
+    axes = [sorted({p[i] for p in points}) for i in (0, 1)]
+    if min(map(len, axes)) < 2:
+        return ()
+    step = min(b-a for axis in axes for a, b in pairwise(axis))
+    adjacent = {(x, y): points & {(x+step, y), (x-step, y), (x, y+step), (x, y-step)}
+                for x, y in points}
+    ends = [p for p in points if len(adjacent[p]) == 1]
+    if len(ends) != 2 or any(len(near) not in (1, 2) for near in adjacent.values()):
+        return ()
+    path = [min(ends)]
+    while path[-1] != max(ends):
+        near = adjacent[path[-1]]
+        if len(path) > 1:
+            near.remove(path[-2])
+        path.append(near.pop())
+    return tuple(path) if len(path) == len(points) else ()
+
+
+def hypotheses(old, new, *, lattice=False, parallel=False, chain=False):
     stable = {b[:4] for b in old.boxes} & {b[:4] for b in new.boxes}
     groups = defaultdict(set)
     for x, y, w, h in stable:
@@ -104,6 +126,8 @@ def hypotheses(old, new, *, lattice=False, parallel=False):
         if not choices and parallel:
             for sites, stride in parallel_orders(points, moved):
                 choices.update(rotations(sites, stride))
+        if not choices and chain and (path := chain_order(points, moved)):
+            choices = rotations(path, 1)
         if not choices:
             continue
         residual = edits.difference(w for p in moved for w in old.paint(p+shape, new.pixels[p[1]][p[0]]))
@@ -118,21 +142,25 @@ def hypotheses(old, new, *, lattice=False, parallel=False):
     return found[0] if len(found) == 1 else set()
 
 
-def fitted(old, new, lattice, parallel=False):
+def fitted(old, new, lattice, parallel=False, chain=False):
     key = ("parallel_" if parallel else "") + ("lattice_permutations" if lattice else "permutations")
-    if not hasattr(new, key):
-        setattr(new, key, hypotheses(old, new, lattice=lattice, parallel=parallel))
-    return getattr(new, key)
+    if chain:
+        key = "chain_" + key
+    cached = getattr(new, key, None)
+    if cached is None or cached[0]() is not old:
+        cached = (weakref.ref(old), hypotheses(old, new, lattice=lattice, parallel=parallel, chain=chain))
+        setattr(new, key, cached)
+    return cached[1]
 
 
-def witnessed(history, current, *, independent=False, lattice=False, parallel=False):
+def witnessed(history, current, *, independent=False, lattice=False, parallel=False, chain=False):
     if not history:
         return None
     common = None
     ticks = set()
     holds = []
     for _, _, old, new in history:
-        proposals = fitted(old, new, lattice, parallel)
+        proposals = fitted(old, new, lattice, parallel, chain)
         if lattice and independent:
             ticks.update((t[0], None, t[2]) for *_, t in proposals if t)
             if any(t is None for *_, t in proposals):
@@ -182,7 +210,7 @@ def parallel_station(size, ring, delta, source, destination):
     return False
 
 
-def propose(history, current, command, *, independent=False, lattice=False, parallel=False):
+def propose(history, current, command, *, independent=False, lattice=False, parallel=False, chain=False):
     if command[0] != 6:
         return None
     previous = defaultdict(list)
@@ -191,13 +219,13 @@ def propose(history, current, command, *, independent=False, lattice=False, para
             previous[row[1]].append(row)
     if command in previous:
         rows = previous[command]
-        rule = witnessed(rows, current, independent=independent, lattice=lattice, parallel=parallel)
+        rule = witnessed(rows, current, independent=independent, lattice=lattice, parallel=parallel, chain=chain)
         return (rule, [r[0] for r in rows], "exact") if rule else None
     stable = {b[:4] for b in current.boxes}
     predictions = defaultdict(list)
     station = False
     for key, rows in sorted(previous.items()):
-        rule = witnessed(rows, current, independent=independent, lattice=lattice, parallel=parallel)
+        rule = witnessed(rows, current, independent=independent, lattice=lattice, parallel=parallel, chain=chain)
         if not rule:
             continue
         size, ring, delta, tick = rule
@@ -215,7 +243,7 @@ def propose(history, current, command, *, independent=False, lattice=False, para
     return None
 
 
-def exposure(history, screen, key, color, *, lattice=False, rank_duration=False, parallel=False):
+def exposure(history, screen, key, color, *, lattice=False, rank_duration=False, parallel=False, chain=False):
     from scripts.v21_stroke_clocks import predict
 
     edge = key[0]
@@ -227,7 +255,7 @@ def exposure(history, screen, key, color, *, lattice=False, rank_duration=False,
             break
         if old.pixels == new.pixels:
             continue
-        measurements = {law[-1] for law in fitted(old, new, lattice, parallel)}
+        measurements = {law[-1] for law in fitted(old, new, lattice, parallel, chain)}
         if lattice and measurements == {None} and old.faces.get(key) == current:
             trace_rows.append((ref, 0))
             continue
@@ -250,7 +278,7 @@ def exposure(history, screen, key, color, *, lattice=False, rank_duration=False,
     return n, dict(sources=sources, loss=loss, signal=signal, stroke=stroke)
 
 
-def shared_exposure(history, screen, shape, sources, *, lattice, rank_duration, parallel):
+def shared_exposure(history, screen, shape, sources, *, lattice, rank_duration, parallel, chain=False):
     # Derive the common paid sequence independently from the public suffix.
     pending = []
     tick = None
@@ -260,7 +288,7 @@ def shared_exposure(history, screen, shape, sources, *, lattice, rank_duration, 
             continue
         if cmd[0] != 6:
             break
-        laws = fitted(old, new, lattice, parallel)
+        laws = fitted(old, new, lattice, parallel, chain)
         if {law[0] for law in laws} != {shape}:
             break
         residuals = {(law[-1][0], law[-1][2]) for law in laws if law[-1]}
@@ -273,7 +301,7 @@ def shared_exposure(history, screen, shape, sources, *, lattice, rank_duration, 
         return
     k, color = tick
     n, record = exposure(pending[::-1], screen, k, color, lattice=lattice,
-                         rank_duration=rank_duration, parallel=parallel)
+                         rank_duration=rank_duration, parallel=parallel, chain=chain)
     loss = record["loss"]
     if len(loss) < 3 or not set(sources) <= set(record["sources"]) or not any(loss) or 0 not in loss:
         return
@@ -288,10 +316,10 @@ def shared_exposure(history, screen, shape, sources, *, lattice, rank_duration, 
 
 
 def extend(parts, history, screen, command, *, independent=False, lattice=False, rank_duration=False, parallel=False,
-           shared_clock=False):
+           shared_clock=False, chain=False):
     if any(p["kind"] == "cycle" and p["mode"] == "copy" for p in parts):
         return None
-    result = propose(history, screen, command, independent=independent, lattice=lattice, parallel=parallel)
+    result = propose(history, screen, command, independent=independent, lattice=lattice, parallel=parallel, chain=chain)
     if not result:
         return None
     (shape, ring, delta, tick), sources, binding = result
@@ -303,7 +331,7 @@ def extend(parts, history, screen, command, *, independent=False, lattice=False,
     shared = None
     if not tick and shared_clock and binding == "exact":
         shared = shared_exposure(history, screen, shape, sources, lattice=lattice, rank_duration=rank_duration,
-                                 parallel=parallel)
+                                 parallel=parallel, chain=chain)
         if shared:
             tick = shared[0]
     if tick:
@@ -317,7 +345,7 @@ def extend(parts, history, screen, command, *, independent=False, lattice=False,
             extra["exposure"] = shared[1]
         elif independent:
             n, extra["exposure"] = exposure(history, screen, key, color, lattice=lattice, rank_duration=rank_duration,
-                                            parallel=parallel)
+                                            parallel=parallel, chain=chain)
         mode = "unknown" if n is None else "advance" if n else "hold"
         replacement.append(dict(kind="strip", box=box, edge=edge, size=n, color=color, mode=mode,
                                 writes=screen.paint(section(box, edge, n), color) if n else [], **extra))

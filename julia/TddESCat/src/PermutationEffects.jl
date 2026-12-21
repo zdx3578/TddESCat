@@ -65,6 +65,35 @@ function lattice_contour(points,moved)
     return area>0 ? ring : Pixel[]
 end
 
+# An open chain can wrap its last value into the first site. Build
+# adjacency from all stable sites at this scale. A branch, gap, cycle
+# or second component leaves no single unambiguous traversal.
+function slot_chain(points,moved)
+    length(moved)>=3 || return Pixel[]
+    xs=sort!(unique(first.(points)))
+    ys=sort!(unique(last.(points)))
+    min(length(xs),length(ys))>=2 || return Pixel[]
+    pitch=min(minimum(diff(xs)),minimum(diff(ys)))
+    offsets=((pitch,0),(0,pitch),(-pitch,0),(0,-pitch))
+    sites=Set(points)
+    ends=Pixel[]
+    for p in sites
+        n=count(d->p.+d in sites,offsets)
+        n in (1,2) || return Pixel[]
+        n==1 && push!(ends,p)
+    end
+    length(ends)==2 || return Pixel[]
+    path=Pixel[minimum(ends)]
+    delete!(sites,first(path))
+    while !isempty(sites)
+        next=findfirst(d->last(path).+d in sites,offsets)
+        isnothing(next) && return Pixel[]
+        push!(path,last(path).+offsets[next])
+        delete!(sites,last(path))
+    end
+    return path
+end
+
 function slot_shifts(before,after)
     length(before)==length(after)>=3 || return Int[]
     positions=Dict{Int,Vector{Int}}()
@@ -149,6 +178,13 @@ function fit_permutation(r)
             append!(motions,((ring,k) for k in slot_shifts(before,after)))
         end
         isempty(motions) && (motions=parallel_slot_motions(r,points,moved))
+        if isempty(motions)
+            chain=slot_chain(points,moved)
+            isempty(chain) && continue
+            before=[response_at(r.before,p) for p in chain]
+            after=[response_at(r.after,p) for p in chain]
+            append!(motions,((chain,k) for k in slot_shifts(before,after)))
+        end
         isempty(motions) && continue
         covered=Set((x+dx,y+dy) for (x,y) in moved for dx in 0:shape[1]-1 for dy in 0:shape[2]-1)
         residual=[w for w in r.edits if w[1:2] ∉ covered]
