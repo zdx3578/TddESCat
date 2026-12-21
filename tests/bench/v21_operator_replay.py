@@ -6,6 +6,7 @@ import json
 
 from scripts.v20_target_audit import load, require
 from scripts.v21_response_operator import OperatorAudit, Screen, encoded, forecast, settle
+from tests.bench.v14_computation_process import digest
 
 
 def verify(public, rows, last_command, *, reviews=False):
@@ -110,6 +111,11 @@ def verify(public, rows, last_command, *, reviews=False):
                 comparison={k: comp[k] for k in ("permutation_experiment", "slot_experiment", "pulse_experiment")
                             if k in comp})
         history.verify(session, decision, check, event, prior, response)
+        if prediction["version"] >= 29 and (plan := row["judgment"]["projection"]):
+            require(plan["epoch"] == digest(event["before_ref"]) and plan["active"] is None,
+                    "Historical replay acquired a live modifier or lost its prefix")
+            counts["projection_plans"] += 1
+            counts["projection_used"] += int(plan["route"] == "projection")
         if reviews and (audit := row["judgment"].get("reviews")):
             counts["reviews"] += len(audit["decisions"])
             counts["additional_forecasts"] += len(audit["alternatives"])

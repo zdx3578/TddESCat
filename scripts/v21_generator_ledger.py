@@ -120,7 +120,22 @@ def read_state(graph, blob):
     return ledger, set(invalid), run["enforce_ordinary_closure"] and not run["diagnosis_final"]
 
 
-def check_publications(public, order, ordinary, groups, game, frozen):
+def check_projection(plan, epoch, ledger, invalid, load):
+    from scripts.v21_modifier_publication import state
+
+    require(epoch and plan["epoch"] == epoch, "Operator projection read a different dispatch epoch")
+    active = None
+    if len(plan["call"]["answer"]["requirements"]) == 1 and any(k.startswith("installed/") for k in ledger):
+        prior = logical_ledger(ledger)
+        parent = active_lineage(prior, invalid, load)
+        if parent["generator"]["definition"] == original()["generator"]["definition"]:
+            eligible = state(parent, prior, invalid)
+            if eligible["active"]["claims"] and invalid.isdisjoint(eligible["reads"]):
+                active = eligible["active"]
+    require(canonical(plan["active"]) == canonical(active), "Projection without its adopted, live modifier")
+
+
+def check_publications(public, order, ordinary, groups, game, frozen, *, projections=None):
     # Read only pages on the path to generator and invalidation owners. Bound
     # blob reuse to a single verification and drop the cache before returning.
     @lru_cache(maxsize=32)
@@ -131,6 +146,8 @@ def check_publications(public, order, ordinary, groups, game, frozen):
         return json.loads(blob(ref))
 
     head = previous = None
+    prior_invalid = set()
+    pending = dict(projections or {})
     ledger = {}
     commits = claims = retired = probes = 0
     transfers = adoptions = active_calls = descendants = 0
@@ -142,6 +159,8 @@ def check_publications(public, order, ordinary, groups, game, frozen):
         current, invalid, live = read_state(m["graph"], blob)
         progress = m.get("cognitive_progress") or {}
         event = m["event"]
+        if m["changes"]["phase"] == "dispatch" and event in pending:
+            check_projection(pending.pop(event), previous, ledger, prior_invalid, load)
         eligible = (live and not frozen and event in ordinary and m["changes"]["phase"] == "settled"
                     and not progress["open"] and any(r["event"] == event for r in progress["closed"]))
         ticket = m.get("generator_revision")
@@ -187,10 +206,14 @@ def check_publications(public, order, ordinary, groups, game, frozen):
                 require(actual and canonical(actual) == canonical(claim) and actual["status"] == "comparison"
                         and invalid.isdisjoint(actual["reads"]), "Probe without a live committed version")
                 probes += 1
-        previous, ledger, head = ref, current, new_head
+        previous, ledger, head, prior_invalid = ref, current, new_head, invalid
+    require(not pending, "Projection outside the verified dispatch chain")
     result = dict(checkpoints=len(order), transactions=commits, comparisons=claims, withdrawals=retired, probes=probes)
     if modifiers:
         result["modifier"] = dict(modifiers)
+    if projections:
+        result["projection_calls"] = len(projections)
+        result["projection_modifications"] = sum(p["call"]["mode"] == "modified" for p in projections.values())
     if inherited:
         result.update(reduced_transfers=transfers, adoptions=adoptions, active_calls=active_calls, descendants=descendants)
     return result

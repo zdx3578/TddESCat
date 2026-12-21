@@ -1149,6 +1149,15 @@ def compare_runtime_diagnosis(public, snapshot, report):
         from scripts.v21_generator_ledger import check_publications
 
         ordinary = {r["event"] for w in names for r in w["actions"]}
+        projections = {}
+        for w in names:
+            for action in w["actions"]:
+                job = (action.get("audit") or {}).get("operator_judgment") or {}
+                if job.get("projection") is not None:
+                    if job["before"] in projections:
+                        raise ValueError("More than one selected projection in a dispatch")
+                    projections[job["before"]] = job["projection"]
         result["generator"] = check_publications(public, order, ordinary, discovery_groups,
-                                                report["game"] or report["startup"]["game"], session["frozen"])
+                                                report["game"] or report["startup"]["game"], session["frozen"],
+                                                projections=projections)
     return result

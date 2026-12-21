@@ -12,6 +12,7 @@ from scripts.v14_public_prefix import public_blob
 from scripts.v20_control import checked_action_opportunities
 from scripts.v20_target_audit import load, require
 from scripts.v21_operator_monitor import calibration
+from scripts.v21_operator_projection import projection_scores
 from scripts.v21_permutation_plans import verify_plans
 from scripts.v21_pulse_probes import verify_pulse_probes
 from scripts.v21_response_operator import OperatorAudit
@@ -111,6 +112,7 @@ def measures(rows):
                 visual=Counter(r["visual"] for r in rows), supported_effects=totals,
                 parts=dict(counters), pixels=pixels, experiments=dict(interventions_by_kind),
                 calibration=calibration(r["operator"]["judgment"] for r in rows if r["operator"].get("judgment")),
+                projection=projection_scores(r["operator"]["judgment"] for r in rows if r["operator"].get("judgment")),
                 progress=[r["event"] for r in rows if r["levels"] > r["previous_level"]])
 
 

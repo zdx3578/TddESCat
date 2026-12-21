@@ -18,6 +18,9 @@ function replay(public,limit;reviews=false)
             arb=get(decision,"task_arbitration",nothing)
             judgment=T.paired_operator_judgment(monitor,prediction,nothing,trials,input[3],IdDict();arbitration=arb)
         end
+        # A rolling replay has no active publication chain. Use the frozen
+        # public prefix as the epoch and the canonical solver as the parent.
+        judgment=T.project_operator(()->nothing,monitor,judgment,prediction,T.response_digest(cmd.before))
         ablation=T.freeze_response_operator(input...;route=false)
         uncoupled=any(p->p.kind=="companion",prediction.parts) ? T.freeze_response_operator(input...;companions=false) : nothing
         ranked=any(prediction.parts) do p

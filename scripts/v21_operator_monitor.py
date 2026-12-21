@@ -2,6 +2,7 @@
 from fractions import Fraction
 
 from scripts.v21_motion_frontier import motion_offer, motion_probes
+from scripts.v21_operator_projection import projection_losses, verify_projection
 from scripts.v21_sweep_probes import sweep_probes, verify_reconsideration
 
 from scripts.v20_target_audit import require
@@ -43,8 +44,11 @@ def feedback(frozen, check, prior, response):
     edits = sum(p["changes"] for p in phase_changes(prior, response)) if observed else None
     quiet = (observed and check["status"] == "supported" and edits == check["changed"]
              and frozen["signal"] in {"clock_held", "clock_advanced", "held"})
-    return dict(frozen, event=check["event"], status=check["status"], changed=changed, edits=edits, quiet=quiet,
-                history_loss=loss(frozen["history"], changed), conditioned_loss=loss(frozen["conditioned"], changed))
+    result = dict(frozen, event=check["event"], status=check["status"], changed=changed, edits=edits, quiet=quiet,
+                  history_loss=loss(frozen["history"], changed), conditioned_loss=loss(frozen["conditioned"], changed))
+    if "ports" in frozen:
+        result["projection_loss"] = projection_losses(frozen["projection"], changed, loss)
+    return result
 
 
 def calibration(rows):
@@ -287,6 +291,8 @@ class OperatorMonitorAudit:
             require("window_comparisons" not in check, "Unbound window comparison")
             return
         frozen = judge(self.rows, decision["response_operator"])
+        if session["response_operator_version"] >= 29 and not session.get("frozen"):
+            frozen.update(verify_projection(self.rows, decision["response_operator"], decision[key].get("projection")))
         if session["response_operator_version"] >= 18:
             reviews = review_forecasts(self.rows, arb, decision["response_operator"], trace)
             if reviews:

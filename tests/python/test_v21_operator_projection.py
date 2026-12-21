@@ -1,0 +1,109 @@
+from copy import deepcopy
+import json
+import unittest
+
+from scripts.v21_cover_modifiers import program
+from scripts.v21_generator_ledger import check_projection
+from scripts.v21_generator_lineage import original
+from scripts.v21_modifier_publication import state
+from scripts.v21_operator_monitor import loss
+from scripts.v21_operator_projection import (
+    build, projection_losses, projection_scores, readings, verify_projection,
+)
+from tests.bench.v14_computation_process import digest
+
+
+EPOCH = "1"*64
+
+
+def contract(visible, x=0):
+    return dict(command=[6, x, 2], status="forecast", parts=[
+        dict(kind="action", mode="write" if visible else "hold", writes=[1] if visible else []),
+    ])
+
+
+def row(event, visible, changed, x=0):
+    p = contract(visible, x)
+    return dict(command=p["command"], event=str(event), ports=readings(p), changed=changed)
+
+
+def published():
+    parent = original()
+    ledger = {}
+    for i, steps in enumerate((["first"], ["first", "only"])):
+        active = state(parent, ledger, set())
+        child, uid = program(steps), str(i)
+        ledger["edit/"+uid] = dict(id=uid, reads=[uid], status="comparison", basis=digest(active["active"]),
+                                   sequence=3*i, next=child)
+        ledger["installed/"+uid] = dict(id=uid, reads=[uid], status="adopted", sequence=3*i+1,
+                                        definition=child["definition"], groups=[uid])
+    return state(parent, ledger, set())["active"], {k: json.dumps(v) for k, v in ledger.items()}
+
+
+class ProjectionTests(unittest.TestCase):
+    def setUp(self):
+        self.active, self.ledger = published()
+        self.past = [row(1, False, False), row(2, True, True)]
+        self.ports = readings(contract(True))
+        self.plan = build(self.past, self.ports, EPOCH, self.active)
+        self.plan.update(price=dict(elapsed_ns=10, allocated=7))
+        self.plan["call"].update(reduction_ns=3, solve_ns=2, restore_check_ns=1)
+
+    def test_online_proof_and_withdrawal(self):
+        self.assertEqual(verify_projection(self.past, contract(True), self.plan),
+                         dict(ports=self.ports, projection=self.plan))
+        check_projection(self.plan, EPOCH, self.ledger, set(), None)
+        for epoch, removed in [(EPOCH, {"0"}), (EPOCH, {"1"}), ("2"*64, set())]:
+            with self.assertRaises(ValueError):
+                check_projection(self.plan, epoch, self.ledger, removed, None)
+        with self.assertRaises(ValueError):
+            check_projection(self.plan, EPOCH, {}, set(), None)
+        fallback = build(self.past, self.ports, EPOCH, None)
+        check_projection(fallback, EPOCH, self.ledger, {"0"}, None)
+        with self.assertRaises(ValueError):
+            check_projection(fallback, EPOCH, self.ledger, set(), None)
+        self.assertEqual(fallback["call"]["mode"], "original")
+        self.assertEqual(fallback["call"]["answer"], self.plan["call"]["answer"])
+
+    def test_tampering(self):
+        for key, value in [("solve_ns", True), ("inner", [{}]), ("answer", {}), ("extra", 0)]:
+            p = deepcopy(self.plan)
+            p["call"][key] = value
+            with self.assertRaises(ValueError):
+                verify_projection(self.past, contract(True), p)
+        p = deepcopy(self.plan)
+        p["price"]["allocated"] = -1
+        with self.assertRaises(ValueError):
+            verify_projection(self.past, contract(True), p)
+        with self.assertRaises(ValueError):
+            verify_projection(self.past[::-1], contract(True), self.plan)
+        with self.assertRaises(ValueError):
+            verify_projection(self.past, contract(True), None)
+
+    def test_pair_and_loss(self):
+        plan = self.plan
+        self.assertEqual(plan["call"]["answer"]["selected"], [1])
+        self.assertEqual(plan["call"]["answer"]["deletion"], [dict(source=["1", "2"], column=1)])
+        self.assertEqual(plan["baseline"]["status"], "unseparated")
+        rows = [dict(projection=plan, changed=y, projection_loss=projection_losses(plan, y, loss))
+                for y in (None, True, False)]
+        scores = projection_scores(rows)
+        self.assertEqual(scores["paired"], 2)
+        self.assertEqual(scores["modified_covered"], 3)
+        self.assertEqual(scores["brier"], dict(history=.25, external=.25, selected=.5))
+        self.assertEqual(scores["allocated"], 21)
+        self.assertIsNone(verify_projection(self.past + [self.past[1]]*4, contract(True), None)["projection"])
+        conflict = build(self.past + [row(3, True, False)], self.ports, EPOCH, None)
+        self.assertEqual(conflict["route"], "history")
+        self.assertEqual(conflict["call"]["answer"]["unresolved"], [["2", "3"]])
+        with self.assertRaises(ValueError):
+            build(self.past+[row(3, True, False)], self.ports, EPOCH, self.active)
+
+    def test_new_coordinate_abstains(self):
+        past = [row(1, False, False, 1), row(2, False, True, 2)]
+        p = build(past, self.ports, EPOCH, self.active)
+        self.assertEqual(p["call"]["mode"], "original")
+        self.assertEqual(p["call"]["answer"]["selected"], [6])
+        self.assertIsNone(p["external"])
+        self.assertIsNone(p["internal"])
+        self.assertEqual(p["route"], "history")

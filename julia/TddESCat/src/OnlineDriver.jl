@@ -4,6 +4,7 @@
 module OnlineDriver
 Base.Experimental.@compiler_options infer=false optimize=0
 
+using ..TddESCat: project_operator, projection_modifier
 using ..TddESCat: OperatorMonitor, paired_operator_judgment, bind_operator_probes!, OPERATOR_MONITOR_VERSION
 using ..TddESCat: bind_slot_probes!, SLOT_PROBE_VERSION, bind_pulse_probes!, bind_guide_probes!, PERMUTATION_PLAN_VERSION
 using ..TddESCat: TEMPORAL_INPUT_VERSION, NUMERIC_HISTORY_VERSION, METER_GOAL_VERSION
@@ -1827,6 +1828,12 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
                         decision_record["operator_judgment"]=paired_operator_judgment(
                             operator_monitor,decision_record["response_operator"],arbitration.action_comparison_report,
                             knowledge.trials,last(obs.frames),operator_index;arbitration=get(decision_record,"task_arbitration",nothing))
+                        if !frozen
+                            decision_record["operator_judgment"]=project_operator(operator_monitor,
+                                    decision_record["operator_judgment"],decision_record["response_operator"],epoch.parent) do
+                                projection_modifier(rec.store,generator,confirmations.seen,knowledge.dependencies.invalid,obs.game_id)
+                            end
+                        end
                     end
                 end
             end

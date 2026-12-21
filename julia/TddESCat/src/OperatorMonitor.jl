@@ -3,11 +3,15 @@
 # with no denominator is absent, even if the program has a point forecast.
 const OPERATOR_MONITOR_VERSION=1
 
+include("OperatorProjection.jl")
+
 mutable struct OperatorMonitor
     head::Union{Nothing,String}
     counts::Dict{Tuple{Int,String},Tuple{Int,Int}}
     recent::Vector{NamedTuple}
+    prefix::Vector{NamedTuple}
 end
+OperatorMonitor(head,counts,recent)=OperatorMonitor(head,counts,recent,NamedTuple[])
 OperatorMonitor()=OperatorMonitor(nothing,Dict(),NamedTuple[])
 
 function operator_signal(contract)
@@ -47,9 +51,11 @@ function settle_operator_judgment(frozen,verdict,pattern,action)
     edits=comparable ? sum(w->length(w.edits)÷4,pattern.windows;init=0) : nothing
     quiet=comparable && verdict.status=="supported" && edits==verdict.changed &&
         frozen.signal in ("clock_advanced","clock_held","held")
-    return (;frozen...,verdict.event,status=verdict.status,changed,edits,quiet,
+    result=(;frozen...,verdict.event,status=verdict.status,changed,edits,quiet,
         history_loss=operator_loss(frozen.history,changed),
         conditioned_loss=operator_loss(frozen.conditioned,changed))
+    return hasproperty(frozen,:ports) ?
+        merge(result,(projection_loss=projected_loss(frozen.projection,changed),)) : result
 end
 
 function observe_operator!(memory,feedback)
@@ -57,6 +63,7 @@ function observe_operator!(memory,feedback)
     if memory.head!=feedback.before || isnothing(feedback.changed)
         empty!(memory.counts)
         empty!(memory.recent)
+        empty!(memory.prefix)
     end
     memory.head=feedback.event
     isnothing(feedback.changed) && return
@@ -66,6 +73,12 @@ function observe_operator!(memory,feedback)
     end
     length(memory.recent)>=2 && popfirst!(memory.recent)
     push!(memory.recent,feedback)
+    if hasproperty(feedback,:ports)
+        length(memory.prefix)>=PUBLIC_DIAGNOSIS_INTERVAL && popfirst!(memory.prefix)
+        push!(memory.prefix,(;feedback.event,feedback.command,feedback.ports,feedback.changed))
+    else
+        empty!(memory.prefix)
+    end
 end
 
 # A pair of paid, correctly predicted, distinct point interventions which
