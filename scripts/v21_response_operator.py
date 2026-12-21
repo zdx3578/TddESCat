@@ -12,6 +12,7 @@ from scripts.v20_target_audit import require
 from scripts.v21_read_routing import paid_rows, slot_route
 from scripts.v21_receipt_dimensions import encoded
 from scripts import v21_response_clocks as clocks
+from scripts.v21_pulse_probes import pulse_bounds
 from scripts import v21_response_composites as composite
 from tests.bench.v14_numeric_process import components
 
@@ -19,7 +20,7 @@ from tests.bench.v14_numeric_process import components
 class Screen:
     def __init__(self, pixels):
         self.pixels = pixels
-        self.phases = self.ticks = None
+        self.phases = self.ticks = self.pulse = None
 
     @cached_property
     def faces(self):
@@ -302,7 +303,7 @@ def forecast(history, before, screen, command, *, route=True, version=1):
                     parts.append(part)
         if not parts and all(a.pixels == b.pixels == screen.pixels for _, _, a, b in rows):
             parts.append(dict(kind="same_image", mode="hold", writes=[]))
-    extra = clocks.extend(parts, history, screen, command) if version >= 2 else {}
+    extra = clocks.extend(parts, history, screen, command, spatial=version >= 4) if version >= 2 else {}
     if version >= 3:
         composite.extend(parts, history, screen, command)
     sites = [w[:2] for p in parts for w in p["writes"]]
@@ -363,7 +364,7 @@ class OperatorAudit:
         key = "response_operator"
         version = session.get(key+"_version")
         if key+"_version" in session:
-            require(type(version) is int and version in (1, 2, 3), "Invalid response operator version")
+            require(type(version) is int and version in (1, 2, 3, 4), "Invalid response operator version")
         required = version is not None and "query_batch" in decision and not decision["query_batch"]["transfer"]
         require((key in decision) == required and (key in check) == required, "Missing or unbound response operator")
         if version is None or self.history and self.history[-1][0] != event["before_ref"]:
@@ -382,6 +383,8 @@ class OperatorAudit:
             after = Screen(response["frame"][-1])
             if version >= 2 and len(response["frame"]) > 1:
                 after.phases = clocks.phase_changes(prior, response)
+                if version >= 4:
+                    after.pulse = pulse_bounds(prior, response)
             self.history.append((event["event_id"], command, current, after))
         else:
             self.history.clear()

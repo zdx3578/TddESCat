@@ -111,7 +111,7 @@ def phase_changes(prior, response):
     return changes
 
 
-def phase_prediction(history, screen, command):
+def phase_prediction(history, screen, command, *, spatial=False):
     group = [row for row in history if row[1][0] == command[0] and row[2].pixels == screen.pixels]
     exact = [r for r in group if r[1] == command]
     if exact:
@@ -122,11 +122,16 @@ def phase_prediction(history, screen, command):
     if (not windows or len(windows) < 2 or not any(w["changes"] for w in windows)
             or not all(b.pixels == screen.pixels and b.phases == windows for _, _, a, b in group)):
         return None
+    if spatial and not exact:
+        from scripts.v21_pulse_probes import inside
+        bounds = group[-1][3].pulse
+        if any(inside(bounds, *r[1][1:]) != inside(bounds, *command[1:]) for r in group):
+            return None
     return dict(kind="return", sources=[r[0] for r in group], scope="exact" if exact else "distinct_contacts",
                 phases=windows)
 
 
-def extend(parts, history, screen, command):
+def extend(parts, history, screen, command, *, spatial=False):
     if not 1 <= command[0] <= 6:
         return dict(scope=[], phase=None)
     for _, _, a, b in history:
@@ -135,7 +140,7 @@ def extend(parts, history, screen, command):
     clocks = predict_clocks(history, screen)
     active = {face(p["box"], p["edge"]) for p in clocks}
     parts[:] = [p for p in parts if p["kind"] != "strip" or face(p["box"], p["edge"]) not in active]
-    phase = phase_prediction(history, screen, command)
+    phase = phase_prediction(history, screen, command, spatial=spatial)
     scope = []
     if not parts and phase:
         parts.append(dict(kind="same_image", mode="hold", writes=[]))

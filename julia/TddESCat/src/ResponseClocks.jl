@@ -162,6 +162,13 @@ function phase_prediction(rows,frame,command)
         other=r.pattern.windows
         length(other)==length(windows) && all(a.edits==b.edits for (a,b) in zip(windows,other))
     end || return nothing
+    if isempty(exact)
+        # A contact outside the indicated region cannot qualify a new
+        # contact inside it, or vice versa. Pay for the distinction first.
+        box=pulse_bounds(last(rows).pattern)
+        inside=inside_pulse(box,command[2],command[3])
+        all(r->inside_pulse(box,r.command[2],r.command[3])==inside,rows) || return nothing
+    end
     return (;kind="return",sources=[r.event_id for r in rows],scope=isempty(exact) ? "distinct_contacts" : "exact",
         phases=response_phases(last(rows).pattern))
 end

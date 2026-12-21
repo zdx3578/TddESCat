@@ -1,7 +1,7 @@
 # Observational hypotheses for the next FINAL public image. Never a
 # control grant. The primitive programs are proposed from actual edits and
 # rebound on current components. Preserve every earlier counterexample.
-const RESPONSE_OPERATOR_VERSION=3
+const RESPONSE_OPERATOR_VERSION=4
 const ResponseBox=NTuple{5,Int} # screen x, y, width, height, colour
 const ResponseWrite=NTuple{4,Int} # x, y, old, new
 
@@ -423,6 +423,7 @@ function operator_parts(examples,frame,trials,before,index;route=true)
     return parts
 end
 
+include("PulseProbes.jl")
 include("ResponseClocks.jl")
 include("ResponseComposites.jl")
 

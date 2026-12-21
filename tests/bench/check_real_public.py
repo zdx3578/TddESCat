@@ -1026,7 +1026,7 @@ def frozen_offer_ranking(offers, ready, index, *, priority=(), compatible=False,
     if start:
         admissible = [p for p in admissible if (public_action_key(p["action"]), p["question"]) == start]
         coverage = set()
-    slot_experiment = False
+    experiment = None
     if not constraints and mode is None and not start and not coverage and not (schedule and schedule["due"]):
         active = [p for p in admissible if p["question"] in selection]
         fresh_visual = active and all(
@@ -1046,7 +1046,12 @@ def frozen_offer_ranking(offers, ready, index, *, priority=(), compatible=False,
                 tests = [p for p in eligible_round if "endpoint_repetition" in p]
                 if not tests:
                     tests = [p for p in eligible_round if "slot_probes" in p]
-                    slot_experiment = bool(tests)
+                    if tests:
+                        experiment = "slot_probes", "slot_experiment"
+                    else:
+                        tests = [p for p in eligible_round if "pulse_probe" in p]
+                        if tests:
+                            experiment = "pulse_probe", "pulse_experiment"
                 if tests:
                     if fresh_visual:
                         selection = ready
@@ -1098,12 +1103,13 @@ def frozen_offer_ranking(offers, ready, index, *, priority=(), compatible=False,
                 raise ValueError("Experimental deadline differs from the frozen starts or the selected planning ticket")
         if review:
             expected.update(preservation=review)
-        if slot_experiment:
+        if experiment:
+            annotation, report = experiment
             alternative, _, _ = frozen_offer_ranking(
-                [{k: v for k, v in p.items() if k != "slot_probes"} for p in offers], ready, index,
+                [{k: v for k, v in p.items() if k != annotation} for p in offers], ready, index,
                 priority=priority, compatible=compatible, arbitration=arbitration)
             selected = leaders[winner]
-            expected["slot_experiment"] = dict(
+            expected[report] = dict(
                 version=1, without={k: alternative[k] for k in ("action", "question")},
                 changed_command=alternative["action"] != selected["action"],
                 changed_question=alternative["question"] != selected["question"])
