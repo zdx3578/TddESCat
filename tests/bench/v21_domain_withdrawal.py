@@ -108,7 +108,7 @@ def simulate(public, limit, targets, replay, *, menu=None):
     require(not session.get("frozen"), "Expected active learning")
     seen, rows, events = set(), {m: [] for m in MODES}, []
     audit = OperatorAudit()
-    branch = None
+    branch = stop = None
     for step, segment, event, prior, response, decision, check in confirmed(public, limit):
         if not decision:
             audit.reset(prior, response)
@@ -123,9 +123,12 @@ def simulate(public, limit, targets, replay, *, menu=None):
                 == (source["game"], source["version"], ref, before), "Different source or event in withdrawal")
         current = Screen(prior["frame"][-1])
         current.precedent = audit.precedent
+        current.available_actions = prior.get('available_actions')
         trace = (audit.history, current)
         available = needed_modifier(public, actual.get("projection"))
-        choices = menu(rows, event, prior, decision, trace, audit.monitor.deadlines) if menu and not branch else None
+        choices = menu(rows, event, prior, decision, trace, audit.monitor.deadlines) if menu and stop is None else None
+        if choices and choices["stop"]:
+            stop = step
         if choices and choices["diverged"]:
             branch = step
         forecasts, results, verdicts = {}, {}, {}
@@ -148,27 +151,35 @@ def simulate(public, limit, targets, replay, *, menu=None):
         left, right = forecasts["masked"], forecasts["recorded"]
         difference = paired(left, right, verdicts["masked"], verdicts["recorded"])
         audit.verify(session, decision, check, event, prior, response)
+        if menu:
+            menu.consume(event, decision, check)
         events.append(dict(step=step, segment=segment, before=before, event=ref, command=action,
                            dispatch=event["dispatch"], response=event["response_blob"], excluded=sorted(seen),
-                           comparison=choices, masked_domain=left.get("domain"), restored=digest(results["restored"]),
+                           comparison=choices, fixed_command_only=stop is not None or menu is None,
+                           masked_domain=left.get("domain"), restored=digest(results["restored"]),
                            actual=results["recorded"], masked=results["masked"], **difference))
         if ref in targets:
             require(action[0] == 6 and continuous_history(event, prior, response), "Target outside click history")
             seen.add(ref)
     require(seen == set(targets) and next(replay, None) is None, "Missing target or extra replay")
-    return dict(source=source, replay_version=44, targets=targets, events=events, first_branch=branch,
+    return dict(source=source, replay_version=44, targets=targets, events=events, first_branch=branch, stopped_at=stop,
                 comparison="until_command_branch" if menu else "paid_commands_only")
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--choices", action="store_true")
     parser.add_argument("public", type=Path)
     parser.add_argument("log", type=Path)
     parser.add_argument("limit", type=int)
     parser.add_argument("targets", nargs="+")
     args = parser.parse_args()
+    menu = None
+    if args.choices:
+        from tests.bench.v21_domain_choices import CompareMenus
+        menu = CompareMenus(args.public)
     with args.log.open() as f:
-        print(json.dumps(simulate(args.public, args.limit, args.targets, map(json.loads, f))))
+        print(json.dumps(simulate(args.public, args.limit, args.targets, map(json.loads, f), menu=menu)))
 
 
 if __name__ == "__main__":
