@@ -3332,7 +3332,12 @@ class Fairness:
         comparison=arb.get("comparison") or {}
         verify(rebound==(comparison.get("slot_experiment") or {}).get("reopened",[]),
                "A displaced object experiment lost the original round")
-        added=[] if rebound else reopen(arb,offers,expected_ranked,priority,active)
+        pulse=[] if rebound else slot_reopen(arb,offers,expected_ranked,priority,active,repaint=True)
+        verify(pulse==(comparison.get("pulse_experiment") or {}).get("reopened",[]),
+               "A repaint test changed the protected service domain")
+        added=[] if rebound or pulse else reopen(arb,offers,expected_ranked,priority,active)
+        expected_ranked.update(pulse)
+        expected.update(pulse)
         expected_ranked.update(rebound)
         expected.update(rebound)
         experiment=comparison.get("operator_experiment")

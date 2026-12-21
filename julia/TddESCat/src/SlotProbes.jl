@@ -91,7 +91,7 @@ function displaced_slot_roles(source,scene,tiles)
     return roles
 end
 
-function slot_reopen(offers,ready)
+function slot_reopen(offers,ready;repaint=false)
     isempty(ready) && return String[]
     result=String[]
     for p in offers
@@ -100,8 +100,13 @@ function slot_reopen(offers,ready)
                 (p.source==:experiment && p.reason=="distinguish_public_experiment")
             ordinary && !p.control && !hasproperty(p,:slot_probes) && !hasproperty(p,:pulse_probe) &&
                 !hasproperty(p,:permutation_probe) || return String[]
-        elseif any(r->hasproperty(r,:displaced),get(p,:slot_probes,())) && !hasproperty(p,:permutation_probe)
-            push!(result,p.question)
+        elseif !hasproperty(p,:permutation_probe)
+            if repaint
+                !hasproperty(p,:slot_probes) && hasproperty(get(p,:pulse_probe,(;)),:transform) &&
+                    !p.control && push!(result,p.question)
+            elseif any(r->hasproperty(r,:displaced),get(p,:slot_probes,()))
+                push!(result,p.question)
+            end
         end
     end
     return sort!(unique!(result))

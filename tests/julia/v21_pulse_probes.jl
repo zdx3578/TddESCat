@@ -6,6 +6,7 @@ using Test,TddESCat
     frame[4:5,5:6].=7
     frame[7:8,8:9].=7
     frame[4,10]=3
+    frame[end,:].=12
     flash=copy(frame)
     flash[2,3]=flash[10,12]=2
     function observation(i,point,mid=flash)
@@ -53,4 +54,46 @@ using Test,TddESCat
     @test result.comparison.pulse_experiment.without.action==other.action
     @test rank(;pulse_experiments=false).choice==other
     @test rank(;coverage_start=true).choice==other
+
+    colored=copy(frame)
+    colored[4:5,5:6].=8
+    colored[end,end-1:end].=11
+    sample=(;event_id="p3",before_id="p2",action=6,before=frame,after=colored)
+    extension(s)=NamedTuple[trials...,(;sample=s,action=T.click_action((4,3)),effects=nothing)]
+    history=extension(sample)
+    target=T.click_action((7,6))
+    current=T.PublicObservation("example","same",[colored],"NOT_FINISHED",0,2,target,[6],false)
+    offers=NamedTuple[merge(probe,(;action=target,candidate=(point=(7,6),),goal=nothing))]
+    T.bind_pulse_probes!(offers,current,history,"p3",IdDict())
+    updated=only(offers)
+    @test updated.pulse_probe.transform==(;color=8,sources=["p3"])
+    @test updated.pulse_probe.target==(7,6,2,2,7)
+    transfer=T.freeze_response_operator(history,"p3",colored,target)
+    @test transfer.status=="forecast" && isempty(transfer.sources)
+    @test transfer.scope==["p1","p2","p3"] && isnothing(transfer.phase)
+    @test [p.kind for p in transfer.parts]==["recolor","strip"]
+    @test transfer.parts[1].writes==[(x,y,7,8) for x in 7:8 for y in 6:7]
+    @test transfer.parts[2].writes==[(x,11,12,11) for x in 10:11]
+    @test T.freeze_response_operator(history,"p3",colored,target;repaint=false).status=="unseen"
+    @test T.freeze_response_operator(history,"p3",colored,T.click_action((8,7))).status=="unseen"
+    ordinary=merge(other,(;source=:intervention,reason="distinguish_uncovered_coordinate",unvisited=false))
+    round=Set(["a"])
+    @test isempty(T.slot_reopen([ordinary,probe],round;repaint=true))
+    @test isempty(T.slot_reopen([other,updated],round;repaint=true))
+    @test isempty(T.slot_reopen([merge(ordinary,(control=true,)),updated],round;repaint=true))
+    admission=T.slot_reopen([ordinary,updated],round;repaint=true)
+    @test admission==["b"]
+    changed=T.select_action_group(NamedTuple[ordinary,updated],ready,ready,0,merge(inputs,(pulse_reopened=admission,)))
+    @test changed.choice==updated
+    @test changed.comparison.pulse_experiment.reopened==admission
+    @test changed.comparison.pulse_experiment.without.action==ordinary.action
+    for (x,y,value) in [(4,3,7),(0,0,2)]
+        partial=copy(colored)
+        partial[y+1,x+1]=value
+        altered=extension(merge(sample,(after=partial,)))
+        @test T.freeze_response_operator(altered,"p3",partial,target).status=="unseen"
+    end
+    failed=(;event_id="p4",before_id="p3",action=6,before=colored,after=colored)
+    push!(history,(;sample=failed,action=target,effects=nothing))
+    @test isnothing(T.pulse_repaint(T.response_timeline(history,1:4,IdDict())))
 end

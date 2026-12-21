@@ -34,21 +34,9 @@ function pulse_experiment(rows,frame)
     return (;bounds,sources=[r.event_id for r in group])
 end
 
-# A repeated shape fully inside an untried region is a possible actuator.
-# Do not treat this transfer as a prediction of its effect. Keep the
-# original control permissions and the exact component representatives.
-function bind_pulse_probes!(offers,obs,trials,before,index)
-    6 in obs.available_actions && obs.state=="NOT_FINISHED" || return
-    isempty(offers) && return
-    prefix=response_sources(trials,before,(6,-1,-1);all_commands=true)
-    length(prefix)>=2 || return
-    ref=trials[last(prefix)]
-    (isnothing(ref.effects) || isnothing(ref.effects.pattern)) && return
-    length(ref.effects.pattern.windows)>1 && ref.sample.before==ref.sample.after || return
-    frame=last(obs.frames)
-    experiment=pulse_experiment(response_timeline(trials,prefix,index),frame)
-    isnothing(experiment) && return
-    boxes=response_index!(index,frame).boxes
+pulse_center(b)=(b[1]+(b[3]-1)÷2,b[2]+(b[4]-1)÷2)
+
+function pulse_classes(experiment,boxes)
     bytype=Dict{NTuple{3,Int},Vector{ResponseBox}}()
     for b in boxes
         x,y,w,h,c=b
@@ -56,14 +44,106 @@ function bind_pulse_probes!(offers,obs,trials,before,index)
         push!(get!(Vector{ResponseBox},bytype,(w,h,c)),b)
     end
     plurality=maximum(length,values(bytype);init=0)
-    plurality>=2 || return
+    return [peers for peers in values(bytype) if length(peers)==plurality && plurality>=2]
+end
+
+# A transient only identifies a test region. The first nonempty receipt
+# inside it must repaint the entire clicked member and leave no residual
+# except a separately measured strip. Every subsequent receipt must be
+# accounted for before transferring the rule to an untouched member.
+function pulse_repaint(rows)
+    length(rows)>=3 || return nothing
+    for i in 3:length(rows)
+        row=rows[i]
+        row.command[1]==6 && !isempty(row.edits) && rows[i-1].command[1]==6 && isempty(rows[i-1].edits) || continue
+        pattern=rows[i-1].pattern
+        !isnothing(pattern) && length(pattern.windows)>1 || continue
+        experiment=pulse_experiment(@view(rows[1:i-1]),row.before)
+        isnothing(experiment) && continue
+        for peers in pulse_classes(experiment,row.left.boxes)
+            members=Dict(pulse_center(b)=>b for b in peers)
+            hit=get(members,row.command[2:3],nothing)
+            isnothing(hit) && continue
+            value=response_rect_value(row.after,hit[1:4]...)
+            (isnothing(value) || value==hit[5]) && continue
+            tick=nothing
+            support=String[]
+            for r in @view rows[i:end]
+                b=r.command[1]==6 ? pop!(members,r.command[2:3],nothing) : nothing
+                if isnothing(b)
+                    isempty(r.edits) || return nothing
+                    continue
+                end
+                b in r.left.boxes && (b[1:4]...,value) in r.right.boxes || return nothing
+                x,y,w,h,_=b
+                residual=[e for e in r.edits if !(x<=e[1]<x+w && y<=e[2]<y+h)]
+                length(r.edits)-length(residual)==w*h || return nothing
+                measured=slot_tick(r,residual)
+                (ismissing(measured) || (!isempty(support) && measured!=tick)) && return nothing
+                tick=measured
+                push!(support,r.event_id)
+            end
+            isempty(members) && return nothing
+            all(b->b in last(rows).right.boxes,values(members)) || return nothing
+            return (;experiment,peers,members,tick,transform=(;color=value,sources=support))
+        end
+    end
+    return nothing
+end
+
+function repaint_response!(parts,rows,frame,command,index)
+    command[1]==6 && all(p->p.kind in ("clock","strip","same_image"),parts) || return nothing
+    law=pulse_repaint(rows)
+    isnothing(law) && return nothing
+    box=get(law.members,command[2:3],nothing)
+    isnothing(box) && return nothing
+    current=response_index!(index,frame)
+    box in current.boxes || return nothing
+    (;color,sources)=law.transform
+    writes=ResponseWrite[]
+    response_box_writes!(writes,frame,box[1:4],color)
+    proposal=NamedTuple[(;kind="recolor",mode="replace",box,color,writes,sources)]
+    if !isnothing(law.tick)
+        (;face,n,value)=law.tick
+        edge=first(face)
+        b=get(current.faces,face,nothing)
+        (isnothing(b) || n>b[edge<=2 ? 3 : 4]) && return nothing
+        stripe=ResponseWrite[]
+        response_box_writes!(stripe,frame,strip_box(b,edge,n),value)
+        push!(proposal,(;kind="strip",mode="advance",box=b,edge,size=n,color=value,writes=stripe))
+    end
+    empty!(parts)
+    append!(parts,proposal)
+    return [law.experiment.sources;sources]
+end
+
+function bind_pulse_probes!(offers,obs,trials,before,index)
+    6 in obs.available_actions && obs.state=="NOT_FINISHED" || return
+    isempty(offers) && return
+    prefix=response_sources(trials,before,(6,-1,-1);all_commands=true)
+    length(prefix)>=2 || return
+    rows=response_timeline(trials,prefix,index)
+    frame=last(obs.frames)
+    law=pulse_repaint(rows)
+    if !isnothing(law)
+        for (i,p) in pairs(offers)
+            p.reason=="probe_visible_object" && isnothing(p.goal) || continue
+            target=get(law.members,p.candidate.point,nothing)
+            isnothing(target) && continue
+            probe=(;law.experiment...,law.peers,target,law.transform)
+            offers[i]=merge(p,(;pulse_probe=probe))
+        end
+        return
+    end
+    ref=last(rows)
+    (!isnothing(ref.pattern) && length(ref.pattern.windows)>1 && isempty(ref.edits)) || return
+    experiment=pulse_experiment(rows,frame)
+    isnothing(experiment) && return
+    classes=pulse_classes(experiment,response_index!(index,frame).boxes)
     for (i,p) in pairs(offers)
         p.reason=="probe_visible_object" && isnothing(p.goal) || continue
-        x,y=p.candidate.point
-        inside_pulse(experiment.bounds,x,y) || continue
-        for peers in values(bytype)
-            length(peers)==plurality || continue
-            j=findfirst(b->b[1]<=x<b[1]+b[3] && b[2]<=y<b[2]+b[4],peers)
+        for peers in classes
+            j=findfirst(b->pulse_center(b)==p.candidate.point,peers)
             isnothing(j) && continue
             probe=(;experiment...,peers,target=peers[j])
             offers[i]=merge(p,(;pulse_probe=probe))

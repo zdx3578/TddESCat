@@ -50,7 +50,7 @@ def displaced_cue(record, proof, source, boxes, shape, roles):
     return dict(cue=witness["cue"], targets=sorted(targets))
 
 
-def slot_reopen(arb, offers, ready, priority, resumed):
+def slot_reopen(arb, offers, ready, priority, resumed, *, repaint=False):
     if (not ready or not resumed or priority or arb.get("window_history_wait") or arb.get("window_history_review")
             or arb.get("branch_continuations") or arb.get("service_vote_version") != 1
             or not arb.get("action_comparison_version")):
@@ -60,6 +60,10 @@ def slot_reopen(arb, offers, ready, priority, resumed):
     if any((p["source"], p["reason"]) not in ordinary or p["control"]
            or {"slot_probes", "pulse_probe", "permutation_probe"} & p.keys() for p in offers if p["question"] in ready):
         return []
+    if repaint:
+        return sorted({p["question"] for p in offers if p["question"] not in ready and not p["control"]
+                       and "permutation_probe" not in p and "slot_probes" not in p
+                       and isinstance(p.get("pulse_probe"), dict) and "transform" in p["pulse_probe"]})
     return sorted({p["question"] for p in offers if p["question"] not in ready and "permutation_probe" not in p
                    and any("displaced" in r for r in p.get("slot_probes", ()))})
 

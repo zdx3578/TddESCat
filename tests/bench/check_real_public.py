@@ -1126,14 +1126,15 @@ def frozen_offer_ranking(offers, ready, index, *, priority=(), compatible=False,
             annotation, report = experiment
             previous = ready
             reopened = annotation == "operator_probe" or (
-                annotation == "slot_probes" and "reopened" in arbitration["comparison"].get(report, {}))
+                annotation in ("slot_probes", "pulse_probe") and "reopened" in arbitration["comparison"].get(report, {}))
             if reopened:
                 from scripts.v21_operator_monitor import reopen
                 from scripts.v21_slot_probes import slot_reopen
                 rebuild = reopen if annotation == "operator_probe" else slot_reopen
                 admitted = arbitration["comparison"][report]["reopened"]
                 previous = ready - set(admitted)
-                if (not admitted or admitted != rebuild(arbitration, offers, previous, priority, True)
+                flags = {"repaint": True} if annotation == "pulse_probe" else {}
+                if (not admitted or admitted != rebuild(arbitration, offers, previous, priority, True, **flags)
                         or not set(admitted) <= ready):
                     raise ValueError("Invalid operator service exception")
             alternative, _, _ = frozen_offer_ranking(

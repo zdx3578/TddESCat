@@ -65,6 +65,15 @@ def verify(public, rows, last_command, *, reviews=False):
                 counts["duration_rankings"] += 1
                 counts["unranked_" + baseline["status"] + "_to_" + row["check"]["status"]] += 1
             require(encoded(baseline) == encoded(row["duration_removed"]), "Invalid duration ablation")
+        if prediction["version"] >= 20:
+            baseline = None
+            if any(p["kind"] == "recolor" for p in prediction["parts"]):
+                previous = forecast(history.history, event["before_ref"], Screen(prior["frame"][-1]),
+                                    tuple(prediction["command"]), version=19)
+                baseline = settle(previous, event, prior, response)
+                counts["repaint"] += 1
+                counts["without_repaint_" + baseline["status"] + "_to_" + row["check"]["status"]] += 1
+            require(encoded(baseline) == encoded(row["repaint_removed"]), "Invalid repaint ablation")
         session = dict(response_operator_version=prediction["version"])
         decision = dict(query_batch=dict(transfer=False), response_operator=prediction)
         check = dict(response_operator=row["check"])
