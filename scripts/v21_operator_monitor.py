@@ -299,7 +299,8 @@ class OperatorMonitorAudit:
         self.rows = []
         self.deadlines = {}
 
-    def verify(self, session, decision, check, event, prior, response, required, baseline=None, *, trace=None):
+    def verify(self, session, decision, check, event, prior, response, required, baseline=None, *, trace=None,
+               domain_excluded=()):
         version = session.get("operator_monitor_version", 0)
         enabled = session.get("response_operator_version", 0) >= 9
         require(type(version) is int and version == int(enabled), "Invalid operator monitor version")
@@ -359,7 +360,8 @@ class OperatorMonitorAudit:
             if session["response_operator_version"] >= 31:
                 frozen["regulation"] = verify_regulation(self.rows, frozen, decision[key].get("regulation"))
         if session["response_operator_version"] >= 18:
-            reviews = review_forecasts(self.rows, arb, decision["response_operator"], trace)
+            reviews = review_forecasts(self.rows, arb, decision["response_operator"], trace,
+                                       domain_excluded=domain_excluded)
             if reviews:
                 frozen["reviews"] = reviews
         if motion:
@@ -369,7 +371,7 @@ class OperatorMonitorAudit:
                     and motion["changed_command"] is True and motion["changed_question"] is True
                     and arb["choice"]["action"] == event["action"], "Detached motion comparison")
             previous = forecast(trace[0], event["before_ref"], trace[1], (old["id"], -1, -1),
-                                version=session["response_operator_version"])
+                                version=session["response_operator_version"], domain_excluded=domain_excluded)
             frozen["without_motion"] = dict(prediction=previous, judgment=judge(self.rows, previous),
                                              unissued_outcome=None)
         if baseline is not None:

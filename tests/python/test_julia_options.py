@@ -4,10 +4,24 @@ import unittest
 from unittest.mock import patch
 
 from tddesc_tools.public_run import _solver_arguments
-from scripts.v14_public_validation import same_public_projection
+from scripts.v14_public_validation import check_click_withdrawal, same_public_projection
 
 
 class NativeJuliaOptions(unittest.TestCase):
+    def test_click_withdrawal_is_an_exact_session_override(self):
+        option = dict(max_ordinary_actions=10, withdraw_click_sequence=9)
+        session = dict(response_operator_version=44, frozen=False, withdraw_click_sequence=9)
+        check_click_withdrawal(option, session)
+        check_click_withdrawal({}, {})
+        for settings, actual in (({}, session), (option, {}), (option, dict(session, frozen=True)),
+                                 (dict(option, max_ordinary_actions=False), session),
+                                 (option, dict(session, response_operator_version=43)),
+                                 (option, dict(session, withdraw_click_sequence=8)),
+                                 (dict(option, withdraw_click_sequence=1), dict(session, withdraw_click_sequence=True))):
+            with self.assertRaises(ValueError):
+                check_click_withdrawal(settings, actual)
+
+
     @patch("scripts.v14_public_validation.compute_paths", return_value={})
     def test_profile_needs_exact_explicit_bounded_options(self, _paths):
         with TemporaryDirectory() as folder:
@@ -33,6 +47,13 @@ class NativeJuliaOptions(unittest.TestCase):
                 self.assertFalse(matches(overrides))
             (root / "agent.toml").write_text(live.replace("level=0", "level=false"))
             self.assertFalse(matches(allowed))
+            withdrawal = dict(allowed, withdraw_click_sequence=2)
+            (root / "agent.toml").write_text(live + "withdraw_click_sequence=2\n")
+            self.assertTrue(matches(withdrawal))
+            self.assertFalse(matches(withdrawal, None))
+            self.assertFalse(matches(allowed))
+            for v in (0, -1, True, 3, 2**63):
+                self.assertFalse(matches(dict(allowed, withdraw_click_sequence=v)))
             (root / "agent.toml").write_text(live + "extra=true\n")
             self.assertFalse(matches(allowed))
 

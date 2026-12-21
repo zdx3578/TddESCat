@@ -105,7 +105,8 @@ def simulate(public, limit, targets, replay, *, menu=None):
     require(42 <= source["version"] <= 44 and targets and len(set(targets)) == len(targets),
             "Expected distinct actual click receipts in a compatible release")
     session = load(public / "learning/session.json")
-    require(not session.get("frozen"), "Expected active learning")
+    require(not session.get("frozen") and "withdraw_click_sequence" not in session,
+            "Expected an unmasked active reference run")
     seen, rows, events = set(), {m: [] for m in MODES}, []
     audit = OperatorAudit()
     branch = stop = None

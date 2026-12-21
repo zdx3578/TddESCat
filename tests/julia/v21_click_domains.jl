@@ -55,3 +55,17 @@ using Test,TddESCat
     disrupted=(;rows[1]...,pattern=(windows=[(edits=ones(8),),(edits=ones(4),)],))
     @test !T.strip_contact(disrupted,clocks,3)
 end
+
+@testset "单条点击撤证只匹配已经发生的同一连续前缀" begin
+    T=TddESCat
+    frame=zeros(UInt8,3,3)
+    id(n)="e-0123456789abcdef-"*T.command_id(n)
+    trial(n,a)=(;sample=(;event_id=id(n),before_id=id(n-1),action=a,before=frame,after=frame),effects=nothing)
+    rows=[trial(2,6),trial(3,1)]
+    @test T.click_withdrawal(rows,id(3),2)==(id(2),)
+    @test T.click_withdrawal(rows,id(3),nothing)==()
+    @test T.click_withdrawal(rows,id(3),3)==()
+    @test T.click_withdrawal(rows,id(3),4)==()
+    @test T.click_withdrawal(rows,id(4),2)==()
+    @test T.click_withdrawal([trial(2,6),trial(3,7)],id(3),2)==()
+end

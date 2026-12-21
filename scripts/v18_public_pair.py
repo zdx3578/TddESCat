@@ -107,7 +107,8 @@ def bounded_origin(directory, identity, report, audited):
         actual = tomllib.loads(read_public_file(public, "agent.toml")[0].decode())["execution"]
         for key, value in overrides.items():
             if (not ((key == "julia_opt_level" and type(value) is int and value in range(4))
-                     or (key == "julia_trace_compile" and value is True))
+                     or (key == "julia_trace_compile" and value is True)
+                     or (key == "withdraw_click_sequence" and type(value) is int and 0 < value < 2**63))
                     or type(actual.get(key)) is not type(value) or actual[key] != value):
                 raise ValueError("Unexpected diagnostic override")
     original_run = json.loads(read_public_file(public, "generalization.json")[0])

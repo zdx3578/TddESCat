@@ -14,6 +14,18 @@ root = normpath(joinpath(@__DIR__, "../.."))
     mktempdir() do folder
         path = joinpath(folder, "agent.toml")
         base = read(joinpath(root, "config/bench_agent.toml"), String)
+        active = read(joinpath(root,"config/v14_public25.toml"),String)
+        cp(joinpath(root,"config/stitch.toml"),joinpath(folder,"stitch.toml"))
+        for (sequence,options,ok) in (("9","max_ordinary_actions=10",true),
+                ("0","max_ordinary_actions=10",false),("true","max_ordinary_actions=10",false),
+                ("9","",false),("9","max_ordinary_actions=10\nfrozen_evaluation=true",false))
+            write(path,replace(active,"[execution]"=>"[execution]\nwithdraw_click_sequence=$sequence\n$options"))
+            if ok
+                @test load_run_config(path).execution["withdraw_click_sequence"]==9
+            else
+                @test_throws ArgumentError load_run_config(path)
+            end
+        end
         for hint in (0, 1342177280)
             write(path,replace(base,"[execution]"=>"[execution]\nsolver_heap_hint_bytes = $hint"))
             if hint==0

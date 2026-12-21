@@ -299,6 +299,8 @@ def summarize(public, *, diagnostic=None):
                    menu_opportunities=opportunities, action_counts=actions, unique_clicks=len(parameters),
                    queried={k: v for k, v in queries.items() if k != "trace"},
                    control=dict(controls, scopes=len(scopes)), effect_on_win=None, net_time_gain=None)
+    if "withdraw_click_sequence" in session:
+        summary["diagnostic_intervention"] = dict(withdraw_click_sequence=session["withdraw_click_sequence"])
     if effects:
         summary["operators"] = operator_summary(ordinary)
         for window in windows:

@@ -150,6 +150,21 @@ function response_sources(trials,ref,command;all_commands=false)
     return reverse!(ids)
 end
 
+# Bounded diagnostic. Select only an already issued click in the continuous
+# public prefix. Its position, raw image, clock and all other uses stay intact.
+function click_withdrawal(trials,before,sequence)
+    isnothing(sequence) && return ()
+    suffix="-"*command_id(sequence)
+    ids=response_sources(trials,before,(6,-1,-1);all_commands=true)
+    for i in ids
+        sample=trials[i].sample
+        if sample.action==6 && endswith(sample.event_id,suffix)
+            return (sample.event_id,)
+        end
+    end
+    return ()
+end
+
 # A live run owns this index. Entries are keyed by the identity of retained,
 # immutable public frames. A replay can reconstruct it from scratch.
 function response_index!(index,frame)
@@ -579,8 +594,8 @@ end
 
 # This timing includes generation, proof search and both pure paths. The
 # allocation counter is process-wide. Neither enters the dispatch digest.
-function measured_response_operator(trials,before,frame,action,index;previous_repaint=nothing)
-    work=@timed freeze_response_operator(trials,before,frame,action;index,previous_repaint)
+function measured_response_operator(trials,before,frame,action,index;previous_repaint=nothing,domain_excluded=())
+    work=@timed freeze_response_operator(trials,before,frame,action;index,previous_repaint,domain_excluded)
     count_work!("operator_freeze_ns",round(Int,work.time*1e9))
     count_work!("operator_freeze_allocated_bytes",work.bytes)
     count_work!("operator_parts",length(work.value.parts))

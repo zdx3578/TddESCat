@@ -53,6 +53,8 @@ function resume_session(config,public_dir)
             error("Cannot resume a different operator monitor")
         get(session,"relation_receipt_version",nothing)===(session["frozen"] ? 0 : 1) ||
             error("Cannot resume a different relation receipt protocol")
+        get(session,"withdraw_click_sequence",nothing)===get(config.execution,"withdraw_click_sequence",nothing) ||
+            error("Cannot change the click-domain intervention on resume")
         get(session,"response_operator_version",nothing)===TddESCat.RESPONSE_OPERATOR_VERSION ||
             error("Cannot resume a different response operator protocol")
         get(session,"permutation_plan_version",nothing)===TddESCat.PERMUTATION_PLAN_VERSION ||
@@ -133,6 +135,8 @@ function capture(config, public_dir; supervised=false, collect_only=false)
         TddESCat.initialize_trial_evidence!(knowledge,prior)
         prepared = nothing
         frozen = collect_only || get(config.execution,"frozen_evaluation",false)
+        withdrawal=get(config.execution,"withdraw_click_sequence",nothing)
+        frozen && !isnothing(withdrawal) && error("Cannot withdraw click evidence during frozen evaluation")
         fitted_counts=frozen ? 0 : 1
         transfer=frozen && !collect_only && !isempty(prior.trials) && get(config.learning,"association",false)
         only_policies=!isnothing(config.learning) && get(config.learning,"prior_relation_policies_only",false)
@@ -141,6 +145,7 @@ function capture(config, public_dir; supervised=false, collect_only=false)
             slot_sources=(!frozen || transfer) && !only_policies && get(config.learning,"association",false) ?
                 TddESCat.seal_slot_sources!(store,config,prior) : []
             TddESCat.atomic_json(TddESCat.store_path(store,"learning","session.json"),Dict(
+                (isnothing(withdrawal) ? () : ("withdraw_click_sequence"=>withdrawal,))...,
                 "slot_progress_sources"=>slot_sources,
                 "unified_cognition_version"=>config.learning["unified_cognition_version"],
                 "temporal_input_version"=>TddESCat.TEMPORAL_INPUT_VERSION,

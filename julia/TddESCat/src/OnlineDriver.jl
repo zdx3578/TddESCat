@@ -1834,13 +1834,15 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
             if !transfer
                 decision_record["receipt_dimensions"]=freeze_receipt_dimensions(relations,rec.before_ref,batch.context,item.action)
                 if get(session_contract,"response_operator_version",0)===RESPONSE_OPERATOR_VERSION
+                    domain_excluded=click_withdrawal(knowledge.trials,rec.before_ref,
+                        get(session_contract,"withdraw_click_sequence",nothing))
                     previous_repaint=ref->read_repaint_precedent(rec.store,ref)
                     decision_record["response_operator"]=measured_response_operator(knowledge.trials,
-                        rec.before_ref,last(obs.frames),item.action,operator_index;previous_repaint)
+                        rec.before_ref,last(obs.frames),item.action,operator_index;previous_repaint,domain_excluded)
                     if get(session_contract,"operator_monitor_version",0)===OPERATOR_MONITOR_VERSION
                         decision_record["operator_judgment"]=paired_operator_judgment(
                             operator_monitor,decision_record["response_operator"],arbitration.action_comparison_report,
-                            knowledge.trials,last(obs.frames),operator_index;previous_repaint,arbitration=get(decision_record,"task_arbitration",nothing))
+                            knowledge.trials,last(obs.frames),operator_index;previous_repaint,domain_excluded,arbitration=get(decision_record,"task_arbitration",nothing))
                         if !frozen
                             regulate_dispatch!(decision_record,operator_monitor,epoch.parent) do
                                 projection_modifier(projection_cache,rec.store,generator,confirmations.seen,knowledge.dependencies.invalid,obs.game_id)

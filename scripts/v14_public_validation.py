@@ -165,6 +165,14 @@ def run_diagnostic(root, args, suite, out):
     else:
         lines.insert(lines.index("[execution]") + 1, f"max_ordinary_actions = {args.budget}")
     overrides = {}
+    withdrawal = getattr(args, "withdraw_click_sequence", None)
+    if withdrawal is not None:
+        execution = tomllib.loads(cfg.read_text())["execution"]
+        if (type(withdrawal) is not int or not 0 < withdrawal < 2**63
+                or "withdraw_click_sequence" in execution or execution.get("frozen_evaluation")):
+            raise ValueError("Withdrawal requires an explicit positive sequence in an active diagnostic")
+        overrides["withdraw_click_sequence"] = withdrawal
+        lines.insert(lines.index("[execution]") + 1, f"withdraw_click_sequence = {withdrawal}")
     if getattr(args, "julia_trace_compile", False):
         if "julia_trace_compile" in tomllib.loads(cfg.read_text())["execution"]:
             raise ValueError("Compiler tracing already specified by the agent")
@@ -12872,6 +12880,18 @@ def check_control_routing(session, arbitration, raw_dispatch):
     return active
 
 
+def check_click_withdrawal(execution, session):
+    key = "withdraw_click_sequence"
+    if key in execution or key in session:
+        sequence = execution.get(key)
+        budget = execution.get("max_ordinary_actions")
+        if (type(sequence) is not int or not 0 < sequence < 2**63
+                or type(session.get(key)) is not int or session[key] != sequence
+                or type(budget) is not int or budget <= 0 or session.get("frozen") is not False
+                or session.get("response_operator_version", 0) < 44):
+            raise ValueError("Changed or unbounded click-domain intervention")
+
+
 def audit_game(public, game, *, window_snapshot=None, measure_costs=False, replay_groups=None):
     from tests.bench.v14_computation_process import (
         circuit_question_verifier, frontier_information_observation, history_question_verifier, response_context,
@@ -12984,6 +13004,7 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
             if (type(configured) is not int or configured not in range(4)
                     or type(seen_level) is not int or seen_level != configured):
                 raise ValueError("Julia optimization level changed at solver launch")
+        check_click_withdrawal(runtime_options, closure_session)
         if "julia_trace_compile" in runtime_options:
             trace = runtime_options["julia_trace_compile"]
             if type(trace) is not bool or closure_session.get("julia_trace_compile") is not trace:
@@ -14382,6 +14403,9 @@ def same_public_projection(template, public, game, *, ordinary_cap=None, diagnos
                 return False
             if key == "julia_opt_level" and type(value) is int and value in range(4):
                 expected["execution"][key] = value
+            elif (key == "withdraw_click_sequence" and type(value) is int and 0 < value < 2**63
+                  and not expected["execution"].get("frozen_evaluation")):
+                expected["execution"][key] = value
             elif key == "julia_trace_compile" and value is True:
                 expected["execution"][key] = value
             else:
@@ -14623,6 +14647,8 @@ def main():
     small.add_argument("--output", required=True, type=Path)
     small.add_argument("--agent", required=True, type=Path)
     small.add_argument("--bundle", required=True, type=Path)
+    small.add_argument("--withdraw-click-sequence", type=int,
+                       help="Exclude one public command sequence (including resets) from click-domain learning only")
     small.add_argument("--julia-trace-compile", action="store_true",
                        help="Log Julia compilation timings to solver.log during the initial solver launch")
     small.add_argument("--julia-opt-level", type=int, choices=range(4),

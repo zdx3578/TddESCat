@@ -5,7 +5,8 @@ action, effect, obligation, measured successor or outcome assigned to it.
 """
 from collections import Counter, defaultdict
 
-from scripts.v20_target_audit import load, require
+from scripts.v14_public_validation import read_diagnostic_report
+from scripts.v20_target_audit import require
 from scripts.v21_operator_monitor import check_release, contrast_context, probe, reopen
 from scripts.v21_sweep_probes import sweep_probes
 from tests.bench.check_real_public import frozen_history_priority, frozen_offer_ranking
@@ -91,7 +92,7 @@ class CompareMenus:
         self.service = Fairness()
         self.evidence = Evidence()
         self.continuations = defaultdict(set)
-        report = load(public.parents[1] / "diagnostic.json")["independent_verification"]
+        report = read_diagnostic_report(public.parents[1])["independent_verification"]
         require("event_ids" in report, "No independent service audit")
         self.confirmed = set(report["event_ids"])
         for field in ("projected_distinction_continuations", "visual_continuations"):

@@ -418,6 +418,7 @@ def settle(prediction, event, prior, response):
 class OperatorAudit:
     def __init__(self):
         self.history = []
+        self.domain_excluded = ()
         self.monitor = OperatorMonitorAudit()
         self.guides = []
         self.precedent = None
@@ -427,6 +428,7 @@ class OperatorAudit:
         # A voluntary same-level retry breaks the image trace but does not
         # release pending primitives. Retain committed advancement guides.
         self.history.clear()
+        self.domain_excluded = ()
         self.monitor.rows.clear()
         self.precedent = None
         if prior is None or prior["state"] == "GAME_OVER" or prior["levels_completed"] != response["levels_completed"]:
@@ -441,6 +443,7 @@ class OperatorAudit:
         require((key in decision) == required and (key in check) == required, "Missing or unbound response operator")
         if version is None or self.history and self.history[-1][0] != event["before_ref"]:
             self.history.clear()
+            self.domain_excluded = ()
             self.precedent = None
         if version is None:
             self.monitor.verify(session, decision, check, event, prior, response, required)
@@ -453,7 +456,8 @@ class OperatorAudit:
             self.precedent = None
         current.precedent = self.precedent
         if required:
-            hypothesis = forecast(self.history, event["before_ref"], current, command, version=version)
+            hypothesis = forecast(self.history, event["before_ref"], current, command, version=version,
+                                  domain_excluded=self.domain_excluded)
             require(encoded(hypothesis) == encoded(decision[key]), "Changed response operator or historical reads")
             require(encoded(settle(hypothesis, event, prior, response)) == encoded(check[key]),
                     "Wrong response effect, boundary or support")
@@ -463,9 +467,10 @@ class OperatorAudit:
             require(required and version >= 10, "Operator experiment outside the active version")
             old = trial["without"]["action"]
             original = forecast(self.history, event["before_ref"], current,
-                                (old["id"], old.get("x", -1), old.get("y", -1)), version=version)
+                                (old["id"], old.get("x", -1), old.get("y", -1)), version=version,
+                                domain_excluded=self.domain_excluded)
         self.monitor.verify(session, decision, check, event, prior, response, required, original,
-                            trace=(self.history, current))
+                            trace=(self.history, current), domain_excluded=self.domain_excluded)
         if version >= 25 and not session.get("frozen"):
             outcome = (check.get("public_relation_feedback") or {}).get("public_outcome") or {}
             if outcome.get("result") == "advancement" and (source := guide_template(event, prior, response, decision)):
@@ -486,6 +491,11 @@ class OperatorAudit:
                                 (not after.sweep or r[3].sweep[0] != after.sweep[0]) for r in self.history)):
                         after.branch_frames = response["frame"]
             self.history.append((event["event_id"], command, current, after))
+            # Independently use confirmed sequence numbers, never the solver's selected sources.
+            if (command[0] == 6 and "withdraw_click_sequence" in session
+                    and session["withdraw_click_sequence"] == event["sequence"]):
+                self.domain_excluded = (event["event_id"],)
         else:
             self.history.clear()
+            self.domain_excluded = ()
             self.precedent = advancing_repaint(event, prior, response, decision.get(key)) if version >= 44 else None
