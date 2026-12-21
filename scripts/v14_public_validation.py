@@ -2774,11 +2774,14 @@ def checked_query_contracts(decision, check, prediction, event, prior, response,
     typed_updates, joint_updates, joint_inputs = {}, {}, {}
     numeric_scopes = {}
     component_views = {}
-    from scripts.v21_question_readings import check_numeric_receipt, count_residual, measured_base, missing_count
+    from scripts.v21_question_readings import (
+        check_numeric_receipt, checked_missing_count, count_residual, joint_count_owners, measured_base,
+    )
     published = {ref for c in decision.get("question_contracts", ())
                  if c["source"] == "base" and c["reason"] == "published_joint_effects"
                  for ref in c["queries"]}
     incomplete_counts = None
+    joint_counts = None
     event_reads = set(prediction.get("event_reads", ()))
     scope_keys = set(prediction.get("query_scope", ()))
     def numeric_groups(index):
@@ -2873,9 +2876,11 @@ def checked_query_contracts(decision, check, prediction, event, prior, response,
             elif row.get("observation_reason") == "local_receipt_incomplete":
                 if incomplete_counts is None:
                     incomplete_counts = count_residual(check.get("evidence"), event, prior, response, numeric_groups)
-                if incomplete_counts and missing_count(q, row, numeric_scope):
-                    check_numeric_receipt(q, pre, row, event, scope_keys, event_reads)
-                    question_effects[ref] = "unknown"
+                if incomplete_counts:
+                    if joint_counts is None:
+                        joint_counts = joint_count_owners(queries.values())
+                    if pending := checked_missing_count(q, pre, row, event, scope_keys, event_reads, numeric_scope, joint_counts):
+                        question_effects[ref] = pending
         if (question_effects is not None and ref in published and key and not typed_quantity
                 and row.get("observation_reason") == "observed" and row.get("independent") is True
                 and isinstance(expression, dict) and expression.get("code") is not None

@@ -11,8 +11,35 @@ def unbound_base_reason(reason):
             and set(parts) <= {"incomplete_effect_binding", "learned_condition_unknown"})
 
 
+def _translated_support(effect, tables):
+    """Only a unique departure and arrival of the very same shape can be paired."""
+    from tests.bench.v14_numeric_process import shape
+
+    start = effect["before"]
+    cells = (*start, *effect["after"], *effect["changed"], effect["values"])
+    if (not start or any(type(v) is not int for cell in cells for v in cell)
+            or any(len(cell) != 3 for cell in start)
+            or any(type(n) is not int for n in effect["context"].values())):
+        raise ValueError("Invalid displacement or component cells")
+    color = start[0][2]
+    key = shape(color, [(x, y) for x, y, _ in start])
+    old, new = (t.get(key, set()) for t in tables)
+    if len(old - new) != 1 or len(new - old) != 1:
+        return None
+    a, b = next(iter(old - new)), next(iter(new - old))
+    if a & b:
+        return None
+    dx, dy = (v-u for u, v in zip(min(a), min(b), strict=True))
+    if (start != [[x, y, color] for x, y in sorted(a)]
+            or effect["after"] != [[x, y, color] for x, y in sorted(b)]
+            or effect["values"] != [dx, dy] or sorted(map(list, a | b)) != effect["changed"]
+            or effect["context"] != dict(unmatched_before=1, stationary=len(old)-1)):
+        raise ValueError("Translation differs from the original component pair")
+    return a | b
+
+
 def count_residual(evidence, event, prior, response, groups):
-    """Prove the uncovered pixels once, for count-only local interpretations.
+    """Prove the uncovered pixels once, after counts and disjoint translations.
 
     For this proof both endpoints must have a changed component in its entirety
     for every claimed departure or arrival. An outline that merely shrank cannot
@@ -22,7 +49,7 @@ def count_residual(evidence, event, prior, response, groups):
 
     if (not evidence or not evidence.get("residual") or evidence.get("complete") is not True
             or evidence["alternatives"] or evidence["live_meters"] or evidence["uncertain_meters"]
-            or evidence["public_delta"] or any(e["family"] != "count" for e in evidence["effects"])):
+            or evidence["public_delta"] or any(e["family"] not in ("count", "translation") for e in evidence["effects"])):
         return False
     if (evidence["action"] != event["action"] or evidence["before_ref"] != event["before_ref"]
             or evidence["event_ref"] != event["event_id"]):
@@ -43,7 +70,15 @@ def count_residual(evidence, event, prior, response, groups):
     if not residual or sorted(map(list, residual)) != evidence["residual"]:
         return False
     covered = set()
+    moved = set()
     for effect in evidence["effects"]:
+        if effect["family"] == "translation":
+            pair = _translated_support(effect, tables)
+            if not pair or not pair <= changed or not covered.isdisjoint(pair):
+                return False
+            moved.update(pair)
+            covered.update(pair)
+            continue
         context = effect["context"]
         if context["domain"] != dict(exclusions=[], include_displays=False):
             return False
@@ -55,20 +90,49 @@ def count_residual(evidence, event, prior, response, groups):
                 or context["before_count"] != len(old) or context["after_count"] != len(new)
                 or sorted(map(list, affected)) != effect["changed"]):
             raise ValueError("Count coverage disagrees with the original whole components")
+        if not moved.isdisjoint(affected):
+            return False
         covered.update(affected)
     return covered == whole
 
 
-def check_numeric_receipt(q, pre, row, event, scope_keys, reads):
-    """Check identity in addition to compare_numeric's frozen expression and output."""
+def _check_numeric_identity(q, pre, row, event, scope_keys, reads):
     fields = ("definition_version", "semantic_digest", "context", "qualification", "channel", "phase", "window")
     if (any(pre[k] != q[k] for k in (*fields, "before_ref", "port", "guard", "holds", "semantics", "value"))
             or any(row[k] != q[k] for k in (*fields, "definition", "query_ref"))
             or not q["reads"] or not set(q["reads"]) <= reads
             or q["before_ref"] != event["before_ref"] or row["event"] != event["event_id"]
-            or q["window"] != "final" or q["phase"] != -1 or row["independent"] is not True
+            or q["window"] != "final" or q["phase"] != -1
             or "claim-" + q["query_ref"] not in scope_keys):
         raise ValueError("Numeric question changed its frozen sources, time or identity")
+
+
+def check_numeric_receipt(q, pre, row, event, scope_keys, reads):
+    """Only an independent port can receive a measured scalar vote."""
+    _check_numeric_identity(q, pre, row, event, scope_keys, reads)
+    if row["independent"] is not True:
+        raise ValueError("Numeric vote lacks an independent port")
+
+
+def count_owner(q):
+    return q["definition_version"], q["semantic_digest"], q["context"]
+
+
+def joint_count_owners(queries):
+    # Many qualifications can alias a single port. A frozen sibling port
+    # is evidence of a joint model. The number of declarations is not.
+    return {count_owner(q) for q in queries if type(q.get("port")) is int and q["port"] > 1}
+
+
+def checked_missing_count(q, pre, row, event, scope_keys, reads, scope, joint):
+    """A dependent port can remain pending, but cannot acquire a measurement."""
+    if not missing_count(q, row, scope):
+        return None
+    _check_numeric_identity(q, pre, row, event, scope_keys, reads)
+    bound = q["source_slice"] is not None and q["binding"] is not None
+    if row["independent"] is not (bound or count_owner(q) not in joint):
+        raise ValueError("Incomplete count changed its joint port or binding")
+    return "unknown"
 
 
 def missing_count(q, row, scope):

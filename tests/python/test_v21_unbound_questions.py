@@ -100,6 +100,65 @@ class NumericQuestionReadings(unittest.TestCase):
         opposite = dict(row, actual=1, raw_value=1, raw_effect=False, status="refuted", agreement="refuted")
         self.assertEqual(measured_base(q, opposite, 1), "refuted")
 
+    def test_dependent_missing_count_has_no_vote(self):
+        from scripts.v21_question_readings import check_numeric_receipt, checked_missing_count, joint_count_owners
+
+        event = dict(event_id="after", before_ref="before")
+        q = dict(definition_version="v", semantic_digest="d", context="c", qualification="q",
+                 channel="count-a", phase=-1, window="final", before_ref="before", port=1, guard="proven",
+                 holds=True, semantics="sufficient", value=0, reads=["before"], query_ref="id", definition="D",
+                 source_slice=None, binding=None)
+        row = dict(q, event="after", independent=False, observable=False, observation_reason="local_receipt_incomplete",
+                   applicability="applicable", raw_value=None, actual=None, raw_effect=None, joint_status="unresolved",
+                   status="unknown", agreement="unknown")
+        scope = dict(family="count", source=dict(include_displays=False))
+        other = dict(q, port=2, channel="other", query_ref="other")
+
+        def verify(r=row, sibling=other, query=q, reads=("before",)):
+            joint = joint_count_owners([query, sibling])
+            return checked_missing_count(query, q, r, event, {"claim-id"}, set(reads), scope, joint)
+
+        self.assertEqual(verify(), "unknown")
+        self.assertEqual(verify(dict(row, independent=True), sibling=q), "unknown")
+        self.assertEqual(verify(dict(row, independent=True), query=dict(q, source_slice=[], binding={})), "unknown")
+        for change in (dict(independent=True), dict(independent=0), dict(status="supported"), dict(observable=True),
+                       dict(joint_status="established"), dict(actual=0), dict(event="wrong")):
+            with self.assertRaises(ValueError):
+                verify(dict(row, **change))
+        for change in (dict(port=1), dict(definition_version="other"), dict(context="other"), dict(semantic_digest="x")):
+            with self.assertRaises(ValueError):
+                verify(sibling=dict(other, **change))
+        with self.assertRaises(ValueError):
+            verify(reads=())
+        with self.assertRaises(ValueError):
+            check_numeric_receipt(q, q, row, event, {"claim-id"}, {"before"})
+
+    def test_translated_components_leave_an_unexplained_pixel(self):
+        from scripts.v21_question_readings import count_residual
+        from tests.bench.v14_numeric_process import components
+
+        prior = dict(frame=[[[2, 2, 0, 0, 0, 0, 7, 7, 7, 3, 3]]])
+        response = dict(frame=[[[0, 0, 0, 2, 2, 0, 7, 7, 3, 3, 3]]])
+        frames = {-1: components(prior["frame"][-1]), 0: components(response["frame"][-1])}
+        event = dict(action=dict(id=3), before_ref="a", event_id="b")
+        shift = dict(family="translation", before=[[0, 0, 2], [1, 0, 2]], after=[[3, 0, 2], [4, 0, 2]],
+                     values=[3, 0], changed=[[0, 0], [1, 0], [3, 0], [4, 0]],
+                     context=dict(unmatched_before=1, stationary=0))
+        evidence = dict(action=event["action"], before_ref="a", event_ref="b", residual=[[8, 0]], complete=True,
+                        effects=[shift], alternatives=[], live_meters=[], uncertain_meters=[], public_delta={})
+
+        def check(**changes):
+            return count_residual(dict(evidence, **changes), event, prior, response, frames.__getitem__)
+
+        self.assertTrue(check())
+        self.assertFalse(check(effects=[shift, shift]))
+        self.assertFalse(check(effects=[]))
+        self.assertFalse(check(residual=[[0, 0]]))
+        for change in (dict(values=[2, 0]), dict(values=[3, False]), dict(changed=[]), dict(after=shift["before"]),
+                       dict(context=dict(unmatched_before=1, stationary=1))):
+            with self.assertRaises(ValueError):
+                check(effects=[dict(shift, **change)])
+
     def test_anchored_residual_proves_only_non_observation(self):
         from scripts.v21_question_readings import count_residual, missing_count
         from tests.bench.v14_numeric_process import components
