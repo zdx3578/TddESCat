@@ -1,7 +1,7 @@
 # Observational hypotheses for the next FINAL public image. Never a
 # control grant. The primitive programs are proposed from actual edits and
 # rebound on current components. Preserve every earlier counterexample.
-const RESPONSE_OPERATOR_VERSION=23
+const RESPONSE_OPERATOR_VERSION=24
 const ResponseBox=NTuple{5,Int} # screen x, y, width, height, colour
 const ResponseWrite=NTuple{4,Int} # x, y, old, new
 
@@ -450,6 +450,7 @@ include("PermutationEffects.jl")
 include("ReversibleEffects.jl")
 include("ContactGuards.jl")
 include("MotionFrontier.jl")
+include("SweepProbes.jl")
 include("OperatorMonitor.jl")
 
 function freeze_response_operator(trials,before,frame,action;route=true,contacts=true,companions=true,rank_duration=true,repaint=true,shared_clock=true,reversible=true,index=IdDict())

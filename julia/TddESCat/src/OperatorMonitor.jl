@@ -128,17 +128,24 @@ function bind_operator_probes!(offers,memory,before;trials=nothing,frame=nothing
     eligible(p)=p.reason=="sample_action_alternative" && isnothing(p.goal) && 1<=p.action["id"]<=5
     offered=Set(p.action["id"] for p in offers if eligible(p))
     isempty(offered) && return
-    rows=clocks=frontiers=nothing
-    if !isnothing(trials) && length(offered)>1 && length(trials)>=2
+    rows=clocks=frontiers=sweeps=nothing
+    if !isnothing(trials) && length(trials)>=2
         prefix=response_sources(trials,before,(first(offered),-1,-1);all_commands=true)
         rows=response_timeline(trials,prefix,index)
-        frontiers=motion_probes(rows,frame,response_index!(index,frame),offered)
+        current=response_index!(index,frame)
+        frontiers=motion_probes(rows,frame,current,offered)
+        sweeps=sweep_probes(rows,frame,current,offered)
     end
     for (i,p) in pairs(offers)
         eligible(p) || continue
         id=p.action["id"]
         if !isnothing(frontiers) && haskey(frontiers,id)
             p=offers[i]=merge(p,(motion_probe=frontiers[id],))
+        end
+        if !isnothing(sweeps) && haskey(sweeps,id)
+            history=monitor_rate(memory,before,id,"")
+            offers[i]=merge(p,(operator_probe=(;version=3,history,sweeps=sweeps[id]),))
+            continue
         end
         probe=operator_probe(memory,before,id)
         isnothing(probe) && continue
@@ -163,12 +170,17 @@ function operator_reopen(offers,ready)
     isempty(ready) && return String[]
     best=typemax(Int)
     extra=String[]
+    directed=String[]
     for p in offers
         if p.question in ready
             p.source==:intervention && !p.control && p.reason=="probe_visible_object" && p.action["id"]==6 &&
                 !hasproperty(p,:permutation_probe) && !hasproperty(p,:pulse_probe) &&
                 !hasproperty(p,:slot_probes) || return String[]
         elseif hasproperty(p,:operator_probe)
+            if hasproperty(p.operator_probe,:sweeps)
+                push!(directed,p.question)
+                continue
+            end
             hasproperty(p.operator_probe,:contrast) && !p.operator_probe.contrast.eligible && continue
             h=p.operator_probe.history
             n=isnothing(h) ? 0 : h.observations
@@ -180,7 +192,7 @@ function operator_reopen(offers,ready)
             push!(extra,p.question)
         end
     end
-    return sort!(unique!(extra))
+    return sort!(unique!(isempty(directed) ? extra : directed))
 end
 
 # Price only the additional commands actually selected by a frozen

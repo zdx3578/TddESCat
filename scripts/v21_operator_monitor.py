@@ -2,6 +2,7 @@
 from fractions import Fraction
 
 from scripts.v21_motion_frontier import motion_offer, motion_probes
+from scripts.v21_sweep_probes import sweep_probes
 
 from scripts.v20_target_audit import require
 from scripts.v21_receipt_dimensions import encoded
@@ -117,9 +118,11 @@ def contrast(trace, aid, rate):
                 eligible=reason in ("observed_contrast", "untried"))
 
 
-def probe(rows, before, offer, *, context=None):
+def probe(rows, before, offer, *, context=None, sweeps=None):
     """A paid pair with no unexplained edits can motivate one comparison."""
     aid = offer["action"]["id"]
+    if sweeps and aid in sweeps and motion_offer(offer):
+        return dict(version=3, history=rate([r for r in rows if r["command"][0] == aid]), sweeps=sweeps[aid])
     if (offer["source"] != "intervention" or offer["reason"] != "sample_action_alternative"
             or offer["control"] or aid not in range(1, 6) or len(rows) < 2):
         return None
@@ -145,6 +148,10 @@ def reopen(arb, offers, ranked, priority, resumed):
                          or p["reason"] != "probe_visible_object"
                          or {"permutation_probe", "slot_probes", "pulse_probe"} & p.keys() for p in domain):
         return []
+    directed = {o["question"] for o in offers if o["question"] not in ranked
+                and "sweeps" in o.get("operator_probe", {})}
+    if directed:
+        return sorted(directed)
     eligible = [(o["question"], (o["operator_probe"]["history"] or {}).get("observations", 0)) for o in offers
                 if "operator_probe" in o and o["question"] not in ranked
                 and o["operator_probe"].get("contrast", {}).get("eligible", True)]
@@ -262,11 +269,12 @@ class OperatorMonitorAudit:
         candidates = arb.get("candidates", ())
         explore = active and session["response_operator_version"] >= 16
         probes = motion_probes(*trace, candidates) if explore else {}
+        sweeps = sweep_probes(*trace, candidates) if active and session["response_operator_version"] >= 24 else {}
         for p in candidates:
             motion = probes.get(p["action"]["id"]) if motion_offer(p) else None
             require(("motion_probe" in p) == bool(motion) and encoded(motion) == encoded(p.get("motion_probe")),
                     "Motion probe lacks a reversible witness or changed its landing")
-            wanted = probe(self.rows, event["before_ref"], p, context=context) if active else None
+            wanted = probe(self.rows, event["before_ref"], p, context=context, sweeps=sweeps) if active else None
             require(("operator_probe" in p) == bool(wanted) and encoded(wanted) == encoded(p.get("operator_probe")),
                     "Detached operator probe, count or evidence")
         comparison = arb.get("comparison") or {}

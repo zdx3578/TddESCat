@@ -15,6 +15,7 @@ from scripts.v21_receipt_dimensions import encoded
 from scripts import v21_response_clocks as clocks
 from scripts.v21_pulse_probes import pulse_bounds, repaint_response
 from scripts.v21_reversible_effects import reversible
+from scripts.v21_sweep_probes import measure_sweep
 from scripts import v21_response_composites as composite
 from scripts import v21_permutation_effects as permutations
 from scripts import v21_contact_guards as guards
@@ -25,7 +26,7 @@ from tests.bench.v14_numeric_process import components
 class Screen:
     def __init__(self, pixels):
         self.pixels = pixels
-        self.phases = self.ticks = self.pulse = None
+        self.phases = self.ticks = self.pulse = self.sweep = None
 
     @cached_property
     def faces(self):
@@ -399,7 +400,7 @@ class OperatorAudit:
         key = "response_operator"
         version = session.get(key+"_version")
         if key+"_version" in session:
-            require(type(version) is int and 1 <= version <= 23, "Invalid response operator version")
+            require(type(version) is int and 1 <= version <= 24, "Invalid response operator version")
         required = version is not None and "query_batch" in decision and not decision["query_batch"]["transfer"]
         require((key in decision) == required and (key in check) == required, "Missing or unbound response operator")
         if version is None or self.history and self.history[-1][0] != event["before_ref"]:
@@ -430,6 +431,8 @@ class OperatorAudit:
                 after.phases = clocks.phase_changes(prior, response)
                 if version >= 4:
                     after.pulse = pulse_bounds(prior, response)
+                if version >= 24 and command[0] in range(1, 6):
+                    after.sweep = measure_sweep(current, response["frame"], after)
             self.history.append((event["event_id"], command, current, after))
         else:
             self.history.clear()
