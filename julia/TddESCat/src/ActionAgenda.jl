@@ -1346,7 +1346,7 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
     slot_reopened=can_reopen ? slot_reopen(available,round_ready) : String[]
     pulse_reopened=can_reopen && isempty(slot_reopened) ? slot_reopen(available,round_ready;repaint=true) : String[]
     operator_reopened=can_reopen && isempty(slot_reopened) && isempty(pulse_reopened) ?
-        operator_reopen(available,round_ready) : String[]
+        operator_reopen(available,round_ready;ordinal=length(service.receipts)) : String[]
     union!(round_ready,slot_reopened,pulse_reopened,operator_reopened)
     selection=isempty(priority) ? round_ready : priority
     service_index = length(service.receipts)

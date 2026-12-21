@@ -142,17 +142,37 @@ function operator_contrast(rows,clocks,id,history)
     return (;reviewed,witness,reason,eligible=reason in ("observed_contrast","untried"))
 end
 
-function bind_operator_probes!(offers,memory,before;trials=nothing,frame=nothing,index=nothing)
+function bind_operator_probes!(offers,memory,before;trials=nothing,frame=nothing,index=nothing,delays=nothing)
     eligible(p)=p.reason=="sample_action_alternative" && isnothing(p.goal) && 1<=p.action["id"]<=5
     offered=Set(p.action["id"] for p in offers if eligible(p))
-    isempty(offered) && return
+    # Keep the ordinary schedule intact. Only a newly measured contact
+    # comparison may request a deferred primitive from the legal menu.
+    pending=Dict{Int,NamedTuple}()
+    if !isnothing(delays) && !isnothing(trials) && length(trials)>=2
+        for row in delays.ranked
+            id=row.action["id"]
+            1<=id<=5 && id ∉ offered || continue
+            repeats,due=get(delays.schedule,(delays.level,id),(0,0))
+            delays.ordinal<due || continue
+            pending[id]=(;row.action,repeats,due)
+        end
+    end
+    isempty(offered) && isempty(pending) && return
     rows=clocks=frontiers=sweeps=nothing
     if !isnothing(trials) && length(trials)>=2
-        prefix=response_sources(trials,before,(first(offered),-1,-1);all_commands=true)
+        available=isempty(pending) ? offered : union(offered,keys(pending))
+        prefix=response_sources(trials,before,(first(available),-1,-1);all_commands=true)
         rows=response_timeline(trials,prefix,index)
         current=response_index!(index,frame)
+        sweeps=sweep_probes(rows,frame,current,available)
+        for id in sort!(collect(keys(pending)))
+            haskey(sweeps,id) && all(s->hasproperty(s,:contact),sweeps[id]) || continue
+            p=pending[id]
+            push!(offers,(;p.action,probe=:primitive,candidate=nothing,goal=nothing,fallback=nothing,
+                reason="sample_action_alternative"))
+            push!(offered,id)
+        end
         frontiers=motion_probes(rows,frame,current,offered)
-        sweeps=sweep_probes(rows,frame,current,offered)
     end
     for (i,p) in pairs(offers)
         eligible(p) || continue
@@ -162,7 +182,12 @@ function bind_operator_probes!(offers,memory,before;trials=nothing,frame=nothing
         end
         if !isnothing(sweeps) && haskey(sweeps,id)
             history=monitor_rate(memory,before,id,"")
-            offers[i]=merge(p,(operator_probe=(;version=3,history,sweeps=sweeps[id]),))
+            probe=(;version=3,history,sweeps=sweeps[id])
+            if haskey(pending,id)
+                (;repeats,due)=pending[id]
+                probe=merge(probe,(version=4,release=(;repeats,due,delays.ordinal)))
+            end
+            offers[i]=merge(p,(operator_probe=probe,))
             continue
         end
         probe=operator_probe(memory,before,id)
@@ -180,20 +205,53 @@ function bind_operator_probes!(offers,memory,before;trials=nothing,frame=nothing
     end
 end
 
+# If the repeated trigger has a separate endpoint question, preserve
+# its turn. Only an ordinary click turn may be used for this experiment.
+function contact_reopen(offers,ready,ordinal)
+    isnothing(ordinal) && return String[]
+    domain=filter(p->p.question in ready,offers)
+    scopes=sort!(unique(p.comparison_scope for p in domain))
+    current=scopes[mod1(ordinal+1,length(scopes))]
+    trigger=nothing
+    for p in domain
+        p.control && return String[]
+        if p.source==:endpoint && p.reason=="test_endpoint_transform" && !hasproperty(p,:endpoint_repetition)
+            p.comparison_scope!=current || return String[]
+            isnothing(trigger) || trigger==p.action["id"] || return String[]
+            trigger=p.action["id"]
+        elseif !ordinary_click(p)
+            return String[]
+        end
+    end
+    allowed=String[]
+    for p in offers
+        (p.question in ready || p.control || !hasproperty(p,:operator_probe)) && continue
+        tests=get(p.operator_probe,:sweeps,())
+        !isempty(tests) && all(t->hasproperty(t,:contact) && !isnothing(t.landing) &&
+            t.trigger==trigger && p.action["id"]!=t.trigger,tests) && push!(allowed,p.question)
+    end
+    return sort!(unique!(allowed))
+end
+
+ordinary_click(p)=p.source==:intervention && !p.control && p.reason=="probe_visible_object" &&
+    p.action["id"]==6 && !hasproperty(p,:permutation_probe) && !hasproperty(p,:pulse_probe) &&
+    !hasproperty(p,:slot_probes)
+
 # Reopen only already scheduled, otherwise eligible primitives. No new
 # action may interrupt a protected question, a paid continuation or a
 # spatial trial. On the remaining tied alternatives prefer the ones with
 # fewer real samples, without treating an unknown outcome as a success.
-function operator_reopen(offers,ready)
+function operator_reopen(offers,ready;ordinal=nothing)
     isempty(ready) && return String[]
     best=typemax(Int)
     extra=String[]
     directed=String[]
     for p in offers
         if p.question in ready
-            p.source==:intervention && !p.control && p.reason=="probe_visible_object" && p.action["id"]==6 &&
-                !hasproperty(p,:permutation_probe) && !hasproperty(p,:pulse_probe) &&
-                !hasproperty(p,:slot_probes) || return String[]
+            if !ordinary_click(p)
+                p.source==:endpoint && p.reason=="test_endpoint_transform" || return String[]
+                return contact_reopen(offers,ready,ordinal)
+            end
         elseif hasproperty(p,:operator_probe)
             if hasproperty(p.operator_probe,:sweeps)
                 push!(directed,p.question)

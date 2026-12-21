@@ -34,6 +34,42 @@ using Test,TddESCat
     end
     @test isempty(propose(trials[1:4]))
     @test isempty(propose([trials[1:3];step(4,5,5,5;path=9)]))
+    repeated=[trials[1:2];step(3,5,5,5;path=7);step(4,5,5,5;path=7)]
+    function release(history,id;due=9,menu=[id])
+        offers=NamedTuple[]
+        delays=(ranked=[(;action=Dict("id"=>i)) for i in menu],schedule=Dict((2,id)=>(1,due)),
+            level=2,ordinal=length(history))
+        T.bind_operator_probes!(offers,T.OperatorMonitor(),last(history).sample.event_id;
+            trials=history,frame=last(history).sample.after,index=IdDict(),delays)
+        return offers
+    end
+    first_contact=only(release(repeated,3))
+    proposed=first_contact.operator_probe
+    @test proposed.version==4 && proposed.release==(;repeats=1,due=9,ordinal=4)
+    @test only(proposed.sweeps).contact==(exposure="q4",arrival=nothing)
+    @test only(proposed.sweeps).landing.target==(7,4)
+    ordinary=(;source=:intervention,control=false,action=Dict("id"=>6),reason="probe_visible_object",question="a",comparison_scope="1")
+    endpoint=(;source=:endpoint,control=false,action=Dict("id"=>5),reason="test_endpoint_transform",question="b",comparison_scope="2")
+    candidate=merge(first_contact,(;source=:intervention,question="c",control=false))
+    reopen(a,b,n=0)=T.operator_reopen(NamedTuple[a,b,candidate],Set(["a","b"]);ordinal=n)
+    @test reopen(ordinary,endpoint)==["c"]
+    @test isempty(reopen(ordinary,endpoint,1))
+    @test isempty(reopen(ordinary,merge(endpoint,(control=true,))))
+    @test isempty(reopen(ordinary,merge(endpoint,(action=Dict("id"=>4),))))
+    @test isempty(reopen(ordinary,merge(endpoint,(endpoint_repetition=true,))))
+    @test isempty(reopen(merge(ordinary,(pulse_probe=true,)),endpoint))
+    @test only(propose(repeated)).operator_probe.version==3
+    @test isempty(release(repeated[2:end],3))
+    @test isempty(release(repeated,3;menu=[2,4]))
+    @test isempty(release(repeated,3;due=4))
+    @test isempty(release([repeated;step(5,2,5,3)],5))
+    @test isempty(release([repeated;step(5,3,5,5)],5))
+    arrival=[repeated;step(5,3,5,7)]
+    contact=only(only(release(arrival,5)).operator_probe.sweeps)
+    @test isnothing(contact.landing) && contact.gap==0 && contact.contact.arrival.event_id=="q5"
+    @test contact.contact.arrival.approach==only(proposed.sweeps).landing
+    @test isempty(release([arrival;step(6,1,7,7)],5))
+    @test isempty(release([repeated;step(5,4,5,7)],5))
     @test isempty(propose([trials[1:4];step(5,5,3,3;path=10)]))
     @test isempty(propose(trials;ids=[2]))
     selected=only(propose(trials))

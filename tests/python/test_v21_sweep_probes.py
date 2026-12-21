@@ -27,6 +27,57 @@ def receipt(i, action, x, y, path=None):
 
 
 class SweepProbes(unittest.TestCase):
+    def test_same_origin_needs_a_fresh_reversible_intersection(self):
+        from scripts.v21_operator_monitor import check_release
+        rows = [receipt(1, 2, 5, 3), receipt(2, 3, 3, 5), receipt(3, 5, 5, 5, 7), receipt(4, 5, 5, 5, 7)]
+        options = [dict(action=dict(id=i), source="intervention", control=False, reason="sample_action_alternative")
+                   for i in range(1, 6)]
+
+        def contact(history):
+            return sweep_probes(history, history[-1][3], options, contacts=True)
+
+        self.assertFalse(sweep_probes(rows, rows[-1][3], options))
+        self.assertFalse(contact(rows[1:]))
+        offers = contact(rows)
+        self.assertEqual(set(offers), {3})
+        first, = offers[3]
+        self.assertEqual(first["landing"]["target"], (7, 4))
+        self.assertEqual(first["contact"], dict(exposure="q4", arrival=None))
+        proposal = probe([], "q4", options[2], sweeps=offers)
+        before = dict(levels_completed=2, available_actions=[1, 2, 3, 4, 5])
+        delayed = {(2, 3): (1, 9)}
+        issued = check_release(options[2], proposal, delayed, before, 4)
+        self.assertEqual(issued["release"], dict(repeats=1, due=9, ordinal=4))
+        self.assertEqual(check_release(options[2], proposal, delayed, before, 9), proposal)
+        plain = dict(source="intervention", action={"id": 6}, control=False, question="a",
+                     reason="probe_visible_object", comparison_scope="1")
+        endpoint = dict(source="endpoint", action={"id": 5}, control=False, question="b",
+                        reason="test_endpoint_transform", comparison_scope="2")
+        directed = dict(options[2], question="c", operator_probe=issued)
+
+        def compare(a=plain, b=endpoint, index=0):
+            arb = dict(service_vote_version=1, action_comparison_version=1, service_index=index)
+            return reopen(arb, [a, b, directed], {"a", "b"}, None, True)
+
+        self.assertEqual(compare(), ["c"])
+        self.assertFalse(compare(index=1))
+        self.assertFalse(compare(b=dict(endpoint, control=True)))
+        self.assertFalse(compare(b=dict(endpoint, action=dict(id=4))))
+        self.assertFalse(compare(b=dict(endpoint, endpoint_repetition=True)))
+        self.assertFalse(compare(a=dict(plain, pulse_probe=True)))
+        for bad in (None, dict(proposal, sweeps=[{}]), dict(proposal, sweeps=[])):
+            with self.assertRaises(ValueError):
+                check_release(options[2], bad, delayed, before, 4)
+        with self.assertRaises(ValueError):
+            check_release(options[2], proposal, delayed, dict(before, available_actions=[]), 4)
+        self.assertFalse(contact(rows + [receipt(5, 4, 5, 7)]))
+        self.assertFalse(contact(rows + [receipt(5, 3, 5, 5)]))
+        arrival = rows + [receipt(5, 3, 5, 7)]
+        trigger, = contact(arrival)[5]
+        self.assertIsNone(trigger["landing"])
+        self.assertEqual(trigger["contact"]["arrival"], dict(event_id="q5", id=3, approach=first["landing"]))
+        self.assertFalse(contact(arrival + [receipt(6, 1, 7, 7)]))
+
     def test_guarded_contact(self):
         rows = [receipt(1, 2, 5, 3), receipt(2, 3, 3, 5), receipt(3, 5, 5, 5, 9),
                 receipt(4, 2, 5, 3), receipt(5, 5, 3, 3, 9)]

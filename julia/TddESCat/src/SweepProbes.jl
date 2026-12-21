@@ -87,6 +87,32 @@ end
 
 include("ForkProbes.jl")
 
+# Repeating a sweep at one origin cannot establish translation invariance.
+# It can expose a new comparison when an independently reversible step
+# would put the marked object on the observed path for the first time.
+# Bind both halves to the fresh exposure or its actual, immediate landing.
+function sweep_intersection!(result,rows,frame,ids,evidence,origin)
+    (;trigger,track,box,sources,gap)=evidence
+    exposure=last(sources).event
+    r=last(rows)
+    if gap>0
+        r.event_id==exposure && origin==box || return
+        for (id,landing) in role_landings(rows,frame,box,ids)
+            (id==trigger || landing.visited) && continue
+            iszero(sweep_gap(track.area,(landing.target...,box[3:5]...))) || continue
+            contact=(;exposure,arrival=nothing)
+            push!(get!(Vector{NamedTuple},result,id),(;evidence...,landing,remaining=0,contact))
+        end
+    elseif trigger in ids && length(rows)>=2 && rows[end-1].event_id==exposure
+        id=first(r.command)
+        1<=id<=5 && id!=trigger && get(r.left.roles,box[3:5],nothing)==origin || return
+        approach=get(role_landings(@view(rows[1:end-1]),r.before,origin,(id,)),id,nothing)
+        (isnothing(approach) || approach.visited || approach.target!=box[1:2]) && return
+        contact=(;exposure,arrival=(;r.event_id,id,approach))
+        push!(get!(Vector{NamedTuple},result,trigger),(;evidence...,landing=nothing,remaining=0,contact))
+    end
+end
+
 function sweep_probes(rows,frame,screen,ids)
     result=Dict{Int,Vector{NamedTuple}}()
     length(rows)>=2 && !isempty(ids) || return result
@@ -106,7 +132,6 @@ function sweep_probes(rows,frame,screen,ids)
             isnothing(box) && continue
             positions=[get(r.left.roles,key,nothing) for r in group]
             any(isnothing,positions) && continue
-            allequal(positions) && continue
             all(get(r.right.roles,key,nothing)==b && sweep_gap(track.area,b)>0
                 for (r,b) in zip(group,positions)) || continue
             flash=sweep_flash(first(group),first(positions))
@@ -120,7 +145,9 @@ function sweep_probes(rows,frame,screen,ids)
             gap=sweep_gap(track.area,box)
             sources=[(event=r.event_id,origin=b[1:2]) for (r,b) in zip(group,positions)]
             evidence=(;trigger,track,box,flash,gap,sources)
-            if iszero(gap)
+            if allequal(positions)
+                sweep_intersection!(result,rows,frame,ids,evidence,first(positions))
+            elseif iszero(gap)
                 trigger in ids || continue
                 push!(get!(Vector{NamedTuple},result,trigger),(;evidence...,landing=nothing,remaining=0))
             else

@@ -151,10 +151,28 @@ def reopen(arb, offers, ranked, priority, resumed):
             or arb.get("service_vote_version") != 1 or not arb.get("action_comparison_version")):
         return []
     domain = [p for p in offers if p["question"] in ranked]
-    if not domain or any(p["source"] != "intervention" or p["control"] or p["action"]["id"] != 6
-                         or p["reason"] != "probe_visible_object"
-                         or {"permutation_probe", "slot_probes", "pulse_probe"} & p.keys() for p in domain):
+    def ordinary(p):
+        return (p["source"] == "intervention" and not p["control"] and p["action"]["id"] == 6
+                and p["reason"] == "probe_visible_object"
+                and not {"permutation_probe", "slot_probes", "pulse_probe"} & p.keys())
+
+    if not domain:
         return []
+    endpoint = [p for p in domain if not ordinary(p)]
+    if endpoint:
+        if any(p["source"] != "endpoint" or p["control"] or p["reason"] != "test_endpoint_transform"
+               or "endpoint_repetition" in p for p in endpoint):
+            return []
+        ids = {p["action"]["id"] for p in endpoint}
+        if len(ids) != 1 or not all("comparison_scope" in p for p in domain) or "service_index" not in arb:
+            return []
+        scopes = sorted({p["comparison_scope"] for p in domain})
+        if any(p["comparison_scope"] == scopes[arb["service_index"] % len(scopes)] for p in endpoint):
+            return []
+        return sorted({p["question"] for p in offers if p["question"] not in ranked and not p["control"]
+                       and (tests := p.get("operator_probe", {}).get("sweeps"))
+                       and all("contact" in t and t["landing"] and t["trigger"] in ids
+                               and p["action"]["id"] not in ids for t in tests)})
     directed = {o["question"] for o in offers if o["question"] not in ranked
                 and "sweeps" in o.get("operator_probe", {})}
     if directed:
@@ -254,9 +272,23 @@ def request_comparisons(decision, check, observation):
     return comparisons
 
 
+def check_release(offer, wanted, deadlines, prior, ordinal):
+    """A pending primitive requires a fresh intersection on every bound trace."""
+    if not motion_offer(offer):
+        return wanted
+    aid = offer["action"]["id"]
+    repeats, due = deadlines.get((prior["levels_completed"], aid), (0, 0))
+    if ordinal >= due:
+        return wanted
+    require(aid in prior["available_actions"] and wanted and wanted.get("sweeps")
+            and all("contact" in test for test in wanted["sweeps"]), "Premature primitive without new intersection")
+    return dict(wanted, version=4, release=dict(repeats=repeats, due=due, ordinal=ordinal))
+
+
 class OperatorMonitorAudit:
     def __init__(self):
         self.rows = []
+        self.deadlines = {}
 
     def verify(self, session, decision, check, event, prior, response, required, baseline=None, *, trace=None):
         version = session.get("operator_monitor_version", 0)
@@ -276,13 +308,16 @@ class OperatorMonitorAudit:
         candidates = arb.get("candidates", ())
         explore = active and session["response_operator_version"] >= 16
         probes = motion_probes(*trace, candidates) if explore else {}
-        sweeps = (sweep_probes(*trace, candidates, forks=session["response_operator_version"] >= 30)
+        sweeps = (sweep_probes(*trace, candidates, forks=session["response_operator_version"] >= 30,
+                               contacts=session["response_operator_version"] >= 37)
                   if active and session["response_operator_version"] >= 24 else {})
         for p in candidates:
             motion = probes.get(p["action"]["id"]) if motion_offer(p) else None
             require(("motion_probe" in p) == bool(motion) and encoded(motion) == encoded(p.get("motion_probe")),
                     "Motion probe lacks a reversible witness or changed its landing")
             wanted = probe(self.rows, event["before_ref"], p, context=context, sweeps=sweeps) if active else None
+            if active and session["response_operator_version"] >= 37:
+                wanted = check_release(p, wanted, self.deadlines, prior, arb["service_index"])
             require(("operator_probe" in p) == bool(wanted) and encoded(wanted) == encoded(p.get("operator_probe")),
                     "Detached operator probe, count or evidence")
         if active and session["response_operator_version"] >= 27 and "candidates" in arb:
@@ -329,6 +364,10 @@ class OperatorMonitorAudit:
         pairs = request_comparisons(decision, check, actual) if session["response_operator_version"] >= 19 else {}
         require(("window_comparisons" in check) == bool(pairs) and encoded(check.get("window_comparisons", {})) == encoded(pairs),
                 "Request feedback differs from its frozen comparison")
+        schedule = (check.get("intervention_feedback") or {}).get("schedule")
+        if active and session["response_operator_version"] >= 37 and schedule:
+            self.deadlines[prior["levels_completed"], event["action"]["id"]] = (
+                schedule["repeats"], schedule["eligible_at"])
         if actual["changed"] is None:
             self.rows.clear()
         else:

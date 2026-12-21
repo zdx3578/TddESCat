@@ -783,7 +783,9 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
                 trials=knowledge.trials,before=rec.before_ref)
             get(session_contract,"operator_monitor_version",0)===OPERATOR_MONITOR_VERSION &&
                 bind_operator_probes!(interventions,operator_monitor,rec.before_ref;
-                    trials=knowledge.trials,frame=last(obs.frames),index=operator_index)
+                    trials=knowledge.trials,frame=last(obs.frames),index=operator_index,
+                    delays=(ranked=decision.ranked,schedule=intervention_memory.primitive_schedule,
+                        level=obs.levels_completed,ordinal=count))
         end
         experiment_offers = if frozen
             NamedTuple[]

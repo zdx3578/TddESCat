@@ -194,7 +194,34 @@ def fork_offers(history, screen, trigger, group, ids, result):
                     result[aid].append(dict(evidence, landing=landing, remaining=0))
 
 
-def sweep_probes(history, screen, candidates, *, forks=False):
+def contact_offers(history, screen, ids, result, evidence, origin):
+    """A fresh straight track offers one contact test, with a measured inverse.
+
+    An identical exposure by itself says nothing about the track off its
+    observed origin. Require a new reachable intersection and, separately,
+    the actual landing before allowing another trigger.
+    """
+    exposure = evidence["sources"][-1]["event"]
+    trigger, box = evidence["trigger"], evidence["box"]
+    key = box[2:]
+    event, command, before, _ = history[-1]
+    if evidence["gap"]:
+        if event != exposure or box != origin:
+            return
+        for aid, step in role_probe(history, screen, key, ids-{trigger}).items():
+            if not step["visited"] and not _gap(evidence["track"]["area"], (*step["target"], *key)):
+                result[aid].append(dict(evidence, landing=step, remaining=0,
+                                        contact=dict(exposure=exposure, arrival=None)))
+    elif (trigger in ids and history[-2][0] == exposure and command[0] in range(1, 6)
+          and command[0] != trigger and before.unique[key] == origin):
+        step = role_probe(history[:-1], before, key, {command[0]}).get(command[0])
+        if step and not step["visited"] and step["target"] == box[:2]:
+            arrival = dict(event_id=event, id=command[0], approach=step)
+            result[trigger].append(dict(evidence, landing=None, remaining=0,
+                                        contact=dict(exposure=exposure, arrival=arrival)))
+
+
+def sweep_probes(history, screen, candidates, *, forks=False, contacts=False):
     ids = {p["action"]["id"] for p in candidates if motion_offer(p)}
     if not ids:
         return {}
@@ -216,7 +243,7 @@ def sweep_probes(history, screen, candidates, *, forks=False):
                 continue
             positions = [r[2].unique[key] for r in group]
             area = track["area"]
-            if len(set(positions)) < 2 or any(not _gap(area, p) for p in positions):
+            if any(not _gap(area, p) for p in positions):
                 continue
             box = screen.unique[key]
             outside = screen.cells(area).keys() - screen.cells(box).keys()
@@ -225,6 +252,10 @@ def sweep_probes(history, screen, candidates, *, forks=False):
             gap = _gap(area, box)
             sources = [dict(event=r[0], origin=p[:2]) for r, p in zip(group, positions)]
             evidence = dict(trigger=trigger, track=track, box=box, flash=markers[key], gap=gap, sources=sources)
+            if len(set(positions)) == 1:
+                if contacts:
+                    contact_offers(history, screen, ids, result, evidence, positions[0])
+                continue
             if gap == 0:
                 if trigger in ids:
                     result[trigger].append(dict(evidence, landing=None, remaining=0))
