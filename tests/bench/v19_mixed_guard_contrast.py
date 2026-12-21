@@ -6,7 +6,7 @@ domain, retain the order inside each port, and report changes in port order.
 No new causal, qualification or control credit is produced by this comparison.
 """
 import argparse
-from collections import Counter
+from collections import Counter, defaultdict
 from hashlib import sha256
 import json
 from pathlib import Path
@@ -86,7 +86,7 @@ def compare_ports(left, right, identity, *, strict_order):
                 aligned_order_sha256=hasher.hexdigest())
 
 
-def controls(decision, check, prediction, event, ordinals, guid):
+def controls(decision, check, prediction, event, ordinals, guid, groups=None):
     choice = decision["task_arbitration"]["choice"]
     uses = [c for c in decision["question_contracts"] if "control_use" in c]
     contracts = {c["question"]: c for c in uses}
@@ -94,6 +94,10 @@ def controls(decision, check, prediction, event, ordinals, guid):
     require(len(contracts) == len(uses) and sorted(contracts) == [x["question"] for x in reported]
             and choice["action"] == event["action"], "Inconsistent control receipt inventory")
     result = []
+    scopes = defaultdict(list)
+    for row in reported:
+        scopes[row["scope"]].append(row)
+    proofs = {}
     for row in reported:
         contract = contracts[row["question"]]
         use = contract["control_use"]
@@ -108,6 +112,29 @@ def controls(decision, check, prediction, event, ordinals, guid):
                 "Unbound control use")
         outcome = {k: row[k] for k in ("event", "scope", "question", "result", "ports", "status", "group",
                                         "source_outside", "replication_proof")}
+        unified = decision.get("unified_cognition_version") == 1
+        require(("proof_paths" in row) == unified, "Control evidence changed its source protocol")
+        if unified:
+            from scripts.v14_control_qualification import object_control_path
+            from scripts.v21_control_paths import control_proof_paths
+
+            peers = scopes[row["scope"]]
+            aliases = [q["question"] for q in peers]
+            audience = [contracts[q]["control_use"] for q in aliases]
+            compatible = all(a["definition"] == definition and a["ports"] == use["ports"]
+                             and q["result"] == row["result"] and q["ports"] == row["ports"]
+                             for a, q in zip(audience, peers, strict=True))
+            require(row["aliases"] == aliases and row["scope_conflict"] == (not compatible),
+                    "Control proof lost a scope member")
+            if row["scope"] not in proofs:
+                objects = [object_control_path(contracts[q], check, event) for q in aliases]
+                proofs[row["scope"]] = control_proof_paths(
+                    audience, objects, event, groups, check["action_object_unit"]["stability"]["rows"]
+                ) if compatible else []
+            paths = proofs[row["scope"]]
+            require(paths == row["proof_paths"] and bool(paths) is row["source_outside"],
+                    "Control evidence bound to another source")
+            outcome["proof_paths"] = paths
         require(control_digest(outcome) == row["evidence_ref"], "Unbound control result")
         admission = row["admitted"]
         if admission is not None:
@@ -171,7 +198,7 @@ def mixed_groups(view, run, decision, declarations, cell, frame, session):
     for key, claims in chosen.items():
         model = models[key]
         rule = view.struct(model[0], "JointMechanism", 11)
-        guard = view.struct(model[1], "GuardSearch", 9)
+        guard = view.count_guard(model, paired=decision.get("count_pair_version"))
         branches = [[component_atom(view, atom) for atom in branch] for branch in guard_sets(view, guard)]
         restored += mixed_proof(attempts[key], branches, claims, rule[0], cell, cells)
     return dict(groups=len(chosen), rows=sum(map(len, chosen.values())), restored=restored)
@@ -223,9 +250,10 @@ def sealed_steps(public, n):
         check = expand_effect_verdicts(check, declarations, decision_hash)
         require(len(declarations) == decision["query_composition"]["queries"], "Missing declarations")
         record_confirmation_group(groups, event, decision, check, lambda r: (events[r], None))
-        check_source_capability(1, groups, ref, dict(decision, effect_declarations=declarations), check)
+        check_source_capability(1, groups, ref, dict(decision, effect_declarations=declarations), check,
+                                derivations=session.get("origin_derivations_version", 0))
         previous = json.loads(blob(prior["response_blob"]))
-        chosen = controls(decision, check, prediction, event, ordinals, previous["guid"])
+        chosen = controls(decision, check, prediction, event, ordinals, previous["guid"], groups)
         mixed = mixed_groups(view, run, decision, declarations, cell, previous["frame"][-1], session)
         frozen = (a for f in forecasts for a in view.receipt_claims(view.named(f)["claims"]))
         ports, domains, seen, counts = {}, {}, set(), Counter()

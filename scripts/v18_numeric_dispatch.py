@@ -94,6 +94,33 @@ class DispatchGraph:
         require(self.type_name(number) == name and len(fields) == arity, "Unexpected dispatch record layout")
         return fields
 
+    def active_mechanism(self, ref):
+        # Checkpoint generations added marginal port conditions and then
+        # guard origins. Keep the original five-field archives readable.
+        _, tag, fields = self.node(ref, "struct")
+        require(self.type_name(tag) == "ActiveMechanism" and len(fields) in (5, 6),
+                "Unexpected active mechanism layout")
+        if len(fields) == 6:
+            ports = self.node(fields[5], "dict")
+            require(len(ports) == 3 and isinstance(ports[2], list), "Invalid marginal port conditions")
+        return fields
+
+    def count_guard(self, model, *, paired=False):
+        # fit_port_conditions! only admits joint rules. A single count
+        # effect cannot consume an independently fitted marginal.
+        if len(model) == 6:
+            require(not self.node(model[5], "dict")[2], "Marginal guard attached to a single count")
+        _, tag, guard = self.node(model[1], "struct")
+        # Port studies predate the origin vector. A paired comparison,
+        # however, was only introduced after both fields were present.
+        layouts = {(6, 10)} if paired else {(5, 9), (6, 9), (6, 10)}
+        require(self.type_name(tag) == "GuardSearch" and (len(model), len(guard)) in layouts,
+                "Unexpected count guard layout")
+        if len(guard) == 10:
+            for origin in self.vector(guard[9]):
+                self.named(origin)
+        return guard
+
     def vector(self, ref):
         _, _, dims, items, _ = self.node(ref, "array")
         require(isinstance(items, list) and dims == [len(items)], "Expected a dispatch vector")

@@ -221,7 +221,7 @@ def click_role(shape, point, local):
 
 def mechanism_ports(view, ref):
     """Recompute the published relation key and every port before binding or filtering."""
-    model = view.struct(ref, "ActiveMechanism", 5)
+    model = view.active_mechanism(ref)
     rule = view.struct(model[0], "JointMechanism", 11)
     click = None if rule[10] is None else view.struct(rule[10], "ClickBinding", 4)
     local = click is not None and click[2]
@@ -360,7 +360,7 @@ def inspect_candidates(view, knowledge, votes, decision, cells):
             if row is None:
                 continue
             require(ports == [row["channel"]], "Preflight used a different model or count channel")
-            guard = view.struct(model[1], "GuardSearch", 9)
+            guard = view.count_guard(model, paired=decision.get("count_pair_version"))
             alternatives = guard_sets(view, guard)
             require(len(alternatives) == row["guards"], "Changed guard inventory")
             probes = physical = 0
@@ -462,7 +462,7 @@ def dispatch_plan(view, forecasts, decision, groups, session):
                 "Missing or reassigned count demand")
         model = models.get(first["definition_version"])
         require(model and model[0] == choice["model"], "Reassigned active mechanism for dispatched count")
-        guard = view.struct(model[1], "GuardSearch", 9)
+        guard = view.count_guard(model, paired=decision.get("count_pair_version"))
         alternatives = guard_sets(view, guard)
         forms = len(view.vector(part["images"])) if part.get("images") is not None else 1
         require(row["forms"] == forms and row["guards"] == len(alternatives),

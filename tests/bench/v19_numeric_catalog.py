@@ -37,7 +37,7 @@ def inventory(graph, mechanisms):
                      work=0, largest_frontier=0, role_columns=0)
     for active in mechanisms:
         counts["models"] += 1
-        rule = graph.struct(graph.struct(active, "ActiveMechanism", 5)[0], "JointMechanism", 11)
+        rule = graph.struct(graph.active_mechanism(active)[0], "JointMechanism", 11)
         for effect in graph.vector(rule[2]):
             ref = graph.struct(effect, "EffectModel", 11)[9]
             if ref is None:
