@@ -1956,6 +1956,7 @@ def endpoint_port_matches(claim, q, edge):
     window, phase = q["window"], q["phase"]
     if window == "recovery":
         return phase == -1 and any(r["operand"] == operand and r["expected"] == expected
+                                   and (claim["kind"] != "joint_support" or r.get("independent") is q["independent"])
                                    for r in claim.get("recovery", ()))
     if operand[0] == "part":
         claim, operand = claim["claims"][operand[1] - 1], operand[2]
@@ -2041,13 +2042,50 @@ def checked_unbound_role(claim, q, result):
     return "unresolved"
 
 
-def recovery_question_vote(claim, q, result, before, boxes, raw, scoped):
+def joint_recovery_ports(claim, before):
+    """Derive recovery ownership once per trial, including missing and unbound peers."""
+    owners = Counter()
+    values = {}
+    absent = False
+    for index, part in enumerate(claim["claims"], 1):
+        cells, missing = part["cells"], part["missing"]
+        if (part["kind"] != "support_transform" or type(part["unbound"]) is not bool
+                or part["unbound"] != (not cells and not missing)
+                or part["known"] != len(cells)
+                or part["total"] != len(cells) + len(missing) + int(part["unbound"])):
+            raise ValueError("Joint recovery changed its role membership")
+        absent |= part["unbound"]
+        for j, (x, y) in enumerate([c[:2] for c in cells] + missing):
+            if (type(x) is not int or type(y) is not int or not 0 <= y < len(before)
+                    or not 0 <= x < len(before[y]) or before[y][x] != part["source_color"]
+                    or (index, x, y) in values):
+                raise ValueError("Joint recovery lost its original role or pixel")
+            owners[x, y] += 1
+            values[index, x, y] = j < len(cells)
+    if (claim["overlap"] != sorted([x, y] for (x, y), n in owners.items() if n > 1)
+            or claim["write_set"] != sorted(map(list, owners))):
+        raise ValueError("Joint recovery changed its shared writes")
+    return {(i, x, y): (before[y][x], known and not absent and owners[x, y] == 1)
+            for (i, x, y), known in values.items()}
+
+
+def recovery_question_vote(claim, q, result, before, boxes, raw, scoped, *, joint=None):
     """Reconstruct the final recovery reading from its own before-frame port."""
     operand=q["operand"]
     kind=claim["kind"]
     if result.get("observation_reason")=="unbound_action_role":
         return None
-    if operand[0]=="color" and kind=="support_transform":
+    if operand[0] == "part" and kind == "joint_support":
+        if (len(operand) != 3 or type(operand[1]) is not int or len(operand[2]) != 3
+                or operand[2][0] != "color" or any(type(x) is not int for x in operand[2][1:])):
+            raise ValueError("Invalid joint recovery port")
+        key = operand[1], *operand[2][1:]
+        if joint is None:
+            joint = joint_recovery_ports(claim, before)
+        if key not in joint:
+            raise ValueError("Joint recovery color is outside its original role")
+        expected, independent = joint[key]
+    elif operand[0]=="color" and kind=="support_transform":
         point=operand[1:]
         if point not in [cell[:2] for cell in claim["cells"]] and point not in claim["missing"]:
             raise ValueError("Recovery color is outside the frozen support")
@@ -2117,7 +2155,7 @@ def checked_endpoint_windows(decision, check, prediction, event, prior, response
         if known and frozen.get("endpoint-" + trial["key"]) != claim:
             raise ValueError("Endpoint expectation differs from the frozen prediction")
         results = {r["query_ref"]: r for r in responses.get(identity, {}).get("queries", ())}
-        joint_ports = None
+        joint_ports = recovery = None
         for q in trial.get("query_refs", ()):
             ref, operand, expected = q["query_ref"], q["operand"], q["expected"]
             window, phase = q["window"], q["phase"]
@@ -2163,8 +2201,10 @@ def checked_endpoint_windows(decision, check, prediction, event, prior, response
             if support and op[0] == "role":
                 question_vote = checked_unbound_role(claim, q, r)
             elif support_questions and window=="recovery" and continuous and aligned and 0<=stage<len(frames):
+                if claim["kind"] == "joint_support" and recovery is None:
+                    recovery = joint_recovery_ports(claim, before)
                 question_vote=recovery_question_vote(claim,q,r,before,at(-1),raw,
-                    trial.get("numeric_applicability","proven")=="proven")
+                    trial.get("numeric_applicability","proven")=="proven", joint=recovery)
             elif support and window != "recovery" and continuous and raw is not None and op[0] == "pixel" and r.get("observable") is True:
                 independent = expected is not None
                 if operand[0] == "part":
