@@ -1,6 +1,8 @@
 """Check prequential operator judgments against the earlier public prefix."""
 from fractions import Fraction
 
+from scripts.v21_motion_frontier import motion_offer, motion_probes
+
 from scripts.v20_target_audit import require
 from scripts.v21_receipt_dimensions import encoded
 from scripts.v21_response_clocks import phase_changes
@@ -169,15 +171,33 @@ class OperatorMonitorAudit:
         if active and session["response_operator_version"] >= 13:
             require(trace is not None, "Missing observation prefix for contrast review")
             context = contrast_context(*trace, rank_duration=session["response_operator_version"] >= 15)
-        for p in arb.get("candidates", ()):
+        candidates = arb.get("candidates", ())
+        explore = active and session["response_operator_version"] >= 16
+        probes = motion_probes(*trace, candidates) if explore else {}
+        for p in candidates:
+            motion = probes.get(p["action"]["id"]) if motion_offer(p) else None
+            require(("motion_probe" in p) == bool(motion) and encoded(motion) == encoded(p.get("motion_probe")),
+                    "Motion probe lacks a reversible witness or changed its landing")
             wanted = probe(self.rows, event["before_ref"], p, context=context) if active else None
             require(("operator_probe" in p) == bool(wanted) and encoded(wanted) == encoded(p.get("operator_probe")),
                     "Detached operator probe, count or evidence")
         comparison = arb.get("comparison") or {}
         require(("operator_experiment" in comparison) == (baseline is not None), "Unbound operator experiment")
+        motion = comparison.get("motion_experiment")
+        require("motion_experiment" not in comparison or explore and bool(motion), "Unlicensed motion experiment")
         if not expected:
             return
         frozen = judge(self.rows, decision["response_operator"])
+        if motion:
+            from scripts.v21_response_operator import forecast
+            old = motion["without"]["action"]
+            require(old["id"] in range(1, 6) and old != event["action"] and "motion_probe" in arb["choice"]
+                    and motion["changed_command"] is True and motion["changed_question"] is True
+                    and arb["choice"]["action"] == event["action"], "Detached motion comparison")
+            previous = forecast(trace[0], event["before_ref"], trace[1], (old["id"], -1, -1),
+                                version=session["response_operator_version"])
+            frozen["without_motion"] = dict(prediction=previous, judgment=judge(self.rows, previous),
+                                             unissued_outcome=None)
         if baseline is not None:
             trial = comparison["operator_experiment"]
             choice = arb["choice"]

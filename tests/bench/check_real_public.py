@@ -1092,8 +1092,16 @@ def frozen_offer_ranking(offers, ready, index, *, priority=(), compatible=False,
     order = sorted(range(len(keys)), key=lambda i: (-scores[i], -counts[keys[i]], keys[i]))
     review = checked_preserving_choice(rows, order, counts, leaders, offers, ready, arbitration) if protected else None
     winner = tuple(review["winner"]) if review else keys[order[0]]
+    motion = None
+    if (comparison and not review and not constraints and not start and not coverage
+            and not (schedule and schedule["due"]) and unit == "fair_service" and "motion_probe" in leaders[winner]):
+        from scripts.v21_motion_frontier import frontier_choice
+        tied = [keys[i] for i in order if scores[i] == scores[order[0]] and counts[keys[i]] == counts[winner]]
+        motion = frontier_choice(leaders, tied)
+        if motion:
+            winner = motion[0]
     if comparison and check_report:
-        reason = ("preserve_legal_commands" if winner != keys[order[0]] else
+        reason = ("unvisited_landing" if motion else "preserve_legal_commands" if winner != keys[order[0]] else
                   "only_in_service_domain" if len(order) == 1 else
                   "comparison_value" if scores[order[0]] != scores[order[1]] else
                   "distinct_service" if counts[winner] != counts[keys[order[1]]] else "action_key")
@@ -1112,6 +1120,8 @@ def frozen_offer_ranking(offers, ready, index, *, priority=(), compatible=False,
                 raise ValueError("Experimental deadline differs from the frozen starts or the selected planning ticket")
         if review:
             expected.update(preservation=review)
+        if motion:
+            expected["motion_experiment"] = motion[1]
         if experiment:
             annotation, report = experiment
             previous = ready

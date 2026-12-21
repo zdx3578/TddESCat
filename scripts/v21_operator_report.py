@@ -50,7 +50,7 @@ def support_bounds(grouped):
 def interventions(arb, action):
     comp = arb.get("comparison") or {}
     out = {}
-    for k in ("slot_experiment", "pulse_experiment", "permutation_experiment", "operator_experiment"):
+    for k in ("slot_experiment", "pulse_experiment", "permutation_experiment", "operator_experiment", "motion_experiment"):
         entry = comp.get(k)
         if entry is None:
             continue

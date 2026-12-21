@@ -125,19 +125,30 @@ function operator_contrast(rows,clocks,id,history)
 end
 
 function bind_operator_probes!(offers,memory,before;trials=nothing,frame=nothing,index=nothing)
-    trace=nothing
+    eligible(p)=p.reason=="sample_action_alternative" && isnothing(p.goal) && 1<=p.action["id"]<=5
+    offered=Set(p.action["id"] for p in offers if eligible(p))
+    isempty(offered) && return
+    rows=clocks=frontiers=nothing
+    if !isnothing(trials) && length(offered)>1 && length(trials)>=2
+        prefix=response_sources(trials,before,(first(offered),-1,-1);all_commands=true)
+        rows=response_timeline(trials,prefix,index)
+        frontiers=motion_probes(rows,frame,response_index!(index,frame),offered)
+    end
     for (i,p) in pairs(offers)
-        p.reason=="sample_action_alternative" && isnothing(p.goal) || continue
+        eligible(p) || continue
         id=p.action["id"]
+        if !isnothing(frontiers) && haskey(frontiers,id)
+            p=offers[i]=merge(p,(motion_probe=frontiers[id],))
+        end
         probe=operator_probe(memory,before,id)
         isnothing(probe) && continue
         if !isnothing(trials)
-            if isnothing(trace)
-                ids=response_sources(trials,before,(id,-1,-1);all_commands=true)
-                rows=response_timeline(trials,ids,index)
-                trace=(;rows,clocks=forecast_clocks(rows,frame,response_index!(index,frame)))
+            if isnothing(rows)
+                prefix=response_sources(trials,before,(id,-1,-1);all_commands=true)
+                rows=response_timeline(trials,prefix,index)
             end
-            contrast=operator_contrast(trace.rows,trace.clocks,id,probe.history)
+            isnothing(clocks) && (clocks=forecast_clocks(rows,frame,response_index!(index,frame)))
+            contrast=operator_contrast(rows,clocks,id,probe.history)
             probe=merge(probe,(;version=2,contrast))
         end
         offers[i]=merge(p,(operator_probe=probe,))
@@ -174,6 +185,13 @@ end
 
 function paired_operator_judgment(memory,contract,comparison,trials,frame,index)
     result=freeze_operator_judgment(memory,contract)
+    motion=get(something(comparison,(;)),:motion_experiment,nothing)
+    if !isnothing(motion)
+        previous=measured_response_operator(trials,contract.before,frame,motion.without.action,index)
+        previous.command!=contract.command && motion.changed_command || error("Unchanged motion experiment")
+        alternative=(;prediction=previous,judgment=freeze_operator_judgment(memory,previous),unissued_outcome=nothing)
+        result=merge(result,(without_motion=alternative,))
+    end
     exp=get(something(comparison,(;)),:operator_experiment,nothing)
     isnothing(exp) && return result
     # This is a pure prediction on the original input, with no simulated

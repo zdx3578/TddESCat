@@ -186,3 +186,51 @@ end
     rows[1].pattern.windows[1]=(alignment=:aligned,edits=zeros(UInt8,12))
     @test T.operator_contrast(rows,clocks,1,probe.history).witness==(event="p1",residual=0,extra=2)
 end
+
+@testset "同等服务中，实测往返可提出尚未到达的位置" begin
+    T=TddESCat
+    function picture(x)
+        a=zeros(UInt8,8,12)
+        a[4:5,x+1:x+2].=7
+        return a
+    end
+    function trial(i,id,left,right)
+        sample=(event_id="m$i",before_id="m$(i-1)",action=id,before=left,after=right)
+        return (;sample,action=Dict("id"=>id),effects=nothing)
+    end
+    a,b,c=picture.((4,2,6))
+    rows=NamedTuple[trial(1,1,a,b),trial(2,2,b,a)]
+    function options()
+        return NamedTuple[(source=:intervention,action=Dict("id"=>id),reason="sample_action_alternative",
+            question="x$id",ready=true,control=false,unit=:observation,unvisited=false,
+            comparison_scope="tied",goal=nothing) for id in 1:2]
+    end
+    function bind(trials)
+        opts=options()
+        T.bind_operator_probes!(opts,T.OperatorMonitor(),last(trials).sample.event_id;
+            trials,frame=last(trials).sample.after,index=IdDict())
+        return opts
+    end
+    ready=Set(("x1","x2"))
+    inputs=(;protect=true,compatible=true,enabled=true,remaining=12,experiment_deadline_version=1,
+        branches=Set{String}(),history=Set{String}(),coverage_start=false,scientific_domains=Dict())
+    rank(offers)=T.select_action_group(offers,ready,ready,0,inputs)
+    offers=bind(rows)
+    @test only(offers[1].motion_probe).visited && !only(offers[2].motion_probe).visited
+    @test only(offers[2].motion_probe).inverse=="m1"
+    @test rank(options()).choice.action["id"]==1
+    selected=rank(offers)
+    @test selected.choice==offers[2] && selected.comparison.reason==:unvisited_landing
+    @test selected.comparison.motion_experiment.without.action==Dict("id"=>1)
+    guess=T.freeze_response_operator(rows,"m2",a,offers[2].action)
+    judgment=T.paired_operator_judgment(T.OperatorMonitor(),guess,selected.comparison,rows,a,IdDict())
+    @test judgment.without_motion.prediction.command==(1,-1,-1)
+    @test isnothing(judgment.without_motion.unissued_outcome)
+    @test isnothing(T.motion_frontier(Dict((1,-1,-1)=>offers[1],(2,-1,-1)=>merge(offers[2],(;control=true))),
+        [(1,-1,-1),(2,-1,-1)]))
+    @test only(bind([rows;trial(3,2,a,c)])[2].motion_probe).target==(8,3)
+    for more in ([trial(3,2,a,a)], [trial(3,2,a,c),trial(4,1,c,a)], [trial(3,2,a,b)],
+            [trial(3,3,a,zeros(UInt8,8,12)),trial(4,4,zeros(UInt8,8,12),a)])
+        @test all(p->!hasproperty(p,:motion_probe),bind([rows;more]))
+    end
+end
