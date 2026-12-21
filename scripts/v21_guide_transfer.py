@@ -74,7 +74,7 @@ def guide_template(event, prior, response, decision):
                 seed=seed, marked=marked, keep=colors[seed].pop(), fill=colors[marked].pop(), symmetries=symmetries)
 
 
-def transfer_probes(templates, screen):
+def transfer_probes(templates, screen, *, same_command=False):
     constraints = defaultdict(list)
     for t in sorted(templates, key=lambda t: t["advance"]):
         slots, orders = _orders(t["shape"], t["hole"], t["symmetries"])
@@ -111,5 +111,8 @@ def transfer_probes(templates, screen):
         desired = values.pop()
         x, y, w, h, ink = box
         if ink != desired:
-            result[x+(w-1)//2, y+(h-1)//2] = dict(target=box, transfer=claims, desired=desired)
+            probe = dict(target=box, transfer=claims, desired=desired)
+            if same_command:
+                probe["same_command"] = True
+            result[x+(w-1)//2, y+(h-1)//2] = probe
     return result

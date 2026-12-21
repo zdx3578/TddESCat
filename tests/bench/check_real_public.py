@@ -1027,6 +1027,7 @@ def frozen_offer_ranking(offers, ready, index, *, priority=(), compatible=False,
         admissible = [p for p in admissible if (public_action_key(p["action"]), p["question"]) == start]
         coverage = set()
     experiment = None
+    shared_guides = {}
     if not constraints and mode is None and not start and not coverage and not (schedule and schedule["due"]):
         active = [p for p in admissible if p["question"] in selection]
         fresh_visual = active and all(
@@ -1054,6 +1055,18 @@ def frozen_offer_ranking(offers, ready, index, *, priority=(), compatible=False,
                         experiment = "slot_probes", "slot_experiment"
                     else:
                         tests = [p for p in eligible_round if "pulse_probe" in p]
+                        if not tests:
+                            for q in offers:
+                                probe = q.get("pulse_probe") or {}
+                                if (q["source"] == "intervention" and q["reason"] == "probe_visible_object"
+                                        and not q["control"] and q.get("ready") is True and isinstance(probe, dict)
+                                        and probe.get("same_command") is True and probe.get("transfer")):
+                                    shared_guides.setdefault(public_action_key(q["action"]), set()).add(q["question"])
+                            tests = [p for p in eligible_round if shared_guides and not p["control"]
+                                     and p["unit"] == "controlled_contrast" and p["action"]["id"] == 6
+                                     and (p["source"], p["reason"]) in {("relation", "probe_blocked_query"),
+                                                                       ("endpoint", "test_endpoint_transform")}
+                                     and public_action_key(p["action"]) in shared_guides]
                         if tests:
                             experiment = "pulse_probe", "pulse_experiment"
                 trial = ((arbitration or {}).get("comparison") or {}).get("operator_experiment")
@@ -1145,6 +1158,10 @@ def frozen_offer_ranking(offers, ready, index, *, priority=(), compatible=False,
                 version=1, without={k: alternative[k] for k in ("action", "question")},
                 changed_command=alternative["action"] != selected["action"],
                 changed_question=alternative["question"] != selected["question"])
+            if annotation == "pulse_probe" and shared_guides:
+                if reopened:
+                    raise ValueError("A shared click may not reopen an inactive question")
+                expected[report]["also_tests"] = sorted(shared_guides[winner])
             if reopened:
                 expected[report]["reopened"] = admitted
         if arbitration.get("comparison") != expected:

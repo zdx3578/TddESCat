@@ -190,9 +190,47 @@ class PulseProbe(unittest.TestCase):
         for sources in ([], [dict(t, game="other")], [dict(t, guid="other")], [dict(t, level=1)]):
             with self.assertRaises(ValueError):
                 verify_pulse_probes(session, applied, after, [], sources)
+        session.update(response_operator_version=28)
+        with self.assertRaises(ValueError):
+            verify_pulse_probes(session, applied, after, [], [t])
+        offer["pulse_probe"] = transfer_probes([t], Screen(scene), same_command=True)[48, 7]
+        verify_pulse_probes(session, applied, after, [], [t])
+        with self.assertRaises(ValueError):
+            verify_pulse_probes(dict(session, response_operator_version=27), applied, after, [], [t])
         offer["pulse_probe"]["transfer"][0]["marker"] = 6
         with self.assertRaises(ValueError):
             verify_pulse_probes(session, applied, after, [], [t])
+
+    def test_shared_click_keeps_original_ticket(self):
+        from tests.bench.check_real_public import frozen_offer_ranking
+
+        old = dict(source="base", action=dict(id=1), reason="uncovered", question="a", ready=True,
+                   unit="public_coverage", unvisited=True, comparison_scope="a", control=False)
+        cmd = dict(id=6, x=4, y=3)
+        trial = dict(old, source="relation", action=cmd, question="b", reason="probe_blocked_query",
+                     unit="controlled_contrast", subject=[dict(reopened=[])], comparison_scope="b")
+        guide = dict(old, source="intervention", action=cmd, reason="probe_visible_object", question="outside",
+                     unit="observation", pulse_probe=dict(transfer=[dict(advance="prior")], same_command=True))
+        record = dict(version=1, without=dict(action=old["action"], question="a"), changed_command=True,
+                      changed_question=True, also_tests=["outside"])
+        row = dict(action=[6, 4, 3], question="b", science=None, goal=None)
+        comparison = dict(scope="b", scopes=["b"], unit="fair_service", rows=[row], unknown=[[6, 4, 3]],
+                          winner=[6, 4, 3], reason="only_in_service_domain", pulse_experiment=record)
+        arb = dict(action_comparison_version=1, comparison=comparison)
+
+        def select(q, check=False, **kwargs):
+            return frozen_offer_ranking([old, trial, q, q], {"a", "b"}, 0,
+                                        arbitration=dict(arb, **kwargs), check_report=check)[0]
+
+        self.assertEqual(select(guide, True), trial)
+        self.assertEqual(select(dict(guide, ready=False)), old)
+        self.assertEqual(select(dict(guide, action=dict(cmd, y=4))), old)
+        self.assertEqual(select(dict(guide, pulse_probe=dict(transfer=[{}]))), old)
+        self.assertEqual(select(guide, coverage_start=True), old)
+        self.assertEqual(select(guide, history_continuations=["history"]), old)
+        for field, wrong in (("also_tests", ["b"]), ("without", dict(action=cmd, question="b"))):
+            with self.assertRaises(ValueError):
+                select(guide, True, comparison=dict(comparison, pulse_experiment=dict(record, **{field: wrong})))
 
     def test_repeated_effects_without_pulse(self):
         frame = [[0]*17 for y in range(12)] + [[9]*17]

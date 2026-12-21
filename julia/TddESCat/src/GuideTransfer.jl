@@ -107,7 +107,7 @@ function transfer_guides!(offers,templates,frame,boxes)
         target=get(selected,p.candidate.point,nothing)
         isnothing(target) && continue
         transfer=proposals[target]
-        probe=(;target,transfer,desired=first(transfer).desired)
+        probe=(;target,transfer,desired=first(transfer).desired,same_command=true)
         offers[i]=merge(p,(;pulse_probe=probe))
     end
 end

@@ -55,6 +55,23 @@ using Test,TddESCat
     @test rank(;pulse_experiments=false).choice==other
     @test rank(;coverage_start=true).choice==other
 
+    guide=merge(probe,(;question="held",pulse_probe=(;transfer=[(;advance="previous")],same_command=true)))
+    relation=merge(other,(;source=:relation,question="b",comparison_scope="b",action=probe.action,
+        reason="probe_blocked_query",subject=((;reopened=()),),unit=:controlled_contrast))
+    joint(q=guide,r=relation;kwargs...)=T.select_action_group(NamedTuple[other,r,q,q],ready,ready,0,merge(inputs,(;kwargs...)))
+    shared=joint()
+    @test shared.choice==relation && !shared.choice.control
+    @test shared.comparison.pulse_experiment.also_tests==["held"]
+    @test shared.comparison.pulse_experiment.without.action==other.action
+    @test joint(guide,merge(relation,(;source=:endpoint,reason="test_endpoint_transform"))).choice.source==:endpoint
+    @test joint(;pulse_experiments=false).choice==other
+    @test joint(;coverage_start=true).choice==other
+    @test joint(merge(guide,(;action=T.click_action((4,4))))).choice==other
+    @test joint(merge(guide,(;pulse_probe=(;transfer=guide.pulse_probe.transfer)))).choice==other
+    @test joint(merge(guide,(;ready=false))).choice==other
+    @test joint(guide,merge(relation,(;unit=:observation))).choice==other
+    @test joint(guide,merge(relation,(;control=true))).choice==other
+
     colored=copy(frame)
     colored[4:5,5:6].=8
     colored[end,end-1:end].=11
@@ -161,6 +178,7 @@ end
     end
     recovered=propose([t])
     @test [p.candidate.point for p in recovered]==[(48,7),(48,11),(56,7)]
+    @test all(p->p.pulse_probe.same_command,recovered)
     @test all(p->p.pulse_probe.desired==8 && only(p.pulse_probe.transfer).advance=="next",recovered)
     @test isempty(propose(NamedTuple[]))
     @test isempty(propose([t,merge(t,(;advance="other",keep=1,fill=3))]))

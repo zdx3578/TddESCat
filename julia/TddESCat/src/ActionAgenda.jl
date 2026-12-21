@@ -344,6 +344,26 @@ function recheck_front(offers,priority)
     return nothing
 end
 
+# Look up a second, independently grounded use of an already serviceable
+# command. A guide outside this round never acquires service or an extra vote.
+function transferred_contrasts(grouped,eligible_round)
+    tests=NamedTuple[]
+    shared=Dict{PublicActionKey,Vector{String}}()
+    for p in eligible_round
+        p.unit==:controlled_contrast && !p.control && p.action["id"]==6 || continue
+        (p.source==:relation && p.reason=="probe_blocked_query" ||
+            p.source==:endpoint && p.reason=="test_endpoint_transform") || continue
+        witnesses=get!(shared,action_key(p.action)) do
+            sort!(unique([q.question for q in grouped[action_key(p.action)] if
+                q.source==:intervention && q.reason=="probe_visible_object" && !q.control && q.ready &&
+                hasproperty(q,:pulse_probe) && hasproperty(q.pulse_probe,:transfer) &&
+                get(q.pulse_probe,:same_command,false)]))
+        end
+        isempty(witnesses) || push!(tests,p)
+    end
+    return tests,shared
+end
+
 function select_action_group(offers,ready_questions,service_ready,service_index,comparison_inputs)
     grouped=Dict{PublicActionKey,Vector{NamedTuple}}()
     for p in offers
@@ -377,6 +397,7 @@ function select_action_group(offers,ready_questions,service_ready,service_index,
     permutation_experiment=false
     slot_experiment=false
     pulse_experiment=false
+    shared_guides=nothing
     operator_experiment=false
     # Only a previously blocked, now measurable question can take this
     # turn. Protected continuations, deadlines and control retain priority.
@@ -407,6 +428,10 @@ function select_action_group(offers,ready_questions,service_ready,service_index,
                 end
                 if isempty(tests) && get(comparison_inputs,:pulse_experiments,true)
                     tests=filter(p->hasproperty(p,:pulse_probe),eligible_round)
+                    if isempty(tests) && isempty(get(comparison_inputs,:pulse_reopened,())) &&
+                            any(p->hasproperty(p,:pulse_probe) && hasproperty(p.pulse_probe,:same_command),offers)
+                        tests,shared_guides=transferred_contrasts(grouped,eligible_round)
+                    end
                     pulse_experiment=!isempty(tests)
                 end
                 if isempty(tests) && !isempty(get(comparison_inputs,:operator_reopened,()))
@@ -522,6 +547,9 @@ function select_action_group(offers,ready_questions,service_ready,service_index,
             trial=(;version=1,without=(;base.action,base.question),
                 changed_command=base.action!=leaders[winner].action,
                 changed_question=base.question!=leaders[winner].question)
+            if pulse_experiment && !isnothing(shared_guides)
+                trial=merge(trial,(also_tests=shared_guides[winner],))
+            end
             comparison=merge(comparison,permutation_experiment ? (permutation_experiment=trial,) :
                 slot_experiment ? (slot_experiment=trial,) : (pulse_experiment=trial,))
         end
