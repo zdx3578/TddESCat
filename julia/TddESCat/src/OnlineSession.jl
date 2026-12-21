@@ -1470,7 +1470,8 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
     if haskey(check_record,"operator_judgment") &&
             (!isnothing(window_construction_feedback) || !isnothing(request)) &&
             decision_record["response_operator"].version>=19
-        check_record["window_comparisons"]=compare_window_requests(decision_record,check_record)
+        construction_request=get(decision_record,"window_construction_request",nothing)
+        check_record["window_comparisons"]=compare_window_requests(request,construction_request,check_record)
     end
     execution_stage!("persist_check")
     if source_groups isa ReceiptSources

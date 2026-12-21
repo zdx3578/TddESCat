@@ -772,6 +772,14 @@ function request_sources(request)
 end
 
 function compare_window_requests(decision,check)
+    # Archived decisions contain the full arbitration. Live settlement retains
+    # only the dispatched request, passed directly into the same comparison.
+    review=response_field(get(decision,"task_arbitration",(;)),:window_history_review,nothing)
+    history_request=isnothing(review) ? nothing : response_field(review,:request)
+    return compare_window_requests(history_request,get(decision,"window_construction_request",nothing),check)
+end
+
+function compare_window_requests(history_request,construction_request,check)
     pairs=Dict{String,Any}()
     judgment=check["operator_judgment"]
     before=response_field(judgment,:before)
@@ -786,9 +794,9 @@ function compare_window_requests(decision,check)
         return (;version=1,owner,id,window,before,event,sources,before_outside=before ∉ sources,status)
     end
     history=get(check,"window_history_feedback",nothing)
+    isnothing(history)==isnothing(history_request) || error("Incomplete history request or feedback")
     if !isnothing(history)
-        review=response_field(decision["task_arbitration"],:window_history_review)
-        header=identify("history",response_field(review,:request),history)
+        header=identify("history",history_request,history)
         audit=response_field(judgment,:reviews)
         arm=only(r for r in response_field(audit,:decisions) if response_field(r,:cause)=="window_history_review")
         previous=response_field(audit,:alternatives)[response_field(arm,:slot)]
@@ -808,7 +816,8 @@ function compare_window_requests(decision,check)
     end
     construction=get(check,"window_construction_feedback",nothing)
     if !isnothing(construction)
-        request=decision["window_construction_request"]
+        request=construction_request
+        isnothing(request) && error("Missing construction request")
         header=identify("construction",request,construction)
         original=response_field(construction,:original)
         selected=response_field(construction,:selected)

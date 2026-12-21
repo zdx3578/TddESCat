@@ -283,6 +283,16 @@ end
     check=Dict{String,Any}("operator_judgment"=>judgment,"event_ref"=>"e",
         "window_history_feedback"=>feedback,"window_construction_feedback"=>construction)
     pairs=T.compare_window_requests(decision,check)
+    choice=(;action=6,source="frozen",question="new",control=false)
+    ticket=T.receipt_dispatch_inputs(decision,"digest","prior",nothing,choice)
+    @test !haskey(ticket.decision_record,"task_arbitration")
+    dispatched=ticket.decision_record["window_construction_request"]
+    @test T.compare_window_requests(ticket.window_history_request,dispatched,check)==pairs
+    @test_throws ErrorException T.compare_window_requests(nothing,dispatched,check)
+    @test_throws ErrorException T.compare_window_requests(merge(hist,(;id="detached")),dispatched,check)
+    @test_throws ErrorException T.compare_window_requests(hist,nothing,check)
+    @test_throws ErrorException T.compare_window_requests(hist,dispatched,
+        merge(check,Dict("window_history_feedback"=>nothing)))
     old=pairs["history"]
     @test !old.before_outside && old.baseline.command==(6,0,0) && old.selected.command==(6,1,1)
     @test old.consequence.edits==12 && !old.consequence.changed && isnothing(old.unissued_outcome)
