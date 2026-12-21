@@ -232,7 +232,10 @@ def checked_late_goal_commands(decision, prior, ordinary, extra, verified_goal_b
         _, x, y = key
         require(set(action) == {"id", "x", "y"} and all(natural(i) for i in key)
                 and x < 64 and y < 64 and y < len(frame) and x < len(frame[y])
-                and candidate["reason"] == "uncovered" and not candidate["projected_sources"]
+                # Both outcomes deny a projection. The latter records that a
+                # click model could not be bound, even on a legal coordinate.
+                and candidate["reason"] in ("uncovered", "click_role_unproved")
+                and not candidate["projected_sources"]
                 and not candidate["projection_conflicts"] and not candidate["relation_reads"],
                 "Late goal command lacks a legal, unqualified current coordinate")
         pigment, cells = next((color, cells) for color, cells in groups if (x, y) in cells)
@@ -241,7 +244,7 @@ def checked_late_goal_commands(decision, prior, ordinary, extra, verified_goal_b
         additions.append(dict(action=action, before=decision["before_ref"], level=prior["levels_completed"],
                               goals=bound[key]["goals"], continuation=bound[key]["continuation"],
                               pigment=pigment, component_size=len(cells), role="unselected_probe",
-                              object_continuity=None, authorization=None))
+                              refusal=candidate["reason"], object_continuity=None, authorization=None))
     return additions
 
 

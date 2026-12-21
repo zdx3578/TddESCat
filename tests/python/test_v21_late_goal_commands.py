@@ -36,6 +36,23 @@ class LateGoalCommands(unittest.TestCase):
         self.assertIsNone(row["object_continuity"])
         self.assertIsNone(row["authorization"])
 
+    def test_unproved_click_role_remains_unqualified(self):
+        probe = self.decision["candidates"][-1]
+        probe["reason"] = "click_role_unproved"
+        row, = self.replay(self.decision)["late_goal_commands"]
+        self.assertEqual((row["refusal"], row["role"]), ("click_role_unproved", "unselected_probe"))
+        self.assertIsNone(row["object_continuity"])
+        self.assertIsNone(row["authorization"])
+        for change in (dict(reason="published_joint_effects"), dict(reason="click_role_unproved,uncovered"),
+                       dict(projected_sources=["foreign"]), dict(relation_reads=["unbound"]),
+                       dict(projection_conflicts=["other"])):
+            d = deepcopy(self.decision)
+            d["candidates"][-1].update(change)
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                self.replay(d)
+        with self.assertRaises(ValueError):
+            self.replay(self.decision, bindings=())
+
     def test_original_checks_remain_strict(self):
         with self.assertRaises(ValueError):
             self.replay(self.decision, bindings=())
