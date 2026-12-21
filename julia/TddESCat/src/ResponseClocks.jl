@@ -92,7 +92,7 @@ function predicted_tick(loss)
     return isnothing(result) ? nothing : (;result.next,period=nothing,result.rate)
 end
 
-function forecast_clocks(rows,frame,screen)
+function forecast_clocks(rows,frame,screen;rank_duration=true)
     clocks=NamedTuple[]
     seen=Set{NTuple{5,Int}}()
     for row in Iterators.reverse(rows),face in sort!(collect(keys(row.ticks)))
@@ -114,7 +114,7 @@ function forecast_clocks(rows,frame,screen)
             current=left
         end
         full=length(loss)==length(rows) && current[axis]==size(frame,k<=2 ? 2 : 1)
-        (;signal,stroke)=stroke_prediction(reverse!(loss),full ? current[axis] : nothing)
+        (;signal,stroke)=stroke_prediction(reverse!(loss),full ? current[axis] : nothing;rank_duration)
         isnothing(signal) && continue
         signal.next<=b[axis] || continue
         writes=ResponseWrite[]
@@ -174,9 +174,9 @@ function phase_prediction(rows,frame,command)
         phases=response_phases(last(rows).pattern))
 end
 
-function transfer_response!(parts,rows,frame,command,index)
+function transfer_response!(parts,rows,frame,command,index;rank_duration=true)
     isempty(rows) && return (;scope=String[],phase=nothing)
-    clocks=forecast_clocks(rows,frame,response_index!(index,frame))
+    clocks=forecast_clocks(rows,frame,response_index!(index,frame);rank_duration)
     resolved=Set(response_face(p.box,p.edge) for p in clocks)
     filter!(p->p.kind!="strip" || response_face(p.box,p.edge) ∉ resolved,parts)
     phase=phase_prediction(rows,frame,command)

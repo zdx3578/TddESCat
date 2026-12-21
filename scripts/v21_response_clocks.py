@@ -47,7 +47,7 @@ def next_tick(loss):
     return None
 
 
-def predict_clocks(history, screen, *, integral=False):
+def predict_clocks(history, screen, *, integral=False, rank_duration=False):
     predicted, seen = [], set()
     for _, _, before, after in reversed(history):
         ticks = after.ticks
@@ -75,7 +75,7 @@ def predict_clocks(history, screen, *, integral=False):
                 from scripts.v21_stroke_clocks import predict
                 extent = len(screen.pixels) if k > 2 else len(screen.pixels[0])
                 full = len(loss) == len(history) and last[axis] == extent
-                result, extra["stroke"] = predict(loss, extent if full else None)
+                result, extra["stroke"] = predict(loss, extent if full else None, rank_duration=rank_duration)
             else:
                 result = next_tick(loss)
             if not result:
@@ -138,13 +138,13 @@ def phase_prediction(history, screen, command, *, spatial=False):
                 phases=windows)
 
 
-def extend(parts, history, screen, command, *, spatial=False, integral=False):
+def extend(parts, history, screen, command, *, spatial=False, integral=False, rank_duration=False):
     if not 1 <= command[0] <= 6:
         return dict(scope=[], phase=None)
     for _, _, a, b in history:
         if b.ticks is None:
             b.ticks = trace(a, b)
-    clocks = predict_clocks(history, screen, integral=integral)
+    clocks = predict_clocks(history, screen, integral=integral, rank_duration=rank_duration)
     active = {face(p["box"], p["edge"]) for p in clocks}
     parts[:] = [p for p in parts if p["kind"] != "strip" or face(p["box"], p["edge"]) not in active]
     phase = phase_prediction(history, screen, command, spatial=spatial)

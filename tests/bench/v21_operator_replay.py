@@ -56,6 +56,15 @@ def verify(public, rows, last_command):
                 counts["companions"] += 1
                 counts["uncoupled_" + baseline["status"] + "_to_" + row["check"]["status"]] += 1
             require(encoded(baseline) == encoded(row["companion_removed"]), "Invalid motion companion ablation")
+        if prediction["version"] >= 15:
+            baseline = None
+            if any((p.get("exposure", p).get("stroke") or {}).get("ranking") for p in prediction["parts"]):
+                previous = forecast(history.history, event["before_ref"], Screen(prior["frame"][-1]),
+                                    tuple(prediction["command"]), version=14)
+                baseline = settle(previous, event, prior, response)
+                counts["duration_rankings"] += 1
+                counts["unranked_" + baseline["status"] + "_to_" + row["check"]["status"]] += 1
+            require(encoded(baseline) == encoded(row["duration_removed"]), "Invalid duration ablation")
         session = dict(response_operator_version=prediction["version"])
         decision = dict(query_batch=dict(transfer=False), response_operator=prediction)
         check = dict(response_operator=row["check"])

@@ -23,6 +23,19 @@ class WholeStroke(unittest.TestCase):
         self.assertEqual((model["lower"], model["upper"], model["original"], outcome[0]), (30, 30, 3, 2))
         self.assertIsNone(predict([1, 2], None)[1])
 
+    def test_rank_only_nonintegral_extrapolations_with_a_unique_shortest_repeat(self):
+        for loss, n, answer in (([1, 2, 1, 1]*2, 50, 2), ([1, 1, 0, 1, 1, 1], 80, 1)):
+            old, baseline = predict(loss, 64)
+            point, model = predict(loss, 64, rank_duration=True)
+            self.assertNotIn("ranking", baseline)
+            self.assertEqual(model["ranking"]["duration"], n)
+            self.assertEqual((model["original"], point[0]), (old[0], answer))
+            self.assertNotEqual(model["least"], model["most"])
+            self.assertTrue(model["changed"])
+        point, model = predict([0, 1, 0, 1, 0], 64, rank_duration=True)
+        self.assertIsNone(model["ranking"])
+        self.assertEqual(point, (1, 2, None))
+
     def test_residual_changes_leave_the_permutation_in_place(self):
         def board(colors, loss):
             frame = [[0]*9 for _ in range(6)]

@@ -63,24 +63,24 @@ def calibration(rows):
                 public_brier=float(a/paired) if paired else None, conditioned_brier=float(b/paired) if paired else None)
 
 
-def contrast_context(history, screen):
+def contrast_context(history, screen, *, rank_duration=False):
     """Build the historical scan once and only if a legal pair actually occurs."""
     from functools import cache
 
     @cache
     def read():
-        return contrasts(history, screen)
+        return contrasts(history, screen, rank_duration=rank_duration)
     return read
 
 
-def contrasts(history, screen):
+def contrasts(history, screen, *, rank_duration=False):
     """Reconstruct suffixes from successive raw images, including zero ticks."""
     from scripts.v21_response_clocks import predict_clocks, trace
 
     for _, _, before, after in history:
         if after.ticks is None:
             after.ticks = trace(before, after)
-    return history, predict_clocks(history, screen, integral=True)
+    return history, predict_clocks(history, screen, integral=True, rank_duration=rank_duration)
 
 
 def contrast(trace, aid, rate):
@@ -168,7 +168,7 @@ class OperatorMonitorAudit:
         context = None
         if active and session["response_operator_version"] >= 13:
             require(trace is not None, "Missing observation prefix for contrast review")
-            context = contrast_context(*trace)
+            context = contrast_context(*trace, rank_duration=session["response_operator_version"] >= 15)
         for p in arb.get("candidates", ()):
             wanted = probe(self.rows, event["before_ref"], p, context=context) if active else None
             require(("operator_probe" in p) == bool(wanted) and encoded(wanted) == encoded(p.get("operator_probe")),

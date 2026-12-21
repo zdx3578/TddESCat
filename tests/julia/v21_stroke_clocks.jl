@@ -61,3 +61,23 @@ end
     alien[1,:].=0
     @test isnothing(T.permutation_clock(rows,alien,(;faces=Dict()),(;face=(1,9,0,1,7),value=0)))
 end
+
+@testset "不完整的周期与整条可分辨的短周期按假设分开" begin
+    T=TddESCat
+    for extent in 1:40, lower in 1:40, upper in lower:40
+        values=[n÷gcd(n,extent) for n in lower:upper]
+        best=minimum(values)
+        winners=findall(==(best),values).+lower.-1
+        @test T.shortest_stroke((;extent,lower,upper))==
+            (;duration=length(winners)==1 ? only(winners) : nothing,denominator=best)
+    end
+    for (loss,expected,n) in (([1,2,1,1,1,2,1,1],2,50),([1,1,0,1,1,1],1,80))
+        result=T.stroke_prediction(loss,64)
+        old=T.stroke_prediction(loss,64;rank_duration=false)
+        @test result.stroke.least<result.stroke.most && result.stroke.changed
+        @test result.signal.next==expected && result.stroke.ranking.duration==n
+        @test old.signal.next==result.stroke.original && old.signal.next!=expected
+    end
+    replay=T.stroke_prediction([0,1,0,1,0],64)
+    @test isnothing(replay.stroke.ranking) && replay.signal.next==1 && replay.signal.period==2
+end

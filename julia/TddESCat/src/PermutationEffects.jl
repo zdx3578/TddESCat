@@ -212,7 +212,7 @@ end
 # Reconstruct a separate exposure sequence for the residual strip. Rows
 # with no image change have no demonstrated permutation. Stop at the first
 # unexplained edit and keep the board law even if timing is unresolved.
-function permutation_clock(rows,frame,screen,tick)
+function permutation_clock(rows,frame,screen,tick;rank_duration=true)
     k=first(tick.face)
     axis=k<=2 ? 3 : 4
     box=get(screen.faces,tick.face,nothing)
@@ -240,7 +240,7 @@ function permutation_clock(rows,frame,screen,tick)
         current=left
     end
     extent=current[axis]==size(frame,k<=2 ? 2 : 1) ? current[axis] : nothing
-    (;signal,stroke)=stroke_prediction(reverse!(loss),extent)
+    (;signal,stroke)=stroke_prediction(reverse!(loss),extent;rank_duration)
     n=length(loss)==1 ? only(loss) : isnothing(signal) ? nothing : signal.next
     !isnothing(n) && n>box[axis] && (n=nothing)
     writes=ResponseWrite[]
@@ -252,7 +252,7 @@ function permutation_clock(rows,frame,screen,tick)
         exposure=(;sources=reverse!(sources),loss,signal,stroke))
 end
 
-function permutation_response!(parts,rows,frame,command,index)
+function permutation_response!(parts,rows,frame,command,index;rank_duration=true)
     command[1]==6 && !isempty(rows) || return nothing
     # Preserve the existing read-order comparison on isolated rings.
     any(p->p.kind=="cycle" && p.mode=="copy",parts) && return nothing
@@ -266,7 +266,7 @@ function permutation_response!(parts,rows,frame,command,index)
     end
     next=NamedTuple[(;kind="permutation",mode="copy",shape,ring,shift,colors,sources,binding,writes)]
     if !isnothing(tick)
-        clock=permutation_clock(rows,frame,response_index!(index,frame),tick)
+        clock=permutation_clock(rows,frame,response_index!(index,frame),tick;rank_duration)
         isnothing(clock) && return nothing
         push!(next,clock)
     end

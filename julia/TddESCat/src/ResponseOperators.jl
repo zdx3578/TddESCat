@@ -1,7 +1,7 @@
 # Observational hypotheses for the next FINAL public image. Never a
 # control grant. The primitive programs are proposed from actual edits and
 # rebound on current components. Preserve every earlier counterexample.
-const RESPONSE_OPERATOR_VERSION=14
+const RESPONSE_OPERATOR_VERSION=15
 const ResponseBox=NTuple{5,Int} # screen x, y, width, height, colour
 const ResponseWrite=NTuple{4,Int} # x, y, old, new
 
@@ -450,7 +450,7 @@ include("PermutationEffects.jl")
 include("ContactGuards.jl")
 include("OperatorMonitor.jl")
 
-function freeze_response_operator(trials,before,frame,action;route=true,contacts=true,companions=true,index=IdDict())
+function freeze_response_operator(trials,before,frame,action;route=true,contacts=true,companions=true,rank_duration=true,index=IdDict())
     command=action_key(action)
     prefix=response_sources(trials,before,command;all_commands=true)
     ids=filter(i->action_key(trials[i].action)==command,prefix)
@@ -460,9 +460,9 @@ function freeze_response_operator(trials,before,frame,action;route=true,contacts
         push!(parts,(kind="same_image",mode="hold",writes=ResponseWrite[]))
     end
     rows=response_timeline(trials,prefix,index)
-    (;scope,phase)=transfer_response!(parts,rows,frame,command,index)
+    (;scope,phase)=transfer_response!(parts,rows,frame,command,index;rank_duration)
     rigid_programs!(parts,rows,frame,command,index)
-    evidence=permutation_response!(parts,rows,frame,command,index)
+    evidence=permutation_response!(parts,rows,frame,command,index;rank_duration)
     if !isnothing(evidence)
         scope=evidence
         phase=nothing

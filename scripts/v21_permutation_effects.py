@@ -173,7 +173,7 @@ def propose(history, current, command, *, independent=False, lattice=False):
     return None
 
 
-def exposure(history, screen, key, color, *, lattice=False):
+def exposure(history, screen, key, color, *, lattice=False, rank_duration=False):
     from scripts.v21_stroke_clocks import predict
 
     edge = key[0]
@@ -200,7 +200,7 @@ def exposure(history, screen, key, color, *, lattice=False):
     sources = [r for r, _ in trace_rows]
     loss = [d for _, d in trace_rows]
     size = len(screen.pixels) if edge > 2 else len(screen.pixels[0])
-    simple, stroke = predict(loss, size if size == current[axis] else None)
+    simple, stroke = predict(loss, size if size == current[axis] else None, rank_duration=rank_duration)
     signal = dict(zip(("next", "period", "rate"), simple, strict=True)) if simple else None
     n = loss[0] if len(loss) == 1 else simple[0] if simple else None
     if n is not None and n > box[axis]:
@@ -208,7 +208,7 @@ def exposure(history, screen, key, color, *, lattice=False):
     return n, dict(sources=sources, loss=loss, signal=signal, stroke=stroke)
 
 
-def extend(parts, history, screen, command, *, independent=False, lattice=False):
+def extend(parts, history, screen, command, *, independent=False, lattice=False, rank_duration=False):
     if any(p["kind"] == "cycle" and p["mode"] == "copy" for p in parts):
         return None
     result = propose(history, screen, command, independent=independent, lattice=lattice)
@@ -228,7 +228,7 @@ def extend(parts, history, screen, command, *, independent=False, lattice=False)
             return None
         extra = {}
         if independent:
-            n, extra["exposure"] = exposure(history, screen, key, color, lattice=lattice)
+            n, extra["exposure"] = exposure(history, screen, key, color, lattice=lattice, rank_duration=rank_duration)
         mode = "unknown" if n is None else "advance" if n else "hold"
         replacement.append(dict(kind="strip", box=box, edge=edge, size=n, color=color, mode=mode,
                                 writes=screen.paint(section(box, edge, n), color) if n else [], **extra))
