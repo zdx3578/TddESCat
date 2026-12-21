@@ -95,6 +95,39 @@ function slot_tick(r,residual)
     return length(matches)==1 ? only(matches) : missing
 end
 
+# Multiple complete lines can move in one action. Include unchanged
+# positions and gaps between groups. Compare concatenation (end feeds the
+# next line) with synchronous rotation (end feeds its own line). The latter
+# uses an interleaving and a stride divisible by the number of lines.
+function parallel_slot_motions(r,points,moved)
+    options=Tuple{Vector{Pixel},Int}[]
+    length(moved)>=4 || return options
+    for axis in 1:2
+        other=3-axis
+        counts=Dict{Int,Int}()
+        for p in moved
+            counts[p[other]]=get(counts,p[other],0)+1
+        end
+        n=length(counts)
+        n>=2 && minimum(values(counts))>=2 || continue
+        sites=filter(p->haskey(counts,p[other]),points)
+        cols=length(sites)÷n
+        cols>=3 && cols*n==length(sites) || continue
+        sort!(sites;by=p->(p[other],p[axis]))
+        all(i->sites[i][other]==sites[(i-1)÷cols*cols+1][other] &&
+            sites[i][axis]==sites[mod1(i,cols)][axis],eachindex(sites)) || continue
+        # A single ordered ring implements both families of transformations.
+        for (ring,stride) in ((sites,1),(vec(permutedims(reshape(sites,cols,n))),n))
+            before=[response_at(r.before,p) for p in ring]
+            after=[response_at(r.after,p) for p in ring]
+            for k in slot_shifts(before,after)
+                iszero(k%stride) && push!(options,(ring,k))
+            end
+        end
+    end
+    return unique!(options)
+end
+
 function fit_permutation(r)
     length(r.edits)>=2 || return nothing
     fixed=Set(b[1:4] for b in r.right.boxes)
@@ -109,17 +142,20 @@ function fit_permutation(r)
         moved=[p for p in points if response_at(r.before,p)!=response_at(r.after,p)]
         ring=slot_contour(points,moved)
         isempty(ring) && (ring=lattice_contour(points,moved))
-        isempty(ring) && continue
-        before=[response_at(r.before,p) for p in ring]
-        after=[response_at(r.after,p) for p in ring]
-        shifts=slot_shifts(before,after)
-        isempty(shifts) && continue
+        motions=Tuple{Vector{Pixel},Int}[]
+        if !isempty(ring)
+            before=[response_at(r.before,p) for p in ring]
+            after=[response_at(r.after,p) for p in ring]
+            append!(motions,((ring,k) for k in slot_shifts(before,after)))
+        end
+        isempty(motions) && (motions=parallel_slot_motions(r,points,moved))
+        isempty(motions) && continue
         covered=Set((x+dx,y+dy) for (x,y) in moved for dx in 0:shape[1]-1 for dy in 0:shape[2]-1)
         residual=[w for w in r.edits if w[1:2] ∉ covered]
         tick=slot_tick(r,residual)
         ismissing(tick) && continue
         isnothing(found) || return nothing
-        found=(;shape,ring,shifts,tick)
+        found=(;shape,motions,tick)
     end
     return found
 end
@@ -130,7 +166,7 @@ function permutation_law(rows,current)
     # Use all same-command receipts, including prior contradictions. A new
     # preimage can disambiguate shifts that had agreed on repeated colours.
     model=nothing
-    shifts=Int[]
+    motions=Tuple{Vector{Pixel},Int}[]
     for r in rows
         law=get!(r.inferred,:permutation) do
             fit_permutation(r)
@@ -138,19 +174,20 @@ function permutation_law(rows,current)
         isnothing(law) && return nothing
         if isnothing(model)
             model=law
-            shifts=copy(law.shifts)
+            motions=copy(law.motions)
         else
-            law.shape==model.shape && law.ring==model.ring || return nothing
+            law.shape==model.shape || return nothing
             if !isnothing(law.tick)
                 !isnothing(model.tick) && !same_tick(law.tick,model.tick) && return nothing
                 model=law
             end
-            intersect!(shifts,law.shifts)
-            isempty(shifts) && return nothing
+            intersect!(motions,law.motions)
+            isempty(motions) && return nothing
         end
     end
-    length(shifts)==1 || return nothing
-    all(p->any(b->b[1:4]==(p...,model.shape...),current.boxes),model.ring) || return nothing
+    length(motions)==1 || return nothing
+    ring,shift=only(motions)
+    all(p->any(b->b[1:4]==(p...,model.shape...),current.boxes),ring) || return nothing
     # A zero residual may be a hold only on the same observable face.
     if !isnothing(model.tick)
         for r in rows
@@ -160,7 +197,7 @@ function permutation_law(rows,current)
         end
     end
     tick=isnothing(model.tick) ? nothing : (face=model.tick.face,value=model.tick.value)
-    return (;model.shape,model.ring,shift=only(shifts),tick)
+    return (;model.shape,ring,shift,tick)
 end
 
 function translated_actuator(r,frame,command)
@@ -183,6 +220,28 @@ function slot_histories(rows)
     return [(k,groups[k]) for k in sort!(collect(keys(groups))) if any(r->!isempty(r.edits),groups[k])]
 end
 
+# Two congruent actuators can lie at repeated stations of the SAME
+# multi-line support. Require the translation to preserve a measured edge
+# incident to their lines. A repeated glyph alone is not sufficient.
+function parallel_actuator(law,key,command)
+    (;ring,shift,shape)=law
+    offset=command[2:3].-key[2:3]
+    for axis in 1:2
+        other=3-axis
+        issorted(ring;by=p->(p[other],p[axis])) || continue
+        n=length(unique(p[other] for p in ring))
+        n>=2 && length(ring)>=3n || continue
+        order=Dict(p=>i for (i,p) in pairs(ring))
+        for (i,p) in pairs(ring)
+            0<=key[other+1]-p[other]<shape[other] || continue
+            t=get(order,p.+offset,0)
+            iszero(t) && continue
+            ring[mod1(i+shift,length(ring))].+offset==ring[mod1(t+shift,length(ring))] && return true
+        end
+    end
+    return false
+end
+
 function propose_permutation(rows,frame,command,index;transfer=true)
     command[1]==6 || return nothing
     current=response_index!(index,frame)
@@ -198,15 +257,18 @@ function propose_permutation(rows,frame,command,index;transfer=true)
         isnothing(law) && continue
         offset=command[2:3].-key[2:3]
         shifted=Pixel[p.+offset for p in law.ring]
-        all(p->any(b->b[1:4]==(p...,law.shape...),current.boxes),shifted) || continue
+        translated=all(p->any(b->b[1:4]==(p...,law.shape...),current.boxes),shifted)
+        translated || parallel_actuator(law,key,command) || continue
         all(r->translated_actuator(r,frame,command),previous) || continue
-        push!(candidates,(;rule=merge(law,(ring=shifted,)),previous))
+        rule=translated ? merge(law,(ring=shifted,)) : law
+        push!(candidates,(;rule,previous,translated))
     end
     isempty(candidates) && return nothing
     rule=first(candidates).rule
     all(c->c.rule==rule,candidates) || return nothing
     sources=[r.event_id for c in candidates for r in c.previous]
-    return (;rule...,sources,binding="translated")
+    binding=all(c->c.translated,candidates) ? "translated" : "parallel_station"
+    return (;rule...,sources,binding)
 end
 
 # Reconstruct a separate exposure sequence for the residual strip. Rows

@@ -68,3 +68,46 @@ class PermutationEffects(unittest.TestCase):
         key, _, color = law[-1]
         self.assertEqual(exposure(history, frames[-1], key, color, lattice=True)[1]["loss"], [1, 0, 1])
         self.assertEqual(forecast(history, "2", frames[-1], (6, 0, 0), version=11)["parts"][0]["ring"], ring)
+
+    def test_parallel_lines_disambiguate_wrap_by_another_observation(self):
+        from scripts.v21_permutation_effects import hypotheses, parallel_orders, witnessed
+
+        sites = tuple((x, y) for y in (2, 7) for x in (2, 4, 8, 10))
+
+        def frame(values):
+            pixels = [[0]*13 for _ in range(11)]
+            for (x, y), c in zip(sites, values, strict=True):
+                pixels[y][x] = c
+            for y in (2, 3, 7, 8):
+                pixels[y][0] = 8
+            return Screen(pixels)
+
+        first = [1, 2, 3, 4, 1, 5, 6, 7]
+        second = first[1:] + first[:1]
+        a, b, c = frame(first), frame(second), frame(second[1:] + second[:1])
+        together = frame(second[1:4]+second[:1]+second[5:]+second[4:5])
+        key = (6, 0, 2)
+        r, s, t = ("a", key, a, b), ("b", key, b, c), ("c", key, b, together)
+        flags = dict(independent=True, lattice=True, parallel=True)
+        self.assertFalse(hypotheses(a, b, lattice=True))
+        self.assertEqual(len(hypotheses(a, b, lattice=True, parallel=True)), 2)
+        self.assertIsNone(witnessed([r], b, **flags))
+        self.assertEqual(witnessed([r, s], c, **flags)[1:3], (sites, 7))
+        self.assertEqual(witnessed([r, t], together, **flags)[2], 6)
+        self.assertIsNone(witnessed([r, s, t], c, **flags))
+        self.assertEqual(propose([r, s], c, (6, 0, 7), **flags)[1:], (["a", "b"], "parallel_station"))
+        self.assertIsNone(propose([r, s], c, (6, 0, 8), **flags))
+        self.assertFalse(list(parallel_orders(sites[1:], sites[1:])))
+        self.assertFalse(list(parallel_orders(sites, sites[:5])))
+
+    def test_uncovered_projection_preserves_colour_membership(self):
+        from scripts.v21_permutation_plans import uncovered_projections, transverse_masks
+
+        ring = [(x, y) for y in (2, 7) for x in (2, 4, 8, 10)]
+        plan = dict(status="unreachable", laws=[dict(ring=ring)], start=[(4, 5), (8, 9)], targets=[(8, 9), (4, 5)])
+        self.assertFalse(uncovered_projections(plan, 0))
+        plan["classes"] = [dict(start=[p], targets=[q]) for p, q in zip(plan["start"], plan["targets"])]
+        self.assertEqual(uncovered_projections(plan, 0), {4, 8})
+        self.assertFalse(uncovered_projections(dict(plan, status="limited"), 0))
+        self.assertFalse(uncovered_projections(dict(plan, laws=[dict(ring=ring + [(4, 3)])]), 0))
+        self.assertIn({(0, 0), (1, 0), (1, 1)}, transverse_masks({(0, 0), (0, 1), (1, 0)}))

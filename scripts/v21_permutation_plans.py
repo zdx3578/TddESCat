@@ -93,14 +93,14 @@ def shortest(start, targets, laws, limit=65536, *, classes=None):
     return dict(status="unreachable", path=[], states=len(parent))
 
 
-def available_laws(history, screen, *, independent=False, lattice=False):
+def available_laws(history, screen, *, independent=False, lattice=False, parallel=False):
     previous = defaultdict(list)
     for row in history:
         if row[1][0] == 6:
             previous[row[1]].append(row)
     motions = defaultdict(list)
     for key, rows in sorted(previous.items()):
-        candidate = witnessed(rows, screen, independent=independent, lattice=lattice)
+        candidate = witnessed(rows, screen, independent=independent, lattice=lattice, parallel=parallel)
         if not candidate:
             continue
         current = matched(screen, key[1:])
@@ -132,6 +132,27 @@ def joint_classes(tiles, boxes, shape, color, size, marker):
     return classes
 
 
+def uncovered_projections(plan, axis):
+    if plan["status"] != "unreachable":
+        return set()
+    axes = set()
+    covered = set()
+    for law in plan["laws"]:
+        support = set(law["ring"])
+        covered |= support
+        across = {p[axis] for p in support}
+        levels = {p[1-axis] for p in support}
+        if len(levels) >= 2 and len(across) >= 3 and len(support) == len(across)*len(levels):
+            axes |= across
+    needed = {p for g in plan.get("classes", [plan]) for p in set(g["start"]) ^ set(g["targets"])}
+    return {p[axis] for p in needed - covered} & axes
+
+
+def transverse_masks(original):
+    w, h = map(max, zip(*original))
+    return {(h-y, x) for x, y in original}, {(y, w-x) for x, y in original}
+
+
 def proposals(sources, prior, history, *, version=1):
     if not (sources and history and prior["state"] == "NOT_FINISHED" and 6 in prior["available_actions"]):
         return {}
@@ -147,10 +168,11 @@ def proposals(sources, prior, history, *, version=1):
     screen = history[-1][3]
     require(screen.pixels == prior["frame"][-1], "Permutation plan borrowed a later screen")
     boxes = set(screen.boxes)
-    routes, hints = [], defaultdict(list)
+    routes, hints, tests = [], defaultdict(list), defaultdict(list)
     tried = {r[1][1:] for r in history if r[1][0] == 6}
     roles = components(screen.pixels)
-    for shape, laws in sorted(available_laws(history, screen, independent=version >= 2, lattice=version >= 3).items()):
+    available = available_laws(history, screen, independent=version >= 2, lattice=version >= 3, parallel=version >= 4)
+    for shape, laws in sorted(available.items()):
         tiles = {b[:2]: b[4] for b in boxes if b[2:4] == shape}
         for source, size, (ink, unit, silhouette0, axis) in origins:
             color, marker = source["color"], source["cue"]["marker"]
@@ -172,6 +194,17 @@ def proposals(sources, prior, history, *, version=1):
             if plan["path"]:
                 routes.append(plan)
                 continue
+            gaps = uncovered_projections(plan, 1-axis) if version >= 4 else set()
+            if gaps:
+                rotations = transverse_masks(silhouette0)
+                for _, cells in roles:
+                    pt = representative(cells)
+                    if pt in tried or not any(x <= pt[1-axis] < x+shape[1-axis] for x in gaps):
+                        continue
+                    scale, mask = silhouette(cells)
+                    if mask in rotations and all(shape[i]*unit == size[1-i]*scale for i in (0, 1)):
+                        tests[pt].append(plan)
+                continue
             for c, cells in roles:
                 if c != ink or (p := representative(cells)) in tried:
                     continue
@@ -183,15 +216,17 @@ def proposals(sources, prior, history, *, version=1):
     if routes:
         choices = {p["laws"][p["path"][0]-1]["command"][1:] for p in routes}
         return {next(iter(choices)): dict(purpose="test_composition", plans=routes)} if len(choices) == 1 else {}
-    return {pt: dict(purpose="seek_missing_permutation", plans=plans) for pt, plans in hints.items()}
+    result = {pt: dict(purpose="seek_missing_permutation", plans=plans) for pt, plans in hints.items()}
+    result.update({pt: dict(purpose="seek_uncovered_site", plans=plans) for pt, plans in tests.items()})
+    return result
 
 
 def verify_plans(session, decision, sources, prior, history):
     version = session.get("permutation_plan_version", 0)
     operator = session.get("response_operator_version", 0)
-    require(type(version) is int and version in (0, 1, 2, 3) and
+    require(type(version) is int and version in (0, 1, 2, 3, 4) and
             (not version or version == 1 and 5 <= operator < 7 or version == 2 and 7 <= operator < 11
-             or version == 3 and operator >= 11),
+             or version == 3 and 11 <= operator < 17 or version == 4 and operator >= 17),
             "Unsupported permutation planning version")
     expected = (proposals(sources, prior, history, version=version)
                 if version and not session["frozen"] and "query_batch" in decision else {})

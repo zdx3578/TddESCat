@@ -1,6 +1,6 @@
 # An advance after an observed input is evidence for a question, not a goal
 # label for other scenes. Require a unique next site and a visible cue there.
-const PERMUTATION_PLAN_VERSION=3
+const PERMUTATION_PLAN_VERSION=4
 
 function slot_corners(boxes,point,shape,color)
     x,y=point
@@ -145,6 +145,38 @@ function joint_slot_goal(source,shape,boxes)
     return length(classes)>1 ? merge(primary,(;classes)) : primary
 end
 
+# A site outside all measured permutations is fixed by every composition.
+# When a complete family of parallel lines misses a required colour change,
+# try a perpendicular actuator through that site and the measured support.
+function uncovered_slot_projections(plan,axis)
+    plan.status=="unreachable" || return Int[]
+    aligned=Set{Int}()
+    covered=Set{Pixel}()
+    for law in plan.laws
+        union!(covered,law.ring)
+        stations=Set(p[axis] for p in law.ring)
+        lines=Set(p[3-axis] for p in law.ring)
+        length(stations)>=3 && length(lines)>=2 && length(stations)*length(lines)==length(law.ring) || continue
+        union!(aligned,stations)
+    end
+    isempty(aligned) && return Int[]
+    positions=Set{Int}()
+    for group in get(plan,:classes,(plan,))
+        for p in symdiff(Set(group.start),Set(group.targets))
+            p ∉ covered && p[axis] in aligned && push!(positions,p[axis])
+        end
+    end
+    return sort!(collect(positions))
+end
+
+function transverse_slot_role(source,role)
+    original=source.shape.cells
+    length(original)==length(role.cells) || return false
+    w,h=maximum(first,original),maximum(last,original)
+    return sort!([(h-y,x) for (x,y) in original])==role.cells ||
+        sort!([(y,w-x) for (x,y) in original])==role.cells
+end
+
 function permutation_plans(sources,rows,frame,index)
     current=response_index!(index,frame)
     motions=NamedTuple[]
@@ -161,7 +193,7 @@ function permutation_plans(sources,rows,frame,index)
         laws=filter(m->m.shape==shape,motions)
         result=shortest_slot_path(goal.start,goal.targets,laws;classes=get(goal,:classes,nothing))
         plan=(;source.proof,source.origin,source.advance,source.cue,source.color,goal...,laws,result...)
-        push!(plans,(;plan,source))
+        push!(plans,(;plan,source,gaps=uncovered_slot_projections(plan,source.axis)))
     end
     return plans
 end
@@ -170,9 +202,17 @@ function permutation_probe(plans,candidate,tried)
     command=(6,candidate.point...)
     routes=NamedTuple[]
     hints=NamedTuple[]
-    for (;plan,source) in plans
+    tests=NamedTuple[]
+    for item in plans
+        (;plan,source)=item
         if !isempty(plan.path)
             push!(routes,plan)
+        elseif command ∉ tried && !isempty(item.gaps)
+            axis=source.axis
+            any(x->x<=candidate.point[axis]<x+plan.shape[axis],item.gaps) || continue
+            role=slot_silhouette(candidate.support)
+            plan.shape.*source.shape.unit==reverse(source.extent).*role.unit || continue
+            transverse_slot_role(source,role) && push!(tests,plan)
         elseif command ∉ tried && Int(first(candidate.support)[3])==source.shape.color
             role=slot_silhouette(candidate.support)
             role.cells==source.shape.cells && plan.shape.*source.shape.unit==source.extent.*role.unit || continue
@@ -186,6 +226,7 @@ function permutation_probe(plans,candidate,tried)
         all(p->p.laws[first(p.path)].command==command,routes) || return nothing
         return (;purpose="test_composition",plans=routes)
     end
+    isempty(tests) || return (;purpose="seek_uncovered_site",plans=tests)
     isempty(hints) ? nothing : (;purpose="seek_missing_permutation",plans=hints)
 end
 

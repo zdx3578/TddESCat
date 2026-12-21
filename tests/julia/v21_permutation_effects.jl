@@ -89,3 +89,38 @@ end
     @test clock.exposure.loss==[1,0,1]
     @test isnothing(T.permutation_law(rows[2:2],last(rows).right).tick)
 end
+
+@testset "同色端点需要跨次区别串接和同步平移" begin
+    T=TddESCat
+    sites=[(x,y) for y in (2,7) for x in (2,4,8,10)]
+    function frame(values)
+        f=zeros(UInt8,11,13)
+        for ((x,y),c) in zip(sites,values)
+            f[y+1,x+1]=c
+        end
+        f[[3,4,8,9],1].=8
+        return f
+    end
+    index=IdDict()
+    function receipt(before,after,id)
+        (;before,after,command=(6,0,2),event_id=id,left=T.response_index!(index,before),
+            right=T.response_index!(index,after),edits=T.response_edits(before,after),inferred=Dict{Symbol,Any}())
+    end
+    values=[1,2,3,4,1,5,6,7]
+    next=circshift(values,-1)
+    a,b,c=frame(values),frame(next),frame(circshift(next,-1))
+    together=frame([next[2:4];next[1];next[6:8];next[5]])
+    r=receipt(a,b,"a")
+    s=receipt(b,c,"b")
+    t=receipt(b,together,"c")
+    @test length(T.fit_permutation(r).motions)==2
+    @test isnothing(T.permutation_law([r],r.right))
+    @test T.permutation_law([r,s],s.right).shift==7
+    @test T.permutation_law([r,t],t.right).shift==6
+    @test isnothing(T.permutation_law([r,s,t],s.right))
+    p=T.propose_permutation([r,s],c,(6,0,7),index)
+    @test p.binding=="parallel_station" && p.ring==sites && p.sources==["a","b"]
+    @test isnothing(T.propose_permutation([r,s],c,(6,0,8),index))
+    @test isempty(T.parallel_slot_motions(r,sites[2:end],sites[2:end]))
+    @test isempty(T.parallel_slot_motions(r,sites,sites[1:5]))
+end

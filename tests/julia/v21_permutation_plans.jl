@@ -78,3 +78,20 @@ end
     protected=T.joint_slot_goal(source,(2,2),[tiles;vec(marked(a,2));vec(marked(c,3))])
     @test protected.start==[a,b] && protected.targets==[a,c]
 end
+
+@testset "仅在已证不可达且尚有固定缺口时试验垂直方向" begin
+    T=TddESCat
+    line=(;ring=[(x,y) for y in (2,7) for x in (2,4,8,10)],shift=7,command=(6,0,2))
+    plan=(;status="unreachable",shape=(1,1),start=[(4,5),(10,9)],targets=[(4,7),(10,9)],laws=[line],path=Int[])
+    gaps=T.uncovered_slot_projections(plan,1)
+    @test gaps==[4]
+    @test isempty(T.uncovered_slot_projections(merge(plan,(status="limited",)),1))
+    @test isempty(T.uncovered_slot_projections(merge(plan,(laws=[line,(;ring=[(4,5),(4,7)])],)),1))
+    source=(;shape=(;color=8,cells=[(0,0),(0,1),(1,0)],unit=1),extent=(1,1),axis=1)
+    candidate=(;point=(4,0),support=[(4,0,3),(5,0,3),(5,1,3)])
+    test=[(;source,plan,gaps)]
+    @test T.permutation_probe(test,candidate,Set()).purpose=="seek_uncovered_site"
+    @test isnothing(T.permutation_probe(test,candidate,Set([(6,4,0)])))
+    @test isnothing(T.permutation_probe(test,merge(candidate,(point=(5,0),)),Set()))
+    @test isnothing(T.permutation_probe(test,merge(candidate,(support=[(4,0,8),(5,0,8)],)),Set()))
+end

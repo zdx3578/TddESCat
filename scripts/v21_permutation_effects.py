@@ -1,5 +1,5 @@
 """Independent support, colour conservation and shifted command reconstruction."""
-from collections import defaultdict
+from collections import Counter, defaultdict
 from itertools import pairwise
 from math import atan2
 
@@ -60,7 +60,26 @@ def lattice_contour(points, moved):
     return tuple(ring)
 
 
-def hypotheses(old, new, *, lattice=False):
+def parallel_orders(points, moved):
+    """Group by transverse coordinate. Compose the lines or preserve each separately."""
+    if len(moved) < 4:
+        return
+    for axis in (0, 1):
+        lanes = Counter(p[1-axis] for p in moved)
+        if len(lanes) < 2 or min(lanes.values()) < 2:
+            continue
+        groups = defaultdict(list)
+        for p in sorted(points):
+            groups[p[1-axis]].append(p)
+        rows = [groups[v] for v in sorted(lanes)]
+        offsets = {tuple(p[axis] for p in row) for row in rows}
+        if len(offsets) != 1 or len(rows[0]) < 3:
+            continue
+        yield tuple(p for row in rows for p in row), 1
+        yield tuple(p for cross in zip(*rows, strict=True) for p in cross), len(rows)
+
+
+def hypotheses(old, new, *, lattice=False, parallel=False):
     stable = {b[:4] for b in old.boxes} & {b[:4] for b in new.boxes}
     groups = defaultdict(set)
     for x, y, w, h in stable:
@@ -77,13 +96,17 @@ def hypotheses(old, new, *, lattice=False):
         ring = contour(points, moved)
         if not ring and lattice:
             ring = lattice_contour(points, moved)
-        if not ring:
+        def rotations(sites, stride):
+            before, after = old.read(sites), new.read(sites)
+            return {(sites, i) for i in range(stride, len(sites), stride) if before[-i:]+before[:-i] == after}
+
+        choices = rotations(ring, 1) if ring else set()
+        if not choices and parallel:
+            for sites, stride in parallel_orders(points, moved):
+                choices.update(rotations(sites, stride))
+        if not choices:
             continue
-        before, after = old.read(ring), new.read(ring)
-        shifts = [i for i in range(1, len(ring)) if before[-i:] + before[:-i] == after]
-        if not shifts:
-            continue
-        residual = edits.difference(w for p, c in zip(ring, after, strict=True) for w in old.paint(p+shape, c))
+        residual = edits.difference(w for p in moved for w in old.paint(p+shape, new.pixels[p[1]][p[0]]))
         tick = None
         if residual:
             matches = [(key, n, c) for key, (n, c) in trace(old, new).items()
@@ -91,25 +114,25 @@ def hypotheses(old, new, *, lattice=False):
             if len(matches) != 1:
                 continue
             tick, = matches
-        found.append({(shape, ring, delta, tick) for delta in shifts})
+        found.append({(shape, sites, delta, tick) for sites, delta in choices})
     return found[0] if len(found) == 1 else set()
 
 
-def fitted(old, new, lattice):
-    key = "lattice_permutations" if lattice else "permutations"
+def fitted(old, new, lattice, parallel=False):
+    key = ("parallel_" if parallel else "") + ("lattice_permutations" if lattice else "permutations")
     if not hasattr(new, key):
-        setattr(new, key, hypotheses(old, new, lattice=lattice))
+        setattr(new, key, hypotheses(old, new, lattice=lattice, parallel=parallel))
     return getattr(new, key)
 
 
-def witnessed(history, current, *, independent=False, lattice=False):
+def witnessed(history, current, *, independent=False, lattice=False, parallel=False):
     if not history:
         return None
     common = None
     ticks = set()
     holds = []
     for _, _, old, new in history:
-        proposals = fitted(old, new, lattice)
+        proposals = fitted(old, new, lattice, parallel)
         if lattice and independent:
             ticks.update((t[0], None, t[2]) for *_, t in proposals if t)
             if any(t is None for *_, t in proposals):
@@ -143,7 +166,23 @@ def matched(screen, point):
     return None
 
 
-def propose(history, current, command, *, independent=False, lattice=False):
+def parallel_station(size, ring, delta, source, destination):
+    dx, dy = destination[1]-source[1], destination[2]-source[2]
+    mapping = dict(zip(ring, ring[delta:]+ring[:delta], strict=True))
+    for cross in (0, 1):
+        levels = [p[cross] for p in ring]
+        if len(set(levels)) < 2 or 3*len(set(levels)) > len(ring):
+            continue
+        if list(ring) != sorted(ring, key=lambda p: (p[cross], p[1-cross])):
+            continue
+        for p, q in mapping.items():
+            if 0 <= source[1+cross]-p[cross] < size[cross]:
+                if mapping.get((p[0]+dx, p[1]+dy)) == (q[0]+dx, q[1]+dy):
+                    return True
+    return False
+
+
+def propose(history, current, command, *, independent=False, lattice=False, parallel=False):
     if command[0] != 6:
         return None
     previous = defaultdict(list)
@@ -152,28 +191,31 @@ def propose(history, current, command, *, independent=False, lattice=False):
             previous[row[1]].append(row)
     if command in previous:
         rows = previous[command]
-        rule = witnessed(rows, current, independent=independent, lattice=lattice)
+        rule = witnessed(rows, current, independent=independent, lattice=lattice, parallel=parallel)
         return (rule, [r[0] for r in rows], "exact") if rule else None
     stable = {b[:4] for b in current.boxes}
     predictions = defaultdict(list)
+    station = False
     for key, rows in sorted(previous.items()):
-        rule = witnessed(rows, current, independent=independent, lattice=lattice)
+        rule = witnessed(rows, current, independent=independent, lattice=lattice, parallel=parallel)
         if not rule:
             continue
         size, ring, delta, tick = rule
         shifted = tuple((x + command[1]-key[1], y + command[2]-key[2]) for x, y in ring)
-        if not {p+size for p in shifted} <= stable:
+        translated = {p+size for p in shifted} <= stable
+        if not translated and not (parallel and parallel_station(size, ring, delta, key, command)):
             continue
         target = matched(current, command[1:])
         if target and all(matched(old, key[1:]) == target for _, _, old, _ in rows):
-            predictions[size, shifted, delta, tick].extend(r[0] for r in rows)
+            station |= not translated
+            predictions[size, shifted if translated else ring, delta, tick].extend(r[0] for r in rows)
     if len(predictions) == 1:
         answer, = predictions
-        return answer, predictions[answer], "translated"
+        return answer, predictions[answer], "parallel_station" if station else "translated"
     return None
 
 
-def exposure(history, screen, key, color, *, lattice=False, rank_duration=False):
+def exposure(history, screen, key, color, *, lattice=False, rank_duration=False, parallel=False):
     from scripts.v21_stroke_clocks import predict
 
     edge = key[0]
@@ -185,7 +227,7 @@ def exposure(history, screen, key, color, *, lattice=False, rank_duration=False)
             break
         if old.pixels == new.pixels:
             continue
-        measurements = {law[-1] for law in fitted(old, new, lattice)}
+        measurements = {law[-1] for law in fitted(old, new, lattice, parallel)}
         if lattice and measurements == {None} and old.faces.get(key) == current:
             trace_rows.append((ref, 0))
             continue
@@ -208,10 +250,10 @@ def exposure(history, screen, key, color, *, lattice=False, rank_duration=False)
     return n, dict(sources=sources, loss=loss, signal=signal, stroke=stroke)
 
 
-def extend(parts, history, screen, command, *, independent=False, lattice=False, rank_duration=False):
+def extend(parts, history, screen, command, *, independent=False, lattice=False, rank_duration=False, parallel=False):
     if any(p["kind"] == "cycle" and p["mode"] == "copy" for p in parts):
         return None
-    result = propose(history, screen, command, independent=independent, lattice=lattice)
+    result = propose(history, screen, command, independent=independent, lattice=lattice, parallel=parallel)
     if not result:
         return None
     (shape, ring, delta, tick), sources, binding = result
@@ -228,7 +270,8 @@ def extend(parts, history, screen, command, *, independent=False, lattice=False,
             return None
         extra = {}
         if independent:
-            n, extra["exposure"] = exposure(history, screen, key, color, lattice=lattice, rank_duration=rank_duration)
+            n, extra["exposure"] = exposure(history, screen, key, color, lattice=lattice, rank_duration=rank_duration,
+                                            parallel=parallel)
         mode = "unknown" if n is None else "advance" if n else "hold"
         replacement.append(dict(kind="strip", box=box, edge=edge, size=n, color=color, mode=mode,
                                 writes=screen.paint(section(box, edge, n), color) if n else [], **extra))

@@ -1276,7 +1276,7 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
     # command. It still competes under the existing control and deadline rules.
     if !committed_control && isempty(history_continuations) && isempty(branch_continuations)
         union!(round_ready,(p.question for p in available if hasproperty(p,:endpoint_repetition) ||
-            (hasproperty(p,:permutation_probe) && p.permutation_probe.purpose=="test_composition")))
+            (hasproperty(p,:permutation_probe) && p.permutation_probe.purpose in ("test_composition","seek_uncovered_site"))))
     end
     history_starts=isempty(history_continuations) && !committed_control ?
         Set(p.question for p in available if starts_history(p)) : Set{String}()
