@@ -15,6 +15,7 @@ from scripts.v21_receipt_dimensions import encoded
 from scripts import v21_response_clocks as clocks
 from scripts.v21_guide_transfer import guide_template
 from scripts.v21_pulse_probes import pulse_bounds, repaint_response
+from scripts import v21_placement_effects
 from scripts.v21_reversible_effects import reversible
 from scripts.v21_sweep_probes import measure_sweep
 from scripts import v21_response_composites as composite
@@ -302,7 +303,7 @@ def translate(history, rows, current, key, delta):
 
 
 def forecast(history, before, screen, command, *, route=True, contacts=True, companion=True, rank_duration=True,
-             repaint=True, shared_clock=True, inverse=True, version=1):
+             repaint=True, shared_clock=True, inverse=True, placement=True, version=1):
     """Version declares available mechanisms. An ablation disables only its own mechanism."""
     rank_duration = version >= 15 and rank_duration
     rows = [row for row in history if row[1] == command and 1 <= command[0] <= 6]
@@ -339,6 +340,9 @@ def forecast(history, before, screen, command, *, route=True, contacts=True, com
     if (inverse and version >= 23 and rows and extra.get("phase") is None
             and (sources := reversible(parts, history, screen, command, selectors=version >= 32))):
         extra = dict(scope=sources, phase=None)
+    if (placement and version >= 41 and extra.get("phase") is None
+            and (sources := v21_placement_effects.placement(parts, history, screen, command))):
+        extra.update(scope=sources)
     if version >= 6:
         extra["contact"] = guards.apply(parts, history, screen, command) if contacts else None
     if companion and version >= 12:
@@ -374,6 +378,8 @@ def settle(prediction, event, prior, response):
             x, y, w, h, c = p["box"]
             dx, dy = (0, 0) if p["mode"] == "hold" else p["shift"]
             ok = ok and after.single((x+dx, y+dy, w, h)) == c
+        if p["kind"] == "placement":
+            ok = ok and after.single(p["destination"]) == p["destination"][-1]
         if p["kind"] == "same_image":
             ok = not actual
         if p["kind"] == "permutation":
@@ -408,7 +414,7 @@ class OperatorAudit:
         key = "response_operator"
         version = session.get(key+"_version")
         if key+"_version" in session:
-            require(type(version) is int and 1 <= version <= 40, "Invalid response operator version")
+            require(type(version) is int and 1 <= version <= 41, "Invalid response operator version")
         required = version is not None and "query_batch" in decision and not decision["query_batch"]["transfer"]
         require((key in decision) == required and (key in check) == required, "Missing or unbound response operator")
         if version is None or self.history and self.history[-1][0] != event["before_ref"]:

@@ -99,6 +99,13 @@ def verify(public, rows, last_command, *, reviews=False):
                 counts["reversible"] += 1
                 counts["without_inverse_" + baseline["status"] + "_to_" + row["check"]["status"]] += 1
             require(encoded(baseline) == encoded(row["inverse_removed"]), "Invalid inverse ablation")
+        if prediction["version"] >= 41:
+            baseline = None
+            if any(p["kind"] == "placement" for p in prediction["parts"]):
+                baseline = settle(ablate(placement=False), event, prior, response)
+                counts["placement"] += 1
+                counts["without_placement_" + baseline["status"] + "_to_" + row["check"]["status"]] += 1
+            require(encoded(baseline) == encoded(row["placement_removed"]), "Invalid placement ablation")
         session = dict(response_operator_version=prediction["version"])
         decision = dict(query_batch=dict(transfer=False), response_operator=prediction)
         check = dict(response_operator=row["check"])

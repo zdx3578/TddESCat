@@ -1,7 +1,7 @@
 # Observational hypotheses for the next FINAL public image. Never a
 # control grant. The primitive programs are proposed from actual edits and
 # rebound on current components. Preserve every earlier counterexample.
-const RESPONSE_OPERATOR_VERSION=40
+const RESPONSE_OPERATOR_VERSION=41
 const ResponseBox=NTuple{5,Int} # screen x, y, width, height, colour
 const ResponseWrite=NTuple{4,Int} # x, y, old, new
 
@@ -448,6 +448,7 @@ include("StrokeClocks.jl")
 include("ResponseComposites.jl")
 include("MotionCompanions.jl")
 include("PermutationEffects.jl")
+include("PlacementEffects.jl")
 include("ReversibleEffects.jl")
 include("ContactGuards.jl")
 include("MotionFrontier.jl")
@@ -455,7 +456,7 @@ include("FormProbes.jl")
 include("SweepProbes.jl")
 include("OperatorMonitor.jl")
 
-function freeze_response_operator(trials,before,frame,action;route=true,contacts=true,companions=true,rank_duration=true,repaint=true,shared_clock=true,reversible=true,index=IdDict())
+function freeze_response_operator(trials,before,frame,action;route=true,contacts=true,companions=true,rank_duration=true,repaint=true,shared_clock=true,reversible=true,placement=true,index=IdDict())
     command=action_key(action)
     prefix=response_sources(trials,before,command;all_commands=true)
     ids=filter(i->action_key(trials[i].action)==command,prefix)
@@ -482,6 +483,10 @@ function freeze_response_operator(trials,before,frame,action;route=true,contacts
     if reversible && !isempty(ids) && isnothing(phase)
         witnesses=reversible_response!(parts,rows,frame,command)
         isnothing(witnesses) && (witnesses=selected_inverse!(parts,rows,frame,command,index))
+        isnothing(witnesses) || (scope=witnesses)
+    end
+    if placement && command[1]==6 && isnothing(phase)
+        witnesses=placement_response!(parts,rows,frame,command,index)
         isnothing(witnesses) || (scope=witnesses)
     end
     contact=contacts ? contact_guard!(parts,rows,frame,command) : nothing
@@ -528,6 +533,8 @@ function settle_response_operator(contract,prior,entry,pattern)
             agrees &= 0 in rect[3:4] || response_rect_value(after,rect...)==c
         elseif p.kind=="rigid"
             agrees &= rigid_retained(after,p)
+        elseif p.kind=="placement"
+            agrees &= response_rect_value(after,p.destination[1:4]...)==p.destination[5]
         elseif p.kind=="translation"
             # The overlap may have no writes, but must remain occupied.
             x,y,w,h,c=p.box
