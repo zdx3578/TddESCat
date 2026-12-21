@@ -38,7 +38,8 @@ function response_timeline(trials,ids,index)
         left=response_index!(index,s.before)
         right=response_index!(index,s.after)
         edits=get!(left.transitions,s.after) do
-            (;ticks=response_ticks(s,left,right),changes=length(response_edits(s.before,s.after)))
+            pixels=response_edits(s.before,s.after)
+            (;ticks=response_ticks(s,left,right),changes=length(pixels),edits=pixels,inferred=Dict{Symbol,Any}())
         end
         pattern=isnothing(t.effects) ? nothing : t.effects.pattern
         (;s.event_id,s.before,s.after,command=action_key(t.action),pattern,left,right,edits...)

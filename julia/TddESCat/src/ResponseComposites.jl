@@ -1,0 +1,208 @@
+# Find moving masks from balanced exchanges. A vacated pixel can reveal
+# evidence for its background even when other pixels of the body have
+# not changed. Recover those by flood filling from the vacated and filled
+# sites on their respective screens, never from a future destination.
+const ResponseCell=NTuple{3,Int}
+const ResponsePose=Vector{ResponseCell}
+const RESPONSE_NEIGHBOURS=((0,1),(1,0),(0,-1),(-1,0))
+
+function response_at(frame,p)
+    x,y=p
+    0<=x<size(frame,2) && 0<=y<size(frame,1) || return -1
+    return Int(frame[y+1,x+1])
+end
+
+function moving_region(frame,seeds,background)
+    sites=Set(seeds)
+    todo=collect(sites)
+    for pt in todo,delta in RESPONSE_NEIGHBOURS
+        p=pt.+delta
+        p in sites && continue
+        response_at(frame,p) in (-1,background) && continue
+        push!(sites,p)
+        push!(todo,p)
+    end
+    return sites
+end
+
+function normalize_pose(cells)
+    x=minimum(first,cells)
+    y=minimum(c->c[2],cells)
+    return (x,y),sort!(ResponseCell[(u-x,v-y,c) for (u,v,c) in cells])
+end
+
+function response_poses(shape)
+    poses=ResponsePose[shape]
+    for _ in 1:3
+        _,next=normalize_pose([(-y,x,c) for (x,y,c) in last(poses)])
+        next==shape && break
+        push!(poses,next)
+    end
+    return poses
+end
+
+function rigid_sources(before,after,edits)
+    out=Dict{Int,Vector{Pixel}}()
+    into=Dict{Int,Vector{Pixel}}()
+    for (x,y,c,d) in edits
+        push!(get!(Vector{Pixel},out,c),(x,y))
+        push!(get!(Vector{Pixel},into,d),(x,y))
+    end
+    rules=NamedTuple[]
+    for b in sort!(collect(intersect(keys(out),keys(into))))
+        old,new=into[b],out[b]
+        length(old)==length(new)>0 || continue
+        # A stationary witness of the putative background avoids filling
+        # the ocean when the template colour is itself tried as backing.
+        any(p->any(d->response_at(before,p.+d)==response_at(after,p.+d)==b,
+            RESPONSE_NEIGHBOURS),old) || continue
+        a=moving_region(before,old,b)
+        z=moving_region(after,new,b)
+        length(a)==length(z) || continue
+        all(p->p in z || response_at(after,p)==b,a) || continue
+        all(p->p in a || response_at(before,p)==b,z) || continue
+        p,body=normalize_pose([(q...,response_at(before,q)) for q in a])
+        t,target=normalize_pose([(q...,response_at(after,q)) for q in z])
+        p==t && continue
+        # Uniform solid rectangles already have a more expressive
+        # translation program with a record of the entire prior underlay.
+        length(body)==(maximum(first,body)+1)*(maximum(c->c[2],body)+1) &&
+            all(c->c[3]==first(body)[3],body) && continue
+        poses=response_poses(body)
+        target in poses || continue
+        push!(rules,(;background=b,poses,target,shift=t.-p))
+    end
+    return rules
+end
+
+function response_positions(frame)
+    bycolor=Dict{Int,Vector{Pixel}}()
+    for x in axes(frame,2),y in axes(frame,1)
+        push!(get!(Vector{Pixel},bycolor,Int(frame[y,x])),(x-1,y-1))
+    end
+    return bycolor
+end
+
+function rigid_bind(frame,screen,rule)
+    # Cache only on immutable retained frames, scoped to the live index.
+    key=(rule.background,first(rule.poses))
+    return get!(screen.bindings,key) do
+        positions=get!(screen.spatial,:colors) do
+            response_positions(frame)
+        end
+        colors=unique(last.(first(rule.poses)))
+        all(c->haskey(positions,c),colors) || return nothing
+        rare=argmin(c->(length(positions[c]),c),colors)
+        result=nothing
+        for pose in rule.poses
+            anchor=first(c for c in pose if last(c)==rare)[1:2]
+            sites=Set(c[1:2] for c in pose)
+            for cell in positions[rare]
+                p=cell.-anchor
+                all(c->response_at(frame,p.+c[1:2])==c[3],pose) || continue
+                all(q->all(d->q.+d in sites || response_at(frame,p.+q.+d) in (-1,rule.background),
+                    RESPONSE_NEIGHBOURS),sites) || continue
+                isnothing(result) || return nothing
+                result=(;origin=p,pose)
+            end
+        end
+        return result
+    end
+end
+
+function rigid_transition(frame,match,rule)
+    footprint=Dict((match.origin.+c[1:2])=>rule.background for c in match.pose)
+    contact=Int[]
+    for (x,y,c) in rule.target
+        p=match.origin.+rule.shift.+(x,y)
+        haskey(footprint,p) || push!(contact,response_at(frame,p))
+        footprint[p]=c
+    end
+    return (;footprint,contact)
+end
+
+function rigid_prediction(rows,frame,screen,rule)
+    match=rigid_bind(frame,screen,rule)
+    isnothing(match) && return nothing
+    now=rigid_transition(frame,match,rule)
+    modes=Set{String}()
+    support=String[]
+    stopped=String[]
+    unknown=String[]
+    for r in rows
+        old=rigid_bind(r.before,r.left,rule)
+        if isnothing(old)
+            push!(unknown,r.event_id)
+            continue
+        end
+        delta=rigid_transition(r.before,old,rule)
+        mode=if all(==(rule.background),delta.contact) &&
+                all(response_at(r.after,p)==c for (p,c) in delta.footprint)
+            push!(support,r.event_id)
+            "move"
+        elseif all(response_at(r.before,p)==response_at(r.after,p) for p in keys(delta.footprint))
+            push!(stopped,r.event_id)
+            "hold"
+        else
+            push!(unknown,r.event_id)
+            "unknown"
+        end
+        delta.contact==now.contact && push!(modes,mode)
+    end
+    isempty(support) && return nothing
+    # Offsets for overlapping masks can differ after rotation. An empty
+    # target on a new orientation remains a hypothesis until contradicted.
+    mode=length(modes)==1 ? only(modes) :
+        isempty(modes) && isempty(stopped) && isempty(unknown) &&
+        all(==(rule.background),now.contact) ? "move" : "unknown"
+    writes=ResponseWrite[]
+    if mode=="move"
+        for (p,color) in now.footprint
+            old=response_at(frame,p)
+            color==old || push!(writes,(p...,old,color))
+        end
+        sort!(writes)
+    end
+    return (;kind="rigid",mode,match.origin,match.pose,rule.background,rule.target,rule.shift,
+        support,stopped,unknown,writes)
+end
+
+function rigid_programs!(parts,history,frame,command,index)
+    1<=command[1]<=5 || return
+    rows=filter(r->r.command==command,history)
+    isempty(rows) && return
+    screen=response_index!(index,frame)
+    seen=Set()
+    for r in Iterators.reverse(rows)
+        rules=get!(r.inferred,:rigid) do
+            rigid_sources(r.before,r.after,r.edits)
+        end
+        for rule in rules
+            key=(rule.background,rule.target,rule.shift)
+            key in seen && continue
+            push!(seen,key)
+            part=rigid_prediction(rows,frame,screen,rule)
+            isnothing(part) && continue
+            # A constituent translation must not double charge the writes
+            # or keep forecasting an arm when the larger mask is blocked.
+            sites=Set(part.origin.+c[1:2] for c in part.pose)
+            filter!(parts) do p
+                p.kind=="translation" || return true
+                x,y,w,h,c=p.box
+                all((u,v) in sites for u in x:x+w-1,v in y:y+h-1) && return false
+                # A rectangular hole fully enclosed by this moving mask is
+                # part of the backing, even if it is a unique component.
+                c==part.background && p.shift==part.shift || return true
+                return !(all((u,y-1) in sites && (u,y+h) in sites for u in x:x+w-1) &&
+                    all((x-1,v) in sites && (x+w,v) in sites for v in y:y+h-1))
+            end
+            push!(parts,part)
+        end
+    end
+end
+
+function rigid_retained(after,p)
+    target=p.mode=="hold" ? p.pose : p.target
+    start=p.mode=="hold" ? p.origin : p.origin.+p.shift
+    return all(response_at(after,start.+c[1:2])==c[3] for c in target)
+end

@@ -1,7 +1,7 @@
 # Observational hypotheses for the next FINAL public image. Never a
 # control grant. The primitive programs are proposed from actual edits and
 # rebound on current components. Preserve every earlier counterexample.
-const RESPONSE_OPERATOR_VERSION=2
+const RESPONSE_OPERATOR_VERSION=3
 const ResponseBox=NTuple{5,Int} # screen x, y, width, height, colour
 const ResponseWrite=NTuple{4,Int} # x, y, old, new
 
@@ -155,7 +155,8 @@ end
 function response_index!(index,frame)
     return get!(index,frame) do
         boxes=response_rectangles(frame)
-        (;boxes,roles=response_role_index(boxes),faces=response_faces(boxes),transitions=IdDict())
+        (;boxes,roles=response_role_index(boxes),faces=response_faces(boxes),transitions=IdDict(),
+            spatial=Dict{Symbol,Any}(),bindings=Dict{Any,Any}())
     end
 end
 
@@ -423,6 +424,7 @@ function operator_parts(examples,frame,trials,before,index;route=true)
 end
 
 include("ResponseClocks.jl")
+include("ResponseComposites.jl")
 
 function freeze_response_operator(trials,before,frame,action;route=true,index=IdDict())
     command=action_key(action)
@@ -435,6 +437,7 @@ function freeze_response_operator(trials,before,frame,action;route=true,index=Id
     end
     rows=response_timeline(trials,prefix,index)
     (;scope,phase)=transfer_response!(parts,rows,frame,command,index)
+    rigid_programs!(parts,rows,frame,command,index)
     sites=Set{Pixel}()
     overlap=false
     for p in parts,w in p.writes
@@ -475,6 +478,8 @@ function settle_response_operator(contract,prior,entry,pattern)
             rect=(x+(p.edge==1 ? n : 0),y+(p.edge==3 ? n : 0),
                 w-(p.edge<=2 ? n : 0),h-(p.edge>2 ? n : 0))
             agrees &= 0 in rect[3:4] || response_rect_value(after,rect...)==c
+        elseif p.kind=="rigid"
+            agrees &= rigid_retained(after,p)
         elseif p.kind=="translation" && p.mode=="hold"
             agrees=response_rect_value(after,p.box[1:4]...)==p.box[5]
         elseif p.kind=="same_image"

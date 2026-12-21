@@ -12,6 +12,7 @@ from scripts.v20_target_audit import require
 from scripts.v21_read_routing import paid_rows, slot_route
 from scripts.v21_receipt_dimensions import encoded
 from scripts import v21_response_clocks as clocks
+from scripts import v21_response_composites as composite
 from tests.bench.v14_numeric_process import components
 
 
@@ -302,6 +303,8 @@ def forecast(history, before, screen, command, *, route=True, version=1):
         if not parts and all(a.pixels == b.pixels == screen.pixels for _, _, a, b in rows):
             parts.append(dict(kind="same_image", mode="hold", writes=[]))
     extra = clocks.extend(parts, history, screen, command) if version >= 2 else {}
+    if version >= 3:
+        composite.extend(parts, history, screen, command)
     sites = [w[:2] for p in parts for w in p["writes"]]
     status = ("isolated" if command[0] == 7 else "unseen" if not rows and not extra.get("scope") else "unbound" if not parts
               else "overlap" if len(sites) != len(set(sites))
@@ -327,6 +330,8 @@ def settle(prediction, event, prior, response):
         ok = writes <= actual
         if p["kind"] == "clock":
             ok = ok and clocks.retained(after, p)
+        if p["kind"] == "rigid":
+            ok = ok and composite.retained(after, p)
         if p["kind"] == "translation" and p["mode"] == "hold":
             ok = after.single(p["box"]) == p["box"][-1]
         if p["kind"] == "same_image":
@@ -358,7 +363,7 @@ class OperatorAudit:
         key = "response_operator"
         version = session.get(key+"_version")
         if key+"_version" in session:
-            require(type(version) is int and version in (1, 2), "Invalid response operator version")
+            require(type(version) is int and version in (1, 2, 3), "Invalid response operator version")
         required = version is not None and "query_batch" in decision and not decision["query_batch"]["transfer"]
         require((key in decision) == required and (key in check) == required, "Missing or unbound response operator")
         if version is None or self.history and self.history[-1][0] != event["before_ref"]:
