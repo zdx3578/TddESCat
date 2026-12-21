@@ -235,3 +235,39 @@ end
     @test only(result.record.work.competition).action==T.action_key(click)
     @test decision.scalar_work==snapshot && isempty(only(result.record.work.competition).attempts)
 end
+
+@testset "目标菜单后加入的坐标在实发时独立补算，不覆盖原排名或重复追加" begin
+    T=TddESCat
+    frame=zeros(UInt8,8,8)
+    frame[3,5]=0x03
+    obs=T.PublicObservation("test","session",[frame],"NOT_FINISHED",0,1,Dict("id"=>1),[2,6],false)
+    decision=T.ranked_public_actions(T.OnlineKnowledge(),obs,[1],Dict(),1;
+        guard_source="prior",scalar_work_version=2,meter_activation=3)
+    original=deepcopy(decision.scalar_work)
+    normal=first(decision.ranked).action
+    late=Dict("id"=>6,"x"=>5,"y"=>1)
+    free=Dict("id"=>6,"x"=>5,"y"=>2)
+    n=length(decision.ranked)
+    @test all(p->p.action ∉ (late,free),decision.ranked)
+    goal=(;definition="bound",outcome_action=late)
+    T.bind_public_goal_menu!(decision,[goal],[2,6],nothing,nothing)
+    @test length(decision.ranked)==n+1
+    meter=Ref(0)
+    function measured(action)
+        meter[]+=1
+        return decision.supplement(action)
+    end
+    tracked=merge(decision,(supplement=measured,))
+    @test isnothing(T.selected_scalar_supplement!(tracked,normal)) && meter[]==0
+    receipt=T.selected_scalar_supplement!(tracked,late)
+    @test receipt.elapsed_ns>0 && receipt.work.before=="prior"
+    @test only(receipt.work.competition).action==T.action_key(late)
+    @test meter[]==1 && count(r->r.action==late,decision.ranked)==1 && length(decision.ranked)==n+1
+    @test decision.scalar_work==original
+    detached=merge(decision,(supplement=action->decision.supplement(late),))
+    @test_throws ErrorException T.selected_scalar_supplement!(detached,free)
+    @test length(decision.ranked)==n+1
+    new=T.selected_scalar_supplement!(tracked,free)
+    @test only(new.work.competition).action==T.action_key(free)
+    @test meter[]==2 && length(decision.ranked)==n+2 && issorted(decision.ranked;by=p->p.rank)
+end

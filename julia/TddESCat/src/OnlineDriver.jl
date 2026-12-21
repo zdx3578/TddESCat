@@ -57,7 +57,7 @@ using ..TddESCat: ENDPOINT_HISTORY_VERSION, PREFIX_HISTORY_VERSION, register_cli
     projected_refutation_event, projected_support_reads!, projected_trace, projection_allowed,
     projection_record, projection_review_reads, propose_condition_plan, prospective_effect_claim_keys,
     proven, public_budget_available, public_goal_offers, public_goal_recheck, public_preparations,
-    publish_receipt_regions!, qualified_history_read, ranked_public_actions, raw_cognitive_experiment,
+    publish_receipt_regions!, qualified_history_read, ranked_public_actions, selected_scalar_supplement!, raw_cognitive_experiment,
     read_json, read_published_stitch, rebound_effect_preparation, receipt_action_item,
     receipt_dispatch_inputs, receipt_successor_readers, recheck_condition_plan, record_startup_point!,
     recovery_reads, refresh_visual_facts!, register_evidence_obligation!, relation_condition_view,
@@ -1000,18 +1000,13 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
                 end
             end
         end
-        scalar_supplement=nothing
+        scalar_supplement=meter_activation==3 ? selected_scalar_supplement!(decision,selected.action) : nothing
         relation_choice = selected.source == :frontier ? arbitration.frontier_task : arbitration.relation_offer
         if selected.action != item.action || (!program_selected && !goal_selected && selected.source != :base)
             choice = findfirst(row->row.action == selected.action,decision.ranked)
             if isnothing(choice)
-                if meter_activation==3
-                    extra_action=decision.supplement(selected.action)
-                    push!(decision.ranked,extra_action.item)
-                    scalar_supplement=extra_action.record
-                else
-                    push!(decision.ranked,decision.evaluate_action(selected.action))
-                end
+                meter_activation==3 && error("Selected command missing after scalar arbitration")
+                push!(decision.ranked,decision.evaluate_action(selected.action))
                 sort!(decision.ranked;by=row->row.rank,alg=Base.Sort.MergeSort)
                 choice = findfirst(row->row.action == selected.action,decision.ranked)
             end

@@ -1667,6 +1667,27 @@ function ranked_public_actions(knowledge, observation, history, attempts, max_ac
     return isnothing(work) ? decision : merge(decision,(;scalar_work=scalar_work_snapshot(work)))
 end
 
+# Goal binding can insert a preliminary candidate between ranking and
+# arbitration. Only the frozen competition proves that a command has
+# already been metered. Demand the selected ports once the winner is known.
+function selected_scalar_supplement!(decision,action)
+    key=action_key(action)
+    any(v->v.action==key,decision.scalar_work.competition) && return nothing
+    extra=decision.supplement(action)
+    work=extra.record.work
+    extra.item.action==action && work.before==decision.scalar_work.before &&
+        length(work.competition)==1 && only(work.competition).action==key ||
+        error("Selected scalar supplement changed its command or prefix")
+    slot=findfirst(p->p.action==action,decision.ranked)
+    if isnothing(slot)
+        push!(decision.ranked,extra.item)
+    else
+        decision.ranked[slot]=extra.item
+    end
+    sort!(decision.ranked;by=row->row.rank,alg=Base.Sort.MergeSort)
+    return extra.record
+end
+
 function recovery_reads(rec, model)
     own_sources = [model.rule.training_event; guard_support_reads(model.condition); model.counterexamples;
         contrast_guard_reads(model.condition)]
