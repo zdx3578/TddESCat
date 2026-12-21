@@ -46,6 +46,37 @@ def shape(color, group):
     return tuple(sorted((x - x0, y - y0, color) for x, y in group))
 
 
+class ComponentIndex:
+    """Compute exact geometry only for requested classes on one immutable public frame."""
+
+    def __init__(self, groups):
+        self.groups = tuple(groups)
+        self.pending = defaultdict(list)
+        for color, cells in self.groups:
+            self.pending[color, len(cells)].append(cells)
+        self.matches = defaultdict(list)
+
+    def __iter__(self):
+        return iter(self.groups)
+
+    def matching(self, template):
+        if not template or len(template[0]) != 3:
+            return ()
+        color = template[0][2]
+        for cells in self.pending.pop((color, len(template)), ()):
+            self.matches[shape(color, cells)].append(cells)
+        return self.matches.get(template, ())
+
+
+def matching_components(template, groups):
+    if isinstance(groups, ComponentIndex):
+        return groups.matching(template)
+    if not template or len(template[0]) != 3:
+        return ()
+    return [cells for color, cells in groups if len(cells) == len(template)
+            and color == template[0][2] and shape(color, cells) == template]
+
+
 def binding_read(binding, frame):
     face = binding["face"]
     box = tuple(face["box"][k] for k in ("x", "y", "width", "height"))
@@ -71,7 +102,7 @@ def scoped_read(scope, frame, groups):
         if not (0 <= y < len(frame) and 0 <= x < len(frame[y]) and frame[y][x] == color):
             return None, []
     template = tuple(map(tuple, source["template"]))
-    members = [cells for color, cells in groups if shape(color, cells) == template]
+    members = list(matching_components(template, groups))
     exclusions = [binding_read(b, frame) for b in source["exclusions"]]
     if source["include_displays"]:
         identity = digest(["all-visible-component-count", template])
@@ -136,13 +167,14 @@ def read_state(scope, frame, groups, action, previous_action):
             if scope["family"] == "measurement":
                 slots[key] = x
     language = scope.get("language",{})
-    geometry = Counter(shape(c, cells) for c, cells in groups) if language else {}
+    if language and not isinstance(groups, ComponentIndex):
+        groups = ComponentIndex(groups)
     for name, role in language.items():
         template = tuple(map(tuple, role["template"]))
         expected = "definition-role/" + role["parent"] + "/" + digest([role["port"], template])
         if name != expected:
             raise ValueError("Published source role refers to different geometry")
-        features[name] = geometry[template]
+        features[name] = len(groups.matching(template))
         if scope["family"] == "count":
             slots[name] = features[name]
     state = {"features": features, "slots": slots}

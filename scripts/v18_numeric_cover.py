@@ -9,7 +9,8 @@ from functools import lru_cache
 
 from tests.bench import measurement_audit as meter
 from tests.bench.v14_numeric_process import (
-    checked_quantity_calibration, components, digest, integer_program, read_state, scoped_read, shape,
+    ComponentIndex, checked_quantity_calibration, components, digest, integer_program, matching_components, read_state,
+    scoped_read,
 )
 
 
@@ -139,9 +140,9 @@ def checked_state(scope, frame, groups, action, previous):
     return x, state
 
 
-def source_evidence_reader(check_at):
-    """Keep only the original evidence per cited receipt for one frozen dispatch."""
-    @lru_cache(maxsize=None)
+def source_evidence_reader(check_at, *, maxsize=None):
+    """Only retain the evidence field from each fully checked receipt in this audit."""
+    @lru_cache(maxsize=maxsize)
     def evidence_at(ref):
         return check_at(ref)["evidence"]
 
@@ -190,14 +191,17 @@ def checked_rows(rows, scope, event, receipt, evidence_at, groups, checked):
 def role_supported(effect, template, groups):
     """The component must belong to the cited port and be whole in the raw frame."""
     context = effect["context"]
+    members = matching_components(template, groups)
+    if not members:
+        return False
     if effect["family"] == "measurement":
         box = context["binding"]["face"]["box"]
         window = meter.rectangle(tuple(box[k] for k in ("x", "y", "width", "height")))
-        return any(cells <= window and shape(color, cells) == template for color, cells in groups)
+        return any(cells <= window for cells in members)
     supports = context["before_members"] if effect["family"] == "count" else [effect["before"]]
     originals = {frozenset(map(tuple, support)) for support in supports}
-    return any(shape(color, cells) == template and
-               frozenset((x, y, color) for x, y in cells) in originals for color, cells in groups)
+    color = template[0][2]
+    return any(frozenset((x, y, color) for x, y in cells) in originals for cells in members)
 
 
 def checked_role_reads(role, event, receipt, evidence_at, groups):
@@ -274,7 +278,7 @@ def checked_consumers(queries, proof, scope, operand, state, event, frozen, read
 
 
 def checked_numeric_covers(decision, prediction, event, receipt, check_at, *, version=0, dispatch=None,
-                           numeric_history=0):
+                           numeric_history=0, evidence_at=None):
     """Return one row per proved expression and all the declarations using it."""
     from scripts.v14_public_validation import quantity_operand
     from scripts.v21_numeric_history import check_numeric_history, history_version, numeric_predecessor, reads_predecessor
@@ -295,7 +299,7 @@ def checked_numeric_covers(decision, prediction, event, receipt, check_at, *, ve
 
     @lru_cache(maxsize=16)
     def groups(ref):
-        return components(receipt(ref)[1]["frame"][-1])
+        return ComponentIndex(components(receipt(ref)[1]["frame"][-1]))
 
     results, calibrated, roles = [], {}, {}
     for key, scope in scopes.items():
@@ -320,7 +324,8 @@ def checked_numeric_covers(decision, prediction, event, receipt, check_at, *, ve
     # scalar scope may have been dropped in full, along with every proof.
     require(event is None or dispatch is not None, "Missing original scalar dispatch audit")
     domains = dispatch.check(event, decision, scopes) if dispatch is not None else {}
-    evidence_at = source_evidence_reader(check_at)
+    if evidence_at is None:
+        evidence_at = source_evidence_reader(check_at)
     for key, scope in scopes.items():
         if "guard_covers" not in scope:
             continue

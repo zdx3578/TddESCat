@@ -4774,16 +4774,21 @@ def endpoint_revision_ports(decision, check, prediction, event, prior, response,
 
 def revision_witnesses(events):
     sources, revisions, p24, p45, withdrawals, followups = {}, {}, [], [], [], []
-    destinations = {(p["version"],p["semantics"],p["port"]) for e in events for p in e["verified_ports"]
-                    if p["adopted"] and p["status"]=="supported"}
+    destinations = {}
+    for e in events:
+        for p in e["verified_ports"]:
+            if p["adopted"] and p["status"] == "supported":
+                destinations.setdefault((p["version"], p["semantics"]), set()).add(p["port"])
     former = {(change["withdrawn"],change["parent_semantics"],port) for e in events for change in e["revisions"]
-              if change.get("domain_continuous") for v,m,port in destinations if (v,m)==(change["replacement"],change["replacement_semantics"])}
+              if change.get("domain_continuous")
+              for port in destinations.get((change["replacement"], change["replacement_semantics"]), ())}
     source_keys=former.copy()
     for event in events:
         source_keys.update((p["source_domain"],p["source_domain"],p["port"]) for p in event["verified_ports"]
                            if p.get("source_domain") and (p["version"],p["semantics"],p["port"]) in former)
     for index, event in enumerate(events):
         by_ref = {}
+        checked_meanings = set()
         for change in event["revisions"]:
             if change.get("domain_continuous"):
                 for ref in change.get("refuted_queries", ()):
@@ -4816,9 +4821,15 @@ def revision_witnesses(events):
             if not change:
                 continue
             if (change["event_ref"]!=event["event"] or change["withdrawn"]!=row["version"] or
-                    change["parent_semantics"]!=row["semantics"] or any(
-                        semantic_digest(change[k+"_meaning"])!=change[k+"_semantics"] for k in ("parent","replacement"))):
+                    change["parent_semantics"]!=row["semantics"]):
                 raise ValueError("Invalid definition revision lineage")
+            # Multiple rejected ports may refer to this same record. Check
+            # every edge, but re-encode each *actual* pair of meanings once.
+            if id(change) not in checked_meanings:
+                if any(semantic_digest(change[k+"_meaning"]) != change[k+"_semantics"]
+                       for k in ("parent", "replacement")):
+                    raise ValueError("Invalid definition revision lineage")
+                checked_meanings.add(id(change))
             if change["parent_semantics"]==change["replacement_semantics"] or change["withdrawn"]==change["replacement"]:
                 continue
             replacement = (change["replacement"],change["replacement_semantics"],row["port"])
@@ -12871,7 +12882,7 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
     from scripts.v18_revision_readings import NumericRevisions, checked_services, direct_experiments
     numeric_revisions = NumericRevisions() if closure_session.get("distinction_cover_version") else None
     from scripts.v18_scalar_work import checked_scalar_work
-    from scripts.v18_numeric_cover import checked_numeric_covers
+    from scripts.v18_numeric_cover import checked_numeric_covers, source_evidence_reader
     from scripts.v19_source_capability import check_source_capability
     from scripts.v18_numeric_consumers import declared_scalar_inputs, measured_consumers
     prefix_version = closure_session.get("projected_prefix_version", 0)
@@ -13167,6 +13178,7 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
     def effect_check_at(ref):
         command=json.loads(read_public_file(public, Path("events")/(ref+".json"))[0])["command_ref"]
         return read_public_check(public, command+".json")
+    numeric_evidence_at = source_evidence_reader(effect_check_at, maxsize=32)
     circuit_learning=closure_session.get("cognitive_closure_version",0)>=13 and not closure_session["frozen"]
     effect_learning=closure_session.get("cognitive_closure_version",0)>=21 and circuit_learning
     public_output_learning=closure_session.get("cognitive_closure_version",0)>=31 and circuit_learning
@@ -13728,7 +13740,7 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
                 wall_times[-1]["declared_scalars"] = declared_scalars
             guard_proofs = checked_numeric_covers(decision, prediction, event, receipt, effect_check_at,
                                                   version=guard_cover_version, dispatch=numeric_dispatch,
-                                                  numeric_history=numeric_history)
+                                                  numeric_history=numeric_history, evidence_at=numeric_evidence_at)
             guard_refs = {q for proof in guard_proofs for q in proof["queries"]}
             guard_votes = {}
             direct = set()
