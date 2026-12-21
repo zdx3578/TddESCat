@@ -108,7 +108,8 @@ function replay_controller(input,entries,metrics)
         source,store = P.RunStore(input),P.RunStore(joinpath(directory,"public"))
         known=Set{String}()
         mkpath(P.store_path(store))
-        for file in ("supervision.json","agent.toml")
+        mkpath(P.store_path(store,"learning"))
+        for file in ("supervision.json","agent.toml","learning/session.json")
             cp(joinpath(input,file),P.store_path(store,file))
         end
         replayed = NamedTuple[]

@@ -111,12 +111,20 @@ function exercise_recovery(public,output)
     parked = resume(events[1:previous])
     @test isempty(parked.report.reprocessed) && parked.report.sent == 0 && parked.report.awaiting_receipt
     @test last_event["event_id"] ∉ parked.state.service.receipts
+    @test isempty(parked.report.commits)
+    @test parked.report.checkpoint==parked.report.original_checkpoint==ticket["manifest"]
+    @test T.read_json(target)==ticket
     # Simulate process loss after the durable public receipt and before the
     # per-query checks. Use the same receipt reducer as the online session.
     T.atomic_json(target,ticket)
     rm(checked)
     first = resume(events)
     @test first.report.reprocessed == [last_event["event_id"]]
+    @test count(==("settlement"),first.report.commits)==1
+    @test first.report.original_checkpoint==ticket["manifest"]
+    @test first.report.checkpoint==T.read_json(target)["manifest"]
+    @test first.state.generator==reference.generator
+    @test first.state.knowledge.dependencies.invalid==reference.knowledge.dependencies.invalid
     check_recovery_state(first.state,reference,replica,events,build)
     actual = T.read_json(checked)
     for key in ("event_ref","effect_query_checks","assessments","revisions","public_relation_feedback",
@@ -128,7 +136,14 @@ function exercise_recovery(public,output)
     partial = resume(events)
     check_recovery_state(partial.state,reference,replica,events,build)
     resumed = resume(events)
-    @test isempty(resumed.report.reprocessed)
+    @test isempty(resumed.report.reprocessed) && isempty(resumed.report.commits)
+    @test resumed.report.checkpoint==resumed.report.original_checkpoint==partial.report.checkpoint
+    @test resumed.state.generator==partial.state.generator==reference.generator
+    @test resumed.state.knowledge.dependencies.invalid==reference.knowledge.dependencies.invalid
+    recovered=T.recover_cognition(replica,events;build)
+    @test T.checked_recovery_protocol(T.read_json(joinpath(public,"learning","session.json")),
+        recovered.owners["run"],false)==T.cognitive_run_protocol(T.read_json(joinpath(public,"learning","session.json")),false)
+    @test isnothing(T.verify_recovery_cursor(replica,recovered.manifest,recovered.owners["run"]))
     check_recovery_state(resumed.state,reference,replica,events,build)
     @test immutable_sources(replica) == before
     @test_throws ErrorException T.recover_cognition(replica,events;build=(different="build",))
@@ -136,7 +151,9 @@ function exercise_recovery(public,output)
     queries=checks isa AbstractDict ? checks["count"] : length(checks)
     @test all(x->x.report.sent==0,(first,partial,resumed))
     return (;event=last_event["event_id"],prefix=origin,confirmed=length(original.completed),
-        repeated_settlements=2,extra_dispatches=0,queries)
+        repeated_settlements=2,extra_dispatches=0,queries,parked=parked.report,first=first.report,
+        partial=partial.report,resumed=resumed.report,diagnosis=get(recovered.manifest,"self_diagnosis",nothing),
+        ledger=length(resumed.state.generator))
 end
 
 include("online_effect_confirmation_dispatch.jl")

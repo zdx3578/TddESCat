@@ -107,9 +107,40 @@ def check_transition(before, after, ticket, source, event, sequence, invalid, lo
     require(canonical(ticket) == canonical(receipt), "Missing, forged or duplicate generator transaction")
 
 
-def read_state(graph, blob):
+def checkpoint_protocol(run, session, manifest):
+    """Check the serialized owner, independently of the supervisor's resume marker."""
+    required = ("preservation_feedback_version", "method_pair_version", "generator_lineage_version",
+                "recursive_discovery_version", "window_effect_reference_version")
+    expected = {k: session[k] for k in required}
+    expected.update(track_source_prefix=True, enforce_ordinary_closure=not session["frozen"],
+                    diagnosis_version=session["self_diagnosis_version"])
+    if "cover_modifier_version" in session:
+        expected["cover_modifier_version"] = session["cover_modifier_version"]
+    if session.get("response_operator_version", 0) >= 44:
+        require(expected.get("cover_modifier_version") == 2, "Missing modifier protocol")
+    require(type(session["frozen"]) is bool and "intervention" in run and "ticket" in run
+            and type(run.get("diagnosis_final")) is bool
+            and all(type(run.get(k)) is type(v) and run[k] == v for k, v in expected.items()),
+            "Changed checkpoint protocol or pending owner")
+    tag = run.get("recovery")
+    require(("recovery" in run) == ("recovery" in manifest) and tag == manifest.get("recovery"),
+            "Inconsistent recovery checkpoint")
+    if "recovery" in run:
+        phase = manifest["changes"]["phase"]
+        require(tag in ("settlement", "intervention", "reset", "maintenance")
+                and run["ticket"] is None and not run["diagnosis_final"]
+                and (phase in ("source_semantics", "event_fit", "cognitive_failure", "cognitive_timeout")
+                     and run["intervention"] is not None if tag == "intervention"
+                     else phase == "settled" and run["intervention"] is None)
+                and (tag == "settlement" or "generator_revision" not in manifest),
+                "Recovered work changed phase or issued a duplicate adoption")
+
+
+def read_state(graph, blob, *, session=None, manifest=None):
     d = DispatchGraph(graph, blob)
     run = d.named(d.named(d.root)["run"])
+    if session is not None:
+        checkpoint_protocol(run, session, manifest)
     require(run["recursive_discovery_version"] == 7 and type(run["diagnosis_final"]) is bool
             and type(run["enforce_ordinary_closure"]) is bool, "Inconsistent generator contract")
     state = d.named(run["state"])
@@ -173,6 +204,9 @@ def check_publications(public, order, ordinary, groups, game, frozen, *, project
     def load(ref):
         return json.loads(blob(ref))
 
+    session = json.loads((public / "learning/session.json").read_bytes())
+    require(session["frozen"] is frozen, "Different generator session")
+    closed = set()
     head = previous = None
     prior_invalid = set()
     pending = dict(projections or {})
@@ -185,15 +219,22 @@ def check_publications(public, order, ordinary, groups, game, frozen, *, project
     for ref in sorted(order, key=order.get, reverse=True):
         m = load(ref)
         require(m["parent"] == previous, "Detached generator epoch")
-        current, invalid, live = read_state(m["graph"], blob)
+        current, invalid, live = read_state(m["graph"], blob, session=session, manifest=m)
         progress = m.get("cognitive_progress") or {}
         event = m["event"]
         if m["changes"]["phase"] == "dispatch" and event in pending:
             replay = check_projection(pending.pop(event), previous, ledger, prior_invalid, load)
             if replay is not None:
                 replays[event] = replay
+        latest = [r["event"] for r in progress.get("closed", ())]
+        require(len(latest) == len(set(latest)) and closed.isdisjoint(latest), "Repeated action settlement")
+        closed.update(latest)
+        if m.get("recovery") == "settlement":
+            require(event in ordinary and event in latest, "Unpaid recovery settlement")
+        if m.get("recovery") == "reset":
+            require(event not in ordinary, "Ordinary action relabeled as reset")
         eligible = (live and not frozen and event in ordinary and m["changes"]["phase"] == "settled"
-                    and not progress["open"] and any(r["event"] == event for r in progress["closed"]))
+                    and not progress["open"] and event in latest)
         ticket = m.get("generator_revision")
         check_transition(ledger, current, ticket, head if eligible else None,
                          event, m["sequence"], invalid, load, groups, game)
@@ -208,6 +249,7 @@ def check_publications(public, order, ordinary, groups, game, frozen, *, project
                     retired += int(row["status"] == "withdrawn")
                     adoptions += int(row["status"] == "adopted")
         new_head = (m.get("self_diagnosis") or {}).get("record")
+        require(head is None or new_head is not None, "Lost committed diagnosis head")
         if new_head is not None and new_head != head:
             record = load(new_head)
             require(record["previous_record"] == head, "Broken generator diagnosis chain")

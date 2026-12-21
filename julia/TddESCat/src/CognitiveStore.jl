@@ -1340,6 +1340,9 @@ Base.@nospecializeinfer function commit_cognitive_graph!(store,event,@nospeciali
                 source_watermarks=sources,cognitive_progress=progress,
                 changes=(;phase,writers=isnothing(INTERVENTION_WRITES[]) ? nothing : sort!(string.(collect(INTERVENTION_WRITES[]))),examined=packed.examined,sealed=packed.sealed,reachable=packed.reachable,
                     changed_pages=collect(changed),reused_pages=count-length(changed),storage,packed.unchanged_vectors,packed.first_visits,packed.incremental))
+            if haskey(owners,:run) && hasproperty(owners.run,:recovery)
+                manifest=merge(manifest,(recovery=owners.run.recovery,))
+            end
             isnothing(revision) || (manifest=merge(manifest,(generator_revision=revision.receipt,)))
             parent_timing=parent_checkpoint_timing(epoch,parent)
             isnothing(parent_timing) || (manifest=merge(manifest,(;parent_timing)))
@@ -1486,6 +1489,70 @@ function verify_cognitive_decision(store,ticket;verify_storage=false)
     return nothing
 end
 
+# Ordinary dispatch and recovery serialize exactly the same protocol. Only
+# the real owners and the purpose of the write may change at a checkpoint.
+function cognitive_run_protocol(session,frozen)
+    required=(self_diagnosis_version=3,preservation_feedback_version=1,
+        method_pair_version=METHOD_PAIR_VERSION,generator_lineage_version=GENERATOR_LINEAGE_VERSION,
+        cover_modifier_version=COVER_MODIFIER_VERSION,recursive_discovery_version=7,
+        window_effect_reference_version=1)
+    if haskey(session,"unified_cognition_version") || get(session,"recursive_discovery_version",0)==7
+        get(session,"frozen",nothing)===frozen || error("Changed cognitive session frozen status")
+        for (name,version) in pairs(required)
+            get(session,String(name),nothing)===version ||
+                error("Missing or changed cognitive session protocol: $name")
+        end
+    end
+    return (;track_source_prefix=true,enforce_ordinary_closure=!frozen,
+        diagnosis_version=get(session,"self_diagnosis_version",0),
+        preservation_feedback_version=get(session,"preservation_feedback_version",0),
+        method_pair_version=get(session,"method_pair_version",0),
+        generator_lineage_version=get(session,"generator_lineage_version",0),
+        cover_modifier_version=get(session,"cover_modifier_version",0),
+        recursive_discovery_version=get(session,"recursive_discovery_version",0),
+        window_effect_reference_version=get(session,"window_effect_reference_version",0))
+end
+
+function cognitive_run_record(protocol,state,jobs,ticket,intervention;diagnosis_final=false,recovery=nothing)
+    run=(;state,jobs,ticket,intervention,protocol...,diagnosis_final)
+    return isnothing(recovery) ? run : (;run...,recovery)
+end
+
+function checked_recovery_protocol(session,run,frozen)
+    # A missing contract must fail before writing a new head, even if the
+    # archived state contains the generator ledger or pending intervention.
+    if hasproperty(run.state,:unified_cognition_version) || get(run,:recursive_discovery_version,0)==7
+        get(session,"unified_cognition_version",nothing)===1 || error("Missing unified cognition session")
+    end
+    expected=cognitive_run_protocol(session,frozen)
+    for (field,value) in pairs(expected)
+        get(run,field,nothing)===value || error("Missing or changed checkpoint protocol: $field")
+    end
+    get(run,:diagnosis_final,nothing) isa Bool || error("Missing checkpoint protocol: diagnosis_final")
+    hasproperty(run,:intervention) || error("Missing checkpoint intervention owner")
+    if expected.recursive_discovery_version==7
+        hasproperty(run.state,:generator) || error("Missing checkpoint generator ledger")
+    end
+    return expected
+end
+
+function verify_recovery_cursor(store,manifest,run)
+    get(run,:generator_lineage_version,0)==1 || return
+    cursor=get(run.state.generator,"cursor",nothing)
+    head=get(manifest,"self_diagnosis",nothing)
+    ref=isnothing(head) ? nothing : head["record"]
+    seen=Set{String}()
+    while !isnothing(ref)
+        ref in seen && error("Cyclic recovered diagnosis chain")
+        push!(seen,ref)
+        record=parse_json(String(read_blob(store,ref)))
+        ref==cursor && return
+        isnothing(cursor) && return
+        ref=record["previous_record"]
+    end
+    isnothing(cursor) || error("Lost committed revision cursor at recovery")
+end
+
 """Continue ingested work and settle a confirmed tail against its original dispatch ticket."""
 function recover_cognitive_watermarks!(store,sources,config;frozen)
     path = store_path(store,"learning","cognitive-current.json")
@@ -1495,7 +1562,11 @@ function recover_cognitive_watermarks!(store,sources,config;frozen)
     run = saved.owners["run"]
     state,jobs,ticket = run.state,run.jobs,run.ticket
     work = get(run,:intervention,nothing)
-    track_source_prefix = get(run,:track_source_prefix,false)
+    session_path=store_path(store,"learning","session.json")
+    session=isfile(session_path) ? read_json(session_path) : Dict{String,Any}()
+    protocol=checked_recovery_protocol(session,run,frozen)
+    verify_recovery_cursor(store,saved.manifest,run)
+    track_source_prefix=protocol.track_source_prefix
     verify_cognitive_decision(store,ticket;verify_storage=true)
     entry = only(s for s in sources if s.event["event_id"] == saved.manifest["event"])
     length(saved.remaining) <= 1 || error("Missing frozen decisions in cognitive journal")
@@ -1503,9 +1574,17 @@ function recover_cognitive_watermarks!(store,sources,config;frozen)
     commands = records(store,"commands")
     reprocessed = String[]
     continued_interventions = String[]
+    commits=String[]
+    committed_refs=saved.manifest["response_refs"]
     function commit(entry,state,intervention)
-        checkpoint_cognition!(store,entry.event,(;run=(;state,jobs,ticket=nothing,intervention,track_source_prefix)),build;
-            response_refs=response_artifact_refs(responses),epoch=saved.epoch)
+        reason = !isnothing(intervention) ? "intervention" : entry.event["action"]["id"]==0 ? "reset" :
+            GENERATOR_SETTLEMENT[]==entry.event["event_id"] ? "settlement" : "maintenance"
+        refs=response_artifact_refs(responses)
+        next=cognitive_run_record(protocol,state,jobs,nothing,intervention;recovery=reason)
+        result=checkpoint_cognition!(store,entry.event,(;run=next),build;response_refs=refs,epoch=saved.epoch)
+        committed_refs=parse_json(JSON.json(refs))
+        push!(commits,reason)
+        return result
     end
     model_status = with_compute(config) do backends
         worker = get(backends,"circuit_python",nothing)
@@ -1545,16 +1624,24 @@ function recover_cognitive_watermarks!(store,sources,config;frozen)
             # belong to the same restored graph, including shared program cursors.
             state = merge(state,Base.structdiff(settled,(;entry=nothing)))
             entry = resulting
+            ticket.kind==:reset && commit(entry,state,nothing)
             push!(reprocessed,event["event_id"])
         end
-        append!(continued_interventions,filter(ref->ref ∉ reprocessed,resume_closed_source_fits!(store,entry,state,commit)))
-        if !isnothing(worker)
+        # A still unpaid dispatch owns a frozen service and its original
+        # knowledge root. Do not advance delayed work underneath its ticket.
+        if isnothing(ticket) || !isempty(reprocessed)
+            append!(continued_interventions,filter(ref->ref ∉ reprocessed,resume_closed_source_fits!(store,entry,state,commit)))
+        end
+        if !isempty(commits) && !isnothing(worker)
             collect_response_model!(responses,store,state.relations)
             collect_history_model!(responses,store,state.relations)
         end
         status
     end
-    response_refs = response_artifact_refs(responses)
+    if !isempty(commits) && parse_json(JSON.json(response_artifact_refs(responses))) != committed_refs
+        commit(entry,state,nothing)
+    end
+    response_refs=committed_refs
     unresolved_ticket = isempty(reprocessed) ? ticket : nothing
     report = (;watermark=entry.event["event_id"],reprocessed,continued_interventions,model_status,
         source_completed=track_source_prefix ? entry.event["event_id"] : nothing,
@@ -1562,9 +1649,8 @@ function recover_cognitive_watermarks!(store,sources,config;frozen)
         outstanding=sort!(collect(state.service.remaining)),blocked=sort!(collect(keys(state.service.blocked))),
         pending_questions=sort!(collect(keys(state.service.pending))),
         ordinary_actions=state.count,relation_events=length(state.relations.samples),
-        transport="offline",online_resume="unverified_public_session",sent=0)
-    checkpoint_cognition!(store,entry.event,(;run=(;state,jobs,ticket=unresolved_ticket,track_source_prefix)),build;
-        response_refs,epoch=saved.epoch)
+        transport="offline",online_resume="unverified_public_session",sent=0,
+        original_checkpoint=saved.digest,checkpoint=saved.epoch.parent,commits)
     atomic_json(store_path(store,"learning","cognitive-recovery.json"),report)
     return (;state,jobs,report,response_refs,build,ticket=unresolved_ticket,epoch=saved.epoch,track_source_prefix)
 end

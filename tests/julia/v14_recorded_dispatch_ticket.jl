@@ -13,6 +13,8 @@ function copy_public_prefix(source,destination,entries)
     # Blob names are content addresses. Only the original watermark chooses which
     # blobs can be read. Never import a derived index or a decision from the future.
     cp(joinpath(source,"blobs"),joinpath(destination,"blobs"))
+    mkpath(joinpath(destination,"learning"))
+    cp(joinpath(source,"learning","session.json"),joinpath(destination,"learning","session.json"))
     for directory in ("commands","decisions","predictions","events")
         mkdir(joinpath(destination,directory))
     end

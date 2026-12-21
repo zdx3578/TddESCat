@@ -4,7 +4,7 @@
 module OnlineDriver
 Base.Experimental.@compiler_options infer=false optimize=0
 
-using ..TddESCat: read_repaint_precedent, click_withdrawal
+using ..TddESCat: read_repaint_precedent, click_withdrawal, cognitive_run_protocol, cognitive_run_record
 using ..TddESCat: project_operator, projection_modifier, regulate_operator, ProjectionCache
 using ..TddESCat: OperatorMonitor, paired_operator_judgment, bind_operator_probes!, OPERATOR_MONITOR_VERSION
 using ..TddESCat: bind_slot_probes!, SLOT_PROBE_VERSION, bind_pulse_probes!, bind_guide_probes!, PERMUTATION_PLAN_VERSION
@@ -350,15 +350,10 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
         inflight=isnothing(inflight) ? nothing : basename(inflight.job),
         synthesis_input=isnothing(pending_synthesis) ? nothing : pending_synthesis.snapshot*".json")
     epoch = isnothing(restored) ? CognitiveEpoch() : restored.epoch
+    protocol=cognitive_run_protocol(session_contract,frozen)
     function checkpoint(entry,ticket=nothing;state=current_state(),intervention=nothing,diagnosis_final=false)
-        checkpoint_cognition!(rec.store,entry.event,(;run=(;state,jobs=current_jobs(),ticket,intervention,
-            track_source_prefix=true,enforce_ordinary_closure=!frozen,
-            diagnosis_version=get(session_contract,"self_diagnosis_version",0),preservation_feedback_version,
-            method_pair_version=get(session_contract,"method_pair_version",0),
-            generator_lineage_version=get(session_contract,"generator_lineage_version",0),
-            cover_modifier_version=get(session_contract,"cover_modifier_version",0),
-            recursive_discovery_version,window_effect_reference_version,diagnosis_final)),
-            build;response_refs=response_artifact_refs(responses),epoch)
+        run=cognitive_run_record(protocol,state,current_jobs(),ticket,intervention;diagnosis_final)
+        checkpoint_cognition!(rec.store,entry.event,(;run),build;response_refs=response_artifact_refs(responses),epoch)
     end
     commit_intervention(entry,state,work) = checkpoint(entry;state,intervention=work)
     startup_measurement=if isnothing(restored) || !isnothing(restored.ticket)
