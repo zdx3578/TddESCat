@@ -2,10 +2,9 @@
 # A projection on a prior build is never a dispatch or a control permission.
 include(joinpath(@__DIR__,"..","julia","audit_partial_public_queries.jl"))
 
-function member_prefix(public,limit;revise=false,challenge=nothing,reuse=false)
+function member_prefix(public,limit;revise=false,challenge=nothing,reuse=false,index=T.DependencyIndex())
     game=pinned_source(public)
     prev=forecast=nothing
-    index=T.DependencyIndex()
     groups=Dict{String,Union{String,Nothing}}()
     known=Set{String}()
     rows=NamedTuple[]

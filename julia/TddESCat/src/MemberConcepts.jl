@@ -350,6 +350,8 @@ function verify_member_record!(history,before,after,event,decision,recorded)
     haskey(decision,"member_forecast")==!isnothing(forecast) &&
         semantic_hash(get(decision,"member_forecast",nothing))==semantic_hash(forecast) ||
         error("Member projection differs from its paid prefix")
+    get(decision,"unclaimed_version",0)>=8 &&
+        verify_member_motion!(history.index,before,forecast,event,decision)
     history.groups[event["event_id"]]=recorded["coverage"]["confirmation_group"]
     result=settle_members!(history.index,before,after,event,history.groups,forecast;isolated,revise,reuse)
     semantic_hash(result)==semantic_hash(recorded["member_concepts"]) ||

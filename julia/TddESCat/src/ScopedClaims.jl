@@ -614,12 +614,13 @@ end
 
 # Keep the evidence checks independent of the session's immutable learning
 # mode. A proof set is not a value for the frozen-evaluation switch.
-function check_scoped_permission(index,record,contracts=get(record,"question_contracts",()))
+function check_scoped_permission(index,record,contracts=get(record,"question_contracts",());obs=nothing)
     uses=record["scoped_uses"]
     active=get(record,"motion_application_version",0)===1
+    members=get(record,"unclaimed_version",0)>=8 ? get(record,"member_forecast",nothing) : nothing
     for row in contracts
         use=get(row,:control_use,nothing)
-        isnothing(use) || check_motion_application(index,use,active)
+        isnothing(use) || check_motion_application(index,use,active;members,obs)
     end
     get(record,"scoped_history",NamedTuple[])==scoped_prior_reads(index,uses) ||
         error("Scoped consumer changed before dispatch")

@@ -117,9 +117,18 @@ def paid_forecasts(use, result, fact, keys):
         rows.append(dict(method=actual["method"], sources=[keys[k] for k in sample["sources"]],
                          prior=sample["prior"]["status"], prior_groups=sample["prior"]["groups"],
                          prediction=sample["prediction"], eligible=actual["eligible"], outcome=actual["status"]))
+        if "member" in sample:
+            route = sample["member"]
+            require(actual["method"] == "displacement" and route["sources"]
+                    and all(keys[k] < keys[ref] for k in route["sources"])
+                    and route["method"] in route["evidence"], "Missing applied member sources")
+            rows[-1]["member"] = dict(sources=sorted(keys[k] for k in route["sources"]), ink=route["ink"],
+                                      changes=route["changes"], translated=route["translated"],
+                                      repainted=route["repainted"])
     require(selected == result["selected"] and (a["preferred"] is None or selected is not None)
             and all(keys[s] < keys[ref] for s in a["common"]), "Changed selected forecast or calibration")
     return dict(request=result["request"], resolution=result["resolution"], control=result["control"],
+                scopes=[r["scope"] for r in a["rows"]],
                 sample=dict(common=sorted(keys[s] for s in a["common"]), rows=rows,
                             preferred=a["preferred"], separate=a["separate"], actual=result["actual"],
                             input=a["input"], expected=a["expected"], observed=result["observed"]))

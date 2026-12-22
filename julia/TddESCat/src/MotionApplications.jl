@@ -21,6 +21,11 @@ end
 
 function preferred_motion_method(rows)
     ready=filter(r->r.prior.status in (:new,:supported),rows)
+    if length(ready)==2 && hasproperty(ready[2],:member)
+        route=ready[2].member
+        ready[1].prior.groups==ready[2].prior.groups && route.translated<route.repainted &&
+            return ready[2].method
+    end
     return isempty(ready) ? nothing : argmax(r->r.prior.groups,ready).method
 end
 
@@ -33,7 +38,7 @@ function motion_pair(ref,read_event,read_obs,groups)
     return (;before,after,sources,origins)
 end
 
-function freeze_motion_application(use,index,groups,read_event,read_obs)
+function freeze_motion_application(use,index,groups,read_event,read_obs;members=nothing)
     payment=use.return_receipt
     grant=use.grant
     d=use.definition
@@ -75,6 +80,13 @@ function freeze_motion_application(use,index,groups,read_event,read_obs)
     end
     isnothing(away) && error("Lost the displaced motion example")
     common=sort!(unique!([m.binding.face.source,m.binding.calibrated_at,use.before_ref]))
+    route=motion_member_route(frame,t,members,use.before_ref,d.action)
+    check_motion_member(index,route)
+    if !isnothing(route)
+        all(confirmation_group(groups,ref)==g for (ref,g) in zip(route.sources,route.origins)) ||
+            error("Changed member motion confirmation groups")
+        separate &= member_motion_separate(same.origins,route)
+    end
     rows=NamedTuple[]
     for (method,pair) in (("same_site",same),("displacement",away))
         a=last(pair.before.frames)
@@ -84,6 +96,7 @@ function freeze_motion_application(use,index,groups,read_event,read_obs)
         delta=y .- x
         debit==m.cost && delta==finish .- start && pair.after.action==d.action ||
             error("Witness disagrees with the frozen motion")
+        member=method=="displacement" ? route : nothing
         candidate=if method=="same_site"
             # Repaint the full strip in a previously observed successor.
             image=copy(b)
@@ -92,14 +105,15 @@ function freeze_motion_application(use,index,groups,read_event,read_obs)
         else
             # Only the displaced example supplies the offset. Read the
             # destination background and write the mover in the current scene.
-            projected=projected_motion_frame(frame,t.role,start,start .+ delta,(;m.binding,cost=debit))
+            projected=projected_motion_frame(frame,t.role,start,start .+ delta,(;m.binding,cost=debit);member)
             isnothing(projected) && error("Unbound destination")
             projected.frame
         end
-        scope=motion_forecast_scope(use.scope,method)
+        scope=motion_row_scope(use.scope,method,member)
         prior=motion_method_read(index,scope,use.cutoff)
         prediction=content_hash(vec(candidate))
         evidence=(;method,scope,pair.sources,pair.origins,from=x,to=y,debit,prediction)
+        isnothing(member) || (evidence=merge(evidence,(;member)))
         proof=semantic_hash([common,evidence,value])
         push!(rows,(;evidence...,proof,prior))
     end
@@ -115,7 +129,7 @@ function motion_application_use(use)
     !isnothing(use) && hasproperty(use,:return_receipt) && use.participation==:dispatch
 end
 
-function check_motion_application(index,use,active)
+function check_motion_application(index,use,active;members=nothing,obs=nothing)
     hasproperty(use,:application)==(active && motion_application_use(use)) ||
         error("Missing or unissued motion application")
     hasproperty(use,:application) || return
@@ -131,11 +145,18 @@ function check_motion_application(index,use,active)
         !isnothing(p) && isdisjoint(use.replication_basis,index.invalid) ||
         error("Substituted applied motion or invalidated source")
     origins=[a.rows[1].origins;a.rows[2].origins]
-    a.separate==(nothing ∉ origins && length(origins)==4 && allunique(origins)) ||
+    !isnothing(members) && isnothing(obs) && error("Member motion without live frame")
+    route=isnothing(members) ? nothing :
+        motion_member_route(last(obs.frames),t,members,use.before_ref,use.definition.action)
+    !hasproperty(first(a.rows),:member) && get(last(a.rows),:member,nothing)==route &&
+        hasproperty(last(a.rows),:member)==!isnothing(route) || error("Changed member motion route")
+    check_motion_member(index,route)
+    a.separate==(nothing ∉ origins && length(origins)==4 && allunique(origins) &&
+            member_motion_separate(a.rows[1].origins,route)) ||
         error("Changed confirmation groups of the competing predictions")
     for row in a.rows
         pos=findfirst(==(last(row.sources)),p.reads)
-        scope=motion_forecast_scope(use.scope,row.method)
+        scope=motion_row_scope(use.scope,row.method,get(row,:member,nothing))
         !isnothing(pos) && pos>1 && p.reads[pos-1:pos]==row.sources &&
             last(row.sources) in p.witnesses && row.scope==scope &&
             row.debit==t.meter_motion.cost && row.to .- row.from==p.delta &&
@@ -183,7 +204,13 @@ function scoped_application!(work,contracts,event,root,groups,before,after)
     for r in a.rows
         status=interrupted ? :interrupted : unread ? :unread :
             stable && r.prediction==actual && observed==a.expected ? :supported : :refuted
+        route=get(r,:member,nothing)
         sources=sort!(unique!([a.common;r.sources]))
+        if !isnothing(route)
+            all(confirmation_group(groups,k)==g for (k,g) in zip(route.sources,route.origins)) ||
+                error("Changed member motion origins during settlement")
+            sort!(union!(sources,route.sources))
+        end
         # The initial full meter face may come from RESET. It is required
         # by the proof, but is not itself an intervention or a vote.
         ordinary=filter(!=(u.replication.boundary),sources)
@@ -193,6 +220,7 @@ function scoped_application!(work,contracts,event,root,groups,before,after)
         fact=(;id,event=ref,sequence=event["sequence"],r.scope,r.proof,question=u.question,
             purpose="motion_prediction",reader=r.method,group,eligible,outcome=status)
         reads=sort!(unique!([sources;ref;r.proof]))
+        isnothing(route) || sort!(union!(reads,route.evidence))
         push!(work,(;fact,reads))
         push!(results,(;id,r.method,r.scope,status,eligible))
     end
@@ -274,6 +302,16 @@ function verify_application_evidence(index,entry,decision,event,previous,current
         index.owners[a.control].reads==sort!(unique!(links)) || error("Control lost its applied permission")
     for (f,r,p) in zip(forecasts,a.results,frozen["rows"])
         reads=sort!(unique!([String.(frozen["common"]);String.(p["sources"]);a.event;f.proof]))
+        if haskey(p,"member")
+            route=p["member"]
+            get(decision,"unclaimed_version",0)>=8 && r.method=="displacement" &&
+                haskey(decision,"member_forecast") &&
+                any(y->y["reader"]==route["reader"],decision["member_forecast"]["readings"]) &&
+                route["method"] in route["evidence"] && haskey(index.owners,route["method"]) &&
+                index.owners[route["method"]].origin.data.definition==route["definition"] ||
+                error("Restored motion lost the paid member source")
+            sort!(union!(reads,String.(route["sources"]),String.(route["evidence"])))
+        end
         f.reader==r.method==p["method"] && f.scope==r.scope==p["scope"] &&
             f.proof==p["proof"] && f.event==a.event && f.question==a.question &&
             f.id==r.id==scoped_fact_key(a.event,semantic_hash([entry.root,a.question,f.scope,f.proof])) &&

@@ -1526,10 +1526,17 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
             spatial_probe_contract(spatial,spatial_offer,obs,rec.before_ref)
         frozen_controls=control_collection ? freeze_control_uses(arbitration.control_offers,item,rec.before_ref,
             entry.event["sequence"],relation_task) : nothing
+        member_version=get(session_contract,"unclaimed_version",0)
+        members=if observe_omissions && member_version>=5
+            member_forecast(knowledge.dependencies,keys(knowledge.role_language),obs,
+                rec.before_ref,item.action;parts=last(knowledge.receipt.frames),
+                revise=member_version>=6,reuse=member_version>=7)
+        end
+        isnothing(members) || (decision_record["member_forecast"]=members)
         replication_version=get(session_contract,"spatial_replication_version",0)
         if replication_version==1 && control_collection
             application=get(session_contract,"motion_application_version",0)==1 && !frozen ?
-                (index=knowledge.dependencies,groups=confirmations.seen) : nothing
+                (index=knowledge.dependencies,groups=confirmations.seen,members=member_version>=8 ? members : nothing) : nothing
             freeze_spatial_replications!(frozen_controls.uses,rec.store;application)
         end
         control_use=control_collection ? nothing :
@@ -1547,13 +1554,6 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
         if observe_omissions
             passive=findfirst(p->p.mode!="repeat" && p.action==item.action,observation_readers)
             isnothing(passive) || (decision_record["observation_forecast"]=observation_readers[passive])
-            if get(session_contract,"unclaimed_version",0)>=5
-                members=member_forecast(knowledge.dependencies,keys(knowledge.role_language),obs,
-                    rec.before_ref,item.action;parts=last(knowledge.receipt.frames),
-                    revise=get(session_contract,"unclaimed_version",0)>=6,
-                    reuse=get(session_contract,"unclaimed_version",0)>=7)
-                isnothing(members) || (decision_record["member_forecast"]=members)
-            end
         end
         if !isempty(contracts)
             if isnothing(prediction)

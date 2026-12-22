@@ -213,7 +213,7 @@ using Test,TddESCat
     @test !isnothing(shadowed.admitted) && isempty(filter(o->!isnothing(phase(o)),extra(6;idx=shadow)))
     admitted=pay(graph,first_paid,samples["r6"])
     @test !isnothing(admitted.admitted)
-    function settle_pair(idx,ticket,response,k;data=samples,observations=groups,dispatch=idx)
+    function settle_pair(idx,ticket,response,k;data=samples,observations=groups,dispatch=idx,members=nothing)
         knowledge=(dependencies=idx,)
         question=ticket.question
         event=rows["r$k"]
@@ -225,12 +225,17 @@ using Test,TddESCat
             "question_contracts"=>[contract],"task_arbitration"=>(choice=(;question),),"effect_declarations"=>[],
             "command_id"=>event["command_ref"])
         hasproperty(ticket,:application) && (block["motion_application_version"]=1)
-        T.check_scoped_permission(dispatch,block)
+        obs=isnothing(members) ? nothing : data[ticket.before_ref]
+        if !isnothing(members)
+            block["unclaimed_version"]=8
+            block["member_forecast"]=members
+        end
+        T.check_scoped_permission(dispatch,block;obs)
         choice=(;action=event["action"],source=:spatial,question,control=!isnothing(ticket.grant))
         sealed=T.receipt_dispatch_inputs(block,"digest",event["before_ref"],nothing,choice)
         @test !haskey(sealed.decision_record,"question_contracts")
         compact=(;sealed.decision_record,arbitration=(;served=[question],contracts=[contract]))
-        check(t)=T.check_dispatch_permissions(dispatch,t,event["action"],event["before_ref"])
+        check(t)=T.check_dispatch_permissions(dispatch,t,event["action"],event["before_ref"];obs)
         @test isnothing(check(compact))
         original=T.parse_json(T.JSON.json(block))
         @test isnothing(T.check_motion_ticket(original,compact))
@@ -328,6 +333,87 @@ using Test,TddESCat
     @test_throws ErrorException T.check_motion_application(applying,merge(using_pair,(participation=:shared,)),true)
     @test_throws ErrorException T.check_motion_application(applying,merge(using_pair,
         (application=merge(application,(preferred="displacement",)),)),true)
+    # A conditional member forecast can compute the strip without repainting
+    # it. This synthetic training history uses a different domain of event ids.
+    function train_motion_members()
+        ix=deepcopy(resumed)
+        s=[scene(0,1,10),scene(2,2,9),scene(4,2,8),scene(4,2,8),
+            scene(0,1,8),scene(2,2,7),samples["r7"]]
+        last(s[3].frames)[1,1]=0x01
+        g=merge(groups,Dict("m$i"=>"a$i" for i in 1:6))
+        for i in 2:7
+            ref=i==7 ? "r7" : "m$i"
+            before="m$(i-1)"
+            cmd=s[i].action
+            e=Dict{String,Any}("event_id"=>ref,"before_ref"=>before,"sequence"=>i,
+                "action"=>cmd,"completion"=>"confirmed","response_blob"=>"member$i")
+            f=T.member_forecast(ix,(),s[i-1],before,cmd;revise=true,reuse=true)
+            result=T.settle_members!(ix,s[i-1],s[i],e,g,f;revise=true,reuse=true)
+            i==6 && @test hasproperty(result,:methods)
+        end
+        return ix,g
+    end
+    member_index,m_groups=train_motion_members()
+    current=samples["r7"]
+    mf=T.member_forecast(member_index,(),current,"r7",action(2);revise=true,reuse=true)
+    advanced=T.freeze_motion_application(issued,member_index,m_groups,
+        ref->rows[ref],r->samples[r["event_id"]];members=mf)
+    @test advanced.preferred=="displacement"
+    @test first(advanced.rows)==first(application.rows)
+    second=last(advanced.rows)
+    @test second.prediction==last(application.rows).prediction
+    @test second.member.changes==T.meter_pixels(meter,6,5)
+    @test second.member.translated==5 && second.member.repainted==12
+    @test second.scope!=last(application.rows).scope
+    pair2=merge(issued,(;application=advanced))
+    @test isnothing(T.check_motion_application(member_index,pair2,true;obs=current,members=mf))
+    @test_throws ErrorException T.check_motion_application(member_index,pair2,true;obs=current)
+    forged=deepcopy(pair2)
+    empty!(last(forged.application.rows).member.changes)
+    @test_throws ErrorException T.check_motion_application(member_index,forged,true;obs=current,members=mf)
+    @test T.preferred_motion_method([merge(first(advanced.rows),(prior=(status=:supported,groups=1),)),second])=="same_site"
+    @test T.preferred_motion_method([first(advanced.rows),merge(second,(prior=(status=:refuted,groups=1),))])=="same_site"
+    before2=deepcopy(member_index)
+    paid2=pay(member_index,pair2,samples["r8"];g=m_groups)
+    closed2=settle_pair(member_index,pair2,paid2,8;observations=m_groups,members=mf)
+    @test_throws ErrorException T.check_scoped_permission(member_index,closed2.decision;obs=current)
+    @test settle_pair(member_index,pair2,paid2,8;observations=m_groups,members=mf,dispatch=before2)==closed2
+    raw2=T.parse_json(T.JSON.json(closed2.decision))
+    @test isnothing(T.verify_member_motion!(before2,current,mf,rows["r8"],raw2))
+    for key in ("preferred","member","prediction")
+        swapped=deepcopy(raw2)
+        a=only(swapped["question_contracts"])["control_use"]["application"]
+        if key=="preferred"
+            a["preferred"]="same_site"
+        elseif key=="member"
+            delete!(last(a["rows"]),"member")
+        else
+            last(a["rows"])["prediction"]="other"
+        end
+        @test_throws ErrorException T.verify_member_motion!(before2,current,mf,rows["r8"],swapped)
+    end
+    application2=closed2.result.motion_application
+    @test application2.selected==last(application2.results).id
+    @test all(r->r.eligible && r.status==:supported,application2.results)
+    @test second.member.method in member_index.owners[application2.selected].reads
+    reloaded=T.unpack_cognition(T.parse_json(T.JSON.json(T.pack_cognition(member_index))))
+    motion2=T.scoped_receipt(reloaded,"r8")
+    @test isnothing(T.verify_application_evidence(reloaded,motion2,T.parse_json(T.JSON.json(closed2.decision)),
+        rows["r8"],(event=rows["r7"],observation=current),(observation=samples["r8"],)))
+    for source in (second.member.method,first(second.member.evidence),"m6")
+        cut=deepcopy(reloaded)
+        T.invalidate_dependents!(cut,[source])
+        @test application2.selected in cut.invalid
+        @test application2.control in cut.invalid
+        @test first(application2.results).id ∉ cut.invalid
+        @test advanced.grant ∉ cut.invalid
+        @test_throws ErrorException T.check_motion_application(cut,pair2,true;obs=current,members=mf)
+    end
+    cut2=deepcopy(reloaded)
+    T.invalidate_dependents!(cut2,[advanced.grant])
+    @test application2.control in cut2.invalid
+    @test all(r->r.id ∉ cut2.invalid,application2.results)
+    @test second.member.method ∉ cut2.invalid
     invalidated=deepcopy(applying)
     disturbed=deepcopy(samples)
     last(disturbed["r8"].frames)[8,12]=0x06

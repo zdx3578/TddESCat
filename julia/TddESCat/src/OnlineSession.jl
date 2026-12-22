@@ -2065,7 +2065,7 @@ function check_dispatch_permissions(index,ticket,action,before;obs=nothing,known
     arbitration=ticket.arbitration
     check_served_contracts(arbitration.served,arbitration.contracts,action,before)
     record=ticket.decision_record
-    get(record,"scoped_use_version",0)>=2 && check_scoped_permission(index,record,arbitration.contracts)
+    get(record,"scoped_use_version",0)>=2 && check_scoped_permission(index,record,arbitration.contracts;obs)
     get(record,"unclaimed_version",0)>=4 && check_role_permissions(index,arbitration.contracts)
     check_motion_priority(index,record,withhold_priority)
     check_member_permissions(index,record,action,before;obs,known)

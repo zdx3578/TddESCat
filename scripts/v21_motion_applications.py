@@ -24,7 +24,59 @@ def render(frame, motion, value):
     require(reading(frame, motion) == value, "applied forecast lost a strip")
 
 
-def transported(raw, target, delta, debit):
+def member_route(frame, target, forecast, before, action, groups):
+    """Re-evaluate the learned split over the connected component on the raw grid."""
+    from scripts.v21_member_concepts import evaluate, parent
+    from tests.bench.v14_numeric_process import components
+
+    if not forecast:
+        return None
+    require(forecast["before"] == before and forecast["action"] == action, "Foreign motion member question")
+    studies = {s["definition"]: s for s in forecast.get("reopenings", ()) if "reuse" in s and s["status"] == "reopened"}
+    if not studies:
+        return None
+    m = target["meter_motion"]
+    binding, face, box = description(m)
+    value = reading(frame, m)
+    if value is None or value <= m["cost"]:
+        return None
+    bars = meter.stripes(box)
+    if binding["from_end"]:
+        bars.reverse()
+    strip = {p for line in bars[:value] for p in line}
+    expected = {p for line in bars[value-m["cost"]:value] for p in line}
+    rows = [r for r in forecast["readings"] if r["parent"] == parent(strip, len(frame[0]))]
+    if len(rows) != 1 or len(rows[0]["proofs"]) != 1:
+        return None
+    row, = rows
+    proof, = row["proofs"]
+    model = row["model"]
+    study = studies.get(proof["definition"])
+    if (not study or "revision" not in proof or model["ink"] != face["fill"] or model["target"] != binding["blank"]
+            or len(strip) != row["partition"]["size"]):
+        return None
+    require(digest(study) == proof["revision"], "Changed source for motion member")
+    result, choices = evaluate(frame, components(frame), [dict(proof, model=model)], set(), before, action,
+                               forecast["domain"])
+    require(digest(result["readings"]) == digest([row]), "Motion member differs from the component")
+    cells, split = choices[row["reader"]]
+    if set(cells) != strip or split != expected:
+        return None
+    evidence = {study["reuse"]["method"]}
+    origins = {}
+    for pair in study["sources"] + study["failures"]:
+        for ref, group in zip((pair["before"], pair["event"]), pair["groups"], strict=True):
+            if group is None:
+                return None
+            require(source_group(groups, ref) == group == origins.setdefault(ref, group), "Changed motion member group")
+        evidence.update((pair["id"], "member-area/" + pair["event"]))
+    return dict(reader=row["reader"], definition=proof["definition"], revision=proof["revision"],
+                method=study["reuse"]["method"], changes=[list(p) for p in sorted(split)], ink=model["target"],
+                sources=sorted(origins), evidence=sorted(evidence), origins=[origins[k] for k in sorted(origins)],
+                translated=len(split) + 2*len(target["role"]), repainted=box[2]*box[3])
+
+
+def transported(raw, target, delta, debit, *, member=None):
     """Translate the public mover over the current landing color, then debit the strip."""
     motion, role = target["meter_motion"], target["role"]
     start = target["binding"]["point"]
@@ -36,7 +88,11 @@ def transported(raw, target, delta, debit):
     for i, j, ink in role:
         frame[start[1]+j][start[0]+i] = floor
         frame[end[1]+j][end[0]+i] = ink
-    render(frame, motion, data["input"] - debit)
+    if member is None:
+        render(frame, motion, data["input"] - debit)
+    else:
+        for x, y in member["changes"]:
+            frame[y][x] = member["ink"]
     require(transition(role, start, end, motion, raw, dict(raw, frame=[frame]))["complete"],
             "unverifiable displacement")
     return frame
@@ -51,7 +107,7 @@ def method_read(audit, scope, cutoff):
     return dict(status=result["status"], groups=len(result["support"]), history=digest(result))
 
 
-def forecasts(audit, use, groups, receipt):
+def forecasts(audit, use, groups, receipt, *, members=None):
     from scripts.v14_public_validation import spatial_role_binding
     d, grant, payment = use["definition"], use["grant"], use["return_receipt"]
     t, context = d["target"], d["context"]
@@ -96,6 +152,9 @@ def forecasts(audit, use, groups, receipt):
     require(away, "missing the displaced example")
     b = m["binding"]
     common = sorted({b["face"]["source"], b["calibrated_at"], use["before_ref"]})
+    route = member_route(current["frame"][-1], t, members, use["before_ref"], d["action"], groups)
+    if route:
+        separate = separate and set(same["origins"]).isdisjoint(route["origins"])
     rows = []
     for method, sample in (("same_site", same), ("displacement", away)):
         delta = [y-x for x, y in zip(sample["from"], sample["to"], strict=True)]
@@ -105,13 +164,21 @@ def forecasts(audit, use, groups, receipt):
             candidate = [line.copy() for line in raw["frame"][-1]]
             render(candidate, m, value-sample["debit"])
         else:
-            candidate = transported(current, t, delta, sample["debit"])
-        scope = digest(["metered-frame", method, use["scope"]])
+            candidate = transported(current, t, delta, sample["debit"], member=route)
+        specific = route if method == "displacement" else None
+        scope = digest(["metered-frame", method, use["scope"]] + ([specific["definition"]] if specific else []))
         row = dict(sample, method=method, scope=scope, prediction=pixels(candidate))
+        if specific:
+            row["member"] = specific
         rows.append(dict(row, proof=digest([common, row, value]), prior=method_read(audit, scope, use["cutoff"])))
     require(rows[0]["prediction"] == rows[1]["prediction"], "competing forecasts disagree")
     ready = [r for r in rows if r["prior"]["status"] in {"new", "supported"}]
-    best = max(ready, key=lambda r: r["prior"]["groups"])["method"] if ready else None
+    def priority(row):
+        if route is None:
+            return row["prior"]["groups"], 0
+        return row["prior"]["groups"], -route["translated" if "member" in row else "repainted"]
+
+    best = max(ready, key=priority)["method"] if ready else None
     return dict(version=1, question=use["question"], scope=use["scope"], before_ref=use["before_ref"],
                 grant=grant["id"], payment=payment, common=common, input=value, expected=value-m["cost"],
                 separate=separate, rows=rows, preferred=best)
@@ -143,7 +210,8 @@ def reconstruct(audit, decision, event, root, groups, facts, frames, receipt, en
             and event["before_ref"] == use["before_ref"] and event["action"] == use["definition"]["action"]
             and decision["task_arbitration"]["choice"]["question"] == q,
             "applied another reader's return authorization")
-    a = forecasts(audit, use, groups, receipt)
+    members = decision.get("member_forecast") if decision.get("unclaimed_version", 0) >= 8 else None
+    a = forecasts(audit, use, groups, receipt, members=members)
     require(digest(a) == digest(use["application"]), "missing or substituted motion application")
     scope = digest(["control-service", q, use["scope"]])
     proof = digest([a["grant"], root, q])
@@ -163,7 +231,8 @@ def reconstruct(audit, decision, event, root, groups, facts, frames, receipt, en
     for row in a["rows"]:
         status = ("interrupted" if interrupted else "unread" if unread else
                   "supported" if stable and row["prediction"] == actual and observed == a["expected"] else "refuted")
-        ordinary = sorted((set(a["common"]) | set(row["sources"])) - {use["replication"]["boundary"]})
+        sources = set(a["common"]) | set(row["sources"]) | set(row.get("member", {}).get("sources", ()))
+        ordinary = sorted(sources - {use["replication"]["boundary"]})
         eligible = status in ("supported", "refuted") and outside_confirmation_sources(groups, ref, ordinary)
         identifier = "scoped-fact/" + digest([ref, digest([root, q, row["scope"], row["proof"]])])
         facts.append(dict(id=identifier, event=ref, sequence=event["sequence"], scope=row["scope"],

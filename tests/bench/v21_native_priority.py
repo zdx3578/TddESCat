@@ -122,14 +122,26 @@ def bound(row, paid, masked):
             and p["withheld"] is masked and p["first"] is masked)
 
 
-def method_update(first, later):
+def method_update(first, later, previous_scopes=None, next_scopes=None):
     """Separate entering the score from a changed method and from a different prediction."""
     a, b = first["rows"], later["rows"]
     require([r["method"] for r in a] == [r["method"] for r in b] == ["same_site", "displacement"],
             "Forecast reader changed between the two applications")
     paid = []
-    for x, y in zip(a, b, strict=True):
+    # Scope ids are local to the masked run. A learned strip and the
+    # general renderer may agree on every pixel but do not share payments.
+    require(previous_scopes is next_scopes is None or
+            (previous_scopes and next_scopes and len(previous_scopes) == len(next_scopes) == len(a)),
+            "Missing local motion prediction scopes")
+    for i, (x, y) in enumerate(zip(a, b, strict=True)):
         require(x["prior"] == "new" and not x["prior_groups"], "Earlier service is not fresh")
+        if previous_scopes and previous_scopes[i] != next_scopes[i]:
+            require(x["method"] == "displacement" and ("member" in x or "member" in y)
+                    and y["prior"] == "new" and not y["prior_groups"], "Forecast inherited another scope")
+            paid.append(dict(method=y["method"], prior=y["prior"], groups=0, replaced_scope=True,
+                             selected=y["method"] == later["preferred"]))
+            continue
+        require(("member" in x) == ("member" in y), "Mixed member and unrestricted prediction payments")
         valid = x["eligible"] and x["outcome"] in ("supported", "refuted")
         expected = x["outcome"] if valid else "unresolved"
         groups = int(valid and expected == "supported")
@@ -204,7 +216,9 @@ def compare(runs, service):
             result.update(qualifications=[len(r["ballot"]["actual"]["eligible"]) for r in rows],
                           repeat_supported=visit["supported"], repeat_independent=visit["independent"],
                           repeat_forecasts=visit["forecasts"]["sample"])
-            result["method_update"] = method_update(result["forecasts"], result["repeat_forecasts"])
+            earlier = paid[1]["encounter"]["forecasts"]
+            result["method_update"] = method_update(earlier["sample"], result["repeat_forecasts"],
+                                                    earlier.get("scopes"), visit["forecasts"].get("scopes"))
             return dict(result, status="confirmed_service_priority_effect")
         if any(a[k] != b[k] for k in ("visible", "group", "confirmation")):
             return dict(result, status="different_receipts")

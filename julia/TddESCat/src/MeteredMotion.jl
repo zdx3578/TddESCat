@@ -22,7 +22,7 @@ function control_input_context(d,obs,history=nothing)
     return metered_context(obs,m.binding)
 end
 
-function projected_motion_frame(frame,role,start,finish,m)
+function projected_motion_frame(frame,role,start,finish,m;member=nothing)
     input=read_meter(frame,m.binding)
     !isnothing(input) && input>m.cost>0 && !isempty(role) && start!=finish || return nothing
     b=m.binding.face.box
@@ -44,7 +44,16 @@ function projected_motion_frame(frame,role,start,finish,m)
         predicted[start[2]+dy+1,start[1]+dx+1]=background
         predicted[finish[2]+dy+1,finish[1]+dx+1]=c
     end
-    render_meter!(predicted,m.binding,input-m.cost) || return nothing
+    if isnothing(member)
+        render_meter!(predicted,m.binding,input-m.cost) || return nothing
+    else
+        member.ink==m.binding.blank && member.changes==meter_pixels(m.binding,input,input-m.cost) ||
+            error("Member writes beyond the calibrated debit")
+        for (x,y) in member.changes
+            predicted[y+1,x+1]=member.ink
+        end
+        read_meter(predicted,m.binding)==input-m.cost || error("Wrong member debit")
+    end
     return (;input,expected=input-m.cost,frame=predicted)
 end
 

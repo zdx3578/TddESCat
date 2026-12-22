@@ -66,6 +66,23 @@ class PaidPriorityTrial(unittest.TestCase):
         with self.assertRaises(ValueError):
             Trial(5).policy(dict(motion_priority=dict(version=1)), {}, {}, "recorded", 5)
 
+    def test_replaced_member_scope_does_not_inherit_a_paid_prediction(self):
+        runs = {k: synthetic(k) for k in ROLES}
+        for role, run in runs.items():
+            payment = run["events"][0]["encounter"]["forecasts"]
+            payment["sample"]["rows"][1]["member"] = dict(changes=[[4, 6]])
+            payment["scopes"] = [role+"-site", role+"-member"]
+        later = runs["masked"]["events"][-1]["encounter"]["forecasts"]
+        later["scopes"] = ["masked-site", "masked-debit"]
+        with self.assertRaisesRegex(ValueError, "another scope"):
+            compare(runs, 5)
+        later["sample"]["rows"][1].update(prior="new", prior_groups=0)
+        result = compare(runs, 5)
+        self.assertTrue(result["method_update"]["reads"][1]["replaced_scope"])
+        later["scopes"][1] = "masked-member"
+        with self.assertRaisesRegex(ValueError, "Mixed member"):
+            compare(runs, 5)
+
     def test_split_and_restore(self):
         runs = {k: synthetic(k) for k in ROLES}
         result = compare(runs, 5)

@@ -44,6 +44,62 @@ class TestRoleWithdrawal(unittest.TestCase):
         shared = forecasts(ScopedAudit(), use, changed, self.receipts.__getitem__)
         self.assertFalse(shared["separate"])
 
+    @unittest.skipUnless(os.environ.get("TDDE_MEMBER_MOTION"), "Prior ticket paired with independent member history")
+    def test_unissued_member_motion_and_identity_of_every_paid_input(self):
+        from scripts.v21_member_concepts import MemberAudit
+        from scripts.v21_motion_applications import forecasts
+        from scripts.v21_scoped_claims import ScopedAudit
+        from tests.bench.v21_domain_matrix import confirmed
+
+        source = Path(os.environ["TDDE_WITHDRAWAL_PREFIX"])
+        report = json.loads(Path(os.environ["TDDE_MEMBER_MOTION"]).read_bytes())
+        use, = [c["control_use"] for c in self.decision["question_contracts"]
+                if (c.get("control_use") or {}).get("return_receipt")]
+        member = MemberAudit(revise=True, reuse=True)
+        for _, _, e, prior, after, d, check in confirmed(source, 120):
+            if not d:
+                continue
+            ticket = member.prepare(prior, e["before_ref"], e["action"], "isolated_probe" in d)
+            member.settle(ticket, e, prior, after, check["coverage"]["confirmation_group"],
+                          check.get("phase_partitions", ()))
+        before = use["before_ref"]
+        current = self.receipts[before][1]
+        frozen = member.prepare(current, before, use["definition"]["action"], False)["forecast"]
+        self.assertEqual(report["members"], frozen)
+        self.assertEqual(report["issued"], 0)
+
+        def forecast(members, groups=None):
+            return forecasts(ScopedAudit(), use, self.groups if groups is None else groups, self.receipts.__getitem__,
+                             members=members)
+
+        original = forecast(None)
+        actual = forecast(frozen)
+        self.assertEqual(original, report["original"])
+        self.assertEqual(actual, report["application"])
+        self.assertFalse(actual["separate"])
+        first, second = actual["rows"]
+        self.assertEqual(first, original["rows"][0])
+        self.assertEqual(first["prediction"], second["prediction"])
+        self.assertNotEqual(second["scope"], original["rows"][1]["scope"])
+        self.assertLess(second["member"]["translated"], second["member"]["repainted"])
+        self.assertEqual(actual["preferred"], "displacement")
+        self.assertEqual(original["preferred"], "same_site")
+        changed = deepcopy(frozen)
+        changed["reopenings"][0]["reuse"]["method"] = "unpaid"
+        with self.assertRaisesRegex(ValueError, "source for motion member"):
+            forecast(changed)
+        changed = deepcopy(frozen)
+        changed["readings"][0]["partition"]["selected"] += 1
+        with self.assertRaisesRegex(ValueError, "differs from the component"):
+            forecast(changed)
+        changed = deepcopy(frozen)
+        changed["readings"][0]["proofs"] *= 2
+        self.assertEqual(forecast(changed), original)
+        altered = self.groups.copy()
+        altered[second["member"]["sources"][0]] = "another"
+        with self.assertRaisesRegex(ValueError, "Changed motion member group"):
+            forecast(frozen, altered)
+
     def test_role_sources_must_be_disjoint(self):
         a, b = check_role(self.case, self.paths, self.groups, self.receipts)
         self.assertTrue(a and b and set(a).isdisjoint(b))

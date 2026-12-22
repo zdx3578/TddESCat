@@ -131,7 +131,7 @@ class RegulationAudit:
     def verify(self, session, decision, check, event, observation, previous, active):
         version = session.get("regulation_experiment_version",0)
         require(type(version) is int and version in (0,1) and (
-            not version or session.get("source_route_version") == 1 and session.get("unclaimed_version") in (3, 4, 5, 6, 7)
+            not version or session.get("source_route_version") == 1 and session.get("unclaimed_version") in (3, 4, 5, 6, 7, 8)
             and not session.get("frozen")) and type(decision.get("regulation_experiment_version",0)) is int
             and decision.get("regulation_experiment_version",0) == version, "protocol mismatch")
         arb = decision.get("task_arbitration") or {}
