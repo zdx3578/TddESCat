@@ -1,0 +1,3418 @@
+{
+  "format": 1,
+  "audit": "fd57034ede5fa1df448c4f218ba42719446b955d",
+  "root": "/home/zdx/github/VSAHDC/.runtime/TddESCat/v21-20261221",
+  "contract": "fa2e8bbbdb1b1f6ede6bce5ef83633f539b80d46700dedd1ebbe384eba2f23d2",
+  "first": {
+    "prediction": 8,
+    "judgment": 8,
+    "status": 8,
+    "candidate_count": 9,
+    "probes": 11,
+    "reopened": 11,
+    "vote_domain": 11,
+    "question": 11,
+    "command": 11,
+    "response": 11,
+    "stop": 11,
+    "restoration": 12
+  },
+  "replay_stop": 11,
+  "replay_version": 45,
+  "unissued_outcome": null,
+  "receipt_scope": "game-specific native paid commands only, each independent learning intervention stops at first divergence",
+  "runs": {
+    "recorded": {
+      "identity": {
+        "commit": "c5ffae6017b75e90b1100245b4562b7eec1a207b",
+        "case": "846e631ccfb71b577838526a1a2962ec3efa6afe0c355af550a0053aa49f31f6",
+        "solver": "dca689b9514ef941b17897adb31bce0136d10b1250eec7cedc33d1028662c163",
+        "session": "281b613e01410b5d798f64fe07807561ff28ee6bf9d7cb5dc656b0a4ad525aa1",
+        "root": "/home/zdx/github/VSAHDC/.runtime/TddESCat/v21-20261221/intact-20/dc22-4c9bff3e",
+        "chain": "49dc120940c18d444d6ffdc88571e23319053101a15df7d1f1be0591fb3694bf",
+        "game": "dc22-4c9bff3e",
+        "target": "e-a48682fb9b270ccf-c000000009",
+        "version": 44,
+        "actions": 20,
+        "levels": 0,
+        "win": false,
+        "cost": {
+          "cold_capture_through_close_seconds": 1321.793,
+          "solver_usage": {
+            "cpu_user_seconds": 1391.32,
+            "cpu_system_seconds": 8.53,
+            "peak_rss_kib": 3261996.0
+          },
+          "stored_public_bytes": 18936583
+        }
+      },
+      "events": [
+        {
+          "step": 1,
+          "seq": 3,
+          "event": "e-a48682fb9b270ccf-c000000003",
+          "response": "d05568b23d194dbf09ba429fd03ac66ab5c1ccc49dd48924d5c76feaa256c028",
+          "outcome": {
+            "phase_edits": [
+              9
+            ],
+            "returned": false,
+            "state": "NOT_FINISHED",
+            "levels": 0
+          },
+          "score": null,
+          "command": [
+            1,
+            -1,
+            -1
+          ],
+          "source": "base",
+          "reason": "uncovered",
+          "candidates": 47,
+          "voted_by_action": {
+            "1": 3,
+            "2": 1,
+            "3": 1,
+            "4": 1,
+            "6": 41
+          },
+          "before": "174d2afe8e1209463915270e54aafc0bf2107ef4e0b940af98a078bf20752789",
+          "decision": "72303149011fec83473b949509270e685eab43f237eaf176d9aa5235eebf0d68",
+          "prediction": "040195e80708facd656029d95f507ee43da106a732d17b1c77d792c4761d4a51",
+          "reopened": 0,
+          "probes": 0,
+          "status": "abstained",
+          "signal": "unseen"
+        },
+        {
+          "step": 2,
+          "seq": 4,
+          "event": "e-a48682fb9b270ccf-c000000004",
+          "response": "3c20c97199112f6fb8da0ebcded315af2e9ad1e53364cf3122dd5a80f2767efd",
+          "outcome": {
+            "phase_edits": [
+              8
+            ],
+            "returned": false,
+            "state": "NOT_FINISHED",
+            "levels": 0
+          },
+          "score": null,
+          "command": [
+            2,
+            -1,
+            -1
+          ],
+          "source": "spatial",
+          "reason": "test_unbound_spatial_action",
+          "candidates": 51,
+          "voted_by_action": {
+            "2": 2,
+            "6": 36,
+            "3": 1,
+            "4": 1
+          },
+          "before": "18c6a0c54d60c79308b221722eac0927c104171c20fe594c3c682e85b9945d66",
+          "decision": "0ba23964ed30eeb06dca38bd3cd00c8d953dc0c8192866a969d91a15233c3ee3",
+          "prediction": "1fd11d234f11ef83ea9388ed2370b6b9eebcc38e8d7dfbe56fc3fdcbdcfb2e2c",
+          "reopened": 0,
+          "probes": 0,
+          "status": "abstained",
+          "signal": "unseen"
+        },
+        {
+          "step": 3,
+          "seq": 5,
+          "event": "e-a48682fb9b270ccf-c000000005",
+          "response": "9bbb33baacf3eff2ee1b4a4d9acaab2dde85b1fd2e83cb34211ce444b6e85223",
+          "outcome": {
+            "phase_edits": [
+              9
+            ],
+            "returned": false,
+            "state": "NOT_FINISHED",
+            "levels": 0
+          },
+          "score": null,
+          "command": [
+            3,
+            -1,
+            -1
+          ],
+          "source": "spatial",
+          "reason": "test_unbound_spatial_action",
+          "candidates": 55,
+          "voted_by_action": {
+            "3": 2,
+            "4": 1,
+            "6": 39
+          },
+          "before": "6f9b830becae00c1b653500f2f315c1860c5c18d7058314063cc3b3470e1d3a8",
+          "decision": "55ccfb31ab2111ca610d6a88c142045c34fd6ac0abcbf7759b000707614ec991",
+          "prediction": "8a4fa9746f1b4d1bb8a162c29d59796d97e9ae2dec56021affd4af1af31786d1",
+          "reopened": 0,
+          "probes": 0,
+          "status": "abstained",
+          "signal": "unseen"
+        },
+        {
+          "step": 4,
+          "seq": 6,
+          "event": "e-a48682fb9b270ccf-c000000006",
+          "response": "56d3591f02f69d73214e71adcf2fc4538054c9f4f00328895aa32ea462472eaa",
+          "outcome": {
+            "phase_edits": [
+              8
+            ],
+            "returned": false,
+            "state": "NOT_FINISHED",
+            "levels": 0
+          },
+          "score": null,
+          "command": [
+            4,
+            -1,
+            -1
+          ],
+          "source": "spatial",
+          "reason": "test_unbound_spatial_action",
+          "candidates": 58,
+          "voted_by_action": {
+            "4": 2,
+            "6": 36
+          },
+          "before": "90268cc02feb585963a0d646aae45b3fe93abf5306afd78ceccba091bda8257b",
+          "decision": "5253f36b15343a03e939f04769da6cd704071f09d0b71725a0fe511fea2f9813",
+          "prediction": "50ff02f525eb9d2ad69dcb37477d89db7b012fa579a4db6ac63bb9b1f1b52977",
+          "reopened": 0,
+          "probes": 0,
+          "status": "abstained",
+          "signal": "unseen"
+        },
+        {
+          "step": 5,
+          "seq": 7,
+          "event": "e-a48682fb9b270ccf-c000000007",
+          "response": "e601934464e1b39ff0c5c46b538bed6238d2bc87119d56a76b2ddec37cc1080d",
+          "outcome": {
+            "phase_edits": [
+              1
+            ],
+            "returned": false,
+            "state": "NOT_FINISHED",
+            "levels": 0
+          },
+          "score": null,
+          "command": [
+            6,
+            0,
+            0
+          ],
+          "source": "intervention",
+          "reason": "distinguish_uncovered_coordinate",
+          "candidates": 62,
+          "voted_by_action": {
+            "6": 39
+          },
+          "before": "6580b658b274dc11d474b70a86819da9a72b33800f7898117ea837cf15fba324",
+          "decision": "e0b9253ab474f323df914cb63eda0a5cecd9f32f6ad5b3a36a9213f757bdf194",
+          "prediction": "e9a0bb1346f786364919f8ff59bf70bedd4f7c5db265a08b1a1405d4bf4d908b",
+          "reopened": 0,
+          "probes": 0,
+          "status": "abstained",
+          "signal": "unseen"
+        },
+        {
+          "step": 6,
+          "seq": 8,
+          "event": "e-a48682fb9b270ccf-c000000008",
+          "response": "f2b31ba5a2de3f708b565941183423edc8c69ddecc5b1637af069cb8c985dac2",
+          "outcome": {
+            "phase_edits": [
+              0
+            ],
+            "returned": true,
+            "state": "NOT_FINISHED",
+            "levels": 0
+          },
+          "score": null,
+          "command": [
+            6,
+            8,
+            35
+          ],
+          "source": "intervention",
+          "reason": "probe_visible_object",
+          "candidates": 63,
+          "voted_by_action": {
+            "6": 38
+          },
+          "before": "3509ead8be0fcf10821bee16da41e311f7b2a8c24b7311022a4c32b86d29e8b4",
+          "decision": "ea42c507d4c857ebed1c90c68c43fa09cadf4e1c8108a028702bc879a9858d3e",
+          "prediction": "9d94544f57e9cbc17b42e7c9d9d31b25815c60c22cc75073b1d7cb2a6e863f6a",
+          "reopened": 0,
+          "probes": 0,
+          "status": "abstained",
+          "signal": "unseen"
+        },
+        {
+          "step": 7,
+          "seq": 9,
+          "event": "e-a48682fb9b270ccf-c000000009",
+          "response": "2696bfdd1c776cf9966a98db8b8f0ed458fb0bd5ededb4760cca5d4348ff7ab1",
+          "outcome": {
+            "phase_edits": [
+              97
+            ],
+            "returned": false,
+            "state": "NOT_FINISHED",
+            "levels": 0
+          },
+          "score": null,
+          "command": [
+            6,
+            48,
+            36
+          ],
+          "source": "intervention",
+          "reason": "probe_visible_object",
+          "candidates": 106,
+          "voted_by_action": {
+            "6": 37
+          },
+          "before": "3509ead8be0fcf10821bee16da41e311f7b2a8c24b7311022a4c32b86d29e8b4",
+          "decision": "97b562ef2a942e73fb9ad6ab30b64a14a9f3601713528b8cf065a1ee1e0c131e",
+          "prediction": "a248658ee49f2d7e94f64bb221505db0f7b40c3e336c0148d01c00f5ba8b8d06",
+          "reopened": 0,
+          "probes": 0,
+          "status": "abstained",
+          "signal": "unseen"
+        },
+        {
+          "step": 8,
+          "seq": 10,
+          "event": "e-a48682fb9b270ccf-c000000010",
+          "response": "a131d12e81b1d77d5c0256f28d700e30e019709c29240dbc30b91616858d3142",
+          "outcome": {
+            "phase_edits": [
+              1
+            ],
+            "returned": false,
+            "state": "NOT_FINISHED",
+            "levels": 0
+          },
+          "score": null,
+          "command": [
+            6,
+            9,
+            40
+          ],
+          "source": "intervention",
+          "reason": "probe_visible_object",
+          "candidates": 72,
+          "voted_by_action": {
+            "6": 5
+          },
+          "before": "48293e391fae3efec766382732a008116936bd28c615279c283f5b7488dd1434",
+          "decision": "70f174a2794eac3c1ff090a34837a019a942f7047e7886059df59b4c23f3db60",
+          "prediction": "2b083b04bdaeaa4f709aa4bf205f572677c492716b025dfe6bef289de5be084e",
+          "reopened": 0,
+          "probes": 0,
+          "status": "abstained",
+          "signal": "unseen"
+        },
+        {
+          "step": 9,
+          "seq": 11,
+          "event": "e-a48682fb9b270ccf-c000000011",
+          "response": "3f9d94f50f372e0e13274b3f4a02f4a055bc8d39c986ab86df80b6e96f6b8ff0",
+          "outcome": {
+            "phase_edits": [
+              0
+            ],
+            "returned": true,
+            "state": "NOT_FINISHED",
+            "levels": 0
+          },
+          "score": null,
+          "command": [
+            6,
+            14,
+            31
+          ],
+          "source": "intervention",
+          "reason": "probe_visible_object",
+          "candidates": 70,
+          "voted_by_action": {
+            "6": 4
+          },
+          "before": "a62edccf2baad0b5ddbb4ed38c4699c289426275470f4712d5c4b9f6fd3c4c6c",
+          "decision": "45646f1a2a960934ba4f9c7822c4474c75c5a905077c277f349d4fcd6ba19d1d",
+          "prediction": "4798cdd7b1ea1e5029e116c9afa0dc62a8f4ef0f1a2257bfc07c4e45e6f89c6b",
+          "reopened": 0,
+          "probes": 0,
+          "status": "abstained",
+          "signal": "unseen"
+        },
+        {
+          "step": 10,
+          "seq": 12,
+          "event": "e-a48682fb9b270ccf-c000000012",
+          "response": "f39d984d0e8fe3cab14953564e367dd5b92c5373b51d53a79bc48eb7fda82254",
+          "outcome": {
+            "phase_edits": [
+              1
+            ],
+            "returned": false,
+            "state": "NOT_FINISHED",
+            "levels": 0
+          },
+          "score": {
+            "predicted": 1,
+            "correct": 1,
+            "extra": 0,
+            "missed": 0
+          },
+          "command": [
+            6,
+            23,
+            20
+          ],
+          "source": "intervention",
+          "reason": "probe_visible_object",
+          "candidates": 110,
+          "voted_by_action": {
+            "6": 3
+          },
+          "before": "a62edccf2baad0b5ddbb4ed38c4699c289426275470f4712d5c4b9f6fd3c4c6c",
+          "decision": "d5dcc723199b2c206b4362db1f1e16ff850ce05dfa01ff7aff900a654b28b5ea",
+          "prediction": "828fd2f3d6d0e587dea2ea7bbf4089f41297f4fecc97fadb626bdc42782abb75",
+          "reopened": 0,
+          "probes": 0,
+          "status": "supported",
+          "signal": "clock_advanced"
+        },
+        {
+          "step": 11,
+          "seq": 13,
+          "event": "e-a48682fb9b270ccf-c000000013",
+          "response": "18cb89c65d8ac7a755ccbb0a1cbc2986df144818e2016f1d4bfa17f486b79114",
+          "outcome": {
+            "phase_edits": [
+              0
+            ],
+            "returned": true,
+            "state": "NOT_FINISHED",
+            "levels": 0
+          },
+          "score": null,
+          "command": [
+            6,
+            31,
+            4
+          ],
+          "source": "intervention",
+          "reason": "probe_visible_object",
+          "candidates": 76,
+          "voted_by_action": {
+            "6": 2
+          },
+          "before": "7c17e3d715069f1fe86b5073ef8d4b2eebf5491a283515a4c90c2983944857a9",
+          "decision": "8efad2d4a104e9a8f6b6ec9d2e9f8b583c390afbec497913ef8ad0e6d337a5f4",
+          "prediction": "79e710f56738d6ff73efe739a8515c804a60265cc52d315f9b16ed10f394f8d6",
+          "reopened": 0,
+          "probes": 0,
+          "status": "abstained",
+          "signal": "unseen"
+        },
+        {
+          "step": 12,
+          "seq": 14,
+          "event": "e-a48682fb9b270ccf-c000000014",
+          "response": "a7a0da7c745e789704e3546048c6dc874a60613b016a14ce2764da61572e2afe",
+          "outcome": {
+            "phase_edits": [
+              49
+            ],
+            "returned": false,
+            "state": "NOT_FINISHED",
+            "levels": 0
+          },
+          "score": null,
+          "command": [
+            6,
+            48,
+            19
+          ],
+          "source": "intervention",
+          "reason": "probe_visible_object",
+          "candidates": 116,
+          "voted_by_action": {
+            "6": 1
+          },
+          "before": "7c17e3d715069f1fe86b5073ef8d4b2eebf5491a283515a4c90c2983944857a9",
+          "decision": "6377b7d894990a24efbbdbda7089154c5789aabc7545000289d28b9339dfef0d",
+          "prediction": "a43fe07e5797f7308bb1c4cb71203d0d3e0cc7782c8dfd4eaab0bd1bb6621533",
+          "reopened": 0,
+          "probes": 0,
+          "status": "abstained",
+          "signal": "unseen"
+        },
+        {
+          "step": 13,
+          "seq": 15,
+          "event": "e-a48682fb9b270ccf-c000000015",
+          "response": "d31c56a6562a7f4f9b7120246c60559046fb53f0c46c6c0df51f2434c56d4b3f",
+          "outcome": {
+            "phase_edits": [
+              9
+            ],
+            "returned": false,
+            "state": "NOT_FINISHED",
+            "levels": 0
+          },
+          "score": {
+            "predicted": 8,
+            "correct": 8,
+            "extra": 0,
+            "missed": 1
+          },
+          "command": [
+            2,
+            -1,
+            -1
+          ],
+          "source": "experiment",
+          "reason": "distinguish_public_experiment",
+          "candidates": 83,
+          "voted_by_action": {
+            "2": 8,
+            "4": 7,
+            "1": 8,
+            "3": 6,
+            "6": 54
+          },
+          "before": "d4b4535af285de7159599df823720d57b1e53b8a9a318bc935c00491ecebd77e",
+          "decision": "33afb8e2f85df3758cca99515b0bd224e4c68da50147358652d11e01aba154ee",
+          "prediction": "453f3c0c96977225d6aeb1d893cf9940a1b3d4597f9b4adbf59ca310fb2fe5c0",
+          "reopened": 0,
+          "probes": 0,
+          "status": "refuted",
+          "signal": "writes"
+        },
+        {
+          "step": 14,
+          "seq": 16,
+          "event": "e-a48682fb9b270ccf-c000000016",
+          "response": "8cf5c96f6beb2e51cd5424cfee038ccb102915a88d3a600743a7f573461fd8f0",
+          "outcome": {
+            "phase_edits": [
+              17
+            ],
+            "returned": false,
+            "state": "NOT_FINISHED",
+            "levels": 0
+          },
+          "score": {
+            "predicted": 0,
+            "correct": 0,
+            "extra": 0,
+            "missed": 17
+          },
+          "command": [
+            6,
+            48,
+            36
+          ],
+          "source": "relation",
+          "reason": "probe_blocked_query",
+          "candidates": 80,
+          "voted_by_action": {
+            "6": 38,
+            "1": 2,
+            "3": 2,
+            "4": 3
+          },
+          "before": "732d3cb0e8eab2e9798766ff92fa306989464f4c5920f885b6ee49a16ceef804",
+          "decision": "f3e28cc811ae512ccfa72797af76ae570ce050fa24b6ffbe1f8d5b4f246ed39b",
+          "prediction": "f0c41cbdb892a07f9e2e658f25058e2dcda2db419d799ccb0c9bddfd7cb84657",
+          "reopened": 0,
+          "probes": 0,
+          "status": "refuted",
+          "signal": "clock_held"
+        },
+        {
+          "step": 15,
+          "seq": 17,
+          "event": "e-a48682fb9b270ccf-c000000017",
+          "response": "a16d71a229e9ed202457955242246028fcf80e202d25446d156a2337bd4cdc57",
+          "outcome": {
+            "phase_edits": [
+              0
+            ],
+            "returned": true,
+            "state": "NOT_FINISHED",
+            "levels": 0
+          },
+          "score": {
+            "predicted": 1,
+            "correct": 0,
+            "extra": 1,
+            "missed": 0
+          },
+          "command": [
+            6,
+            23,
+            20
+          ],
+          "source": "relation",
+          "reason": "probe_blocked_query",
+          "candidates": 87,
+          "voted_by_action": {
+            "1": 2,
+            "3": 2,
+            "4": 3,
+            "6": 21
+          },
+          "before": "0f95122e8f569bdb2e0d9be3c6523bd40d25c242b7561a715e1b114ac94fb08e",
+          "decision": "0306519f90e00816061bfea38e31f7f0d89490d3d52220a9f11027cd415a9d7a",
+          "prediction": "771cbb13f5f9da51e1a311933256d1b4e29f8326ddf6555aaf854d9d34a16a82",
+          "reopened": 0,
+          "probes": 0,
+          "status": "refuted",
+          "signal": "clock_advanced"
+        },
+        {
+          "step": 16,
+          "seq": 18,
+          "event": "e-a48682fb9b270ccf-c000000018",
+          "response": "a3997422e665aacf33b67b3df0a894849144374a7d198e0f53882b67f4a41989",
+          "outcome": {
+            "phase_edits": [
+              49
+            ],
+            "returned": false,
+            "state": "NOT_FINISHED",
+            "levels": 0
+          },
+          "score": {
+            "predicted": 1,
+            "correct": 1,
+            "extra": 0,
+            "missed": 48
+          },
+          "command": [
+            6,
+            48,
+            19
+          ],
+          "source": "relation",
+          "reason": "probe_blocked_query",
+          "candidates": 125,
+          "voted_by_action": {
+            "6": 20,
+            "1": 2,
+            "3": 2,
+            "4": 3
+          },
+          "before": "0f95122e8f569bdb2e0d9be3c6523bd40d25c242b7561a715e1b114ac94fb08e",
+          "decision": "e93b9c1b17b790831af2391cf8cbfec3df499235010eb8762e88738bb63b9e62",
+          "prediction": "1d74d4d1038a7c80954d737fc00cf57046a5d26b34bec6fb2dcd5dd310e91ecc",
+          "reopened": 0,
+          "probes": 0,
+          "status": "refuted",
+          "signal": "clock_advanced"
+        },
+        {
+          "step": 17,
+          "seq": 19,
+          "event": "e-a48682fb9b270ccf-c000000019",
+          "response": "252ad4e2d758e62cd580f12f89aa07446debdfc6c29d55cd41f646d51fa065d1",
+          "outcome": {
+            "phase_edits": [
+              9
+            ],
+            "returned": false,
+            "state": "NOT_FINISHED",
+            "levels": 0
+          },
+          "score": {
+            "predicted": 8,
+            "correct": 8,
+            "extra": 0,
+            "missed": 1
+          },
+          "command": [
+            4,
+            -1,
+            -1
+          ],
+          "source": "relation",
+          "reason": "probe_blocked_query",
+          "candidates": 86,
+          "voted_by_action": {
+            "1": 2,
+            "3": 2,
+            "4": 3,
+            "6": 18
+          },
+          "before": "7f3989c4a97dcd0bcbf9df56eb2b8f9996caede065b252fbdf4b7ec7f9bd96df",
+          "decision": "949da3ff3966503d43d79660cbb8a6949a5f211532611ba1292201c882766978",
+          "prediction": "ef14b75f176ed31677cb5cf768357037e58bb12bb74e26e42eb0aed96d07982d",
+          "reopened": 0,
+          "probes": 0,
+          "status": "refuted",
+          "signal": "writes"
+        },
+        {
+          "step": 18,
+          "seq": 20,
+          "event": "e-a48682fb9b270ccf-c000000020",
+          "response": "fa4298faab91b16c303635a00b6c5d0a498c9a9a81151615006483e428609d94",
+          "outcome": {
+            "phase_edits": [
+              8
+            ],
+            "returned": false,
+            "state": "NOT_FINISHED",
+            "levels": 0
+          },
+          "score": {
+            "predicted": 9,
+            "correct": 8,
+            "extra": 1,
+            "missed": 0
+          },
+          "command": [
+            3,
+            -1,
+            -1
+          ],
+          "source": "endpoint",
+          "reason": "test_endpoint_transform",
+          "candidates": 79,
+          "voted_by_action": {
+            "6": 18,
+            "1": 1,
+            "3": 2
+          },
+          "before": "b39e3407bafd6418e9e17a164fb91a922d6b1beea9cd9a97f13e691425ffbec6",
+          "decision": "a55fe479d918c18dc293e3fff10292a09e04b4e1512db16f51792524d267a411",
+          "prediction": "d34e645e8b4a0cecc99f02bb06ba85f3b79cbdb0e75c6c2c9bd4882420f0c333",
+          "reopened": 0,
+          "probes": 0,
+          "status": "refuted",
+          "signal": "writes"
+        },
+        {
+          "step": 19,
+          "seq": 21,
+          "event": "e-a48682fb9b270ccf-c000000021",
+          "response": "33a98f8216597acaaa2b8c35ed8703245680f6febde1ecdb13a80fd806bae5f9",
+          "outcome": {
+            "phase_edits": [
+              9
+            ],
+            "returned": false,
+            "state": "NOT_FINISHED",
+            "levels": 0
+          },
+          "score": {
+            "predicted": 9,
+            "correct": 9,
+            "extra": 0,
+            "missed": 0
+          },
+          "command": [
+            1,
+            -1,
+            -1
+          ],
+          "source": "intervention",
+          "reason": "sample_action_alternative",
+          "candidates": 75,
+          "voted_by_action": {
+            "1": 1,
+            "6": 18
+          },
+          "before": "fb2e106e2c7a435c530acf7bad2546b4743ec4cf667d06e053d31491eb943869",
+          "decision": "e9b6afff385ada9d2beace4fc8f8adabd8e4af33e042f65993307b33c7cdc0d2",
+          "prediction": "8530567de0eb0cc87c78165142da2f3ab3df533e4fd90e9eaa2debbc9fcad774",
+          "reopened": 0,
+          "probes": 0,
+          "status": "supported",
+          "signal": "writes"
+        },
+        {
+          "step": 20,
+          "seq": 22,
+          "event": "e-a48682fb9b270ccf-c000000022",
+          "response": "b202d535cff4b611a7c73ce88e10fd7496b8f577fc30f4a765695782035a0958",
+          "outcome": {
+            "phase_edits": [
+              0
+            ],
+            "returned": true,
+            "state": "NOT_FINISHED",
+            "levels": 0
+          },
+          "score": {
+            "predicted": 1,
+            "correct": 0,
+            "extra": 1,
+            "missed": 0
+          },
+          "command": [
+            6,
+            9,
+            40
+          ],
+          "source": "relation",
+          "reason": "probe_blocked_query",
+          "candidates": 74,
+          "voted_by_action": {
+            "6": 22,
+            "1": 1,
+            "3": 1
+          },
+          "before": "928326365c17d4e7c1dff3b5986adbb044eddd7ce9bf0b149a9c8e15f6562fec",
+          "decision": "327bc6e0cb7d83660dd4e42a9e7c9965037a1d9f305e8b2cfa1cce57d014a066",
+          "prediction": "ec2cdf4c91202ae1bee158de2c3b712545147464e65172592424aae6c8b0ec0b",
+          "reopened": 0,
+          "probes": 0,
+          "status": "refuted",
+          "signal": "clock_advanced"
+        }
+      ],
+      "windows": [
+        {
+          "start": 1,
+          "end": 5,
+          "tail": false,
+          "commands": [
+            [
+              1,
+              -1,
+              -1
+            ],
+            [
+              2,
+              -1,
+              -1
+            ],
+            [
+              3,
+              -1,
+              -1
+            ],
+            [
+              4,
+              -1,
+              -1
+            ],
+            [
+              6,
+              0,
+              0
+            ]
+          ],
+          "status": {
+            "abstained": 5
+          },
+          "refuted": [],
+          "actions_reopened": 0,
+          "round_trip_seconds": 0.7852425670000001
+        },
+        {
+          "start": 6,
+          "end": 10,
+          "tail": false,
+          "commands": [
+            [
+              6,
+              8,
+              35
+            ],
+            [
+              6,
+              48,
+              36
+            ],
+            [
+              6,
+              9,
+              40
+            ],
+            [
+              6,
+              14,
+              31
+            ],
+            [
+              6,
+              23,
+              20
+            ]
+          ],
+          "status": {
+            "abstained": 4,
+            "supported": 1
+          },
+          "refuted": [],
+          "actions_reopened": 0,
+          "round_trip_seconds": 4.56872261
+        },
+        {
+          "start": 11,
+          "end": 15,
+          "tail": false,
+          "commands": [
+            [
+              6,
+              31,
+              4
+            ],
+            [
+              6,
+              48,
+              19
+            ],
+            [
+              2,
+              -1,
+              -1
+            ],
+            [
+              6,
+              48,
+              36
+            ],
+            [
+              6,
+              23,
+              20
+            ]
+          ],
+          "status": {
+            "abstained": 2,
+            "refuted": 3
+          },
+          "refuted": [
+            "e-a48682fb9b270ccf-c000000015",
+            "e-a48682fb9b270ccf-c000000016",
+            "e-a48682fb9b270ccf-c000000017"
+          ],
+          "actions_reopened": 0,
+          "round_trip_seconds": 2.441478015
+        },
+        {
+          "start": 16,
+          "end": 20,
+          "tail": false,
+          "commands": [
+            [
+              6,
+              48,
+              19
+            ],
+            [
+              4,
+              -1,
+              -1
+            ],
+            [
+              3,
+              -1,
+              -1
+            ],
+            [
+              1,
+              -1,
+              -1
+            ],
+            [
+              6,
+              9,
+              40
+            ]
+          ],
+          "status": {
+            "refuted": 4,
+            "supported": 1
+          },
+          "refuted": [
+            "e-a48682fb9b270ccf-c000000018",
+            "e-a48682fb9b270ccf-c000000019",
+            "e-a48682fb9b270ccf-c000000020",
+            "e-a48682fb9b270ccf-c000000022"
+          ],
+          "actions_reopened": 0,
+          "round_trip_seconds": 0.284652681
+        }
+      ],
+      "status": {
+        "abstained": 11,
+        "supported": 2,
+        "refuted": 7
+      },
+      "audit": {
+        "bytes": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      }
+    },
+    "masked": {
+      "identity": {
+        "commit": "c5ffae6017b75e90b1100245b4562b7eec1a207b",
+        "case": "ea354754f14c06dfba392c1e207f3bc49cd1fb6069d834b6af8cd18f0b89aa9b",
+        "solver": "dca689b9514ef941b17897adb31bce0136d10b1250eec7cedc33d1028662c163",
+        "session": "f845aab0e5c36a0af77a2c03296f1cc3326f5e6225b8a1f5794fb47458db538b",
+        "root": "/home/zdx/github/VSAHDC/.runtime/TddESCat/v21-20261221/masked-20/dc22-4c9bff3e",
+        "chain": "932b3978223dd20ef39c3fc2a3444cc0b8423bf2565cd64b93a84c4b82c749bf",
+        "game": "dc22-4c9bff3e",
+        "target": "e-f4830bc7ad377643-c000000009",
+        "version": 44,
+        "actions": 20,
+        "levels": 0,
+        "win": false,
+        "cost": {
+          "cold_capture_through_close_seconds": 1346.645,
+          "solver_usage": {
+            "cpu_user_seconds": 1414.9,
+            "cpu_system_seconds": 8.45,
+            "peak_rss_kib": 3325156.0
+          },
+          "stored_public_bytes": 20299340
+        }
+      },
+      "events": [
+        {
+          "step": 1,
+          "seq": 3,
+          "event": "e-f4830bc7ad377643-c000000003",
+          "response": "170ffad5fc3563220c98f39585a831df1dac46f79d21abc8054cec5e2e0d8722",
+          "outcome": {
+            "phase_edits": [
+              9
+            ],
+            "returned": false,
+            "state": "NOT_FINISHED",
+            "levels": 0
+          },
+          "score": null,
+          "command": [
+            1,
+            -1,
+            -1
+          ],
+          "source": "base",
+          "reason": "uncovered",
+          "candidates": 47,
+          "voted_by_action": {
+            "1": 3,
+            "2": 1,
+            "3": 1,
+            "4": 1,
+            "6": 41
+          },
+          "before": "174d2afe8e1209463915270e54aafc0bf2107ef4e0b940af98a078bf20752789",
+          "decision": "1db45bb5ac6792d9eb8615f2c1590223f91ac28f30f1a1ebbbf44e6627c7f181",
+          "prediction": "911d0ef1a178da41124a08be22c777dee83fd9c827b47ac8e1f0308c0b33767b",
+          "reopened": 0,
+          "probes": 0,
+          "status": "abstained",
+          "signal": "unseen"
+        },
+        {
+          "step": 2,
+          "seq": 4,
+          "event": "e-f4830bc7ad377643-c000000004",
+          "response": "7d4c71900e98ebf4a29de7e4d425cc2e2a9a7a2c95c685fe212b73f7a146de8b",
+          "outcome": {
+            "phase_edits": [
+              8
+            ],
+            "returned": false,
+            "state": "NOT_FINISHED",
+            "levels": 0
+          },
+          "score": null,
+          "command": [
+            2,
+            -1,
+            -1
+          ],
+          "source": "spatial",
+          "reason": "test_unbound_spatial_action",
+          "candidates": 51,
+          "voted_by_action": {
+            "2": 2,
+            "6": 36,
+            "3": 1,
+            "4": 1
+          },
+          "before": "18c6a0c54d60c79308b221722eac0927c104171c20fe594c3c682e85b9945d66",
+          "decision": "e9f4882a102a865fea2579ad0248160dc725dfec2e1b12f267a0c0f15052ed8f",
+          "prediction": "dab347297d150c3007bb2fff3ac4f7ebfe3d0369e465f3c227cd02b489e86cd4",
+          "reopened": 0,
+          "probes": 0,
+          "status": "abstained",
+          "signal": "unseen"
+        },
+        {
+          "step": 3,
+          "seq": 5,
+          "event": "e-f4830bc7ad377643-c000000005",
+          "response": "0442e185235459ae089394b4b9d5b713f1433b26fd888fe823e58a757216f9c0",
+          "outcome": {
+            "phase_edits": [
+              9
+            ],
+            "returned": false,
+            "state": "NOT_FINISHED",
+            "levels": 0
+          },
+          "score": null,
+          "command": [
+            3,
+            -1,
+            -1
+          ],
+          "source": "spatial",
+          "reason": "test_unbound_spatial_action",
+          "candidates": 55,
+          "voted_by_action": {
+            "3": 2,
+            "4": 1,
+            "6": 39
+          },
+          "before": "6f9b830becae00c1b653500f2f315c1860c5c18d7058314063cc3b3470e1d3a8",
+          "decision": "d5dd52ad8324b85cccf00d83470bf3ebc22f8418e628d0bd45f307f24c2da452",
+          "prediction": "256c69694fee9a977ddfe538ff60dab535212699623e976688287445f21de198",
+          "reopened": 0,
+          "probes": 0,
+          "status": "abstained",
+          "signal": "unseen"
+        },
+        {
+          "step": 4,
+          "seq": 6,
+          "event": "e-f4830bc7ad377643-c000000006",
+          "response": "fcd33d341ac8b45c92a3c74799dab96eea09c022abb24489d4df9be688419023",
+          "outcome": {
+            "phase_edits": [
+              8
+            ],
+            "returned": false,
+            "state": "NOT_FINISHED",
+            "levels": 0
+          },
+          "score": null,
+          "command": [
+            4,
+            -1,
+            -1
+          ],
+          "source": "spatial",
+          "reason": "test_unbound_spatial_action",
+          "candidates": 58,
+          "voted_by_action": {
+            "4": 2,
+            "6": 36
+          },
+          "before": "90268cc02feb585963a0d646aae45b3fe93abf5306afd78ceccba091bda8257b",
+          "decision": "61b9c7d00b98db31c4b1ebb98bec694cc3a768bdc71b611c97e57c268a3044c7",
+          "prediction": "44f80afc27e349d6499bb047ccee45c75b3abe1be47e33e50e9adf841fd6b53a",
+          "reopened": 0,
+          "probes": 0,
+          "status": "abstained",
+          "signal": "unseen"
+        },
+        {
+          "step": 5,
+          "seq": 7,
+          "event": "e-f4830bc7ad377643-c000000007",
+          "response": "e1a22f053b64bf3edff7f98d0b588484347b0b85c5e02f8e2b818b52339a0387",
+          "outcome": {
+            "phase_edits": [
+              1
+            ],
+            "returned": false,
+            "state": "NOT_FINISHED",
+            "levels": 0
+          },
+          "score": null,
+          "command": [
+            6,
+            0,
+            0
+          ],
+          "source": "intervention",
+          "reason": "distinguish_uncovered_coordinate",
+          "candidates": 62,
+          "voted_by_action": {
+            "6": 39
+          },
+          "before": "6580b658b274dc11d474b70a86819da9a72b33800f7898117ea837cf15fba324",
+          "decision": "3ceccfd532c6e67a6413097274d02d4115329e95e12015243732665ff8aa9332",
+          "prediction": "e3ccbf3f2342e70a5df53a0880df938945190817f9e06e991bfbfa1db7373e78",
+          "reopened": 0,
+          "probes": 0,
+          "status": "abstained",
+          "signal": "unseen"
+        },
+        {
+          "step": 6,
+          "seq": 8,
+          "event": "e-f4830bc7ad377643-c000000008",
+          "response": "da0afcc5d35acb8c70cd54dbf64f05a240ca5dfdacdc94f1de2fcff12b36e903",
+          "outcome": {
+            "phase_edits": [
+              0
+            ],
+            "returned": true,
+            "state": "NOT_FINISHED",
+            "levels": 0
+          },
+          "score": null,
+          "command": [
+            6,
+            8,
+            35
+          ],
+          "source": "intervention",
+          "reason": "probe_visible_object",
+          "candidates": 63,
+          "voted_by_action": {
+            "6": 38
+          },
+          "before": "3509ead8be0fcf10821bee16da41e311f7b2a8c24b7311022a4c32b86d29e8b4",
+          "decision": "c736aedd9191c0fece89df1bfeff949183522ec285c8692405a6d48e6f5dc185",
+          "prediction": "62da6de322177c3bd573f0d87af59504ffd5971a77351e1f4fe7835c0dfaccf2",
+          "reopened": 0,
+          "probes": 0,
+          "status": "abstained",
+          "signal": "unseen"
+        },
+        {
+          "step": 7,
+          "seq": 9,
+          "event": "e-f4830bc7ad377643-c000000009",
+          "response": "e2d62863543c770326963e0f4aad06f6933fa591d58c04ca086a7be0947e4fbb",
+          "outcome": {
+            "phase_edits": [
+              97
+            ],
+            "returned": false,
+            "state": "NOT_FINISHED",
+            "levels": 0
+          },
+          "score": null,
+          "command": [
+            6,
+            48,
+            36
+          ],
+          "source": "intervention",
+          "reason": "probe_visible_object",
+          "candidates": 106,
+          "voted_by_action": {
+            "6": 37
+          },
+          "before": "3509ead8be0fcf10821bee16da41e311f7b2a8c24b7311022a4c32b86d29e8b4",
+          "decision": "7bd219de85d57cf80863b96b22dd22c8bd0e922ac501e157874e905a99e45731",
+          "prediction": "3f225530c6c75f56d6ee3ebde02dd0d8fbb35a9edcb2cef26e4daf1c98a5bd85",
+          "reopened": 0,
+          "probes": 0,
+          "status": "abstained",
+          "signal": "unseen"
+        },
+        {
+          "step": 8,
+          "seq": 10,
+          "event": "e-f4830bc7ad377643-c000000010",
+          "response": "9e173c85249fb6b2e78bd25f9bb8f6ee2c8ec381ddecddbe0862b697ab4da404",
+          "outcome": {
+            "phase_edits": [
+              1
+            ],
+            "returned": false,
+            "state": "NOT_FINISHED",
+            "levels": 0
+          },
+          "score": {
+            "predicted": 0,
+            "correct": 0,
+            "extra": 0,
+            "missed": 1
+          },
+          "command": [
+            6,
+            9,
+            40
+          ],
+          "source": "intervention",
+          "reason": "probe_visible_object",
+          "candidates": 72,
+          "voted_by_action": {
+            "6": 5
+          },
+          "before": "48293e391fae3efec766382732a008116936bd28c615279c283f5b7488dd1434",
+          "decision": "b615f2fc9e31a7e6eaf400244234740cf74f4ac1d2de4d6d7e2b889e6fbbc408",
+          "prediction": "7e58844d0860825597acc69539cad05d67670f34d769cf9c50cda623c3dcbb7b",
+          "reopened": 0,
+          "probes": 0,
+          "status": "refuted",
+          "signal": "clock_held"
+        },
+        {
+          "step": 9,
+          "seq": 11,
+          "event": "e-f4830bc7ad377643-c000000011",
+          "response": "032f96c8729b74b7152b6412cf0cbad5f0179c58d182bef86a55d46b1eb84d16",
+          "outcome": {
+            "phase_edits": [
+              0
+            ],
+            "returned": true,
+            "state": "NOT_FINISHED",
+            "levels": 0
+          },
+          "score": {
+            "predicted": 0,
+            "correct": 0,
+            "extra": 0,
+            "missed": 0
+          },
+          "command": [
+            6,
+            14,
+            31
+          ],
+          "source": "intervention",
+          "reason": "probe_visible_object",
+          "candidates": 66,
+          "voted_by_action": {
+            "6": 4
+          },
+          "before": "a62edccf2baad0b5ddbb4ed38c4699c289426275470f4712d5c4b9f6fd3c4c6c",
+          "decision": "f5a14741e93e673b67e9233f2bda2ee7ddd7c0c553b4380d157e7fafa1b2e85b",
+          "prediction": "2de2fdd531859b0060de04309a43fd9c5f2e17ec188897dc9f878315d9d307dc",
+          "reopened": 0,
+          "probes": 0,
+          "status": "supported",
+          "signal": "clock_held"
+        },
+        {
+          "step": 10,
+          "seq": 12,
+          "event": "e-f4830bc7ad377643-c000000012",
+          "response": "d007c3fdc018d11e9add08c3b7f208f07eb850a9cc9086f040b234b32c8413a1",
+          "outcome": {
+            "phase_edits": [
+              1
+            ],
+            "returned": false,
+            "state": "NOT_FINISHED",
+            "levels": 0
+          },
+          "score": {
+            "predicted": 1,
+            "correct": 1,
+            "extra": 0,
+            "missed": 0
+          },
+          "command": [
+            6,
+            23,
+            20
+          ],
+          "source": "intervention",
+          "reason": "probe_visible_object",
+          "candidates": 110,
+          "voted_by_action": {
+            "6": 3
+          },
+          "before": "a62edccf2baad0b5ddbb4ed38c4699c289426275470f4712d5c4b9f6fd3c4c6c",
+          "decision": "5aba06d7586e7f4fd516b5d68d4884789c91b5de9ba0521e76ca87fa38401fd7",
+          "prediction": "6afdb2f56034d3b05d9bf43cb81d6070fc2a057b60c2e304c3c81aa9d6e325d0",
+          "reopened": 0,
+          "probes": 0,
+          "status": "supported",
+          "signal": "clock_advanced"
+        },
+        {
+          "step": 11,
+          "seq": 13,
+          "event": "e-f4830bc7ad377643-c000000013",
+          "response": "9c2f11755e884415c5e7cf05e7303d35c445fd05226f9f47278675d8e496aa05",
+          "outcome": {
+            "phase_edits": [
+              8
+            ],
+            "returned": false,
+            "state": "NOT_FINISHED",
+            "levels": 0
+          },
+          "score": {
+            "predicted": 8,
+            "correct": 8,
+            "extra": 0,
+            "missed": 0
+          },
+          "command": [
+            2,
+            -1,
+            -1
+          ],
+          "source": "intervention",
+          "reason": "sample_action_alternative",
+          "candidates": 76,
+          "voted_by_action": {
+            "1": 1,
+            "2": 1,
+            "3": 1,
+            "6": 2
+          },
+          "before": "7c17e3d715069f1fe86b5073ef8d4b2eebf5491a283515a4c90c2983944857a9",
+          "decision": "7a1a91a9d91c4390c283269a0af410bb5eba167c45350e24789d911fd89aa088",
+          "prediction": "f0da55152ea6e0cb496bd5de8758cff8d688878ec0e0d58a951fa6860cb415c4",
+          "reopened": 3,
+          "probes": 3,
+          "status": "supported",
+          "signal": "writes"
+        },
+        {
+          "step": 12,
+          "seq": 14,
+          "event": "e-f4830bc7ad377643-c000000014",
+          "response": "b34f855ff20b190d71a6e2cd8ea21ddfb116de77b36bd41f3956cf6d4c58224c",
+          "outcome": {
+            "phase_edits": [
+              9
+            ],
+            "returned": false,
+            "state": "NOT_FINISHED",
+            "levels": 0
+          },
+          "score": {
+            "predicted": 9,
+            "correct": 9,
+            "extra": 0,
+            "missed": 0
+          },
+          "command": [
+            1,
+            -1,
+            -1
+          ],
+          "source": "intervention",
+          "reason": "sample_action_alternative",
+          "candidates": 72,
+          "voted_by_action": {
+            "6": 2,
+            "1": 1,
+            "3": 1
+          },
+          "before": "a1ba63f7cbbb79a15cd2890d71415e220d769dd895648e3f557e3fd521e64eed",
+          "decision": "3340df70adbaa35ee12e7f06ee60095484a407ccdb177a254dc5cb5b30f9c48c",
+          "prediction": "c208f01ac02bad20d864a0d6e5ebf1d12e06273e59dd01a8e5aa4ad88e2478b4",
+          "reopened": 0,
+          "probes": 0,
+          "status": "supported",
+          "signal": "writes"
+        },
+        {
+          "step": 13,
+          "seq": 15,
+          "event": "e-f4830bc7ad377643-c000000015",
+          "response": "b5dacb80a6d157372b729cac9c337479a401e982cd1441a886b561cb9bf33def",
+          "outcome": {
+            "phase_edits": [
+              8
+            ],
+            "returned": false,
+            "state": "NOT_FINISHED",
+            "levels": 0
+          },
+          "score": {
+            "predicted": 8,
+            "correct": 8,
+            "extra": 0,
+            "missed": 0
+          },
+          "command": [
+            3,
+            -1,
+            -1
+          ],
+          "source": "intervention",
+          "reason": "sample_action_alternative",
+          "candidates": 70,
+          "voted_by_action": {
+            "3": 1,
+            "6": 2
+          },
+          "before": "8cceffbd2e54d706559fdc73bc7161b2d8b254e2e7992c18dd1393267ba3352b",
+          "decision": "60fef6456e0c40a6deb7a24dc1d21533ebf86c85af26ce95185bfdf317fa0688",
+          "prediction": "06c7d63d92f14e81bcc2d7f85799c025d07691a4a9a7e1e8db35729142027e2d",
+          "reopened": 0,
+          "probes": 0,
+          "status": "supported",
+          "signal": "writes"
+        },
+        {
+          "step": 14,
+          "seq": 16,
+          "event": "e-f4830bc7ad377643-c000000016",
+          "response": "16725e8b8bce232ca5ed9b1292e55763ae07e88602a1e5998091438d7eeead95",
+          "outcome": {
+            "phase_edits": [
+              1
+            ],
+            "returned": false,
+            "state": "NOT_FINISHED",
+            "levels": 0
+          },
+          "score": {
+            "predicted": 1,
+            "correct": 1,
+            "extra": 0,
+            "missed": 0
+          },
+          "command": [
+            6,
+            31,
+            4
+          ],
+          "source": "intervention",
+          "reason": "probe_visible_object",
+          "candidates": 69,
+          "voted_by_action": {
+            "6": 2
+          },
+          "before": "9e4106f40e976163f36fceb8f468cd15b453e3feb004ef145c5d88d046c3d453",
+          "decision": "0f75200cffc92610e30509926dd8beecfc37fefd880b42fc12a60ccf4b332632",
+          "prediction": "3502f518d6773941828943abb6af07cfc0c930dbafed5f017a8eed2261854a87",
+          "reopened": 0,
+          "probes": 0,
+          "status": "supported",
+          "signal": "clock_advanced"
+        },
+        {
+          "step": 15,
+          "seq": 17,
+          "event": "e-f4830bc7ad377643-c000000017",
+          "response": "13e981517982e0acef56da824a541e0cccb0578eb0d42875f2a365e12ccda0b3",
+          "outcome": {
+            "phase_edits": [
+              49
+            ],
+            "returned": false,
+            "state": "NOT_FINISHED",
+            "levels": 0
+          },
+          "score": {
+            "predicted": 1,
+            "correct": 1,
+            "extra": 0,
+            "missed": 48
+          },
+          "command": [
+            6,
+            48,
+            19
+          ],
+          "source": "intervention",
+          "reason": "probe_visible_object",
+          "candidates": 69,
+          "voted_by_action": {
+            "6": 1
+          },
+          "before": "7ba03a9474a31a12b85449b933a4742a294330d6f5731e25f91135f2f690d345",
+          "decision": "d2e7dab9dce158edae7a3a355360b1e1a27383011606abcd1521dd4894e2686f",
+          "prediction": "b4d39e96ea3e340514eb9d2e730dae6f349592c02881d6bc1f77d3ba6e26113e",
+          "reopened": 0,
+          "probes": 0,
+          "status": "refuted",
+          "signal": "clock_advanced"
+        },
+        {
+          "step": 16,
+          "seq": 18,
+          "event": "e-f4830bc7ad377643-c000000018",
+          "response": "a99eaf8f51227a36d599394e7217433d96b904bec5c6776d4dc651af20c8037d",
+          "outcome": {
+            "phase_edits": [
+              8
+            ],
+            "returned": false,
+            "state": "NOT_FINISHED",
+            "levels": 0
+          },
+          "score": {
+            "predicted": 8,
+            "correct": 8,
+            "extra": 0,
+            "missed": 0
+          },
+          "command": [
+            2,
+            -1,
+            -1
+          ],
+          "source": "experiment",
+          "reason": "distinguish_public_experiment",
+          "candidates": 79,
+          "voted_by_action": {
+            "4": 10,
+            "1": 7,
+            "2": 4,
+            "6": 51,
+            "3": 7
+          },
+          "before": "de50c2b25fcccb31e028946178e6be47d1b34016ebd9529a9b91987e48b4accb",
+          "decision": "380bc85e439a1aaed58e57f4272aa5306247d59531e61324441cf2191ccf7b18",
+          "prediction": "7ec109e394758bb6dbfcd73c7d181d7cb8252940af27f3fa827d5ba2771ddb17",
+          "reopened": 0,
+          "probes": 0,
+          "status": "supported",
+          "signal": "writes"
+        },
+        {
+          "step": 17,
+          "seq": 19,
+          "event": "e-f4830bc7ad377643-c000000019",
+          "response": "4b68ecd0738c0871cbaa1bc0fbb203e0c28c26155fe1cdf11bc5bc91c7e3c8a4",
+          "outcome": {
+            "phase_edits": [
+              49
+            ],
+            "returned": false,
+            "state": "NOT_FINISHED",
+            "levels": 0
+          },
+          "score": {
+            "predicted": 1,
+            "correct": 1,
+            "extra": 0,
+            "missed": 48
+          },
+          "command": [
+            6,
+            48,
+            19
+          ],
+          "source": "relation",
+          "reason": "probe_blocked_query",
+          "candidates": 76,
+          "voted_by_action": {
+            "4": 3,
+            "3": 4,
+            "6": 46,
+            "1": 2
+          },
+          "before": "909d6095da149e3bc390e956ce992b8720ddfeaab57b776a119afd3a32466cb0",
+          "decision": "52ed630c382fa9ca08dbedde1d4d0e5ed3dbf235255da3d43584e90b2565779b",
+          "prediction": "503477f827224725ed89da0307126e5202de8d1de0c4c4a15ef04fd027796ea9",
+          "reopened": 0,
+          "probes": 0,
+          "status": "refuted",
+          "signal": "clock_advanced"
+        },
+        {
+          "step": 18,
+          "seq": 20,
+          "event": "e-f4830bc7ad377643-c000000020",
+          "response": "2aa0b1806521830d735b835476fdc99e8e8396ad82c884813355dbe6821567da",
+          "outcome": {
+            "phase_edits": [
+              17
+            ],
+            "returned": false,
+            "state": "NOT_FINISHED",
+            "levels": 0
+          },
+          "score": {
+            "predicted": 0,
+            "correct": 0,
+            "extra": 0,
+            "missed": 17
+          },
+          "command": [
+            6,
+            48,
+            36
+          ],
+          "source": "relation",
+          "reason": "probe_blocked_query",
+          "candidates": 70,
+          "voted_by_action": {
+            "6": 6,
+            "4": 3,
+            "3": 4,
+            "1": 1
+          },
+          "before": "fa60a9e83d4013b16cdafc9c9fa22057697c1a5ad6cc767b9e449e86e0702d51",
+          "decision": "1f04175198dab10215b5a1c1e3833056d0ccdd7b1ba77c73f5f5ae7a55df8ef9",
+          "prediction": "947e4b972fc1ed75aa4858d843e7f8db2292837b3e2c46ed3d79899b90fe6344",
+          "reopened": 0,
+          "probes": 0,
+          "status": "refuted",
+          "signal": "clock_held"
+        },
+        {
+          "step": 19,
+          "seq": 21,
+          "event": "e-f4830bc7ad377643-c000000021",
+          "response": "47543b50074e06d46b13345233541e6354c7a892b0550c013a66a33d189548d9",
+          "outcome": {
+            "phase_edits": [
+              9
+            ],
+            "returned": false,
+            "state": "NOT_FINISHED",
+            "levels": 0
+          },
+          "score": {
+            "predicted": 9,
+            "correct": 9,
+            "extra": 0,
+            "missed": 0
+          },
+          "command": [
+            1,
+            -1,
+            -1
+          ],
+          "source": "relation",
+          "reason": "probe_blocked_query",
+          "candidates": 84,
+          "voted_by_action": {
+            "4": 4,
+            "3": 4,
+            "6": 20,
+            "1": 2
+          },
+          "before": "f3d1403a3eb5a31b5af7f4cd647a90e34824806063b991d1eef19def95d90a39",
+          "decision": "de647a992fab200eac1dc753c2de297db39f6f2a62b8cfdcbee060ede5259bee",
+          "prediction": "b8275ddad03e146ea99c833f031f7900cd95f6f28b8ca9853eee48642cc2a5f1",
+          "reopened": 0,
+          "probes": 0,
+          "status": "supported",
+          "signal": "writes"
+        },
+        {
+          "step": 20,
+          "seq": 22,
+          "event": "e-f4830bc7ad377643-c000000022",
+          "response": "382669d9f44bfcf0abaaa11da27e62dca4c89b866470d284175f316ea1c6ec7d",
+          "outcome": {
+            "phase_edits": [
+              0
+            ],
+            "returned": true,
+            "state": "NOT_FINISHED",
+            "levels": 0
+          },
+          "score": {
+            "predicted": 8,
+            "correct": 0,
+            "extra": 8,
+            "missed": 0
+          },
+          "command": [
+            3,
+            -1,
+            -1
+          ],
+          "source": "relation",
+          "reason": "probe_blocked_query",
+          "candidates": 72,
+          "voted_by_action": {
+            "6": 21,
+            "4": 5,
+            "3": 4,
+            "1": 3
+          },
+          "before": "b3dd7228822483bbd84b9a1f60ecc7db7728ce4f97f735e79385fb5acc231589",
+          "decision": "a7bc098b5960a9019d9eae5013a6c37dfa992233321515fdf9823a75c503e0d5",
+          "prediction": "039821d5f7cfec7794c2fe9c8d896428146adc3d0291840e25dc200f86096688",
+          "reopened": 0,
+          "probes": 0,
+          "status": "refuted",
+          "signal": "writes"
+        }
+      ],
+      "windows": [
+        {
+          "start": 1,
+          "end": 5,
+          "tail": false,
+          "commands": [
+            [
+              1,
+              -1,
+              -1
+            ],
+            [
+              2,
+              -1,
+              -1
+            ],
+            [
+              3,
+              -1,
+              -1
+            ],
+            [
+              4,
+              -1,
+              -1
+            ],
+            [
+              6,
+              0,
+              0
+            ]
+          ],
+          "status": {
+            "abstained": 5
+          },
+          "refuted": [],
+          "actions_reopened": 0,
+          "round_trip_seconds": 0.622657529
+        },
+        {
+          "start": 6,
+          "end": 10,
+          "tail": false,
+          "commands": [
+            [
+              6,
+              8,
+              35
+            ],
+            [
+              6,
+              48,
+              36
+            ],
+            [
+              6,
+              9,
+              40
+            ],
+            [
+              6,
+              14,
+              31
+            ],
+            [
+              6,
+              23,
+              20
+            ]
+          ],
+          "status": {
+            "abstained": 2,
+            "refuted": 1,
+            "supported": 2
+          },
+          "refuted": [
+            "e-f4830bc7ad377643-c000000010"
+          ],
+          "actions_reopened": 0,
+          "round_trip_seconds": 3.54578325
+        },
+        {
+          "start": 11,
+          "end": 15,
+          "tail": false,
+          "commands": [
+            [
+              2,
+              -1,
+              -1
+            ],
+            [
+              1,
+              -1,
+              -1
+            ],
+            [
+              3,
+              -1,
+              -1
+            ],
+            [
+              6,
+              31,
+              4
+            ],
+            [
+              6,
+              48,
+              19
+            ]
+          ],
+          "status": {
+            "supported": 4,
+            "refuted": 1
+          },
+          "refuted": [
+            "e-f4830bc7ad377643-c000000017"
+          ],
+          "actions_reopened": 1,
+          "round_trip_seconds": 2.568959209
+        },
+        {
+          "start": 16,
+          "end": 20,
+          "tail": false,
+          "commands": [
+            [
+              2,
+              -1,
+              -1
+            ],
+            [
+              6,
+              48,
+              19
+            ],
+            [
+              6,
+              48,
+              36
+            ],
+            [
+              1,
+              -1,
+              -1
+            ],
+            [
+              3,
+              -1,
+              -1
+            ]
+          ],
+          "status": {
+            "supported": 2,
+            "refuted": 3
+          },
+          "refuted": [
+            "e-f4830bc7ad377643-c000000019",
+            "e-f4830bc7ad377643-c000000020",
+            "e-f4830bc7ad377643-c000000022"
+          ],
+          "actions_reopened": 0,
+          "round_trip_seconds": 0.514775169
+        }
+      ],
+      "status": {
+        "abstained": 7,
+        "refuted": 5,
+        "supported": 8
+      },
+      "audit": {
+        "bytes": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      }
+    },
+    "restored": {
+      "identity": {
+        "commit": "c5ffae6017b75e90b1100245b4562b7eec1a207b",
+        "case": "846e631ccfb71b577838526a1a2962ec3efa6afe0c355af550a0053aa49f31f6",
+        "solver": "dca689b9514ef941b17897adb31bce0136d10b1250eec7cedc33d1028662c163",
+        "session": "281b613e01410b5d798f64fe07807561ff28ee6bf9d7cb5dc656b0a4ad525aa1",
+        "root": "/home/zdx/github/VSAHDC/.runtime/TddESCat/v21-20261221/restored-20/dc22-4c9bff3e",
+        "chain": "4aec99c5257f3e1c43a0af0e7918c18ad3e9a045ff61c9a92f2084106f0880f0",
+        "game": "dc22-4c9bff3e",
+        "target": "e-a56a537cfd626306-c000000009",
+        "version": 44,
+        "actions": 20,
+        "levels": 0,
+        "win": false,
+        "cost": {
+          "cold_capture_through_close_seconds": 1308.17,
+          "solver_usage": {
+            "cpu_user_seconds": 1374.58,
+            "cpu_system_seconds": 8.67,
+            "peak_rss_kib": 3250540.0
+          },
+          "stored_public_bytes": 18917677
+        }
+      },
+      "events": [
+        {
+          "step": 1,
+          "seq": 3,
+          "event": "e-a56a537cfd626306-c000000003",
+          "response": "a429db31d801004491ff7fe43c58703e395be8ed67b4e217b9f5c2490fde9b02",
+          "outcome": {
+            "phase_edits": [
+              9
+            ],
+            "returned": false,
+            "state": "NOT_FINISHED",
+            "levels": 0
+          },
+          "score": null,
+          "command": [
+            1,
+            -1,
+            -1
+          ],
+          "source": "base",
+          "reason": "uncovered",
+          "candidates": 47,
+          "voted_by_action": {
+            "1": 3,
+            "2": 1,
+            "3": 1,
+            "4": 1,
+            "6": 41
+          },
+          "before": "174d2afe8e1209463915270e54aafc0bf2107ef4e0b940af98a078bf20752789",
+          "decision": "227b2333f5299558f630f0edb1833e1b3510be76a08b4725f21015987946c0e8",
+          "prediction": "be51b46d2463b7c954c5a3012db9a182c6b345f076b89f8a49e14ea8b919abfa",
+          "reopened": 0,
+          "probes": 0,
+          "status": "abstained",
+          "signal": "unseen"
+        },
+        {
+          "step": 2,
+          "seq": 4,
+          "event": "e-a56a537cfd626306-c000000004",
+          "response": "4fa33375f75bd9399365f4db15323e2a30127dacb2b6ae97d0c7f73ac2c15a56",
+          "outcome": {
+            "phase_edits": [
+              8
+            ],
+            "returned": false,
+            "state": "NOT_FINISHED",
+            "levels": 0
+          },
+          "score": null,
+          "command": [
+            2,
+            -1,
+            -1
+          ],
+          "source": "spatial",
+          "reason": "test_unbound_spatial_action",
+          "candidates": 51,
+          "voted_by_action": {
+            "2": 2,
+            "6": 36,
+            "3": 1,
+            "4": 1
+          },
+          "before": "18c6a0c54d60c79308b221722eac0927c104171c20fe594c3c682e85b9945d66",
+          "decision": "e313f2444826bae3a4131e3b7454865a870b383d9b8ea879d2655765fb8187f2",
+          "prediction": "44bc87d8e0e5795c07dbfa0015b9f0d77cb9aa083bab7f8702433db97641c15e",
+          "reopened": 0,
+          "probes": 0,
+          "status": "abstained",
+          "signal": "unseen"
+        },
+        {
+          "step": 3,
+          "seq": 5,
+          "event": "e-a56a537cfd626306-c000000005",
+          "response": "d2e4a5d6d93baa22aef5e21aaa7f875f850a68bbd8055d09b8bf3c45707d017b",
+          "outcome": {
+            "phase_edits": [
+              9
+            ],
+            "returned": false,
+            "state": "NOT_FINISHED",
+            "levels": 0
+          },
+          "score": null,
+          "command": [
+            3,
+            -1,
+            -1
+          ],
+          "source": "spatial",
+          "reason": "test_unbound_spatial_action",
+          "candidates": 55,
+          "voted_by_action": {
+            "3": 2,
+            "4": 1,
+            "6": 39
+          },
+          "before": "6f9b830becae00c1b653500f2f315c1860c5c18d7058314063cc3b3470e1d3a8",
+          "decision": "21d2b2f8630ac8bf7950deeeab073b8f9acf57184610a60c893445bc865b32b0",
+          "prediction": "382897bd4fd2cc861d0205b67273633c9a60d49299ecbeee2be1daa106976d57",
+          "reopened": 0,
+          "probes": 0,
+          "status": "abstained",
+          "signal": "unseen"
+        },
+        {
+          "step": 4,
+          "seq": 6,
+          "event": "e-a56a537cfd626306-c000000006",
+          "response": "f42e7258751203272ee76486deb4e1901d26dcd74c42ba07d14192f5bc8e6018",
+          "outcome": {
+            "phase_edits": [
+              8
+            ],
+            "returned": false,
+            "state": "NOT_FINISHED",
+            "levels": 0
+          },
+          "score": null,
+          "command": [
+            4,
+            -1,
+            -1
+          ],
+          "source": "spatial",
+          "reason": "test_unbound_spatial_action",
+          "candidates": 58,
+          "voted_by_action": {
+            "4": 2,
+            "6": 36
+          },
+          "before": "90268cc02feb585963a0d646aae45b3fe93abf5306afd78ceccba091bda8257b",
+          "decision": "dd5ff52677b27b6f84a2d15ff507e9e3f6b4fd7fc63f00ffad9d7d0099ade468",
+          "prediction": "79b386e9410dd1d9f119d045fdb4b5d0a326a01c42054103cda1420d755732fe",
+          "reopened": 0,
+          "probes": 0,
+          "status": "abstained",
+          "signal": "unseen"
+        },
+        {
+          "step": 5,
+          "seq": 7,
+          "event": "e-a56a537cfd626306-c000000007",
+          "response": "2e7a3a75b557882b6a3948cd45f9b03778a210ca48177219d2c1ac9544f2f2f4",
+          "outcome": {
+            "phase_edits": [
+              1
+            ],
+            "returned": false,
+            "state": "NOT_FINISHED",
+            "levels": 0
+          },
+          "score": null,
+          "command": [
+            6,
+            0,
+            0
+          ],
+          "source": "intervention",
+          "reason": "distinguish_uncovered_coordinate",
+          "candidates": 62,
+          "voted_by_action": {
+            "6": 39
+          },
+          "before": "6580b658b274dc11d474b70a86819da9a72b33800f7898117ea837cf15fba324",
+          "decision": "9ffebd77296b552b46539c5037c6b8f51b94f1cf834471d40a27f7f1ec2a7024",
+          "prediction": "8d6dc4565765da37efbbb882a1ee220bb8e415136b980d4df42a6018c48968bd",
+          "reopened": 0,
+          "probes": 0,
+          "status": "abstained",
+          "signal": "unseen"
+        },
+        {
+          "step": 6,
+          "seq": 8,
+          "event": "e-a56a537cfd626306-c000000008",
+          "response": "8b581d29237eaabc426917fb4aa1db708186a70a4cce54101c8397071a304d50",
+          "outcome": {
+            "phase_edits": [
+              0
+            ],
+            "returned": true,
+            "state": "NOT_FINISHED",
+            "levels": 0
+          },
+          "score": null,
+          "command": [
+            6,
+            8,
+            35
+          ],
+          "source": "intervention",
+          "reason": "probe_visible_object",
+          "candidates": 63,
+          "voted_by_action": {
+            "6": 38
+          },
+          "before": "3509ead8be0fcf10821bee16da41e311f7b2a8c24b7311022a4c32b86d29e8b4",
+          "decision": "ed4df2018f8395df08434b9469ee0ad827775ab7d98bde28605a02f64941f52c",
+          "prediction": "e75649c2b6cc4d04d6ca383a01e32bdfd39acfcefba322ecc59a690f8dc56afa",
+          "reopened": 0,
+          "probes": 0,
+          "status": "abstained",
+          "signal": "unseen"
+        },
+        {
+          "step": 7,
+          "seq": 9,
+          "event": "e-a56a537cfd626306-c000000009",
+          "response": "50097cef162df295594c75ff085ce42371e5b683d9f5564a3573beb95307dfbb",
+          "outcome": {
+            "phase_edits": [
+              97
+            ],
+            "returned": false,
+            "state": "NOT_FINISHED",
+            "levels": 0
+          },
+          "score": null,
+          "command": [
+            6,
+            48,
+            36
+          ],
+          "source": "intervention",
+          "reason": "probe_visible_object",
+          "candidates": 106,
+          "voted_by_action": {
+            "6": 37
+          },
+          "before": "3509ead8be0fcf10821bee16da41e311f7b2a8c24b7311022a4c32b86d29e8b4",
+          "decision": "934b269a0b33668e6984e9dd531641b7bb94475b33bb5e44613aa6fcb39bc4b0",
+          "prediction": "e79c940a9126df427fc55c854397e3a99df7cb88880cc8b16b1590d4878d0f96",
+          "reopened": 0,
+          "probes": 0,
+          "status": "abstained",
+          "signal": "unseen"
+        },
+        {
+          "step": 8,
+          "seq": 10,
+          "event": "e-a56a537cfd626306-c000000010",
+          "response": "e2bd754dee419512b0bbd4bd659edf599414354838eb734a86f4666a1c23e176",
+          "outcome": {
+            "phase_edits": [
+              1
+            ],
+            "returned": false,
+            "state": "NOT_FINISHED",
+            "levels": 0
+          },
+          "score": null,
+          "command": [
+            6,
+            9,
+            40
+          ],
+          "source": "intervention",
+          "reason": "probe_visible_object",
+          "candidates": 72,
+          "voted_by_action": {
+            "6": 5
+          },
+          "before": "48293e391fae3efec766382732a008116936bd28c615279c283f5b7488dd1434",
+          "decision": "da95f7f52f5423cef499ca635054d480ba73c533972ed434ec613dbaf6b6b390",
+          "prediction": "af06eaff698f97ef22f7f498786cc3af8be3af579bd840b748c32147566a474a",
+          "reopened": 0,
+          "probes": 0,
+          "status": "abstained",
+          "signal": "unseen"
+        },
+        {
+          "step": 9,
+          "seq": 11,
+          "event": "e-a56a537cfd626306-c000000011",
+          "response": "c1ff430e2b31225d7df068cdcf7393916b8584c59e94f31b3574325203924daa",
+          "outcome": {
+            "phase_edits": [
+              0
+            ],
+            "returned": true,
+            "state": "NOT_FINISHED",
+            "levels": 0
+          },
+          "score": null,
+          "command": [
+            6,
+            14,
+            31
+          ],
+          "source": "intervention",
+          "reason": "probe_visible_object",
+          "candidates": 70,
+          "voted_by_action": {
+            "6": 4
+          },
+          "before": "a62edccf2baad0b5ddbb4ed38c4699c289426275470f4712d5c4b9f6fd3c4c6c",
+          "decision": "0c016d4b5d572800bb8d910f920ae33b83c6ba740fa34dabc0d52a783b8a4b57",
+          "prediction": "af30d02e3dabcb494d295a1e4e0a804ab799adf80a5367cf54d6cbaf37711255",
+          "reopened": 0,
+          "probes": 0,
+          "status": "abstained",
+          "signal": "unseen"
+        },
+        {
+          "step": 10,
+          "seq": 12,
+          "event": "e-a56a537cfd626306-c000000012",
+          "response": "a52afa282edc7753df6093eae6c509e20cfcbee0b6ecfbd77091ccca9d435184",
+          "outcome": {
+            "phase_edits": [
+              1
+            ],
+            "returned": false,
+            "state": "NOT_FINISHED",
+            "levels": 0
+          },
+          "score": {
+            "predicted": 1,
+            "correct": 1,
+            "extra": 0,
+            "missed": 0
+          },
+          "command": [
+            6,
+            23,
+            20
+          ],
+          "source": "intervention",
+          "reason": "probe_visible_object",
+          "candidates": 110,
+          "voted_by_action": {
+            "6": 3
+          },
+          "before": "a62edccf2baad0b5ddbb4ed38c4699c289426275470f4712d5c4b9f6fd3c4c6c",
+          "decision": "0f4b1914f8b833d29af5de9adc356c943faf96de646fb3661b1bad4256b05d7a",
+          "prediction": "9d6bf6cf4e9b51a4ebc79b4326803fe3b85197f4ee80192eaafd1043b912db19",
+          "reopened": 0,
+          "probes": 0,
+          "status": "supported",
+          "signal": "clock_advanced"
+        },
+        {
+          "step": 11,
+          "seq": 13,
+          "event": "e-a56a537cfd626306-c000000013",
+          "response": "ea031920e0accc5cb33313124863362ad5c459121f5e62c16c5c4b36075cd049",
+          "outcome": {
+            "phase_edits": [
+              0
+            ],
+            "returned": true,
+            "state": "NOT_FINISHED",
+            "levels": 0
+          },
+          "score": null,
+          "command": [
+            6,
+            31,
+            4
+          ],
+          "source": "intervention",
+          "reason": "probe_visible_object",
+          "candidates": 76,
+          "voted_by_action": {
+            "6": 2
+          },
+          "before": "7c17e3d715069f1fe86b5073ef8d4b2eebf5491a283515a4c90c2983944857a9",
+          "decision": "4c8e177460cfa84f4132a7afcd65f3f9be0849cab18ab953d669e17d76c7ddf7",
+          "prediction": "8c4f145cf0800a2cfb409b9ea2958f867ca2082654535c2530bc2daa9269787f",
+          "reopened": 0,
+          "probes": 0,
+          "status": "abstained",
+          "signal": "unseen"
+        },
+        {
+          "step": 12,
+          "seq": 14,
+          "event": "e-a56a537cfd626306-c000000014",
+          "response": "135e0f6a86a07a01b8d33f225955c0b3cdf79c49c6380367745c85de37b766dd",
+          "outcome": {
+            "phase_edits": [
+              49
+            ],
+            "returned": false,
+            "state": "NOT_FINISHED",
+            "levels": 0
+          },
+          "score": null,
+          "command": [
+            6,
+            48,
+            19
+          ],
+          "source": "intervention",
+          "reason": "probe_visible_object",
+          "candidates": 116,
+          "voted_by_action": {
+            "6": 1
+          },
+          "before": "7c17e3d715069f1fe86b5073ef8d4b2eebf5491a283515a4c90c2983944857a9",
+          "decision": "6bf2fda208c536e5d804b43d18276edb59e89a878fe3567088eb6bc37f512a80",
+          "prediction": "b85dda5eab5b5f43fc54ea06e5909c43f6690db7e4be27969d26644d6089d507",
+          "reopened": 0,
+          "probes": 0,
+          "status": "abstained",
+          "signal": "unseen"
+        },
+        {
+          "step": 13,
+          "seq": 15,
+          "event": "e-a56a537cfd626306-c000000015",
+          "response": "27fb1f8b1f5fdb1e73550accb785faa8a95e4e08328bdd4353c6c9f6beea2a1a",
+          "outcome": {
+            "phase_edits": [
+              9
+            ],
+            "returned": false,
+            "state": "NOT_FINISHED",
+            "levels": 0
+          },
+          "score": {
+            "predicted": 8,
+            "correct": 8,
+            "extra": 0,
+            "missed": 1
+          },
+          "command": [
+            2,
+            -1,
+            -1
+          ],
+          "source": "experiment",
+          "reason": "distinguish_public_experiment",
+          "candidates": 83,
+          "voted_by_action": {
+            "2": 8,
+            "4": 7,
+            "1": 8,
+            "3": 6,
+            "6": 54
+          },
+          "before": "d4b4535af285de7159599df823720d57b1e53b8a9a318bc935c00491ecebd77e",
+          "decision": "c998eaa3adc512854fad801ed5dc761104e31b45c75d37e67f6d64cef4c625b7",
+          "prediction": "99750520a3ec1628fedc25db94c9502e8601bcd438ab4e40e035f1a78c54e086",
+          "reopened": 0,
+          "probes": 0,
+          "status": "refuted",
+          "signal": "writes"
+        },
+        {
+          "step": 14,
+          "seq": 16,
+          "event": "e-a56a537cfd626306-c000000016",
+          "response": "be701cd17e18fc8c39d8aeb1b763e591530230fedc010b5717abf60c4b50229c",
+          "outcome": {
+            "phase_edits": [
+              17
+            ],
+            "returned": false,
+            "state": "NOT_FINISHED",
+            "levels": 0
+          },
+          "score": {
+            "predicted": 0,
+            "correct": 0,
+            "extra": 0,
+            "missed": 17
+          },
+          "command": [
+            6,
+            48,
+            36
+          ],
+          "source": "relation",
+          "reason": "probe_blocked_query",
+          "candidates": 80,
+          "voted_by_action": {
+            "6": 38,
+            "1": 2,
+            "3": 2,
+            "4": 3
+          },
+          "before": "732d3cb0e8eab2e9798766ff92fa306989464f4c5920f885b6ee49a16ceef804",
+          "decision": "59b87e558cf6af66bedbb56a3d00975ed4988d7f34b6b14b4fe65de6ce7c5ec2",
+          "prediction": "fb0d9fad53722c6c16e5fbf0b958c67c53a3a81d1ca0af5b4016646887105c0c",
+          "reopened": 0,
+          "probes": 0,
+          "status": "refuted",
+          "signal": "clock_held"
+        },
+        {
+          "step": 15,
+          "seq": 17,
+          "event": "e-a56a537cfd626306-c000000017",
+          "response": "0168a0b0d44c0b19b24ac232a8de2e02415d695dc7855c2a9c220a57cf809bed",
+          "outcome": {
+            "phase_edits": [
+              0
+            ],
+            "returned": true,
+            "state": "NOT_FINISHED",
+            "levels": 0
+          },
+          "score": {
+            "predicted": 1,
+            "correct": 0,
+            "extra": 1,
+            "missed": 0
+          },
+          "command": [
+            6,
+            23,
+            20
+          ],
+          "source": "relation",
+          "reason": "probe_blocked_query",
+          "candidates": 87,
+          "voted_by_action": {
+            "1": 2,
+            "3": 2,
+            "4": 3,
+            "6": 21
+          },
+          "before": "0f95122e8f569bdb2e0d9be3c6523bd40d25c242b7561a715e1b114ac94fb08e",
+          "decision": "e8f4decbfbbcdd299c37597a6612e26bc7e304ae4529938456f54046a6ab9527",
+          "prediction": "1a7e0c21ac4da687f594b59b70f50679371eeda610e386202f2ce18123ba50c9",
+          "reopened": 0,
+          "probes": 0,
+          "status": "refuted",
+          "signal": "clock_advanced"
+        },
+        {
+          "step": 16,
+          "seq": 18,
+          "event": "e-a56a537cfd626306-c000000018",
+          "response": "47f682d5fe110043bdefe8b4cd605e8e5cab0e09187615cebd588844b2d11009",
+          "outcome": {
+            "phase_edits": [
+              49
+            ],
+            "returned": false,
+            "state": "NOT_FINISHED",
+            "levels": 0
+          },
+          "score": {
+            "predicted": 1,
+            "correct": 1,
+            "extra": 0,
+            "missed": 48
+          },
+          "command": [
+            6,
+            48,
+            19
+          ],
+          "source": "relation",
+          "reason": "probe_blocked_query",
+          "candidates": 125,
+          "voted_by_action": {
+            "6": 20,
+            "1": 2,
+            "3": 2,
+            "4": 3
+          },
+          "before": "0f95122e8f569bdb2e0d9be3c6523bd40d25c242b7561a715e1b114ac94fb08e",
+          "decision": "4d11012d60f21783065c48375d45cc82114f82e197aeeda09f418d7045110e6a",
+          "prediction": "ede7fcd9d7f7f688b6f2697448885aa205506e56592d5fbe725f04c1ce826606",
+          "reopened": 0,
+          "probes": 0,
+          "status": "refuted",
+          "signal": "clock_advanced"
+        },
+        {
+          "step": 17,
+          "seq": 19,
+          "event": "e-a56a537cfd626306-c000000019",
+          "response": "ebd83f08d65733ba53fc21c09ea63e08214b53a7fa537ea0c9eb9c9ce8e35f1e",
+          "outcome": {
+            "phase_edits": [
+              9
+            ],
+            "returned": false,
+            "state": "NOT_FINISHED",
+            "levels": 0
+          },
+          "score": {
+            "predicted": 8,
+            "correct": 8,
+            "extra": 0,
+            "missed": 1
+          },
+          "command": [
+            4,
+            -1,
+            -1
+          ],
+          "source": "relation",
+          "reason": "probe_blocked_query",
+          "candidates": 86,
+          "voted_by_action": {
+            "1": 2,
+            "3": 2,
+            "4": 3,
+            "6": 18
+          },
+          "before": "7f3989c4a97dcd0bcbf9df56eb2b8f9996caede065b252fbdf4b7ec7f9bd96df",
+          "decision": "7a764ac769196f2fa7a9449b38612b240785b3d6fb8e4ab54e79e6e5ae6606d3",
+          "prediction": "9d899761b33c0c174dbd351b7e8369ee864206604fe471ed7f53c7e2decdb910",
+          "reopened": 0,
+          "probes": 0,
+          "status": "refuted",
+          "signal": "writes"
+        },
+        {
+          "step": 18,
+          "seq": 20,
+          "event": "e-a56a537cfd626306-c000000020",
+          "response": "145258a0e5e18a52580218f104d7ca2aea382699e6695021c8170ae032baa368",
+          "outcome": {
+            "phase_edits": [
+              8
+            ],
+            "returned": false,
+            "state": "NOT_FINISHED",
+            "levels": 0
+          },
+          "score": {
+            "predicted": 9,
+            "correct": 8,
+            "extra": 1,
+            "missed": 0
+          },
+          "command": [
+            3,
+            -1,
+            -1
+          ],
+          "source": "endpoint",
+          "reason": "test_endpoint_transform",
+          "candidates": 79,
+          "voted_by_action": {
+            "6": 18,
+            "1": 1,
+            "3": 2
+          },
+          "before": "b39e3407bafd6418e9e17a164fb91a922d6b1beea9cd9a97f13e691425ffbec6",
+          "decision": "532b0a0b10e71b240a57047bd25489bcf8041d35ac2733382fc0862089fcc767",
+          "prediction": "cecb84d114009635aa5cb9e266a31c355bd4fe6fae71150573ba1d887baa6020",
+          "reopened": 0,
+          "probes": 0,
+          "status": "refuted",
+          "signal": "writes"
+        },
+        {
+          "step": 19,
+          "seq": 21,
+          "event": "e-a56a537cfd626306-c000000021",
+          "response": "cc39b0b8cf9b0bb76c46c92a26b52239a161f3dcb8fb9ab8e6f33191b1c6e0f6",
+          "outcome": {
+            "phase_edits": [
+              9
+            ],
+            "returned": false,
+            "state": "NOT_FINISHED",
+            "levels": 0
+          },
+          "score": {
+            "predicted": 9,
+            "correct": 9,
+            "extra": 0,
+            "missed": 0
+          },
+          "command": [
+            1,
+            -1,
+            -1
+          ],
+          "source": "intervention",
+          "reason": "sample_action_alternative",
+          "candidates": 75,
+          "voted_by_action": {
+            "1": 1,
+            "6": 18
+          },
+          "before": "fb2e106e2c7a435c530acf7bad2546b4743ec4cf667d06e053d31491eb943869",
+          "decision": "dab1d42bcc6e06b092e5a42d879ef95aab53629cce61ff358fbd4b019212969a",
+          "prediction": "c29a4527b016636d605115d0bb8aad06484eac42baccbf27a80e9b3ddc11d837",
+          "reopened": 0,
+          "probes": 0,
+          "status": "supported",
+          "signal": "writes"
+        },
+        {
+          "step": 20,
+          "seq": 22,
+          "event": "e-a56a537cfd626306-c000000022",
+          "response": "5c656163924f4912ab7cf23dec589bd97e093924bdc8ab912ca65c17b389cef6",
+          "outcome": {
+            "phase_edits": [
+              0
+            ],
+            "returned": true,
+            "state": "NOT_FINISHED",
+            "levels": 0
+          },
+          "score": {
+            "predicted": 1,
+            "correct": 0,
+            "extra": 1,
+            "missed": 0
+          },
+          "command": [
+            6,
+            9,
+            40
+          ],
+          "source": "relation",
+          "reason": "probe_blocked_query",
+          "candidates": 74,
+          "voted_by_action": {
+            "6": 22,
+            "1": 1,
+            "3": 1
+          },
+          "before": "928326365c17d4e7c1dff3b5986adbb044eddd7ce9bf0b149a9c8e15f6562fec",
+          "decision": "f501aa76cae67c2ce1d635438671aa0c34715ac7927e728c579bb6dcd9fb6a9d",
+          "prediction": "6d0b2020774e445b0d91df6e1534cf4aa861e002e652780565a4fe04b3da9d3f",
+          "reopened": 0,
+          "probes": 0,
+          "status": "refuted",
+          "signal": "clock_advanced"
+        }
+      ],
+      "windows": [
+        {
+          "start": 1,
+          "end": 5,
+          "tail": false,
+          "commands": [
+            [
+              1,
+              -1,
+              -1
+            ],
+            [
+              2,
+              -1,
+              -1
+            ],
+            [
+              3,
+              -1,
+              -1
+            ],
+            [
+              4,
+              -1,
+              -1
+            ],
+            [
+              6,
+              0,
+              0
+            ]
+          ],
+          "status": {
+            "abstained": 5
+          },
+          "refuted": [],
+          "actions_reopened": 0,
+          "round_trip_seconds": 0.645462102
+        },
+        {
+          "start": 6,
+          "end": 10,
+          "tail": false,
+          "commands": [
+            [
+              6,
+              8,
+              35
+            ],
+            [
+              6,
+              48,
+              36
+            ],
+            [
+              6,
+              9,
+              40
+            ],
+            [
+              6,
+              14,
+              31
+            ],
+            [
+              6,
+              23,
+              20
+            ]
+          ],
+          "status": {
+            "abstained": 4,
+            "supported": 1
+          },
+          "refuted": [],
+          "actions_reopened": 0,
+          "round_trip_seconds": 3.7405644510000005
+        },
+        {
+          "start": 11,
+          "end": 15,
+          "tail": false,
+          "commands": [
+            [
+              6,
+              31,
+              4
+            ],
+            [
+              6,
+              48,
+              19
+            ],
+            [
+              2,
+              -1,
+              -1
+            ],
+            [
+              6,
+              48,
+              36
+            ],
+            [
+              6,
+              23,
+              20
+            ]
+          ],
+          "status": {
+            "abstained": 2,
+            "refuted": 3
+          },
+          "refuted": [
+            "e-a56a537cfd626306-c000000015",
+            "e-a56a537cfd626306-c000000016",
+            "e-a56a537cfd626306-c000000017"
+          ],
+          "actions_reopened": 0,
+          "round_trip_seconds": 2.101219923
+        },
+        {
+          "start": 16,
+          "end": 20,
+          "tail": false,
+          "commands": [
+            [
+              6,
+              48,
+              19
+            ],
+            [
+              4,
+              -1,
+              -1
+            ],
+            [
+              3,
+              -1,
+              -1
+            ],
+            [
+              1,
+              -1,
+              -1
+            ],
+            [
+              6,
+              9,
+              40
+            ]
+          ],
+          "status": {
+            "refuted": 4,
+            "supported": 1
+          },
+          "refuted": [
+            "e-a56a537cfd626306-c000000018",
+            "e-a56a537cfd626306-c000000019",
+            "e-a56a537cfd626306-c000000020",
+            "e-a56a537cfd626306-c000000022"
+          ],
+          "actions_reopened": 0,
+          "round_trip_seconds": 0.33156416
+        }
+      ],
+      "status": {
+        "abstained": 11,
+        "supported": 2,
+        "refuted": 7
+      },
+      "audit": {
+        "bytes": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      }
+    }
+  },
+  "branch": {
+    "actual": {
+      "command": [
+        6,
+        31,
+        4
+      ],
+      "question": "9aa9469f43409e3cd1bb146ea502553047fceb6941194ad97476d85eafac1f60",
+      "vote_domain": "f875c7a35f3424c24032fad22451795d2a95b96738b5a14cd5df663bfab29626",
+      "blockers": [
+        "no_probe"
+      ]
+    },
+    "masked": {
+      "command": [
+        2,
+        -1,
+        -1
+      ],
+      "question": "fc5c040fbd902f1c0c31c828b30620004982c14c58ca759ff5f48d8785f23ed1",
+      "vote_domain": "19a9dc04db806b55c5c7e1aa2418ce6f1f7ad05e06b7b1b6cc611c0ccf8fadda",
+      "blockers": []
+    }
+  },
+  "old_prefix_recomputed": {
+    "groups": 26,
+    "cells": {
+      "supported": {
+        "supported": 79,
+        "refuted": 0,
+        "abstained": 0
+      },
+      "refuted": {
+        "supported": 0,
+        "refuted": 18,
+        "abstained": 1
+      },
+      "abstained": {
+        "supported": 1,
+        "refuted": 0,
+        "abstained": 157
+      }
+    },
+    "separate": {
+      "reset": 26,
+      "isolated": 2,
+      "level_boundary": 2
+    },
+    "opportunities": {
+      "not_applicable": 187,
+      "explained": 51,
+      "no_explanation": 18
+    },
+    "migrations": [
+      [
+        "refuted",
+        "abstained",
+        [
+          [
+            25,
+            7
+          ]
+        ]
+      ],
+      [
+        "abstained",
+        "supported",
+        [
+          [
+            25,
+            10
+          ]
+        ]
+      ]
+    ]
+  },
+  "recorded_regulation": {
+    "indices": {
+      "projected": [
+        7,
+        8,
+        11,
+        12,
+        15,
+        16,
+        25,
+        26,
+        28,
+        29,
+        31,
+        32,
+        42,
+        45,
+        46,
+        50,
+        53,
+        54,
+        58,
+        61,
+        62,
+        66,
+        69,
+        70
+      ],
+      "compared": [
+        7,
+        8,
+        11,
+        12,
+        15,
+        16,
+        21,
+        22,
+        25,
+        26,
+        28,
+        29,
+        31,
+        32,
+        37,
+        38,
+        42,
+        43,
+        45,
+        46,
+        50,
+        51,
+        53,
+        54,
+        58,
+        59,
+        61,
+        62,
+        66,
+        67,
+        69,
+        70
+      ],
+      "experiment": [
+        9,
+        13,
+        17,
+        23,
+        27,
+        30,
+        33,
+        39,
+        44,
+        47,
+        52,
+        55,
+        60,
+        63,
+        68
+      ],
+      "revised": [
+        22,
+        38,
+        43
+      ],
+      "improved": [
+        22,
+        38,
+        43
+      ],
+      "modified": [
+        28,
+        29,
+        31,
+        32,
+        42,
+        45,
+        46,
+        50,
+        53,
+        54,
+        58,
+        61,
+        62,
+        66,
+        69,
+        70
+      ]
+    },
+    "source": {
+      "game": "dc22-4c9bff3e",
+      "commit": "57eb463d75ff5f43cc086670991bc7fc0d131a9c",
+      "solver": "218a2aa9b6f64535f67e55b4520106f252bf5eaf61e506a80c0742f093137472",
+      "session": "b53f6f6e1c55cdf358a87f02906fb1d56aa77c14e9a6a5483092c790392001f7",
+      "version": 34
+    },
+    "common": []
+  },
+  "context_only": {
+    "event": "e-0083d63372a3b763-c000000012",
+    "prefix": "e-0083d63372a3b763-c000000011",
+    "confirmed": 10,
+    "repeated_settlements": 2,
+    "extra_dispatches": 0,
+    "group": "protocol-10",
+    "origin": {
+      "budget": 10,
+      "commit": "9187076772078a099a2b132162e5799d624d1f13",
+      "exit": 0
+    },
+    "head": {
+      "phase": "settled",
+      "last_step": 10,
+      "record": "b05e5c4f5047a41dcf0841a4eeb20e5fd6aceb9bc2ebca0df2c41175f84a4031",
+      "pending_requests": []
+    },
+    "recoveries": {
+      "first": {
+        "ordinary_actions": 10,
+        "relation_events": 10,
+        "service_round": 1,
+        "sent": 0
+      },
+      "partial": {
+        "ordinary_actions": 10,
+        "relation_events": 10,
+        "service_round": 1,
+        "sent": 0
+      },
+      "resumed": {
+        "ordinary_actions": 10,
+        "relation_events": 10,
+        "service_round": 1,
+        "sent": 0
+      }
+    },
+    "checkpoints": [
+      {
+        "sha": "c7df8f8c735154891252e8cbf9c649b639399451ca5b5b1225286633cf57947e",
+        "checkpoints": 43,
+        "transactions": 1,
+        "comparisons": 0,
+        "adoptions": 0,
+        "descendants": 0
+      },
+      {
+        "sha": "c26ec9e66974a7982c2cc76b405d1bffe3f530d270f22792f1b65bea3d32d76f",
+        "checkpoints": 41,
+        "transactions": 1,
+        "comparisons": 0,
+        "adoptions": 0,
+        "descendants": 0
+      }
+    ]
+  },
+  "new_build": {
+    "event": "e-1dd6e465de65a3c1-c000000012",
+    "prefix": "e-1dd6e465de65a3c1-c000000011",
+    "confirmed": 10,
+    "repeated_settlements": 2,
+    "extra_dispatches": 0,
+    "group": "rebound-10",
+    "origin": {
+      "budget": 10,
+      "commit": "cf7161859ef6c4bfd9e8447fce1d67c85bfc0ad4",
+      "exit": 0
+    },
+    "head": {
+      "phase": "settled",
+      "last_step": 10,
+      "record": "86e92c4bd88933d6872cee095abe766a83a06b0b44e1d37671f3a16634932ec7",
+      "pending_requests": []
+    },
+    "recoveries": {
+      "first": {
+        "ordinary_actions": 10,
+        "relation_events": 10,
+        "service_round": 1,
+        "sent": 0
+      },
+      "partial": {
+        "ordinary_actions": 10,
+        "relation_events": 10,
+        "service_round": 1,
+        "sent": 0
+      },
+      "resumed": {
+        "ordinary_actions": 10,
+        "relation_events": 10,
+        "service_round": 1,
+        "sent": 0
+      }
+    },
+    "checkpoints": [
+      {
+        "sha": "d122c006e22c74c15d91100ebd3b5c2ff436a5512e3b6a1f7a1be2ab9b88333e",
+        "checkpoints": 43,
+        "transactions": 1,
+        "comparisons": 0,
+        "adoptions": 0,
+        "descendants": 0
+      },
+      {
+        "sha": "685d3c27fd92d8a937704554e671b2bea98a3d15a76b91dd3143ec41c71368b2",
+        "checkpoints": 41,
+        "transactions": 1,
+        "comparisons": 0,
+        "adoptions": 0,
+        "descendants": 0
+      }
+    ]
+  },
+  "guard_replay": {
+    "ordinary": 380,
+    "contacts": 48,
+    "guard_unanimous": 43,
+    "guard_unmatched": 6,
+    "guard_unbound_body": 3,
+    "guard_unbound_projection": 2,
+    "guard_mode_changes": 1,
+    "guard_supported_to_abstained": 1
+  },
+  "binding_disagreements": [
+    {
+      "action": {
+        "id": 4
+      },
+      "ref": "e-22332bd7c41d889b-c000000015",
+      "revised": "abstained",
+      "old": "supported",
+      "suggestion": "hold",
+      "unmatched": [
+        3
+      ],
+      "keys": [
+        [
+          1
+        ],
+        [
+          2
+        ],
+        [
+          7,
+          9
+        ]
+      ]
+    },
+    {
+      "action": {
+        "id": 3
+      },
+      "ref": "e-22332bd7c41d889b-c000000024",
+      "revised": "abstained",
+      "old": "abstained",
+      "suggestion": "move",
+      "unmatched": [
+        5,
+        8,
+        9
+      ],
+      "keys": [
+        [
+          1,
+          8
+        ],
+        [
+          1,
+          10
+        ],
+        [
+          2
+        ],
+        [
+          4
+        ],
+        [
+          6
+        ],
+        [
+          7,
+          8,
+          9
+        ],
+        [
+          7,
+          9,
+          10
+        ],
+        [
+          14
+        ],
+        [
+          17
+        ]
+      ]
+    }
+  ],
+  "lp85_native": {
+    "budget": 10,
+    "commit": "a894a78ea0a409347ebb6b704ce53bee49b1b08d",
+    "exit": 0,
+    "lookups": [
+      {
+        "command": "c000000007",
+        "direction": -1,
+        "swap": false,
+        "training": [
+          19,
+          0
+        ],
+        "kind": "same",
+        "primary_lookup": {
+          "first": 20,
+          "second": 19
+        },
+        "paired_lookup": {
+          "first": 20,
+          "second": 0
+        }
+      },
+      {
+        "command": "c000000007",
+        "direction": 1,
+        "swap": false,
+        "training": [
+          19,
+          19
+        ],
+        "kind": "neither",
+        "primary_lookup": {
+          "first": 0,
+          "second": 0
+        },
+        "paired_lookup": {
+          "first": 0,
+          "second": 0
+        }
+      },
+      {
+        "command": "c000000008",
+        "direction": -1,
+        "swap": true,
+        "training": [
+          0,
+          19
+        ],
+        "kind": "same",
+        "primary_lookup": {
+          "first": 40,
+          "second": 0
+        },
+        "paired_lookup": {
+          "first": 40,
+          "second": 38
+        }
+      },
+      {
+        "command": "c000000008",
+        "direction": 1,
+        "swap": false,
+        "training": [
+          19,
+          19
+        ],
+        "kind": "neither",
+        "primary_lookup": {
+          "first": 0,
+          "second": 0
+        },
+        "paired_lookup": {
+          "first": 0,
+          "second": 0
+        }
+      },
+      {
+        "command": "c000000009",
+        "direction": -1,
+        "swap": true,
+        "training": [
+          0,
+          19
+        ],
+        "kind": "same",
+        "primary_lookup": {
+          "first": 60,
+          "second": 0
+        },
+        "paired_lookup": {
+          "first": 60,
+          "second": 57
+        }
+      },
+      {
+        "command": "c000000009",
+        "direction": 1,
+        "swap": false,
+        "training": [
+          19,
+          19
+        ],
+        "kind": "neither",
+        "primary_lookup": {
+          "first": 0,
+          "second": 0
+        },
+        "paired_lookup": {
+          "first": 0,
+          "second": 0
+        }
+      },
+      {
+        "command": "c000000010",
+        "direction": -1,
+        "swap": true,
+        "training": [
+          0,
+          19
+        ],
+        "kind": "same",
+        "primary_lookup": {
+          "first": 80,
+          "second": 0
+        },
+        "paired_lookup": {
+          "first": 80,
+          "second": 76
+        }
+      },
+      {
+        "command": "c000000010",
+        "direction": 1,
+        "swap": false,
+        "training": [
+          19,
+          19
+        ],
+        "kind": "neither",
+        "primary_lookup": {
+          "first": 0,
+          "second": 0
+        },
+        "paired_lookup": {
+          "first": 0,
+          "second": 0
+        }
+      }
+    ]
+  },
+  "sha256": {
+    "three101.json": "e4c971e7ad1e355643b402509adcb62a2f0518ed5e389b3fbbe7cf23fb8e2585",
+    "matrix92.json": "11b010ed8c35041e5d66fde03bca2bedfd13acc9fde23d1b11cf3b4dcfa3ad82",
+    "event92.json": "efc32631570bd654ebffc0f360c13f321fb8e33bf068525a97d1c58043fb06e9",
+    "native101.log": "207905ec1d13d93f22591d132f9f42711f77fec654c9435c7fac6f6f9204e409",
+    "report102.json": "e70b75a8e961ed06167f3c4f9bc5676c4d6d6b0941e968bdce4f0cfc95857fb2",
+    "report102b.json": "feb533158a5e8f59e3f86590556666ab34743c07d75043abdd8c38f79e12a682",
+    "ledger102.log": "410afc8cd1c978cbaea92fc859e8398221440fc1c9420c0dbd52e989d8d12a87",
+    "ledger102b.log": "8be13c8d61c8880fdabca1cf98a4b58f966fc3637043b2ceb1a8baa9fbfe2c02",
+    "guard104.log": "f32d45e1e8c23fc31e312802b0ea0773a192be6b8cceb97a11c5f43af76e2c4d",
+    "bind104.log": "25724cad64a861c04fefce0e519da2db905528bf22595313506dd82a1504660e",
+    "bind104.check.jsonl": "766c7c8c3b2a69563ca19a0eeb0c7f3acae73dea0147f7c3e79dc8c90beca588",
+    "truthcycle-10-native-record.json": "7ccfc2c06bd215855151db727bfb8f7046fb461a3e055e611230a37921369b11"
+  }
+}
