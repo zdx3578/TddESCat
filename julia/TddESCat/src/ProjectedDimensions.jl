@@ -100,6 +100,7 @@ end
 
 function scene_source_live(row,invalid)
     isempty(invalid) && return true
+    isdisjoint(get(get(row,"joint_refinement",Dict()),"reads",()),invalid) || return false
     return get(row,"event",nothing) ∉ invalid && all(get(row,"comparisons",())) do comparison
         isdisjoint(get(comparison,"reads",()),invalid) && isdisjoint(values(get(comparison,"versions",(;))),invalid)
     end

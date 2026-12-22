@@ -890,6 +890,19 @@ function lift_abstract_policy(model::PlanningModel{S,A,O},view,node,belief;on_re
     if isempty(refs)
         if !isnothing(on_revision)
             interventions=isnothing(certificate) ? model.enabled : certificate.intervention_scope
+            if !isnothing(lift_context) && get(lift_context,:audit,false)
+                # The paired reader needs the shortest failing prefix
+                # and a deletion certificate, without re-issuing probes.
+                core=sort!(collect(keys(choices));by=repr)
+                for s in reverse(core)
+                    length(core)==1 && break
+                    trial=filter(!=(s),core)
+                    isempty(reduce(intersect,(choices[t] for t in trial))) && (core=trial)
+                end
+                conflict=(;token=node.action,lift_core_evidence(choices,core)...)
+                on_revision((;audit_prefix=prefix,query=(;lift_conflict=conflict)))
+                return nothing
+            end
             context=if !isnothing(lift_context) && length(choices)>2
                 function scope()
                     states=sort!(collect(keys(choices));by=repr)

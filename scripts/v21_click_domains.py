@@ -56,7 +56,7 @@ def separation_proof(rows, flags, keys):
     for key in keys:
         remove = [dict(column=k+1, **clash([idx for idx in key if idx != k])) for k in key]
         certificates.append(dict(key=[k+1 for k in key], remove=remove))
-    return dict(conflict=clash([] if keys else range(5)), deletions=certificates)
+    return dict(conflict=clash([] if keys else range(len(rows[0]))), deletions=certificates)
 
 
 def click_domain(history, current, command, clocks, *, excluded=(), proofs=False):

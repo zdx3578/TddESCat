@@ -767,7 +767,15 @@ def checked_observable_distinction(note, found, event, prior, response, receipt,
         assessment = checked_lift_result(joint, comparisons, verdicts, direct, successor=successor)
         resolved = assessment["resolved"]
     separator = None
-    if resolved and verdicts[0] == "compatible":
+    refinement = None
+    if joint is not None and joint["version"] >= 2:
+        from scripts.v21_lift_dimensions import joint_partition, support_histories
+        support = None
+        if "unknown" not in verdicts and {"compatible", "counterexample"} <= set(verdicts):
+            support = support_histories(comparisons, note["command"], receipt, event["before_ref"], prior)
+        refinement = joint_partition(comparisons, verdicts, direct, support)
+        separator = refinement["feature"]
+    elif resolved and verdicts[0] == "compatible":
         feature = abstraction_separator(left, comparisons[verdicts.index("counterexample")])
         if feature is not None:
             def read(row):
@@ -786,6 +794,8 @@ def checked_observable_distinction(note, found, event, prior, response, receipt,
         separator=separator)
     if joint is not None:
         expected["lift_result"] = assessment
+    if refinement is not None:
+        expected["joint_refinement"] = refinement
     if "policy_conflict_probe" in note:
         expected["policy_conflict_probe"] = note["policy_conflict_probe"]
     if "scene_distinction" in note:

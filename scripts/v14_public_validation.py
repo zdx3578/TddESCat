@@ -13626,6 +13626,9 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
                 raise ValueError("An unresolved abstraction query claimed a dispatch or another prefix")
             from scripts.v21_lift_conflicts import checked_lift_dispatch
             checked_lift_dispatch(decision, event, cursors=lift_cursors)
+            if decision.get("lift_comparisons"):
+                from scripts.v21_lift_dimensions import checked_lift_comparisons
+                checked_lift_comparisons(decision, prediction, event, prior, receipt, effect_check_at)
             for row in query_obligations or ():
                 checked_future_abstraction(row["gap"], prior)
             if query_obligations or (decision.get("policy") or {}).get("scene_distinction"):

@@ -1005,6 +1005,10 @@ function search_observed_goal(knowledge,obs,history,goal,history_width,max_actio
             family_task=register_family_search!(root_decision,target,proof,solved.family)
         end
     end
+    if !isempty(learned.joint) && hasproperty(root_decision,:lift_comparisons) &&
+            hasproperty(root_decision,:family_before)
+        compare_lift_queries!(root_decision,projection,learned,role_maps,lift_target,solved,prefix_depth)
+    end
     cursor = nothing
     certified = isnothing(solved.policy) || isnothing(solved.policy.action) ||
         finite_policy_certificate(projection.model,solved.policy,projection.roots,projection.goals)
@@ -2379,8 +2383,10 @@ function abstraction_separator(rows)
     return nothing
 end
 
+include("LiftDimensions.jl")
+
 function observe_abstraction_trial!(memory, note, command, event, before, after, history;
-        before_ref=nothing,before_history=nothing)
+        before_ref=nothing,before_history=nothing,store=nothing)
     marker=projected_distinction_marker(note)
     if !isnothing(marker) && !isnothing(marker.digest) && marker.phase=="intervention"
         proof=declared_experiment_policy(memory,note)
@@ -2453,12 +2459,22 @@ function observe_abstraction_trial!(memory, note, command, event, before, after,
             settle_lift_probe(note["lift_probe"],comparisons,verdicts,direct;successor)
         end
         resolved = isnothing(assessment) ? "counterexample" in verdicts && "unknown" ∉ verdicts : assessment["resolved"]
-        separator = resolved && verdicts[1] == "compatible" ? common_abstraction_separator(comparisons,verdicts) : nothing
+        joint=!isnothing(assessment) && get(note["lift_probe"],"version",1)>=2
+        refinement=if joint
+            support=if !isnothing(store) && !isnothing(before_ref) && !assessment["unread"] &&
+                    !assessment["unexplained"] && "counterexample" in verdicts
+                lift_support_histories(comparisons,note["command"],store,before_ref,before.game_id,before.levels_completed)
+            end
+            parse_json(JSON.json(lift_separator(comparisons,verdicts,assessment["direct"],support)))
+        end
+        separator=joint ? refinement["feature"] : resolved && verdicts[1]=="compatible" ?
+            common_abstraction_separator(comparisons,verdicts) : nothing
         evidence=Dict{String,Any}("question"=>note["question"],"game"=>before.game_id,"level"=>before.levels_completed,
             "event"=>event,"before"=>public_before,"after"=>actual,"command"=>collect(note["command"]),
             "history"=>context,"comparisons"=>deepcopy(comparisons),"verdicts"=>verdicts,
             "status"=>resolved ? "resolved" : "open","separator"=>separator)
         isnothing(assessment) || (evidence["lift_result"]=assessment)
+        joint && (evidence["joint_refinement"]=refinement)
         modern && (evidence["successor"]=successor)
         if haskey(note,"scene_distinction")
             evidence["scene_query"]=scene_query_feedback(memory,note["scene_distinction"],after,matched)
@@ -2476,6 +2492,7 @@ function abstraction_queries(memory,obs,states;projection=nothing,role_maps=noth
                              sequences=nothing,invalid=(),excluded=())
     queries,reads = Dict{Int,Bool}[],String[]
     candidates=Tuple{String,Dict{String,Any}}[]
+    joint=NamedTuple[]
     cutoff=isnothing(sequences) || isnothing(before_ref) ? nothing : get(sequences,before_ref,nothing)
     known = Set{String}()
     for (event,row) in sort!(collect(memory.abstraction_trials);by=first)
@@ -2486,6 +2503,20 @@ function abstraction_queries(memory,obs,states;projection=nothing,role_maps=noth
         end
         feature = row["separator"]
         isnothing(feature) && continue
+        if feature["kind"]=="joint_partition"
+            get(row,"event",nothing)==event || continue
+            for test in feature["tests"]
+                key=semantic_hash(test)
+                (key in known || key in excluded) && continue
+                query=joint_query(test,states,projection,role_maps)
+                (isnothing(query) || allequal(values(query))) && continue
+                push!(known,key)
+                push!(queries,query)
+                push!(reads,event)
+                push!(joint,(;event,key,index=length(queries)))
+            end
+            continue
+        end
         if !isnothing(projection) && !isnothing(cutoff) && feature["kind"]=="role_anchors" &&
                 get(row,"event",nothing)==event
             push!(candidates,(event,row))
@@ -2511,7 +2542,7 @@ function abstraction_queries(memory,obs,states;projection=nothing,role_maps=noth
         push!(reads,event)
     end
     dimensions=scene_planning_queries!(projection,role_maps,queries,reads,candidates,excluded)
-    return (;queries,reads,dimensions)
+    return (;queries,reads,dimensions,joint)
 end
 
 function direct_refutation_cases(row)

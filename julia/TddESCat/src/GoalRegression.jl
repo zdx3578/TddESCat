@@ -83,8 +83,17 @@ function goal_history_width(knowledge)
     width = maximum((guard_history_width(atom)
         for model in Iterators.flatten((knowledge.active,values(knowledge.observed_conditions)))
         for term in model.condition.atoms for atom in guard_leaves(term));init=1)
-    return maximum((projection_history_width(row.feature) for scope in values(knowledge.projections.scopes)
+    width=maximum((projection_history_width(row.feature) for scope in values(knowledge.projections.scopes)
         for row in scope.conditions);init=width)
+    for row in values(knowledge.projections.abstraction_trials)
+        feature=get(row,"separator",nothing)
+        !isnothing(feature) && feature["kind"]=="joint_partition" &&
+            scene_source_live(row,knowledge.dependencies.invalid) || continue
+        for test in feature["tests"], spec in test["attributes"]
+            width=max(width,get(spec,"lag",0))
+        end
+    end
+    return width
 end
 
 joint_goal_output(g) = g isa PublicPreparation && g.condition.kind==:joint_effect_values

@@ -488,7 +488,7 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
         query_obligations=NamedTuple[]
         if recursive_discovery_version>=1 && !frozen
             decision=merge(decision,(discovery_obligations=NamedTuple[],role_binding_version=role_version,
-                scene_queries=query_obligations,lift_reviews=NamedTuple[]))
+                scene_queries=query_obligations,lift_reviews=NamedTuple[],lift_comparisons=NamedTuple[]))
             if get(session_contract,"family_audit_version",0)==1
                 decision=merge(decision,(family_searches=String[],family_proofs=Dict{String,NamedTuple}(),
                     family_before=rec.before_ref,contact_boundary_version=spatial_start_version==4 ? 1 : 0))
@@ -1154,6 +1154,9 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
         for obligation in query_obligations
             hasproperty(obligation.gap.query,:scene_dimension) && union!(plan_reads,obligation.reads)
         end
+        for comparison in get(decision,:lift_comparisons,())
+            union!(plan_reads,comparison.reads)
+        end
         # Ranking may defer a confirmed consumer. Its recheck still read
         # the live survey, motion and progress sources on this dispatch.
         contact_review=get(resumed_goal,:contact_current,nothing)
@@ -1393,6 +1396,7 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
         isempty(obligations) || (decision_record["discovery_obligations"]=obligations)
         isempty(query_obligations) || (decision_record["abstract_query_obligations"]=unique(query_obligations))
         isempty(get(decision,:lift_reviews,())) || (decision_record["lift_reviews"]=decision.lift_reviews)
+        isempty(get(decision,:lift_comparisons,())) || (decision_record["lift_comparisons"]=decision.lift_comparisons)
         if relation_tasks
             lookup=get(decision,:binding_lookup,nothing)
             isnothing(lookup) || (decision_record["binding_method"]=lookup.audit)

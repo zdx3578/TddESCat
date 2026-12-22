@@ -150,4 +150,20 @@ end
     @test reach().status!="policy"
     @test isnothing(offer(child))
     haskey(ENV,"TDDE_LIFT_ROOT") && write(ENV["TDDE_LIFT_ROOT"],T.JSON.json((;gap=only(root.gaps),direct_review)))
+    decision=(;family_before="paid",lift_comparisons=NamedTuple[])
+    levels=Dict(only(labels[i])=>T.projected_roles(s.frame) for (i,s) in pairs(same))
+    reading=Dict(i=>i<=4 for i in 1:7)
+    test=Dict("attributes"=>[Dict("kind"=>"anchors","role"=>only(keys(T.projected_roles(same[1].frame).roles)))],
+        "positive"=>[[[[0,0]]]],"negative"=>[[[]]])
+    prior=Dict("separator"=>Dict("kind"=>"joint_partition","tests"=>[test]),"event"=>"src","game"=>"g","level"=>0)
+    root.model.versions["src"]=T.semantic_hash(prior)
+    learned=(;queries=[reading],reads=["src"],joint=[(;index=1,event="src",key=T.semantic_hash(test))])
+    old=T.solve_policy(root.model,root.roots,root.goals)
+    T.compare_lift_queries!(decision,root,learned,levels,"goal",old,nothing)
+    record=only(decision.lift_comparisons)
+    @test record.with_read.indices==[1] && isempty(record.without_read.indices)
+    @test record.with_read.first==a==record.without_read.first
+    @test record.live.valid && record.with_read.valid && record.without_read.valid
+    @test record.with_read.rank==record.without_read.rank==record.live.rank==1
+    haskey(ENV,"TDDE_LIFT_PAIRED") && write(ENV["TDDE_LIFT_PAIRED"],T.JSON.json((;record,prior)))
 end

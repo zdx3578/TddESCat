@@ -944,7 +944,7 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
     elseif isnothing(marker) || boundary.reason==:continuous
         observe_abstraction_trial!(knowledge.projections,policy_note,item.action,
             sample.event_id,obs,resulting.observation,history;before_ref=event["before_ref"],
-            before_history=get(decision,:state_history,nothing))
+            before_history=get(decision,:state_history,nothing),store)
     end
     isnothing(abstraction_feedback) || mark_cognitive_write!(:knowledge)
     projection_learning = if !frozen && get(ticket,:learn_projected_changes,false) && !isnothing(abstraction)
