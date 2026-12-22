@@ -35,18 +35,19 @@ mutable struct OriginDerivations
     catalog::Union{ComputeCapabilities,Nothing}
     base::Union{NamedTuple,Nothing}
     reuse::Union{NamedTuple,Nothing}
+    observed_reuse::Union{NamedTuple,Nothing}
     retained::PriorOrigins
     calls::Vector{NamedTuple}
     pricing::Union{Nothing,OriginPricing}
     report::Union{Nothing,NamedTuple}
 end
 
-OriginDerivations(catalog;pricing=nothing)=OriginDerivations(catalog,nothing,nothing,PriorOrigins(),NamedTuple[],pricing,nothing)
+OriginDerivations(catalog;pricing=nothing)=OriginDerivations(catalog,nothing,nothing,nothing,PriorOrigins(),NamedTuple[],pricing,nothing)
 
 # Most receipts have no consumer. Register no catalogue and do no
 # reachability work until a demand actually arrives. Only an overlapping
 # request can depend on a second plan. Its construction is part of selection.
-function origin_program!(service,reuse)
+function origin_program!(service,reuse;passive=false)
     if isnothing(service.base)
         book=isnothing(service.catalog) ? compute_capabilities(;retained=true) : service.catalog
         base=resolve_capability(book,:source_independence,(:groups,:event,:sources);requirements=ORIGIN_REQUIREMENTS)
@@ -59,6 +60,12 @@ function origin_program!(service,reuse)
         expanded=resolve_capability(base.catalog,base.goal,(base.inputs...,:retained);requirements=ORIGIN_REQUIREMENTS)
         chosen=rebind_capability(expanded,:origins,:reuse_verified_origins,1)
         isnothing(chosen) && error("Unproved origin reuse path")
+        # An observational branch may report the precise programme it
+        # ran. It must not warm the next real lookup or supply the cache.
+        if passive
+            service.observed_reuse=chosen
+            return chosen
+        end
         service.reuse=chosen
     end
     return service.reuse
@@ -73,13 +80,13 @@ function origin_prefix(retained,event,sources)
 end
 
 function origin_route_plan(service,retained,event,sources;allow=true,reason_override=nothing,
-                           binding=origin_prefix(retained,event,sources))
+                           binding=origin_prefix(retained,event,sources),passive=false)
     (;refs,prefix)=binding
     prior=any(!iszero,prefix)
     enabled=allow && prior
     reason=!prior ? :no_prior : allow ? :fewer_source_reads : :observe_only
     isnothing(reason_override) || (reason=reason_override)
-    plan=origin_program!(service,enabled)
+    plan=origin_program!(service,enabled;passive)
     return (;refs,prefix,plan,frozen=(;reason,path=enabled ? :reuse : :base,
         raw=enabled ? count(iszero,prefix) : length(refs),verification=1+length(sources)))
 end
@@ -155,7 +162,8 @@ function origin_derivations_record(service)
     if isnothing(service.report)
         service.report=close_origin_prices!(service.pricing,service.calls)
     end
-    return (;version=2,base=material(service.base),reuse=material(service.reuse),service.calls,pricing=service.report)
+    witness=isnothing(service.reuse) ? service.observed_reuse : service.reuse
+    return (;version=service.pricing.version,base=material(service.base),reuse=material(witness),service.calls,pricing=service.report)
 end
 
 # Select before reading any current answer. The second execution is an
@@ -178,7 +186,8 @@ function priced_origins!(service,sealed,event,sources)
     primary=@timed origin_arm(selected,sealed,event,sources,retained)
     result=primary.value.result
     comparison=if quote_record.probe===:measure
-        passive_plan=@timed origin_route_plan(service,retained,event,sources;allow=!enabled,reason_override=:observe_only,binding)
+        passive_plan=@timed origin_route_plan(service,retained,event,sources;allow=!enabled,reason_override=:observe_only,
+            binding,passive=service.pricing.version==ORIGIN_FORECAST_VERSION)
         passive=@timed origin_arm(passive_plan.value,sealed,event,sources,retained)
         removed=PriorOrigins()
         cold_plan=@timed origin_route_plan(service,removed,event,sources)

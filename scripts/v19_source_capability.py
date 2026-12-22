@@ -82,7 +82,7 @@ def check_source_capability(version, groups, event, decision, check, *, derivati
             or decision.get("source_capability_version", 0) != version
             or bool(version) != ("source_independence" in check)):
         raise ValueError("Source capability changed between launch, dispatch and settlement")
-    if (type(derivations) is not int or derivations not in (0, 1, 2) or (derivations and not version)
+    if (type(derivations) is not int or derivations not in (0, 1, 2, 3) or (derivations and not version)
             or type(decision.get("origin_derivations_version", 0)) is not int
             or decision.get("origin_derivations_version", 0) != derivations):
         raise ValueError("Changed origin routing contract")
@@ -140,11 +140,13 @@ def check_source_capability(version, groups, event, decision, check, *, derivati
     if derivations:
         from scripts.v21_origin_derivations import checked_calls
         prices = None
-        if derivations == 2:
+        if derivations in (2, 3):
             from scripts.v21_origin_prices import OriginPrices
             if not hasattr(groups, "origin_prices"):
-                groups.origin_prices = OriginPrices()
+                groups.origin_prices = OriginPrices(derivations)
             prices = groups.origin_prices
+            if prices.version != derivations:
+                raise ValueError("Changed origin price history")
         result["derivations"] = checked_calls(record, _STEPS, prices=prices)
     if "stages" in record or derivations:
         result["stages"] = _check_source_stages(record, len(direct), result["eligibility"])

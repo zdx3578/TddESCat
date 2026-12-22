@@ -4,7 +4,7 @@ using TddESCat
 const T=TddESCat
 
 function assess(rows,groups,event,policy,history)
-    pricing=policy==:priced ? T.origin_context(history,groups[event]) : nothing
+    pricing=policy==:priced ? T.origin_context(history,groups[event];version=parse(Int,get(ENV,"TDDE_PRICE_VERSION","2"))) : nothing
     service=T.receipt_sources(groups,event;routing=policy!=:direct,pricing)
     for sources in rows
         T.consume_source_declaration!(service,sources)

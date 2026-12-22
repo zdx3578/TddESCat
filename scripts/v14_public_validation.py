@@ -45,7 +45,7 @@ from tddesc_tools.public_run import compute_paths
 from tddesc_tools.isolation import NativeAccessUnavailable, validate_public_access
 from tddesc_tools.suite import learning_build_identity
 from tests.bench.check_real_public import frozen_public_experiment, public_scorecard_win
-from tests.bench.measurement_audit import original_play_counts, receipts
+from tests.bench.measurement_audit import original_play_counts
 from tddesc_tools.run import STATUS_EXIT, aggregate_status, read_task, runtime_paths, worktree_digest, write_json
 from tddesc_tools.storage import record_disk_usage
 
@@ -639,7 +639,9 @@ def read_open_effect_value(expression,operand,before,cache,*,numeric_scope=None,
     if "groups" not in cache:
         cache["groups"]=components(before)
     bound=frozenset((x,y) for x,y,_ in old)
-    anchor=lambda cells: (min(x for x,_ in cells),min(y for _,y in cells))
+    def anchor(cells):
+        return min(x for x,_ in cells), min(y for _,y in cells)
+
     x0,y0=anchor(bound)
     selectors={}
     counts=defaultdict(int)
@@ -1966,7 +1968,9 @@ def joint_compiled_program(proof):
     op = ops[body["operator"]]
     desc = op["descriptor"]
     layout = desc["layout"]
-    param = lambda i: dict(kind="Param", index=i)
+    def param(i):
+        return dict(kind="Param", index=i)
+
     role_bound = proof["version"] == 3
     expected = [dict(kind="Call", operator=parent, args=[param(i if role_bound else 0)])
                 for i, parent in enumerate(proof["definitions"])]
@@ -2117,7 +2121,9 @@ def typed_joint_certificate_reader(public, receipt, *, source_public=None, outpu
             link = source.get("observation")
             if source["event"] in retained:
                 old_source = retained[source["event"]]
-                binding = lambda rows: [{k:v for k,v in r.items() if k != "definition"} for r in rows]
+                def binding(rows):
+                    return [{k:v for k,v in r.items() if k != "definition"} for r in rows]
+
                 if (source["before"] != old_source["before"] or link != old_source.get("observation")
                         or source["row"] != old_source["row"]
                         or binding(source["output"]) != binding(old_source["output"])):
@@ -3146,7 +3152,7 @@ def check_slot_program(ticket, rule):
     points = [(left, top) for left, top, _, _ in boxes]
     nodes = set(range(1, len(points)+1))
     if (ticket["supported_here"] or len(nodes)<2 or len(set(points))!=len(points) or
-            len({(r-l, b-t) for l,t,r,b in boxes})!=1 or rule["source"]!=sorted(nodes) or
+            len({(r-left, b-t) for left,t,r,b in boxes})!=1 or rule["source"]!=sorted(nodes) or
             sorted(rule["target"])!=sorted(nodes)):
         raise ValueError("Invalid or prematurely qualified landmark hypothesis")
     distances = {(i, j): (x-u)**2+(y-v)**2 for i,(x,y) in enumerate(points,1)
@@ -3382,7 +3388,9 @@ def checked_construction_sources(check, event, prior, response, *, required=Fals
     original, frames=prior["frame"][-1],response["frame"]
     domain=[prior["game_id"],prior["levels_completed"],[len(original),len(original[0])]]
     boundary=receipt_boundary(event,prior,response)
-    shape=lambda frame: [len(frame),len(frame[0])]
+    def shape(frame):
+        return [len(frame),len(frame[0])]
+
     ids=set()
     seen=set()
     for row in rows:
@@ -4727,7 +4735,9 @@ def endpoint_revision_ports(decision, check, prediction, event, prior, response,
         slot_source = (checked_slot_rebound(t,domain,prior["levels_completed"],rectangles(-1)[1],absolute)
                        if domain["rule_type"] == "SlotTransfer" and t.get("rebound") else None)
         for r in feedback.get("queries",()):
-            ref=r["query_ref"]; q=by_ref[ref]; op=q["operand"]
+            ref=r["query_ref"]
+            q=by_ref[ref]
+            op=q["operand"]
             if q["window"]=="recovery":
                 continue
             if (q["domain_ref"]!=t["domain_ref"] or r["event"]!=event["event_id"] or q["before_ref"]!=event["before_ref"] or q["context"]!=context
@@ -4815,13 +4825,17 @@ def endpoint_revision_ports(decision, check, prediction, event, prior, response,
                 features={"value":value,**slots,**{f"rectangles/color/{c}":counts[c] for c in range(16)}}
                 if any(features.get(name)!=val for name,val in domain["guard"]):
                     raise ValueError("Numerical endpoint guard differs from original pre-action rectangles")
-                actual_target=relative.copy(); actual_target[axis]=predict(rule,value)
+                actual_target=relative.copy()
+                actual_target[axis]=predict(rule,value)
                 if actual_target[axis] is None or list(absolute(actual_target))!=goal_box:
                     raise ValueError("Endpoint target does not follow its frozen numerical expression")
                 rebound=t.get("rebound")
                 if rebound:
-                    origin=rebound["definition"]; src=origin["rule"]; opposite=(axis+2)%4
-                    cross=1-axis%2; shift=relative[opposite]-src["fixed"][opposite]
+                    origin=rebound["definition"]
+                    src=origin["rule"]
+                    opposite=(axis+2)%4
+                    cross=1-axis%2
+                    shift=relative[opposite]-src["fixed"][opposite]
                     derived=predict(src,value-shift)
                     transfer=t["transfer"]
                     if (semantic_digest(origin)!=rebound["domain_ref"] or rebound["source"]!=origin["key"] or
@@ -4843,7 +4857,8 @@ def endpoint_revision_ports(decision, check, prediction, event, prior, response,
                 color,goal_box,raw=old_colors[box],op[2],after[1].get(tuple(op[2]))
                 port="slot-"+str(op[1])
             else:
-                ix,box=op[1]-1,tuple(op[2]); ports=t["expected"]["ports"]
+                ix,box=op[1]-1,tuple(op[2])
+                ports=t["expected"]["ports"]
                 if ix<0 or ix>=len(ports) or list(box)!=ports[ix]["box"] or op[3]!=ports[ix]["sources"]:
                     raise ValueError("Endpoint slot moved away from its pre-action binding")
                 if len(op[3])!=1:
@@ -10637,11 +10652,11 @@ def checked_recovered_program_conditions(public,event,recovered,proof,opening):
 
 def action_closure_totals(counts):
     # O is still in progress. At a fixed cut it belongs to the non-timeout unfinished denominator.
-    n,l,r,t,f,o = (counts[k] for k in ("N","L","R","T","F","O"))
-    if min(n,l,r,t,f,o) < 0 or n != l+r+t+f+o:
+    n,learned,r,t,f,o = (counts[k] for k in ("N","L","R","T","F","O"))
+    if min(n,learned,r,t,f,o) < 0 or n != learned+r+t+f+o:
         raise ValueError("Cognitive closure lost a confirmed ordinary action")
-    return dict(N=n,L=l,R=r,T=t,F=f+o,explicit_failure=f,pending_non_timeout=o,
-                qualified=l+r,all_confirmed_qualified=bool(n) and n==l+r)
+    return dict(N=n,L=learned,R=r,T=t,F=f+o,explicit_failure=f,pending_non_timeout=o,
+                qualified=learned+r,all_confirmed_qualified=bool(n) and n==learned+r)
 
 
 def checked_pending_intervention(public, manifest, root, event, decision, counts, *, recovered=None):
@@ -13099,11 +13114,11 @@ def check_control_routing(session, arbitration, raw_dispatch):
 
 def check_origin_pricing(execution, session):
     version = session.get("origin_derivations_version", 0)
-    if type(version) is not int or version not in (0, 1, 2):
+    if type(version) is not int or version not in (0, 1, 2, 3):
         raise ValueError("Unknown origin comparison contract")
-    if "measure_origin_prices" in execution or version == 2:
+    if "measure_origin_prices" in execution or version in (2, 3):
         budget = execution.get("max_ordinary_actions")
-        if (execution.get("measure_origin_prices") is not True or version != 2
+        if (execution.get("measure_origin_prices") is not True or version not in (2, 3)
                 or type(budget) is not int or budget <= 0 or session.get("frozen") is not False
                 or execution.get("frozen_evaluation", False) is not False):
             raise ValueError("Changed or unbounded origin comparison")

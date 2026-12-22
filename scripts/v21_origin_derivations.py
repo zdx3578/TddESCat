@@ -30,9 +30,10 @@ def checked_calls(record, steps, *, prices=None):
     declared = library(steps, len(record["proofs"]))
     if prices is not None:
         prices.start(record["group"], derivations["pricing"]["machine"])
-        declared.update(version=2, pricing=derivations["pricing"])
+        declared.update(version=prices.version, pricing=derivations["pricing"])
     bound = {}
     cold = True
+    observed_reuse = False
     stats = Counter()
     for i, (proof, call) in enumerate(zip(record["proofs"], derivations["calls"], strict=True), 1):
         # The event belongs to the material even when it is also a source.
@@ -56,6 +57,8 @@ def checked_calls(record, steps, *, prices=None):
         compare = call["comparison"]
         sample = estimate["probe"] == "measure" if estimate else any(owners)
         if reuse or sample:
+            observed_reuse = True
+        if reuse or sample and (prices is None or prices.version == 2):
             cold = False
         if sample:
             paired = dict(status="same_witness", passive=arm(compare["passive"], "observe_only", not reuse),
@@ -86,7 +89,7 @@ def checked_calls(record, steps, *, prices=None):
         for ref in refs:
             bound.setdefault(ref, i)
     require(stats["primary_ns"]+stats["controls_ns"] <= record["execution_ns"], "Nested origin charges overlap")
-    if cold:
+    if not observed_reuse:
         declared["reuse"] = None
     require(canonical({k: v for k, v in derivations.items() if k != "calls"}) == canonical(declared)
             and record["steps"] == [], "Unattested producer, dependency or scope")

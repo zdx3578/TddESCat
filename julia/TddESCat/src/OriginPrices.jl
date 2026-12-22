@@ -1,3 +1,5 @@
+include("OriginForecasts.jl")
+
 # Per-run cost evidence. Only the first observation in a confirmation
 # group feeds a window. Prices learned in a window cannot change it.
 origin_price_history()=(;groups=Set{String}(),partial=Dict{String,Vector{NamedTuple}}(),
@@ -16,12 +18,14 @@ struct OriginPricing
     machine::typeof(origin_machine())
     stamp::String
     probes::Set{String}
+    version::Int
 end
 
-function origin_context(history,group;machine=origin_machine())
+function origin_context(history,group;machine=origin_machine(),version=2)
+    version===2 || version===ORIGIN_FORECAST_VERSION || error("Unknown origin price protocol")
     eligible=!isnothing(group) && !(group in history.groups)
     window=1+div(length(history.groups),5)
-    return OriginPricing(history,group,eligible,window,machine,semantic_hash(machine),Set{String}())
+    return OriginPricing(history,group,eligible,window,machine,semantic_hash(machine),Set{String}(),version)
 end
 
 function origin_shape(prefix,self,cold)
@@ -62,7 +66,8 @@ function origin_quote(pricing,shape)
     else
         :measure
     end
-    return (;key,shape,status,windows,direction,path,probe,last=isnothing(history) ? nothing : history.window)
+    estimate=(;key,shape,status,windows,direction,path,probe,last=isnothing(history) ? nothing : history.window)
+    return pricing.version==2 ? estimate : forecast_origin(pricing,estimate,history)
 end
 
 # The sum of the middle two values is twice the median. Keep nanosecond
@@ -101,12 +106,18 @@ end
 function close_origin_prices!(context,calls)
     (;history,group,window,eligible,machine)=context
     closed=NamedTuple[]
+    graded=NamedTuple[]
     if eligible
         push!(history.groups,group)
         buckets=Dict{String,Vector{NamedTuple}}()
         for call in calls
             call.comparison.status==:same_witness || continue
-            push!(get!(Vector{NamedTuple},buckets,call.estimate.key),origin_pair_price(call))
+            pair=origin_pair_price(call)
+            push!(get!(Vector{NamedTuple},buckets,call.estimate.key),pair)
+            if context.version==ORIGIN_FORECAST_VERSION
+                call.estimate.probe==:measure || error("Unissued origin comparison")
+                push!(graded,settle_origin_forecast(call,pair))
+            end
         end
         # Each group contributes once per stratum even with many derived
         # bindings. Keep the paired difference, not two unrelated medians.
@@ -119,12 +130,19 @@ function close_origin_prices!(context,calls)
         end
         if length(history.groups)%5==0
             for key in sort!(collect(keys(history.partial)))
-                summary=summarize_origin_window(key,window,history.partial[key],get(history.closed,key,nothing))
+                prior=get(history.closed,key,nothing)
+                summary=summarize_origin_window(key,window,history.partial[key],prior)
+                if context.version==ORIGIN_FORECAST_VERSION
+                    row=only(history.partial[key])
+                    row.calls==1 || error("Duplicate origin price")
+                    summary=merge(summary,(period=origin_period(window,row,prior),))
+                end
                 history.closed[key]=summary
                 push!(closed,summary)
             end
             empty!(history.partial)
         end
     end
-    return (;machine,window,eligible,closed)
+    result=(;machine,window,eligible,closed)
+    return context.version==2 ? result : merge(result,(;graded))
 end

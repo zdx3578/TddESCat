@@ -2,6 +2,7 @@
 from collections import defaultdict
 
 from scripts.v20_target_audit import require
+from scripts.v21_origin_forecasts import forecast, grade, period
 from tests.bench.v14_computation_process import canonical
 
 
@@ -11,7 +12,9 @@ def twice_median(values):
 
 
 class OriginPrices:
-    def __init__(self):
+    def __init__(self, version=2):
+        require(type(version) is int and version in (2, 3), "Unknown origin price protocol")
+        self.version = version
         self.groups = set()
         self.pending = defaultdict(list)
         self.closed = {}
@@ -40,8 +43,9 @@ class OriginPrices:
                  "already_measured" if key in self.pending or key in self.probes else "measure")
         if probe == "measure":
             self.probes.add(key)
-        return dict(key=key, shape=shape, status=status, windows=n, direction=direction,
-                    path=path, probe=probe, last=prior.get("window"))
+        old = dict(key=key, shape=shape, status=status, windows=n, direction=direction,
+                   path=path, probe=probe, last=prior.get("window"))
+        return forecast(old, prior, self.number) if self.version == 3 else old
 
     @staticmethod
     def prices(call):
@@ -82,8 +86,12 @@ class OriginPrices:
                                     groups=len(rows), calls=sum(counts), scope="completed_pairs",
                                     base_max_ns=max(base), reuse_max_ns=max(reuse),
                                     base_max_bytes=max(base_memory), reuse_max_bytes=max(reuse_memory))
-        require(canonical(reported) == canonical(dict(machine=self.machine, eligible=self.eligible,
-                                                     window=self.number, closed=list(updates.values()))),
+                if self.version == 3:
+                    updates[key]["period"] = period(self.number, rows, earlier)
+        expected = dict(machine=self.machine, eligible=self.eligible, window=self.number, closed=list(updates.values()))
+        if self.version == 3:
+            expected["graded"] = [grade(c, self.prices(c)) for c in calls if c["comparison"]["status"] == "same_witness"]
+        require(canonical(reported) == canonical(expected),
                 "A price window gained an alias or changed a measured pair")
         if self.eligible:
             self.groups.add(self.group)
