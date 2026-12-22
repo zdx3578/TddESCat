@@ -996,6 +996,11 @@ def checked_control_ranking(decision, check, prediction, event, prior, *, receip
             definition = p["metered_offer"]["definition"]
             context = control_context(definition, decision, event, previous, prior, receipt)
             check_metered_offer(p, previous, reads, context, receipt)
+            if p["control"]:
+                from scripts.v21_motion_settlements import check_activation
+                check_activation(p, registry[p["control_use"]["scope"]], reads)
+        if "return_receipt" in p and not ("metered_offer" in p and p["control"]):
+            raise ValueError("A different service used a return payment")
         if "spatial_service" in p or p.get("reason") in (MEASURE, REVISIT):
             service = p.get("spatial_service")
             if not service or p["action"]["id"] in services:
@@ -1126,6 +1131,8 @@ def checked_control_use(decision, check, prediction, event, prior, response, fac
                 or verb.get("executes_contact") or verb.get("survey") or verb.get("region_probe")
                 or (None if signal is None else dict(signal,mask=str(signal["mask"])))!=(t["signal"] or {}).get("expected")):
             raise ValueError("Spatial control changed its required outputs")
+        if use.get("return_receipt") != choice.get("return_receipt"):
+            raise ValueError("Return receipt changed at dispatch")
         if "meter_motion" in t:
             if (choice.get("metered_offer") != dict(definition=d, training=training, proof=use.get("replication"))
                     or not use.get("replication")):

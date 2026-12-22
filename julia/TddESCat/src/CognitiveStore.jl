@@ -1526,7 +1526,7 @@ function cognitive_run_protocol(session,frozen)
     motion isa Int && (motion==0 || motion==1 && inventory==1) || error("Unknown metered motion protocol")
     motion>0 && (fields=merge(fields,(metered_motion_version=motion,)))
     experiment=get(session,"motion_experiment_version",0)
-    experiment isa Int && (experiment==0 || experiment==1 && motion==1) || error("Unknown return experiment protocol")
+    experiment isa Int && (experiment==0 || experiment in (1,2) && motion==1) || error("Unknown return experiment protocol")
     experiment>0 && (fields=merge(fields,(motion_experiment_version=experiment,)))
     if haskey(session,"withhold_motion_grant_sequence")
         sequence=session["withhold_motion_grant_sequence"]

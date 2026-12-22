@@ -1529,7 +1529,7 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
             get(check_record,"control_components",());learn=!frozen,
             consumers=get(something(relation_feedback,(;)),:construction_uses,()),
             continuation=hasproperty(goal_pending,:link) ? goal_pending.link : nothing,
-            followup=get(check_record,"control_followup",nothing),
+            followup=get(check_record,"control_followup",nothing),before=obs,after=resulting.observation,
             withdrawal=get(config.execution,"withdraw_scoped_use",nothing))
     end
     if observe_omissions
@@ -1715,6 +1715,7 @@ Base.@nospecializeinfer function settle_cognitive_reset!(store,entry,reset_entry
     ticket.before == entry.event["event_id"] == event["before_ref"] && event["action"]["id"] == 0 ||
         error("Reset settlement lost its public predecessor")
     interruption=frozen ? nothing : interrupt_scoped_goal!(knowledge,event,goal_pending)
+    motion_interruption=frozen ? nothing : interrupt_motion!(knowledge,event)
     frozen || close_history_protocols_at_boundary!(responses,store,event)
     (;failed,retry) = ticket
     limits = mechanism_limits(config)
@@ -1758,6 +1759,7 @@ Base.@nospecializeinfer function settle_cognitive_reset!(store,entry,reset_entry
     begin_relation_attempt!(relations,retry;observation=reset_entry.observation)
     isnothing(exploration_frontier) || (exploration_frontier.route = nothing)
     boundary=isnothing(interruption) ? (;) : (goal_interruption=interruption,)
+    isnothing(motion_interruption) || (boundary=merge(boundary,(;motion_interruption)))
     atomic_json(store_path(store,"attempts",event["command_ref"] * ".json"),(;boundary...,
         event=event["event_id"],prior=event["before_ref"],attempt=relations.attempt,revision=relations.restart,
         previous_level=obs.levels_completed,level=reset_entry.observation.levels_completed,

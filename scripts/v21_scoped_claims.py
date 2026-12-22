@@ -178,7 +178,7 @@ def adjudicate(rows):
         ref = f["resolves"]
         pending = facts.get(ref)
         if (ref in replaced or not pending or pending["outcome"] != "awaiting_successor"
-                or pending["sequence"] >= f["sequence"] or f["purpose"] != "control"
+                or pending["sequence"] >= f["sequence"] or f["purpose"] not in ("control", "motion_return")
                 or any(pending[k] != f[k] for k in ("reader", "scope", "purpose", "proof"))):
             raise ValueError("Invalid or duplicate scoped successor")
         replaced.add(ref)
@@ -219,6 +219,8 @@ class ScopedAudit:
         self.events = set()
         self.goal_protocol = False
         self.pending_goals = {}
+        self.motion_requests = {}
+        self.motion_paid = {}
         self.goal_sequences = {}
         self.waiting_facts = {}
         self.paid_goals = set()
@@ -226,7 +228,7 @@ class ScopedAudit:
         self.interruptions = {}
 
     def observe(self, session, dispatch, decision, check, event, groups, verified, questions, controls,
-                *, followup=None, registry=None):
+                *, followup=None, registry=None, frames=None):
         from scripts.v14_effect_alternatives import outside_confirmation_sources, source_group
 
         version = session.get("scoped_use_version", 0)
@@ -318,6 +320,9 @@ class ScopedAudit:
         if not session["frozen"]:
             if version >= 3:
                 extra = reconstructed_goals(self, decision, check, event, root, groups, controls, by_role, facts, followup)
+            if session.get("motion_experiment_version", 0) >= 2:
+                from scripts.v21_motion_settlements import reconstruct
+                extra.update(reconstruct(self, decision, check, event, root, groups, controls, facts, registry, frames))
             pending = defaultdict(list)
             for fact in facts:
                 pending[fact["scope"]].append(fact)
@@ -333,6 +338,13 @@ class ScopedAudit:
             expected["withdraw"] = removed
         if digest(check.get("scoped_settlement")) != digest(expected):
             raise ValueError("Scoped settlement changed the evidence, conclusion or revision")
+        if "motion_request" in extra:
+            self.motion_requests[ref] = extra["motion_request"]
+        if "motion_payment" in extra:
+            paid = extra["motion_payment"]
+            self.motion_paid[paid["previous"]] = paid
+            if paid["authority"] in registry:
+                registry[paid["authority"]]["motion_payment"] = paid
         payment = extra.get("payment")
         if payment:
             retired = {}
@@ -378,11 +390,14 @@ class ScopedAudit:
         self.observations.append(dict(event=ref, root=root, services=len(services), facts=len(facts),
                                       revisions=sum(r["revision"] is not None for r in updates)))
 
-    def reset(self, event, recorded):
+    def reset(self, event, recorded, motion=None):
         from scripts.v21_goal_settlements import reset_settlement
 
         if event["action"] != {"id": 0}:
             raise ValueError("A goal interruption requires RESET")
+        if self.motion_requests or motion is not None:
+            from scripts.v21_motion_settlements import check_boundary
+            check_boundary(self, event, motion)
         parent = event["before_ref"]
         if parent not in self.pending_goals:
             if recorded is not None:
@@ -429,6 +444,9 @@ class ScopedAudit:
         summary = dict(interventions=len(self.receipts), rows=self.observations,
                        unverified=sorted(self.unverified), scopes=len(self.history),
                        withdrawals=sorted(self.removed), consumers=self.consumption)
+        if self.motion_requests:
+            summary.update(motion_requests=list(self.motion_requests.values()), motion_payments=list(self.motion_paid.values()),
+                           pending_motions=[r for k, r in self.motion_requests.items() if k not in self.motion_paid])
         if self.interruptions:
             summary["goal_interruptions"] = list(self.interruptions.values())
         if self.goal_protocol:

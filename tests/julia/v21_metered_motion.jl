@@ -20,7 +20,7 @@ using Test,TddESCat
     inputs=[0,1,2,2,1,2,1,2]
     samples=Dict("r$i"=>scene(x,inputs[i],13-i) for (i,x) in enumerate(positions))
     rows=Dict("r$i"=>Dict{String,Any}("event_id"=>"r$i","before_ref"=>"r$(i-1)","sequence"=>i,
-        "action"=>action(inputs[i]),"completion"=>"confirmed","response_blob"=>"blob$i") for i in eachindex(inputs))
+        "action"=>action(inputs[i]),"completion"=>"confirmed","response_blob"=>"blob$i","command_ref"=>T.command_id(i)) for i in eachindex(inputs))
     for i in 3:4
         move=T.ObservedMove((positions[i],1),(positions[i],1),"r$i",1,1,true)
         model.trials[((positions[i-1],1),2)]=[move]
@@ -212,6 +212,39 @@ using Test,TddESCat
     @test !isnothing(shadowed.admitted) && isempty(filter(o->!isnothing(phase(o)),extra(6;idx=shadow)))
     admitted=pay(graph,first_paid,samples["r6"])
     @test !isnothing(admitted.admitted)
+    function settle_pair(idx,ticket,response,k;data=samples,observations=groups)
+        knowledge=(dependencies=idx,)
+        question=ticket.question
+        event=rows["r$k"]
+        contract=(;question,source=:spatial,action=ticket.definition.action,before_ref=ticket.before_ref,
+            control_use=ticket,queries=String[])
+        uses=T.freeze_scoped_uses((),[contract],(),())
+        block=Dict{String,Any}("scoped_uses"=>uses,"scoped_use_version"=>4,"motion_experiment_version"=>2,
+            "adopted_proofs"=>[],"action"=>event["action"],"before_ref"=>event["before_ref"],
+            "question_contracts"=>[contract],"task_arbitration"=>(choice=(;question),),"effect_declarations"=>[],
+            "command_id"=>event["command_ref"])
+        T.check_scoped_permission(idx,block)
+        questions=(event=response.event,questions=[(;question,response.event,queries=String[],status=:resolved,reason=:read)])
+        part=(;question,response.event,response.scope,response.group,participation=:dispatch,binding=:located,
+            joint=:not_required,request=nothing,continuation_status=:not_requested)
+        result=T.settle_scoped_uses!(knowledge,block,[contract],(),(),event,observations,questions,Dict(question=>response),
+            [part];before=data[ticket.before_ref],after=data[response.event])
+        check=(;question_settlement=questions,control_components=[part],scoped_settlement=result,control_qualifications=[response])
+        return (;result,decision=block,check)
+    end
+    @test all(o->isnothing(phase(o)),extra(6))
+    waiting=settle_pair(graph,first_paid,admitted,6)
+    req=waiting.result.motion_request
+    @test only(waiting.result.facts).outcome==:awaiting_successor
+    @test T.current_scoped_claim(graph,req.scope).status==:unresolved
+    @test settle_pair(graph,first_paid,admitted,6)==waiting
+    reset_event=merge(rows["r7"],Dict("event_id"=>"reset","action"=>action(0)))
+    reset_graph=deepcopy(graph)
+    interrupted=T.interrupt_motion!((dependencies=reset_graph,),reset_event)
+    @test interrupted.fact.outcome==:interrupted
+    @test T.interrupt_motion!((dependencies=reset_graph,),reset_event)==interrupted
+    @test isnothing(T.motion_return_read(reset_graph,admitted.admitted))
+    @test isempty(filter(o->!isnothing(phase(o)),extra(6;idx=reset_graph)))
     resumed=T.unpack_cognition(T.parse_json(T.JSON.json(T.pack_cognition(graph))))
     next_offers=extra(6;idx=resumed)
     inverse=only(o for o in next_offers if phase(o)==:restore_input)
@@ -228,6 +261,28 @@ using Test,TddESCat
     return_paid=issue(6,back)
     returned=pay(resumed,return_paid,samples["r7"])
     @test returned.status==:supported && returned.scope!=admitted.scope
+    @test !any(o->!isnothing(o.use.grant),extra(7;idx=resumed))
+    changed=deepcopy(samples)
+    last(changed["r7"].frames)[8,11]=0x06
+    changed_graph=deepcopy(resumed)
+    negative=settle_pair(changed_graph,return_paid,returned,7;data=changed)
+    @test negative.result.motion_payment.outcome==:refuted
+    @test isnothing(T.motion_return_read(changed_graph,admitted.admitted))
+    dependent=settle_pair(deepcopy(resumed),return_paid,returned,7;observations=merge(groups,Dict("r7"=>"g6")))
+    @test dependent.result.motion_payment.outcome==:dependent
+    for (id,status) in ((1,:suspended),(2,:switched))
+        e=merge(rows["r7"],Dict("action"=>action(id)))
+        work=NamedTuple[]
+        verdict=T.scoped_motion!(work,resumed,e,T.scoped_event_root(e),groups,(),Dict(),(),samples["r6"],samples["r7"])
+        @test verdict.motion_payment.outcome==status
+    end
+    closure=settle_pair(resumed,return_paid,returned,7)
+    @test closure.result.motion_payment.outcome==:supported
+    @test only(closure.result.facts).resolves==req.id
+    @test settle_pair(resumed,return_paid,returned,7)==closure
+    @test_throws ErrorException settle_pair(resumed,return_paid,returned,7;data=changed)
+    @test T.current_scoped_claim(resumed,req.scope).status==:supported
+    @test T.reduce_scoped_facts([closure.result.facts;waiting.result.facts])==T.current_scoped_claim(resumed,req.scope)
     restored_offers=extra(7;idx=resumed)
     revisit=decide(7,restored_offers;idx=resumed)
     @test revisit.choice.control && revisit.choice.action==action(2)
@@ -238,10 +293,42 @@ using Test,TddESCat
     issued=issue(7,revisit)
     effect=pay(resumed,issued,samples["r8"])
     @test effect.status==:supported && effect.grant==admitted.admitted
+    consumed=settle_pair(resumed,issued,effect,8)
+    @test issued.return_receipt==T.motion_return_read(resumed,admitted.admitted)
+    @test only(consumed.result.facts).outcome==:supported
+    stored=T.unpack_cognition(T.parse_json(T.JSON.json(T.pack_cognition(resumed))))
+    wire(v)=T.parse_json(T.JSON.json(v))
+    registered=Set{String}()
+    for (i,stage) in enumerate((waiting,closure,consumed))
+        key="r$(i+5)"
+        entry=T.scoped_receipt(stored,key)
+        T.verify_motion_evidence(stored,entry,wire(stage.decision),wire(stage.check),rows[key],registered)
+        if i==2
+            @test_throws ErrorException T.verify_motion_evidence(stored,entry,wire(stage.decision),wire(stage.check),rows[key],registered)
+        end
+    end
+    @test only(registered)==T.motion_return_key(admitted.admitted.id)
+    @test T.motion_return_read(stored,admitted.admitted)==issued.return_receipt
+    mktempdir() do path
+        T.with_run(joinpath(path,"motion")) do store
+            verify_reset()=T.verify_motion_boundary(store,reset_graph,reset_event,Set{String}(),Dict{String,Int}())
+            @test_throws ErrorException verify_reset()
+            file=T.store_path(store,"attempts",reset_event["command_ref"]*".json")
+            T.atomic_json(file,(motion_interruption=interrupted,))
+            verify_reset()
+            T.atomic_json(file,(motion_interruption=merge(interrupted,(updates=[],)),))
+            @test_throws ErrorException verify_reset()
+        end
+    end
+    suspended=deepcopy(resumed)
+    T.revalidate_consumers!(suspended;withdrawn=[closure.result.motion_payment.id])
+    @test isnothing(T.motion_return_read(suspended,admitted.admitted))
+    @test_throws ErrorException T.check_scoped_permission(suspended,consumed.decision)
     if haskey(ENV,"TDDE_MOTION_EXPERIMENT")
         raw=Dict(ref=>(;obs.game_id,obs.guid,obs.levels_completed,obs.state,obs.available_actions,obs.full_reset,
             action_input=obs.action,frame=[[collect(row) for row in eachrow(f)] for f in obs.frames]) for (ref,obs) in samples)
-        T.atomic_json(ENV["TDDE_MOTION_EXPERIMENT"],(;rows,raw,admitted,returned,effect,masked,
+        T.atomic_json(ENV["TDDE_MOTION_EXPERIMENT"],(;rows,raw,admitted,returned,effect,masked,groups,reset_event,interrupted,
+            stages=[waiting,closure,consumed],
             choices=[outbound.choice,back.choice,revisit.choice],payments=[first_paid,return_paid,issued]))
     end
 end

@@ -13176,7 +13176,7 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
             or motion_version and (not inventory_version or closure_session.get("spatial_replication_version") != 1)):
         raise ValueError("Unknown original motion protocol")
     experiment_version = closure_session.get("motion_experiment_version", 0)
-    if (type(experiment_version) is not int or experiment_version not in (0, 1)
+    if (type(experiment_version) is not int or experiment_version not in (0, 1, 2)
             or experiment_version and not motion_version):
         raise ValueError("Unknown return experiment protocol")
     inventory = DispatchLedger() if inventory_version else None
@@ -13574,8 +13574,8 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
                 inventory.reset(event)
             if closure_session.get("scoped_use_version") == 4 and not closure_session["frozen"]:
                 attempt = public / "attempts" / (command + ".json")
-                interruption = json.loads(attempt.read_bytes()).get("goal_interruption") if attempt.exists() else None
-                scoped_audit.reset(event, interruption)
+                stopped = json.loads(attempt.read_bytes()) if attempt.exists() else {}
+                scoped_audit.reset(event, stopped.get("goal_interruption"), stopped.get("motion_interruption"))
             response_operator.reset(previous[1] if previous else None, response)
             contact_history.reset()
             stationary.reset(previous[1] if previous else None, response)
@@ -14350,7 +14350,7 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
             scoped_audit.observe(closure_session, scoped_dispatch, decision, check, event, control_groups,
                                  verified_effects, verified_questions, scoped_controls or
                                  ({} if scoped_control is None else {scoped_control["receipt"]["question"]: scoped_control}),
-                                 followup=checked_payment, registry=control_grants)
+                                 followup=checked_payment, registry=control_grants, frames=(prior, response))
             if inventory is not None:
                 inventory.observe(decision, event, prior, check, control_groups, verified_questions, isolated=registered_probe)
             from scripts.v19_discovery import checked_discovery_step

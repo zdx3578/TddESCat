@@ -362,7 +362,7 @@ function verify_goal_evidence(index,entry,decision,recorded,event)
         end
     end
     for fact in evidence.facts
-        hasproperty(fact,:resolves) || continue
+        hasproperty(fact,:resolves) && fact.purpose!="motion_return" || continue
         fact.resolves==pop!(resolutions,fact.id) && fact.resolves in index.owners[fact.id].reads ||
             error("Missing successor proof")
     end

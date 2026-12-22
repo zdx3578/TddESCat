@@ -17,6 +17,7 @@ from scripts.v21_motion_experiments import (
 class PaidReversal(unittest.TestCase):
     def setUp(self):
         self.data = json.loads(Path(os.environ["TDDE_MOTION_EXPERIMENT"]).read_bytes())
+        self.version = request_of(self.data["choices"][0])["version"]
         self.first, self.second, self.adopt = self.data["choices"]
         self.use = self.data["payments"][0]
         self.grant = self.data["admitted"]["admitted"]
@@ -31,7 +32,7 @@ class PaidReversal(unittest.TestCase):
     def validate(self, offer, n, *, budget=None, registry=None, drop=None):
         previous, prior = self.receipt("r"+str(n))
         row, _ = self.receipt("r"+str(n+1))
-        decision = dict(metered_motion_version=1, motion_experiment_version=1,
+        decision = dict(metered_motion_version=1, motion_experiment_version=self.version,
                         task_arbitration=dict(remaining_actions=8-n if budget is None else budget))
         reads = {"r"+str(k) for k in range(1, n+1)} - {drop}
         if registry is None:
@@ -86,3 +87,68 @@ class PaidReversal(unittest.TestCase):
                          ([p], True, set(), {"plan"}, set(), []), ([p], True, set(), set(), set(), ["waiting"]),
                          ([p, self.adopt], True, {self.adopt["question"]}, set(), set(), [])):
                 self.assertEqual(experiment_questions(*args), set())
+
+    def settle(self, audit, step):
+        from scripts.v21_scoped_claims import dispatch_uses
+        stage = self.data["stages"][step]
+        block, check = stage["decision"], stage["check"]
+        event, after = self.receipt("r"+str(step+6))
+        _, prior = self.receipt(event["before_ref"])
+        rows = {a["question"]: dict(receipt=a, verified=True) for a in check["control_qualifications"]}
+        questions = {q["question"]: (q["status"], q["reason"]) for q in check["question_settlement"]["questions"]}
+        session = dict(frozen=False, scoped_use_version=4, motion_experiment_version=2)
+        audit.observe(session, dispatch_uses(block), block, check, event, self.data["groups"],
+                      {}, questions, rows, registry=self.registry, frames=(prior, after))
+
+    def test_external_restoration_is_required_for_an_adoption(self):
+        from scripts.v21_motion_settlements import check_activation
+        from scripts.v21_scoped_claims import ScopedAudit
+        audit = ScopedAudit()
+        reads = set(self.data["rows"])
+        self.settle(audit, 0)
+        self.assertEqual(len(audit.report()["pending_motions"]), 1)
+        with self.assertRaises(ValueError):
+            check_activation(self.adopt, self.record, reads)
+        self.settle(audit, 1)
+        self.assertEqual(len(audit.report()["pending_motions"]), 0)
+        self.assertEqual(audit.motion_paid["r6"]["result"], "supported")
+        check_activation(self.adopt, self.record, reads)
+        check_activation(self.data["masked"][0], self.record, reads)
+        with self.assertRaises(ValueError):
+            check_activation(self.adopt, self.record, reads-{"r7"})
+        self.settle(audit, 2)
+        self.assertEqual(audit.report()["interventions"], 3)
+        self.assertEqual(len(audit.motion_paid), 1)
+        with self.assertRaises(ValueError):
+            self.settle(audit, 2)
+
+    def test_wrong_meter_or_rewritten_history_invalidates_paid_restoration(self):
+        from scripts.v21_scoped_claims import ScopedAudit
+        audit = ScopedAudit()
+        self.settle(audit, 0)
+        cases = [
+            lambda: self.data["raw"]["r7"]["frame"][0][7].__setitem__(15, 9),
+            lambda: self.data["groups"].update(r7=self.data["groups"]["r6"]),
+            lambda: self.data["stages"][1]["check"]["scoped_settlement"]["motion_payment"].update(result="refuted"),
+            lambda: self.data["stages"][1]["decision"]["question_contracts"][0]["control_use"].update(participation="shared"),
+        ]
+        source = deepcopy(self.data)
+        for i, mutate in enumerate(cases):
+            with self.subTest(case=i):
+                self.data = deepcopy(source)
+                mutate()
+                with self.assertRaises(ValueError):
+                    self.settle(deepcopy(audit), 1)
+
+    def test_reset_is_a_terminal_interruption(self):
+        from scripts.v21_scoped_claims import ScopedAudit
+        audit = ScopedAudit()
+        self.settle(audit, 0)
+        event, interruption = self.data["reset_event"], self.data["interrupted"]
+        with self.assertRaises(ValueError):
+            audit.reset(event, None, dict(interruption, updates=[]))
+        audit.reset(event, None, interruption)
+        self.assertEqual(audit.motion_paid["r6"]["outcome"], "interrupted")
+        self.assertIsNone(interruption["fact"]["group"])
+        with self.assertRaises(ValueError):
+            self.settle(audit, 1)

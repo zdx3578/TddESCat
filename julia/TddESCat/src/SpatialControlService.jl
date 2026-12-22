@@ -80,7 +80,8 @@ function rebind_spatial_grant(index,scope,model,visual,obs,binding,context,cutof
     use=if hasproperty(t,:meter_motion)
         !isnothing(prefix) && d.context==control_input_context(d,obs) &&
             supported_meter_motion(visual,obs,t,id)==t.meter_motion || return nothing
-        current=(;scope,definition=d,training=copy(reads),grant)
+        current=bind_motion_return(index,(;scope,definition=d,training=copy(reads),grant),saved)
+        isnothing(current) && return nothing
         proof=prefix(current)
         !isnothing(proof) && isdisjoint(proof.reads,index.invalid) || return nothing
         merge(current,(metered_proof=proof,))

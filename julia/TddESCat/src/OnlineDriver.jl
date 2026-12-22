@@ -947,7 +947,7 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
             if !isnothing(prefix)
                 spatial_use=metered_spatial_use(knowledge.dependencies,spatial,visual,obs,spatial_use,prefix)
             end
-            ref=!frozen && get(session_contract,"motion_experiment_version",0)==1 ? rec.before_ref : nothing
+            ref=!frozen && get(session_contract,"motion_experiment_version",0)==2 ? rec.before_ref : nothing
             spatial_control_services(knowledge.dependencies,spatial,visual,obs,entry.event["sequence"],spatial_offer,read_motion;
                 prefix,before_ref=ref,remaining)
         else

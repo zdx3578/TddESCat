@@ -891,6 +891,10 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
             union!(control_rank_reads,proof.reads,[proof.boundary])
             metered_offer=(;use.definition,use.training,proof)
             p=merge(p,(;metered_offer))
+            if hasproperty(use,:return_receipt)
+                union!(control_rank_reads,[use.return_receipt.previous,use.return_receipt.event])
+                p=merge(p,(;use.return_receipt))
+            end
             use=Base.structdiff(use,(metered_proof=nothing,))
         end
         control_tickets[ticket_key(p)]=(;use,item,origin)

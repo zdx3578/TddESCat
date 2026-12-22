@@ -165,7 +165,8 @@ function metered_spatial_use(index,model,visual,obs,ordinary,prefix)
     if !isnothing(use.grant)
         saved=index.owners[use.scope].origin.spatial_use
         issubset(model.role_reads,saved.training) && isdisjoint(saved.training,index.invalid) || return ordinary
-        use=merge(use,(training=copy(saved.training),))
+        use=bind_motion_return(index,merge(use,(training=copy(saved.training),)),saved)
+        isnothing(use) && return ordinary
     end
     proof=prefix(use)
     (isnothing(proof) || !isdisjoint(proof.reads,index.invalid)) && return ordinary
@@ -179,6 +180,7 @@ function eligible_metered_prefix!(excluded,use,sequence,proof,index)
     isdisjoint(proof.reads,index.invalid) && proof.scope==use.scope &&
         use.grant==active_control_grant(index,use.scope) || return nothing
     row=(;use.scope,use.grant,proof)
+    hasproperty(use,:return_receipt) && (row=merge(row,(;use.return_receipt)))
     row in excluded || push!(excluded,row)
     return nothing
 end

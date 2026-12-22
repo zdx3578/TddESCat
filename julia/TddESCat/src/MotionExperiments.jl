@@ -37,7 +37,7 @@ function motion_experiment(offer,index,model,visual,obs,before_ref,read_motion,p
     use=metered_spatial_use(index,model,visual,obs,ordinary,prefix)
     hasproperty(use,:metered_proof) && isnothing(use.grant) && !haskey(index.owners,use.scope) &&
         use.scope ∉ index.invalid || return offer
-    request=(;version=1,phase=:validate_return,seed=source.before,turn=before_ref,reverse=copy(action),law,input)
+    request=(;version=2,phase=:validate_return,seed=source.before,turn=before_ref,reverse=copy(action),law,input)
     origin=merge(offer.origin,(reads=copy(use.training),motion_experiment=request))
     return (;use,origin,offer.witness)
 end
@@ -55,6 +55,11 @@ function return_experiment(index,model,visual,obs,binding,before_ref,cutoff,read
         grant=active_control_grant(index,scope)
         !isnothing(grant) && grant.event==before_ref && grant.sequence==cutoff &&
             grant.before==request.turn && request.phase==:validate_return || continue
+        if request.version>=2
+            pending=motion_request(index,before_ref)
+            !isnothing(pending) && pending.grant==grant.id && pending.intent==request &&
+                pending.id ∉ index.invalid && !haskey(index.owners,motion_return_key(grant.id)) || continue
+        end
         d=saved.definition
         t=d.target
         m=t.meter_motion
@@ -85,7 +90,7 @@ function return_experiment(index,model,visual,obs,binding,before_ref,cutoff,read
         end
         reads=sort!(unique([model.role_reads;request.seed;request.turn;before_ref]))
         isdisjoint(reads,index.invalid) || continue
-        experiment=(;version=1,phase=:restore_input,request,scope,grant=grant.id,event=before_ref,
+        experiment=(;version=request.version,phase=:restore_input,request,scope,grant=grant.id,event=before_ref,
             expected=predicted.expected)
         origin=(;id,reason=TEST_SPATIAL_CONTROL,role=binding.point,destination,frontier=destination,expected,reads,
             motion_experiment=experiment)

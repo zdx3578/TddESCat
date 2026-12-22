@@ -182,6 +182,8 @@ def check_withheld_permissions(session, decision, event, prediction, registry, r
                 or scope != digest(old["definition"])):
             raise ValueError("A claimed exclusion has no corresponding metered permission")
         seen.add(scope)
+        from scripts.v21_motion_settlements import check_activation
+        check_activation(row, old, prediction["event_reads"])
         prev, prior = receipt(event["before_ref"])
         d = old["definition"]
         ctx = control_context(d, decision, event, prev, prior, receipt)

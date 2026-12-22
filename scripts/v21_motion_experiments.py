@@ -37,7 +37,8 @@ def check_experiment(offer, decision, registry, reads, previous, prior, receipt)
                 "lost the first paid inverse")
         return
     remaining = decision["task_arbitration"]["remaining_actions"]
-    require(decision.get("motion_experiment_version") == 1 and type(remaining) is int and
+    version = decision.get("motion_experiment_version")
+    require(version in (1, 2) and type(remaining) is int and
             offer["reason"] == MEASURE and offer["ready"] and not offer["control"]
             and offer["control_use"]["mode"] == "validate" and offer["control_use"]["grant"] is None,
             "changed the proposed service or took control")
@@ -62,7 +63,7 @@ def check_experiment(offer, decision, registry, reads, previous, prior, receipt)
                 and offer["metered_offer"]["training"] == service["origin"]["reads"]
                 and not any((row.get("motion_experiment") or {}).get("law") == law for row in registry.values()),
                 "used an ineligible or previously served inverse")
-        expected = dict(version=1, phase="validate_return", seed=seed, turn=turn, reverse=reverse,
+        expected = dict(version=version, phase="validate_return", seed=seed, turn=turn, reverse=reverse,
                         law=law, input=debit["observed"])
     else:
         parent = registry.get(pair["scope"])
@@ -86,7 +87,7 @@ def check_experiment(offer, decision, registry, reads, previous, prior, receipt)
                 and t0["signal"] == t["signal"] and confirmed and confirmed["complete"] and value > 2*m["cost"]
                 and motion_scene(turn, m) == initial["context"]["scene"] and confirmed["input"] == request["input"],
                 "lost the issued target, turn, or inverse")
-        expected = dict(version=1, phase="restore_input", request=request, scope=grant["scope"],
+        expected = dict(version=version, phase="restore_input", request=request, scope=grant["scope"],
                         grant=grant["id"], event=grant["event"], expected=value-m["cost"])
     require(digest(expected) == digest(pair), "changed its frozen obligation")
 

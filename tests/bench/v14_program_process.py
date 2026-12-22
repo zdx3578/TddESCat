@@ -3325,7 +3325,7 @@ class Fairness:
                                  and "metered_offer" in p and
                                  (p["question"], p["control_use"]["scope"]) not in self.metered_dispatches)
             from scripts.v21_motion_experiments import experiment_questions
-            continued.update(experiment_questions(offers, decision.get("motion_experiment_version") == 1,
+            continued.update(experiment_questions(offers, decision.get("motion_experiment_version") in (1, 2),
                                                   expected, continued, visual, arb.get("history_continuations")))
             chosen = arb["choice"]
             if confirmed and chosen["control"] and "metered_offer" in chosen:

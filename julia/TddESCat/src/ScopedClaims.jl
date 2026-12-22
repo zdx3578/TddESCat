@@ -4,6 +4,7 @@
 const SCOPED_USE_VERSION=4
 
 include("GoalSettlements.jl")
+include("MotionSettlements.jl")
 
 # Keep each question's exact query list on its existing owner. These rows
 # reference that list and the control ports instead of coupling every alias
@@ -173,7 +174,8 @@ function reduce_scoped_facts(rows)
     for r in values(by_fact)
         hasproperty(r,:resolves) || continue
         original=by_fact[r.resolves]
-        original.scope==r.scope && original.proof==r.proof && original.purpose==r.purpose=="control" &&
+        original.scope==r.scope && original.proof==r.proof && original.purpose==r.purpose &&
+            r.purpose in ("control","motion_return") &&
             original.reader==r.reader && original.sequence<r.sequence && original.outcome==:awaiting_successor &&
             get!(replaced,r.resolves,r.id)==r.id || error("Invalid or duplicate successor edge")
     end
@@ -296,7 +298,8 @@ function publish_scoped_facts!(knowledge,rows;withdraw=nothing)
 end
 
 function settle_scoped_uses!(knowledge,decision,contracts,claims,checks,event,groups,settlement,controls,components;
-                             learn=true,consumers=(),withdrawal=nothing,continuation=nothing,followup=nothing)
+                             learn=true,consumers=(),withdrawal=nothing,continuation=nothing,followup=nothing,
+                             before=nothing,after=nothing)
     frozen=decision["scoped_uses"]
     expected=scoped_services(contracts,decision["adopted_proofs"])
     expected==frozen.services || error("Scoped receipt changed the original service list")
@@ -372,6 +375,9 @@ function settle_scoped_uses!(knowledge,decision,contracts,claims,checks,event,gr
             get(decision,"goal_offer",nothing),followup,request)
         isnothing(request) || (extra=merge(extra,(;request)))
         isnothing(payment) || (extra=merge(extra,(;payment)))
+        if get(decision,"motion_experiment_version",0)>=2
+            extra=merge(extra,scoped_motion!(work,index,event,root,groups,contracts,controls,components,before,after))
+        end
     end
     facts=[w.fact for w in work]
     selector=scoped_withdrawal(withdrawal)
@@ -385,7 +391,7 @@ function settle_scoped_uses!(knowledge,decision,contracts,claims,checks,event,gr
         supplied=prior.origin.result
         get(supplied,:withdraw,nothing)==withdraw || error("Scoped withdrawal changed during recovery")
         supplied.services==services && supplied.facts==facts &&
-            all(k->get(supplied,k,nothing)==get(extra,k,nothing),(:request,:payment)) ||
+            all(k->get(supplied,k,nothing)==get(extra,k,nothing),(:request,:payment,:motion_request,:motion_payment)) ||
             error("Changed result for a settled scoped intervention")
         for row in work
             source=index.owners[row.fact.id]
@@ -400,6 +406,7 @@ function settle_scoped_uses!(knowledge,decision,contracts,claims,checks,event,gr
             (;kind=:scoped_payment,p.request,p.event,p.id);reads=sort!([p.previous,p.event]))
         apply_scoped_stops!(knowledge,p)
     end
+    hasproperty(extra,:motion_payment) && record_motion_payment!(knowledge,extra.motion_payment)
     result=(;root,services,facts,updates,extra...)
     isnothing(withdraw) || (result=merge(result,(;withdraw)))
     if learn
@@ -475,7 +482,10 @@ function verify_scoped_prefix(store,state,sources,through;frozen,version=nothing
         sequence>through && break
         previous=row
         if event["action"]["id"]==0
-            version==4 && !frozen && verify_goal_boundary(store,index,event,expected,counts)
+            if version==4 && !frozen
+                verify_goal_boundary(store,index,event,expected,counts)
+                verify_motion_boundary(store,index,event,expected,counts)
+            end
             continue
         end
         ref=event["event_id"]
@@ -520,6 +530,8 @@ function verify_scoped_prefix(store,state,sources,through;frozen,version=nothing
             parse_json(JSON.json(r.result))==check || error("Restored scoped settlement disagrees with the original")
         if version>=3
             verify_goal_evidence(index,r,decision,recorded,event)
+            get(decision,"motion_experiment_version",0)>=2 &&
+                verify_motion_evidence(index,r,decision,recorded,event,expected)
             hasproperty(r.result,:payment) && push!(expected,scoped_payment_key(r.result.payment.request))
         end
         for fact in r.result.facts
@@ -545,7 +557,7 @@ function verify_scoped_prefix(store,state,sources,through;frozen,version=nothing
     events==state.service.receipts || error("Service receipts differ from the restored prefix")
     for (id,owner) in index.owners
         kind=get(owner.origin,:kind,nothing)
-        kind in (:scoped_event,:scoped_receipt,:scoped_claim,:scoped_fact,:scoped_payment,:scoped_boundary,:observation_question,:observation_fact) || continue
+        kind in (:scoped_event,:scoped_receipt,:scoped_claim,:scoped_fact,:scoped_payment,:motion_payment,:scoped_boundary,:observation_question,:observation_fact) || continue
         id in expected || error("Foreign scoped receipt in checkpoint")
         if kind in (:scoped_claim,:observation_question)
             length(owner.origin.facts)==counts[id] && allunique(owner.origin.facts) ||
@@ -587,6 +599,18 @@ function check_scoped_permission(index,record)
         error("Scoped consumer changed before dispatch")
     for c in uses.services
         "control" in c.roles && !isnothing(c.target) || continue
+        if get(record,"motion_experiment_version",0)>=2
+            grant=active_control_grant(index,c.target)
+            if !isnothing(grant)
+                saved=get(index.owners[c.target].origin,:spatial_use,nothing)
+                if hasproperty(saved,:motion_experiment) && saved.motion_experiment.version>=2
+                    payment=motion_return_read(index,grant)
+                    !isnothing(payment) && any(row->row.question==c.reader &&
+                        get(get(row,:control_use,(;)),:return_receipt,nothing)==payment,record["question_contracts"]) ||
+                        error("Control lost its independent return receipt")
+                end
+            end
+        end
         result=current_scoped_claim(index,control_service_scope(c.reader,c.target))
         !isnothing(result) && result.status in (:conflict,:refuted) && error("Control service lost its scope")
     end
