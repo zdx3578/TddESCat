@@ -973,6 +973,12 @@ def compare_runtime_diagnosis(public, snapshot, report):
                     if any(r["owner"]=="history" and (r["context"],r["receipt"])==(context,receipt)
                            for r in available.values()):
                         raise ValueError("Ordinary arbitration omitted an active history diagnosis request")
+            if checked is not None and checked.get("permutation_visits"):
+                previous = history_review_event(public, action["before"])
+                context = history_review_receipt(public, previous)[0]
+                for visit in checked["permutation_visits"]:
+                    if visit["confirmed"] is not prior_history_action(public, previous, context, visit["action"]):
+                        raise ValueError("Permutation route invented a previous public intervention")
             wait=checked_window_history_wait(public,action,available)
             if wait:
                 scope["waiting"].append(wait)

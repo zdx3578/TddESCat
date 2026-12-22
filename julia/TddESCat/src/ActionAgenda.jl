@@ -702,7 +702,7 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
                           action_comparison=false,action_tradeoffs=false,control_collection=false,compact_distinction=false,finite_route=false,
                           protect_opportunities=false,joint_service=false,remaining_actions=typemax(Int),experiment_deadline_version=0,
                           control_routing=false,endpoint_preview=_->nothing,
-                          construction_offers=(),window_history=nothing,coverage_service=false,spatial_start_version=0,preservation=(),preservation_feedback_version=1)
+                          construction_offers=(),window_history=nothing,permutation_routes=false,coverage_service=false,spatial_start_version=0,preservation=(),preservation_feedback_version=1)
     experiment_deadline_version===0 || (experiment_deadline_version===1 && protect_opportunities &&
         action_comparison && compatible_service_votes && coverage_service) ||
         error("Experimental deadlines require protected, compatible coverage arbitration")
@@ -1354,114 +1354,24 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
             push!(round_ready,p.question)
         end
     end
-    # The input to a newly testable permutation may disappear on the next
-    # command. It still competes under the existing control and deadline rules.
     if !committed_control && isempty(history_continuations) && isempty(branch_continuations)
-        union!(round_ready,(p.question for p in available if hasproperty(p,:endpoint_repetition) ||
-            (hasproperty(p,:permutation_probe) && p.permutation_probe.purpose in ("test_composition","seek_uncovered_site"))))
+        union!(round_ready,(p.question for p in available if hasproperty(p,:endpoint_repetition)))
     end
     history_starts=isempty(history_continuations) && !committed_control ?
         Set(p.question for p in available if starts_history(p)) : Set{String}()
-    union!(round_ready,history_starts)
-    vote_domain(p)=(p.scientific_question,p.comparison_scope,offer_merit(p))
-    active_science=Set(vote_domain(p) for p in available if hasproperty(p,:scientific_question) && p.question in round_ready)
-    union!(round_ready,(p.question for p in available if hasproperty(p,:scientific_question) && vote_domain(p) in active_science))
-    priority=isempty(history_continuations) ? history_starts : history_continuations
-    spatial_start_version in (0,1,2,3,4) || error("Unknown spatial experiment start contract")
-    spatial_starts=Set{String}()
-    if spatial_start_version>=1 && isempty(priority) && isempty(branch_continuations)
-        union!(spatial_starts,(p.question for p in available if spatial_start_candidate(p)))
-    end
-    visual_service=isempty(visual_continuations) ? spatial_starts : visual_continuations
-    if isempty(priority) && !isempty(visual_service) && issubset(branch_continuations,visual_continuations)
-        commands=Set(action_key(p.action) for p in available if p.question in visual_service)
-        retries=Set(p.contact_retry.before for p in available if p.question in visual_service && hasproperty(p,:contact_retry))
-        function explicit_control(p)
-            if p.source==:repeat_confirmation
-                return !(spatial_start_version>=2 && p.subject[1] in retries &&
-                    p.subject[2]==:reproduce_response && p.subject[3]==:sequential)
-            end
-            return p.control && (p.source!=:base ||
-                get(p,:conditional_control,false) || hasproperty(p,:receipt_goal))
-        end
-        conflicting=any(p->p.question in round_ready && action_key(p.action) ∉ commands && explicit_control(p),available)
-        if !conflicting
-            priority=visual_service
-            union!(round_ready,priority)
-        else
-            empty!(spatial_starts)
-        end
-    end
-    audit_prefix=(;compatible=compatible_service_votes,comparison=action_comparison,priority,
-        branches=branch_continuations,committed=committed_control,fresh,window=window_history,
-        continuations=history_continuations,starts=history_starts)
-    (;slot_reopened,pulse_reopened,operator_reopened,release)=
-        experiment_reopenings(available,round_ready,length(service.receipts);audit_prefix...)
-    union!(round_ready,slot_reopened,pulse_reopened,operator_reopened)
-    selection=isempty(priority) ? round_ready : priority
-    service_index = length(service.receipts)
-    coverage_start=coverage_service && fresh && isempty(priority) && isempty(branch_continuations) &&
-        !any(p->p.question in round_ready && p.control,available) &&
-        any(p->p.question in round_ready && unexplored_command_offer(p),available)
-    comparison_inputs=(;slot_reopened,pulse_reopened,operator_reopened,preservation,preservation_feedback_version,planning_proofs,enabled=action_comparison,tradeoffs=action_tradeoffs,compatible=compatible_service_votes,
+    service_index=length(service.receipts)
+    settings=(;preservation,preservation_feedback_version,planning_proofs,enabled=action_comparison,tradeoffs=action_tradeoffs,compatible=compatible_service_votes,
         before_ref=get(something(science_scope,(;)),:before_ref,nothing),records=scientific_questions,scientific_domains,
-        coverage_start,compact=compact_distinction,finite_route,protect=protect_opportunities,branches=branch_continuations,history=history_continuations,
+        compact=compact_distinction,finite_route,protect=protect_opportunities,branches=branch_continuations,history=history_continuations,
         remaining=remaining_actions,experiment_deadline_version,joint_service,control_routing)
-    ranked_group=select_action_group(available,selection,round_ready,service_index,comparison_inputs)
-    history_review=nothing
-    history_wait=nothing
-    if !isnothing(window_history)
-        (;request,visited)=window_history
-        function observational_start(p)
-            history=history_offer(p)
-            !isnothing(history) && p.action["id"]==request["action_id"] && response_field(history,:window,0)==2 &&
-                response_field(history,:answer,nothing)=="unknown" && isnothing(response_field(history,:state,nothing)) &&
-                !isnothing(response_field(history,:probe,nothing)) &&
-                isnothing(response_field(history,:controlled_requirement,nothing))
-        end
-        waiting_candidate=nothing
-        reason=if !isempty(history_continuations)
-            :continuing_history
-        elseif committed_control
-            :committed_control
-        elseif isempty(history_starts)
-            :no_history_start
-        elseif !all(observational_start(p) for p in available if p.question in history_starts)
-            :incompatible_history_start
-        else
-            ordinary=select_action_group(available,round_ready,round_ready,service_index,comparison_inputs)
-            deferred=nothing
-            if get(window_history,:routing_version,1)>=2 && ordinary.choice.question in history_starts
-                ordinary_ready=setdiff(round_ready,history_starts)
-                if !isempty(ordinary_ready)
-                    intervention_round=select_action_group(available,ordinary_ready,round_ready,service_index,comparison_inputs)
-                    if intervention_round.choice.source==:intervention && intervention_round.choice.action["id"]==request["action_id"]
-                        # A mandatory continuation can spend each turn of the ordinary
-                        # intervention domain. Defer only unstarted observations.
-                        deferred=(;ordinary=ordinary.choice,starts=sort!(collect(history_starts)))
-                        ordinary=intervention_round
-                    end
-                end
-            end
-            choice=ordinary.choice
-            waiting_candidate=choice.action
-            if choice.source!=:intervention
-                :ordinary_not_intervention
-            elseif choice.action==ranked_group.choice.action
-                :same_action
-            elseif action_key(choice.action) in visited
-                :previously_confirmed
-            else
-                history_review=(;request,original=ranked_group.choice,selected=choice)
-                isnothing(deferred) || (history_review=merge(history_review,(;deferred)))
-                priority=isnothing(deferred) ? Set{String}() : ordinary_ready
-                ranked_group=ordinary
-                nothing
-            end
-        end
-        isnothing(reason) || (history_wait=(;id=request["id"],window=request["window"],
-            action_id=request["action_id"],reason,candidate=waiting_candidate))
-    end
+    context_round=(;history_starts,visual_continuations,committed_control,spatial_start_version,
+        fresh,coverage_service,window_history,service_index,history_offer,settings)
+    compare_routes=permutation_routes && any(p->hasproperty(p,:permutation_probe),available)
+    original=decide_experiment_round(available,round_ready,context_round;record=compare_routes)
+    permutation_route=compare_routes ?
+        compare_permutation_routes(available,round_ready,context_round,original.trace) : nothing
+    (;priority,spatial_starts,round_ready,history_review,history_wait,release,
+        comparison_inputs,coverage_start,ranked_group)=original
     (;group,choice,counts)=ranked_group
     history_release=isnothing(release) ? nothing : merge(release,(selected=choice.question in release.added,))
     action_comparison_report=ranked_group.comparison
@@ -1580,7 +1490,7 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
         history_continuations=sort!(collect(history_continuations)),
         branch_continuations=sort!(collect(branch_continuations)),
         visual_continuations=sort!(collect(visual_continuations)),spatial_starts=sort!(collect(spatial_starts)),
-        history_starts=sort!(collect(history_starts)),history_review,history_wait,history_release,shared_context_questions,shared_role_controls,
+        history_starts=sort!(collect(history_starts)),history_review,history_wait,history_release,permutation_route,shared_context_questions,shared_role_controls,
         blocked,endpoint_blocked,control_blocked,retired_controls=sort!(collect(retired_controls)),
         control_rank_reads=sort!(collect(control_rank_reads)),program_binding_offers,
         served,scientific_questions,scientific_readers,

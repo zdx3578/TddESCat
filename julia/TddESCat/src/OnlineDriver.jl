@@ -982,6 +982,7 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
             control_collection,construction_offers,window_history,preservation,preservation_feedback_version,
             control_routing,endpoint_preview=action->bind_transition_trials(relations,nothing,obs,action,
                 decision.groups;context,before_ref=rec.before_ref,required_endpoint=true),
+            permutation_routes=!frozen && get(session_contract,"permutation_route_version",0)==1,
             coverage_service=coverage_service_version==1 && !frozen,experiment_deadline_version,spatial_start_version)
         arbitration = attach_phase_response(arbitration,phase_reader)
         output_distinctions=something(arbitration.output_distinctions,(;compared=Dict(),prepared=Dict(),sources=Dict()))
@@ -1649,6 +1650,9 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
             if !frozen && recursive_discovery_version>=6
                 decision_record["task_arbitration"]=merge(decision_record["task_arbitration"],
                     (;revision_service_version))
+            end
+            if !isnothing(arbitration.permutation_route)
+                decision_record["task_arbitration"]=merge(decision_record["task_arbitration"],(;arbitration.permutation_route))
             end
             if compatible_service_votes
                 decision_record["task_arbitration"]=merge(decision_record["task_arbitration"],

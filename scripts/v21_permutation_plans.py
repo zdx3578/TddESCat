@@ -223,6 +223,12 @@ def proposals(sources, prior, history, *, version=1):
 
 
 def verify_plans(session, decision, sources, prior, history):
+    arb = decision.get("task_arbitration") or {}
+    route = session.get("permutation_route_version", 0)
+    exposed = any(p.get("ready") and "permutation_probe" in p for p in arb.get("candidates", ()))
+    require(type(route) is int and route in (0, 1) and
+            ("permutation_route" in arb) == bool(route and not session["frozen"] and exposed),
+            "Permutation exposure lost its independent service and routing comparison")
     version = session.get("permutation_plan_version", 0)
     operator = session.get("response_operator_version", 0)
     require(type(version) is int and version in (0, 1, 2, 3, 4, 5) and

@@ -95,3 +95,54 @@ end
     @test isnothing(T.permutation_probe(test,merge(candidate,(point=(5,0),)),Set()))
     @test isnothing(T.permutation_probe(test,merge(candidate,(support=[(4,0,8),(5,0,8)],)),Set()))
 end
+
+@testset "独立资格、同题传播和重排优先逐层撤回" begin
+    T=TddESCat
+    plain=(source=:base,action=Dict("id"=>1),reason="uncovered",question="a",ready=true,
+        control=false,unit=:public_coverage,unvisited=true,comparison_scope="a")
+    probe=(source=:intervention,action=T.click_action((7,4)),reason="probe_visible_object",question="b",
+        ready=true,control=false,unit=:observation,unvisited=false,comparison_scope="b",
+        scientific_question="ab",permutation_probe=(;purpose="test_composition"))
+    alias=merge(plain,(;question="c",unit=:observation,unvisited=false,comparison_scope="b",scientific_question="ab"))
+    deadline=merge(alias,(;source=:public_goal,question="d",reason="prepare_observed_effect",contrast=true,unit=:controlled_contrast,
+        planning_service=(;linked=false,binding=false),capability=(;previous=nothing,goal=(;condition=(;producer=plain.action)))))
+    offers=NamedTuple[plain,probe,alias,deadline]
+    settings=(;protect=true,compatible=true,enabled=true,tradeoffs=true,remaining=2,experiment_deadline_version=1,
+        branches=Set{String}(),history=Set{String}(),scientific_domains=Dict())
+    context=(;history_starts=Set{String}(),visual_continuations=Set{String}(),committed_control=false,
+        spatial_start_version=1,fresh=false,coverage_service=true,window_history=nothing,service_index=0,
+        history_offer=_->nothing,settings)
+    copies=deepcopy(offers)
+    rows=NamedTuple[]
+    function compare(questions;ctx=context)
+        available=Set(questions)
+        actual=T.decide_experiment_round(offers,available,ctx;record=true)
+        r=T.compare_permutation_routes(offers,available,ctx,actual.trace)
+        @test sort!(collect(available))==r.independent
+        @test actual.ranked_group.choice.action==r.actual.choice.action
+        @test r.rank_only.eligible==r.actual.eligible
+        @test r.actual.deadline==get(actual.ranked_group.comparison,:deadline,nothing)
+        push!(rows,(;offers=deepcopy(offers),fresh=ctx.fresh,route=r))
+        return r
+    end
+    first=compare(["a"])
+    @test first.additional==["b"] && first.actual.propagated==["c","d"]
+    @test first.actual.eligible==["a","b","c","d"] && first.withdrawn.eligible==["a"]
+    @test !isempty(first.actual.deadline.due) && isempty(first.withdrawn.deadline.due)
+    second=compare(["a","c"])
+    @test second.withdrawn.eligible==second.actual.eligible
+    @test second.withdrawn.propagated==["b","d"]
+    independent=compare(["a","b"])
+    @test isempty(independent.additional) && independent.rank_only==independent.withdrawn
+    @test offers==copies
+    pop!(offers)
+    vote=compare(["a"])
+    @test vote.rank_only.changed_command && vote.withdrawn.changed_question
+    @test vote.withdrawn.changed_candidates && !vote.rank_only.changed_candidates
+    offers[1]=merge(plain,(;action=probe.action))
+    same=compare(["a"])
+    @test same.withdrawn.changed_question && !same.withdrawn.changed_command
+    protected=compare(["a","b","c"];ctx=merge(context,(fresh=true,)))
+    @test protected.actual.coverage_start && !protected.rank_only.changed_question
+    haskey(ENV,"TDDE_PERMUTATION_ROUTES") && write(ENV["TDDE_PERMUTATION_ROUTES"],T.JSON.json(rows))
+end

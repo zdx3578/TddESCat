@@ -3315,11 +3315,17 @@ class Fairness:
         continued.update(revision_continuations(offers, expected | continued, arb.get("revision_service_version", 1)))
         verify(continued==set(arb.get("branch_continuations",())), "A verified branch continuation lost its service slot")
         expected.update(continued)
-        if not (continued or arb.get("history_continuations") or any(
-                p["question"] in expected and (p["control"] or p["source"] == "repeat_confirmation")
-                for p in offers)):
-            expected.update(p["question"] for p in offers if "endpoint_repetition" in p or
+        early_allowed=not (continued or arb.get("history_continuations") or any(
+            p["question"] in expected and (p["control"] or p["source"] == "repeat_confirmation") for p in offers))
+        if early_allowed:
+            expected.update(p["question"] for p in offers if "endpoint_repetition" in p)
+        if "permutation_route" in arb:
+            from scripts.v21_permutation_routes import check_routes
+            check_routes(arb, offers, expected, active)
+        if early_allowed:
+            expected.update(p["question"] for p in offers if
                             (p.get("permutation_probe") or {}).get("purpose") in ("test_composition", "seek_uncovered_site"))
+        expected.update(arb.get("history_starts", ()))
         expected.update(priority)
         aliases=[p for p in offers if "scientific_question" in p]
         def vote_domain(p):

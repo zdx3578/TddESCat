@@ -98,6 +98,9 @@ def audited_action(event, prior, decision, prediction, check, facts, questions, 
         window_construction_request=decision.get("window_construction_request"),
         window_construction_feedback=check.get("window_construction_feedback"),
         window_history_routing_version=arbitration.get("window_history_routing_version",1),
+        **({"permutation_visits": [r["visit"] for r in
+                (arbitration["permutation_route"][k] for k in ("actual", "rank_only", "withdrawn")) if r["visit"]]}
+           if "permutation_route" in arbitration else {}),
         window_history_review=arbitration.get("window_history_review"),
         window_history_wait=history_wait,
         window_history_feedback=check.get("window_history_feedback"),

@@ -188,6 +188,44 @@ def prospective_history_offer(offer):
     return {}
 
 
+def frozen_spatial_priority(arbitration, offered, ranked, history, *, check=True):
+    version=arbitration.get("spatial_start_version",0)
+    visual=set(arbitration.get("visual_continuations",()))
+    other=set(arbitration.get("branch_continuations",()))-visual
+
+    def starts(p):
+        if p["source"]!="spatial" or p.get("control") or "visual_continuation" in p:
+            return False
+        subject=p.get("subject") or []
+        if len(subject)<2 or subject[1] is None:
+            return False
+        if p["reason"]=="test_unbound_spatial_action":
+            return len(subject)==3 and subject[2] is not None
+        return p["reason"] in ("experiment_on_unknown_visual_effect","experiment_on_contact_relation")
+
+    launch={p["question"] for p in offered if starts(p)} if version and not (history or visual or other) else set()
+    if not (visual or launch):
+        if check and arbitration.get("spatial_starts",[])!=[]:
+            raise ValueError("Unexpected spatial experiment start")
+        return history
+    commands=[p["action"] for p in offered if p["question"] in (visual or launch)]
+    retries={p["contact_retry"]["before"] for p in offered if p["question"] in (visual or launch)
+             and "contact_retry" in p and version>=2}
+
+    def explicit_control(p):
+        if p["source"]=="repeat_confirmation":
+            return not any(p.get("subject")==[event,"reproduce_response","sequential"] for event in retries)
+        return (p.get("control",False) and
+               (p["source"]!="base" or p.get("conditional_control") or "receipt_goal" in p))
+
+    conflict=any(p["question"] in ranked and p["action"] not in commands and explicit_control(p) for p in offered)
+    if conflict:
+        launch.clear()
+    if check and (arbitration.get("spatial_starts",[])!=sorted(launch) or not launch<=ranked):
+        raise ValueError("Spatial experiment start disagrees with the ready public round")
+    return history or ((visual or launch) if not other and not conflict else set())
+
+
 def frozen_history_priority(arbitration):
     offered=[p for p in arbitration["candidates"] if p.get("ready",True)]
     ready=set(arbitration["ready"])
@@ -214,40 +252,7 @@ def frozen_history_priority(arbitration):
         raise ValueError("Unknown or incomplete spatial experiment start contract")
 
     def service_priority(history):
-        visual=set(arbitration.get("visual_continuations",()))
-        other=set(arbitration.get("branch_continuations",()))-visual
-
-        def starts(p):
-            if p["source"]!="spatial" or p.get("control") or "visual_continuation" in p:
-                return False
-            subject=p.get("subject") or []
-            if len(subject)<2 or subject[1] is None:
-                return False
-            if p["reason"]=="test_unbound_spatial_action":
-                return len(subject)==3 and subject[2] is not None
-            return p["reason"] in ("experiment_on_unknown_visual_effect","experiment_on_contact_relation")
-
-        launch={p["question"] for p in offered if starts(p)} if version and not (history or visual or other) else set()
-        if not (visual or launch):
-            if arbitration.get("spatial_starts",[])!=[]:
-                raise ValueError("Unexpected spatial experiment start")
-            return history
-        commands=[p["action"] for p in offered if p["question"] in (visual or launch)]
-        retries={p["contact_retry"]["before"] for p in offered if p["question"] in (visual or launch)
-                 and "contact_retry" in p and version>=2}
-
-        def explicit_control(p):
-            if p["source"]=="repeat_confirmation":
-                return not any(p.get("subject")==[event,"reproduce_response","sequential"] for event in retries)
-            return (p.get("control",False) and
-                   (p["source"]!="base" or p.get("conditional_control") or "receipt_goal" in p))
-
-        conflict=any(p["question"] in ranked and p["action"] not in commands and explicit_control(p) for p in offered)
-        if conflict:
-            launch.clear()
-        if arbitration.get("spatial_starts",[])!=sorted(launch) or not launch<=ranked:
-            raise ValueError("Spatial experiment start disagrees with the ready public round")
-        return history or ((visual or launch) if not other and not conflict else set())
+        return frozen_spatial_priority(arbitration,offered,ranked,history)
 
     review=arbitration.get("window_history_review")
     waiting=arbitration.get("window_history_wait")
@@ -989,7 +994,8 @@ def experiment_deadline_report(schedule, group, choice, ready):
                 due=list(map(list, schedule["due"])), turn=schedule["turn"], rotation=schedule["rotation"], rows=rows)
 
 
-def frozen_offer_ranking(offers, ready, index, *, priority=(), compatible=False, arbitration=None, check_report=False):
+def frozen_offer_ranking(offers, ready, index, *, priority=(), compatible=False, arbitration=None, check_report=False,
+                         prefer_permutation=True, trace=None):
     groups = {}
     for p in offers:
         action = p["action"]
@@ -1044,7 +1050,7 @@ def frozen_offer_ranking(offers, ready, index, *, priority=(), compatible=False,
             elif not ((arbitration or {}).get("branch_continuations")
                       or (arbitration or {}).get("history_continuations")):
                 tests = [p for p in eligible_round if "endpoint_repetition" in p]
-                if not tests:
+                if not tests and prefer_permutation:
                     tests = [p for p in eligible_round if "permutation_probe" in p]
                     if tests:
                         experiment = "permutation_probe", "permutation_experiment"
@@ -1195,6 +1201,8 @@ def frozen_offer_ranking(offers, ready, index, *, priority=(), compatible=False,
                         changed_question=selected["question"] != alternative["question"])
         if json.dumps(routing, sort_keys=True) != json.dumps(expected, sort_keys=True):
             raise ValueError("Control priority changed its frozen alternative or selected command")
+    if trace is not None:
+        trace["deadline"] = experiment_deadline_report(schedule, groups[winner], leaders[winner], ready) if schedule else None
     return leaders[winner], scope, counts
 
 
