@@ -146,6 +146,9 @@ def checked_lift_scope(problem, legal, domains):
         roots = children[step["label"]]
     enabled = {r["state"]: set(map(tuple, r["actions"])) for r in proof["enabled"]}
     allowed, mapping = commands(scope["allowed"]), commands(scope["mapping"])
+    if scope.get("task_domain"):
+        from scripts.v21_lift_trajectories import check_realizations
+        check_realizations(problem, enabled, allowed, mapping, successor)
     require(roots == legal.keys() == mapping.keys() == allowed.keys()
             and all(domains[s] == enabled[s] & allowed[s] and legal[s] == domains[s] & mapping[s] for s in roots),
             "changed realization or allowed intervention")
@@ -160,14 +163,28 @@ def checked_lift_family(problem):
             and list(scope) == members and all(legal[s] <= scope[s] for s in members)
             and not set.intersection(*legal.values()), "changed belief or intervention scope")
     if problem["version"] == 2:
-        from scripts.v21_lift_successors import check_after, guarded_solver
+        from scripts.v21_lift_successors import guarded_solver
         successor = checked_lift_scope(problem, legal, scope)
         guard = guarded_solver(problem["scope"]["proof"], successor)
+    else:
+        successor = guard = None
     cores = verify_cores(problem, legal)
+    result = checked_probe_catalog(problem, members, scope, cores, successor, guard, semantic_digest(problem))
+    needed = (problem.get("scope", {}).get("trajectory_version") == 1 and not result
+              and problem["status"] == "closed" and all(len(c) > 1 for c in cores))
+    require(("trajectory" in problem) == needed, "missing or unsolicited delayed search")
+    if needed:
+        from scripts.v21_lift_trajectories import checked_trajectories
+        return checked_trajectories(problem, members, scope, successor, guard)
+    return result
+
+
+def checked_probe_catalog(problem, members, scope, cores, successor, guard, digest):
+    from scripts.v21_lift_successors import check_after
+
     remaining = set.intersection(*scope.values())
     ranking = []
     eligible = {}
-    digest = semantic_digest(problem)
     for p in problem["probes"]:
         action = tuple(p["action"])
         require(action in remaining, "undeclared or repeated experiment")
@@ -210,15 +227,20 @@ def measured_work(row):
     return all(type(row.get(k)) is int and row[k] >= 0 for k in ("elapsed_ns", "allocated"))
 
 
+def probe_key(row, name="action"):
+    action = tuple(row[name])
+    return (row["route"], action) if "route" in row else action
+
+
 def checked_lift_review(review, q, alternatives):
     """Match the same-problem reachability census before comparing any ballot."""
     rows = review["alternatives"]
     require(review["problem"] == semantic_digest(q) and
-            [tuple(r["command"]) for r in rows] == list(alternatives), "incomplete reachability census")
-    direct = not q["scope"]["prefix"]
-    selected = None
+            [probe_key(r, "command") for r in rows] == list(alternatives), "incomplete reachability census")
+    direct = not q["scope"]["prefix"] and "trajectory" not in q
+    selected = selected_route = None
     for row in rows:
-        command = tuple(row["command"])
+        command = probe_key(row, "command")
         marker, support = alternatives[command]
         require(measured_work(row) and row["reads"] == len(support)
                 and row["target"] in (1, marker["members"][0]), "unbound reachability price or probe")
@@ -230,12 +252,16 @@ def checked_lift_review(review, q, alternatives):
                  and row["first"] == row["command"]) or
                 (not direct and row["status"] == "policy" and type(row["preparation_rank"]) is int
                  and row["preparation_rank"] > 0)), "changed experiment preparation")
+            if "route" in row:
+                require(row["first"] == marker["trail"][0]["action"]
+                        and row["preparation_rank"] == len(marker["trail"]), "unbound delayed first action")
             if selected is None:
-                selected = row["command"]
+                selected, selected_route = row["command"], row.get("route")
         else:
             require(row["first"] is None and row["preparation_rank"] is None,
                     "unadmitted trial claimed a dispatch")
-    require(review["selected"] == selected, "inferior or ineligible reachable probe")
+    require(review["selected"] == selected and review.get("route") == selected_route,
+            "inferior or ineligible reachable probe")
     return selected
 
 
@@ -274,7 +300,8 @@ def checked_lift_dispatch(decision, event, *, cursors=None):
         require(ref in origins, "review unrelated to current goal")
         goal, q = origins[ref]
         action = checked_lift_review(review, q, problems[goal, ref])
-        require(selected.setdefault(ref, action) == action, "inconsistent reachability on one prefix")
+        binding = (action, review.get("route"))
+        require(selected.setdefault(ref, binding) == binding, "inconsistent reachability on one prefix")
     offered = {}
     for candidate in (decision.get("task_arbitration") or {}).get("candidates", ()):
         if "lift_probe" not in candidate:
@@ -296,8 +323,9 @@ def checked_lift_dispatch(decision, event, *, cursors=None):
         if tag.get("previous") is None:
             origin = problems.get((candidate["subject"][0], marker["problem"]), {})
             if marker["version"] == 2:
-                require(selected.get(marker["problem"]) == marker["action"], "missing authorized reachability review")
-            require(tuple(marker["action"]) in origin and origin[tuple(marker["action"])][0] == marker,
+                require(selected.get(marker["problem"]) == (marker["action"], marker.get("route")),
+                        "missing authorized reachability review")
+            require(probe_key(marker) in origin and origin[probe_key(marker)][0] == marker,
                     "candidate outside its frozen problem")
         record = marker, tag, use, physical
         require(offered.setdefault(candidate["question"], record) == record, "inconsistent duplicate offer")
@@ -320,8 +348,11 @@ def checked_lift_dispatch(decision, event, *, cursors=None):
     if note.get("preparation_previous") is not None:
         return  # checked_projected_continuations rebinds the original marker.
     declared = problems.get((note["goal"]["definition"], probe["problem"]), {})
-    require(tuple(probe["action"]) in declared, "lost the original obligation")
-    marker, rows = declared[tuple(probe["action"])]
+    require(probe_key(probe) in declared, "lost the original obligation")
+    marker, rows = declared[probe_key(probe)]
+    if "route" in probe:
+        from scripts.v21_lift_trajectories import check_paid_trail
+        check_paid_trail(probe, note.get("preparation"))
     require(probe == marker and len(rows) == len(note["comparisons"]), "changed group size")
     for support, comparison in zip(rows, note["comparisons"], strict=True):
         require(support["state"] == comparison["state"] and comparison["complete"] is True

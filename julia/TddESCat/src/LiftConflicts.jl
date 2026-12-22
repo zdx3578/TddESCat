@@ -1,4 +1,5 @@
 include("LiftSuccessors.jl")
+include("LiftTrajectories.jl")
 
 # A lifted command is admissible only on the intersection of the
 # per-state realizations of the abstract operation. A diagnostic command
@@ -62,7 +63,7 @@ function lift_probe_family(model,choices,token,interventions;limit=128,context=n
     source=slot=resume=scope=nothing
     if !isnothing(context)
         slot=semantic_hash((;context.target,token,states))
-        scope=context.scope()
+        scope=merge(context.scope(),(trajectory_version=1,))
         source=semantic_hash(parse_json(JSON.json((;slot,scope))))
         prior=get(context.cursors,slot,nothing)
         if !isnothing(prior) && prior["body"]["identity"]==lift_choice_identity(choices,states,source)
@@ -85,7 +86,9 @@ function lift_probe_family(model,choices,token,interventions;limit=128,context=n
     result=(;version=1,token,inputs,domains,family.status,family.examined,family.cores,probes)
     isnothing(context) && return result
     search=(;slot,limit,family.slices,family.cursor,family.identity)
-    return merge(result,(;version=2,scope,search))
+    ready=merge(result,(;version=2,scope,search))
+    future=future_lift_distinctions(model,family,interventions,probes,scope)
+    return isnothing(future) ? ready : merge(ready,(trajectory=future,))
 end
 
 # A proposal is speculative until the command is confirmed. The exact
@@ -115,21 +118,31 @@ end
 # Bind the discharged task separately from the actually dispatched
 # command. Preparation can take several receipts and must keep this ID.
 function lift_experiments(problem)
-    any(p->p.usable,problem.probes) || return NamedTuple[]
+    routes=get(problem,:trajectory,nothing)
+    any(p->p.usable,problem.probes) || !isnothing(routes) && routes.status==:separable || return NamedTuple[]
     digest=semantic_hash(parse_json(JSON.json(problem)))
-    members=[r.state for r in problem.inputs]
-    length(members)>2 || error("Joint probe needs a group")
-    cores=[r.core for r in problem.cores]
-    function witness(p)
+    origin=[r.state for r in problem.inputs]
+    length(origin)>2 || error("Joint probe needs a group")
+    function witness(p,route=nothing)
+        members=isnothing(route) ? origin : route.states
+        cores=[r.core for r in (isnothing(route) ? problem.cores : route.cores)]
         marker=Dict{String,Any}("version"=>problem.version,"problem"=>digest,"members"=>members,
             "cores"=>cores,"action"=>p.action,"worst"=>p.worst,"best"=>p.best,"unread"=>p.unread)
         if problem.version>=2
             marker["after"]=parse_json(JSON.json(p.after))
             marker["versions"]=copy(problem.scope.proof.versions)
         end
+        if !isnothing(route)
+            marker["route"]=route.index
+            marker["trail"]=parse_json(JSON.json([problem.scope.prefix;route.path]))
+            marker["origin"]=origin
+        end
         return (;state=members[1],other=members[2],p.action,p.support,lift_probe=marker)
     end
-    return [witness(p) for p in problem.probes if p.usable]
+    isnothing(routes) && return [witness(p) for p in problem.probes if p.usable]
+    candidates=[(;route,p) for route in routes.tested for p in route.probes if p.usable]
+    sort!(candidates;by=c->future_lift_order(c.route,c.p),alg=Base.Sort.MergeSort)
+    return [witness(c.p,c.route) for c in candidates]
 end
 
 function matching_lift_outcomes(support,comparisons)

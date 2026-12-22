@@ -1627,7 +1627,8 @@ function experiment_reachability(projection,target;depth=nothing,receipt_census=
     target==1 && !prepare_comparison && isnothing(delayed) && return (;status="achieved",proof=nothing)
     goal=prepare_comparison ? Set(comparison.belief) : Set([target])
     census_cache=Dict{Tuple{Int,ConcreteAction},Union{Nothing,Vector{NamedTuple}}}()
-    plan(m)=isnothing(delayed) ? solve_policy(m,projection.roots,goal;abstract=false,depth,prepare_comparison) :
+    plan(m)=hasproperty(comparison,:trail) ? joint_experiment_route(m,projection.roots,comparison,depth) :
+        isnothing(delayed) ? solve_policy(m,projection.roots,goal;abstract=false,depth,prepare_comparison) :
         delayed_route(m,projection.roots,target,depth,delayed)
     route=plan(model)
     while !isnothing(route.policy)
@@ -1866,7 +1867,7 @@ function abstraction_experiment(projection,decision,goal;knowledge=nothing,obs=n
         delayed=get(witness,:delayed,nothing)
         conflict=hasproperty(witness,:problem)
         group=!isnothing(joint) && joint["version"]>=2
-        direct=group && Set(states)==projection.roots
+        direct=group && !haskey(joint,"route") && Set(states)==projection.roots
         function blocked(reason)
             push!(reachability,(question=joint["problem"],target=witness.state,command=witness.action,status=reason))
             return nothing
@@ -1986,6 +1987,9 @@ function abstraction_experiment(projection,decision,goal;knowledge=nothing,obs=n
             note["policy_conflict_probe"]=witness
         end
         comparison=prepared ? witness : group && !direct ? (;belief=sort(collect(states)),witness.action) : nothing
+        if group && haskey(joint,"route")
+            comparison=merge(comparison,(trail=joint["trail"],))
+        end
         offer=abstraction_experiment_offer(projection,decision,target,note,reachability;remaining,receipt_census,game,
             comparison,delayed)
         isnothing(offer) || attach_scene_method!(offer.note,knowledge,decision,obs)
@@ -2018,13 +2022,16 @@ function abstraction_experiment(projection,decision,goal;knowledge=nothing,obs=n
             end
             proof=isnothing(offered) ? nothing : get(offered.note,"preparation",nothing)
             rank=isnothing(proof) ? nothing : first(proof["nodes"])["rank"]
-            push!(alternatives,(;last(reachability)...,available=!isnothing(offered),preparation_rank=rank,
+            route=haskey(other,"route") ? (route=other["route"],) : (;)
+            push!(alternatives,(;last(reachability)...,route...,available=!isnothing(offered),preparation_rank=rank,
                 first=isnothing(offered) ? nothing : action_key(offered.item.action),reads=length(trial.support),
                 elapsed_ns=compression_ns(cost),allocated=cost.bytes))
             i+=1
         end
         if hasproperty(decision,:lift_reviews)
-            push!(decision.lift_reviews,(problem=marker["problem"],alternatives,
+            path=haskey(marker,"route") ?
+                (route=isnothing(first_ready) ? nothing : first_ready.note["lift_probe"]["route"],) : (;)
+            push!(decision.lift_reviews,(;problem=marker["problem"],alternatives,path...,
                 selected=isnothing(first_ready) ? nothing : first_ready.note["command"]))
         end
         isnothing(first_ready) || return first_ready

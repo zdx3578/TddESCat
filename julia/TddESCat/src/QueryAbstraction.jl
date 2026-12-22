@@ -911,7 +911,16 @@ function lift_abstract_policy(model::PlanningModel{S,A,O},view,node,belief;on_re
                     allowed=[(;state,commands=sort!(collect(get(interventions,state,Set{A}()));by=repr)) for state in states]
                     wire=lift_context.proof()
                     proof=merge(wire,(versions=copy(wire.versions),))
-                    (;lift_context.target,prefix,mapping,allowed,proof)
+                    base=(;lift_context.target,prefix,mapping,allowed,proof,task_domain=!isnothing(certificate))
+                    isnothing(certificate) && return base
+                    ordered=sort!(collect(certificate.state_scope);by=repr)
+                    classes=[(;state=s,cell=view.alpha[s],
+                        public=sort!(unique([view.labels[o] for o in model.observations[s]]);by=repr),
+                        queries=[q[s] for q in certificate.query_scope]) for s in ordered]
+                    special=[(;state=s,action=a,t.kind,t.weights) for s in ordered
+                        for a in sort!(collect(interventions[s]);by=repr) for t in (transition_view(model,s,a),)
+                        if t.kind!=:sufficient || !isnothing(t.weights)]
+                    merge(base,(;classes,special))
                 end
                 (;lift_context.target,lift_context.cursors,scope)
             end
