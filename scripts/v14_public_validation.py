@@ -13369,6 +13369,9 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
     effect_read_grouping=closure_session.get("effect_read_grouping_version",0)==1
     action_object_version=closure_session.get("action_object_contract_version",0)
     stability_version=stability_contract(closure_session)
+    from scripts.v21_command_domains import CommandDomains
+    command_domains = CommandDomains() if (stability_version and closure_session.get("control_routing_version") == 1
+        and closure_session.get("scoped_use_version", 0) in (3, 4) and not closure_session["frozen"]) else None
     sequence_phase_version=closure_session.get("sequence_phase_dependency_version",0)
     if type(sequence_phase_version) is not int or sequence_phase_version not in (0,1):
         raise ValueError("Unsupported sequence phase dependency version")
@@ -13799,7 +13802,9 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
             if relation.get("public_outcome"):
                 observe_outcome(slot_sources, relation["public_outcome"], event, receipt)
             raw_context = response_context(prior)
-            click_trace=checked_click_binding(decision,check,event,prior,response,required=click_binding_version==1)
+            click_grid = {} if command_domains is not None else None
+            click_trace=checked_click_binding(decision,check,event,prior,response,required=click_binding_version==1,
+                                              grid_report=click_grid)
             if click_trace is not None:
                 kind=click_trace["selected"]["kind"]
                 click_coordinates[kind].add((raw_context,*click_trace["selected"]["point"]))
@@ -13967,9 +13972,10 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
                 preparation_version=preparation_version)
             joint_methods.verify(closure_session, decision, check, event, prior, previous[0]["action"],
                                  control_groups, raw_dispatch=raw_dispatch)
+            opportunities = None
             if check_control_routing(closure_session, arbitration, raw_dispatch):
                 from scripts.v20_control import checked_action_opportunities
-                checked_action_opportunities(decision, event, prior)
+                opportunities = checked_action_opportunities(decision, event, prior)
             joint_contract = arbitration.get("joint_distinction_version", 0)
             if (type(joint_contract) is not int
                     or joint_contract != (joint_version if arbitration.get("action_comparison_version") else 0)):
@@ -14528,6 +14534,9 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
                 record_query_consumers(public, accounting, event, prior, decision, check, prediction)
             checked_controls = scoped_controls if scoped_controls is not None else (
                 {} if scoped_control is None else {scoped_control["receipt"]["question"]: scoped_control})
+            if command_domains is not None:
+                command_domains.observe(decision, check, event, prior, opportunities, control_groups,
+                                        checked_controls, click_grid, ranked_control)
             distinctions.control(event, decision, checked_controls)
             distinctions.numeric(numeric_guards)
             distinctions.history(event, decision, history_input, history_transfers, verified_questions)
@@ -14688,6 +14697,7 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
         "construction_uses":construction_uses,
         **({"scoped_uses": scoped_audit.report()} if closure_session.get("scoped_use_version", 0) >= 2 else {}),
         **({"dispatch_inventory": inventory.report(closure_verdicts)} if inventory is not None else {}),
+        **({"command_domains": command_domains.report(len(paths)-reset_count)} if command_domains is not None else {}),
         **({"phase_partitions": partitions} if closure_session.get("phase_partition_version", 0) else {}),
         **({"unclaimed": dict(observation_audit.stats)} if closure_session.get("unclaimed_version", 0) else {}),
         **({"regulation_research": dict(response_operator.monitor.research.counts)}
@@ -14966,6 +14976,8 @@ def summarize_capture(root, identity, result, public, audited):
         "dispatch_sources": audited["dispatch_sources"], "cross_level_revisions": audited["P45_confirmed_revisions"],
         "obligation_ledger": audited["P46_current_ledger"], "coverage": audited["action_parameter_reach"]}
 
+    if "command_domains" in audited:
+        summary["command_domains"] = audited["command_domains"]
     if any(step.get("contexts") for step in audited.get("recursive_discovery", ())):
         from scripts.v19_context import experiment_report
         summary["context_experiments"] = experiment_report(audited["recursive_discovery"])
