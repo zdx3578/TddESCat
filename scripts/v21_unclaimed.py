@@ -28,6 +28,10 @@ def answer(spec, prior, response, event, alternatives):
     x, y = spec["point"]
     if prior["frame"][-1][y][x] != spec["ink"]:
         raise ValueError("Reading used a different public input")
+    if spec["kind"] == "role_destination":
+        hits = [i for i, shape in enumerate(spec["attribute"]["targets"], 1)
+                if visible(response["frame"][-1], shape)]
+        return None if not hits else hits[0] if len(hits) == 1 else 0
     if spec["kind"] == "identity":
         return int(spec["attribute"] in alternatives)
     frames = response["frame"]
@@ -104,6 +108,15 @@ def omissions(prior, response, event, decision, check):
             result["unknown"].append("missing_role_anchor")
         else:
             propose("identity", *point, -1, name, "unresolved_role")
+    if decision.get("unclaimed_version", 0) >= 2:
+        from scripts.v21_role_interfaces import role_questions
+        for q in role_questions(evidence, event, prior, response):
+            spec = q["spec"]
+            if answer(spec, prior, response, event, evidence["alternatives"]) != 0:
+                raise ValueError("Missing witnessed ambiguity")
+            key = digest(dict(domain=domain(prior), command=action_key(action), spec=spec))
+            result["rows"].append(dict(scope=key, spec=spec, answer=0, rival=1,
+                                       cause="competing_role_destinations"))
     result["rows"].sort(key=lambda r: r["scope"])
     return result
 
@@ -131,6 +144,11 @@ def partition_read(rows, current):
     return sorted(k for k, _ in solutions), predictions.pop()
 
 
+def visible(frame, cells):
+    from scripts.v14_public_validation import has_public_component
+    return has_public_component(frame, set(map(tuple, cells)))
+
+
 def reader(rows, screen, before):
     rows = sorted(rows, key=lambda row: (row["sequence"], row["id"]))
     source = rows[0]
@@ -138,6 +156,11 @@ def reader(rows, screen, before):
     current = contact(screen, spec)
     if current[0] != spec["ink"]:
         return None
+    if spec["kind"] == "role_destination":
+        origins = spec["attribute"]["origins"]
+        if (not visible(screen.pixels, origins[0]) or
+                any(visible(screen.pixels, s) for s in origins[1:] + spec["attribute"]["targets"])):
+            return None
     target, keys, mode = source["answer"], [], "repeat"
     if any(r["answer"] != target for r in rows):
         proof = partition_read(rows, current)
@@ -214,7 +237,7 @@ class ObservationAudit:
         version = session.get("unclaimed_version", 0)
         offers = (decision.get("task_arbitration") or {}).get("candidates", ())
         contracts = decision.get("question_contracts", ())
-        if type(version) is not int or version not in (0, 1) or decision.get("unclaimed_version", 0) != version:
+        if type(version) is not int or version not in (0, 1, 2) or decision.get("unclaimed_version", 0) != version:
             raise ValueError("Invalid observation protocol")
         if not version:
             if ("unclaimed" in check or "observation_forecast" in decision

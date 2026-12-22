@@ -1,13 +1,43 @@
 # Late settlement of omissions. Distinguish an exposed pixel from a joint
 # question about it, and a repeatable observation from a cause or a policy.
-const UNCLAIMED_VERSION=1
+const UNCLAIMED_VERSION=2
+
+# Every stored shape was a connected component in the source. A later
+# superset at the same cells must not silently rebind a merged object.
+function role_visible(frame,shape)
+    all(cell->frame[cell[2]+1,cell[1]+1]==cell[3],shape) || return false
+    cells=Set((c[1],c[2]) for c in shape)
+    for (x,y,c) in shape, (dx,dy) in FOUR_NEIGHBORS
+        u,v=x+dx,y+dy
+        checkbounds(Bool,frame,v+1,u+1) && frame[v+1,u+1]==c && (u,v) ∉ cells && return false
+    end
+    return true
+end
+
+function role_probe_ready(frame,attribute)
+    origins=attribute["origins"]
+    return role_visible(frame,first(origins)) &&
+        !any(shape->role_visible(frame,shape),Iterators.drop(origins,1)) &&
+        !any(shape->role_visible(frame,shape),attribute["targets"])
+end
 
 function observation_answer(spec,before,after,pattern,alternatives)
     pattern.boundary==:continuous && all(w->w.alignment==:aligned,pattern.windows) || return nothing
     x,y=spec.point
     value(frame)=Int(frame[y+1,x+1])
     value(last(before.frames))==spec.ink || error("Observation lost its bound public input")
-    if spec.kind=="identity"
+    if spec.kind=="role_destination"
+        # 0 denotes competing visible destinations. No destination in
+        # scope is unknown. A new singleton says nothing about the identity
+        # of the old cohort, nor does it grant control.
+        result=nothing
+        for (i,shape) in enumerate(spec.attribute["targets"])
+            role_visible(last(after.frames),shape) || continue
+            isnothing(result) || return 0
+            result=i
+        end
+        return result
+    elseif spec.kind=="identity"
         return Int(spec.attribute in alternatives)
     elseif spec.kind=="reversal"
         spec.phase+1<length(after.frames) || return nothing
@@ -23,7 +53,8 @@ end
 
 # One initial distinction per source type and colour transition. The rest
 # remain locatable by their exact event and are not assumed equivalent.
-function unclaimed_observations(before,after,event,pattern,claims,residual,alternatives,operator;isolated=false)
+function unclaimed_observations(before,after,event,pattern,claims,residual,alternatives,operator;
+        isolated=false,role_questions=())
     unknown=String[]
     rows=NamedTuple[]
     covered=Set{Pixel}()
@@ -98,6 +129,17 @@ function unclaimed_observations(before,after,event,pattern,claims,residual,alter
             request("identity",point,-1,name,"unresolved_role")
         end
     end
+    for q in role_questions
+        q.event==event["event_id"] && q.before==event["before_ref"] && q.action==action ||
+            error("Foreign role ambiguity")
+        spec=q.spec
+        all(s->role_visible(left,s),spec.attribute["origins"]) &&
+            all(s->role_visible(right,s),spec.attribute["targets"]) || error("Unobserved competing roles")
+        answer=observation_answer(spec,before,after,pattern,alternatives)
+        answer==0 || error("Single destination declared ambiguous")
+        scope=response_digest((;domain,command=action_key(action),spec))
+        push!(rows,(;scope,spec,answer,rival=1,cause="competing_role_destinations"))
+    end
     return (;rows=sort!(rows;by=r->r.scope),unknown,reused=sort!(unique!(reused)))
 end
 
@@ -145,6 +187,7 @@ function observation_reader(live,frame,before,action)
     spec=source.spec
     x,y=spec.point
     frame[y+1,x+1]==spec.ink || return nothing
+    spec.kind=="role_destination" && !role_probe_ready(frame,spec.attribute) && return nothing
     current=contact_readings(frame,(6,x,y))
     answer=source.answer
     keys=Vector{Int}[]
@@ -225,8 +268,11 @@ end
 
 function close_observations!(knowledge,obs,after,event,effects,readings,decision,check)
     feedback=something(check["public_relation_feedback"],(;))
+    isolated=haskey(decision,"isolated_probe")
+    role_questions=!isolated && get(decision,"unclaimed_version",0)>=2 &&
+        "competing_support_correspondences" in effects.alternatives ? competing_role_questions(effects) : ()
     missed=unclaimed_observations(obs,after,event,effects.pattern,get(feedback,:residual_questions,()),
-        effects.residual,effects.alternatives,get(decision,"response_operator",nothing);isolated=haskey(decision,"isolated_probe"))
+        effects.residual,effects.alternatives,get(decision,"response_operator",nothing);isolated,role_questions)
     group=check["coverage"]["confirmation_group"]
     answers=[(;r...,outside=!isnothing(group) && all(!isnothing,r.groups) && group ∉ r.groups)
         for r in readings]
@@ -238,8 +284,8 @@ end
 # including both sides of the observation. A pointer is never its own proof.
 function check_observation_record!(index,before,event,decision,recorded,expected,counts)
     version=get(decision,"unclaimed_version",0)
-    version isa Int && version in (0,UNCLAIMED_VERSION) &&
-        (version==UNCLAIMED_VERSION)==haskey(recorded,"unclaimed") ||
+    version isa Int && version in (0,1,UNCLAIMED_VERSION) &&
+        (version>0)==haskey(recorded,"unclaimed") ||
         error("Unversioned or missing observation settlement")
     version==0 && return
     data=recorded["unclaimed"]
@@ -248,6 +294,7 @@ function check_observation_record!(index,before,event,decision,recorded,expected
     for row in Iterators.flatten((data["answers"],data["missed"]["rows"]))
         isnothing(row["answer"]) && continue
         spec=row["spec"]
+        version<2 && spec["kind"]=="role_destination" && error("Unversioned role experiment")
         reading=(scope=row["scope"],spec=(kind=spec["kind"],point=Tuple(spec["point"]),phase=spec["phase"],
             attribute=spec["attribute"],ink=spec["ink"]),answer=row["answer"],rival=row["rival"])
         fact=observation_example(before,event,group,reading)

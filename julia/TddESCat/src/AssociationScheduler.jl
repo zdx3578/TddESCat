@@ -55,6 +55,12 @@ function learning_dispositions(store)
                 "termination_reason"=>get(assessment,"termination_reason",nothing),
                 "fixed_point"=>get(assessment,"fixed_point",false),
                 "needs_reinterpretation"=>(haskey(indexed,ref) || get(dispositions,ref,"pending_interpretation") != "compiled"))
+            for k in ("interface_failures","role_questions")
+                data=get(facts,k,nothing)
+                (isnothing(data) || !haskey(data,ref)) && continue
+                record[k]=data[ref]
+                record["needs_reinterpretation"]=true
+            end
             if !isnothing(previous) && previous["complete"]
                 error("Completed intervention was scheduled again")
             end

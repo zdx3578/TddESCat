@@ -135,12 +135,23 @@ function run_relation_diagram(graph,binding;invalid=())
 end
 
 function bound_effect_program(output,interfaces,joined,roles,terms)
-    joined.status==:bound && joined.binding.complete && length(joined.binding.rows)==1 ||
+    joined.status==:bound && joined.resolution==:closed_single && joined.binding.complete &&
+        length(joined.binding.rows)==1 && isnothing(joined.binding.cursor) ||
         throw(ArgumentError("Unresolved joint role assignment"))
     length(terms)==length(interfaces)==length(roles) || throw(ArgumentError("Lost an effect port"))
     inputs=Dict{Int,NamedTuple}()
+    binding=only(joined.binding.rows)
+    root="event-"*output.event_id
+    get(binding,root,nothing)==output.event_id &&
+        get(binding,"action-"*output.event_id,nothing)==semantic_hash(output.action) &&
+        get(binding,"state-"*output.before_id,nothing)==(output.before_id,output.frame_before) &&
+        get(binding,"state-"*output.event_id,nothing)==(output.event_id,output.frame_after) &&
+        get(binding,"public-prefix-through-"*output.before_id,nothing)==output.before_id ||
+        throw(ArgumentError("Substituted effect source"))
     for (c,(before,after)) in zip(interfaces,roles)
-        c.event=="event-"*output.event_id || throw(ArgumentError("Mixed effect roots"))
+        c.event==root && c.complete && any(row->all(k->haskey(binding,k) &&
+            order_binding_equal(row[k],binding[k]),keys(row)),c.rows) ||
+            throw(ArgumentError("Mixed effect roots or stale assignment"))
         for (index,ref) in ((before,c.before),(after,c.after))
             sort,phase=joined.types[ref]
             source=phase=="before" ? output.before_id : output.event_id
@@ -152,7 +163,6 @@ function bound_effect_program(output,interfaces,joined,roles,terms)
     graph=open_relation_program(terms,values(inputs),registry)
     lowered=lower_relation_program(graph,registry)
     render_term.(lowered)==render_term.(terms) || error("Changed ordered effect program")
-    binding=only(joined.binding.rows)
     original=run_relation_terms(terms,graph.ports,binding)
     diagram=run_relation_diagram(graph,binding)
     original.status==:value && original==diagram || error("Unfaithful effect diagram")

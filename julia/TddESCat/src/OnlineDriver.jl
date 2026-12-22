@@ -903,7 +903,7 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
         residual_observations=residual_omission_experiments ? knowledge.constructions.residual_omission_observations : nothing
         prepared_residual=residual_preparations && !isnothing(exploration_frontier) ?
             terminal_residual_omission_route(exploration_frontier,relations,obs,rec.before_ref) : nothing
-        observe_omissions=relation_tasks && get(session_contract,"unclaimed_version",0)==UNCLAIMED_VERSION
+        observe_omissions=relation_tasks && get(session_contract,"unclaimed_version",0) in (1,UNCLAIMED_VERSION)
         observation_readers=observe_omissions ? pending_observations(knowledge.dependencies,obs,rec.before_ref) : ()
         open_questions = relation_tasks ? open_effect_questions(decision,knowledge.query_feedback;
             residual_observations,prepared_residual,control_validation,confirmation_groups=confirmations.seen,confirmation,

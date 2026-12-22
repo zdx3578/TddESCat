@@ -33,12 +33,21 @@ using Test, TddESCat
                 pattern=T.receipt_pattern(previous,entry)
                 e=check["evidence"]
                 effects=(;pattern,residual=Tuple.(e["residual"]),alternatives=String.(e["alternatives"]))
+                if get(run,"role_questions",false)
+                    decision["unclaimed_version"]=2
+                    delta=Dict{String,Any}(e["public_delta"])
+                    if haskey(delta,"competing_supports")
+                        delta["competing_supports"]=[T.ColorCell[Tuple(cell) for cell in s] for s in delta["competing_supports"]]
+                    end
+                    effects=merge(effects,(event_id=event["event_id"],before_id=event["before_ref"],
+                        action=event["action"],public_delta=delta))
+                end
                 readings=T.read_observation_probes((),selection,obs,entry.observation,event,pattern,effects.alternatives)
                 recorded=T.close_observations!(bank,obs,entry.observation,event,effects,readings,decision,check)
                 @test T.parse_json(T.JSON.json(recorded))==row["expected"]
                 check["unclaimed"]=row["expected"]
                 counts=Dict{String,Int}()
-                T.check_observation_record!(bank.dependencies,obs,event,Dict("unclaimed_version"=>1),check,
+                T.check_observation_record!(bank.dependencies,obs,event,Dict("unclaimed_version"=>get(decision,"unclaimed_version",1)),check,
                     Set{String}(),counts)
                 @test sum(values(counts);init=0)==length(recorded.fresh)
             end

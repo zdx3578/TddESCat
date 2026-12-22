@@ -14,7 +14,7 @@ using Test,TddESCat
             @test length(binding["open_program"].graph.outputs)==length(binding["effects"])
             @test id=="effects-"*binding["event_ref"]
         end
-        push!(results,(;public,bindings=observed.bindings))
+        push!(results,(;public,bindings=observed.bindings,observed.role_questions,observed.interface_failures))
     end
     @test !isempty(results) && any(r->any(b->length(b["effects"])>1,values(r.bindings)),results)
     T.atomic_json(first(ARGS),results)

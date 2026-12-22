@@ -659,6 +659,49 @@ function observed_effect_interfaces(output)
     return interfaces
 end
 
+# Only one source role per competing template is selected for a first
+# experiment. Its post-state alternatives are actual observed endpoints,
+# not a factorial enumeration of possible object permutations.
+function competing_role_questions(output)
+    supports=get(output.public_delta,"competing_supports",nothing)
+    isnothing(supports) && return NamedTuple[]
+    "competing_support_correspondences" in output.alternatives ||
+        error("Missing ambiguity behind competing supports")
+    questions=NamedTuple[]
+    by_template=group_by_shape(supports)
+    for template in sort!(collect(keys(by_template)))
+        members=by_template[template]
+        n=length(members)÷2
+        n>=2 && 2*n==length(members) && allunique(members) ||
+            error("Broken competing support partition")
+        # observed_effects appends departed then arrived, once per template.
+        prior=sort(members[1:n])
+        targets=sort(members[n+1:end])
+        subject=first(prior)
+        event="event-"*output.event_id
+        pre,post="source","destination"
+        ref="unresolved-"*semantic_hash([output.event_id,template])
+        ports=[(ref=event,sort="Event",phase="event"),(ref=pre,sort="RoleBefore",phase="before"),
+            (ref=post,sort="RoleAfter",phase="after")]
+        anchor_hash=semantic_hash(subject)
+        rows=[Dict(event=>output.event_id,pre=>anchor_hash,post=>semantic_hash(shape)) for shape in targets]
+        # The visible locations are real. Persistence of the object itself
+        # remains open, so no member of this relation is a learned transition.
+        contract=(;ref,event,before=pre,after=post,ports,incidence=[(event,pre),(pre,post)],rows,complete=false)
+        joined=join_effect_roles([contract])
+        result=role_distinctions(joined)
+        result.status==:ambiguous && result.basis==[post] && result.cases==n ||
+            error("Competing role alternatives collapsed")
+        cells(shape)=[Int[x,y,c] for (x,y,c) in shape]
+        attribute=Dict("origins"=>cells.(prior),"targets"=>cells.(targets))
+        x,y,c=first(subject)
+        spec=(kind="role_destination",point=(x,y),phase=-1,attribute,ink=Int(c))
+        push!(questions,(;ref,event=output.event_id,before=output.before_id,action=output.action,
+            result,spec,wake="source_without_competitors"))
+    end
+    return questions
+end
+
 function registered_pattern(wire)
     kind=wire["kind"]
     kind=="Param" && return Parameter(wire["index"])
@@ -669,7 +712,8 @@ function registered_pattern(wire)
 end
 
 function relation_corpus(pairs; previous_signature=nothing, observations=Dict{String,PublicEffects}(),
-        library=nothing, prior_constructions=(), residual_proofs=Dict())
+        library=nothing, prior_constructions=(), residual_proofs=Dict(),
+        interface_reader=observed_effect_interfaces)
     programs = String[]
     origins = Dict{String,Any}[]
     bindings = Dict{String,Any}()
@@ -678,6 +722,7 @@ function relation_corpus(pairs; previous_signature=nothing, observations=Dict{St
     compiled = []
     dispositions = Dict{String,String}()
     interface_failures = Dict{String,Any}()
+    role_questions = Dict{String,Vector{NamedTuple}}()
     values = Set(-64:64)
     for output in observed, effect in output.effects, value in effect.values
         if effect.family in (:count,:measurement)
@@ -758,6 +803,8 @@ function relation_corpus(pairs; previous_signature=nothing, observations=Dict{St
             questions=transient_residual_queries(before,after,output)
             isempty(questions) || (indexed_questions[output.event_id]=questions)
         end
+        competing=competing_role_questions(output)
+        isempty(competing) || (role_questions[output.event_id]=competing)
         available=[filter(v->all(e->e ∉ remaining,v.sources),historical);schemas]
         delete!(remaining,output.event_id)
         if isempty(output.effects)
@@ -771,12 +818,12 @@ function relation_corpus(pairs; previous_signature=nothing, observations=Dict{St
                 "ambiguous_scene_transform" : "unresolved_effect_queries"
             continue
         end
-        interfaces = observed_effect_interfaces(output)
+        interfaces = interface_reader(output)
         joined = join_effect_roles(interfaces)
         if joined.status != :bound
             dispositions[output.event_id] = "unresolved_effect_interfaces"
-            interface_failures[output.event_id] = Dict("event"=>output.event_id,"status"=>string(joined.status),
-                "witness"=>joined.conflict,"scopes"=>[c.ref for c in interfaces])
+            interface_failures[output.event_id] = Dict("event"=>output.event_id,"before"=>output.before_id,
+                "action"=>output.action,"interfaces"=>interfaces,"result"=>role_distinctions(joined))
             continue
         end
         local_slots = Dict{Tuple{Int,String},Int}()
@@ -882,6 +929,7 @@ function relation_corpus(pairs; previous_signature=nothing, observations=Dict{St
             substitutions=(schema.substitutions...,getproperty.(extra,:arguments)...)))
         push!(schemas,merge(extended,(;source_proof=semantic_hash(constructed_source_record(extended)))))
     end
-    return (; signature, slots, programs, origins, bindings, observed, compiled, dispositions,schemas,interface_failures,indexed_questions,residual_proofs,
-        complete=isempty(indexed_questions) && all(output -> output.complete, observed))
+    return (; signature, slots, programs, origins, bindings, observed, compiled, dispositions,schemas,interface_failures,role_questions,indexed_questions,residual_proofs,
+        complete=isempty(interface_failures) && isempty(role_questions) && isempty(indexed_questions) &&
+            all(output -> output.complete, observed))
 end

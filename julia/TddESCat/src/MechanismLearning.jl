@@ -1368,6 +1368,12 @@ function prepare_effect_learning!(knowledge, config, store, pairs, repo_root; ex
         saved=read_json(observation_path)
         recorded=parse_json(JSON.json(public_effect_record.(corpus.observed)))
         recorded==saved["events"] || error("Resumed effects differ from the frozen public evidence")
+        if get(saved,"role_resolution_version",0)==1
+            saved["interface_failures"]==parse_json(JSON.json(corpus.interface_failures)) &&
+                saved["role_questions"]==parse_json(JSON.json(corpus.role_questions)) &&
+                saved["scope_complete"]===corpus.complete ||
+                error("Changed role resolution on resume")
+        end
         if get(saved,"open_program_version",0)==1
             keys(saved["bindings"])==keys(corpus.bindings) || error("Lost bound public effect")
             for (key,binding) in corpus.bindings
@@ -1380,6 +1386,8 @@ function prepare_effect_learning!(knowledge, config, store, pairs, repo_root; ex
             for rule in knowledge.rules if rule.id in activated for (port,m) in enumerate(rule.effects)
             if !isnothing(m.output_relation)]
         atomic_json(observation_path,Dict("open_program_version"=>1,"scope_complete"=>corpus.complete,
+            "role_resolution_version"=>1,"role_questions"=>corpus.role_questions,
+            "interface_failures"=>corpus.interface_failures,
             "events"=>public_effect_record.(corpus.observed),"bindings"=>corpus.bindings,
             "dispositions"=>corpus.dispositions,"indexed_questions"=>corpus.indexed_questions,"construction_head"=>head.ref,"activated"=>activated,
             "open_relations"=>open_relations,"scope"=>motion_guard_limits(config)))

@@ -64,11 +64,31 @@ end
 Vertex identity is a semantic variable reference. A pixel binding is a value
 checked by the independent joint assignment after the structural colimit.
 """
-function join_effect_roles(contracts::AbstractVector;distinct=Tuple{String,String}[],max_work=typemax(Int))
+function join_effect_roles(contracts::AbstractVector;distinct=Tuple{String,String}[],max_work=typemax(Int),cursor=nothing)
     isempty(contracts) && throw(ArgumentError("An effect span must be nonempty"))
     for c in contracts
         c.event==first(contracts).event ||
-            return (;status=:conflict,conflict=(contract=c.ref,variable=c.event,reason=:different_event))
+            return role_interface_conflict(c,c.event,:different_event)
+    end
+    seen=Set{String}()
+    for c in contracts
+        c.ref in seen && return role_interface_conflict(c,c.ref,:repeated_interface)
+        push!(seen,c.ref)
+        refs=Set(p.ref for p in c.ports)
+        for name in (c.event,c.before,c.after)
+            name in refs || return role_interface_conflict(c,name,:missing_port)
+        end
+        for (from,to) in c.incidence, name in (from,to)
+            name in refs || return role_interface_conflict(c,name,:missing_endpoint)
+        end
+        for p in c.ports
+            (p.ref==c.before && p.phase!="before" || p.ref==c.after && p.phase!="after" ||
+                p.ref==c.event && (p.phase!="event" || p.sort!="Event")) &&
+                return role_interface_conflict(c,p.ref,:sort_or_phase)
+        end
+        for row in c.rows, name in keys(row)
+            name in refs || return role_interface_conflict(c,name,:undeclared_role)
+        end
     end
     graph = Catlab.Graph(0)
     vertices = Dict{String,Int}()
@@ -82,7 +102,7 @@ function join_effect_roles(contracts::AbstractVector;distinct=Tuple{String,Strin
         for p in c.ports
             meaning = (p.sort,p.phase)
             if get!(types,p.ref,meaning) != meaning
-                return (;status=:conflict,conflict=(contract=c.ref,variable=p.ref,reason=:sort_or_phase))
+                return role_interface_conflict(c,p.ref,:sort_or_phase)
             end
         end
         for (from,to) in c.incidence
@@ -114,9 +134,67 @@ function join_effect_roles(contracts::AbstractVector;distinct=Tuple{String,Strin
     order_truth(order_value(:object,common,lifted),order_value(:object,common,mapped)) == proven ||
         error("Role pushout lost declared incidence")
     declarations = unique([collect(distinct);[(a,b) for c in contracts for (a,b) in get(c,:distinct,())]])
-    binding = joint_bindings(factors;distinct=declarations,max_work)
-    status = !isempty(binding.rows) ? :bound : binding.complete ? :conflict : :unknown
-    return (;status,roles,event=vertices[first(contracts).event],vertices,types,binding,conflict=binding.conflict)
+    # The join's own cursor covers row data. The envelope also pins the
+    # types, interfaces and time roles, even when all row values coincide.
+    topology()=semantic_hash([(c.ref,c.event,c.before,c.after,c.ports,c.incidence) for c in contracts])
+    valid=isnothing(cursor) || cursor["topology"]==topology()
+    solved=valid ? joint_bindings(factors;distinct=declarations,max_work,
+        cursor=isnothing(cursor) ? nothing : cursor["join"]) :
+        (rows=Dict{String,Any}[],complete=false,work=0,reads=String[],conflict=nothing,
+            cursor=nothing,remainder=(factor=1,reason=:invalidated))
+    required=Set{String}(v for c in contracts for v in (c.before,c.after))
+    for (a,b) in declarations
+        push!(required,a,b)
+    end
+    rows=filter(row->all(k->haskey(row,k),required),solved.rows)
+    missing=length(rows)!=length(solved.rows)
+    complete=solved.complete && !missing
+    rest=isnothing(solved.cursor) ? nothing : Dict("topology"=>topology(),"join"=>solved.cursor)
+    binding=merge(solved,(;rows,complete,cursor=rest,
+        remainder=missing && isnothing(rest) ? (factor=length(contracts),reason=:missing_role) : solved.remainder))
+    resolution=length(rows)>1 ? :multiple : isempty(rows) ? (complete ? :closed_empty : :open_empty) :
+        (complete ? :closed_single : :open_single)
+    status=resolution==:closed_single ? :bound : resolution==:closed_empty ? :conflict :
+        resolution==:multiple ? :ambiguous : :unknown
+    return (;status,resolution,roles,event=vertices[first(contracts).event],vertices,types,binding,conflict=binding.conflict)
+end
+
+role_interface_conflict(c,name,reason)=(status=:conflict,resolution=:closed_empty,
+    conflict=(contract=c.ref,variable=name,reason=reason))
+
+"""Refine the partition of actual joint witnesses. Do not multiply the
+marginal alternatives, or publish agreement on a partial domain as a fact."""
+function role_distinctions(joined)
+    binding=get(joined,:binding,nothing)
+    complete=isnothing(binding) || binding.complete
+    rows=isnothing(binding) ? () : binding.rows
+    common=Dict{String,Any}()
+    differences=NamedTuple[]
+    basis=String[]
+    partition=ones(Int,length(rows))
+    groups=isempty(rows) ? 0 : 1
+    if !isempty(rows)
+        for ref in sort!(collect(keys(joined.types)))
+            all(r->haskey(r,ref),rows) || continue
+            classes=Dict{Any,Int}()
+            ids=[get!(classes,order_binding_key(r[ref]),length(classes)+1) for r in rows]
+            if length(classes)==1
+                complete && (common[ref]=first(rows)[ref])
+                continue
+            end
+            sort,phase=joined.types[ref]
+            push!(differences,(;ref,sort,phase,ids))
+            groups==length(rows) && continue
+            splits=Dict{Tuple{Int,Int},Int}()
+            refined=[get!(splits,pair,length(splits)+1) for pair in zip(partition,ids)]
+            if length(splits)>groups
+                partition,groups=refined,length(splits)
+                push!(basis,ref)
+            end
+        end
+    end
+    return (;joined.status,joined.resolution,complete,common,differences,basis,
+        cases=length(rows),distinguished=groups,joined.conflict)
 end
 
 function check_schema_map(map)
