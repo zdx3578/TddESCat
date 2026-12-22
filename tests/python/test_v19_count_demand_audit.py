@@ -210,3 +210,49 @@ class CountDemandAuditTests(unittest.TestCase):
         for fake in (rows[:-1], rows[:-1] + [rows[-2]], rows[:-1] + [dict(rows[-1], holds=True)]):
             with self.assertRaises(ValueError):
                 verify_wake(self.ledger, branches, cells, fake, present)
+
+    def test_meter_occlusion_preserves_visible_disagreement_and_unknown(self):
+        from scripts.v19_count_demand_audit import count_frame_gap
+
+        action = dict(id=2)
+        event = dict(action=action, event_id="after", before_ref="before")
+        hidden = [[0]*15 for _ in range(10)]
+        key = binding_read(self.binding, self.frame)[0]
+        scope = dict(family="count", source=dict(exclusions=[self.binding], include_displays=False),
+                     meters=[self.binding])
+        trace = [dict(response_frame=i, changed_pixels=150) for i in (0, 1)]
+        delta = dict(response_trace=trace, unresolved_meter_windows=[[2, 2, 10, 2]])
+        evidence = dict(action=action, event_ref="after", before_ref="before", complete=False,
+                        residual=[], effects=[], frames=[0, 1], public_delta=delta,
+                        uncertain_meters=[key], live_meters=[self.binding],
+                        alternatives=["measurement_visibility_unresolved",
+                                      "intermediate_frames_require_separate_interpretation"])
+
+        def prove(ev=evidence, frames=None, source=scope):
+            return count_frame_gap(source, event, ev, self.frame, frames or [hidden, self.frame])
+
+        gap = prove()
+        self.assertEqual(gap, dict(changed=[150, 150], unreadable={key: [0]}))
+        for ev in (dict(evidence, complete=True), dict(evidence, residual=[[0, 1]]),
+                   dict(evidence, effects=[dict(family="count")])):
+            self.assertIsNone(prove(ev))
+        self.assertIsNone(prove(frames=[self.frame, hidden]))
+        for change in (dict(uncertain_meters=[]), dict(alternatives=[]), dict(live_meters=[]), dict(event_ref="other"),
+                       dict(public_delta=dict(delta, response_trace=trace[:1])),
+                       dict(public_delta=dict(delta, unresolved_meter_windows=[[2, 2, 5, 2]]))):
+            with self.assertRaises(ValueError):
+                prove(dict(evidence, **change))
+        q = dict(query_ref="q", definition="d", definition_version="v", qualification="a",
+                 semantic_digest="digest", context="c", channel="count", holds=True, guard="proven",
+                 window="final", phase=-1, semantics="sufficient", value=0)
+        receipt = dict(q, event="after", observable=False, independent=True, raw_value=None, raw_effect=None,
+                       observation_reason="local_receipt_incomplete", joint_status="unresolved", actual=None,
+                       applicability="applicable", agreement="unknown", status="unknown")
+        self.assertEqual(verify_receipt(q, receipt, event, 1, True, gap=gap, scope=scope), "unknown")
+        with self.assertRaises(ValueError):
+            verify_receipt(q, receipt, event, 1, True)
+        for change in (dict(raw_value=1), dict(joint_status="refuted"), dict(status="supported"),
+                       dict(independent=False), dict(window="intermediate"), dict(phase=0),
+                       dict(observation_reason="unbound_role")):
+            with self.assertRaises(ValueError):
+                verify_receipt(q, dict(receipt, **change), event, 1, True, gap=gap, scope=scope)

@@ -532,13 +532,69 @@ def verify_predictions(scope, part, images, frame, groups, action, previous):
     return state
 
 
-def verify_receipt(q, verdict, event, raw, continuous):
+def count_frame_gap(scope, event, evidence, before, frames):
+    """Prove a multi-transition count abstention from all original frames.
+
+    Only the local visibility contract can remain unresolved. A terminal
+    count is still reported separately, including opposite raw readings.
+    """
+    source = scope["source"]
+    if (source["include_displays"] is not False or not source["exclusions"]
+            or not evidence or len(frames) < 2 or evidence["complete"] is not False
+            or evidence["residual"] or any(r["family"] == "count" for r in evidence["effects"])):
+        return None
+    require(evidence["action"] == event["action"] and evidence["event_ref"] == event["event_id"]
+            and evidence["before_ref"] == event["before_ref"]
+            and evidence["frames"] == [0, len(frames)-1], "Wrong source for incomplete count")
+    changes = []
+    previous = before
+    for frame in frames:
+        n = sum(x != y for left, right in zip(previous, frame, strict=True)
+                for x, y in zip(left, right, strict=True))
+        changes.append(dict(response_frame=len(changes), changed_pixels=n))
+        previous = frame
+    delta = evidence["public_delta"]
+    if sum(r["changed_pixels"] > 0 for r in changes) < 2:
+        return None
+    require(delta.get("response_trace") == changes
+            and set(delta) <= {"response_trace", "phase_outputs", "unresolved_meter_windows"},
+            "Count animation differs from original transitions")
+    live = scope["meters"]
+    require(sorted(map(digest, live)) == sorted(map(digest, evidence["live_meters"]))
+            and all(b in live for b in source["exclusions"]), "Changed count exclusion binding")
+    gaps, known = {}, set()
+    for binding in live:
+        key, _, initial = binding_read(binding, before)
+        require(initial is not None and key not in known, "Missing or repeated count meter before the action")
+        known.add(key)
+        hidden = [i for i, frame in enumerate(frames) if binding_read(binding, frame)[2] is None]
+        if hidden:
+            box = binding["face"]["box"]
+            gaps[key] = ([box[k] for k in ("x", "y", "width", "height")], hidden)
+    alternatives = ["intermediate_frames_require_separate_interpretation"]
+    if gaps:
+        alternatives.append("measurement_visibility_unresolved")
+    require(sorted(evidence["alternatives"]) == alternatives
+            and sorted(evidence["uncertain_meters"]) == sorted(gaps)
+            and sorted(delta.get("unresolved_meter_windows", ())) == sorted(v[0] for v in gaps.values()),
+            "Unproven local count visibility gap")
+    return dict(changed=[r["changed_pixels"] for r in changes], unreadable={k: v[1] for k, v in gaps.items()})
+
+
+def verify_receipt(q, verdict, event, raw, continuous, *, gap=None, scope=None):
     require(verdict["query_ref"] == q["query_ref"] and verdict["event"] == event["event_id"]
             and all(verdict[k] == q[k] for k in ("definition", "definition_version", "qualification",
                                                 "semantic_digest", "channel", "context")),
             "Forecast lost its individual receipt")
-    if continuous and raw is not None:
-        require(verdict["observable"] is True and verdict["raw_value"] == raw
+    if continuous and raw is not None and gap is not None:
+        from scripts.v21_question_readings import missing_count
+
+        require(type(raw) is int and raw >= 0 and verdict.get("independent") is True
+                and q["window"] == "final" and q["phase"] == -1
+                and verdict["window"] == "final" and verdict["phase"] == -1 and missing_count(q, verdict, scope),
+                "A partial count acquired a vote or lost its own missing-evidence reason")
+    elif continuous and raw is not None:
+        require(verdict["observable"] is True and type(verdict["raw_value"]) is int and verdict["raw_value"] == raw
                 and verdict["raw_effect"] is (raw == 0)
                 and verdict["agreement"] == ("supported" if raw == 0 else "refuted"),
                 "A retained count prediction lost a possible counterexample")
@@ -621,6 +677,17 @@ def replay_group(view, plan, proof, environment, claims, verdicts):
     frozen = view.receipt_claims(group["claims"])
     seen = set()
     actual, _ = scoped_read(scope, environment["after"], environment["post_groups"])
+    gap = None
+    if (environment["continuous"] and actual is not None
+            and any(verdicts[q["query_ref"]]["observable"] is False for q in claims)):
+        require(source["exclusions"] == view.value(exclusions), "Changed frozen count exclusions")
+        # Every retained formula under the same calibrated display sees
+        # the same original frame sequence. Reconstruct its visibility once.
+        gaps = environment.setdefault("gaps", {})
+        binding = encoded([source["include_displays"], source["exclusions"], scope["meters"]])
+        if binding not in gaps:
+            gaps[binding] = count_frame_gap(scope, event, environment["evidence"], frame, environment["frames"])
+        gap = gaps[binding]
     results = Counter()
     for (expression, _, _), semantics in ((image, s) for image in retained for s in ("sufficient", "total")):
         q = claims[len(seen)]
@@ -641,7 +708,9 @@ def replay_group(view, plan, proof, environment, claims, verdicts):
                     "predicate", "semantics", "value", "holds", "guard", "reads", "definition_reads")),
                 "Guard projection changed a value, identity, read set or qualification")
         seen.add(key)
-        results[verify_receipt(q, verdicts[q["query_ref"]], event, actual, environment["continuous"])] += 1
+        status = verify_receipt(q, verdicts[q["query_ref"]], event, actual, environment["continuous"],
+                                gap=gap, scope=scope)
+        results[status] += 1
     require(next(frozen, None) is None, "Missing retained count identity")
     ticket = claims[0]
     require(all((q["semantic_digest"], q["context"]) == (ticket["semantic_digest"], ticket["context"])
@@ -649,8 +718,12 @@ def replay_group(view, plan, proof, environment, claims, verdicts):
     # A new condition cannot suppress an old refutation. Check the actual
     # keys, independently of the solver's transient digest index.
     check_feedback(rule[0], row["channel"], branches, images, ticket, cell, environment["feedback"])
-    return dict(channel=row["channel"], meter=meter, guards=len(branches)-1, forms=len(images),
-                avoided=(len(branches)-1)*len(images)*2, live=len(claims), receipts=dict(results))
+    result = dict(channel=row["channel"], meter=meter, guards=len(branches)-1, forms=len(images),
+                  avoided=(len(branches)-1)*len(images)*2, live=len(claims), receipts=dict(results))
+    if gap is not None:
+        result["local_gap"] = dict(gap, terminal=actual, predicted=0, affected=len(claims),
+                                   raw_disagreements=len(claims) if actual else 0)
+    return result
 
 
 def audit_dispatch(view, event, decision, forecasts, frame, *, public, earlier, previous, prior, session):
@@ -688,7 +761,7 @@ def audit_dispatch(view, event, decision, forecasts, frame, *, public, earlier, 
         feedback.setdefault(definition, []).append(qualification)
     env = dict(event=event, frame=frame, groups=groups, earlier=earlier, previous=previous,
                after=after, post_groups=components(after), continuous=receipt_boundary(event, prior, response) == "continuous",
-               meters=sorted(map(digest, bindings)),
+               meters=sorted(map(digest, bindings)), frames=response["frame"], evidence=check.get("evidence"),
                prediction=json.loads(prediction)["predicted_values"], singleton=decision.get("source_capability_version") == 1,
                feedback=feedback)
     for proof in plan["planned"]:
@@ -832,6 +905,11 @@ def audit(public, *, after=0, through=None):
         for row in step["groups"]:
             totals.update({k: row[k] for k in ("guards", "forms", "avoided", "live")})
             receipts.update(row["receipts"])
+            if gap := row.get("local_gap"):
+                totals.update(local_unresolved=gap["affected"], local_raw_disagreements=gap["raw_disagreements"],
+                              local_groups=1, local_opposite_groups=int(gap["raw_disagreements"] > 0))
+        if any("local_gap" in r for r in step["groups"]):
+            totals["local_gap_actions"] += 1
     return dict(head=head, steps=steps, totals=dict(totals), receipts=dict(receipts))
 
 
