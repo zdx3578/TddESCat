@@ -66,6 +66,15 @@ def check_preimage(witness, goal, action, declarations):
     require((possible, guaranteed) == (answer["possible"], answer["guaranteed"]),
             "Goal preimage promoted a possible or incomplete outcome to control")
     mass, threshold = answer["mass"], target.get("threshold")
+    if "distribution" in p:
+        from scripts.v21_goal_probability import evaluate
+        approved = evaluate(witness, hits, closed)
+        if witness["quantifier"] != "probability":
+            require(witness["quantifier"] in ("possible", "guaranteed"), "Invalid distribution quantifier")
+            approved = witness["quantifier"] == "guaranteed" and guaranteed == PROVEN
+        require(witness["control"] is approved and (approved or possible == PROVEN),
+                "Unqualified probability or guarantee")
+        return
     if mass is not None:
         weights = p.get("weights")
         require(closed and weights is not None and len(weights) == len(readings) and

@@ -58,6 +58,7 @@ function resume_session(config,public_dir)
         get(session,"receipt_dimensions_version",nothing)===TddESCat.RECEIPT_DIMENSIONS_VERSION ||
             error("Cannot resume a different receipt dimension protocol")
         get(session,"dispatch_inventory_version",nothing)===1 || error("Cannot resume another command inventory")
+        get(session,"goal_probability_version",nothing)===1 || error("Cannot resume another goal probability protocol")
         get(session,"metered_motion_version",nothing)===1 || error("Cannot resume another metered motion protocol")
         get(session,"dispatch_registration_version",nothing)===1 ||
             error("Cannot resume a different public dispatch contract")
@@ -200,7 +201,7 @@ function capture(config, public_dir; supervised=false, collect_only=false)
                 "typed_output_revalidation_version"=>2,"cognitive_closure_version"=>32,"residual_omission_contract"=>4,
                 "scoped_control_ranking_version"=>1,"typed_prediction_training_version"=>1,"typed_control_validation_version"=>2,
                 "parent_prediction_comparison_version"=>1,"projected_effect_qualification_version"=>1,
-                "projected_receipt_successor_version"=>3,"public_goal_plan_version"=>3,"public_goal_binding_version"=>1,
+                "goal_probability_version"=>1,"projected_receipt_successor_version"=>3,"public_goal_plan_version"=>3,"public_goal_binding_version"=>1,
                 "stationary_spatial_effect_version"=>1,
                 "raw_action_dispatch_version"=>1,"effect_read_dependencies_version"=>8,"effect_choice_rechecks_version"=>4,
                 "effect_read_grouping_version"=>1,"source_capability_version"=>1,"execution_trace_version"=>1,

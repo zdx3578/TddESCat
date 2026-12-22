@@ -14232,6 +14232,9 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
             if resume_projected_distinctions:
                 projected_continuations.extend(checked_projected_continuations(decision,event,prior,receipt,
                     prepared_experiments,preparation_before,receipt_census=preparation_census))
+            from scripts.v21_goal_probability import check_offers as check_goal_probability_offers
+            check_goal_probability_offers(closure_session, decision, prediction, event, prior, receipt, frontier_visits,
+                                           control_groups, projected_refutations, preparation_before)
             reviews=()
             if review_projected_successors:
                 reviews=checked_projected_successor_reviews(decision,prediction,event,prior,receipt,

@@ -629,7 +629,8 @@ function public_goal_offers(goals,agenda,knowledge,obs,history,decision,coordina
     # One frozen decision, one set of public inputs. Reuse the per-command
     # census only within this call. New receipts must rebuild every exclusion.
     reviewed=nothing
-    inputs=Dict{ConcreteAction,NamedTuple}()
+    inputs=Dict{Int,NamedTuple}()
+    distributions=Dict{Int,Union{Nothing,NamedTuple}}()
     for goal in goals
         first_offer=length(offers)+1
         state_history=get(decision,:state_history,nothing)
@@ -664,11 +665,11 @@ function public_goal_offers(goals,agenda,knowledge,obs,history,decision,coordina
         direct=false
         # Contact requires a full boundary proof even for a one-command
         # preparation. A partial preimage cannot replace the live cursor.
-        for it in (contact ? () : decision.ranked)
+        for (position,it) in enumerate(contact ? () : decision.ranked)
             sources=get(it,:effect_sources,())
             prepared=if goal.condition.kind!=:joint_effect_values && !isempty(sources)
                 command=action_key(it.action)
-                get!(inputs,command) do
+                get!(inputs,position) do
                     if isnothing(reviewed) && get(it,:review_successors,true)
                         reviewed=projection_refutation_actions(knowledge.projections,obs)
                     end
@@ -676,15 +677,39 @@ function public_goal_offers(goals,agenda,knowledge,obs,history,decision,coordina
                     preparation_successors(knowledge.projections,it,history,obs,sources,inspect)
                 end
             end
+            weighted=if goal.condition.kind in (:observed_context,:joint_public_rows,:role_output,:solid_rectangle) &&
+                    any(s->hasproperty(s,:receipt_branches),sources)
+                get!(distributions,position) do
+                    goal_distribution(knowledge,it,obs,history,get(decision,:projected_effect_evidence,(;)))
+                end
+            end
+            if !isnothing(weighted)
+                isdisjoint([goal.definition;goal.reads],knowledge.dependencies.invalid) || continue
+                prepared=weighted
+            end
             witness=projected_preparation(goal,it,history;observation=obs,history_agenda=agenda,
                 memory=knowledge.projections,prepared)
             isnothing(witness) && continue
-            direct |= witness.control
-            operation=witness.control ? "regress_public_goal" : "observe_goal_preimage"
-            note=Dict("operation"=>operation,"status"=>witness.control ? "ready" : "experimental","goal"=>goal_query_record(goal),
-                "steps"=>[(;action=it.action,witness.projection)],"preparation_query"=>witness,
-                "event_reads"=>unique([goal.reads;witness.reads]))
-            push!(offers,(item=merge(it,(reason=operation,)),note,cursor=nothing))
+            isnothing(weighted) || isdisjoint(witness.reads,knowledge.dependencies.invalid) || continue
+            requests=Tuple{PublicPreparation,NamedTuple}[(goal,witness)]
+            if !isnothing(weighted) && !witness.control && !isempty(witness.preimage.answer.misses)
+                risk=probability_preparation(goal)
+                if !isnothing(risk)
+                    measured=projected_preparation(risk,it,history;observation=obs,history_agenda=agenda,
+                        memory=knowledge.projections,prepared)
+                    (isnothing(measured) || risk.definition in knowledge.dependencies.invalid) ||
+                        push!(requests,(risk,measured))
+                end
+            end
+            for (request,answer) in requests
+                # Expected success does not discharge a guaranteed planning obligation.
+                direct |= answer.control && answer.quantifier==:guaranteed
+                operation=answer.control ? "regress_public_goal" : "observe_goal_preimage"
+                note=Dict("operation"=>operation,"status"=>answer.control ? "ready" : "experimental","goal"=>goal_query_record(request),
+                    "steps"=>[(;action=it.action,answer.projection)],"preparation_query"=>answer,
+                    "event_reads"=>unique([request.reads;answer.reads]))
+                push!(offers,(item=merge(it,(reason=operation,)),note,cursor=nothing))
+            end
         end
         direct && !compare_actions && continue
         if isnothing(can_plan)

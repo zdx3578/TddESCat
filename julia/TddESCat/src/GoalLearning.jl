@@ -808,6 +808,8 @@ function joint_effect_contract(choice,action,gate,reads)
         outputs=plan_channels(choice.fragments),definitions=copy(rule.references),reads=unique([rule.training_event;reads]))
 end
 
+include("GoalProbability.jl")
+
 function preparation_preimage(goal,item,projections,history;observation=nothing,history_agenda=nothing,
                              contracts=(),open=String[],weights=nothing,threshold=nothing,review=nothing)
     typed=goal.condition.kind==:joint_effect_values
@@ -897,12 +899,28 @@ function projected_preparation(goal::PublicPreparation,item,history;observation=
         append!(open,get(p.coverage,:open_models,()))
         [p]
     end
-    preimage=preparation_preimage(goal,item,projections,history;observation,history_agenda,contracts,open=unique(open),
-        threshold=get(c,:threshold,nothing),review)
-    isnothing(review) || (preimage=merge(preimage,(;successor_review=review,)))
     quantifier=get(c,:quantifier,:guaranteed)
+    distribution=isnothing(prepared) ? nothing : get(prepared,:distribution,nothing)
+    weights=nothing
+    if !isnothing(distribution)
+        !isnothing(observation) && !isnothing(memory) && c.kind!=:joint_effect_values &&
+            distribution.action==item.action && distribution.game==observation.game_id &&
+            distribution.context==relation_context(observation) &&
+            length(distribution.history)<=length(history) &&
+            Tuple(last(history,length(distribution.history)))==Tuple(distribution.history) &&
+            length(projections)==length(distribution.partition) &&
+            all(projection_allowed(p;require_actions=true) &&
+                successor_key(observable_successor(p.frame,p.coverage.next_actions))==successor_key(g)
+                for (p,g) in zip(projections,distribution.partition)) || return nothing
+        weights=verified_goal_weights(distribution,prepared.weights)
+    end
+    preimage=preparation_preimage(goal,item,projections,history;observation,history_agenda,contracts,open=unique(open),
+        weights,threshold=get(c,:threshold,nothing),review)
+    isnothing(distribution) || (preimage=merge(preimage,(;distribution)))
+    isnothing(review) || (preimage=merge(preimage,(;successor_review=review,)))
     quantifier in (:possible,:guaranteed,:probability) || throw(ArgumentError("Unknown preparation quantifier"))
-    admissible=getproperty(preimage.answer,quantifier)==proven
+    admissible=quantifier==:probability ? supported_goal_risk(preimage.answer,distribution) :
+        getproperty(preimage.answer,quantifier)==proven
     (admissible || !isnothing(memory) && preimage.answer.possible==proven) || return nothing
     return (;projection=isempty(preimage.answer.hits) ? nothing : preimage.projections[minimum(preimage.answer.hits)],
         query=c,quantifier,control=admissible && quantifier!=:possible,preimage,

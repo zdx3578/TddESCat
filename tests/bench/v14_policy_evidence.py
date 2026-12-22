@@ -467,6 +467,12 @@ def checked_preimage_successors(decision,prediction,event,prior,receipt,refutati
         witness=probe["preimage"]
         preimage=witness["preimage"]
         review=preimage.get("successor_review")
+        if "distribution" in preimage:
+            # These are whole, measured partitions, including all aliases.
+            # The full prefix audit reads the visit and confirmation ledgers.
+            if review or decision.get("goal_probability_version")!=1:
+                raise ValueError("Unknown or conflicting goal probability scope")
+            continue
         target=probe["goal"]["preparation"]
         if key not in commands or target["kind"]=="joint_effect_values":
             if review is not None:

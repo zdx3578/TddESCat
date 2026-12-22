@@ -1150,7 +1150,8 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
         for p in arbitration.candidates
             hasproperty(p,:preparation_probe) || continue
             witness=p.preparation_probe.preimage
-            hasproperty(witness.preimage,:successor_review) && union!(plan_reads,witness.reads)
+            (hasproperty(witness.preimage,:successor_review) || hasproperty(witness.preimage,:distribution)) &&
+                union!(plan_reads,witness.reads)
         end
         if !isnothing(goal_cursor) && qualify_projected_effects
             for ref in keys(goal_cursor.node.dependencies)
@@ -1449,8 +1450,10 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
             for offered in goal_offers
                 goal_info=get(offered.note,"goal",nothing)
                 goal_info isa AbstractDict && get(goal_info,"relation",nothing)=="public_advancement" || continue
-                push!(alternatives,(;definition=goal_info["definition"],kind=:atom,action=offered.item.action,
-                    operation=offered.note["operation"],reads=get(offered.note,"event_reads",String[])))
+                risk=get(goal_info["preparation"],:risk,nothing)
+                alternate=(;definition=isnothing(risk) ? goal_info["definition"] : risk.parent,kind=:atom,
+                    action=offered.item.action,operation=offered.note["operation"],reads=get(offered.note,"event_reads",String[]))
+                push!(alternatives,isnothing(risk) ? alternate : merge(alternate,(risk_reader=goal_info["definition"],)))
             end
             for offered in program_offers
                 goal_info=get(something(offered.forecast,(;)),:public_goal,nothing)

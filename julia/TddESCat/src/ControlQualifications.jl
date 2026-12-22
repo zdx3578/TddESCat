@@ -127,6 +127,14 @@ function goal_control_use(index,offer,obs;state_history=nothing,typed_observatio
     action=offer.item.action
     action["id"] in obs.available_actions || return nothing
     preparation=g["preparation"]
+    if get(preparation,:quantifier,nothing)==:probability
+        witness=get(note,"preparation_query",nothing)
+        !isnothing(witness) && op=="regress_public_goal" && witness.control &&
+            witness.query==preparation && g["definition"] ∉ index.invalid &&
+            preparation.risk.parent ∉ index.invalid && isdisjoint(note["event_reads"],index.invalid) &&
+            issubset(witness.reads,note["event_reads"]) && supported_goal_risk(witness.preimage.answer,
+                get(witness.preimage,:distribution,nothing)) || return nothing
+    end
     read_preparation()=public_preparation_truth(preparation,obs;state_history,typed_observations,history,outcome=g["goal_action"])
     binding=preparation.kind==:admissible_contact ? contact_control_binding(offer,obs) : nothing
     ready=if preparation.kind==:admissible_contact
