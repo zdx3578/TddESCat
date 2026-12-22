@@ -45,6 +45,21 @@ function add_role!(scene,origin,pigment=4)
     scene[y+1:y+2,x+1:x+2] .= pigment
 end
 
+function with_competing_backend(f)
+    base = normpath(joinpath(@__DIR__,"../../config/v13_public25.toml"))
+    data = TC.TOML.parsefile(base)
+    for key in ("engine","policy_file")
+        data["learning"][key] = joinpath(dirname(base),data["learning"][key])
+    end
+    data["learning"]["competing_role_backend"] = "factor"
+    data["compute"] = Dict("factor_kernel"=>joinpath(dirname(base),data["compute"]["factor_kernel"]))
+    mktempdir() do dir
+        file = joinpath(dir,"agent.toml")
+        open(io->TC.TOML.print(io,data),file,"w")
+        TC.with_compute(f,TC.load_run_config(file))
+    end
+end
+
 @testset "Competing role assignments respect observed entry conditions and unknowns" begin
     action = Dict("id"=>2)
     a = zeros(UInt8,32,32)
@@ -63,11 +78,24 @@ end
     limits = (context_radii=(1,),allow_full_frame=false,history_lengths=(1,2))
     TC.archive_trial!(knowledge,TC.PublicTrial(TC.motion_example(before,after;history=[0]),action,effects),limits)
     @test only(knowledge.active).condition.support == ["train-after"]
+    # One success admits an absolute-location explanation. Verify it
+    # blocks a new role, then disambiguate with an independent translation
+    # before testing the factor-backed comparison of competing destinations.
+    @test only(only(knowledge.active).condition.atoms) isa TC.CompetingGuards
+    c = zeros(UInt8,32,32)
+    d = copy(c)
+    add_role!(c,(12,15))
+    add_role!(d,(15,15))
+    @test TC.candidate_evaluation(only(knowledge.active),c,TC.public_components(c),[],action,[0];
+        transients=UInt8[]).truth == TC.unknown_truth
+    shifted = entry("shift-before",c)
+    outcome = entry("shift-after",d;action,before="shift-before")
+    TC.archive_trial!(knowledge,TC.PublicTrial(TC.motion_example(shifted,outcome;history=[0]),action,
+        TC.observed_effects(shifted,outcome)),limits)
+    @test only(knowledge.active).condition.support == ["shift-after","train-after"]
     # Both roles can be reached by the same legal action. Only one has the
     # previously observed destination palette; exchange the remote obstacle.
-    binary = abspath(joinpath(@__DIR__,"../../target/release/factor-kernel"))
-    config = (compute=Dict("factor_kernel"=>binary),learning=Dict("competing_role_backend"=>"factor"))
-    TC.with_compute(config) do backends
+    with_competing_backend() do backends
         worker = backends["factor_kernel"]
         @test "evaluate_bool_batch" in worker.capabilities["operations"]
         memo = Dict{Tuple,NamedTuple}()
@@ -125,7 +153,8 @@ end
             end
             result = entry("feedback-$i",actual;action,before=initial.event["event_id"])
             effects = TC.observed_effects(initial,result)
-            checked = TC.observe_relations!(agenda,initial,result,effects,nothing,NamedTuple[],proposal)
+            checked = TC.observe_relations!(agenda,initial,result,effects,nothing,NamedTuple[],proposal;
+                confirmation_group=result.event["event_id"])
             @test only(checked.feedback.tests).status == (i <= 3 ? :established : :refuted)
             trial = TC.PublicTrial(TC.motion_example(initial,result;history=[0,3,5]),action,effects)
             TC.archive_trial!(knowledge,trial,limits)

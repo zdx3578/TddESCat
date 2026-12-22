@@ -3,7 +3,7 @@ const TC = TddESCat
 
 function receipt(ref, prev, frames, action, available; state="NOT_FINISHED",level=0)
     obs = TC.PublicObservation("public-relations","public-scope",frames,state,level,1,action,available,false)
-    return (;event=Dict("event_id"=>ref,"before_ref"=>prev),observation=obs)
+    return (;event=Dict("event_id"=>ref,"before_ref"=>prev,"response_blob"=>TC.content_hash(TC.JSON.json(obs))),observation=obs)
 end
 
 function observe(agenda,before,after;proposal=nothing)
@@ -286,10 +286,19 @@ end
     @test "competing_support_correspondences" in effects.alternatives && !TC.endpoint_effects_observed(effects)
     transition = observe(agenda,start,prepared)
     raw = only(transition.fact_flow.established)
-    @test raw.kind==:role_support && isnothing(raw.producer) && isempty(agenda.producers)
+    # The independently visible pigment substitution has a producer.
+    # The two ambiguous moving supports must not acquire one with it.
+    @test raw.kind==:role_support && raw.producer==only(keys(agenda.producers))
+    witnessed = agenda.producers[raw.producer]
+    @test only(witnessed.rule.effects).family == :pigment
+    @test witnessed.rule.training_event == "unmodeled" && raw.output_port == 1
+    @test startswith(raw.relation,"pigment-")
     won = receipt("target","unmodeled",[g],Dict("id"=>2),ids;state="WIN",level=1)
     outcome = observe(agenda,prepared,won)
     trial = only(outcome.fact_flow.proposed_omissions)
-    @test trial.uncontrolled_pixels==4 && isnothing(only(trial.candidates).producer)
+    candidate = only(trial.candidates)
+    @test trial.uncontrolled_pixels==4 && !trial.isolated
+    @test candidate.producer==raw.producer && candidate.relation==raw.relation
+    @test candidate.writer==raw.writer && candidate.output_port==raw.output_port
     @test isnothing(outcome.public_outcome.relationship)
 end

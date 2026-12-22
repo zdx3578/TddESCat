@@ -144,6 +144,24 @@ end
     @test fitted.condition.feasible
     @test fitted.condition.support == ["left-good","right-good"]
     @test fitted.condition.excluded == ["left-bad","right-bad"]
+    alternatives = only(fitted.condition.atoms)
+    @test alternatives isa TC.CompetingGuards
+    @test any(a->only(a) isa TC.GapGuard,alternatives.alternatives)
+    @test any(a->only(a) isa TC.RelativeComponentColor,alternatives.alternatives)
+    # The four observations also admit nearer-pigment hypotheses. Keep
+    # the original markers, give both roles identical nearest distances,
+    # and ask for two more independent observations with opposite outcomes.
+    matched = copy(left)
+    for x in origins
+        matched[20,x+1] = 0x03
+        matched[20,x+2] = 0x08
+    end
+    probes = [trial("matched-good",matched,origins[1],3),trial("matched-bad",matched,origins[2],-3)]
+    @test [TC.evaluate_joint_trial(rule,row).verdict for row in probes] == [TC.proven,TC.disproven]
+    fitted = TC.fit_joint_condition(rule,[known;probes],(;allow_full_frame=true,history_lengths=(1,2)))
+    @test fitted.condition.feasible
+    @test fitted.condition.support == ["left-good","matched-good","right-good"]
+    @test fitted.condition.excluded == ["left-bad","right-bad","matched-bad"]
     guard = only(fitted.condition.atoms)
     @test guard isa TC.RelativeComponentColor
     @test guard.offset == (2,-8) && guard.pigment == 0x03

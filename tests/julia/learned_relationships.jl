@@ -15,8 +15,24 @@ const TC = TddESCat
     model = TC.fit_meter_dynamics(memory)
     @test TC.meter_transition(model,1,ground,5,10).value == 4
     @test TC.meter_transition(model,2,ground,5,10).value == 3
-    @test TC.meter_transition(model,3,supply,5,10).value == 7
-    @test TC.meter_transition(model,3,supply,5,10;used=true).value == 6
+    # Transfer labels are known only after the command. The pre-action
+    # input (command 3, meter 4) has conflicting successors 6 and 5.
+    for used in (false,true)
+        @test isnothing(TC.meter_transition(model,3,supply,4,10;used))
+        @test isnothing(TC.meter_transition(model,3,supply,5,10;used))
+    end
+    # Both gains remain learnable from different commands. Interleave
+    # the histories and vary both post-action flags within each command.
+    separate=TC.MeterDynamics()
+    for (i,(action,old,new)) in enumerate(((3,2,4),(4,4,5),(3,4,6),(4,6,7)))
+        TC.record_meter_transition!(separate,action,supply,i>2,i<=2,old,new,"transfer-$i")
+    end
+    fitted=TC.fit_meter_dynamics(separate)
+    for (action,expected) in ((3,7),(4,6)), used in (false,true), moved in (false,true)
+        answer=TC.meter_transition(fitted,action,supply,5,10;used,moved)
+        @test answer.value==expected
+        @test Set(answer.reads)==Set(r.event for r in separate.local_rows if r.action==action)
+    end
     @test TC.meter_transition(model,4,ground,5,10) === nothing
     TC.record_meter_transition!(memory,2,ground,false,true,8,5,"meter-refutes")
     @test TC.meter_transition(TC.fit_meter_dynamics(memory),2,ground,8,10) === nothing

@@ -18,7 +18,7 @@ end
         frame = copy(base)
         frame[3:4,3:4] .= UInt8(index+2)
         after = contrast_receipt("step-$index",before.event["event_id"],frame,action)
-        group = index in (2,3) ? "step-1" : nothing
+        group = index <= 3 ? "step-1" : "step-4"
         observed = TC.observe_relations!(agenda,before,after,TC.observed_effects(before,after),
             nothing,NamedTuple[],nothing;confirmation_group=group)
         @test observed.confirmation_group == (index <= 3 ? "step-1" : "step-4")
@@ -30,6 +30,10 @@ end
     @test TC.verified_instance(agenda,single,agenda.samples[2].context,key,1,0) == :bound
     independent = (;support=[2,3,4],refuted=Int[])
     @test TC.verified_instance(agenda,independent,"new-context",key,4,0) == :replicated
+    # A missing confirmation receipt cannot establish independence.
+    agenda.confirmation_groups[4] = nothing
+    @test TC.verified_instance(agenda,independent,"new-context",key,4,0) == :unverified
+    agenda.confirmation_groups[4] = "step-4"
     contradicted = (;support=[2,3,4],refuted=[3])
     @test TC.verified_instance(agenda,contradicted,"new-context",key,4,0) == :unverified
     @test length(agenda.samples) == 4
@@ -54,7 +58,7 @@ end
             frame = copy(frame)
             frame[y+1:y+2,x+1:x+2] .= 3
             after = contrast_receipt("click-$index",before.event["event_id"],frame,action)
-            group = one_group ? "click-1" : nothing
+            group = one_group ? "click-1" : "click-$index"
             TC.observe_relations!(agenda,before,after,TC.observed_effects(before,after),
                 nothing,NamedTuple[],nothing;confirmation_group=group)
             before = after
