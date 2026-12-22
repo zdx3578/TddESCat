@@ -33,6 +33,15 @@ using Test,TddESCat
         @test !T.rigid_retained(broken,mask(p))
         @test p.status=="forecast"
         @test !any(x->x.kind=="translation",p.parts)
+        if object==arrow && shift<3
+            # The previous equal display already refutes this underlay.
+            @test count(m->m.relation=="competing" && m.counterexample=="p1",mask(p).members)==shift
+        else
+            @test all(m->m.relation=="covered",mask(p).members)
+        end
+        old=T.freeze_response_operator(rows,"p1",b,Dict("id"=>2);operator_version=49)
+        @test old.status=="forecast" && !any(x->x.kind=="translation",old.parts)
+        @test !hasproperty(mask(old),:members)
         @test isempty(predict(rows[1:0],b;index).parts)
         push!(rows,trial(2,b,b))
         @test mask(predict(rows,b;index)).mode=="unknown"
@@ -42,7 +51,46 @@ using Test,TddESCat
     obstruction=copy(b)
     obstruction[5,11]=8
     push!(rows,trial(2,b,obstruction,3))
-    @test mask(predict(rows,obstruction)).mode=="unknown"
+    unknown=predict(rows,obstruction)
+    @test mask(unknown).mode=="unknown"
+    @test unknown.status=="partial"
+    component=only(p for p in unknown.parts if p.kind=="translation")
+    @test component.mode=="move" && !isempty(component.writes)
+    @test only(mask(unknown).members)==(role="body",relation="unresolved",hypothesis=component,counterexample=nothing,independent=true)
+    function pay(p,b,c)
+        prior=(observation=(frames=[b],),event=Dict("event_id"=>p.before))
+        after=(observation=(frames=[c],),event=Dict("event_id"=>"opaque","action"=>Dict("id"=>2)))
+        pattern=(before=p.before,event="opaque",boundary=:continuous,windows=[(alignment=:aligned,)])
+        T.settle_response_operator(p,prior,after,pattern)
+    end
+    function projected(b,part)
+        c=copy(b)
+        for (x,y,old,new) in part.writes
+            @test c[y+1,x+1]==old
+            c[y+1,x+1]=new
+        end
+        return c
+    end
+    separated=projected(obstruction,component)
+    answer=pay(unknown,obstruction,separated)
+    @test answer.status=="abstained" && isnothing(answer.score)
+    @test first(answer.parts).status=="supported" && last(answer.parts).status=="undecided"
+    @test only(last(answer.parts).members).status=="supported"
+    plain=predict(rows[1:1],b)
+    part=only(mask(plain).members).hypothesis
+    split=projected(b,part)
+    rejection=pay(plain,b,split)
+    @test rejection.status=="refuted" && only(only(rejection.parts).members).reopen
+    updated=[rows[1],trial(2,b,split)]
+    @test !any(p->p.kind=="rigid" && p.mode=="move",predict(updated,split).parts)
+    @test any(p->p.kind=="translation",predict(updated,split).parts)
+    @test mask(predict(updated,b)).mode=="unknown"
+    @test !any(p->p.kind=="rigid",predict(updated[2:2],b).parts)
+    if haskey(ENV,"TDDE_COMPOSITE_MEMBERS")
+        raw(f)=[collect(r) for r in eachrow(f)]
+        write(ENV["TDDE_COMPOSITE_MEMBERS"],T.JSON.json((;first=raw(a),before=raw(b),
+            blocked=raw(obstruction),split=raw(split),partial=raw(separated),plain,rejection,unknown,answer)))
+    end
     push!(rows,trial(3,obstruction,obstruction))
     @test mask(predict(rows,obstruction)).mode=="hold"
     duplicate=obstruction.+frame(14)

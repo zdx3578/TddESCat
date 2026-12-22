@@ -92,7 +92,7 @@ def compare_arm(raw, mode, excluded, prediction, result, status):
     # supports newer mechanisms. Never relabel an old dispatch as current.
     release = raw["predicted"]["version"]
     legacy = release in (44, 45, 46) and 42 <= prediction["version"] <= release
-    require((legacy or release == prediction["version"] == 49)
+    require((legacy or release == prediction["version"] and release in (49, 50))
             and encoded(dict(prediction, version=release)) == encoded(raw["predicted"])
             and encoded(status) == encoded(raw["verdict"]), "Independent domain replay differs")
     keys = ("version", "before", "command", "signal", "history", "conditioned")
@@ -104,7 +104,7 @@ def compare_arm(raw, mode, excluded, prediction, result, status):
 
 def simulate(public, limit, targets, replay, *, menu=None):
     source = capture(public)
-    require((42 <= source["version"] <= 46 or source["version"] == 49) and targets and len(set(targets)) == len(targets),
+    require((42 <= source["version"] <= 46 or source["version"] in (49, 50)) and targets and len(set(targets)) == len(targets),
             "Expected distinct actual click receipts in a compatible release")
     session = load(public / "learning/session.json")
     require(not session.get("frozen") and "withdraw_click_sequence" not in session,

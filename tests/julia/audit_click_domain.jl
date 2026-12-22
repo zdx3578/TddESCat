@@ -7,7 +7,7 @@ function audit(public,limit,targets)
     game=pinned_source(public)
     session=T.read_json(joinpath(public,"learning","session.json"))
     version=session["response_operator_version"]
-    (42<=version<=46 || version==T.RESPONSE_OPERATOR_VERSION==49) || error("Release outside the shared click-domain contract")
+    (42<=version<=46 || version in (49,T.RESPONSE_OPERATOR_VERSION)) || error("Release outside the shared click-domain contract")
     !isempty(targets) && allunique(targets) || error("Missing or repeated intervention")
     modes=(:recorded,:masked,:restored)
     trials=NamedTuple[]
@@ -25,7 +25,7 @@ function audit(public,limit,targets)
             # in the current training suffix is tested by the consumer.
             mask=mode==:masked ? Tuple(sort!(collect(seen))) : ()
             work=@timed begin
-                predicted=T.freeze_response_operator(inputs...;domain_excluded=mask,protect_order=version>=45,complete_contacts=version>=46,
+                predicted=T.freeze_response_operator(inputs...;operator_version=version==49 ? 49 : T.RESPONSE_OPERATOR_VERSION,domain_excluded=mask,protect_order=version>=45,complete_contacts=version>=46,
                     previous_repaint=version>=44 ? read_old : nothing)
                 judgment=T.freeze_operator_judgment(memory,predicted)
                 (;predicted,judgment)
@@ -44,7 +44,7 @@ function audit(public,limit,targets)
             pattern=T.receipt_pattern(prior,entry)
             rows=NamedTuple[]
             for (arm,memory) in zip(opened,monitors)
-                verdict=T.settle_response_operator(arm.predicted,prior,entry,pattern)
+                verdict=T.settle_response_operator(arm.predicted,prior,entry,pattern;operator_version=arm.predicted.version)
                 result=T.settle_operator_judgment(arm.judgment,verdict,pattern,action)
                 T.observe_operator!(memory,result)
                 push!(rows,(;arm...,verdict,result))

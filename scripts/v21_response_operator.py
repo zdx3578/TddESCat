@@ -348,7 +348,7 @@ def forecast(history, before, screen, command, *, route=True, contacts=True, com
                           rank_duration=rank_duration,
                           legacy_scope=version < 42 or not domains or bool(rows), exact=version >= 48) if version >= 2 else {}
     if version >= 3:
-        composite.extend(parts, history, screen, command)
+        composite.extend(parts, history, screen, command, member_evidence=version >= 50)
     if version >= 5 and (sources := permutations.extend(
             parts, history, screen, command, independent=version >= 7, lattice=version >= 11, rank_duration=rank_duration,
             parallel=version >= 17, chain=version >= 35, shared_clock=version >= 21 and shared_clock)):
@@ -378,7 +378,8 @@ def forecast(history, before, screen, command, *, route=True, contacts=True, com
     sites = [w[:2] for p in parts for w in p["writes"]]
     status = ("isolated" if command[0] == 7 else "unseen" if not rows and not extra.get("scope") else "unbound" if not parts
               else "overlap" if len(sites) != len(set(sites))
-              else "partial" if any(p["mode"] == "unknown" for p in parts) else "forecast")
+              else "partial" if any(p["mode"] == "unknown" or any(
+                  m["independent"] for m in p.get("members", ())) for p in parts) else "forecast")
     return dict(version=version, before=before, command=command, sources=[r[0] for r in rows],
                 status=status, parts=parts, **extra)
 
@@ -417,6 +418,9 @@ def settle(prediction, event, prior, response):
             colors = next(a["result"]["result"] for a in p["attempts"] if a["status"] == "fitted")
             ok = all(after.single((*pos, *p["shape"])) == c for pos, c in zip(p["ring"], colors, strict=True))
         checks.append(dict(status="supported" if ok else "refuted", correct=len(writes & actual)))
+    for part, check in zip(prediction["parts"], checks, strict=True):
+        if "members" in part:
+            check["members"] = composite.member_results(part, after, actual, check["status"])
     status = "abstained" if same else "boundary"
     score = None
     if same and prediction["status"] == "forecast":
@@ -455,7 +459,7 @@ class OperatorAudit:
         key = "response_operator"
         version = session.get(key+"_version")
         if key+"_version" in session:
-            require(type(version) is int and 1 <= version <= 49, "Invalid response operator version")
+            require(type(version) is int and 1 <= version <= 50, "Invalid response operator version")
         required = version is not None and "query_batch" in decision and not decision["query_batch"]["transfer"]
         require((key in decision) == required and (key in check) == required, "Missing or unbound response operator")
         if version is None or self.history and self.history[-1][0] != event["before_ref"]:

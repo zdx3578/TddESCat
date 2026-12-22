@@ -167,11 +167,78 @@ function rigid_prediction(rows,frame,screen,rule)
         support,stopped,unknown,writes)
 end
 
-function rigid_programs!(parts,history,frame,command,index)
+# A geometrically enclosed rectangle need not be an equivalent prediction.
+# Compare the whole old and new support, including explicitly unchanged cells.
+function rigid_member_relation(frame,part,p,whole)
+    part.mode=="unknown" && return "unresolved"
+    p.mode=="unknown" && return "unread_member"
+    all(t->get(whole,t[1:2],nothing)==t[4],p.writes) || return "competing"
+    x,y,w,h,c=p.box
+    dx,dy=p.mode=="move" ? p.shift : (0,0)
+    for u in x+dx:x+dx+w-1,v in y+dy:y+dy+h-1
+        get(whole,(u,v),response_at(frame,(u,v)))==c || return "competing"
+    end
+    return "covered"
+end
+
+# Can an earlier equal input *already* refute the proposed relative writes?
+# Compare the union of old/new sites of both hypotheses. An orientation
+# change or any missing environmental pixel prevents this elimination.
+function rigid_member_challenge(rows,frame,rule,part,p)
+    sources=part.mode=="hold" ? part.stopped : part.support
+    x,y,w,h,c=p.box
+    dx,dy=p.mode=="move" ? p.shift : (0,0)
+    sites=Set(part.origin.+r[1:2] for r in part.pose)
+    union!(sites,(part.origin.+part.shift.+r[1:2] for r in part.target))
+    for a in x:x+w-1,b in y:y+h-1
+        push!(sites,(a,b),(a+dx,b+dy))
+    end
+    for r in rows
+        r.event_id in sources || continue
+        old=rigid_bind(r.before,r.left,rule)
+        !isnothing(old) && old.pose==part.pose || continue
+        offset=old.origin.-part.origin
+        all(q->response_at(frame,q)>=0 && response_at(frame,q)==response_at(r.before,q.+offset),sites) || continue
+        if any(t->response_at(r.after,t[1:2].+offset)!=t[4],p.writes) ||
+                response_rect_value(r.after,x+dx+offset[1],y+dy+offset[2],w,h)!=c
+            return r.event_id
+        end
+    end
+    return nothing
+end
+
+function rigid_member(sites,part,p)
+    x,y,w,h,c=p.box
+    all((u,v) in sites for u in x:x+w-1,v in y:y+h-1) && return "body"
+    # A backing hole also has an independent postcondition.
+    c==part.background && p.shift==part.shift || return nothing
+    all((u,y-1) in sites && (u,y+h) in sites for u in x:x+w-1) &&
+        all((x-1,v) in sites && (x+w,v) in sites for v in y:y+h-1) || return nothing
+    return "hole"
+end
+
+function rigid_member_results(part,frame,continuous,whole)
+    return map(part.members) do member
+        p=member.hypothesis
+        if !continuous || p.mode=="unknown"
+            return (;status=continuous ? "undecided" : "boundary",correct=nothing,reopen=false)
+        end
+        x,y,w,h,c=p.box
+        dx,dy=p.mode=="hold" ? (0,0) : p.shift
+        correct=count(t->response_at(frame,t[1:2])==t[4],p.writes)
+        agrees=correct==length(p.writes) && response_rect_value(frame,x+dx,y+dy,w,h)==c
+        return (;status=agrees ? "supported" : "refuted",correct,reopen=agrees && whole=="refuted")
+    end
+end
+
+function rigid_programs!(parts,history,frame,command,index;member_evidence=true)
     1<=command[1]<=5 || return
     rows=filter(r->r.command==command,history)
     isempty(rows) && return
     screen=response_index!(index,frame)
+    members=findall(p->p.kind=="translation",parts)
+    nested=BitSet()
+    live=BitSet()
     seen=Set()
     for r in Iterators.reverse(rows)
         rules=get!(r.inferred,:rigid) do
@@ -183,22 +250,34 @@ function rigid_programs!(parts,history,frame,command,index)
             push!(seen,key)
             part=rigid_prediction(rows,frame,screen,rule)
             isnothing(part) && continue
-            # A constituent translation must not double charge the writes
-            # or keep forecasting an arm when the larger mask is blocked.
-            sites=Set(part.origin.+c[1:2] for c in part.pose)
-            filter!(parts) do p
-                p.kind=="translation" || return true
-                x,y,w,h,c=p.box
-                all((u,v) in sites for u in x:x+w-1,v in y:y+h-1) && return false
-                # A rectangular hole fully enclosed by this moving mask is
-                # part of the backing, even if it is a unique component.
-                c==part.background && p.shift==part.shift || return true
-                return !(all((u,y-1) in sites && (u,y+h) in sites for u in x:x+w-1) &&
-                    all((x-1,v) in sites && (x+w,v) in sites for v in y:y+h-1))
+            readings=NamedTuple[]
+            if !isempty(members)
+                sites=Set(part.origin.+c[1:2] for c in part.pose)
+                whole=nothing
+                for i in members
+                    p=parts[i]
+                    role=rigid_member(sites,part,p)
+                    isnothing(role) && continue
+                    if !member_evidence
+                        push!(nested,i)
+                        continue
+                    end
+                    isnothing(whole) && (whole=Dict(w[1:2]=>w[4] for w in part.writes))
+                    relation=rigid_member_relation(frame,part,p,whole)
+                    counterexample=relation=="competing" ? rigid_member_challenge(rows,frame,rule,part,p) : nothing
+                    independent=relation=="unresolved" || relation=="competing" && isnothing(counterexample)
+                    push!(readings,(;role,relation,hypothesis=p,counterexample,independent))
+                    push!(independent ? live : nested,i)
+                end
             end
-            push!(parts,part)
+            push!(parts,isempty(readings) ? part : merge(part,(members=readings,)))
         end
     end
+    # Make every parent compete against the same original local proposals.
+    # A second, undecided parent cannot lose a part to iteration order.
+    setdiff!(nested,live)
+    isempty(nested) || deleteat!(parts,collect(nested))
+    return nothing
 end
 
 function rigid_retained(after,p)

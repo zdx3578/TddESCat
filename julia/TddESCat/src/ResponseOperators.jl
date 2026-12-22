@@ -1,7 +1,7 @@
 # Observational hypotheses for the next FINAL public image. Never a
 # control grant. The primitive programs are proposed from actual edits and
 # rebound on current components. Preserve every earlier counterexample.
-const RESPONSE_OPERATOR_VERSION=49
+const RESPONSE_OPERATOR_VERSION=50
 const ResponseBox=NTuple{5,Int} # screen x, y, width, height, colour
 const ResponseWrite=NTuple{4,Int} # x, y, old, new
 
@@ -495,7 +495,7 @@ include("SweepProbes.jl")
 include("OperatorMonitor.jl")
 include("ClickDomains.jl")
 
-function freeze_response_operator(trials,before,frame,action;route=true,protect_order=true,contacts=true,complete_contacts=true,companions=true,rank_duration=true,repaint=true,shared_clock=true,reversible=true,placement=true,domains=true,domain_excluded=(),previous_repaint=nothing,index=IdDict())
+function freeze_response_operator(trials,before,frame,action;route=true,protect_order=true,contacts=true,complete_contacts=true,companions=true,rank_duration=true,repaint=true,shared_clock=true,reversible=true,placement=true,domains=true,domain_excluded=(),previous_repaint=nothing,index=IdDict(),operator_version=RESPONSE_OPERATOR_VERSION)
     command=action_key(action)
     prefix=response_sources(trials,before,command;all_commands=true)
     ids=filter(i->action_key(trials[i].action)==command,prefix)
@@ -506,7 +506,8 @@ function freeze_response_operator(trials,before,frame,action;route=true,protect_
     end
     rows=response_timeline(trials,prefix,index)
     (;scope,phase)=transfer_response!(parts,rows,frame,command,index;rank_duration,legacy_scope=!domains || !isempty(ids))
-    rigid_programs!(parts,rows,frame,command,index)
+    operator_version in (49,RESPONSE_OPERATOR_VERSION) || error("Unsupported response operator")
+    rigid_programs!(parts,rows,frame,command,index;member_evidence=operator_version>=50)
     evidence=permutation_response!(parts,rows,frame,command,index;rank_duration,shared_clock)
     if !isnothing(evidence)
         scope=evidence
@@ -545,15 +546,18 @@ function freeze_response_operator(trials,before,frame,action;route=true,protect_
         overlap |= point in sites
         push!(sites,point)
     end
+    # A held part writes nothing, but its required stationary pixels can
+    # still conflict with a moving parent. Do not score an unresolved union.
+    contested=any(p->any(m->m.independent,get(p,:members,())),parts)
     status=command[1]==7 ? "isolated" : isempty(ids) && isempty(scope) ? "unseen" : isempty(parts) ? "unbound" :
-        overlap ? "overlap" : any(p->p.mode=="unknown",parts) ? "partial" : "forecast"
-    contract=(;version=RESPONSE_OPERATOR_VERSION,before,command,sources=[a.event_id for a in examples],
+        overlap ? "overlap" : contested || any(p->p.mode=="unknown",parts) ? "partial" : "forecast"
+    contract=(;version=operator_version,before,command,sources=[a.event_id for a in examples],
         status,parts,scope,phase,contact)
     return isnothing(domain) ? contract : (;contract...,domain)
 end
 
-function settle_response_operator(contract,prior,entry,pattern)
-    contract.version==RESPONSE_OPERATOR_VERSION && contract.before==pattern.before==prior.event["event_id"] &&
+function settle_response_operator(contract,prior,entry,pattern;operator_version=RESPONSE_OPERATOR_VERSION)
+    contract.version==operator_version && operator_version in (49,RESPONSE_OPERATOR_VERSION) && contract.before==pattern.before==prior.event["event_id"] &&
         contract.command==action_key(entry.event["action"]) &&
         pattern.event==entry.event["event_id"] || error("Unbound response operator")
     before=last(prior.observation.frames)
@@ -564,8 +568,12 @@ function settle_response_operator(contract,prior,entry,pattern)
     # A partial or conflicting proposal cannot contribute a joint prediction.
     correct=predicted=0
     part_results=map(contract.parts) do p
+        function result(status,correct)
+            hasproperty(p,:members) || return (;status,correct)
+            return (;status,correct,members=rigid_member_results(p,after,continuous,status))
+        end
         if !continuous || p.mode=="unknown"
-            return (;status=continuous ? "undecided" : "boundary",correct=nothing)
+            return result(continuous ? "undecided" : "boundary",nothing)
         end
         good=count(p.writes) do w
             x,y,old,new=w
@@ -600,7 +608,7 @@ function settle_response_operator(contract,prior,entry,pattern)
             predicted+=length(p.writes)
             correct+=good
         end
-        return (;status=agrees ? "supported" : "refuted",correct=good)
+        return result(agrees ? "supported" : "refuted",good)
     end
     score=if continuous && ready
         (;predicted,correct,extra=predicted-correct,missed=length(actual)-correct)

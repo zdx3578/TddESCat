@@ -146,10 +146,66 @@ def subsumed(screen, candidate, p, body):
     return all(q in body or q in points for cell in points for q in adjacent(*cell))
 
 
-def extend(parts, history, screen, command):
+def member_relation(screen, p, q, parent):
+    if p["mode"] == "unknown":
+        return "unresolved"
+    if q["mode"] == "unknown":
+        return "unread_member"
+    if not set(map(tuple, q["writes"])) <= parent:
+        return "competing"
+    goal = {(x, y): c for x, y, _, c in parent}
+    dx, dy = (0, 0) if q["mode"] == "hold" else q["shift"]
+    for x, y in screen.cells(q["box"]):
+        end = x+dx, y+dy
+        if goal.get(end, at(screen, end)) != q["box"][-1]:
+            return "competing"
+    return "covered"
+
+
+def challenge(history, screen, rule, p, q):
+    events = set(p["stopped"] if p["mode"] == "hold" else p["support"])
+    envelope = set(apply(screen, (p["origin"], p["pose"]), p["background"], p["target"], p["shift"])[0])
+    source = set(screen.cells(q["box"]))
+    dx, dy = q["shift"] if q["mode"] == "move" else (0, 0)
+    dest = {(u+dx, v+dy) for u, v in source}
+    envelope.update(source | dest)
+    required = {(x, y): c for x, y, _, c in q["writes"]}
+    required.update({pt: q["box"][-1] for pt in dest})
+    for event, _, before, after in history:
+        if event not in events:
+            continue
+        placement = locate(before, rule[0], rule[1])
+        if not placement or placement[1] != p["pose"]:
+            continue
+        u, v = (i-j for i, j in zip(placement[0], p["origin"], strict=True))
+        if all(at(screen, (x, y)) == at(before, (x+u, y+v)) >= 0 for x, y in envelope):
+            if any(at(after, (x+u, y+v)) != c for (x, y), c in required.items()):
+                return event
+    return None
+
+
+def member_results(part, after, actual, whole):
+    results = []
+    for m in part["members"]:
+        q = m["hypothesis"]
+        if actual is None or q["mode"] == "unknown":
+            results.append(dict(status="boundary" if actual is None else "undecided", correct=None, reopen=False))
+            continue
+        x, y, w, h, ink = q["box"]
+        dx, dy = q["shift"] if q["mode"] == "move" else (0, 0)
+        expected = set(map(tuple, q["writes"]))
+        ok = expected <= actual and after.single((x+dx, y+dy, w, h)) == ink
+        results.append(dict(status="supported" if ok else "refuted", correct=len(expected & actual),
+                            reopen=ok and whole == "refuted"))
+    return results
+
+
+def extend(parts, history, screen, command, *, member_evidence=False):
     if not 1 <= command[0] <= 5:
         return
     rows = [row for row in history if row[1] == command]
+    local = [(i, q) for i, q in enumerate(parts) if q["kind"] == "translation"]
+    nested, pending = set(), set()
     seen = set()
     for _, _, before, after in reversed(rows):
         if not hasattr(after, "masks"):
@@ -163,8 +219,25 @@ def extend(parts, history, screen, command):
                 continue
             a, b = p["origin"]
             body = {(a+u, b+v) for u, v, c in p["pose"]}
-            parts[:] = [q for q in parts if not subsumed(screen, q, p, body)]
+            evidence = []
+            parent = set(map(tuple, p["writes"])) if local else set()
+            for i, q in local:
+                if not subsumed(screen, q, p, body):
+                    continue
+                if not member_evidence:
+                    nested.add(i)
+                    continue
+                relation = member_relation(screen, p, q, parent)
+                role = "body" if set(screen.cells(q["box"])) <= body else "hole"
+                counter = challenge(rows, screen, rule, p, q) if relation == "competing" else None
+                keep = relation == "unresolved" or (relation == "competing" and counter is None)
+                evidence.append(dict(role=role, relation=relation, hypothesis=q, counterexample=counter, independent=keep))
+                (pending if keep else nested).add(i)
+            if evidence:
+                p["members"] = evidence
             parts.append(p)
+    if removed := nested - pending:
+        parts[:] = [p for i, p in enumerate(parts) if i not in removed]
 
 
 def retained(after, part):
