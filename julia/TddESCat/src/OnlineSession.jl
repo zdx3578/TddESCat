@@ -224,7 +224,7 @@ function receipt_dispatch_inputs(record, content, before, prediction, choice)
                  "history_prediction", "context_coverage", "click_binding_domain", "public_relation_task", "adopted_proofs",
                  "control_experiment_sources", "effect_choice_rechecks", "effect_control_alternatives",
                  "effect_control_primary", "window_preservation", "window_construction_request", "visual_preparation", "construction_use_lineage", "scoped_uses", "scoped_history",
-                 "abstract_query_obligations", "discovery_obligations", "discovery_offers", "query_batch", "receipt_dimensions", "response_operator", "operator_judgment")
+                 "abstract_query_obligations", "discovery_obligations", "discovery_offers", "query_batch", "receipt_dimensions", "response_operator", "operator_judgment", "observation_forecast", "isolated_probe")
     compact = content isa AbstractString
     chosen=(;choice.action,choice.source,choice.question,choice.control)
     hasproperty(choice,:receipt_goal) && (chosen=merge(chosen,(;choice.receipt_goal)))
@@ -1342,9 +1342,13 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
         empty!(relations.query_heads)
         nothing
     end
+    observe_omissions=!frozen && get(decision_record,"unclaimed_version",0)==UNCLAIMED_VERSION
+    observation_readings=observe_omissions ? read_observation_probes(contracts,
+        get(decision_record,"observation_forecast",nothing),obs,resulting.observation,event,effects.pattern,
+        effects.alternatives) : ()
     service_result = settle_service!(service,arbitration,event;checks=Iterators.flatten((query_checks,endpoint_checks,reading_checks)),
         recovered_validations,recovered_refutations=getproperty.(required_recovered_programs,:refutation),
-        observations=(;query_feedback,public=public_results,goal_readings,confirmation=confirmation_feedback,circuit=circuit_feedback,history=history_feedback,spatial_probes,role_readings,repair_readings,output_observations,control_answers_by_question,
+        observations=(;observation_readings,query_feedback,public=public_results,goal_readings,confirmation=confirmation_feedback,circuit=circuit_feedback,history=history_feedback,spatial_probes,role_readings,repair_readings,output_observations,control_answers_by_question,
             history_routes,frontier_preparations,scientific=scientific.responses,abstraction=abstraction_feedback,
             role_bindings,typed_control_validations,construction_answers,click_trace,visual_continuations=visual_continuation_answers,
             program_bindings=Dict(b.question=>b.result for b in program_binding_observations),
@@ -1514,6 +1518,10 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
             get(check_record,"control_components",());learn=!frozen,
             consumers=get(something(relation_feedback,(;)),:construction_uses,()),
             withdrawal=get(config.execution,"withdraw_scoped_use",nothing))
+    end
+    if observe_omissions
+        check_record["unclaimed"]=close_observations!(knowledge,obs,resulting.observation,event,effects,
+            observation_readings,decision_record,check_record)
     end
     execution_stage!("persist_check")
     if source_groups isa ReceiptSources
@@ -1855,7 +1863,7 @@ const DISPATCH_SELECTORS=(
     "source_capability_version","origin_derivations_version","count_expression_reads_version",
     "spatial_replication_version","control_object_proof_version","history_input_carrier_version",
     "history_projection_version","receipt_endpoint_reuse_version","dispatch_registration_version")
-const LEARNING_SELECTORS=("phase_partition_version","recursive_discovery_version","control_components_version",
+const LEARNING_SELECTORS=("unclaimed_version","phase_partition_version","recursive_discovery_version","control_components_version",
     "coverage_predecessor_version","action_domain_coverage_version","family_audit_version")
 
 function register_dispatch!(record,session,frozen;unfinished=nothing)

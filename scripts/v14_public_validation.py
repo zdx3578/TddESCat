@@ -8312,6 +8312,15 @@ def checked_question_outcomes(decision, check, event, prior, response, endpoint_
                 expected = ("pending", "requires_further_evidence")
             else:
                 raise ValueError("Joint question mixed evidence from different outcomes")
+        elif source == "effect_discrimination" and c["reason"] == "test_unclaimed_observation":
+            from scripts.v21_unclaimed import answer as observation_answer
+            probe = c.get("observation_probe") or {}
+            if (not legal or c["queries"] or probe.get("action") != action or
+                    probe.get("before") != event["before_ref"] or probe.get("answer") == probe.get("rival") or
+                    prediction["predicted_values"].get("question-" + c["question"]) != c):
+                raise ValueError("First observation lacks its pre-action contract")
+            value = observation_answer(probe["spec"], prior, response, event, check["evidence"]["alternatives"])
+            expected = ("pending", "unread_observation") if value is None else ("resolved", "observed_distinction")
         elif source == "effect_discrimination" and c["reason"] == "test_residual_omission":
             probe = c.get("residual_omission_probe") or {}
             reading = (residual_omission_readings or {}).get(probe.get("query"))
@@ -13097,6 +13106,8 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
     preceding_pending = None
     ledger_events = {}
     from scripts.v21_scoped_claims import ScopedAudit, checked_dispatch_uses
+    from scripts.v21_unclaimed import ObservationAudit
+    observation_audit = ObservationAudit()
     scoped_audit = ScopedAudit()
     partitions = []
     unverified_questions = []
@@ -13591,6 +13602,7 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
             checked_control_components(decision, check, event, prior, response)
             from scripts.v21_phase_partitions import checked_partitions
             partitions.extend(checked_partitions(closure_session, decision, event, prior, response, check))
+            observation_audit.verify(closure_session, decision, prediction, check, event, prior, response)
             if closure_session.get("cognitive_closure_version", 0) >= 29 or any(
                     k in check for k in ("control_qualification", "control_qualifications")):
                 record_confirmation_group(control_groups, event, decision, check, receipt)
@@ -14504,6 +14516,7 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
         "construction_uses":construction_uses,
         **({"scoped_uses": scoped_audit.report()} if closure_session.get("scoped_use_version", 0) >= 2 else {}),
         **({"phase_partitions": partitions} if closure_session.get("phase_partition_version", 0) else {}),
+        **({"unclaimed": dict(observation_audit.stats)} if closure_session.get("unclaimed_version", 0) else {}),
         **({"guard_method_uses":guard_method_uses} if guard_method_uses else {}),
         "projected_distinction_continuations":projected_continuations,
         **({"visual_continuations":visual_continuation_events,"terminal_visual_offers":terminal_visual_offers}

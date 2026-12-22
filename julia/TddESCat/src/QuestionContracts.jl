@@ -198,6 +198,12 @@ function freeze_question_contracts(arbitration,item,before_ref,proofs,relation_t
                 any(o->o.probe==probe,get(item,:output_observations,())) ||
                 error("Output observation lost its original input class")
             String[]
+        elseif hasproperty(p,:observation_probe)
+            probe=p.observation_probe
+            probe.before==before_ref && probe.action==item.action && probe.mode=="repeat" &&
+                probe.answer!=probe.rival && !isempty(probe.facts) && p.subject==[probe.scope] ||
+                error("Observation probe has no competing before-bound reading")
+            String[]
         elseif hasproperty(p,:construction_probe)
             probe=p.construction_probe
             probe.before_ref==before_ref && probe.action==item.action ||
@@ -280,6 +286,7 @@ function freeze_question_contracts(arbitration,item,before_ref,proofs,relation_t
         hasproperty(p,:evidence) && (record=merge(record,(;p.evidence)))
         hasproperty(p,:repair_probe) && (record=merge(record,(;p.repair_probe)))
         hasproperty(p,:output_observation) && (record=merge(record,(;p.output_observation)))
+        hasproperty(p,:observation_probe) && (record=merge(record,(;p.observation_probe)))
         hasproperty(p,:construction_probe) && (record=merge(record,(;p.construction_probe)))
         hasproperty(p,:residual_omission_probe) && (record=merge(record,(;p.residual_omission_probe)))
         hasproperty(p,:prepared_residual_omission) && (record=merge(record,(;p.prepared_residual_omission)))
@@ -517,6 +524,11 @@ end
 
 function question_result(contract,checks,observations;event=nothing)
     source = contract.source
+    if hasproperty(contract,:observation_probe)
+        row=only(r for r in observations.observation_readings if r.question==contract.question)
+        row.event==event && row.scope==contract.observation_probe.scope || error("Observation crossed a scope")
+        return isnothing(row.answer) ? (:pending,:unread_observation) : (:resolved,:observed_distinction)
+    end
     if hasproperty(contract,:observation)
         measured=endpoint_question_feedback(contract.observation,checks,event)
         return measured.status,measured.reason

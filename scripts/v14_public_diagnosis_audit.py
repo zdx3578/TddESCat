@@ -795,7 +795,22 @@ def native_window_feedback(public, notice, ledger, *, build, consumer):
     return ledger.publish(window, findings, consumer=consumer)
 
 
+def checked_observation_window(row, checked):
+    if "unclaimed" not in checked:
+        if "observations" in row:
+            raise ValueError("Unexpected first observation review")
+        return
+    result = checked["unclaimed"]
+    missed = result["missed"]
+    expected = dict(open=[dict(scope=r["scope"], cause=r["cause"]) for r in missed["rows"]],
+                    unknown=missed["unknown"], reused=len(missed["reused"]),
+                    read=[{k: r[k] for k in ("scope", "mode", "status", "outside")} for r in result["answers"]])
+    if canonical(row.get("observations")) != canonical(expected):
+        raise ValueError("Window changed first observation opportunities or subsequent outcomes")
+
+
 def checked_effect_query_table(row, checked, *, action=None, reference_version=0):
+    checked_observation_window(row, checked)
     expected = checked["effect_query_checks"]
     if not isinstance(expected, list):
         raise ValueError("Missing checked effect answers")

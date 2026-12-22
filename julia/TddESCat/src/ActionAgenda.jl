@@ -767,6 +767,7 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
         probe=get(q,:residual_omission_probe,nothing)
         add(:effect_discrimination,q.action,get(q,:reason,"test_constructed_effect_output"),get(q,:definitions,[q.definition]);
             contrast=true,measure=q.definition,identity=q.identity,separation=Int(!isnothing(probe)))
+        hasproperty(q,:observation_probe) && (proposals[end]=merge(last(proposals),(;q.observation_probe)))
         hasproperty(q,:validation_queries) && (proposals[end]=merge(last(proposals),(;q.validation_queries)))
         hasproperty(q,:output_observation) && (proposals[end]=merge(last(proposals),(;q.output_observation)))
         isnothing(probe) || (proposals[end]=merge(last(proposals),(;q.residual_omission_probe)))
@@ -1640,7 +1641,7 @@ end
 typed_control_validation_identity(claims) =
     ("typed_effect_control",[(q.port,q.definition,q.qualification) for q in claims])
 
-function open_effect_questions(decision,feedback;residual_observations=nothing,prepared_residual=nothing,
+function open_effect_questions(decision,feedback;observation_readers=(),residual_observations=nothing,prepared_residual=nothing,
                                control_validation=false,confirmation_groups=nothing,confirmation=nothing)
     questions = NamedTuple[]
     residual_questions=Dict{String,NamedTuple}()
@@ -1715,6 +1716,7 @@ function open_effect_questions(decision,feedback;residual_observations=nothing,p
             push!(questions,(;row.action,definition=q.definition,identity))
         end
     end
+    isempty(observation_readers) || append!(questions,observation_offers(observation_readers))
     reserved=Set(p.residual_omission_probe.query for p in values(residual_questions))
     filter!(q->!hasproperty(q,:validation_queries) || all(r->r ∉ reserved,q.validation_queries),questions)
     append!(questions,(residual_questions[k] for k in sort!(collect(keys(residual_questions)))))

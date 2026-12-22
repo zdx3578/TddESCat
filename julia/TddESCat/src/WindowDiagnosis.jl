@@ -130,6 +130,14 @@ function diagnosis_intervention(store,event,state,progress;version=1,reference_v
         error("Unknown window effect reference")
     end
     haskey(check,"scoped_settlement") && (result=merge(result,(scoped_settlement=check["scoped_settlement"],)))
+    if haskey(check,"unclaimed")
+        evidence=check["unclaimed"]
+        missed=evidence["missed"]
+        observations=(;open=[(scope=r["scope"],cause=r["cause"]) for r in missed["rows"]],
+            unknown=missed["unknown"],reused=length(missed["reused"]),
+            read=[(scope=r["scope"],mode=r["mode"],status=r["status"],outside=r["outside"]) for r in evidence["answers"]])
+        result=merge(result,(;observations))
+    end
     return merge(result,(;verdict=verdict.verdict,check=check_digest,residuals,
         public_domain=get(coverage,"domain",nothing),unexplained_pixels=get(coverage,"unexplained_pixels",nothing),
         qualifications,goal=get(check,"policy",nothing),

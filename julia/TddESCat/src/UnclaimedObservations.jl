@@ -1,0 +1,270 @@
+# Late settlement of omissions. Distinguish an exposed pixel from a joint
+# question about it, and a repeatable observation from a cause or a policy.
+const UNCLAIMED_VERSION=1
+
+function observation_answer(spec,before,after,pattern,alternatives)
+    pattern.boundary==:continuous && all(w->w.alignment==:aligned,pattern.windows) || return nothing
+    x,y=spec.point
+    value(frame)=Int(frame[y+1,x+1])
+    value(last(before.frames))==spec.ink || error("Observation lost its bound public input")
+    if spec.kind=="identity"
+        return Int(spec.attribute in alternatives)
+    elseif spec.kind=="reversal"
+        spec.phase+1<length(after.frames) || return nothing
+        return Int(value(after.frames[spec.phase+1])==spec.attribute && value(last(after.frames))==spec.ink)
+    end
+    return value(last(after.frames))
+end
+
+function observation_domain(obs)
+    return (;game=obs.game_id,level=obs.levels_completed,shape=size(last(obs.frames)),
+        available=sort(obs.available_actions))
+end
+
+# One initial distinction per source type and colour transition. The rest
+# remain locatable by their exact event and are not assumed equivalent.
+function unclaimed_observations(before,after,event,pattern,claims,residual,alternatives,operator;isolated=false)
+    unknown=String[]
+    rows=NamedTuple[]
+    covered=Set{Pixel}()
+    reused=String[]
+    for q in claims
+        q.event==event["event_id"] && q.action==event["action"] || error("Foreign omission reader")
+        push!(reused,q.id)
+        q.window=="final" && union!(covered,q.points)
+    end
+    if isolated || pattern.boundary!=:continuous || any(w->w.alignment!=:aligned,pattern.windows)
+        push!(unknown,isolated ? "isolated" : "missing_successor")
+        return (;rows,unknown,reused=sort!(unique!(reused)))
+    end
+    left,right=last(before.frames),last(after.frames)
+    at(f,p)=Int(f[p[2]+1,p[1]+1])
+    action=event["action"]
+    domain=observation_domain(before)
+    seen=Set{Tuple}()
+    function request(kind,p,phase,attribute,cause)
+        old=at(left,p)
+        signature=(kind,old,attribute,phase)
+        signature in seen && return
+        push!(seen,signature)
+        spec=(;kind,point=p,phase,attribute,ink=old)
+        answer=observation_answer(spec,before,after,pattern,alternatives)
+        rival=kind in ("identity","reversal") ? 1-answer : kind=="held" ? attribute : old
+        answer==rival && return
+        scope=response_digest((;domain,command=action_key(action),spec))
+        push!(rows,(;scope,spec,answer,rival,cause))
+    end
+    forecast=!isnothing(operator) && operator.status=="forecast"
+    writes=Set{Pixel}()
+    if forecast
+        for part in operator.parts, (x,y,old,new) in part.writes
+            p=(Int(x),Int(y))
+            push!(writes,p)
+            old!=new && at(right,p)==old && request("held",p,-1,Int(new),"promised_change_absent")
+        end
+    end
+    for p in sort(residual)
+        p in covered && continue
+        at(left,p)==at(right,p) && continue
+        forecast && p in writes && continue
+        request("change",p,-1,at(right,p),"no_final_reader")
+    end
+    # The existing indexed reader explains a single phase. It does not
+    # answer whether that same point also regains its *before* value.
+    first_change=nothing
+    for (i,w) in enumerate(pattern.windows)
+        i==length(pattern.windows) && !forecast && !isnothing(first_change) && break
+        for j in 1:4:length(w.edits)
+            p=(Int(w.edits[j]),Int(w.edits[j+1]))
+            isnothing(first_change) && (first_change=p)
+            !forecast && i==length(pattern.windows) && break
+            original=at(left,p)
+            next=Int(w.edits[j+3])
+            if i<length(pattern.windows) && next!=original && at(right,p)==original
+                request("reversal",p,i-1,next,"no_joint_window")
+            end
+            if forecast && p ∉ writes && p ∉ covered && at(right,p)!=original
+                request("hold_breach",p,-1,at(right,p),"implicit_hold_failed")
+            end
+        end
+    end
+    for name in sort!(unique(alternatives))
+        name in ("competing_support_correspondences","ambiguous_selection_binding") || continue
+        point=name=="ambiguous_selection_binding" && action["id"]==6 ?
+            (action["x"],action["y"]) : first_change
+        if isnothing(point) || !checkbounds(Bool,left,point[2]+1,point[1]+1)
+            push!(unknown,"missing_role_anchor")
+        else
+            request("identity",point,-1,name,"unresolved_role")
+        end
+    end
+    return (;rows=sort!(rows;by=r->r.scope),unknown,reused=sort!(unique!(reused)))
+end
+
+function observation_example(before,event,group,row)
+    x,y=row.spec.point
+    readings=contact_readings(last(before.frames),(6,x,y))
+    root=scoped_event_root(event)
+    id="observation-fact/"*response_digest([row.scope,root])
+    return (;id,row.scope,row.spec,row.answer,row.rival,readings,root,group,
+        event=event["event_id"],before=event["before_ref"],sequence=event["sequence"])
+end
+
+function publish_observations!(knowledge,before,event,group,opened,answered)
+    index=knowledge.dependencies
+    domain=observation_domain(before)
+    action=event["action"]
+    published=String[]
+    for row in Iterators.flatten((answered,opened))
+        isnothing(row.answer) && continue
+        fact=observation_example(before,event,group,row)
+        fact.id in published && continue
+        push!(published,fact.id)
+        key="observation-question/"*row.scope
+        old=get(index.owners,fact.id,nothing)
+        if !isnothing(old)
+            old.origin.fact==fact || error("Conflicting public observation replay")
+            continue
+        end
+        write_construction_owner!(knowledge,fact.id,(;kind=:observation_fact,fact);
+            reads=[fact.before,fact.event])
+        prior=get(index.owners,key,nothing)
+        facts=isnothing(prior) ? [fact.id] : [prior.origin.facts;fact.id]
+        # Only this lookup index survives withdrawal. Every future consumer
+        # has to rebind at least one independent live reading.
+        watch=(;kind=:interest,space="observation/"*response_digest(domain),pattern=(action["id"],))
+        write_construction_owner!(knowledge,key,(;kind=:observation_question,action,facts);
+            reads=String[],watches=[watch])
+    end
+    return sort!(published)
+end
+
+function observation_reader(live,frame,before,action)
+    ordered=sort(live;by=r->(r.sequence,r.id))
+    source=first(ordered)
+    spec=source.spec
+    x,y=spec.point
+    frame[y+1,x+1]==spec.ink || return nothing
+    current=contact_readings(frame,(6,x,y))
+    answer=source.answer
+    keys=Vector{Int}[]
+    mode="repeat"
+    if any(r->r.answer!=answer,ordered)
+        columns=[Int[r.readings[k] for r in ordered] for k in 2:5]
+        distinctions=witnessed_joint_refinements(columns,[Set([r.answer]) for r in ordered];
+            bindings=getproperty.(ordered,:id))
+        distinctions.status=="complete" || return nothing
+        keys=distinctions.minimal
+        predictions=Set{Int}()
+        for key in keys
+            i=findfirst(r->all(k->r.readings[k+1]==current[k+1],key),ordered)
+            isnothing(i) && return nothing
+            push!(predictions,ordered[i].answer)
+        end
+        length(predictions)==1 || return nothing
+        answer=only(predictions)
+        mode="before_partition"
+    end
+    independent=length(Set(r.group for r in ordered if !isnothing(r.group)))
+    independent>1 && mode=="repeat" && (mode="subsequent")
+    rival=answer==source.answer ? source.rival : source.answer
+    return (;before,action,source.scope,spec,answer,rival,mode,keys,current,
+        facts=getproperty.(ordered,:id),events=getproperty.(ordered,:event),
+        groups=getproperty.(ordered,:group),first_sequence=source.sequence)
+end
+
+function pending_observations(index,obs,before)
+    domain=observation_domain(obs)
+    space="observation/"*response_digest(domain)
+    # A new request may share the paid command with an already learned
+    # forecast. Rank independently so neither purpose displaces the other.
+    selected=Dict{Tuple{PublicActionKey,Bool},NamedTuple}()
+    order(p)=(p.mode!="repeat",length(p.facts),p.first_sequence,p.scope)
+    for id in obs.available_actions
+        1<=id<=6 || continue
+        for key in get(index.watches,(:interest,space,1,id),())
+            key in index.invalid && continue
+            origin=index.owners[key].origin
+            live=[index.owners[r].origin.fact for r in origin.facts if r ∉ index.invalid]
+            isempty(live) && continue
+            proposal=observation_reader(live,last(obs.frames),before,origin.action)
+            isnothing(proposal) && continue
+            command=(action_key(origin.action),proposal.mode!="repeat")
+            prior=get(selected,command,nothing)
+            (isnothing(prior) || order(proposal)<order(prior)) && (selected[command]=proposal)
+        end
+    end
+    return [selected[k] for k in sort!(collect(keys(selected)))]
+end
+
+function observation_offers(readers)
+    return [(;p.action,definition=p.scope,identity=("unclaimed",p.scope,p.facts),
+        reason="test_unclaimed_observation",observation_probe=p) for p in readers if p.mode=="repeat"]
+end
+
+function read_observation_probes(contracts,passive,obs,after,event,pattern,alternatives)
+    readings=NamedTuple[]
+    function read(p,question)
+        p.before==event["before_ref"] && p.action==event["action"] &&
+            event["event_id"] ∉ p.events || error("Unbound observation probe")
+        actual=observation_answer(p.spec,obs,after,pattern,alternatives)
+        status=isnothing(actual) ? "unknown" : actual==p.answer ? "supported" : "refuted"
+        push!(readings,(;question,p.scope,p.spec,rival=actual==p.rival ? p.answer : p.rival,answer=actual,expected=p.answer,status,
+            p.mode,p.groups,event=event["event_id"]))
+    end
+    for c in contracts
+        hasproperty(c,:observation_probe) && read(c.observation_probe,c.question)
+    end
+    if passive isa AbstractVector
+        foreach(p->read(p,nothing),passive)
+    elseif !isnothing(passive)
+        read(passive,nothing)
+    end
+    return readings
+end
+
+function close_observations!(knowledge,obs,after,event,effects,readings,decision,check)
+    feedback=something(check["public_relation_feedback"],(;))
+    missed=unclaimed_observations(obs,after,event,effects.pattern,get(feedback,:residual_questions,()),
+        effects.residual,effects.alternatives,get(decision,"response_operator",nothing);isolated=haskey(decision,"isolated_probe"))
+    group=check["coverage"]["confirmation_group"]
+    answers=[(;r...,outside=!isnothing(group) && all(!isnothing,r.groups) && group ∉ r.groups)
+        for r in readings]
+    fresh=publish_observations!(knowledge,obs,event,group,missed.rows,answers)
+    return (;missed,answers,fresh)
+end
+
+# Recovery authenticates every indexed example against the paid readout,
+# including both sides of the observation. A pointer is never its own proof.
+function check_observation_record!(index,before,event,decision,recorded,expected,counts)
+    version=get(decision,"unclaimed_version",0)
+    version isa Int && version in (0,UNCLAIMED_VERSION) &&
+        (version==UNCLAIMED_VERSION)==haskey(recorded,"unclaimed") ||
+        error("Unversioned or missing observation settlement")
+    version==0 && return
+    data=recorded["unclaimed"]
+    group=recorded["coverage"]["confirmation_group"]
+    retained=Set{String}()
+    for row in Iterators.flatten((data["answers"],data["missed"]["rows"]))
+        isnothing(row["answer"]) && continue
+        spec=row["spec"]
+        reading=(scope=row["scope"],spec=(kind=spec["kind"],point=Tuple(spec["point"]),phase=spec["phase"],
+            attribute=spec["attribute"],ink=spec["ink"]),answer=row["answer"],rival=row["rival"])
+        fact=observation_example(before,event,group,reading)
+        fact.id in retained && continue
+        fact.id ∉ expected || error("Repeated recovered observation")
+        push!(retained,fact.id)
+        key="observation-question/"*fact.scope
+        push!(expected,key,fact.id)
+        item=index.owners[fact.id]
+        item.origin.fact==fact && item.reads==sort([fact.event,fact.before]) &&
+            all(ref->fact.id in get(index.readers,ref,()),item.reads) || error("Lost original observation")
+        question=index.owners[key].origin
+        question.action==event["action"] && fact.id in question.facts || error("Changed observation binding")
+        space="observation/"*response_digest(observation_domain(before))
+        key in get(index.watches,(:interest,space,1,event["action"]["id"]),()) ||
+            error("Observation lost its wake-up condition")
+        counts[key]=get(counts,key,0)+1
+    end
+    sort!(collect(retained))==data["fresh"] || error("Restored observation census differs")
+end

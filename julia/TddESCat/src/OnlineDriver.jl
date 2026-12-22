@@ -34,6 +34,7 @@ using ..TddESCat: ENDPOINT_HISTORY_VERSION, PREFIX_HISTORY_VERSION, register_cli
     experiment_entry, experiment_event, failure_retry!, family_control, finalize_learning!, finish_startup!,
     frame_key, freeze_circuit_prediction, freeze_construction_use_lineage, freeze_control_use,
     SCOPED_USE_VERSION, freeze_scoped_uses, attach_scoped_history!,
+    UNCLAIMED_VERSION, pending_observations,
     freeze_control_uses, freeze_spatial_replications!, freeze_effect_choice_adoptions, freeze_effect_values!, freeze_history_prediction,
     freeze_parent_predictions, freeze_policy_inputs, freeze_prefix_responses, freeze_program_probe,
     freeze_action_opportunities, freeze_question_contracts, freeze_residual_omissions, frontier_preparation, frontier_preparation_reads,
@@ -887,8 +888,11 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
         residual_observations=residual_omission_experiments ? knowledge.constructions.residual_omission_observations : nothing
         prepared_residual=residual_preparations && !isnothing(exploration_frontier) ?
             terminal_residual_omission_route(exploration_frontier,relations,obs,rec.before_ref) : nothing
+        observe_omissions=relation_tasks && get(session_contract,"unclaimed_version",0)==UNCLAIMED_VERSION
+        observation_readers=observe_omissions ? pending_observations(knowledge.dependencies,obs,rec.before_ref) : ()
         open_questions = relation_tasks ? open_effect_questions(decision,knowledge.query_feedback;
-            residual_observations,prepared_residual,control_validation,confirmation_groups=confirmations.seen,confirmation) : ()
+            residual_observations,prepared_residual,control_validation,confirmation_groups=confirmations.seen,confirmation,
+            observation_readers) : ()
         if !isnothing(binding_methods)
             binding_lookup=binding_probe_index!(binding_methods,relations,confirmations.seen,
                 knowledge.dependencies.invalid,obs)
@@ -1485,6 +1489,10 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
             decision_record["action_opportunities"]=freeze_action_opportunities(obs,rec.before_ref,item.action,
                 arbitration,contracts,get(decision_record,"click_binding_domain",nothing);groups=decision.groups)
         end
+        if observe_omissions
+            passive=findfirst(p->p.mode!="repeat" && p.action==item.action,observation_readers)
+            isnothing(passive) || (decision_record["observation_forecast"]=observation_readers[passive])
+        end
         if !isempty(contracts)
             if isnothing(prediction)
                 prediction = (before_ref=rec.before_ref,payload=Dict{String,Any}("model_version"=>"public-question",
@@ -1516,7 +1524,13 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
                 revisions=hasproperty(row,:use) ? get(row.use,:recomputations,()) : (get(row,:recomputation,nothing),)
                 union!(prediction.payload["event_reads"],(r.event for r in revisions if !isnothing(r)))
             end
+            if haskey(decision_record,"observation_forecast")
+                outlook=decision_record["observation_forecast"]
+                prediction.payload["predicted_values"]["observation_forecast"]=outlook
+                union!(prediction.payload["event_reads"],outlook.events)
+            end
             for c in contracts
+                hasproperty(c,:observation_probe) && union!(prediction.payload["event_reads"],c.observation_probe.events)
                 prediction.payload["predicted_values"]["question-" * c.question] = c
                 if hasproperty(c,:capability)
                     # With no single forecast a relation can create the

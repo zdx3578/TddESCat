@@ -94,9 +94,9 @@ class PublicCoverageTest(TestCase):
         from tests.bench.v14_program_process import circuit_dispatch_changed
 
         for baseline in (1, 2):
-            circuit = dict(source="circuit", action={"id": 1}, ready=True, question="model",
+            circuit = dict(source="circuit", action={"id": 1}, ready=True, control=False, question="model",
                            unit="nats", comparison_scope="a", information=0.5)
-            other = dict(source="program", action={"id": baseline}, ready=True, question="step",
+            other = dict(source="program", action={"id": baseline}, ready=True, control=True, question="step",
                          unit="control", comparison_scope="b")
             award = dict(candidates=[circuit, other], choice=circuit, service_index=0, ready=["model","step"],
                          served=["model","step"] if baseline == 1 else ["model"])

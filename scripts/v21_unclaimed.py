@@ -1,0 +1,262 @@
+"""Reconstruct the first observer of a formerly unanswered public distinction."""
+from collections import Counter, defaultdict
+from itertools import combinations
+
+from scripts.v14_public_prefix import receipt_boundary
+from scripts.v21_click_domains import readings
+from scripts.v21_response_operator import Screen
+from scripts.v21_scoped_claims import digest as question_key, receipt_root
+from tests.bench.v14_computation_process import action_key, digest
+
+
+def domain(obs):
+    frame = obs["frame"][-1]
+    return dict(game=obs["game_id"], level=obs["levels_completed"], shape=[len(frame), len(frame[0])],
+                available=sorted(obs["available_actions"]))
+
+
+def comparable(prior, response, event):
+    if receipt_boundary(event, prior, response) != "continuous":
+        return False
+    shape = tuple(map(len, prior["frame"][-1]))
+    return bool(response["frame"]) and all(tuple(map(len, m)) == shape for m in response["frame"])
+
+
+def answer(spec, prior, response, event, alternatives):
+    if not comparable(prior, response, event):
+        return None
+    x, y = spec["point"]
+    if prior["frame"][-1][y][x] != spec["ink"]:
+        raise ValueError("Reading used a different public input")
+    if spec["kind"] == "identity":
+        return int(spec["attribute"] in alternatives)
+    frames = response["frame"]
+    if spec["kind"] == "reversal":
+        i = spec["phase"]
+        if i+1 >= len(frames):
+            return None
+        return int(frames[i][y][x] == spec["attribute"] and frames[-1][y][x] == spec["ink"])
+    return frames[-1][y][x]
+
+
+def omissions(prior, response, event, decision, check):
+    feedback = check.get("public_relation_feedback") or {}
+    claims = feedback.get("residual_questions", ())
+    covered = set()
+    for row in claims:
+        if row["action"] != event["action"] or row["event"] != event["event_id"]:
+            raise ValueError("Residual reader crossed a receipt")
+        if row["window"] == "final":
+            covered.update(map(tuple, row["points"]))
+    result = dict(rows=[], unknown=[], reused=sorted({r["id"] for r in claims}))
+    if "isolated_probe" in decision or not comparable(prior, response, event):
+        result["unknown"].append("isolated" if "isolated_probe" in decision else "missing_successor")
+        return result
+    evidence = check["evidence"]
+    action = event["action"]
+    left = prior["frame"][-1]
+    frames = response["frame"]
+    right = frames[-1]
+    seen = set()
+
+    def propose(kind, x, y, phase, attribute, cause):
+        ink = left[y][x]
+        signature = kind, ink, attribute, phase
+        if signature in seen:
+            return
+        seen.add(signature)
+        spec = dict(kind=kind, point=[x, y], phase=phase, attribute=attribute, ink=ink)
+        value = answer(spec, prior, response, event, evidence["alternatives"])
+        rival = 1-value if kind in ("identity", "reversal") else attribute if kind == "held" else ink
+        if value != rival:
+            key = digest(dict(domain=domain(prior), command=action_key(action), spec=spec))
+            result["rows"].append(dict(scope=key, spec=spec, answer=value, rival=rival, cause=cause))
+
+    operator = decision.get("response_operator") or {}
+    forecast = operator.get("status") == "forecast"
+    writes = set()
+    if forecast:
+        for part in operator["parts"]:
+            for x, y, old, new in part["writes"]:
+                writes.add((x, y))
+                if old != new and right[y][x] == old:
+                    propose("held", x, y, -1, new, "promised_change_absent")
+    consumed = covered | writes
+    for x, y in sorted(evidence["residual"]):
+        if (x, y) not in consumed and left[y][x] != right[y][x]:
+            propose("change", x, y, -1, right[y][x], "no_final_reader")
+    first = None
+    for i, frame in enumerate(frames):
+        old = frames[i-1] if i else left
+        changed = sorted((x, y) for y, (a, b) in enumerate(zip(old, frame, strict=True))
+                         for x, (u, v) in enumerate(zip(a, b, strict=True)) if u != v)
+        if first is None and changed:
+            first = changed[0]
+        for x, y in changed:
+            if i < len(frames)-1 and frame[y][x] != left[y][x] == right[y][x]:
+                propose("reversal", x, y, i, frame[y][x], "no_joint_window")
+            if forecast and (x, y) not in writes and (x, y) not in covered and right[y][x] != left[y][x]:
+                propose("hold_breach", x, y, -1, right[y][x], "implicit_hold_failed")
+    for name in sorted(set(evidence["alternatives"]) &
+                       {"competing_support_correspondences", "ambiguous_selection_binding"}):
+        point = (action["x"], action["y"]) if name == "ambiguous_selection_binding" and action["id"] == 6 else first
+        if not point or not (0 <= point[0] < len(left[0]) and 0 <= point[1] < len(left)):
+            result["unknown"].append("missing_role_anchor")
+        else:
+            propose("identity", *point, -1, name, "unresolved_role")
+    result["rows"].sort(key=lambda r: r["scope"])
+    return result
+
+
+def contact(screen, spec):
+    return list(readings(screen, (6, *spec["point"])))
+
+
+def partition_read(rows, current):
+    solutions = []
+    for n in range(1, 5):
+        for key in combinations(range(1, 5), n):
+            if any(set(k) <= set(key) for k, _ in solutions):
+                continue
+            table = {}
+            for r in rows:
+                slot = tuple(r["readings"][k] for k in key)
+                if table.setdefault(slot, r["answer"]) != r["answer"]:
+                    break
+            else:
+                solutions.append((list(key), table.get(tuple(current[k] for k in key))))
+    predictions = {p for _, p in solutions}
+    if len(predictions) != 1 or None in predictions:
+        return None
+    return sorted(k for k, _ in solutions), predictions.pop()
+
+
+def reader(rows, screen, before):
+    rows = sorted(rows, key=lambda row: (row["sequence"], row["id"]))
+    source = rows[0]
+    spec = source["spec"]
+    current = contact(screen, spec)
+    if current[0] != spec["ink"]:
+        return None
+    target, keys, mode = source["answer"], [], "repeat"
+    if any(r["answer"] != target for r in rows):
+        proof = partition_read(rows, current)
+        if not proof:
+            return None
+        keys, target = proof
+        mode = "before_partition"
+    elif len({r["group"] for r in rows} - {None}) > 1:
+        mode = "subsequent"
+    return dict(before=before, action=source["action"], scope=source["scope"], spec=spec, answer=target,
+                rival=source["rival"] if target == source["answer"] else source["answer"], mode=mode, keys=keys,
+                current=current, facts=[r["id"] for r in rows], events=[r["event"] for r in rows],
+                groups=[r["group"] for r in rows], first_sequence=source["sequence"])
+
+
+class ObservationAudit:
+    def __init__(self):
+        self.facts = defaultdict(dict)
+        self.index = defaultdict(set)
+        self.stats = Counter()
+
+    def pending(self, prior, before):
+        screen = Screen(prior["frame"][-1])
+        choices = {}
+
+        def order(p):
+            return p["mode"] != "repeat", len(p["facts"]), p["first_sequence"], p["scope"]
+
+        for scope in self.index.get(digest(domain(prior)), ()):
+            proposal = reader(self.facts[scope].values(), screen, before)
+            if not proposal:
+                continue
+            key = tuple(action_key(proposal["action"])), proposal["mode"] != "repeat"
+            if key not in choices or order(proposal) < order(choices[key]):
+                choices[key] = proposal
+        return [choices[k] for k in sorted(choices)]
+
+    def settle(self, prior, response, event, decision, check, consumed):
+        group = check["coverage"]["confirmation_group"]
+        missed = omissions(prior, response, event, decision, check)
+        answers = []
+        for question, probe in consumed:
+            actual = answer(probe["spec"], prior, response, event, check["evidence"]["alternatives"])
+            state = "unknown" if actual is None else "supported" if actual == probe["answer"] else "refuted"
+            rival = probe["answer"] if actual == probe["rival"] else probe["rival"]
+            outside = group is not None and None not in probe["groups"] and group not in probe["groups"]
+            answers.append(dict(question=question, scope=probe["scope"], spec=probe["spec"], rival=rival,
+                                answer=actual, expected=probe["answer"], status=state, mode=probe["mode"],
+                                groups=probe["groups"], event=event["event_id"], outside=outside))
+            self.stats["actual_read"] += 1
+            if outside and actual is not None:
+                self.stats["outside_" + state] += 1
+        root = receipt_root(event)
+        fresh = set()
+        screen = Screen(prior["frame"][-1])
+        for row in answers + missed["rows"]:
+            if row["answer"] is None:
+                continue
+            scope = row["scope"]
+            key = "observation-fact/" + digest([scope, root])
+            if key in fresh:
+                continue
+            fresh.add(key)
+            self.facts[scope][key] = dict(row, id=key, readings=contact(screen, row["spec"]), group=group,
+                                         action=event["action"], sequence=event["sequence"], event=event["event_id"])
+            if 1 <= event["action"]["id"] <= 6:
+                self.index[digest(domain(prior))].add(scope)
+        self.stats.update(r["cause"] for r in missed["rows"])
+        self.stats.update(missed["unknown"])
+        self.stats["prior_readers"] += len(missed["reused"])
+        return dict(missed=missed, answers=answers, fresh=sorted(fresh))
+
+    def verify(self, session, decision, prediction, check, event, prior, response):
+        version = session.get("unclaimed_version", 0)
+        offers = (decision.get("task_arbitration") or {}).get("candidates", ())
+        contracts = decision.get("question_contracts", ())
+        if type(version) is not int or version not in (0, 1) or decision.get("unclaimed_version", 0) != version:
+            raise ValueError("Invalid observation protocol")
+        if not version:
+            if ("unclaimed" in check or "observation_forecast" in decision
+                    or any("observation_probe" in c for c in [*offers, *contracts])):
+                raise ValueError("Unversioned observation")
+            return
+        if session["frozen"] or event["completion"] != "confirmed":
+            raise ValueError("Unconfirmed or frozen observation")
+        pending = [] if "isolated_probe" in decision else self.pending(prior, event["before_ref"])
+        expected = {question_key(["effect_discrimination", ["unclaimed", p["scope"], p["facts"]]]): p
+                    for p in pending if p["mode"] == "repeat"}
+        selected = [p for p in pending if p["mode"] != "repeat" and p["action"] == event["action"]]
+        evidence = (prediction or {}).get("predicted_values", {})
+        actual = set()
+        for offer in offers:
+            if "observation_probe" not in offer and offer["reason"] != "test_unclaimed_observation":
+                continue
+            probe = expected.get(offer["question"])
+            if (not probe or offer["question"] in actual or offer.get("observation_probe") != probe
+                    or offer["action"] != probe["action"] or offer["source"] != "effect_discrimination"
+                    or offer["reason"] != "test_unclaimed_observation" or offer["subject"] != [probe["scope"]]):
+                raise ValueError("Changed first observation offer")
+            actual.add(offer["question"])
+        if actual != expected.keys():
+            raise ValueError("Missing first observation offer")
+        consumed = []
+        for contract in contracts:
+            q = contract["question"]
+            if q not in expected and "observation_probe" not in contract:
+                continue
+            if (q not in expected or contract.get("observation_probe") != expected[q]
+                    or contract["action"] != event["action"] or expected[q]["action"] != event["action"]
+                    or contract["queries"] or evidence.get("question-" + q) != contract):
+                raise ValueError("Unbound first observation contract")
+            consumed.append((q, expected[q]))
+        if ([decision["observation_forecast"]] if "observation_forecast" in decision else []) != selected or (
+                [evidence["observation_forecast"]] if "observation_forecast" in evidence else []) != selected:
+            raise ValueError("Changed subsequent observation forecast")
+        consumed.extend((None, p) for p in selected)
+        if any(set(p["events"]) - set((prediction or {}).get("event_reads", ())) for _, p in consumed):
+            raise ValueError("Incomplete observation proof")
+        expected_record = self.settle(prior, response, event, decision, check, consumed)
+        if digest(expected_record) != digest(check.get("unclaimed")):
+            raise ValueError("Changed or missing public observation or answer")
+        self.stats["offers"] += len(expected)
