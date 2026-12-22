@@ -23,6 +23,57 @@ def reviewed_arbitration(arb):
     return selected
 
 
+def protected_order_pair(live, disabled, counts):
+    """Compare authorizations before settlement, including masked cycle differences."""
+    def protected(prediction):
+        parts = []
+        for part in prediction["parts"]:
+            if part["kind"] != "cycle":
+                parts.append(part)
+                continue
+            attempts = []
+            for row in part["attempts"]:
+                proof = row["order_check"]
+                fields = {k: v for k, v in row.items() if k not in ("swap", "paid", "paired_paid", "order_check")}
+                base = row["paid"], proof["primary_lookup"]
+                alt = row["paired_paid"], proof["paired_lookup"]
+                if row["swap"]:
+                    base, alt = alt, base
+                attempts.append(dict(fields, kind=proof["kind"], reference=proof["reference"],
+                                     original_work=base, alternative_work=alt))
+            parts.append(dict(part, attempts=attempts))
+        return dict(prediction, parts=parts)
+
+    require(encoded(protected(live)) == encoded(protected(disabled)),
+            "Routing changed prediction, evidence, applicability or permission")
+    for p in live["parts"]:
+        for a in p.get("attempts", ()):
+            audit = a["order_check"]
+            counts["order_" + audit["kind"]] += 1
+            counts["training_primary_second"] += len(a["paid"])
+            counts["training_paired_second"] += len(a["paired_paid"])
+            # Count slot input reads separately from historical output
+            # reads and from later consultations of already buffered values.
+            size = len(p["ring"])
+            counts["training_first_both"] += 2 * size
+            counts["training_targets_both"] += 2 * size
+            for path in (a, a["paired"]):
+                counts["verified_targets_both"] += size * sum(
+                    r["source"] is not None and r["stop"] == "complete" for r in path["reads"])
+            for name in ("primary_lookup", "paired_lookup"):
+                for key in ("first", "second"):
+                    counts[name + "_" + key] += audit[name][key]
+            proposal = a["proposal"]
+            if proposal:
+                counts["proposal_first_both"] += 2 * size
+                counts["proposal_targets_both"] += 2 * size
+                counts["proposal_buffered_target_queries"] += len((proposal["order"] or {}).get("accessed", ()))
+                counts["proposal_second_both"] += len(proposal["paid"]) + len(proposal["other"])
+                if a["swap"]:
+                    outcome = len(a["paid"]) - len(a["paired_paid"])
+                    counts["next_training_" + ("lower" if outcome < 0 else "equal" if outcome == 0 else "higher")] += 1
+
+
 def verify(public, rows, last_command, *, reviews=False, domain_pairs=None):
     require(last_command > 0 and rows, "No replay receipts")
     game = load(public / "arc-source.json")["game_id"]
@@ -54,6 +105,8 @@ def verify(public, rows, last_command, *, reviews=False, domain_pairs=None):
                             tuple(prediction["command"]), version=prediction["version"], **flags)
 
         old = ablate(route=False)
+        if prediction["version"] >= 45:
+            protected_order_pair(prediction, old, counts)
         removed = [dict(kind=p["kind"], mode=p["mode"], paid=[a["paid"] for a in p.get("attempts", [])])
                    for p in old["parts"]]
         require(encoded(removed) == encoded(row["removed"]), "Invalid read ablation")

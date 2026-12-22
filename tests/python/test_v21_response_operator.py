@@ -84,6 +84,57 @@ class ResponseOperatorTest(unittest.TestCase):
                              for ext in product(range(3), repeat=2))
                 self.assertEqual(decide(plan, missing.__getitem__)["swap"], actual < 4)
 
+    def test_paid_reordering_preserves_unseen_inputs_and_directional_evidence(self):
+        from collections import Counter
+        from tests.bench.v21_operator_replay import protected_order_pair
+
+        ring = [(0, 0), (2, 0), (4, 0), (6, 0), (6, 2), (6, 4), (4, 4), (2, 4), (0, 4), (0, 2)]
+
+        def board(seq):
+            pixels = [[0]*7 for _ in range(5)]
+            for (x, y), v in zip(ring, seq, strict=True):
+                pixels[y][x] = v
+            return Screen(pixels)
+
+        def prediction(row):
+            return dict(parts=[dict(kind="cycle", ring=ring, attempts=[row])])
+
+        a = board([1, 1, 1, 2, 2, 3, 3, 3, 4, 4])
+        b = board([1, 1, 2, 2, 1, 1, 1, 2, 2, 1])
+        c = board([1, 1, 1, 3, 2, 3, 3, 3, 4, 4])
+        rows = [(str(i), 1, a, b) for i in (1, 2)]
+        self.assertEqual(attempt(rows, c, ring, 1, True, certified_search=True, protect_order=False)["status"], "fitted")
+        same = attempt(rows, c, ring, 1, True, certified_search=True)
+        self.assertTrue(same["swap"])
+        self.assertEqual((same["status"], same["order_check"]["kind"]), ("new_input", "alternative_only"))
+        self.assertEqual(same["order_check"]["paired_lookup"], dict(first=3, second=3))
+        self.assertEqual(same["order_check"]["primary_lookup"], dict(first=20, second=0))
+        self.assertEqual((same["paid"], same["paired_paid"]), ([], list(range(1, 11))))
+        self.assertEqual(attempt([("1", 1, a, a)], c, ring, 1, True)["order_check"]["kind"], "reference_only")
+        changed = board([1, 1, 1, 2, 2, 1, 1, 1, 2, 2])
+        costly = attempt([rows[0], ("2", 1, a, changed)], c, ring, 1, True, certified_search=True)
+        counts = Counter()
+        off = attempt([rows[0], ("2", 1, a, changed)], c, ring, 1, False, certified_search=True)
+        protected_order_pair(prediction(costly), prediction(off), counts)
+        self.assertEqual(counts["verified_targets_both"], 10)
+        self.assertEqual(counts["training_targets_both"] + counts["proposal_targets_both"], 40)
+        self.assertEqual((counts["next_training_higher"], costly["status"]), (1, "history_conflict"))
+
+        counts = Counter()
+        for prefix in product(range(1, 5), repeat=3):
+            current = board([*prefix, 2, 2, 3, 3, 3, 4, 4])
+            for direction in (-1, 1):
+                live, off = [attempt(rows, current, ring, direction, route, certified_search=True)
+                             for route in (True, False)]
+                legacy = attempt(rows, current, ring, direction, False, certified_search=True, protect_order=False)
+                for key in ("status", "reads", "result", "paired"):
+                    self.assertEqual(live[key], legacy[key])
+                protected_order_pair(prediction(live), prediction(off), counts)
+        self.assertEqual((counts["order_same"], counts["order_neither"], counts["order_alternative_only"]), (6, 64, 58))
+        for key, value in (("status", "fitted"), ("reads", []), ("training", "stale")):
+            with self.assertRaises(ValueError):
+                protected_order_pair(prediction(dict(same, **{key: value})), prediction(same), Counter())
+
     def test_order_conflict_on_new_pairs(self):
         ring = [(0, 0), (0, 2), (2, 2), (2, 0)]
 
@@ -96,6 +147,7 @@ class ResponseOperatorTest(unittest.TestCase):
         a, b = board(range(1, 5)), board([2, 1, 4, 3])
         rows = [("x", (1, -1, -1), a, b)]
         self.assertEqual(attempt(rows, b, ring, 1, True)["status"], "order_conflict")
+        self.assertEqual(attempt(rows, b, ring, 1, True)["order_check"]["kind"], "different")
         self.assertEqual(forecast(rows, "x", b, (1, -1, -1))["status"], "partial")
 
 

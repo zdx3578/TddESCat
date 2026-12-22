@@ -88,10 +88,11 @@ def compare_arm(raw, mode, excluded, prediction, result, status):
     require(raw["mode"] == mode and raw["mask"] == sorted(excluded), "Misbound evidence use")
     require(type(raw["freeze_ns"]) is int and raw["freeze_ns"] >= 0
             and type(raw["allocated"]) is int and raw["allocated"] >= 0, "Missing freeze cost")
-    # Before v44 the boundary-edge lookup is absent. Julia replays that
-    # exact feature set on v44. Retain both release identities in the output.
-    require(raw["predicted"]["version"] == 44 and 42 <= prediction["version"] <= 44
-            and encoded(dict(prediction, version=44)) == encoded(raw["predicted"])
+    # The runner must reconstruct the source feature set even when it
+    # supports newer mechanisms. Never relabel an old dispatch as current.
+    release = raw["predicted"]["version"]
+    require(release in (44, 45) and 42 <= prediction["version"] <= release
+            and encoded(dict(prediction, version=release)) == encoded(raw["predicted"])
             and encoded(status) == encoded(raw["verdict"]), "Independent domain replay differs")
     keys = ("version", "before", "command", "signal", "history", "conditioned")
     feedback_keys = (*keys, "event", "status", "changed", "edits", "quiet", "history_loss", "conditioned_loss")
@@ -102,14 +103,14 @@ def compare_arm(raw, mode, excluded, prediction, result, status):
 
 def simulate(public, limit, targets, replay, *, menu=None):
     source = capture(public)
-    require(42 <= source["version"] <= 44 and targets and len(set(targets)) == len(targets),
+    require(42 <= source["version"] <= 45 and targets and len(set(targets)) == len(targets),
             "Expected distinct actual click receipts in a compatible release")
     session = load(public / "learning/session.json")
     require(not session.get("frozen") and "withdraw_click_sequence" not in session,
             "Expected an unmasked active reference run")
     seen, rows, events = set(), {m: [] for m in MODES}, []
     audit = OperatorAudit()
-    branch = stop = None
+    branch = stop = release = None
     for step, segment, event, prior, response, decision, check in confirmed(public, limit):
         if not decision:
             audit.reset(prior, response)
@@ -134,6 +135,9 @@ def simulate(public, limit, targets, replay, *, menu=None):
             branch = step
         forecasts, results, verdicts = {}, {}, {}
         for mode, raw in zip(MODES, logged["rows"], strict=True):
+            if release is None:
+                release = raw["predicted"]["version"]
+            require(raw["predicted"]["version"] == release, "Mixed replay releases")
             excluded = seen if mode == "masked" else ()
             prediction = forecast(audit.history, before, current, action, version=source["version"],
                                   domain_excluded=excluded)
@@ -163,7 +167,7 @@ def simulate(public, limit, targets, replay, *, menu=None):
             require(action[0] == 6 and continuous_history(event, prior, response), "Target outside click history")
             seen.add(ref)
     require(seen == set(targets) and next(replay, None) is None, "Missing target or extra replay")
-    return dict(source=source, replay_version=44, targets=targets, events=events, first_branch=branch, stopped_at=stop,
+    return dict(source=source, replay_version=release, targets=targets, events=events, first_branch=branch, stopped_at=stop,
                 comparison="until_command_branch" if menu else "paid_commands_only")
 
 

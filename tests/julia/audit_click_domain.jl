@@ -7,7 +7,7 @@ function audit(public,limit,targets)
     game=pinned_source(public)
     session=T.read_json(joinpath(public,"learning","session.json"))
     version=session["response_operator_version"]
-    42<=version<=44 || error("Release outside the shared click-domain contract")
+    42<=version<=45 || error("Release outside the shared click-domain contract")
     !isempty(targets) && allunique(targets) || error("Missing or repeated intervention")
     modes=(:recorded,:masked,:restored)
     trials=NamedTuple[]
@@ -25,7 +25,7 @@ function audit(public,limit,targets)
             # in the current training suffix is tested by the consumer.
             mask=mode==:masked ? Tuple(sort!(collect(seen))) : ()
             work=@timed begin
-                predicted=T.freeze_response_operator(inputs...;domain_excluded=mask,
+                predicted=T.freeze_response_operator(inputs...;domain_excluded=mask,protect_order=version>=45,
                     previous_repaint=version>=44 ? read_old : nothing)
                 judgment=T.freeze_operator_judgment(memory,predicted)
                 (;predicted,judgment)

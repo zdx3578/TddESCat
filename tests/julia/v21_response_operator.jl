@@ -125,3 +125,36 @@ end
         @test only(wrong.parts).status=="refuted"
     end
 end
+
+@testset "十槽读序能改变试算顺序，不能扩大原来的可作答域" begin
+    T=TddESCat
+    ring=[(0,0),(2,0),(4,0),(6,0),(6,2),(6,4),(4,4),(2,4),(0,4),(0,2)]
+    function board(colors)
+        frame=zeros(UInt8,5,7)
+        for ((x,y),c) in zip(ring,colors)
+            frame[y+1,x+1]=c
+        end
+        frame
+    end
+    before=board([1,1,1,2,2,3,3,3,4,4])
+    after=board([1,1,2,2,1,1,1,2,2,1])
+    current=board([1,1,1,3,2,3,3,3,4,4])
+    rows=[(;before,after,event_id="e$i") for i in 1:2]
+    old=T.fit_slot_direction(rows,ring,1,current;protect_order=false)
+    original=T.fit_slot_direction(rows,ring,1,current;route=false)
+    proposed=T.fit_slot_direction(rows,ring,1,current)
+    @test old.swap && old.status=="fitted"
+    @test proposed.swap && proposed.status==original.status=="new_input"
+    @test proposed.order_check.kind=="alternative_only"
+    @test proposed.result===nothing && proposed.reads==original.reads
+    @test proposed.paired==original.paired && proposed.paired.result.result==old.result.result
+    @test proposed.paid==original.paired_paid==Int[]
+    @test proposed.paired_paid==original.paid==collect(1:10)
+    @test proposed.order_check.primary_lookup==(;first=20,second=0)
+    @test proposed.order_check.paired_lookup==(;first=3,second=3)
+    @test T.fit_slot_direction(rows,ring,1,before).order_check.kind=="same"
+    rows[end]=merge(last(rows),(;after=board([1,1,1,2,2,1,1,1,2,2])))
+    cost=T.fit_slot_direction(rows,ring,1,before)
+    @test cost.swap && length(cost.paid)==10 && isempty(cost.paired_paid)
+    @test cost.status=="history_conflict" && cost.order_check.kind=="neither"
+end

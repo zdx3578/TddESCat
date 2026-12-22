@@ -1,7 +1,7 @@
 # Observational hypotheses for the next FINAL public image. Never a
 # control grant. The primitive programs are proposed from actual edits and
 # rebound on current components. Preserve every earlier counterexample.
-const RESPONSE_OPERATOR_VERSION=44
+const RESPONSE_OPERATOR_VERSION=45
 const ResponseBox=NTuple{5,Int} # screen x, y, width, height, colour
 const ResponseWrite=NTuple{4,Int} # x, y, old, new
 
@@ -377,7 +377,7 @@ end
 # is frozen BEFORE reading the next historical table. The dispatch itself
 # has no access to its own targets. A paired reconstruction is a separate
 # cost, never treated as a saved read or a second intervention.
-function fit_slot_direction(rows,ring,direction,frame;route=true)
+function fit_slot_direction(rows,ring,direction,frame;route=true,protect_order=true)
     previous=length(rows)>1 ? rows[end-1] : nothing
     proposal=isnothing(previous) ? nothing : slot_route(previous,ring,direction)
     swap=route && !isnothing(proposal) && !isnothing(proposal.order) && proposal.order.swap===true
@@ -391,16 +391,37 @@ function fit_slot_direction(rows,ring,direction,frame;route=true)
     # identical extrapolation when the current pair has never occurred.
     compared=slot_call(lastrow,ring,direction,!swap)
     paired=slot_evaluation(compared,rows,ring,direction,frame,!swap)
+    count_work!("operator_paired_first",length(compared.first))
     count_work!("operator_paired_second",count(compared.paid))
     (primary.status=="collision")== (paired.status=="collision") ||
         error("Order changed a functional dependency")
     conflict=primary.status==paired.status=="fitted" && primary.result.result!=paired.result.result
-    status=conflict ? "order_conflict" : primary.status
-    return (;direction,proposal,swap,training=lastrow.event_id,paid=findall(call.paid),
-        paired_paid=findall(compared.paid),status,primary.result,primary.reads,paired)
+    paid=findall(call.paid)
+    paired_paid=findall(compared.paid)
+    if !protect_order
+        # Used only when reconstructing pre-45 public dispatches.
+        status=conflict ? "order_conflict" : primary.status
+        return (;direction,proposal,swap,training=lastrow.event_id,paid,paired_paid,
+            status,primary.result,primary.reads,paired)
+    end
+    # Physical execution order determines work. Logical orientation owns
+    # the frozen domain, historical proof, abstentions and prediction.
+    reference,other=swap ? (paired,primary) : (primary,paired)
+    bound=reference.status=="fitted"
+    alternative=other.status=="fitted"
+    kind=bound ? (alternative ? (conflict ? "different" : "same") : "reference_only") :
+        (alternative ? "alternative_only" : "neither")
+    status=conflict ? "order_conflict" : reference.status
+    cost(r)=(;first=sum(x->x.through,r.reads;init=0),second=sum(x->length(x.secondary),r.reads;init=0))
+    order_check=(;kind,reference=reference.status,primary_lookup=cost(primary),paired_lookup=cost(paired))
+    count_work!("operator_order_"*kind)
+    count_work!("operator_lookup_first",order_check.primary_lookup.first+order_check.paired_lookup.first)
+    count_work!("operator_lookup_second",order_check.primary_lookup.second+order_check.paired_lookup.second)
+    return (;direction,proposal,swap,training=lastrow.event_id,paid,paired_paid,
+        status,reference.result,reference.reads,paired=other,order_check)
 end
 
-function cycle_programs(examples,frame,boxes;route=true)
+function cycle_programs(examples,frame,boxes;route=true,protect_order=true)
     lastrow=last(examples)
     current=Set(b[1:4] for b in boxes)
     candidates=NamedTuple[]
@@ -411,7 +432,7 @@ function cycle_programs(examples,frame,boxes;route=true)
             all(p->!isnothing(response_rect_value(a.before,p...,shape...)) &&
                 !isnothing(response_rect_value(a.after,p...,shape...)),ring)
         end
-        attempts=[fit_slot_direction(rows,ring,d,frame;route) for d in (-1,1)]
+        attempts=[fit_slot_direction(rows,ring,d,frame;route,protect_order) for d in (-1,1)]
         outcomes=unique([a.result.result for a in attempts if a.status=="fitted"])
         mode=length(outcomes)==1 && all(a->a.status!="order_conflict",attempts) ? "copy" : "unknown"
         writes=ResponseWrite[]
@@ -425,9 +446,9 @@ function cycle_programs(examples,frame,boxes;route=true)
     return candidates
 end
 
-function operator_parts(examples,frame,trials,before,index;route=true)
+function operator_parts(examples,frame,trials,before,index;route=true,protect_order=true)
     (;boxes,roles)=response_index!(index,frame)
-    parts=cycle_programs(examples,frame,boxes;route)
+    parts=cycle_programs(examples,frame,boxes;route,protect_order)
     # A stable slot permutation has a different binding from moving a
     # unique rectangle. Do not reinterpret one of its colours as a mover.
     slots=Set((p...,part.shape...) for part in parts for p in part.ring)
@@ -474,12 +495,12 @@ include("SweepProbes.jl")
 include("OperatorMonitor.jl")
 include("ClickDomains.jl")
 
-function freeze_response_operator(trials,before,frame,action;route=true,contacts=true,companions=true,rank_duration=true,repaint=true,shared_clock=true,reversible=true,placement=true,domains=true,domain_excluded=(),previous_repaint=nothing,index=IdDict())
+function freeze_response_operator(trials,before,frame,action;route=true,protect_order=true,contacts=true,companions=true,rank_duration=true,repaint=true,shared_clock=true,reversible=true,placement=true,domains=true,domain_excluded=(),previous_repaint=nothing,index=IdDict())
     command=action_key(action)
     prefix=response_sources(trials,before,command;all_commands=true)
     ids=filter(i->action_key(trials[i].action)==command,prefix)
     examples=response_examples(trials,ids,index)
-    parts=isempty(ids) ? NamedTuple[] : operator_parts(examples,frame,trials,before,index;route)
+    parts=isempty(ids) ? NamedTuple[] : operator_parts(examples,frame,trials,before,index;route,protect_order)
     if isempty(parts) && !isempty(ids) && all(a->a.before==a.after && a.before==frame,examples)
         push!(parts,(kind="same_image",mode="hold",writes=ResponseWrite[]))
     end

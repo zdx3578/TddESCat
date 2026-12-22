@@ -191,7 +191,7 @@ def evaluate(data, current, d, swapped):
     return paid, dict(status=status, result=result, reads=reads)
 
 
-def attempt(rows, current, ring, direction, route, *, certified_search=False):
+def attempt(rows, current, ring, direction, route, *, certified_search=False, protect_order=True):
     data = [(e, a.read(ring), b.read(ring)) for e, _, a, b in rows]
     proposal = None
     if len(rows) > 1:
@@ -201,20 +201,36 @@ def attempt(rows, current, ring, direction, route, *, certified_search=False):
     ports = current.read(ring)
     paid, primary = evaluate(data, ports, direction, swap)
     paired_paid, paired = evaluate(data, ports, direction, not swap)
-    status = primary["status"]
-    if status == paired["status"] == "fitted" and primary["result"]["result"] != paired["result"]["result"]:
+    # Keep charges in the actual call order and report both proof trees in
+    # the original semantic order. The paired path can veto a disagreement
+    # but cannot create permission to predict on an unseen reference input.
+    base, other = (paired, primary) if protect_order and swap else (primary, paired)
+    status = base["status"]
+    fitted = status == "fitted", other["status"] == "fitted"
+    if all(fitted) and base["result"]["result"] != other["result"]["result"]:
         status = "order_conflict"
-    return dict(direction=direction, proposal=proposal, swap=swap, training=rows[-1][0], paid=paid,
-                paired_paid=paired_paid, status=status, result=primary["result"], reads=primary["reads"], paired=paired)
+    record = dict(direction=direction, proposal=proposal, swap=swap, training=rows[-1][0], paid=paid,
+                  paired_paid=paired_paid, status=status, result=base["result"], reads=base["reads"], paired=other)
+    if protect_order:
+        def cost(path):
+            return dict(first=sum(r["through"] for r in path["reads"]),
+                        second=sum(len(r["secondary"]) for r in path["reads"]))
+
+        kind = {(True, False): "reference_only", (False, True): "alternative_only",
+                (False, False): "neither", (True, True): "different" if status == "order_conflict" else "same"}[fitted]
+        record["order_check"] = dict(kind=kind, reference=base["status"], primary_lookup=cost(primary),
+                                     paired_lookup=cost(paired))
+    return record
 
 
-def cycles(rows, current, route, *, certified_search=False):
+def cycles(rows, current, route, *, certified_search=False, protect_order=True):
     boxes = {b[:4] for b in current.boxes}
     for size, ring in rings(rows[-1]):
         if not all(p+size in boxes for p in ring) or rows[-1][2].read(ring) == rows[-1][3].read(ring):
             continue
         examples = [row for row in rows if all(s.single(p+size) is not None for p in ring for s in row[2:])]
-        attempts = [attempt(examples, current, ring, d, route, certified_search=certified_search) for d in (-1, 1)]
+        attempts = [attempt(examples, current, ring, d, route, certified_search=certified_search,
+                            protect_order=protect_order) for d in (-1, 1)]
         choices = {tuple(a["result"]["result"]) for a in attempts if a["status"] == "fitted"}
         writes = []
         mode = "unknown"
@@ -312,7 +328,7 @@ def forecast(history, before, screen, command, *, route=True, contacts=True, com
     rows = [row for row in history if row[1] == command and 1 <= command[0] <= 6]
     parts = []
     if rows:
-        parts.extend(cycles(rows, screen, route, certified_search=version >= 14))
+        parts.extend(cycles(rows, screen, route, certified_search=version >= 14, protect_order=version >= 45))
         slots = {p+t["shape"] for t in parts for p in t["ring"]}
         parts.extend(strips(rows[-1], screen))
         used = set()
@@ -438,7 +454,7 @@ class OperatorAudit:
         key = "response_operator"
         version = session.get(key+"_version")
         if key+"_version" in session:
-            require(type(version) is int and 1 <= version <= 44, "Invalid response operator version")
+            require(type(version) is int and 1 <= version <= 45, "Invalid response operator version")
         required = version is not None and "query_batch" in decision and not decision["query_batch"]["transfer"]
         require((key in decision) == required and (key in check) == required, "Missing or unbound response operator")
         if version is None or self.history and self.history[-1][0] != event["before_ref"]:
