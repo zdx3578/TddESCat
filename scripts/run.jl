@@ -210,7 +210,7 @@ function capture(config, public_dir; supervised=false, collect_only=false)
                 "open_program_version"=>fitted_counts,
                 "window_effect_reference_version"=>1,
                 "guard_method_generation_version"=>1,
-                "guard_method_search_version"=>3,"guard_repair_cover_version"=>1,"guard_attribution_version"=>1,
+                "guard_method_search_version"=>3,"guard_repair_cover_version"=>1,"guard_attribution_version"=>1,"guard_direction_version"=>1,
                 "projected_prefix_version"=>1,"experiment_deadline_version"=>1,"future_distinction_version"=>1,"recursive_discovery_version"=>7,
                 "revision_service_version"=>4,"context_source_version"=>1,"request_order_version"=>1,
                 "joint_count_reads_version"=>1,"rebound_refinement_version"=>1,

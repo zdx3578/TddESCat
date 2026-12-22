@@ -239,6 +239,42 @@ def guard_operand_rows(node, params, ops, defs, tables):
     raise ValueError(f"Cannot independently evaluate relation operator {kind}")
 
 
+ENTRY_SHIFTS = {"left": (-1, 0), "right": (1, 0), "above": (0, -1), "below": (0, 1)}
+
+
+def entry_program(candidate, ops):
+    direction = candidate.get("entry_direction")
+    pigment = candidate.get("pigment")
+    if (candidate.get("generators") != ["directional_entry"] or direction not in ENTRY_SHIFTS
+            or type(pigment) is not int or not 0 <= pigment < 16 or candidate["connectivity"] != 4):
+        raise ValueError("Changed directional guard domain")
+    label = f"focus-entry-{direction}-4"
+    root = candidate["entry"]["definition"]["body"]
+    if candidate["program"] != term_text(root, ["$0"]):
+        raise ValueError("Changed directional guard program")
+    expected = (("Project", {"columns": [0]}), ("SelectEqual", {"left": 1, "value": pigment}),
+                ("Atom", {"name": label, "phase": "before"}))
+    for kind, layout in expected:
+        if (root["kind"] != "Call" or len(root["args"]) != 1 or
+                ops[root["operator"]]["descriptor"] != {"kind": kind, "layout": layout}):
+            raise ValueError("Directional guard does not read its claimed leading edge")
+        root = root["args"][0]
+    if root != {"kind": "Param", "index": 0}:
+        raise ValueError("Directional guard changed its role")
+    return label
+
+
+def entry_colors(frame, support, direction):
+    dx, dy = ENTRY_SHIFTS[direction]
+    cells = {(x, y) for x, y, _ in support}
+    if not cells or len(cells) != len(support):
+        return None
+    edge = {(x + dx, y + dy) for x, y in cells} - cells
+    if any(not (0 <= y < len(frame) and 0 <= x < len(frame[y]) and 0 <= frame[y][x] < 16) for x, y in edge):
+        return None
+    return {frame[y][x] for x, y in edge}
+
+
 def guard_method_replay(packet, candidate, frame, binding, components):
     connectivity = candidate["connectivity"]
     domain = packet["certificate"].get("count_domain")
@@ -250,6 +286,12 @@ def guard_method_replay(packet, candidate, frame, binding, components):
         return "unknown_truth"
     ops, defs = guard_registry(packet, candidate["entry"])
     root = candidate["entry"]["definition"]["body"]
+    if "entry_direction" in candidate or "directional_entry" in candidate.get("generators", ()):
+        name = entry_program(candidate, ops)
+        colors = entry_colors(frame, binding["support"], candidate["entry_direction"])
+        if colors is None:
+            return "unknown_truth"
+        tables[name] = {(subject, color) for color in colors}
     return "proven" if (subject,) in guard_operand_rows(root, [None], ops, defs, tables) else "disproven"
 
 

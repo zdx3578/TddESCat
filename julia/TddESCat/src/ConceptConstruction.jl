@@ -1206,6 +1206,66 @@ function observed_relation_context(frame,binding,event; slot=0,episode="visible-
     return (; context,subjects,predictions=Dict{Tuple,NamedTuple}())
 end
 
+# A bound support is the domain of these atoms. An off-frame leading edge
+# is unreadable, even when the visible part alone contains a matching pixel.
+const GUARD_DIRECTIONS=Base.ScopedValues.ScopedValue(false)
+const ENTRY_DIRECTIONS=(("left",(-1,0)),("above",(0,-1)),("below",(0,1)),("right",(1,0)))
+
+function install_entry_profile!(ctx,direction,profile)
+    label="focus-entry-"*direction*"-4"
+    haskey(ctx.context.atoms,label) && return
+    ref=ctx.subjects[4]
+    complete=!isnothing(ref) && !isnothing(profile)
+    rows=complete ? [(ref,c-1) for c in eachindex(profile) if profile[c]>0] : Tuple{String,Int}[]
+    observe_relation!(ctx.context,label,[BEFORE_ROLE_COLUMN,BEFORE_COLOR_COLUMN],rows;
+        event_reads=[ctx.context.scope.frame_ref],domain_complete=complete,enumerated=complete)
+end
+
+function entry_condition!(signature,direction,color)
+    atom=relation_atom!(signature,"focus-entry-"*direction*"-4",[BEFORE_ROLE_COLUMN,BEFORE_COLOR_COLUMN])
+    op=relation_operator!(signature,"SelectEqual",[atom.sort],atom.sort;layout=Dict("left"=>1,"value"=>color))
+    return relation_project!(signature,(;term=Call(op,atom.term),sort=atom.sort),[0])
+end
+
+function discover_entry_guards!(test,contexts,sources)
+    positive=findall(s->s.verdict==proven,sources)
+    negative=findall(s->s.verdict==disproven,sources)
+    (isempty(positive) || isempty(negative)) && return
+    labelled=[positive;negative]
+    any(i->isnothing(contexts[i].subjects[4]),labelled) && return
+    supports=[contrast_support(r.sample.before,r.binding) for r in sources]
+    for (direction,shift) in ENTRY_DIRECTIONS
+        profiles=[isnothing(cells) ? nothing : entry_profile(r.sample.before,cells,shift)
+            for (r,cells) in zip(sources,supports)]
+        any(i->isnothing(profiles[i]),labelled) && continue
+        # The new question must distinguish every labelled source before
+        # allocating relation tables. Unknown sources are still queried.
+        common=findall(!iszero,profiles[first(positive)])
+        filter!(c->all(i->profiles[i][c]>0,positive) && all(i->iszero(profiles[i][c]),negative),common)
+        isempty(common) && continue
+        for (ctx,profile) in zip(contexts,profiles)
+            install_entry_profile!(ctx,direction,profile)
+        end
+        for c in common
+            test(4,c-1;generator="directional_entry",direction)
+        end
+    end
+end
+
+function read_entry_directions!(observed,frame,binding,candidates)
+    cells=nothing
+    for candidate in candidates
+        direction=get(candidate,"entry_direction",nothing)
+        isnothing(direction) && continue
+        haskey(observed.context.atoms,"focus-entry-"*direction*"-4") && continue
+        pos=findfirst(p->first(p)==direction,ENTRY_DIRECTIONS)
+        !isnothing(pos) && candidate["connectivity"]==4 || error("Invalid entry direction")
+        isnothing(cells) && (cells=contrast_support(frame,binding))
+        profile=isnothing(cells) ? nothing : entry_profile(frame,cells,last(ENTRY_DIRECTIONS[pos]))
+        install_entry_profile!(observed,direction,profile)
+    end
+end
+
 function member_contact_pairs(ctx,connectivity)
     subject=ctx.subjects[connectivity]
     atoms=ctx.context.atoms
@@ -2182,6 +2242,9 @@ function published_guard_operands(knowledge)
         reads = nothing
         for (program,record) in zip(p.programs,p.certificate["candidates"])
             haskey(record,"entry") || continue
+            # A focus-only table cannot be reused as a relation on every
+            # role of a different operand, particularly across the border.
+            haskey(record,"entry_direction") && continue
             original = record["entry"]
             ref = original["stable_id"]
             if haskey(knowledge.definition_depths,ref)
@@ -2423,7 +2486,7 @@ end
 
 function construct_relation(examples;index=AssociationIndex(),registered=false,operands=(),port=1,methods=nothing,
                             local_sources=nothing,published_only=false,guard_scope=nothing,search_history=nothing,joint_work=nothing,
-                            role_proposal=nothing)
+                            role_proposal=nothing,directional=GUARD_DIRECTIONS[])
     isempty(examples) && return nothing
     recalled = if isnothing(local_sources)
         registered || foreach(example->index_association!(index,example),examples)
@@ -2455,8 +2518,9 @@ function construct_relation(examples;index=AssociationIndex(),registered=false,o
     factorizations=NamedTuple[]
     labelled=findall(e->e.verdict!=unknown_truth,recalled)
     count_subject = first(recalled).binding isa CountRelationBinding
-    function test_candidate(connectivity,pigment;generator,neighbor_count=nothing,depth=1,membership=false,pattern=nothing,derived=nothing)
-        query = !isnothing(derived) ? paired_incidence!(signature,connectivity,derived) :
+    function test_candidate(connectivity,pigment;generator,neighbor_count=nothing,depth=1,membership=false,pattern=nothing,derived=nothing,direction=nothing)
+        query = !isnothing(direction) ? entry_condition!(signature,direction,pigment) :
+            !isnothing(derived) ? paired_incidence!(signature,connectivity,derived) :
             generator=="same_member_contact" ? member_contact_condition!(signature,connectivity,pigment) :
             !isnothing(pattern) ? count_conjunction!(signature,connectivity,pattern;membership,count_subject) :
             depth > 1 ? path_condition!(signature,connectivity,pigment,depth) : pigment isa Tuple ? conjoined_relation_condition!(signature,connectivity,pigment) :
@@ -2481,7 +2545,7 @@ function construct_relation(examples;index=AssociationIndex(),registered=false,o
         end
         all(i->judged[i].verdict==recalled[i].verdict,labelled) || return
         entry = relation_definition(compiled)
-        push!(candidates,(;term,entry,connectivity,pigment,judged,neighbor_count,depth,membership,pattern,derived))
+        push!(candidates,(;term,entry,connectivity,pigment,judged,neighbor_count,depth,membership,pattern,derived,direction))
     end
     for connectivity in (4,8)
         profiles = [observed_neighbor_profile(ctx,connectivity) for ctx in contexts]
@@ -2598,6 +2662,9 @@ function construct_relation(examples;index=AssociationIndex(),registered=false,o
         combined=compose_guard_conditions!(candidates,generated_by,signature,operands,contexts,recalled,port;method_clauses,generation)
         library=unique(e->e["stable_id"],[library;combined])
     end
+    if directional && !count_subject && !published_only && isempty(candidates)
+        discover_entry_guards!(test_candidate,contexts,recalled)
+    end
     if isempty(candidates)
         record_unpublished_guard!(generation,recalled)
         return nothing
@@ -2617,6 +2684,7 @@ function construct_relation(examples;index=AssociationIndex(),registered=false,o
                 certificate["construction_method"] = candidate.method_use
             end
             isnothing(get(candidate,:derived,nothing)) || (certificate["derived_extent"]=candidate.derived)
+            isnothing(get(candidate,:direction,nothing)) || (certificate["entry_direction"]=candidate.direction)
             if hasproperty(candidate,:composition)
                 certificate["composition"] = candidate.composition
             elseif !isnothing(get(candidate,:pattern,nothing))
@@ -2760,6 +2828,7 @@ function relation_predictions(predicate::RelationPredicate,frame,binding,source)
         return Dict(ref=>(verdict=unknown_truth,witness=nothing) for ref in predicate.candidates)
     end
     observed = guard_context(frame,binding,source)
+    read_entry_directions!(observed,frame,binding,predicate.certificate["candidates"])
     return Dict(map(zip(predicate.candidates,predicate.programs,predicate.certificate["candidates"])) do item
         ref,program,record = item
         before=source isa GuardQueryFrame ? source.event : source isa AbstractString ? source : nothing

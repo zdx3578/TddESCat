@@ -2079,6 +2079,8 @@ function with_session_learning(f,session_contract,frozen;capture=nothing)
     count_version==1 && numeric_guard_version!=1 && error("Count sources require frozen numerical guards")
     guard_attribution_version=get(session_contract,"guard_attribution_version",0)
     guard_attribution_version===0 || guard_attribution_version===1 || error("Unknown guard attribution contract")
+    direction_version=get(session_contract,"guard_direction_version",0)
+    direction_version===0 || direction_version===1 || error("Unknown guard direction protocol")
     repair_cover_version=get(session_contract,"guard_repair_cover_version",0)
     repair_cover_version===0 || repair_cover_version===1 || error("Unsupported guard repair cover version")
     joint_count_reads_version=get(session_contract,"joint_count_reads_version",0)
@@ -2103,6 +2105,7 @@ function with_session_learning(f,session_contract,frozen;capture=nothing)
                                   COUNT_PARTITION=>(partition_version==1),
                                   GUARD_REPAIR_COVER=>(repair_cover_version==1),
                                   GUARD_ATTRIBUTION=>(guard_attribution_version==1),
+                                  GUARD_DIRECTIONS=>(direction_version==1),
                                   JOINT_COUNT_READS_VERSION=>joint_count_reads_version,
                                   ROLE_COVER_MEMORY=>role_memo,
                                   EFFECT_DEFINITION_MEMO=>definition_memo)

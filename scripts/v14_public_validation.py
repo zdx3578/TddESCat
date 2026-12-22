@@ -13161,6 +13161,9 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
     prefix_version = closure_session.get("projected_prefix_version", 0)
     repair_version = closure_session.get("guard_repair_cover_version", 0)
     attribution_version = closure_session.get("guard_attribution_version", 0)
+    direction_version = closure_session.get("guard_direction_version", 0)
+    if type(direction_version) is not int or direction_version not in (0, 1):
+        raise ValueError("Unknown guard direction protocol")
     deadline_version = closure_session.get("experiment_deadline_version", 0)
     joint_count_version = closure_session.get("joint_count_reads_version", 0)
     rebound_version = closure_session.get("rebound_refinement_version", 0)
@@ -14090,6 +14093,10 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
             construction_uses.extend(construction_consumers)
             guard_reads = [r for q in decision.get("effect_declarations", ()) for r in q.get("relation_reads", ())]
             guard_uses = []
+            if direction_version and guard_reads:
+                from tests.bench.v21_entry_guards import check_entry_reads
+
+                check_entry_reads(decision, prediction, prior, event, guard_method_certificate, receipt, earlier)
             if guard_reads and (read_output_proof.has_guard_methods() or any("methods" in r or "method_generation" in r
                                                                             for r in guard_reads)):
                 guard_uses = checked_guard_method_uses(decision,check,prediction,event,prior,earlier,

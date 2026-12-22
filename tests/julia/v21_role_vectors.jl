@@ -71,6 +71,26 @@ end
     @test mirror_plan.order==[2,1]
     @test isnothing(T.construct_relation(counter;local_sources=counter))
     @test isnothing(T.construct_relation(counter;local_sources=counter,role_proposal=mirror_plan))
+    reversible=T.construct_relation(counter;local_sources=counter,directional=true)
+    ordered=T.construct_relation(counter;local_sources=counter,directional=true,role_proposal=mirror_plan)
+    @test Set(reversible.candidates)==Set(ordered.candidates)
+    @test Set(c["entry_direction"] for c in reversible.certificate["candidates"])==Set(["left","right"])
+    for model in (reversible,ordered),x in counter
+        cache=T.GuardQueryFrame(x.sample.before_id,x.sample.before)
+        for _ in 1:2
+            @test T.evaluate_relation_predicate(model,x.sample.before,x.binding,cache)==x.verdict
+        end
+    end
+    border=copy(f)
+    border[3,:].=0
+    border[3,1]=9
+    bound=T.MotionBinding(T.ColorCell[(0,2,9)],(0,2))
+    incoming=T.relation_predictions(reversible,border,bound,"border")
+    for (ref,record) in zip(reversible.candidates,reversible.certificate["candidates"])
+        @test incoming[ref].verdict==(record["entry_direction"]=="left" ? T.unknown_truth : T.proven)
+    end
+    haskey(ENV,"TDDE_ENTRY_CASE") && T.atomic_json(ENV["TDDE_ENTRY_CASE"],(;
+        signature=reversible.signature,certificate=reversible.certificate,certificate_sha256=reversible.certificate_sha))
     rows=[no.paid,yes.paid,no.paid]
     p=T.guard_role_proposal(index,query,focus,rows)
     @test p.order==[2,1,3] && p.groups==[1,2]
@@ -81,6 +101,7 @@ end
     base=T.construct_relation(xs;local_sources=xs)
     alternative=T.construct_relation(xs;local_sources=xs,role_proposal=p)
     @test alternative.certificate["recalled_events"]==["yes","no"]
+    @test T.construct_relation(xs;local_sources=xs,directional=true).certificate_sha==base.certificate_sha
     for model in (base,alternative),x in (yes.ex,no.ex)
         @test T.evaluate_relation_predicate(model,x.sample.before,x.binding,x.sample.before_id)==x.verdict
     end
