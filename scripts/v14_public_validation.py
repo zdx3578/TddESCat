@@ -183,6 +183,12 @@ def run_diagnostic(root, args, suite, out):
             raise ValueError("Withdrawal requires an explicit positive sequence in an active diagnostic")
         overrides["withdraw_click_sequence"] = withdrawal
         lines.insert(lines.index("[execution]") + 1, f"withdraw_click_sequence = {withdrawal}")
+    if getattr(args, "measure_origin_prices", False):
+        execution = tomllib.loads(cfg.read_text())["execution"]
+        if "measure_origin_prices" in execution or execution.get("frozen_evaluation"):
+            raise ValueError("Pricing requires an active comparison with no previous pricing override")
+        overrides["measure_origin_prices"] = True
+        lines.insert(lines.index("[execution]") + 1, "measure_origin_prices = true")
     if getattr(args, "julia_trace_compile", False):
         if "julia_trace_compile" in tomllib.loads(cfg.read_text())["execution"]:
             raise ValueError("Compiler tracing already specified by the agent")
@@ -13026,6 +13032,18 @@ def check_control_routing(session, arbitration, raw_dispatch):
     return active
 
 
+def check_origin_pricing(execution, session):
+    version = session.get("origin_derivations_version", 0)
+    if type(version) is not int or version not in (0, 1, 2):
+        raise ValueError("Unknown origin comparison contract")
+    if "measure_origin_prices" in execution or version == 2:
+        budget = execution.get("max_ordinary_actions")
+        if (execution.get("measure_origin_prices") is not True or version != 2
+                or type(budget) is not int or budget <= 0 or session.get("frozen") is not False
+                or execution.get("frozen_evaluation", False) is not False):
+            raise ValueError("Changed or unbounded origin comparison")
+
+
 def check_click_withdrawal(execution, session):
     key = "withdraw_click_sequence"
     if key in execution or key in session:
@@ -13161,6 +13179,7 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
             if (type(configured) is not int or configured not in range(4)
                     or type(seen_level) is not int or seen_level != configured):
                 raise ValueError("Julia optimization level changed at solver launch")
+        check_origin_pricing(runtime_options, closure_session)
         check_click_withdrawal(runtime_options, closure_session)
         from scripts.v21_scoped_claims import check_scoped_withdrawal
         check_scoped_withdrawal(runtime_options, closure_session)
@@ -14627,6 +14646,9 @@ def same_public_projection(template, public, game, *, ordinary_cap=None, diagnos
             elif (key == "withdraw_scoped_use" and valid_withdrawal(value)
                   and not expected["execution"].get("frozen_evaluation")):
                 expected["execution"][key] = value
+            elif (key == "measure_origin_prices" and value is True
+                  and not expected["execution"].get("frozen_evaluation")):
+                expected["execution"][key] = value
             elif key == "julia_trace_compile" and value is True:
                 expected["execution"][key] = value
             else:
@@ -14905,6 +14927,8 @@ def main():
     small.add_argument("--output", required=True, type=Path)
     small.add_argument("--agent", required=True, type=Path)
     small.add_argument("--bundle", required=True, type=Path)
+    small.add_argument("--measure-origin-prices", action="store_true",
+                       help="Compare independently verified origin readers across closed windows")
     small.add_argument("--withdraw-scoped-use", help="After confirmation, isolate only SEQUENCE/USE_ID from its later readers")
     small.add_argument("--withdraw-click-sequence", type=int,
                        help="Exclude one public command sequence (including resets) from click-domain learning only")

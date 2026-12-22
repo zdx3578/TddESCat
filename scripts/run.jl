@@ -43,6 +43,8 @@ function resume_session(config,public_dir)
         get(session,"unified_cognition_version",nothing)===1 || error("Cannot resume a different cognition protocol")
         get(session,"scoped_use_version",nothing)===TddESCat.SCOPED_USE_VERSION ||
             error("Cannot resume a different scoped use protocol")
+        (get(session,"origin_derivations_version",0)===2)===get(config.execution,"measure_origin_prices",false) ||
+            error("Cannot change source pricing policy on resume")
         get(session,"withdraw_scoped_use",nothing)==get(config.execution,"withdraw_scoped_use",nothing) ||
             error("Cannot change scoped intervention on resume")
         get(session,"temporal_input_version",nothing)===TddESCat.TEMPORAL_INPUT_VERSION ||
@@ -144,6 +146,8 @@ function capture(config, public_dir; supervised=false, collect_only=false)
         prepared = nothing
         frozen = collect_only || get(config.execution,"frozen_evaluation",false)
         scoped_withdrawal=get(config.execution,"withdraw_scoped_use",nothing)
+        price_origins=get(config.execution,"measure_origin_prices",false)
+        frozen && price_origins && error("Cannot price sources during frozen evaluation")
         frozen && !isnothing(scoped_withdrawal) && error("Cannot withdraw scoped evidence during frozen evaluation")
         withdrawal=get(config.execution,"withdraw_click_sequence",nothing)
         frozen && !isnothing(withdrawal) && error("Cannot withdraw click evidence during frozen evaluation")
@@ -190,7 +194,7 @@ function capture(config, public_dir; supervised=false, collect_only=false)
                 "stationary_spatial_effect_version"=>1,
                 "raw_action_dispatch_version"=>1,"effect_read_dependencies_version"=>8,"effect_choice_rechecks_version"=>4,
                 "effect_read_grouping_version"=>1,"source_capability_version"=>1,"execution_trace_version"=>1,
-                "origin_derivations_version"=>1,
+                "origin_derivations_version"=>(price_origins ? 2 : 1),
                 "phase_response_contract_version"=>2,"action_object_contract_version"=>6,"control_object_proof_version"=>1,"spatial_replication_version"=>1,"family_audit_version"=>1,"binding_method_version"=>2,
                 "action_object_stability_version"=>1,"confirmation_source_version"=>1,"joint_role_method_version"=>1,
                 "receipt_endpoint_reuse_version"=>1,

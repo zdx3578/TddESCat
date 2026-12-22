@@ -16,6 +16,16 @@ root = normpath(joinpath(@__DIR__, "../.."))
         base = read(joinpath(root, "config/bench_agent.toml"), String)
         active = read(joinpath(root,"config/v14_public25.toml"),String)
         cp(joinpath(root,"config/stitch.toml"),joinpath(folder,"stitch.toml"))
+        for (value,options,ok) in (("true","max_ordinary_actions=10",true),
+                ("1","max_ordinary_actions=10",false),("false","max_ordinary_actions=10",false),
+                ("true","",false),("true","max_ordinary_actions=10\nfrozen_evaluation=true",false))
+            write(path,replace(active,"[execution]"=>"[execution]\nmeasure_origin_prices=$value\n$options"))
+            if ok
+                @test load_run_config(path).execution["measure_origin_prices"]===true
+            else
+                @test_throws ArgumentError load_run_config(path)
+            end
+        end
         for (sequence,options,ok) in (("9","max_ordinary_actions=10",true),
                 ("0","max_ordinary_actions=10",false),("true","max_ordinary_actions=10",false),
                 ("9","",false),("9","max_ordinary_actions=10\nfrozen_evaluation=true",false))

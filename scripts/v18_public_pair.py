@@ -111,6 +111,7 @@ def bounded_origin(directory, identity, report, audited):
         for key, value in overrides.items():
             if (not ((key == "julia_opt_level" and type(value) is int and value in range(4))
                      or (key == "julia_trace_compile" and value is True)
+                     or (key == "measure_origin_prices" and value is True and not actual.get("frozen_evaluation"))
                      or (key == "withdraw_click_sequence" and type(value) is int and 0 < value < 2**63)
                      or (key == "withdraw_scoped_use" and valid_withdrawal(value)))
                     or type(actual.get(key)) is not type(value) or actual[key] != value):

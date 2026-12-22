@@ -22,8 +22,10 @@ mutable struct EffectConfirmationState
     pending::Union{Nothing,String}
     groups::Dict{String,EffectConfirmationGroup}
     seen::Dict{String,Union{Nothing,String}}
+    origin_prices::NamedTuple
 end
 
+EffectConfirmationState(pending,groups,seen)=EffectConfirmationState(pending,groups,seen,origin_price_history())
 EffectConfirmationState() = EffectConfirmationState(nothing,Dict(),Dict())
 
 confirmation_group(groups,ref) = get(groups,ref,nothing)

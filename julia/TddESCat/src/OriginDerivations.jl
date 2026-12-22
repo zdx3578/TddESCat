@@ -37,9 +37,11 @@ mutable struct OriginDerivations
     reuse::Union{NamedTuple,Nothing}
     retained::PriorOrigins
     calls::Vector{NamedTuple}
+    pricing::Union{Nothing,OriginPricing}
+    report::Union{Nothing,NamedTuple}
 end
 
-OriginDerivations(catalog)=OriginDerivations(catalog,nothing,nothing,PriorOrigins(),NamedTuple[])
+OriginDerivations(catalog;pricing=nothing)=OriginDerivations(catalog,nothing,nothing,PriorOrigins(),NamedTuple[],pricing,nothing)
 
 # Most receipts have no consumer. Register no catalogue and do no
 # reachability work until a demand actually arrives. Only an overlapping
@@ -64,12 +66,19 @@ end
 
 # A reference is a key only within the current immutable receipt. Its
 # position in a previous proof or equality of two returned groups is not.
-function origin_route_plan(service,retained,event,sources;allow=true)
+function origin_prefix(retained,event,sources)
     refs=String[event]
     append!(refs,(s for s in sources if s!=event))
-    prefix=[first(get(retained,key,(0,nothing))) for key in refs]
-    enabled=allow && any(!iszero,prefix)
-    reason=!any(!iszero,prefix) ? :no_prior : allow ? :fewer_source_reads : :observe_only
+    return (;refs,prefix=[first(get(retained,key,(0,nothing))) for key in refs])
+end
+
+function origin_route_plan(service,retained,event,sources;allow=true,reason_override=nothing,
+                           binding=origin_prefix(retained,event,sources))
+    (;refs,prefix)=binding
+    prior=any(!iszero,prefix)
+    enabled=allow && prior
+    reason=!prior ? :no_prior : allow ? :fewer_source_reads : :observe_only
+    isnothing(reason_override) || (reason=reason_override)
     plan=origin_program!(service,enabled)
     return (;refs,prefix,plan,frozen=(;reason,path=enabled ? :reuse : :base,
         raw=enabled ? count(iszero,prefix) : length(refs),verification=1+length(sources)))
@@ -105,6 +114,7 @@ origin_price(m)=(;elapsed_ns=compression_ns(m),allocated=m.bytes)
 origin_record(m)=merge(m.value.log,origin_price(m))
 
 function resolve_origins!(service,sealed,event,sources)
+    isnothing(service.pricing) || return priced_origins!(service,sealed,event,sources)
     lookup=@timed origin_route_plan(service,service.retained,event,sources)
     selected=lookup.value
     primary=@timed origin_arm(selected,sealed,event,sources,service.retained)
@@ -139,5 +149,54 @@ end
 
 function origin_derivations_record(service)
     material(plan)=isnothing(plan) ? nothing : (;frontier=capability_derivations(plan),steps=map(capability_description,plan.steps))
-    return (;version=1,base=material(service.base),reuse=material(service.reuse),service.calls)
+    if isnothing(service.pricing)
+        return (;version=1,base=material(service.base),reuse=material(service.reuse),service.calls)
+    end
+    if isnothing(service.report)
+        service.report=close_origin_prices!(service.pricing,service.calls)
+    end
+    return (;version=2,base=material(service.base),reuse=material(service.reuse),service.calls,pricing=service.report)
+end
+
+# Select before reading any current answer. The second execution is an
+# isolated price probe and the empty index is a withdrawal experiment.
+function priced_origins!(service,sealed,event,sources)
+    isnothing(service.report) || error("The origin price window is already sealed")
+    retained=service.retained
+    decision=@timed begin
+        binding=origin_prefix(retained,event,sources)
+        shape=origin_shape(binding.prefix,event in sources,isnothing(service.reuse))
+        (binding,origin_quote(service.pricing,shape))
+    end
+    binding,quote_record=decision.value
+    slot=length(service.calls)+1
+    enabled=quote_record.path===:reuse
+    reason=quote_record.status==:stable ? :closed_windows : nothing
+    lookup=@timed origin_route_plan(service,retained,event,sources;allow=enabled,reason_override=reason,binding)
+    selected=lookup.value
+    selected.frozen.path==quote_record.path || error("Selected origin path changed")
+    primary=@timed origin_arm(selected,sealed,event,sources,retained)
+    result=primary.value.result
+    comparison=if quote_record.probe===:measure
+        passive_plan=@timed origin_route_plan(service,retained,event,sources;allow=!enabled,reason_override=:observe_only,binding)
+        passive=@timed origin_arm(passive_plan.value,sealed,event,sources,retained)
+        removed=PriorOrigins()
+        cold_plan=@timed origin_route_plan(service,removed,event,sources)
+        cold=@timed origin_arm(cold_plan.value,sealed,event,sources,removed)
+        isequal(result,passive.value.result) && isequal(result,cold.value.result) ||
+            error("A measured origin path changed a protected witness")
+        (;status=:same_witness,passive=origin_record(passive),removed=origin_record(cold),
+            passive_lookup=origin_price(passive_plan),removed_lookup=origin_price(cold_plan))
+    else
+        (;status=quote_record.probe)
+    end
+    quote_record.probe===:measure && push!(service.pricing.probes,quote_record.key)
+    maintenance=@timed begin
+        for (ref,_,value) in primary.value.produced
+            get!(retained,ref,(slot,value))
+        end
+    end
+    push!(service.calls,(;slot,selected.prefix,estimate=quote_record,monitor=origin_price(decision),
+        selection=origin_price(lookup),active=origin_record(primary),comparison,maintenance=origin_price(maintenance)))
+    return result
 end

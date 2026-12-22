@@ -781,6 +781,8 @@ function unpack_cognition(wire;store=nothing,epoch=nothing)
                 RelationEvaluation(values...,IdDict())
             elseif T===RelationExecution && length(fields)==fieldcount(T)-1
                 T((unpack(v) for v in fields)...,0)
+            elseif T===EffectConfirmationState && length(fields)==3
+                EffectConfirmationState(map(unpack,fields)...)
             elseif T===DependencyIndex && length(fields)==5
                 readers,invalid,owners,watches,generation=map(unpack,fields)
                 restore_dependency_index(readers,invalid,owners,generation,watches)
@@ -1480,7 +1482,7 @@ function verify_cognitive_decision(store,ticket;verify_storage=false)
                 get(ticket.decision_record,"source_capability_version",0)===capability ||
                 error("Recovered source capability differs from the public decision")
             derivations=get(record,"origin_derivations_version",0)
-            derivations isa Int && derivations in (0,1) &&
+            derivations isa Int && derivations in (0,1,2) &&
                 get(ticket.decision_record,"origin_derivations_version",0)===derivations ||
                 error("Recovered origin routing differs from the public decision")
             replication=get(record,"spatial_replication_version",0)

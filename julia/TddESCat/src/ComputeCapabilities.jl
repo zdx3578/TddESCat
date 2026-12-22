@@ -237,6 +237,7 @@ function compute_capabilities(;retained=false)
     return catalog
 end
 
+include("OriginPrices.jl")
 include("OriginDerivations.jl")
 
 """One exact event-set index for one paid receipt. Never stores authorization or feedback.
@@ -263,7 +264,7 @@ mutable struct ReceiptSources
     routing::Union{Nothing,OriginDerivations}
 end
 
-function receipt_sources(groups,event;routing=false,catalog=nothing)
+function receipt_sources(groups,event;routing=false,catalog=nothing,pricing=nothing)
     start=time_ns()
     plan=if !routing
         book=isnothing(catalog) ? compute_capabilities() : catalog
@@ -272,7 +273,7 @@ function receipt_sources(groups,event;routing=false,catalog=nothing)
         p
     end
     batch=ReceiptSources(event,copy(groups),plan,IdDict(),Dict(),NamedTuple[],Tuple{Int,Int}[],
-        Dict(),Int[],0,0,0,0,0,0,0,routing ? OriginDerivations(catalog) : nothing)
+        Dict(),Int[],0,0,0,0,0,0,0,routing ? OriginDerivations(catalog;pricing) : nothing)
     batch.setup_ns=time_ns()-start
     return batch
 end
@@ -302,7 +303,13 @@ end
 
 # The declaration reader is part of the original settlement pass, not a second
 # expansion of projected claims. Query identity is its verified coverage ordinal.
+function require_open_origin_service(service)
+    isnothing(service.routing) || isnothing(service.routing.report) ||
+        error("Cannot append to a closed origin service")
+end
+
 function consume_source_declaration!(service::ReceiptSources,reads)
+    require_open_origin_service(service)
     start=time_ns()
     slot=get!(() -> source_position!(service,reads),service.ordered,reads)
     restore=time_ns()
@@ -319,6 +326,7 @@ function consume_source_declaration!(service::ReceiptSources,reads)
 end
 
 function outside_confirmation_sources(service::ReceiptSources,event,sources)
+    require_open_origin_service(service)
     event==service.event || error("Source query crossed the frozen receipt")
     start=time_ns()
     slot=source_position!(service,sources)
