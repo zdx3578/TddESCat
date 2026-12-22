@@ -131,6 +131,16 @@ def rank(row):
     return None in row["groups"], len(set(row["groups"])) < 2, row["sequence"], row["id"]
 
 
+def check_method_budget(execution, session):
+    version = session.get("unclaimed_version", 0)
+    require(type(version) is int and 0 <= version <= 7, "Unknown member method protocol")
+    if version < 7:
+        return
+    budget = execution.get("max_ordinary_actions")
+    require(session.get("frozen") is False and execution.get("frozen_evaluation", False) is False
+            and type(budget) is int and budget > 0, "Changed member method budget")
+
+
 def areas(frame):
     return Counter(pixel for line in frame for pixel in line)
 
@@ -174,8 +184,9 @@ def revision_group(forecast, proof, pair):
 class MemberAudit:
     """Maintain the earliest complete live proof and independently account for each disproof."""
 
-    def __init__(self, *, revise=False):
-        self.revise = revise
+    def __init__(self, *, revise=False, reuse=False):
+        self.revise, self.reuse = revise, reuse
+        self.methods = defaultdict(list)
         self.examples, self.failures = defaultdict(list), defaultdict(list)
         self.counts = {}
         self.known = set()
@@ -184,6 +195,47 @@ class MemberAudit:
         self.epoch = self.previous = None
         self.groups = {}
         self.stats = Counter()
+
+    def reuse_columns(self, study, model):
+        # Independently enumerate the *entire* current palette first. Only
+        # then verify the previously paid separator set bounds the answer.
+        sources = {p["id"] for p in study["sources"]}
+        failures = {p["id"] for p in study["failures"]}
+        available = [m for m in self.methods[study["definition"]]
+                     if m["example"] in sources and set(m["sources"]) <= sources and set(m["failures"]) <= failures]
+        if not available or study["distinct"] < 2:
+            return
+        method = max(available, key=lambda m: (m["sequence"], m["id"]))
+        upper = {(c["ink"], c["area"]) for c in method["columns"]}
+        colors = set(self.counts[study["sources"][0]["event"]]) - {model["ink"], model["target"]}
+        require(upper and all((c["ink"], c["area"]) in upper for c in study["columns"]),
+                "Earlier method would drop a valid separator")
+        study["reuse"] = dict(method=method["id"], reader=method["reader"], event=method["event"],
+                              example=method["example"], revision=method["revision"],
+                              eligible=len(colors), checked=len(upper))
+
+    def paid_methods(self, forecast, answers, records):
+        issued = []
+        for row, answer in zip((forecast or {}).get("readings", ()), answers, strict=True):
+            if answer["result"] != "supported" or not answer["independent"]:
+                continue
+            for proof, group in zip(row["proofs"], answer["groups"], strict=True):
+                if group != "outside_revision":
+                    continue
+                name = proof["definition"]
+                study, = [s for s in forecast["reopenings"] if s["definition"] == name]
+                source = next((r for r in records if r["definition"] == name and r["parent"] == row["parent"]), None)
+                if source is None:
+                    continue
+                data = dict(definition=name, event=source["event"], sequence=source["sequence"], root=source["root"],
+                            example=source["id"], reader=row["reader"], revision=proof["revision"],
+                            sources=[s["id"] for s in study["sources"]], failures=[s["id"] for s in study["failures"]],
+                            columns=[dict(ink=c["ink"], area=c["area"]) for c in study["columns"]],
+                            parent=study.get("reuse", {}).get("method"))
+                record = dict(data, id="member-method/" + digest(data))
+                self.methods[name].append(record)
+                issued.append(record)
+        return issued
 
     def prepare(self, prior, before, action, isolated):
         epoch = self.epoch if self.previous == before and prior["action_input"]["id"] else before
@@ -201,6 +253,8 @@ class MemberAudit:
                     study = revise_member(self.examples[name], self.failures[name], self.counts, self.groups, current)
                     if study is None:
                         continue
+                    if self.reuse:
+                        self.reuse_columns(study, self.catalog[domain][name]["model"])
                     studies.append(study)
                     if study["status"] == "reopened":
                         active.append(dict(self.catalog[domain][name], revision=digest(study)))
@@ -273,6 +327,11 @@ class MemberAudit:
                 self.examples[row["definition"]].append(row)
         for study in (forecast or {}).get("reopenings", ()):
             self.stats["member_revision_"+study["status"]] += 1
+            if "reuse" in study:
+                self.stats["member_method_reused"] += 1
+                self.stats["member_method_eligible"] += study["reuse"]["eligible"]
+                self.stats["member_method_checked"] += study["reuse"]["checked"]
+                self.stats["member_method_"+study["status"]] += 1
         for row in records:
             name = row["definition"]
             active = self.catalog[ticket["domain"]]
@@ -285,7 +344,11 @@ class MemberAudit:
         self.stats.update(member_mixed=mixed, member_examples=len(records), member_retired=len(retired),
                           member_known=len((forecast or {}).get("known", ())),
                           member_conflicts=len((forecast or {}).get("conflicts", ())))
-        return dict(answers=answers, mixed=mixed, records=records, retired=retired)
+        result = dict(answers=answers, mixed=mixed, records=records, retired=retired)
+        if self.reuse and (paid := self.paid_methods(forecast, answers, records)):
+            result["methods"] = paid
+            self.stats["member_methods_issued"] += len(paid)
+        return result
 
     def verify(self, decision, prediction, check, event, prior, after):
         ticket = self.prepare(prior, event["before_ref"], event["action"], "isolated_probe" in decision)

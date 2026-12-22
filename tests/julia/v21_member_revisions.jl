@@ -82,6 +82,91 @@ using Test, TddESCat
         @test only(payment.answers).groups==[status]
         @test only(payment.answers).independent==(group=="g6")
     end
+    # Version 7 keeps the complete answer alongside its exact, retractable
+    # search restriction. A paid success from a shared group never owns it.
+    function advance(ix,i,prev,next,cmd=1;gs=groups)
+        frozen=T.member_forecast(ix,known,prev,"e$(i-1)",Dict("id"=>cmd);revise=true,reuse=true)
+        result=T.settle_members!(ix,prev,next,event(i,cmd),gs,frozen;revise=true,reuse=true)
+        return frozen,result
+    end
+    for group in ("g5","g2",nothing)
+        gs=Dict{String,Union{Nothing,String}}(groups)
+        gs["e6"]=group
+        _,payment=advance(deepcopy(idx),6,frames[5],frames[6];gs)
+        @test !hasproperty(payment,:methods)
+    end
+    ablated=deepcopy(idx)
+    frozen,first_use=advance(ablated,6,frames[5],frames[6])
+    method=only(first_use.methods)
+    @test method.parent===nothing && method.event=="e6"
+    @test method.columns==[(ink=4,area=1),(ink=5,area=1)]
+    @test method.id==T.member_method_key(Base.structdiff(method,(;id=nothing)))
+    @test T.settle_members!(ablated,frames[5],frames[6],event(6,1),groups,frozen;revise=true,reuse=true)==first_use
+    @test_throws ErrorException T.settle_members!(ablated,frames[5],frames[6],event(6,1),groups,frozen;revise=true)
+    @test !hasproperty(only(propose(ablated,frames[6],7).reopenings),:reuse)
+    next=scene(3,4,5;command=2)
+    advance(ablated,7,frames[6],next,2)
+    function again(ix;obs=next,omit=())
+        T.member_forecast(ix,known,obs,"e7",action;revise=true,reuse=true,omit)
+    end
+    chosen=again(ablated)
+    routing=only(chosen.reopenings).reuse
+    @test routing.method==method.id && routing.event==method.event
+    @test routing.checked==2 && routing.eligible==2
+    @test only(chosen.readings).partition==only(propose(ablated,next,8).readings).partition
+    for s in (next,scene(3,4,7;command=2),scene(3,6,7;command=2))
+        a=only(again(ablated;obs=s).reopenings)
+        @test Base.structdiff(a,(;reuse=nothing))==only(propose(ablated,s,8).reopenings)
+    end
+    @test !hasproperty(only(again(ablated;omit=(4,)).reopenings),:reuse)
+    @test only(again(ablated;omit=(4,5)).reopenings).status=="inseparable"
+    before_use=deepcopy(ablated)
+    restored=T.unpack_cognition(T.parse_json(T.JSON.json(T.pack_cognition(ablated))))
+    @test again(restored)==chosen
+    forged=deepcopy(before_use)
+    empty!(forged.owners[method.id].origin.data.columns)
+    @test_throws ErrorException again(forged)
+    for altered in (:counts,:groups)
+        cut=deepcopy(before_use)
+        origin=cut.owners[T.member_area_key("e6")].origin
+        if altered==:counts
+            origin.counts[9]=1
+        else
+            origin.groups[2]="foreign"
+        end
+        @test_throws ErrorException again(cut)
+    end
+    record7=merge(record,Dict("unclaimed_version"=>7,"member_forecast"=>chosen,"before_ref"=>"e7"))
+    @test isnothing(T.check_member_permissions(ablated,record7,action,"e7";obs=next))
+    for root in (method.id,method.example,"e6",T.member_area_key("e6"))
+        cut=deepcopy(before_use)
+        T.invalidate_dependents!(cut,[root])
+        @test method.id in cut.invalid
+        @test again(cut)==propose(cut,next,8)
+        @test_throws ErrorException T.check_member_permissions(cut,record7,action,"e7";obs=next)
+        @test_throws ErrorException T.settle_members!(cut,next,scene(4,4,5),event(8,1),groups,chosen;revise=true,reuse=true)
+    end
+    unrelated=deepcopy(before_use)
+    T.invalidate_dependents!(unrelated,["unused"])
+    @test again(unrelated)==chosen
+    _,second_use=advance(ablated,8,next,scene(4,4,5))
+    descendant=only(second_use.methods)
+    @test descendant.parent==method.id
+    T.invalidate_dependents!(ablated,[method.id])
+    @test descendant.id in ablated.invalid
+    @test descendant.example ∉ ablated.invalid && method.example ∉ ablated.invalid
+    @test !hasproperty(only(T.member_forecast(ablated,known,scene(4,4,5),"e8",action;
+        revise=true,reuse=true).reopenings),:reuse)
+    # Rebuild the method and validate its reverse edges from independent receipts.
+    trace=deepcopy(history)
+    decision7=merge(record,Dict("unclaimed_version"=>7))
+    check7=Dict("coverage"=>Dict("confirmation_group"=>"g6"),"member_concepts"=>first_use)
+    T.verify_member_record!(trace,frames[5],frames[6],event(6,1),decision7,check7)
+    genuine=deepcopy(idx)
+    advance(genuine,6,frames[5],frames[6])
+    @test isnothing(T.verify_member_index(genuine,trace))
+    delete!(genuine.readers[method.example],method.id)
+    @test_throws ErrorException T.verify_member_index(genuine,trace)
     # Once a negative has the very same inputs no separator may silently survive.
     lost=deepcopy(idx)
     fail=T.settle_members!(lost,frames[5],scene(2,4,5),event(6,1),groups,read;revise=true)

@@ -1550,7 +1550,8 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
             if get(session_contract,"unclaimed_version",0)>=5
                 members=member_forecast(knowledge.dependencies,keys(knowledge.role_language),obs,
                     rec.before_ref,item.action;parts=last(knowledge.receipt.frames),
-                    revise=get(session_contract,"unclaimed_version",0)>=6)
+                    revise=get(session_contract,"unclaimed_version",0)>=6,
+                    reuse=get(session_contract,"unclaimed_version",0)>=7)
                 isnothing(members) || (decision_record["member_forecast"]=members)
             end
         end

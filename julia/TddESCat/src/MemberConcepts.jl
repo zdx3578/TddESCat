@@ -116,7 +116,7 @@ function member_partition(frame,cells,mask,before)
     return (;members=names,grouping=semantic_hash(bound.grouping),size=length(cells),selected=count(mask))
 end
 
-function member_forecast(index,known,obs,before,action;isolated=false,parts=nothing,revise=false,omit=())
+function member_forecast(index,known,obs,before,action;isolated=false,parts=nothing,revise=false,omit=(),reuse=false)
     (isolated || action["id"] ∉ 1:6 || obs.action["id"]==7 || obs.state!="NOT_FINISHED") && return nothing
     scope=member_context(index,obs,before,action)
     active=member_candidates(index,scope.space,action["id"])
@@ -127,7 +127,7 @@ function member_forecast(index,known,obs,before,action;isolated=false,parts=noth
             isnothing(parts) && (parts=color_components(frame))
             return member_areas(parts)
         end
-        changes=member_revisions(index,scope.space,action["id"],current_areas;omit)
+        changes=member_revisions(index,scope.space,action["id"],current_areas;omit,reuse)
         studies=changes.studies
         active=NamedTuple[active;changes.revised]
     end
@@ -233,7 +233,8 @@ function member_answers(forecast,before,after,event,groups,continuous;parts=noth
     return answers
 end
 
-function settle_members!(index,before,after,event,groups,forecast;isolated=false,parts=nothing,revise=false)
+function settle_members!(index,before,after,event,groups,forecast;isolated=false,parts=nothing,revise=false,reuse=false)
+    reuse && !revise && error("Member reuse requires revision")
     prior,ref=event["before_ref"],event["event_id"]
     action=event["action"]
     event["completion"]=="confirmed" && action==after.action && prior!=ref || error("Unpaid member reading")
@@ -242,7 +243,8 @@ function settle_members!(index,before,after,event,groups,forecast;isolated=false
         previous=cursor.origin
         if previous.event==ref
             previous.root==scoped_event_root(event) && previous.frozen==semantic_hash(forecast) &&
-                previous.isolated==isolated && get(previous,:revise,false)==revise ||
+                previous.isolated==isolated && get(previous,:revise,false)==revise &&
+                get(previous,:reuse,false)==reuse ||
                 error("Changed member receipt during replay")
             return previous.result
         end
@@ -259,7 +261,7 @@ function settle_members!(index,before,after,event,groups,forecast;isolated=false
         !hasproperty(forecast,:reopenings) || revise || error("Unversioned member revision")
         if hasproperty(forecast,:reopenings)
             fresh=member_revisions(index,scope.space,action["id"],()->member_areas(
-                isnothing(parts) ? color_components(last(before.frames)) : parts))
+                isnothing(parts) ? color_components(last(before.frames)) : parts);reuse)
             fresh.studies==forecast.reopenings || error("Member revision lost its original evidence")
         end
         forecast.domain==scope.domain || error("Member concept crossed an observation boundary")
@@ -293,12 +295,17 @@ function settle_members!(index,before,after,event,groups,forecast;isolated=false
         register_consumer!(index,fact.id,(;kind=:member_example,fact);reads=[prior,ref],watches=[watch])
     end
     if revise && (!isempty(learned.records) || !isempty(retired))
-        remember_member_areas!(index,parts,prior,ref,groups)
+        remember_member_areas!(index,parts,prior,ref,groups;seal=reuse)
     end
     epoch=continuous ? scope.epoch : ref
     result=(;answers,learned.mixed,learned.records,retired)
     origin=(;kind=:member_cursor,event=ref,epoch,sequence=event["sequence"],
         root=scoped_event_root(event),isolated,frozen=semantic_hash(forecast),result)
+    if reuse
+        methods=publish_member_methods!(index,forecast,answers,learned.records)
+        isempty(methods) || (result=merge(result,(;methods)))
+        origin=merge(origin,(;reuse,result))
+    end
     register_consumer!(index,MEMBER_CURSOR,revise ? merge(origin,(;revise)) : origin)
     return result
 end
@@ -307,7 +314,7 @@ function check_member_permissions(index,record,action,before;obs=nothing,known=(
     if get(record,"unclaimed_version",0)>=6
         isnothing(obs) && error("Missing live frame for member revision")
         actual=member_forecast(index,known,obs,before,action;
-            isolated=haskey(record,"isolated_probe"),parts,revise=true)
+            isolated=haskey(record,"isolated_probe"),parts,revise=true,reuse=record["unclaimed_version"]>=7)
         haskey(record,"member_forecast")==!isnothing(actual) &&
             actual==get(record,"member_forecast",nothing) || error("Changed member revision at dispatch")
         return nothing
@@ -338,12 +345,13 @@ member_history()=(;index=DependencyIndex(),known=Set{String}(),groups=Dict{Strin
 function verify_member_record!(history,before,after,event,decision,recorded)
     isolated=haskey(decision,"isolated_probe")
     revise=get(decision,"unclaimed_version",0)>=6
-    forecast=member_forecast(history.index,history.known,before,event["before_ref"],event["action"];isolated,revise)
+    reuse=get(decision,"unclaimed_version",0)>=7
+    forecast=member_forecast(history.index,history.known,before,event["before_ref"],event["action"];isolated,revise,reuse)
     haskey(decision,"member_forecast")==!isnothing(forecast) &&
         semantic_hash(get(decision,"member_forecast",nothing))==semantic_hash(forecast) ||
         error("Member projection differs from its paid prefix")
     history.groups[event["event_id"]]=recorded["coverage"]["confirmation_group"]
-    result=settle_members!(history.index,before,after,event,history.groups,forecast;isolated,revise)
+    result=settle_members!(history.index,before,after,event,history.groups,forecast;isolated,revise,reuse)
     semantic_hash(result)==semantic_hash(recorded["member_concepts"]) ||
         error("Changed original member effect or proof")
     for row in get(recorded,"phase_partitions",())
@@ -361,7 +369,7 @@ function verify_member_index(index,history)
             error("Missing member proof, reverse read or interest")
     end
     for (id,entry) in index.owners
-        get(entry.origin,:kind,nothing) in (:member_cursor,:member_example,:member_retirement,:member_area) || continue
+        get(entry.origin,:kind,nothing) in (:member_cursor,:member_example,:member_retirement,:member_area,:member_method) || continue
         id in required || error("Injected member evidence in restored knowledge")
     end
     return nothing

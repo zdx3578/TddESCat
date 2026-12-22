@@ -1,6 +1,14 @@
 # Late settlement of omissions. Distinguish an exposed pixel from a joint
 # question about it, and a repeatable observation from a cause or a policy.
-const UNCLAIMED_VERSION=6
+const UNCLAIMED_VERSION=7
+
+# The paid search restriction currently costs more than an exhaustive
+# scan on short public prefixes. Preserve v6 for unrestricted play.
+function observation_version(config,frozen)
+    frozen && return 0
+    budget=get(config.execution,"max_ordinary_actions",nothing)
+    return budget isa Int && budget>0 ? UNCLAIMED_VERSION : 6
+end
 
 # Every stored shape was a connected component in the source. A later
 # superset at the same cells must not silently rebind a merged object.

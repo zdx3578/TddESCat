@@ -13263,7 +13263,9 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
                     or type(seen_level) is not int or seen_level != configured):
                 raise ValueError("Julia optimization level changed at solver launch")
         from scripts.v21_guard_readers import check_guard_budget
+        from scripts.v21_member_concepts import check_method_budget
         check_guard_budget(runtime_options, closure_session)
+        check_method_budget(runtime_options, closure_session)
         check_origin_pricing(runtime_options, closure_session)
         from scripts.v21_metered_motion import check_motion_exclusion
         check_motion_exclusion(runtime_options, closure_session)

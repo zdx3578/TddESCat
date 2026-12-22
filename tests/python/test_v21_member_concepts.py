@@ -97,13 +97,76 @@ class Membership(unittest.TestCase):
         original.verify(d, prediction, check, e, screens[4], screens[5])
         self.assertEqual(original.stats["member_revision_outside_supported"], 1)
 
+    def test_only_bounded_learning_runs_can_exercise_the_method(self):
+        from scripts.v21_member_concepts import check_method_budget
+
+        session = dict(unclaimed_version=7, frozen=False)
+        check_method_budget({}, dict(session, unclaimed_version=6))
+        check_method_budget(dict(max_ordinary_actions=12), session)
+        for budget in (True, -1, 0, None):
+            with self.assertRaises(ValueError):
+                check_method_budget(dict(max_ordinary_actions=budget), session)
+        with self.assertRaises(ValueError):
+            check_method_budget(dict(max_ordinary_actions=12), dict(session, frozen=True))
+        with self.assertRaises(ValueError):
+            check_method_budget(dict(max_ordinary_actions=12, frozen_evaluation=True), session)
+
+    def test_next_search_only_credits_a_paid_separator_and_checks_the_whole_palette(self):
+        audit = MemberAudit(revise=True, reuse=True)
+        audit.groups["e1"] = "g1"
+        screens = [frame(0), frame(1), frame(2), frame(2), frame(2, action=2), frame(3),
+                   frame(3, action=2), frame(4)]
+        for i, s in enumerate(screens):
+            s["frame"][-1][0][0] = 5 if i != 2 else 4
+            s["frame"][-1][0][4] = 6
+        for i in range(2, 8):
+            e = step(i, 2 if i in (5, 7) else 1)
+            ticket = audit.prepare(screens[i-2], e["before_ref"], e["action"], False)
+            paid = audit.settle(ticket, e, screens[i-2], screens[i-1], f"g{i}", ())
+            if i == 6:
+                learned, = paid["methods"]
+                self.assertEqual(learned["columns"], [dict(ink=5, area=1)])
+                self.assertIsNone(learned["parent"])
+            else:
+                self.assertNotIn("methods", paid)
+        e = step(8)
+        before, after = screens[-2:]
+        ticket = audit.prepare(before, "e7", e["action"], False)
+        case, = ticket["forecast"]["reopenings"]
+        self.assertEqual(case["reuse"]["method"], learned["id"])
+        self.assertEqual((case["reuse"]["eligible"], case["reuse"]["checked"]), (2, 1))
+        result = deepcopy(audit).settle(ticket, e, before, after, "g8", ())
+        self.assertEqual(result["methods"][0]["parent"], learned["id"])
+        shared = deepcopy(audit).settle(ticket, e, before, after, "g6", ())
+        self.assertNotIn("methods", shared)
+        d = dict(member_forecast=ticket["forecast"])
+        check = dict(coverage=dict(confirmation_group="g8"), member_concepts=result)
+        p = dict(event_reads=[f"e{i}" for i in range(1, 7)], predicted_values=d)
+        for k, v in (("eligible", 1), ("checked", True), ("method", "stale"), ("example", "other")):
+            forged = deepcopy(d)
+            forged["member_forecast"]["reopenings"][0]["reuse"][k] = v
+            with self.assertRaisesRegex(ValueError, "pre-dispatch"):
+                deepcopy(audit).verify(forged, dict(p, predicted_values=forged), check, e, before, after)
+        bad = deepcopy(check)
+        del bad["member_concepts"]["methods"]
+        with self.assertRaisesRegex(ValueError, "receipt"):
+            deepcopy(audit).verify(d, p, bad, e, before, after)
+        bad = deepcopy(audit)
+        bad.methods[case["definition"]][0]["columns"] = [dict(ink=6, area=1)]
+        with self.assertRaisesRegex(ValueError, "drop a valid"):
+            bad.prepare(before, "e7", e["action"], False)
+        audit.verify(d, p, check, e, before, after)
+        self.assertEqual(audit.stats["member_methods_issued"], 2)
+        self.assertEqual(audit.stats["member_method_reused"], 1)
+
     @unittest.skipUnless(os.getenv("TDDE_MEMBER_ORIGINALS"), "Julia projection on paid public prefixes")
     def test_every_original_projection_and_group(self):
         paths = os.environ["TDDE_MEMBER_ORIGINALS"].split(os.pathsep)
         original = json.loads(Path(os.environ["TDDE_MEMBER_REPORT"]).read_bytes())
         seen = set()
         for path, ledger in zip(paths, original, strict=True):
-            audit = MemberAudit(revise=os.environ.get("TDDE_MEMBER_REVISE") == "1")
+            audit = MemberAudit(revise=os.environ.get("TDDE_MEMBER_REVISE") == "1",
+                                reuse=os.environ.get("TDDE_MEMBER_REUSE") == "1")
             rows = iter(ledger["rows"])
             for _, _, e, prior, response, d, check in confirmed(Path(path), 120):
                 if not d:

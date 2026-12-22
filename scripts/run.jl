@@ -57,7 +57,7 @@ function resume_session(config,public_dir)
             error("Cannot resume a different endpoint history protocol")
         get(session,"receipt_dimensions_version",nothing)===TddESCat.RECEIPT_DIMENSIONS_VERSION ||
             error("Cannot resume a different receipt dimension protocol")
-        get(session,"unclaimed_version",nothing)===(session["frozen"] ? 0 : TddESCat.UNCLAIMED_VERSION) ||
+        get(session,"unclaimed_version",nothing)===TddESCat.observation_version(config,session["frozen"]) ||
             error("Cannot resume with different observation readers")
         get(session,"regulation_experiment_version",nothing)===(session["frozen"] ? 0 : 1) ||
             error("Unknown regulation experiment contract")
@@ -260,7 +260,7 @@ function capture(config, public_dir; supervised=false, collect_only=false)
                 "coverage_predecessor_version"=>1,"action_domain_coverage_version"=>1,"coverage_service_version"=>1,"survey_history_version"=>1,
                 "self_diagnosis_version"=>3,"window_history_routing_version"=>3,"construction_use_audit_version"=>1,
                 "scoped_use_version"=>TddESCat.SCOPED_USE_VERSION,
-                "phase_partition_version"=>fitted_counts,"unclaimed_version"=>(frozen ? 0 : TddESCat.UNCLAIMED_VERSION),
+                "phase_partition_version"=>fitted_counts,"unclaimed_version"=>TddESCat.observation_version(config,frozen),
                 "open_program_version"=>fitted_counts,"role_resolution_version"=>fitted_counts,
                 "window_effect_reference_version"=>1,
                 "guard_method_generation_version"=>1,

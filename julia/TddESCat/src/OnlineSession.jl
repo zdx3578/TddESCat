@@ -1559,7 +1559,8 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
             check_record["member_concepts"]=settle_members!(knowledge.dependencies,obs,resulting.observation,
                 event,confirmations.seen,get(decision_record,"member_forecast",nothing);
                 isolated=haskey(decision_record,"isolated_probe"),parts=last(before_regions.frames),
-                revise=get(decision_record,"unclaimed_version",0)>=6)
+                revise=get(decision_record,"unclaimed_version",0)>=6,
+                reuse=get(decision_record,"unclaimed_version",0)>=7)
             mark_cognitive_write!(:knowledge)
             mark_cognitive_write!(:relations)
         end

@@ -12,11 +12,17 @@ function member_areas(parts)
     return counts
 end
 
-function remember_member_areas!(index,parts,prior,ref,groups)
+function remember_member_areas!(index,parts,prior,ref,groups;seal=false)
     counts=member_areas(parts)
     proof=[get(groups,prior,nothing),get(groups,ref,nothing)]
-    register_consumer!(index,member_area_key(ref),(;kind=:member_area,before=prior,event=ref,counts,groups=proof);
-        reads=[prior,ref])
+    origin=(;kind=:member_area,before=prior,event=ref,counts,groups=proof)
+    if seal
+        # A previously eliminated column must remain eliminated by the
+        # very same observations, including their independence groups.
+        palette=Tuple((k,counts[k]) for k in sort!(collect(keys(counts))))
+        origin=merge(origin,(;palette,pair=Tuple(proof)))
+    end
+    register_consumer!(index,member_area_key(ref),origin;reads=[prior,ref])
 end
 
 function member_area_sample(index,r)
@@ -28,11 +34,17 @@ function member_area_sample(index,r)
     origin=a.origin
     origin.kind==:member_area && origin.before==r.before && origin.event==r.event ||
         error("Unbound member area")
+    if hasproperty(origin,:palette)
+        length(origin.counts)==length(origin.palette) &&
+            all(p->get(origin.counts,p[1],nothing)==p[2],origin.palette) &&
+            Tuple(origin.groups)==origin.pair || error("Changed member area evidence")
+    end
+    hasproperty(r,:groups) && r.groups!=origin.groups && error("Conflicting member groups")
     source=(;r.id,r.before,r.event,origin.groups)
     return (;source,origin.counts)
 end
 
-function member_revision(index,positive,negative,areas;omit=())
+function member_revision(index,positive,negative,areas;omit=(),reuse=false)
     # A missing disproof must never make an otherwise blocked rule usable.
     support=NamedTuple[]
     veto=NamedTuple[]
@@ -54,8 +66,11 @@ function member_revision(index,positive,negative,areas;omit=())
     failures=[r.source for r in veto]
     columns=NamedTuple[]
     distinct=length(unique(last(p.groups) for p in sources))
+    method=reuse && isempty(omit) && distinct>=2 ?
+        member_method(index,first(positive).definition,sources,failures) : nothing
     if distinct>=2
-        for (ink,area) in first(support).counts
+        palette=isnothing(method) ? first(support).counts : ((c.ink,c.area) for c in method.columns)
+        for (ink,area) in palette
             (ink==model.ink || ink==model.target || ink in omit) && continue
             all(s->get(s.counts,ink,0)==area,support) || continue
             all(s->get(s.counts,ink,0)!=area,veto) || continue
@@ -67,10 +82,16 @@ function member_revision(index,positive,negative,areas;omit=())
     status=distinct<2 ? "insufficient_groups" : isempty(columns) ? "inseparable" :
         all(c->c.actual==c.area,columns) ? "reopened" :
         all(c->c.actual!=c.area,columns) ? "excluded" : "ambiguous"
-    return (;first(positive).definition,sources,failures,distinct,columns,status)
+    result=(;first(positive).definition,sources,failures,distinct,columns,status)
+    isnothing(method) && return result
+    # Do not silently apply a survivor after the old evidence is withdrawn.
+    # The old may have been issued on another member of the same definition.
+    width=count(k->k!=model.ink && k!=model.target,keys(first(support).counts))
+    return merge(result,(;reuse=(;method=method.id,method.reader,method.event,method.example,
+        method.revision,eligible=width,checked=length(method.columns))))
 end
 
-function member_revisions(index,space,command,areas;omit=())
+function member_revisions(index,space,command,areas;omit=(),reuse=false)
     rows=get(index.watches,(:interest,space,1,command),())
     valid(id)=id ∉ index.invalid && isdisjoint(index.owners[id].reads,index.invalid)
     failures=Dict{String,Vector{NamedTuple}}()
@@ -95,7 +116,7 @@ function member_revisions(index,space,command,areas;omit=())
     current=areas()
     for k in sort!(collect(keys(successful)))
         positive=successful[k]
-        revision=member_revision(index,positive,failures[k],current;omit)
+        revision=member_revision(index,positive,failures[k],current;omit,reuse)
         isnothing(revision) && continue
         push!(studies,revision)
         revision.status=="reopened" || continue

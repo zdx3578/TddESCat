@@ -1710,6 +1710,9 @@ function recover_session_watermarks!(store,sources,config,session,frozen)
     !haskey(session,"receipt_guard_version") ||
         session["receipt_guard_version"]===receipt_guard_version(config,frozen) ||
         error("Changed receipt guard budget")
+    get(session,"unclaimed_version",0)<7 ||
+        session["unclaimed_version"]===observation_version(config,frozen) ||
+        error("Changed member method budget")
     verify_recovery_cursor(store,saved.manifest,run)
     track_source_prefix=protocol.track_source_prefix
     verify_cognitive_decision(store,ticket;verify_storage=true)
