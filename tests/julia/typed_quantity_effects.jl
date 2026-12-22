@@ -14,6 +14,32 @@ function quantity_pair(game,index,previous,before,after)
     return (prior,quantity_snapshot(game,2index+1,1,after;previous=prior.event["event_id"]))
 end
 
+# Only directly linked public actions can provide an observation's history.
+# The intervening actions supply the prefix, not extra training examples.
+function quantity_prefix(sources,calibration=())
+    isempty(calibration) || return collect(calibration)
+    start=first(first(sources))
+    return [quantity_snapshot(start.observation.game_id,1,0,last(start.observation.frames))]
+end
+
+function quantity_history(sources,calibration=())
+    previous=last(quantity_prefix(sources,calibration))
+    history=eltype(sources)[]
+    for (prior,result) in sources
+        @test previous.event["sequence"]+1==prior.event["sequence"]
+        prior.event["before_ref"]=previous.event["event_id"]
+        push!(history,(previous,prior),(prior,result))
+        previous=result
+    end
+    events=Dict(last(pair).event["event_id"]=>pair for pair in history)
+    for (prior,result) in sources
+        id=result.event["action"]["id"]
+        @test T.numeric_receipt_predecessor(id,prior,events)==prior.event["action"]["id"]
+        @test isnothing(T.numeric_receipt_predecessor(id,prior,Dict()))
+    end
+    return history
+end
+
 function count_frame(n)
     frame=zeros(UInt8,12,14)
     for (x,y) in ((2,2),(6,2),(10,2),(2,6),(6,6))[1:n]
@@ -323,7 +349,7 @@ function check_quantity_output(family,frame;calibration=())
     limits=(context_radii=(1,2),history_lengths=(0,1),allow_full_frame=false,association=false,guard_work=nothing)
     mktempdir() do dir
         base=T.publish_constructed_definitions!(dir,corpus.schemas,corpus.signature)
-        T.activate_constructed_schemas!(knowledge,corpus,sources,limits;library=base)
+        T.activate_constructed_schemas!(knowledge,corpus,quantity_history(sources,calibration),limits;library=base)
         @test any(task->task.family==family,values(knowledge.constructions.tasks))
         restored=T.unpack_cognition(T.parse_json(T.JSON.json(T.pack_cognition(knowledge))))
         learned=T.advance_output_constructions!(restored,3length(restored.constructions.queue),dir,limits;query_work=256)
@@ -356,7 +382,7 @@ function check_quantity_output(family,frame;calibration=())
         @test isnothing(T.result_model(only(model.rule.effects),frame_before,groups,T.enclosure_pairs(groups),
             observation.action;meters,history=[4],before_ref=first(held).event["event_id"]))
         refined=check_new_quantity_class(restored,entry,frame,context,dir,limits,game)
-        records=[source_packet(x) for x in [collect(calibration);[p for pair in [sources;[held,missing]] for p in pair]]]
+        records=[source_packet(x) for x in [quantity_prefix(sources,calibration);[p for pair in [sources;[held,missing]] for p in pair]]]
         return (;entry,packets=records,traces=[confirmed,unread],refined)
     end
 end
@@ -607,7 +633,7 @@ end
     limits=(context_radii=(1,2),history_lengths=(0,1),allow_full_frame=false,association=false,guard_work=nothing)
     mktempdir() do dir
         base=T.publish_constructed_definitions!(dir,corpus.schemas,corpus.signature)
-        T.activate_constructed_schemas!(knowledge,corpus,sources,limits;library=base)
+        T.activate_constructed_schemas!(knowledge,corpus,quantity_history(sources,(full,calibrated)),limits;library=base)
         @test length(knowledge.constructions.joint_problems)==1
         @test !any(r->any(e->!isnothing(T.typed_joint_proof(e)),r.effects),knowledge.rules)
         restored=T.unpack_cognition(T.parse_json(T.JSON.json(T.pack_cognition(knowledge))))
@@ -649,7 +675,18 @@ end
         validated=T.unpack_cognition(T.parse_json(T.JSON.json(T.pack_cognition(restored))))
         held_ref=last(held).event["event_id"]
         training_group=compound.rule.training_event
-        validation_groups=Dict(held_ref=>training_group)
+        training=Dict(entry.event["event_id"]=>entry.event["event_id"]
+            for pair in [(full,calibrated);sources] for entry in pair)
+        validation_groups=copy(training)
+        for pair in (held,partial,next), entry in pair
+            validation_groups[entry.event["event_id"]]=entry.event["event_id"]
+        end
+        check_event=last(next).event["event_id"]
+        @test T.outside_confirmation_sources(validation_groups,check_event,keys(training))
+        incomplete=delete!(copy(validation_groups),training_group)
+        @test !T.outside_confirmation_sources(incomplete,check_event,keys(training))
+        validation_groups[held_ref]=training_group
+        @test !T.outside_confirmation_sources(validation_groups,held_ref,keys(training))
         training_repeat=quantity_control_validation!(validated,compound,held,context,validation_groups;
             confirmation=(group=training_group,action=Dict("id"=>1)))
         @test isempty(training_repeat.gains) && isempty(training_repeat.proofs)
@@ -664,6 +701,9 @@ end
         @test count(g->!isnothing(g.current) && g.current.event==independent_validation.event,
             independent_validation.gains)>=2
         following=quantity_pair(game,17,2,joint_quantity_frame(1,6),joint_quantity_frame(2,5))
+        for entry in following
+            validation_groups[entry.event["event_id"]]=entry.event["event_id"]
+        end
         check_qualified_joint_successor(validated,compound,next,following,context,validation_groups;
             validation=record_successor ? independent_validation.decision : nothing)
         adopted=quantity_control_validation!(validated,compound,following,context,validation_groups)
@@ -672,7 +712,7 @@ end
 
         # An earlier public receipt is in the training provenance of the meter
         # port alone. A matching repeat must keep the earlier common grant.
-        one_source=quantity_pair(game,6,2,joint_quantity_frame(1,6),joint_quantity_frame(2,5))
+        one_source=quantity_pair(game,5,2,joint_quantity_frame(1,6),joint_quantity_frame(2,5))
         one_ref=last(one_source).event["event_id"]
         with_local_reads=map(compound.rule.effects) do effect
             effect.family==:measurement || return effect
@@ -686,7 +726,11 @@ end
         mixed=quantity_pair(game,18,2,joint_quantity_frame(1,6),joint_quantity_frame(2,5))
         renewed=quantity_pair(game,19,2,joint_quantity_frame(1,6),joint_quantity_frame(2,5))
         used_after=quantity_pair(game,20,2,joint_quantity_frame(1,6),joint_quantity_frame(2,5))
-        joint_groups=Dict(last(mixed).event["event_id"]=>one_ref)
+        joint_groups=copy(training)
+        for pair in (one_source,next,mixed,renewed,used_after), entry in pair
+            joint_groups[entry.event["event_id"]]=entry.event["event_id"]
+        end
+        joint_groups[last(mixed).event["event_id"]]=one_ref
         grant=quantity_control_validation!(local_memory,local_model,next,context,joint_groups;offer=false,record=true)
         @test isempty(grant.proofs) && length(grant.gains)>=2
         old_memory=deepcopy(local_memory)
@@ -826,6 +870,7 @@ end
                 for ref in [r["joint_evidence"]["certificate"] for r in release.evidence if haskey(r,"joint_evidence")])
             joint_control=(;groups=joint_groups,traces=[grant,good,persisted,later_use],
                 packets=[source_packet(p) for pair in [one_source,mixed,renewed,used_after] for p in pair])
+            @test allunique(r.event["event_id"] for r in [records;joint_control.packets])
             T.atomic_json(ENV["TD_TEST_TYPED_JOINT"],(;composition,certificate,certificates,published,packets=records,
                 traces=[unread,confirmed,used,contradicted],qualified,selected,publication,
                 alternatives=[partial_joint,supported_joint,fresh_joint,final_joint,confirmed_new,independent],
@@ -877,7 +922,7 @@ function check_mixed_joint_output(family)
     limits=(context_radii=(1,2),history_lengths=(0,1),allow_full_frame=false,association=false,guard_work=nothing)
     mktempdir() do dir
         library=T.publish_constructed_definitions!(dir,corpus.schemas,corpus.signature)
-        T.activate_constructed_schemas!(knowledge,corpus,sources,limits;library)
+        T.activate_constructed_schemas!(knowledge,corpus,quantity_history(sources),limits;library)
         @test length(knowledge.constructions.joint_problems)==1
         T.advance_output_constructions!(knowledge,4length(knowledge.constructions.queue),dir,limits;query_work=256)
         parents=Set(only(r.effects).family for r in knowledge.rules if length(r.effects)==1 &&
@@ -936,8 +981,11 @@ function check_mixed_joint_output(family)
         release=T.current_learning_library(dir)
         publication=(;release.signature,entries=release.snapshot.entries,evidence=release.evidence)
         certificate=T.read_json(joinpath(dir,"joint-compositions",composition.certificate*".json"))
-        packets=[source_packet(p) for pair in [sources;pairs] for p in pair]
-        return (;family,composition,certificate,publication,packets,traces)
+        packets=source_packet.([quantity_prefix(sources);[p for pair in [sources;pairs] for p in pair]])
+        certificates=Dict(ref=>T.read_json(joinpath(dir,"joint-compositions",ref*".json"))
+            for ref in [e["joint_evidence"]["certificate"] for e in release.evidence if haskey(e,"joint_evidence")])
+        @test certificates[composition.certificate]==certificate
+        return (;family,composition,certificate,certificates,publication,packets,traces)
     end
 end
 
@@ -978,7 +1026,7 @@ end
     limits=(context_radii=(1,2),history_lengths=(0,1),allow_full_frame=false,association=false,guard_work=nothing)
     mktempdir() do dir
         library=T.publish_constructed_definitions!(dir,corpus.schemas,corpus.signature)
-        T.activate_constructed_schemas!(knowledge,corpus,sources,limits;library)
+        T.activate_constructed_schemas!(knowledge,corpus,quantity_history(sources),limits;library)
         @test length(knowledge.constructions.joint_problems)==1
         T.advance_output_constructions!(knowledge,4length(knowledge.constructions.queue),dir,limits;query_work=256)
         compound=first(m for m in knowledge.active if !isnothing(T.typed_joint_image(m.rule)))
@@ -1033,7 +1081,8 @@ end
             publication=(;release.signature,entries=release.snapshot.entries,evidence=release.evidence)
             certificates=Dict(ref=>T.read_json(joinpath(dir,"joint-compositions",ref*".json"))
                 for ref in [r["joint_evidence"]["certificate"] for r in release.evidence if haskey(r,"joint_evidence")])
-            packets=[source_packet(p) for pair in [sources;[held,alternative,crossed,repeated]] for p in pair]
+            packets=source_packet.([quantity_prefix(sources);
+                [p for pair in [sources;[held,alternative,crossed,repeated]] for p in pair]])
             T.atomic_json(ENV["TD_TEST_BOUND_JOINT"],(;composition,certificate,certificates,publication,packets,
                 traces=[first_read,second_read,crossed_read,revisited]))
         end
@@ -1155,7 +1204,7 @@ function check_many_joint_ports(nports)
     limits=(context_radii=(1,2),history_lengths=(0,1),allow_full_frame=false,association=false,guard_work=nothing)
     mktempdir() do dir
         base=T.publish_constructed_definitions!(dir,corpus.schemas,corpus.signature)
-        T.activate_constructed_schemas!(knowledge,corpus,sources,limits;library=base)
+        T.activate_constructed_schemas!(knowledge,corpus,quantity_history(sources,calibration),limits;library=base)
         @test length(knowledge.constructions.joint_problems)==1
         T.advance_output_constructions!(knowledge,4length(knowledge.constructions.queue),dir,limits;query_work=256)
         parents=Set(only(r.effects).family for r in knowledge.rules if length(r.effects)==1 &&
@@ -1220,7 +1269,7 @@ function check_many_joint_ports(nports)
         publication=(;release.signature,entries=release.snapshot.entries,evidence=release.evidence)
         certificates=Dict(ref=>T.read_json(joinpath(dir,"joint-compositions",ref*".json"))
             for ref in [e["joint_evidence"]["certificate"] for e in release.evidence if haskey(e,"joint_evidence")])
-        packets=[source_packet(p) for p in [collect(calibration);
+        packets=[source_packet(p) for p in [quantity_prefix(sources,calibration);
             [p for pair in [sources;[held,repeated_baseline,alternative];covers;[incomplete,crossed,next]] for p in pair]]]
         return (;composition,certificates,publication,packets=[packets;refinement.packets],refinement,qualified=[q.query_ref for q in values(eligible.proofs)],
             traces=[confirmed,confirmed_again,changed,coverage...,missing,conflict,reopened])

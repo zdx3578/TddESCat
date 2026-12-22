@@ -12,9 +12,36 @@ using Test, TddESCat
     end
     @test T.assess_source_independence(groups,"missing",["a","a","absent"]).missing==["absent","missing"]
     @test !T.outside_confirmation_sources(nothing,"b",["a"])
-    row=(question="alias",event="b",group="two",result="supported",source_outside=true)
+    event=Dict("event_id"=>"b","before_ref"=>"a","action"=>Dict("id"=>1),"response_blob"=>"blob")
     grant=(event="c",group="three")
-    ok(s,g=grant)=T.control_source_outside(groups,"b",["a"],g,["main","alias"],(rows=[s],))
+    required=(unit="object",version="v1",source="origin",scope="binding",action=event["action"],
+        before_ref="a",missing=false)
+    reader="action-object-read/"*T.semantic_hash(["b","alias",required.unit,required.version])
+    row=(;question="alias",event="b",group="two",result="supported",source_outside=true,
+        required.source,required.version,required.scope,required.action,missing=String[],consumer=reader)
+    origin=(;kind=:action_object_interpretation_read,row.question,row.event,response_blob="blob",
+        row.version,required.unit,row.source,row.scope,row.result)
+    index=(owners=Dict(reader=>(;origin,reads=["v1"])),invalid=Set{String}())
+    function paths(stability,g=grant;training=["a"])
+        use=(;question="main",grant=merge(g,(id="grant",)),before_ref="a",training=["a"],
+            definition=(target=(;),ports=()))
+        alias=merge(use,(;question="alias",object_requirement=required,training))
+        rows=[(;use,replay=false),(;use=alias,replay=false)]
+        return T.control_proof_paths(index,rows,event,groups,(rows=stability,))
+    end
+    ok(s,g=grant)=!isempty(paths([s],g))
+    proofs=paths([row])
+    @test Set(p.question for p in proofs)==Set(["main","alias"])
+    @test all(p->issubset(["v1",reader,"grant","c","a","b"],p.reads),proofs)
+    @test isempty(paths([row];training=["missing"]))
+    @test isempty(paths([row];training=["repeated"]))
+    @test isempty(paths([row,row]))
+    @test isempty(paths(NamedTuple[]))
+    push!(index.invalid,reader)
+    @test !ok(row)
+    delete!(index.invalid,reader)
+    @test !ok(merge(row,(missing=["one-port"],)))
+    @test_throws ErrorException ok(merge(row,(group="one",)))
     @test ok(row)
     @test !ok(row,(event="repeated",group="two"))
     @test !ok(row,(event="c",group="one"))

@@ -10,8 +10,14 @@ using Test,TddESCat
     uses=NamedTuple[(kind=:question,question="lookup",consumer=:effect)]
     origin=(;kind=:effect_adjudication,event="e",action,uses,choice,equivalent)
     watches=NamedTuple[T.effect_dependency_watch("def","r")]
-    make(id,o=origin)=(;id,origin=o,reads=[id,"source"],watches)
+    make(id,o=origin)=(;id,origin=o,reads=["input/"*id,"source"],watches)
+    cyclic=T.DependencyIndex()
+    T.register_receipt_effect_reads!(cyclic,[merge(make("a"),(reads=["a","source"],))])
+    @test cyclic.invalid==Set(["a"])
+    wire_cycle=T.parse_json(T.JSON.json(T.pack_cognition(cyclic)))
+    @test T.unpack_cognition(wire_cycle).invalid==cyclic.invalid
     T.register_receipt_effect_reads!(index,[make("a"),make("b")])
+    @test isempty(index.invalid)
     a=index.owners["a"]
     b=index.owners["b"]
     @test a.origin==origin && b.origin==origin
@@ -31,7 +37,8 @@ using Test,TddESCat
     empty!(equivalent)
     @test length(a.origin.choice.operands)==length(a.origin.equivalent)==1
     action["id"]=4
-    push!(index.invalid,"a")
+    T.invalidate_dependents!(index,["a"])
+    @test index.invalid==Set(["a"])
     second=save()
     @test second.incremental.retained_readers==2
     @test second.incremental.reader_actions==1
