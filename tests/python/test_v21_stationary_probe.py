@@ -55,3 +55,80 @@ class StationaryReview(TestCase):
         witnesses[1] = deepcopy(witnesses[0])
         with self.assertRaisesRegex(ValueError, "distinct"):
             self.check()
+
+
+class StationaryCensusTests(TestCase):
+    def setUp(self):
+        from scripts.v21_stationary_opportunities import StationaryCensus
+        evidence = StationaryReview()
+        evidence.setUp()
+        self.rows, self.event, self.decision = evidence.rows, evidence.event, evidence.decision
+        self.event["event_id"] = "6"
+        self.current = evidence.current
+        self.audit = StationaryCensus()
+        basis = self.decision["spatial_probe_review"]["basis"]
+        self.original = dict(id=2, reason="test_unbound_spatial_action")
+        self.domain = dict(template=basis["role"], orientations=[], reads=basis["role_reads"],
+                           role=[6, 2], probe_scope=basis["scope"], unlocated_before=0)
+        self.decision["stationary_input"] = dict(version=1, before="5", original=self.original, domain=self.domain)
+        self.decision["task_arbitration"] = dict(choice=dict(source="spatial", reason=self.decision["spatial_baseline"]["reason"]))
+        for key, pos in (("2", [2, 2]), ("4", [4, 2])):
+            event, response = self.rows[key]
+            move = dict(event=key, after=pos, first_landing=pos, orientation_before=1, orientation_after=1,
+                        continuable=True)
+            self.audit.observe(event, self.rows[event["before_ref"]][1], response, dict(spatial_feedback=move))
+        self.feedback = dict(before="5", original=2, proposed=1, changed=True, issued=True, sponsored=True,
+                             receipt=dict(event="6", status="unchanged"))
+        self.check = dict(stationary_response=self.feedback)
+
+    def consume(self, response=None):
+        return self.audit.consume(self.decision, self.event, self.current, response or self.current,
+                                  self.check, self.rows.__getitem__, enabled=True)
+
+    def unreported(self):
+        del self.decision["spatial_probe_review"]
+        self.decision["spatial_baseline"] = dict(self.original, **self.domain)
+        self.check.clear()
+
+    def test_omitted_review_and_input(self):
+        self.assertEqual(self.consume(), self.feedback)
+        self.unreported()
+        with self.assertRaisesRegex(ValueError, "missing or invented stationary comparison"):
+            self.consume()
+        del self.decision["stationary_input"]
+        with self.assertRaisesRegex(ValueError, "original input"):
+            self.consume()
+
+    def test_unissued_same_action_and_all_phases(self):
+        self.decision["task_arbitration"]["choice"]["source"] = "base"
+        with self.assertRaisesRegex(ValueError, "true sponsor"):
+            self.consume()
+        self.feedback["sponsored"] = False
+        response = deepcopy(self.current)
+        response["frame"].insert(0, deepcopy(response["frame"][0]))
+        response["frame"][0][1][0] = 6
+        self.feedback["receipt"]["status"] = "pixels_changed"
+        self.assertTrue(self.consume(response)["issued"])
+        self.event["action"] = {"id": 2}
+        with self.assertRaisesRegex(ValueError, "invented an outcome"):
+            self.consume()
+        self.feedback.update(issued=False, receipt=None)
+        self.assertIsNone(self.consume()["receipt"])
+
+    def test_later_contradiction_or_unusable_support_revokes_opportunity(self):
+        self.unreported()
+        old = deepcopy(self.rows)
+        for field in ("phase", "previous", "orientation", "menu", "duplicate"):
+            self.rows = deepcopy(old)
+            self.audit.trials[2][0][1]["orientation_before"] = 1
+            if field == "phase":
+                self.rows["2"][1]["frame"].insert(0, self.rows["0"][1]["frame"][0])
+            elif field == "previous":
+                self.rows["1"][0]["action"]["id"] = 2
+            elif field == "orientation":
+                self.audit.trials[2][0][1]["orientation_before"] = 2
+            elif field == "menu":
+                self.rows["2"][1]["available_actions"].append(3)
+            else:
+                self.audit.trials[2][1] = self.audit.trials[2][0]
+            self.assertIsNone(self.consume(), field)

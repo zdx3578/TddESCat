@@ -13285,6 +13285,10 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
     if action_object_version == 6 and closure_session.get("cognitive_closure_version", 0) < 28:
         raise ValueError("Separated learning evidence requires signed change ledgers")
     spatial_start_version=closure_session.get("spatial_start_version",0)
+    from scripts.v21_stationary_opportunities import StationaryCensus
+    stationary = StationaryCensus(closure_session.get("stationary_opportunity_version", 0))
+    if stationary.version and spatial_start_version != 4:
+        raise ValueError("Stationary opportunity audit requires spatial proposal version 4")
     from scripts.v21_contact_boundary import ContactSurveyHistory
     contact_receipts = {}
     contact_history = ContactSurveyHistory()
@@ -13493,6 +13497,7 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
         if not action["id"]:
             response_operator.reset(previous[1] if previous else None, response)
             contact_history.reset()
+            stationary.reset(previous[1] if previous else None, response)
             query_heads.clear()
             selected_goal_graph = None
             if effect_preparations is not None:
@@ -13834,8 +13839,9 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
             if (type(joint_contract) is not int
                     or joint_contract != (joint_version if arbitration.get("action_comparison_version") else 0)):
                 raise ValueError("Action comparison changed its joint distinction protocol")
-            checked_stationary_probe_review(decision, event, prior, receipt,
-                enabled=spatial_start_version == 4 and not raw_dispatch and not closure_session["frozen"])
+            stationary_enabled = spatial_start_version == 4 and not raw_dispatch and not closure_session["frozen"]
+            stationary.consume(decision, event, prior, response, check, receipt, enabled=stationary_enabled)
+            checked_stationary_probe_review(decision, event, prior, receipt, enabled=stationary_enabled)
             checked_spatial_starts(decision,prior,set(transitions),
                                    0 if raw_dispatch or closure_session.get("frozen",False) else spatial_start_version,
                                    samples=contact_receipts, receipt=receipt)

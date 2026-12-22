@@ -554,6 +554,44 @@ function stationary_probe_basis(model,proposal,obs,observations)
         role_reads=copy(model.role_reads),witnesses=supports[1:2],scope=proposal.probe_scope)
 end
 
+# Freeze the input independently of the decision to report a deferral.
+# Keep references only for commands with a usable, unbound spatial role.
+function stationary_opportunity(model,proposal,obs,ref)
+    original=isnothing(proposal) ? nothing : (;proposal.id,proposal.reason)
+    eligible=!isnothing(proposal) && proposal.reason=="test_unbound_spatial_action" &&
+        !isnothing(get(proposal,:probe_scope,nothing)) && 1<=proposal.id<=5 && 1<=obs.action["id"]<=5
+    domain=if eligible
+        (;proposal.role,proposal.probe_scope,proposal.unlocated_before,
+         template=copy(model.role),orientations=deepcopy(model.orientations),reads=copy(model.role_reads))
+    end
+    return (;version=1,before=ref,original,domain)
+end
+
+# An alternative can share a real command with a different reader. Never
+# give an unissued proposal an observation, or a quiet receipt a control use.
+function stationary_response(decision,prior,after,ref)
+    review=get(decision,"spatial_probe_review",nothing)
+    isnothing(review) && return nothing
+    issued=after.action==Dict("id"=>review.proposed)
+    chosen=get(get(decision,"task_arbitration",(;)),:choice,nothing)
+    sponsored=issued && !isnothing(chosen) && chosen.source==:spatial && chosen.reason==review.reason
+    receipt=if issued
+        boundary=receipt_query_boundary(prior,after)
+        status=if boundary.history!=:continuous
+            :boundary
+        elseif receipt_public_reads(prior)!=receipt_public_reads(after)
+            :public_changed
+        elseif any(!=(last(prior.frames)),after.frames)
+            :pixels_changed
+        else
+            :unchanged
+        end
+        (;event=ref,status)
+    end
+    return (;before=review.before,original=review.basis.id,proposed=review.proposed,changed=review.changed,
+        issued,sponsored,receipt)
+end
+
 function spatial_experiment(model::SpatialLearning, obs, decision;regions=nothing)
     frame = last(obs.frames)
     here = spatial_binding(frame,model)

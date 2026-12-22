@@ -70,7 +70,7 @@ using ..TddESCat: ENDPOINT_HISTORY_VERSION, PREFIX_HISTORY_VERSION, register_cli
     residual_omission_probe, response_artifact_refs, response_digest, restore_online_job,
     restore_response_artifacts!, resume_closed_source_fits!, resume_public_goal,
     save_learning_input, scheduled_experiments, semantic_hash, service_response_fitting!,
-    vary_spatial_probe, settle_cognitive_reset!, scope_contact_probe, bind_contact_trial, spatial_control_use, spatial_control_services, spatial_experiment, spatial_probe_contract,
+    vary_spatial_probe, stationary_opportunity, settle_cognitive_reset!, scope_contact_probe, bind_contact_trial, spatial_control_use, spatial_control_services, spatial_experiment, spatial_probe_contract,
     start_effect_confirmations!, start_policy_synthesis, store_path, summarize_learning!,
     sync_support_language!, take_site_surveys!, task_arbitration, terminal_residual_omission_route,
     timed_dispatch_exception, train_program_corpus!, transition_experiments,
@@ -550,6 +550,9 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
                 visual_ticket.proposal
         end
         spatial_review=nothing
+        stationary_input=if spatial_start_version==4 && get(session_contract,"stationary_opportunity_version",0)==1
+            stationary_opportunity(spatial,spatial_choice,obs,rec.before_ref)
+        end
         if spatial_start_version>=4 && !isnothing(visual_ticket)
             comparison=vary_spatial_probe(visual,spatial,obs,decision,rec.before_ref,visual_ticket,spatial_choice,
                 knowledge.observations;regions=knowledge.receipt,plan_options...)
@@ -1765,6 +1768,7 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
         isnothing(primitive_menu) || (decision_record["primitive_menu"]=primitive_menu)
         isnothing(intervention) || (decision_record["intervention"] = intervention_record(intervention,rec.before_ref))
         isnothing(spatial_choice) || (decision_record["spatial_experiment"] = spatial_choice)
+        isnothing(stationary_input) || (decision_record["stationary_input"]=stationary_input)
         isnothing(spatial_review) || (decision_record["spatial_probe_review"]=spatial_review)
         if spatial_start_version>=4 && !isnothing(spatial_offer) && !isnothing(get(spatial_offer,:contact,nothing))
             decision_record["contact_candidate"]=spatial_offer

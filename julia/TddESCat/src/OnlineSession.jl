@@ -1391,6 +1391,10 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
             "site_transitions"=>site_transitions,
             "site_surveys"=>isnothing(visual) ? [] : take_site_surveys!(visual),
             "visual_observation"=>visual_observation,"motion_revision"=>motion_revision)
+    if haskey(decision_record,"stationary_input")
+        result=stationary_response(decision_record,entry.observation,resulting.observation,effects.event_id)
+        isnothing(result) || (check_record["stationary_response"]=result)
+    end
     if !isnothing(query_feedback)
         check_record["query_results"]=query_feedback.results
         isempty(query_feedback.endpoint_evidence) ||

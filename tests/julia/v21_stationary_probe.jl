@@ -40,6 +40,23 @@ using Test,TddESCat
     @test alt.review.changed && alt.choice.id==1 && alt.choice.destination==(8,2)
     @test alt.review.basis.id==2 && alt.review.proposed==1
     @test [s.event for s in alt.review.basis.witnesses]==["e1","e3"]
+    now=image("now","old",1,[scene(7)]).observation
+    proposed=T.spatial_experiment(model,now,menu)
+    input=T.stationary_opportunity(model,proposed,now,"now")
+    @test input.original==(;id=2,reason="test_unbound_spatial_action")
+    @test input.domain.reads==model.role_reads && input.domain.reads!==model.role_reads
+    @test input.domain.template==model.role && input.domain.template!==model.role
+    @test input.domain.probe_scope==alt.review.basis.scope && input.domain.role==(7,2)
+    @test isnothing(T.stationary_opportunity(model,nothing,now,"now").domain)
+    decision=Dict{String,Any}("spatial_probe_review"=>alt.review,
+        "task_arbitration"=>(;choice=(;source=:spatial,reason=alt.choice.reason)))
+    outcome(id,frames)=T.stationary_response(decision,now,image("next","now",id,frames).observation,"next")
+    @test !outcome(2,[scene(7)]).issued && isnothing(outcome(2,[scene(7)]).receipt)
+    @test outcome(1,[scene(7)]).receipt.status==:unchanged && outcome(1,[scene(7)]).sponsored
+    @test outcome(1,[scene(8),scene(7)]).receipt.status==:pixels_changed
+    decision["task_arbitration"]=(;choice=(;source=:base,reason="uncovered"))
+    @test !outcome(1,[scene(8)]).sponsored && outcome(1,[scene(8)]).issued
+    @test isnothing(T.stationary_response(Dict(),now,now,"now"))
     @test !haskey(model.offsets,2) && !haskey(model.trials,((7,2),2))
     @test isnothing(inspect(frame=scene(7;side=true)).review)
     @test isnothing(inspect(previous=2).review)
