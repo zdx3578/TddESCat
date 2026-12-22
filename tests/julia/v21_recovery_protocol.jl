@@ -17,6 +17,12 @@ using Test,TddESCat
             "window_effect_reference_version"=>1)
         p=T.cognitive_run_protocol(session,frozen)
         @test p.goal_probability_version===1
+        paid=merge(session,Dict("paid_check_version"=>1,"source_capability_version"=>1))
+        @test T.cognitive_run_protocol(paid,frozen).paid_check_version===1
+        for (field,bad) in (("paid_check_version",true),("paid_check_version",2),
+                ("source_capability_version",0),("scoped_use_version",1))
+            @test_throws ErrorException T.cognitive_run_protocol(merge(paid,Dict(field=>bad)),frozen)
+        end
         timing=merge(session,Dict("response_operator_version"=>T.RESPONSE_OPERATOR_VERSION,
             "timing_effect_version"=>T.TIMING_EFFECT_VERSION))
         @test T.cognitive_run_protocol(timing,frozen).timing_effect_version===1

@@ -38,6 +38,39 @@ def read_public_file(public, name, *, digest=False):
         os.close(directory)
 
 
+def checked_payment_index(public, session, paid_commands):
+    """A finished run has exactly one published seal per paid action, none for RESET."""
+    version = session.get("paid_check_version", 0)
+    root = public / "learning/paid-checks"
+    found = {p.name for p in root.iterdir() if p.suffix in (".json", ".pending")} if root.is_dir() else set()
+    if (type(version) is not int or version not in (0, 1) or root.is_symlink()
+            or found != {command + ".json" for command in paid_commands} or (found and not version)):
+        raise ValueError("Incomplete or unsolicited receipt payments")
+
+
+def checked_payment_seal(public, session, decision, event, decision_digest, check_digest):
+    """Bind the bytes published before the first source checkpoint to the original dispatch."""
+    protocol = session.get("paid_check_version", 0)
+    dispatched = decision.get("paid_check_version", 0)
+    if (type(protocol) is not int or protocol not in (0, 1) or type(dispatched) is not int
+            or dispatched != protocol):
+        raise ValueError("Changed receipt payment protocol")
+    if not protocol:
+        return
+    command = event["command_ref"]
+    root = Path("learning/paid-checks")
+    if (not re.fullmatch(r"c[0-9]+", command) or command != decision["command_id"]
+            or decision_digest != event["dispatch"]["decision_sha256"]
+            or not event["action"]["id"] or session.get("source_capability_version") != 1
+            or (public / root / (command + ".pending")).exists()):
+        raise ValueError("Ambiguous receipt payment or changed decision")
+    expected = dict(version=1, command=command, event=event["event_id"], before=event["before_ref"],
+                    response=event["response_blob"], decision=decision_digest, check=check_digest)
+    seal = json.loads(read_public_file(public, root / (command + ".json"))[0])
+    if not isinstance(seal, dict) or type(seal.get("version")) is not int or seal != expected:
+        raise ValueError("Paid check or public ancestry changed")
+
+
 def public_library_head(public):
     """Read the library from the same committed snapshot as its scientific consumers."""
     public=Path(public)
@@ -1180,7 +1213,15 @@ def freeze_prefix(public, destination, selected):
             result = transfer(Path(sub)/cmd)
             if sub != "decisions":
                 continue
-            record = json.loads(result.read_bytes())
+            decision_bytes = result.read_bytes()
+            record = json.loads(decision_bytes)
+            if tracked and (session.get("paid_check_version") or "paid_check_version" in record):
+                copied = transfer(Path("learning/paid-checks") / cmd)
+                decision_digest = hashlib.sha256(decision_bytes).hexdigest()
+                check_digest = read_public_file(destination, Path("checks") / cmd, digest=True)[0]
+                checked_payment_seal(public, session, record, e, decision_digest, check_digest)
+                if copied.read_bytes() != read_public_file(public, Path("learning/paid-checks") / cmd)[0]:
+                    raise ValueError("Changed payment during prefix transfer")
             transferred_lists = set()
 
             def transfer_list(value, digest, count):

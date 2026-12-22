@@ -1507,6 +1507,9 @@ function verify_cognitive_decision(store,ticket;verify_storage=false)
             capability isa Int && capability in (0,1) &&
                 get(ticket.decision_record,"source_capability_version",0)===capability ||
                 error("Recovered source capability differs from the public decision")
+            paid=get(record,"paid_check_version",0)
+            (paid===0 || paid===PAID_CHECK_VERSION) && get(ticket.decision_record,"paid_check_version",0)===paid ||
+                error("Recovered payment differs from the public decision")
             derivations=get(record,"origin_derivations_version",0)
             derivations isa Int && derivations in (0,1,2,ORIGIN_FORECAST_VERSION) &&
                 get(ticket.decision_record,"origin_derivations_version",0)===derivations ||
@@ -1540,6 +1543,10 @@ function cognitive_run_protocol(session,frozen)
     scoped=get(session,"scoped_use_version",0)
     scoped isa Int && scoped in 0:SCOPED_USE_VERSION || error("Unknown scoped checkpoint protocol")
     fields=scoped>0 ? (scoped_use_version=scoped,) : (;)
+    paid=get(session,"paid_check_version",0)
+    paid===0 || paid===PAID_CHECK_VERSION && scoped>=2 && get(session,"source_capability_version",0)===1 ||
+        error("Unknown paid check protocol")
+    paid>0 && (fields=merge(fields,(paid_check_version=paid,)))
     inventory=get(session,"dispatch_inventory_version",0)
     inventory isa Int && inventory in (0,1) || error("Unknown inventory checkpoint protocol")
     inventory>0 && (fields=merge(fields,(dispatch_inventory_version=inventory,)))
@@ -1724,9 +1731,11 @@ function recover_session_watermarks!(store,sources,config,session,frozen)
     entry = only(s for s in sources if s.event["event_id"] == saved.manifest["event"])
     if get(protocol,:scoped_use_version,0)>=2
         verify_scoped_prefix(store,state,sources,entry.event["sequence"];frozen,version=protocol.scoped_use_version,
-            application_version=get(protocol,:motion_application_version,0))
+            application_version=get(protocol,:motion_application_version,0),paid_version=get(protocol,:paid_check_version,0))
         if !isnothing(ticket) && ticket.kind!=:reset
             record=ticket.decision_record
+            get(record,"paid_check_version",0)===get(protocol,:paid_check_version,0) ||
+                error("Missing payment ticket")
             get(record,"scoped_use_version",0)==protocol.scoped_use_version || error("Missing scoped ticket")
             haskey(record,"timing_effects")==(
                 get(protocol,:timing_effect_version,0)===1 && haskey(record,"response_operator")) ||
@@ -1809,10 +1818,8 @@ function recover_session_watermarks!(store,sources,config,session,frozen)
                 action_cap = get(config.execution,"max_ordinary_actions",nothing)
                 remaining = min(cap=="unlimited" ? typemax(Int) : cap-length(sent),
                     isnothing(action_cap) ? typemax(Int) : action_cap-count(c->c["kind"]=="action",sent))
-                check_path = store_path(store,"checks",event["command_ref"]*".json")
-                elapsed = isfile(check_path) ? read_json(check_path)["round_trip_seconds"] : nothing
                 settled = settle_confirmed_intervention!(store,entry,resulting,state,ticket,config,responses,backends;
-                    frozen,remaining,elapsed,commit,replay=true)
+                    frozen,remaining,elapsed=nothing,commit,replay=true)
             end
             # Replace only scalar/rebound owners. In-place mutations already
             # belong to the same restored graph, including shared program cursors.

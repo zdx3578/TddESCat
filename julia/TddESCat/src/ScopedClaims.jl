@@ -473,7 +473,7 @@ function check_scoped_dispatch(record,ticket)
     return version
 end
 
-function verify_scoped_prefix(store,state,sources,through;frozen,version=nothing,application_version=0)
+function verify_scoped_prefix(store,state,sources,through;frozen,version=nothing,application_version=0,paid_version=0)
     index=state.knowledge.dependencies
     events=Set{String}()
     expected=Set{String}()
@@ -504,13 +504,20 @@ function verify_scoped_prefix(store,state,sources,through;frozen,version=nothing
         version in (2,3,4) && get(decision,"scoped_use_version",0)===version || error("Different scoped decision protocol")
         get(decision,"motion_application_version",0)===application_version ||
             error("Recovered another applied motion protocol")
-        recorded=read_json(store_path(store,"checks",name))
+        get(decision,"paid_check_version",0)===paid_version || error("Changed payment contract")
+        check_path=store_path(store,"checks",name)
+        digest=if paid_version===PAID_CHECK_VERSION
+            paths=paid_paths(store,event["command_ref"])
+            !ispath(paths.staged) || error("Duplicate check on recovery")
+            verify_payment(paths.seal,event,event["dispatch"]["decision_sha256"],content_hash_file(check_path))
+        end
+        recorded=read_json(check_path)
         check=recorded["scoped_settlement"]
         closure=state.intervention_closure
         final=get(closure.verdicts,ref,nothing)
         if !isnothing(final)
             proof=parse_json(String(read_blob(store,final.proof)))
-            proof["check"]==content_hash_file(store_path(store,"checks",name)) &&
+            proof["check"]==(isnothing(digest) ? content_hash_file(check_path) : digest) &&
                 proof["decision"]==event["dispatch"]["decision_sha256"] &&
                 proof["scoped"]==parse_json(JSON.json(scoped_verdict(check,event))) ||
                 error("Scoped verdict lost its original paid receipt")

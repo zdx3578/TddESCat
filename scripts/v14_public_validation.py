@@ -25,7 +25,7 @@ if __name__ == "__main__":
 from scripts.evaluate_public25 import prepare_cases, evaluate_game, official_bundle, sha256_file
 from scripts.check_v13_process import audit_case, check_profile, check_command_binding, public_response
 from scripts.v14_public_prefix import (
-    checked_source_epoch, coverage_triples, expand_effect_verdicts, read_public_check, expand_public_decision, joint_composition_path, live_cognitive_progress, public_blob,
+    checked_payment_seal, checked_payment_index, checked_source_epoch, coverage_triples, expand_effect_verdicts, read_public_check, expand_public_decision, joint_composition_path, live_cognitive_progress, public_blob,
     public_decision_matches, read_public_decision_and_prediction, read_public_file, read_public_prediction, tracks_cognitive_closure,
     tracks_source_semantics, indexed_transient_questions, receipt_boundary, continuous_history, temporal_input_protocol,
 )
@@ -13161,6 +13161,7 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
     if not paths:
         raise ValueError("Missing official public receipts")
     reset_count = 0
+    paid_commands = set()
     receipt_hashes = []
     history_reinterpretations=0
     action_object_units, action_object_counts = {}, Counter()
@@ -13807,9 +13808,18 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
                                         or closure_session.get("control_use_collection_version") != 2)):
                 raise ValueError("Invalid spatial replication protocol")
             verify_endpoint_reuses = receipt_endpoint_reuse_at_dispatch(decision, closure_session)
-            check = json.loads((public / "checks" / (command + ".json")).read_bytes())
-            check = expand_effect_verdicts(check, decision.get("effect_declarations", ()),
-                                           hashlib.sha256(decision_bytes).hexdigest())
+            raw_check = read_public_file(public, Path("checks") / (command + ".json"))[0]
+            decision_digest = hashlib.sha256(decision_bytes).hexdigest()
+            if "paid_check_version" in closure_session or "paid_check_version" in decision:
+                checked_payment_seal(public, closure_session, decision, event, decision_digest,
+                                hashlib.sha256(raw_check).hexdigest())
+                if closure_session.get("paid_check_version") == 1:
+                    if command in paid_commands:
+                        raise ValueError("Duplicate paid command")
+                    paid_commands.add(command)
+            check = json.loads(raw_check)
+            del raw_check
+            check = expand_effect_verdicts(check, decision.get("effect_declarations", ()), decision_digest)
             if (type(decision.get("control_components_version", 0)) is not int
                     or decision.get("control_components_version", 0) != (0 if closure_session["frozen"] else components_version)):
                 raise ValueError("Control component contract changed across dispatch")
@@ -14713,6 +14723,8 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
         expected_sources[ref] = response["levels_completed"]
         previous = event, response
     final = previous[1]
+    if window_snapshot is None and closure_tracked:
+        checked_payment_index(public, closure_session, paid_commands)
     win, scorecard_sha = public_scorecard_win(public, game, final)
     catalog_size = sum(sum(4096 if a == 6 else 1 for a in ctx[2]) for ctx in available)
     read_revision_sources(public,obligations,numeric_versions)

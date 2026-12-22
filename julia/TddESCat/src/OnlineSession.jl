@@ -530,6 +530,8 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
     learned_preparation=get(ticket,:learned_preparation,nothing)
     id = event["command_ref"]
     compact_fit=get(ticket,:fit_format,1)==2
+    paid=replay ? paid_check(store,event,ticket) : nothing
+    isnothing(paid) || (elapsed=paid.row["round_trip_seconds"])
     review_context_sources=ticket_context_review(ticket)
     learning_changes=compact_fit ? NamedTuple[] : nothing
     decision_record["command_id"] == id && decision_record["action"] == event["action"] &&
@@ -700,8 +702,8 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
     derivations=get(decision_record,"origin_derivations_version",0)
     derivations===0 || (derivations===1 || (derivations===2 || derivations===ORIGIN_FORECAST_VERSION) && !frozen) && capability===1 ||
         error("Unsupported origin derivations")
-    pricing=derivations>=2 ? origin_context(confirmations.origin_prices,
-        confirmation_group(confirmations.seen,effects.event_id);version=derivations) : nothing
+    pricing=derivations>=2 ? receipt_pricing(confirmations.origin_prices,
+        confirmation_group(confirmations.seen,effects.event_id),derivations,paid) : nothing
     source_groups=capability==1 ? receipt_sources(confirmations.seen,effects.event_id;routing=derivations>0,pricing) : confirmations.seen
     settlement_phase!("effect_queries")
     query_checks = settle_effect_queries!(knowledge,item.forecasts,sample.after,effects,after_groups;track_joint,
@@ -1568,14 +1570,19 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
     execution_stage!("persist_check")
     if source_groups isa ReceiptSources
         source_groups.requests==length(query_checks) || error("Source coverage lost a claim")
+        isnothing(paid) || recorded_source_charges!(source_groups,paid.row["source_independence"])
         check_record["source_independence"]=source_independence_record(source_groups)
+    end
+    if !isnothing(paid) && haskey(check_record,"receipt_guard")
+        check_record["receipt_guard"]=recorded_cost(check_record["receipt_guard"],paid.row["receipt_guard"])
     end
     check_path = store_path(store,"checks",id * ".json")
     stored=pack_effect_verdicts(query_checks,check_record["coverage"]["queries"])
     # A small verdict set may still revise a large numerical vocabulary.
     wire=pack_revision_terms(stored===query_checks ? check_record :
         merge(check_record,Dict("effect_query_checks"=>stored)),revision_syntax)
-    check_digest = atomic_json(check_path,wire;digest=compact_fit)
+    check_digest=settle_payment(store,event,ticket,wire,paid,compact_fit)
+    !isnothing(paid) && !isnothing(pricing) && accept_paid_prices!(confirmations.origin_prices,pricing.history)
     if !frozen && !isempty(revisions)
         recalculation = stitch_refutation_reads(revisions,claims,query_checks,sample.event_id)
         if !isempty(recalculation)
@@ -1913,7 +1920,7 @@ const DISPATCH_SELECTORS=(
     "action_object_contract_version","action_object_stability_version","context_source_version",
     "numeric_relevance_version","numeric_role_demand_version","count_branch_demand_version",
     "count_guard_plan_version","count_partition_version","count_plan_version","count_pair_version","count_capability_version",
-    "source_capability_version","origin_derivations_version","count_expression_reads_version",
+    "source_capability_version","origin_derivations_version","paid_check_version","count_expression_reads_version",
     "spatial_replication_version","control_object_proof_version","history_input_carrier_version",
     "history_projection_version","receipt_endpoint_reuse_version","dispatch_registration_version","dispatch_inventory_version","metered_motion_version",
     "goal_probability_version","motion_experiment_version","source_route_version","regulation_experiment_version")
@@ -2136,6 +2143,8 @@ function with_session_learning(f,session_contract,frozen;capture=nothing)
     source_version=get(session_contract,"source_capability_version",0)
     source_version===0 || (source_version===1 && get(session_contract,"confirmation_source_version",0)===CONFIRMATION_SOURCE_VERSION) ||
         error("Source capability requires a strict confirmation ledger")
+    paid_version=get(session_contract,"paid_check_version",0)
+    paid_version===0 || paid_version===PAID_CHECK_VERSION && source_version===1 || error("Invalid paid check protocol")
     derivations=get(session_contract,"origin_derivations_version",0)
     derivations===0 || (derivations===1 || (derivations===2 || derivations===ORIGIN_FORECAST_VERSION) && !frozen) && source_version===1 || error("Missing confirmation reader")
     count_version=get(session_contract,"count_expression_reads_version",0)

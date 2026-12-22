@@ -139,6 +139,11 @@ function exercise_recovery(public,output)
     # Simulate process loss after the durable public receipt and before the
     # per-query checks. Use the same receipt reducer as the online session.
     T.atomic_json(target,ticket)
+    paths=T.paid_paths(replica,last_event["command_ref"])
+    original_paths=T.paid_paths(store,last_event["command_ref"])
+    original_hash=T.content_hash_file(original_paths.check)
+    sealed=isfile(paths.seal)
+    sealed && rm(paths.seal)
     rm(checked)
     first = resume(events)
     @test first.report.reprocessed == [last_event["event_id"]]
@@ -154,13 +159,23 @@ function exercise_recovery(public,output)
             "program","effect_comparison","repeat_confirmation","coverage")
         @test actual[key] == expected_check[key]
     end
-    # This time the individual service and program files already exist.
+    # Rewind with the ORIGINAL paid service, not the new measurement
+    # produced by the separate no-check crash above.
+    @test isnothing(actual["round_trip_seconds"])
+    cp(original_paths.check,checked;force=true)
+    sealed && cp(original_paths.seal,paths.seal;force=true)
+    prior_inode=stat(checked).inode
     T.atomic_json(target,ticket)
     partial = resume(events)
+    @test T.content_hash_file(checked)==original_hash && stat(checked).inode==prior_inode
+    @test partial.state.confirmations.origin_prices==reference.confirmations.origin_prices
     check_recovery_state(partial.state,reference,replica,events,build)
     resumed = resume(events)
     @test isempty(resumed.report.reprocessed) && isempty(resumed.report.commits)
     @test !hasproperty(resumed.report,:effect)
+    @test T.content_hash_file(checked)==original_hash && stat(checked).inode==prior_inode
+    @test resumed.state.confirmations.origin_prices==reference.confirmations.origin_prices
+    sealed && @test read(paths.seal)==read(original_paths.seal)
     @test get(first.report,:effect,nothing)==get(partial.report,:effect,nothing)
     for trial in (first,partial,resumed)
         check_recovered_effect(replica,trial,baseline)
@@ -186,6 +201,8 @@ function exercise_recovery(public,output)
     @test all(x->x.report.sent==0,(first,partial,resumed))
     return (;event=last_event["event_id"],prefix=origin,confirmed=length(original.completed),
         repeated_settlements=2,extra_dispatches=0,queries,parked=parked.report,first=first.report,
+        payment=(;sealed,original_hash,recovered_hash=T.content_hash_file(checked),
+            windows=length(reference.confirmations.origin_prices.closed),groups=length(reference.confirmations.origin_prices.groups)),
         partial=partial.report,resumed=resumed.report,diagnosis=get(recovered.manifest,"self_diagnosis",nothing),
         ledger=length(resumed.state.generator))
 end
