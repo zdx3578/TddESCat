@@ -13615,7 +13615,7 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
             if (type(source_review) is not int or source_review not in (0, 1)
                     or type(decision.get("context_source_version", 0)) is not int
                     or decision.get("context_source_version", 0) != source_review
-                    or source_review and closure_session.get("confirmation_source_version") != 1):
+                    or source_review and closure_session.get("confirmation_source_version") not in (1, 2)):
                 raise ValueError("Unversioned context source review")
             family_version = closure_session.get("family_audit_version", 0)
             if (type(family_version) is not int or family_version not in (0, 1)
@@ -13648,7 +13648,7 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
             if (type(replication) is not int or replication not in (0, 1)
                     or type(decision.get("spatial_replication_version", 0)) is not int
                     or decision.get("spatial_replication_version", 0) != replication
-                    or replication and (not proof_version or closure_session.get("confirmation_source_version") != 1
+                    or replication and (not proof_version or closure_session.get("confirmation_source_version") not in (1, 2)
                                         or closure_session.get("control_use_collection_version") != 2)):
                 raise ValueError("Invalid spatial replication protocol")
             verify_endpoint_reuses = receipt_endpoint_reuse_at_dispatch(decision, closure_session)

@@ -2070,7 +2070,7 @@ function with_session_learning(f,session_contract,frozen;capture=nothing)
     partition_version===0 || (partition_version===1 && guard_plan===1) || error("Unsupported count partition protocol")
     guard_plan===0 || (guard_plan===1 && branch_demand===1) || error("Unsupported guard planning protocol")
     source_version=get(session_contract,"source_capability_version",0)
-    source_version===0 || (source_version===1 && get(session_contract,"confirmation_source_version",0)===1) ||
+    source_version===0 || (source_version===1 && get(session_contract,"confirmation_source_version",0)===CONFIRMATION_SOURCE_VERSION) ||
         error("Source capability requires a strict confirmation ledger")
     derivations=get(session_contract,"origin_derivations_version",0)
     derivations===0 || (derivations===1 || derivations===2 && !frozen) && source_version===1 || error("Missing confirmation reader")

@@ -28,6 +28,16 @@ class ConfirmationSources(unittest.TestCase):
         with self.assertRaises(ValueError):
             confirmation_groups(dict(confirmation_source_version=True, action_object_stability_version=1))
 
+    def test_empty_training_is_not_independent(self):
+        groups = confirmation_groups(dict(confirmation_source_version=2, action_object_stability_version=1))
+        groups.update(self.groups)
+        self.assertFalse(outside_confirmation_sources(groups, "a", iter(())))
+        self.assertEqual(source_assessment(groups, "a", [])["source_status"], "unknown")
+        self.assertTrue(outside_confirmation_sources(groups, "a", iter(["b"])))
+        self.assertTrue(outside_confirmation_sources(self.groups, "a", iter(())))
+        self.assertEqual(source_assessment(self.groups, "a", [])["source_status"], "separate")
+        self.assertFalse(outside_confirmation_sources(groups, "a", iter(["b", "a"])))
+
     def test_absent_receipt_cannot_supply_a_group(self):
         event = dict(event_id="x", action=dict(id=1), before_ref="a")
         check = dict(coverage=dict(confirmation_group=None), public_relation_feedback=dict(confirmation_group=None))

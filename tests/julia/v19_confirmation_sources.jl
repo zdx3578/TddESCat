@@ -4,7 +4,7 @@ using Test, TddESCat
     T=TddESCat
     groups=Dict("a"=>"one","b"=>"two","repeated"=>"two","c"=>"three","missing"=>nothing)
     for (event,refs,verdict) in (("b",["a"],:separate),("b",["a","repeated"],:overlap),
-            ("b",["a","missing"],:unknown),("absent",String[],:unknown),
+            ("b",["a","missing"],:unknown),("absent",String[],:unknown),("b",String[],:unknown),
             ("missing",["missing"],:overlap),("b",["repeated","absent"],:overlap))
         proof=T.assess_source_independence(groups,event,refs)
         @test proof.status==verdict
@@ -12,6 +12,14 @@ using Test, TddESCat
     end
     @test T.assess_source_independence(groups,"missing",["a","a","absent"]).missing==["absent","missing"]
     @test !T.outside_confirmation_sources(nothing,"b",["a"])
+    @test !T.outside_confirmation_sources(groups,"b",(r for r in String[]))
+    for routed in (false,true)
+        batch=T.receipt_sources(groups,"b";routing=routed)
+        @test !T.outside_confirmation_sources(batch,"b",String[])
+        @test !T.outside_confirmation_sources(batch,"b",())
+        @test length(batch.proofs)==1 && only(batch.proofs).status==:unknown
+        @test T.outside_confirmation_sources(batch,"b",["a"])
+    end
     event=Dict("event_id"=>"b","before_ref"=>"a","action"=>Dict("id"=>1),"response_blob"=>"blob")
     grant=(event="c",group="three")
     required=(unit="object",version="v1",source="origin",scope="binding",action=event["action"],

@@ -37,12 +37,19 @@ def same_effect_answer(a, b):
 class ConfirmationGroups(dict):
     """Versioned origin ledger. Legacy archives used event identifiers for absent groups."""
 
+    allow_empty = False
+
 
 def confirmation_groups(session):
     version = session.get("confirmation_source_version", 0)
-    if type(version) is not int or version not in (0, 1) or version and session.get("action_object_stability_version") != 1:
+    if type(version) is not int or version not in (0, 1, 2) or version and session.get("action_object_stability_version") != 1:
         raise ValueError("Unsupported confirmation source contract")
-    return ConfirmationGroups() if version else {}
+    if not version:
+        return {}
+    groups = ConfirmationGroups()
+    # Interpret historical receipts under the rule in their actual build.
+    groups.allow_empty = version == 1
+    return groups
 
 
 def source_group(groups, ref):
@@ -55,14 +62,22 @@ def source_assessment(groups, event, sources):
     known = {source_group(groups, r) for r in refs} - {None}
     missing = sorted(r for r in refs | {event} if source_group(groups, r) is None)
     overlap = sorted(r for r in refs if r == event or group is not None and source_group(groups, r) == group)
-    status = "overlap" if overlap else "unknown" if missing else "separate"
+    empty = not refs and not getattr(groups, "allow_empty", False)
+    status = "overlap" if overlap else "unknown" if missing or empty else "separate"
     return dict(source_status=status, source_groups=sorted(known), source_outside=status == "separate",
                 missing_sources=missing, overlapping_sources=overlap)
 
 
 def outside_confirmation_sources(groups, event, sources):
     group = source_group(groups, event)
-    return group is not None and all(ref != event and source_group(groups, ref) not in (None, group) for ref in sources)
+    if group is None:
+        return False
+    seen = False
+    for ref in sources:
+        if ref == event or source_group(groups, ref) in (None, group):
+            return False
+        seen = True
+    return seen or getattr(groups, "allow_empty", False)
 
 
 def record_confirmation_group(groups, event, decision, check, receipt):

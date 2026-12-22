@@ -41,6 +41,8 @@ function resume_session(config,public_dir)
         get(session,"numeric_history_version",nothing)===TddESCat.NUMERIC_HISTORY_VERSION ||
             error("Cannot resume a different numeric history protocol")
         get(session,"unified_cognition_version",nothing)===1 || error("Cannot resume a different cognition protocol")
+        get(session,"confirmation_source_version",nothing)===TddESCat.CONFIRMATION_SOURCE_VERSION ||
+            error("Cannot resume a different confirmation source protocol")
         get(session,"scoped_use_version",nothing)===TddESCat.SCOPED_USE_VERSION ||
             error("Cannot resume a different scoped use protocol")
         (get(session,"origin_derivations_version",0)===2)===get(config.execution,"measure_origin_prices",false) ||
@@ -197,7 +199,7 @@ function capture(config, public_dir; supervised=false, collect_only=false)
                 "effect_read_grouping_version"=>1,"source_capability_version"=>1,"execution_trace_version"=>1,
                 "origin_derivations_version"=>(price_origins ? 2 : 1),
                 "phase_response_contract_version"=>2,"action_object_contract_version"=>6,"control_object_proof_version"=>1,"spatial_replication_version"=>1,"family_audit_version"=>1,"binding_method_version"=>2,
-                "action_object_stability_version"=>1,"confirmation_source_version"=>1,"joint_role_method_version"=>1,
+                "action_object_stability_version"=>1,"confirmation_source_version"=>TddESCat.CONFIRMATION_SOURCE_VERSION,"joint_role_method_version"=>1,
                 "receipt_endpoint_reuse_version"=>1,
                 "count_dependency_version"=>2,"join_dependency_version"=>2,"query_cost_version"=>1,
                 "distinction_cover_version"=>TddESCat.DISTINCTION_COVER_VERSION,

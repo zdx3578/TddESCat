@@ -322,6 +322,7 @@ def review_source_capability(public: Path, *, legacy=False):
     if not legacy and not version:
         raise ValueError("No ordinary source capability in this build")
     groups, events = ConfirmationGroups(), {}
+    groups.allow_empty = session.get("confirmation_source_version", 0) < 2
     resets = {r["event"] for r in progress["confirmed_resets"]}
     first_after_reset = {a["before"]: a["event"] for a in actions if a["before"] in resets}
     rows = []

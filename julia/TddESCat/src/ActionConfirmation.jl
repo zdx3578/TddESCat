@@ -31,7 +31,12 @@ EffectConfirmationState() = EffectConfirmationState(nothing,Dict(),Dict())
 confirmation_group(groups,ref) = get(groups,ref,nothing)
 confirmation_group(::Nothing,ref) = nothing
 
-"""Missing origins cannot establish independence. A known overlap takes precedence."""
+const CONFIRMATION_SOURCE_VERSION=2
+
+"""Missing origins cannot establish independence. A known overlap takes precedence.
+An empty training set supplies no intervention. Pure, untrained computations
+can be evaluated separately but cannot sign a confirmation proof.
+"""
 function assess_source_independence(groups,event,sources)
     group=confirmation_group(groups,event)
     known=Set{String}()
@@ -43,7 +48,7 @@ function assess_source_independence(groups,event,sources)
         isnothing(origin) ? push!(missing,ref) : push!(known,origin)
         (ref==event || (!isnothing(group) && origin==group)) && push!(overlap,ref)
     end
-    status=!isempty(overlap) ? :overlap : !isempty(missing) ? :unknown : :separate
+    status=!isempty(overlap) ? :overlap : !isempty(missing) || isempty(known) ? :unknown : :separate
     return (;status,group,source_groups=sort!(collect(known)),missing=sort!(unique!(missing)),overlap=sort!(unique!(overlap)))
 end
 
@@ -51,10 +56,13 @@ end
 function outside_confirmation_sources(groups,event,sources)
     group=confirmation_group(groups,event)
     isnothing(group) && return false
-    return all(sources) do ref
+    observed=false
+    for ref in sources
         source=confirmation_group(groups,ref)
-        !isnothing(source) && source!=group
+        (isnothing(source) || source==group) && return false
+        observed=true
     end
+    return observed
 end
 
 function repeat_question(observations)

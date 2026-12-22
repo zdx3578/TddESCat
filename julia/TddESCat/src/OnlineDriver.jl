@@ -33,7 +33,7 @@ using ..TddESCat: ENDPOINT_HISTORY_VERSION, PREFIX_HISTORY_VERSION, register_cli
     effect_preparation_reads, endpoint_preparation_note, evaluate_circuit_designs, executed_intervention,
     experiment_entry, experiment_event, failure_retry!, family_control, finalize_learning!, finish_startup!,
     frame_key, freeze_circuit_prediction, freeze_construction_use_lineage, freeze_control_use,
-    SCOPED_USE_VERSION, freeze_scoped_uses, attach_scoped_history!,
+    CONFIRMATION_SOURCE_VERSION, SCOPED_USE_VERSION, freeze_scoped_uses, attach_scoped_history!,
     UNCLAIMED_VERSION, pending_observations,
     freeze_control_uses, freeze_spatial_replications!, freeze_effect_choice_adoptions, freeze_effect_values!, freeze_history_prediction,
     freeze_parent_predictions, freeze_policy_inputs, freeze_prefix_responses, freeze_program_probe,
@@ -122,7 +122,7 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
         (isnothing(restored) ? BindingMethodState() : restored.state.binding_methods) : nothing
     joint_version=get(session_contract,"joint_role_method_version",0)
     joint_version===0 || (joint_version===1 && get(session_contract,"click_binding_version",0)===1 &&
-        get(session_contract,"confirmation_source_version",0)===1) || error("Unknown joint role method protocol")
+        get(session_contract,"confirmation_source_version",0)===CONFIRMATION_SOURCE_VERSION) || error("Unknown joint role method protocol")
     joint_methods=joint_version==1 && !frozen ?
         (isnothing(restored) ? joint_method_state() : restored.state.joint_methods) : nothing
     get(session_contract,"unified_cognition_version",nothing)===1 ||

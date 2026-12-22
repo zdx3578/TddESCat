@@ -275,6 +275,7 @@ def action_coverage(public, report=None):
         origin = snapshot["receipt_verification"]
         resets = len(snapshot["confirmed_resets"])
     groups, units, steps = ConfirmationGroups(), [], []
+    groups.allow_empty = session.get("confirmation_source_version", 0) < 2
     samples, known = {}, set()
 
     @lru_cache(maxsize=16)
@@ -401,7 +402,7 @@ def action_coverage(public, report=None):
     if stability["withdrawals"] != len(trail["withdrawals"]):
         raise ValueError("Withdrawals disagree with the original reader inventory")
     trail["contrasts"] = reader_contrasts(
-        stability, verified_sources=reviewed and session.get("confirmation_source_version") == 1)
+        stability, verified_sources=reviewed and session.get("confirmation_source_version") in (1, 2))
     windows = []
     for start in range(0,len(steps),WINDOW_SIZE):
         rows = steps[start:start+WINDOW_SIZE]

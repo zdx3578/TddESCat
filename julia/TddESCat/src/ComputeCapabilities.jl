@@ -221,7 +221,7 @@ function check_independence_witness(answer,origins,event,sources)
         end
     end
     return all(cited) && missing==length(answer.missing) && overlap==length(answer.overlap) &&
-        answer.status==(overlap>0 ? :overlap : missing>0 ? :unknown : :separate)
+        answer.status==(overlap>0 ? :overlap : missing>0 || isempty(sources) ? :unknown : :separate)
 end
 
 function compute_capabilities(;retained=false)
