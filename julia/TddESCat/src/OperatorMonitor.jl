@@ -5,6 +5,7 @@ const OPERATOR_MONITOR_VERSION=1
 
 include("OperatorProjection.jl")
 include("OperatorRegulation.jl")
+include("RegulationExperiments.jl")
 
 mutable struct OperatorMonitor
     head::Union{Nothing,String}
@@ -62,7 +63,7 @@ function settle_operator_judgment(frozen,verdict,pattern,action)
         merge(result,(regulation_result=regulatory_result(frozen.regulation,changed),)) : result
 end
 
-function observe_operator!(memory,feedback)
+function observe_operator!(memory,feedback;regulation_test=nothing)
     mark_cognitive_write!(:operator_monitor)
     if memory.head!=feedback.before || isnothing(feedback.changed)
         empty!(memory.counts)
@@ -79,8 +80,18 @@ function observe_operator!(memory,feedback)
     push!(memory.recent,feedback)
     if hasproperty(feedback,:ports)
         length(memory.prefix)>=PUBLIC_DIAGNOSIS_INTERVAL && popfirst!(memory.prefix)
-        push!(memory.prefix,(;feedback.event,feedback.command,feedback.ports,feedback.changed,
-            preference=regulatory_trial(feedback)))
+        row=(;feedback.event,feedback.command,feedback.ports,feedback.changed,preference=regulatory_trial(feedback))
+        candidate=regulation_candidate(feedback)
+        isnothing(candidate) || (row=merge(row,(regulation_candidate=candidate,)))
+        if !isnothing(regulation_test)
+            regulation_test.event==feedback.event && regulation_test.changed==feedback.changed ||
+                error("Regulation study read a different event")
+            if regulation_test.outcome in (:alternative,:reference,:tie)
+                regulation_test.group==feedback.event || error("Dependent regulation update")
+                row=merge(row,(regulation_test=(;regulation_test.event,regulation_test.scope,regulation_test.outcome),))
+            end
+        end
+        push!(memory.prefix,row)
     else
         empty!(memory.prefix)
     end

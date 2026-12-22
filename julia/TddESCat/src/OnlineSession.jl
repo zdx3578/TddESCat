@@ -224,7 +224,7 @@ function receipt_dispatch_inputs(record, content, before, prediction, choice)
                  "history_prediction", "context_coverage", "click_binding_domain", "public_relation_task", "adopted_proofs",
                  "control_experiment_sources", "effect_choice_rechecks", "effect_control_alternatives",
                  "effect_control_primary", "window_preservation", "window_construction_request", "visual_preparation", "construction_use_lineage", "scoped_uses", "scoped_history",
-                 "abstract_query_obligations", "discovery_obligations", "discovery_offers", "query_batch", "receipt_dimensions", "response_operator", "operator_judgment", "observation_forecast", "isolated_probe")
+                 "abstract_query_obligations", "discovery_obligations", "discovery_offers", "query_batch", "receipt_dimensions", "response_operator", "operator_judgment", "regulation_research", "observation_forecast", "isolated_probe")
     compact = content isa AbstractString
     chosen=(;choice.action,choice.source,choice.question,choice.control)
     hasproperty(choice,:receipt_goal) && (chosen=merge(chosen,(;choice.receipt_goal)))
@@ -1353,9 +1353,13 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
     observation_readings=observe_omissions ? read_observation_probes(contracts,
         get(decision_record,"observation_forecast",nothing),obs,resulting.observation,event,effects.pattern,
         effects.alternatives) : ()
+    operator_verdict=haskey(decision_record,"response_operator") ?
+        settle_response_operator(decision_record["response_operator"],entry,resulting,after_regions.pattern) : nothing
+    regulation_test=get(decision_record,"regulation_experiment_version",0)==1 ?
+        read_regulation_test(contracts,operator_verdict,event,confirmations.seen) : nothing
     service_result = settle_service!(service,arbitration,event;checks=Iterators.flatten((query_checks,endpoint_checks,reading_checks)),
         recovered_validations,recovered_refutations=getproperty.(required_recovered_programs,:refutation),
-        observations=(;observation_readings,query_feedback,public=public_results,goal_readings,confirmation=confirmation_feedback,circuit=circuit_feedback,history=history_feedback,spatial_probes,role_readings,repair_readings,output_observations,control_answers_by_question,
+        observations=(;observation_readings,regulation_test,query_feedback,public=public_results,goal_readings,confirmation=confirmation_feedback,circuit=circuit_feedback,history=history_feedback,spatial_probes,role_readings,repair_readings,output_observations,control_answers_by_question,
             history_routes,frontier_preparations,scientific=scientific.responses,abstraction=abstraction_feedback,
             role_bindings,typed_control_validations,construction_answers,click_trace,visual_continuations=visual_continuation_answers,
             program_bindings=Dict(b.question=>b.result for b in program_binding_observations),
@@ -1407,8 +1411,8 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
             (check_record["query_endpoint_evidence"]=query_feedback.endpoint_evidence)
     end
     if haskey(decision_record,"response_operator")
-        check_record["response_operator"]=settle_response_operator(decision_record["response_operator"],
-            entry,resulting,after_regions.pattern)
+        check_record["response_operator"]=operator_verdict
+        isnothing(regulation_test) || (check_record["regulation_test"]=regulation_test)
         if haskey(decision_record,"operator_judgment")
             check_record["operator_judgment"]=settle_operator_judgment(decision_record["operator_judgment"],
                 check_record["response_operator"],after_regions.pattern,item.action)
@@ -1565,7 +1569,7 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
             required_program,required_recovered_programs,open_limits=limits)
     end
     haskey(check_record,"operator_judgment") &&
-        observe_operator!(state.operator_monitor,check_record["operator_judgment"])
+        observe_operator!(state.operator_monitor,check_record["operator_judgment"];regulation_test)
     knowledge.receipt = after_regions
     attempts[action_key(item.action)] = get(attempts,action_key(item.action),0) + 1
     append_command_history!(history,entry,resulting)
@@ -1887,7 +1891,7 @@ const DISPATCH_SELECTORS=(
     "source_capability_version","origin_derivations_version","count_expression_reads_version",
     "spatial_replication_version","control_object_proof_version","history_input_carrier_version",
     "history_projection_version","receipt_endpoint_reuse_version","dispatch_registration_version","dispatch_inventory_version","metered_motion_version",
-    "goal_probability_version","motion_experiment_version","source_route_version")
+    "goal_probability_version","motion_experiment_version","source_route_version","regulation_experiment_version")
 const LEARNING_SELECTORS=("unclaimed_version","phase_partition_version","recursive_discovery_version","control_components_version",
     "coverage_predecessor_version","action_domain_coverage_version","family_audit_version")
 

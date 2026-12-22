@@ -6,6 +6,7 @@ Base.Experimental.@compiler_options infer=false optimize=0
 
 using ..TddESCat: blocked_goal_reason, register_dispatch!, seal_dispatch_inventory!, read_repaint_precedent, click_withdrawal, cognitive_run_protocol, cognitive_run_record
 using ..TddESCat: project_operator, projection_modifier, regulate_operator, ProjectionCache
+using ..TddESCat: regulation_research, regulation_offer, regulation_intervention
 using ..TddESCat: OperatorMonitor, paired_operator_judgment, primitive_experiments, bind_operator_probes!, OPERATOR_MONITOR_VERSION
 using ..TddESCat: bind_slot_probes!, SLOT_PROBE_VERSION, bind_pulse_probes!, bind_guide_probes!, PERMUTATION_PLAN_VERSION
 using ..TddESCat: TEMPORAL_INPUT_VERSION, NUMERIC_HISTORY_VERSION, METER_GOAL_VERSION
@@ -908,6 +909,12 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
         open_questions = relation_tasks ? open_effect_questions(decision,knowledge.query_feedback;
             residual_observations,prepared_residual,control_validation,confirmation_groups=confirmations.seen,confirmation,
             observation_readers) : ()
+        research=if observe_omissions && get(session_contract,"regulation_experiment_version",0)==1
+            study=regulation_research(operator_monitor,rec.before_ref,obs,confirmations.seen;confirmation)
+            study=regulation_intervention(study,rec.next_sequence,get(session_contract,"withhold_regulation_sequence",nothing))
+            study.status==:offered && push!(open_questions,regulation_offer(study))
+            study
+        end
         if !isnothing(binding_methods)
             binding_lookup=binding_probe_index!(binding_methods,relations,confirmations.seen,
                 knowledge.dependencies.invalid,obs)
@@ -1530,6 +1537,7 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
             decision_record["action_opportunities"]=freeze_action_opportunities(obs,rec.before_ref,item.action,
                 arbitration,contracts,get(decision_record,"click_binding_domain",nothing);groups=decision.groups)
         end
+        isnothing(research) || (decision_record["regulation_research"]=research)
         if observe_omissions
             passive=findfirst(p->p.mode!="repeat" && p.action==item.action,observation_readers)
             isnothing(passive) || (decision_record["observation_forecast"]=observation_readers[passive])
@@ -1578,6 +1586,10 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
             end
             for c in contracts
                 hasproperty(c,:observation_probe) && union!(prediction.payload["event_reads"],c.observation_probe.events)
+                if hasproperty(c,:regulation_probe)
+                    p=c.regulation_probe
+                    union!(prediction.payload["event_reads"],(p.source,p.group))
+                end
                 prediction.payload["predicted_values"]["question-" * c.question] = c
                 if hasproperty(c,:capability)
                     # With no single forecast a relation can create the

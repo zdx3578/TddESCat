@@ -59,6 +59,8 @@ function resume_session(config,public_dir)
             error("Cannot resume a different receipt dimension protocol")
         get(session,"unclaimed_version",nothing)===(session["frozen"] ? 0 : TddESCat.UNCLAIMED_VERSION) ||
             error("Cannot resume with different observation readers")
+        get(session,"regulation_experiment_version",nothing)===(session["frozen"] ? 0 : 1) ||
+            error("Unknown regulation experiment contract")
         get(session,"source_route_version",nothing)===(session["frozen"] ? 0 : 1) ||
             error("Cannot resume another proposal comparison protocol")
         get(session,"count_capability_version",nothing)===(session["frozen"] ? 0 : 1) ||
@@ -75,6 +77,8 @@ function resume_session(config,public_dir)
             error("Cannot resume a different operator monitor")
         get(session,"relation_receipt_version",nothing)===(session["frozen"] ? 0 : 1) ||
             error("Cannot resume a different relation receipt protocol")
+        get(session,"withhold_regulation_sequence",nothing)===get(config.execution,"withhold_regulation_sequence",nothing) ||
+            error("Cannot change a regulation exclusion on resume")
         get(session,"withhold_motion_grant_sequence",nothing)===get(config.execution,"withhold_motion_grant_sequence",nothing) ||
             error("Cannot change a motion grant exclusion on resume")
         get(session,"withdraw_click_sequence",nothing)===get(config.execution,"withdraw_click_sequence",nothing) ||
@@ -163,6 +167,8 @@ function capture(config, public_dir; supervised=false, collect_only=false)
         price_origins=get(config.execution,"measure_origin_prices",false)
         frozen && price_origins && error("Cannot price sources during frozen evaluation")
         frozen && !isnothing(scoped_withdrawal) && error("Cannot withdraw scoped evidence during frozen evaluation")
+        skip_study=get(config.execution,"withhold_regulation_sequence",nothing)
+        frozen && !isnothing(skip_study) && error("Cannot withhold regulation during frozen evaluation")
         withheld=get(config.execution,"withhold_motion_grant_sequence",nothing)
         frozen && !isnothing(withheld) && error("Cannot withhold motion grants during frozen evaluation")
         withdrawal=get(config.execution,"withdraw_click_sequence",nothing)
@@ -175,6 +181,7 @@ function capture(config, public_dir; supervised=false, collect_only=false)
             slot_sources=(!frozen || transfer) && !only_policies && get(config.learning,"association",false) ?
                 TddESCat.seal_slot_sources!(store,config,prior) : []
             TddESCat.atomic_json(TddESCat.store_path(store,"learning","session.json"),Dict(
+                (isnothing(skip_study) ? () : ("withhold_regulation_sequence"=>skip_study,))...,
                 (isnothing(withheld) ? () : ("withhold_motion_grant_sequence"=>withheld,))...,
                 (isnothing(withdrawal) ? () : ("withdraw_click_sequence"=>withdrawal,))...,
                 (isnothing(scoped_withdrawal) ? () : ("withdraw_scoped_use"=>scoped_withdrawal,))...,
@@ -187,6 +194,7 @@ function capture(config, public_dir; supervised=false, collect_only=false)
                 "relation_receipt_version"=>(frozen ? 0 : 1),
                 "response_operator_version"=>TddESCat.RESPONSE_OPERATOR_VERSION,
                 "operator_monitor_version"=>TddESCat.OPERATOR_MONITOR_VERSION,
+                "regulation_experiment_version"=>fitted_counts,
                 "primitive_probe_version"=>TddESCat.primitive_probe_version(config,frozen),
                 "slot_probe_version"=>TddESCat.SLOT_PROBE_VERSION,
                 "permutation_plan_version"=>TddESCat.PERMUTATION_PLAN_VERSION,"permutation_route_version"=>1,"source_route_version"=>fitted_counts,

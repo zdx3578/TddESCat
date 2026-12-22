@@ -405,6 +405,8 @@ def summarize(public, *, diagnostic=None):
         summary["goal_continuations"] = continuation_ledger(ordinary)
     if "withdraw_scoped_use" in session:
         summary["diagnostic_intervention"] = dict(withdraw_scoped_use=session["withdraw_scoped_use"])
+    if "withhold_regulation_sequence" in session:
+        summary["diagnostic_intervention"] = dict(withhold_regulation_sequence=session["withhold_regulation_sequence"])
     if "withhold_motion_grant_sequence" in session:
         summary["diagnostic_intervention"] = dict(withhold_motion_grant_sequence=session["withhold_motion_grant_sequence"])
     if "withdraw_click_sequence" in session:

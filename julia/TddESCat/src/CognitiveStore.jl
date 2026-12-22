@@ -1464,6 +1464,9 @@ function verify_cognitive_decision(store,ticket;verify_storage=false)
                 error("Proposal counterfactual protocol changed after dispatch")
             get(record,"unclaimed_version",0)===get(ticket.decision_record,"unclaimed_version",0) ||
                 error("Observation protocol changed after dispatch")
+            get(record,"regulation_experiment_version",0)===get(ticket.decision_record,"regulation_experiment_version",0) &&
+                get(record,"regulation_research",nothing)==parse_json(JSON.json(get(ticket.decision_record,"regulation_research",nothing))) ||
+                error("Regulation experiment changed after dispatch")
             version=get(record,"context_source_version",0)
             version isa Int && version in (0,1) &&
                 get(ticket,:context_source_version,0)===version &&
@@ -1539,10 +1542,22 @@ function cognitive_run_protocol(session,frozen)
     observations isa Int && (observations in 0:2 || observations==3 && routes==1) ||
         error("Unknown observation companion protocol")
     observations>=3 && (fields=merge(fields,(unclaimed_version=observations,)))
+    regulation=get(session,"regulation_experiment_version",0)
+    regulation===0 || (regulation===REGULATION_EXPERIMENT_VERSION && observations===3 &&
+        get(session,"operator_monitor_version",0)===OPERATOR_MONITOR_VERSION) ||
+        error("Unknown regulation experiment protocol")
+    regulation>0 && (fields=merge(fields,(regulation_experiment_version=regulation,)))
     counts=get(session,"count_capability_version",0)
     counts===0 || (counts===1 && !frozen && get(session,"count_pair_version",0)===COUNT_PAIR_VERSION) ||
         error("Unknown count proof protocol")
     counts>0 && (fields=merge(fields,(count_capability_version=counts,)))
+    if haskey(session,"withhold_regulation_sequence")
+        sequence=session["withhold_regulation_sequence"]
+        regulation===1 && sequence isa Int && sequence>0 &&
+            !any(k->haskey(session,k),("withdraw_click_sequence","withdraw_scoped_use","withhold_motion_grant_sequence")) ||
+            error("Invalid regulated experiment exclusion protocol")
+        fields=merge(fields,(withhold_regulation_sequence=sequence,))
+    end
     if haskey(session,"withhold_motion_grant_sequence")
         sequence=session["withhold_motion_grant_sequence"]
         !frozen && motion==1 && sequence isa Int && sequence>0 &&
@@ -1642,6 +1657,8 @@ function recover_session_watermarks!(store,sources,config,session,frozen)
                 error("Missing return experiment ticket")
             get(record,"source_route_version",0)===get(protocol,:source_route_version,0) ||
                 error("Missing proposal comparison ticket")
+            get(record,"regulation_experiment_version",0)===get(protocol,:regulation_experiment_version,0) ||
+                error("Missing regulation research ticket")
             if hasproperty(protocol,:unclaimed_version) || get(record,"unclaimed_version",0)>=3
                 get(record,"unclaimed_version",0)===get(protocol,:unclaimed_version,0) ||
                     error("Missing observation companion ticket")

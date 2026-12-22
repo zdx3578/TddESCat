@@ -20,6 +20,11 @@ using Test,TddESCat
             proof=T.cognitive_run_protocol(select,false)
             @test proof.count_capability_version===proof.source_route_version===1
             @test proof.unclaimed_version===3
+            active=merge(select,Dict("regulation_experiment_version"=>1,"operator_monitor_version"=>1))
+            @test T.cognitive_run_protocol(active,false).regulation_experiment_version===1
+            for (key,value) in (("unclaimed_version",2),("operator_monitor_version",0),("regulation_experiment_version",true))
+                @test_throws ErrorException T.cognitive_run_protocol(merge(active,Dict(key=>value)),false)
+            end
             @test !hasproperty(T.cognitive_run_protocol(merge(select,Dict("unclaimed_version"=>2)),false),:unclaimed_version)
             for (k,bad) in (("unclaimed_version",true),("unclaimed_version",4),("source_route_version",0),
                             ("source_route_version",true),("count_capability_version",true),

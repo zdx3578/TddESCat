@@ -3385,6 +3385,8 @@ class Fairness:
             verify(sorted(companions) == arb.get("observation_companions") and companions <= set(arb["served"]),
                    "A passive reader changed the actual ranking or lost the paid command")
             expected.update(companions)
+        if decision.get("regulation_experiment_version") == 1:
+            expected.update(p["question"] for p in offers if "regulation_probe" in p and p["action"] == event["action"])
         expected.update(arb.get("shared_context_questions",()))
         expected.update(arb.get("program_binding_questions",()))
         phase = arb.get("phase_companion")

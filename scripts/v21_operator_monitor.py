@@ -6,6 +6,7 @@ from scripts.v21_placement_probes import bound_placement, placement_probes
 from scripts.v21_motion_frontier import motion_offer, motion_probes
 from scripts.v21_operator_projection import projection_losses, verify_projection
 from scripts.v21_operator_regulation import settlement, verify_regulation
+from scripts.v21_regulation_experiments import RegulationAudit
 from scripts.v21_sweep_probes import sweep_probes, verify_reconsideration
 
 from scripts.v20_target_audit import require
@@ -332,6 +333,7 @@ class OperatorMonitorAudit:
     def __init__(self):
         self.rows = []
         self.deadlines = {}
+        self.research = RegulationAudit()
 
     def verify(self, session, decision, check, event, prior, response, required, baseline=None, *, trace=None,
                domain_excluded=()):
@@ -344,6 +346,7 @@ class OperatorMonitorAudit:
         if not expected or self.rows and self.rows[-1]["event"] != event["before_ref"]:
             self.rows.clear()
         active = expected and session["response_operator_version"] >= 10 and not session.get("frozen")
+        self.research.verify(session, decision, check, event, prior, self.rows[-1] if self.rows else None, active)
         arb = decision.get("task_arbitration") or {}
         context = None
         if active and session["response_operator_version"] >= 13:

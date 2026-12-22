@@ -46,6 +46,17 @@ root = normpath(joinpath(@__DIR__, "../.."))
                 @test_throws ArgumentError load_run_config(path)
             end
         end
+        for (value,options,valid) in (("9","max_ordinary_actions=10",true),("true","max_ordinary_actions=10",false),
+                ("0","max_ordinary_actions=10",false),("9","max_ordinary_actions=10\nwithdraw_click_sequence=2",false),
+                ("9","max_ordinary_actions=10\nwithhold_motion_grant_sequence=2",false),
+                ("9","",false),("9","max_ordinary_actions=10\nfrozen_evaluation=true",false))
+            write(path,replace(active,"[execution]"=>"[execution]\nwithhold_regulation_sequence=$value\n$options"))
+            if valid
+                @test load_run_config(path).execution["withhold_regulation_sequence"]==9
+            else
+                @test_throws ArgumentError load_run_config(path)
+            end
+        end
         selector="9/"*repeat("a",64)
         for (value,additional,valid) in ((selector,"max_ordinary_actions=10",true),
                 (selector,"",false),(selector,"max_ordinary_actions=10\nwithdraw_click_sequence=9",false),

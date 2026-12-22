@@ -198,6 +198,12 @@ function freeze_question_contracts(arbitration,item,before_ref,proofs,relation_t
                 any(o->o.probe==probe,get(item,:output_observations,())) ||
                 error("Output observation lost its original input class")
             String[]
+        elseif hasproperty(p,:regulation_probe)
+            probe=p.regulation_probe
+            probe.before==before_ref && !isnothing(probe.group) && probe.action==item.action && p.subject==[probe.scope] &&
+                !p.control && p.reason=="test_regulated_change" && p.source==:effect_discrimination ||
+                error("Regulation experiment lost the paid input")
+            String[]
         elseif hasproperty(p,:observation_probe)
             probe=p.observation_probe
             probe.before==before_ref && probe.action==item.action && probe.mode=="repeat" &&
@@ -286,6 +292,7 @@ function freeze_question_contracts(arbitration,item,before_ref,proofs,relation_t
         hasproperty(p,:evidence) && (record=merge(record,(;p.evidence)))
         hasproperty(p,:repair_probe) && (record=merge(record,(;p.repair_probe)))
         hasproperty(p,:output_observation) && (record=merge(record,(;p.output_observation)))
+        hasproperty(p,:regulation_probe) && (record=merge(record,(;p.regulation_probe)))
         hasproperty(p,:observation_probe) && (record=merge(record,(;p.observation_probe)))
         hasproperty(p,:construction_probe) && (record=merge(record,(;p.construction_probe)))
         hasproperty(p,:residual_omission_probe) && (record=merge(record,(;p.residual_omission_probe)))
@@ -524,6 +531,9 @@ end
 
 function question_result(contract,checks,observations;event=nothing)
     source = contract.source
+    if hasproperty(contract,:regulation_probe)
+        return regulation_question(contract,observations.regulation_test,event)
+    end
     if hasproperty(contract,:observation_probe)
         row=only(r for r in observations.observation_readings if r.question==contract.question)
         row.event==event && row.scope==contract.observation_probe.scope || error("Observation crossed a scope")

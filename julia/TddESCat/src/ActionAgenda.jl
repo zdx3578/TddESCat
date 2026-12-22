@@ -799,6 +799,7 @@ function service_domain(available,service,endpoint_pending,protect_opportunities
 end
 
 function proposal_source(p)
+    hasproperty(p,:regulation_probe) && return :regulation
     p.source==:circuit && return :circuit
     p.source==:effect_comparison && return :comparison
     p.source==:relation && p.reason=="probe_blocked_query" && return :query
@@ -920,6 +921,7 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
         probe=get(q,:residual_omission_probe,nothing)
         add(:effect_discrimination,q.action,get(q,:reason,"test_constructed_effect_output"),get(q,:definitions,[q.definition]);
             contrast=true,measure=q.definition,identity=q.identity,separation=Int(!isnothing(probe)))
+        hasproperty(q,:regulation_probe) && (proposals[end]=merge(last(proposals),(;q.regulation_probe)))
         hasproperty(q,:observation_probe) && (proposals[end]=merge(last(proposals),(;q.observation_probe)))
         hasproperty(q,:validation_queries) && (proposals[end]=merge(last(proposals),(;q.validation_queries)))
         hasproperty(q,:output_observation) && (proposals[end]=merge(last(proposals),(;q.output_observation)))
@@ -1526,7 +1528,11 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
         end
         length(observation_companions)<=1 || error("Several observation roots for one pending command")
     end
-    ready = union(round_ready,shared_context_questions,keys(program_bindings),repair_questions,observation_companions)
+    regulation_companions=String[p.question for p in group if hasproperty(p,:regulation_probe) &&
+        p.question ∉ round_ready]
+    length(regulation_companions)<=1 || error("Repeated regulation experiment")
+    ready = union(round_ready,shared_context_questions,keys(program_bindings),repair_questions,observation_companions,
+        regulation_companions)
     # These references describe every proposal served by the one public command.
     served = sort!(collect(union(intersect(ready,Set(p.question for p in group)),shared_role_controls)))
     contrasts=NamedTuple[]
@@ -1541,7 +1547,7 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
         late=select_action_group(remaining,isempty(preferred) ? eligible : preferred,eligible,
             service_index,comparison_inputs).choice
         replay_sources || return late
-        # These four suppliers generate independent, non-controlling offers.
+        # These suppliers generate independent, non-controlling offers.
         # Drop their inputs before admitting candidates. Other suppliers can
         # share their already frozen inputs, never the resulting service round.
         removed=Int[]
@@ -1569,6 +1575,7 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
     without_query=without_source(:query)
     without_joint_method=without_source(:joint_method)
     without_circuit=without_source(:circuit)
+    replay_sources && without_source(:regulation)
     source_replay=replay_sources ? (;version=1,actual=original.trace,contrasts) : nothing
     plan=planning_service(group,choice,round_ready)
     program_ticket,goal_ticket=plan.program,plan.goal

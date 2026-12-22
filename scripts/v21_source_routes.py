@@ -10,6 +10,8 @@ from tests.bench.check_real_public import frozen_offer_ranking, prospective_hist
 
 
 def supplier(p):
+    if "regulation_probe" in p:
+        return "regulation"
     if p["source"] == "relation":
         return {"probe_blocked_query": "query", "test_joint_role_method": "joint_method"}.get(p["reason"])
     return {"effect_comparison": "comparison", "circuit": "circuit"}.get(p["source"])
@@ -92,7 +94,7 @@ def check_readers(decision):
 def check_source_routes(arb, previous, continued, *, enabled):
     candidates = arb["candidates"]
     offers = [p for p in candidates if p["ready"]]
-    names = [name for name in ("comparison", "query", "joint_method", "circuit")
+    names = [name for name in ("comparison", "query", "joint_method", "circuit", "regulation")
              if any(supplier(p) == name for p in offers)]
     require(("source_replay" in arb) == bool(enabled and names), "exposure changed")
     if not enabled or not names:

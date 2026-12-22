@@ -168,6 +168,15 @@ def run_diagnostic(root, args, suite, out):
     scoped = getattr(args, "withdraw_scoped_use", None)
     withdrawal = getattr(args, "withdraw_click_sequence", None)
     motion = getattr(args, "withhold_motion_grant_sequence", None)
+    regulation = getattr(args, "withhold_regulation_sequence", None)
+    if regulation is not None:
+        from scripts.v21_metered_motion import EXCLUSIONS
+        execution = tomllib.loads(cfg.read_text())["execution"]
+        if (any(v is not None for v in (motion, scoped, withdrawal)) or EXCLUSIONS.intersection(execution)
+                or execution.get("frozen_evaluation") or type(regulation) is not int or not 0 < regulation < 2**63):
+            raise ValueError("Regulation exclusion needs one bounded active intervention")
+        overrides["withhold_regulation_sequence"] = regulation
+        lines.insert(lines.index("[execution]") + 1, f"withhold_regulation_sequence = {regulation}")
     if motion is not None:
         from scripts.v21_metered_motion import EXCLUSIONS, MASK
         execution = tomllib.loads(cfg.read_text())["execution"]
@@ -8327,6 +8336,11 @@ def checked_question_outcomes(decision, check, event, prior, response, endpoint_
                 expected = ("pending", "requires_further_evidence")
             else:
                 raise ValueError("Joint question mixed evidence from different outcomes")
+        elif source == "effect_discrimination" and c["reason"] == "test_regulated_change":
+            from scripts.v21_regulation_experiments import verify_answer
+            if not legal:
+                raise ValueError("Illegal regulation experiment")
+            expected = verify_answer(c, event, check, prediction)
         elif source == "effect_discrimination" and c["reason"] == "test_unclaimed_observation":
             from scripts.v21_unclaimed import answer as observation_answer
             probe = c.get("observation_probe") or {}
@@ -13205,6 +13219,8 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
         check_origin_pricing(runtime_options, closure_session)
         from scripts.v21_metered_motion import check_motion_exclusion
         check_motion_exclusion(runtime_options, closure_session)
+        from scripts.v21_regulation_experiments import check_exclusion
+        check_exclusion(runtime_options, closure_session)
         check_click_withdrawal(runtime_options, closure_session)
         from scripts.v21_scoped_claims import check_scoped_withdrawal
         check_scoped_withdrawal(runtime_options, closure_session)
@@ -14667,6 +14683,8 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
         **({"dispatch_inventory": inventory.report(closure_verdicts)} if inventory is not None else {}),
         **({"phase_partitions": partitions} if closure_session.get("phase_partition_version", 0) else {}),
         **({"unclaimed": dict(observation_audit.stats)} if closure_session.get("unclaimed_version", 0) else {}),
+        **({"regulation_research": dict(response_operator.monitor.research.counts)}
+           if closure_session.get("regulation_experiment_version", 0) else {}),
         **({"open_programs": role_programs.report()} if closure_session.get("open_program_version", 0)
            and window_snapshot is None else {}),
         **({"guard_method_uses":guard_method_uses} if guard_method_uses else {}),
@@ -14717,7 +14735,7 @@ def same_public_projection(template, public, game, *, ordinary_cap=None, diagnos
                 return False
             if key == "julia_opt_level" and type(value) is int and value in range(4):
                 expected["execution"][key] = value
-            elif (key in ("withdraw_click_sequence", MASK) and type(value) is int and 0 < value < 2**63
+            elif (key in ("withdraw_click_sequence", "withhold_regulation_sequence", MASK) and type(value) is int and 0 < value < 2**63
                   and not expected["execution"].get("frozen_evaluation")):
                 expected["execution"][key] = value
             elif (key == "withdraw_scoped_use" and valid_withdrawal(value)
@@ -15007,6 +15025,8 @@ def main():
     small.add_argument("--measure-origin-prices", action="store_true",
                        help="Compare independently verified origin readers across closed windows")
     small.add_argument("--withdraw-scoped-use", help="After confirmation, isolate only SEQUENCE/USE_ID from its later readers")
+    small.add_argument("--withhold-regulation-sequence", type=int,
+                       help="Exclude the later regulatory proposal on one public command sequence including resets")
     small.add_argument("--withhold-motion-grant-sequence", type=int,
                        help="Exclude the metered permission earned by one confirmed sequence before offer generation")
     small.add_argument("--withdraw-click-sequence", type=int,
