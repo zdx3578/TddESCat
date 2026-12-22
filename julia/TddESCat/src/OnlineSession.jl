@@ -223,7 +223,7 @@ function receipt_dispatch_inputs(record, content, before, prediction, choice)
     keys_read = ("command_id", "before_ref", "action", "definition_refs", "circuit_prediction", "joint_role_method",
                  "history_prediction", "context_coverage", "click_binding_domain", "public_relation_task", "adopted_proofs",
                  "control_experiment_sources", "effect_choice_rechecks", "effect_control_alternatives",
-                 "effect_control_primary", "window_preservation", "window_construction_request", "visual_preparation", "construction_use_lineage", "scoped_uses",
+                 "effect_control_primary", "window_preservation", "window_construction_request", "visual_preparation", "construction_use_lineage", "scoped_uses", "scoped_history",
                  "abstract_query_obligations", "discovery_obligations", "discovery_offers", "query_batch", "receipt_dimensions", "response_operator", "operator_judgment")
     compact = content isa AbstractString
     chosen=(;choice.action,choice.source,choice.question,choice.control)
@@ -1506,7 +1506,8 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
         check_record["scoped_settlement"]=settle_scoped_uses!(knowledge,decision_record,contracts,
             claims,query_checks,event,confirmations.seen,service_result,control_answers_by_question,
             get(check_record,"control_components",());learn=!frozen,
-            consumers=get(something(relation_feedback,(;)),:construction_uses,()))
+            consumers=get(something(relation_feedback,(;)),:construction_uses,()),
+            withdrawal=get(config.execution,"withdraw_scoped_use",nothing))
     end
     execution_stage!("persist_check")
     if source_groups isa ReceiptSources
@@ -2013,7 +2014,10 @@ function dispatch_cognitive_action!(rec,entry,state,ticket,prediction,config,res
     end
     check_served_contracts(ticket.arbitration.served,ticket.arbitration.contracts,action,entry.event["event_id"])
     if get(ticket.decision_record,"scoped_use_version",0)>=2
-        for edge in ticket.decision_record["scoped_uses"].constructed
+        frozen=ticket.decision_record["scoped_uses"]
+        get(ticket.decision_record,"scoped_history",NamedTuple[])==scoped_prior_reads(state.knowledge.dependencies,frozen) ||
+            error("Scoped consumer changed before dispatch")
+        for edge in frozen.constructed
             edge.purpose=="control" || continue
             index=state.knowledge.dependencies
             result=current_scoped_claim(index,edge.scope)

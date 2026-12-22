@@ -165,7 +165,17 @@ def run_diagnostic(root, args, suite, out):
     else:
         lines.insert(lines.index("[execution]") + 1, f"max_ordinary_actions = {args.budget}")
     overrides = {}
+    scoped = getattr(args, "withdraw_scoped_use", None)
     withdrawal = getattr(args, "withdraw_click_sequence", None)
+    if scoped is not None:
+        from scripts.v21_scoped_claims import parse_withdrawal
+        parse_withdrawal(scoped)
+        execution = tomllib.loads(cfg.read_text())["execution"]
+        if (withdrawal is not None or "withdraw_scoped_use" in execution or
+                "withdraw_click_sequence" in execution or execution.get("frozen_evaluation")):
+            raise ValueError("Require exactly one intervention in an active diagnostic")
+        overrides["withdraw_scoped_use"] = scoped
+        lines.insert(lines.index("[execution]") + 1, f"withdraw_scoped_use = {json.dumps(scoped)}")
     if withdrawal is not None:
         execution = tomllib.loads(cfg.read_text())["execution"]
         if (type(withdrawal) is not int or not 0 < withdrawal < 2**63
@@ -11638,6 +11648,9 @@ def checked_event_closure(public,manifest,event,source,decision,check,verified_p
             or parent["cognitive_progress"]["open"][ref]["decision"]!=proof["decision"]
             or parent["cognitive_progress"]["open"][ref]["stage"]!="event_fit"):
         raise ValueError("Event completion does not follow its original receipt fit and dispatch")
+    from scripts.v21_scoped_claims import scoped_verdict
+    if proof.get("scoped") != scoped_verdict(check, event):
+        raise ValueError("The intervention verdict changed its scoped evidence")
     checked_window_request_feedback(check, proof)
     checked_independent_dispatch(public,dispatch,decision,decision_digest)
     declared=sorted(q["query_ref"] for q in decision.get("effect_declarations",()))
@@ -13104,6 +13117,8 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
                     or type(seen_level) is not int or seen_level != configured):
                 raise ValueError("Julia optimization level changed at solver launch")
         check_click_withdrawal(runtime_options, closure_session)
+        from scripts.v21_scoped_claims import check_scoped_withdrawal
+        check_scoped_withdrawal(runtime_options, closure_session)
         from scripts.v21_operator_monitor import check_primitive_contract
         check_primitive_contract(closure_session, agent_config)
         if "julia_trace_compile" in runtime_options:
@@ -14516,6 +14531,9 @@ def same_public_projection(template, public, game, *, ordinary_cap=None, diagnos
     expected = tomllib.loads(template.read_text())
     live = tomllib.loads((public / "agent.toml").read_text())
     if diagnostic_overrides:
+        from scripts.v21_scoped_claims import valid_withdrawal
+        if {"withdraw_scoped_use", "withdraw_click_sequence"} <= diagnostic_overrides.keys():
+            return False
         if type(ordinary_cap) is not int or ordinary_cap <= 0:
             return False
         for key, value in diagnostic_overrides.items():
@@ -14524,6 +14542,9 @@ def same_public_projection(template, public, game, *, ordinary_cap=None, diagnos
             if key == "julia_opt_level" and type(value) is int and value in range(4):
                 expected["execution"][key] = value
             elif (key == "withdraw_click_sequence" and type(value) is int and 0 < value < 2**63
+                  and not expected["execution"].get("frozen_evaluation")):
+                expected["execution"][key] = value
+            elif (key == "withdraw_scoped_use" and valid_withdrawal(value)
                   and not expected["execution"].get("frozen_evaluation")):
                 expected["execution"][key] = value
             elif key == "julia_trace_compile" and value is True:
@@ -14767,6 +14788,7 @@ def main():
     small.add_argument("--output", required=True, type=Path)
     small.add_argument("--agent", required=True, type=Path)
     small.add_argument("--bundle", required=True, type=Path)
+    small.add_argument("--withdraw-scoped-use", help="After confirmation, isolate only SEQUENCE/USE_ID from its later readers")
     small.add_argument("--withdraw-click-sequence", type=int,
                        help="Exclude one public command sequence (including resets) from click-domain learning only")
     small.add_argument("--julia-trace-compile", action="store_true",

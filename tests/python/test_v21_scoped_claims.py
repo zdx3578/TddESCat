@@ -89,7 +89,7 @@ class SettlementTests(unittest.TestCase):
         import json
         import os
         from pathlib import Path
-        from scripts.v21_scoped_claims import ScopedAudit
+        from scripts.v21_scoped_claims import ScopedAudit, scoped_verdict
 
         if "TDDE_SCOPED_EXAMPLE" not in os.environ:
             self.skipTest("Set TDDE_SCOPED_EXAMPLE from v21_scoped_claims.jl")
@@ -102,6 +102,8 @@ class SettlementTests(unittest.TestCase):
                         question_contracts=[contract], before_ref=q["before_ref"], scoped_use_version=2,
                         scoped_uses=rows["reading"])
         for second in (False, True):
+            if second:
+                decision["scoped_history"] = rows["prior"]
             event = rows["next_event" if second else "event"]
             ref = event["event_id"]
             expected = checked_dispatch_uses(session, decision, event, lambda _: lambda *_: {})
@@ -116,10 +118,26 @@ class SettlementTests(unittest.TestCase):
                 audit.observe(session, expected, decision, data, event, rows["groups"], {"q": verdict["status"]},
                               {"one": ("resolved", "measured")}, {"one": dict(receipt=answer, verified=True)})
 
+            if not second:
+                self.assertEqual(scoped_verdict(check, event), rows["verdict"])
+                selector = "3/" + rows["selected"]["id"]
+                masked = ScopedAudit()
+                masked.observe(dict(session, withdraw_scoped_use=selector), expected, decision,
+                               dict(check, scoped_settlement=rows["changed"]), event, rows["groups"],
+                               {"q": verdict["status"]}, {"one": ("resolved", "measured")},
+                               {"one": dict(receipt=answer, verified=True)})
+                self.assertEqual(masked.report()["withdrawals"], [rows["changed"]["withdraw"]])
+            else:
+                decision["scoped_history"] = []
+                with self.assertRaisesRegex(ValueError, "consumer history"):
+                    observe(check)
+                decision["scoped_history"] = rows["prior"]
             tampered = copy.deepcopy(check)
             tampered["scoped_settlement"]["updates"][0]["judgment"]["status"] = "unknown"
+            start = copy.deepcopy(audit.report())
             with self.assertRaisesRegex(ValueError, "Scoped settlement changed"):
                 observe(tampered)
+            self.assertEqual(audit.report(), start)
             observe(check)
             with self.assertRaisesRegex(ValueError, "counted twice"):
                 observe(check)

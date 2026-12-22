@@ -198,6 +198,8 @@ class ScopedAudit:
         self.history = defaultdict(dict)
         self.observations = []
         self.unverified = set()
+        self.removed = set()
+        self.consumption = []
 
     def observe(self, session, dispatch, decision, check, event, groups, verified, questions, controls):
         from scripts.v14_effect_alternatives import outside_confirmation_sources, source_group
@@ -211,21 +213,36 @@ class ScopedAudit:
         ref, seq = event["event_id"], event["sequence"]
         if seq in self.receipts:
             raise ValueError("A single intervention was counted twice")
+        unverified = set()
         answers = check["question_settlement"]["questions"]
         for row in answers:
             q = row["question"]
             if q not in questions:
-                self.unverified.add((ref, q))
+                unverified.add((ref, q))
             elif tuple(questions[q]) != (row["status"], row["reason"]):
                 raise ValueError("Scoped service disagrees with the original public response")
         evidence = {q: c["receipt"] for q, c in controls.items()}
         for q, control in controls.items():
             if not control["verified"]:
-                self.unverified.add((ref, q))
+                unverified.add((ref, q))
         services = service_results(dispatch["services"], answers, evidence, check.get("control_components", ()), ref)
         by_role = {(r["reader"], item["purpose"]): item["outcome"] for r in services for item in r["roles"]}
-        facts, updates = [], []
+        facts, updates, readers = [], [], []
+        withdrawal = session.get("withdraw_scoped_use")
+        removed = None
+        if withdrawal is not None:
+            sequence, use = parse_withdrawal(withdrawal)
+            if seq == sequence:
+                if session["frozen"] or not any(r["id"] == use for r in dispatch["constructed"]):
+                    raise ValueError("No matching scoped withdrawal")
+                removed = "scoped-fact/" + digest([ref, use])
         if dispatch["constructed"]:
+            for scope in sorted({e["scope"] for e in dispatch["constructed"]}):
+                if scope not in self.history:
+                    continue
+                earlier = sorted(set(self.history[scope]) - self.removed)
+                judged = adjudicate([self.history[scope][i] for i in earlier])
+                readers.append(dict(scope=scope, sources=earlier, status=judged["judgment"]["status"]))
             published = {(r["query"], r["definition"], r["question"], r["proof"])
                          for r in decision.get("construction_use_lineage", ())}
             consumers = (check.get("public_relation_feedback") or {}).get("construction_uses", ())
@@ -244,7 +261,7 @@ class ScopedAudit:
                 sources = set(q["reads"]) - {event["before_ref"]}
                 status = observed.get(key, "unread")
                 if key not in verified:
-                    self.unverified.add((ref, key))
+                    unverified.add((ref, key))
                 elif verified[key] != status:
                     raise ValueError("Incorrect scoped query outcome")
                 outcome = status
@@ -265,12 +282,29 @@ class ScopedAudit:
                 for fact in facts:
                     pending[fact["scope"]].append(fact)
                 for scope in sorted(pending):
-                    rows = list(self.history[scope].values()) + pending[scope]
-                    updates.append(dict(scope=scope, **adjudicate(rows)))
+                    rows = list(self.history.get(scope, {}).values()) + pending[scope]
+                    available = [r for r in rows if r["id"] != removed and r["id"] not in self.removed]
+                    updates.append(dict(scope=scope, **adjudicate(available)))
+        if decision.get("scoped_history", []) != readers:
+            raise ValueError("Changed, missing or foreign scoped consumer history")
         expected = dict(root=root, services=services, facts=facts, updates=updates)
+        if removed is not None:
+            expected["withdraw"] = removed
         if check.get("scoped_settlement") != expected:
             raise ValueError("Scoped settlement changed the evidence, conclusion or revision")
+        self.unverified.update(unverified)
         self.receipts[seq] = root
+        if removed is not None:
+            self.removed.add(removed)
+        for reading in readers:
+            scope = reading["scope"]
+            prior = [self.history[scope][key] for key in reading["sources"]]
+            past = {r["group"] for r in prior if r["eligible"] and r["outcome"] == "supported"}
+            external = [f["id"] for f in facts if f["scope"] == scope and f["eligible"]
+                        and f["id"] != removed and f["group"] not in past and f["outcome"] == "supported"]
+            confirmed = any(r["scope"] == scope and r["judgment"]["status"] == "supported" for r in updates)
+            reuse = reading["status"] == "supported" and bool(external) and confirmed and not unverified
+            self.consumption.append(dict(event=ref, **reading, independent_support=external, reuse=reuse))
         if not session["frozen"]:
             for row in facts:
                 self.history[row["scope"]][row["id"]] = row
@@ -279,4 +313,48 @@ class ScopedAudit:
 
     def report(self):
         return dict(interventions=len(self.receipts), rows=self.observations,
-                    unverified=sorted(self.unverified), scopes=len(self.history))
+                    unverified=sorted(self.unverified), scopes=len(self.history),
+                    withdrawals=sorted(self.removed), consumers=self.consumption)
+
+
+def parse_withdrawal(value):
+    import re
+
+    if not isinstance(value, str) or not re.fullmatch(r"[1-9][0-9]{0,18}/[0-9a-f]{64}", value):
+        raise ValueError("Expected SEQUENCE/SCOPED_USE_ID")
+    sequence, use = value.split("/")
+    if int(sequence) >= 2 ** 63:
+        raise ValueError("Invalid scoped sequence")
+    return int(sequence), use
+
+
+def valid_withdrawal(value):
+    try:
+        parse_withdrawal(value)
+    except ValueError:
+        return False
+    return True
+
+
+def check_scoped_withdrawal(execution, session):
+    key = "withdraw_scoped_use"
+    if key not in execution and key not in session:
+        return
+    value = execution.get(key)
+    budget = execution.get("max_ordinary_actions")
+    if (not valid_withdrawal(value) or session.get(key) != value or session.get("frozen") is not False
+            or "withdraw_click_sequence" in execution or "withdraw_click_sequence" in session
+            or type(budget) is not int or budget < 1 or session.get("scoped_use_version") != 2):
+        raise ValueError("Different, unbounded or combined scoped intervention")
+
+
+def scoped_verdict(check, event):
+    row = check.get("scoped_settlement")
+    if row is None:
+        return None
+    statuses = {u["judgment"]["status"] for u in row["updates"]}
+    scopes = sorted({f["scope"] for f in row["facts"]})
+    classification = ("no_constructed_use" if not scopes else "frozen_read" if not statuses else
+                      "requires_revision" if statuses & {"refuted", "conflict"} else
+                      "published" if "supported" in statuses else "unresolved")
+    return dict(root=receipt_root(event), scopes=scopes, classification=classification, settlement=digest(row))

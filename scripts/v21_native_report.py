@@ -340,6 +340,8 @@ def summarize(public, *, diagnostic=None):
                    control=dict(controls, scopes=len(scopes)), effect_on_win=None, net_time_gain=None)
     if session.get("control_components_version") == 2:
         summary["goal_continuations"] = continuation_ledger(ordinary)
+    if "withdraw_scoped_use" in session:
+        summary["diagnostic_intervention"] = dict(withdraw_scoped_use=session["withdraw_scoped_use"])
     if "withdraw_click_sequence" in session:
         summary["diagnostic_intervention"] = dict(withdraw_click_sequence=session["withdraw_click_sequence"])
     if effects:

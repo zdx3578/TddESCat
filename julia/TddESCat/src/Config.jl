@@ -153,7 +153,7 @@ function load_run_config(path::AbstractString)
 
     exec = require_keys(data["execution"], ("max_public_commands", "one_inflight_per_guid",
         "post_retry", "redirect", "memory_enforcement");
-        optional=("solver_memory_bytes", "learning_memory_bytes", "solver_heap_hint_bytes", "julia_opt_level", "julia_trace_compile", "withdraw_click_sequence",
+        optional=("solver_memory_bytes", "learning_memory_bytes", "solver_heap_hint_bytes", "julia_opt_level", "julia_trace_compile", "withdraw_click_sequence", "withdraw_scoped_use",
             "frozen_evaluation", "max_ordinary_actions","compute_shutdown_grace_seconds","required_cognition_seconds"), at="execution")
     seconds(get(exec,"compute_shutdown_grace_seconds",2)) || throw(ArgumentError("Invalid compute shutdown grace"))
     haskey(exec,"required_cognition_seconds") && !seconds(exec["required_cognition_seconds"]) &&
@@ -176,6 +176,12 @@ function load_run_config(path::AbstractString)
         end
     end
 
+    if haskey(exec,"withdraw_scoped_use")
+        scoped_withdrawal(exec["withdraw_scoped_use"])
+        haskey(exec,"max_ordinary_actions") && !haskey(exec,"withdraw_click_sequence") &&
+            !get(exec,"frozen_evaluation",false) && haskey(data,"learning") ||
+            throw(ArgumentError("Scoped withdrawal needs one bounded active diagnostic"))
+    end
     if haskey(exec,"withdraw_click_sequence")
         sequence=exec["withdraw_click_sequence"]
         sequence isa Int && sequence>0 && haskey(exec,"max_ordinary_actions") &&

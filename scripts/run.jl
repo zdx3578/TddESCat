@@ -41,6 +41,10 @@ function resume_session(config,public_dir)
         get(session,"numeric_history_version",nothing)===TddESCat.NUMERIC_HISTORY_VERSION ||
             error("Cannot resume a different numeric history protocol")
         get(session,"unified_cognition_version",nothing)===1 || error("Cannot resume a different cognition protocol")
+        get(session,"scoped_use_version",nothing)===TddESCat.SCOPED_USE_VERSION ||
+            error("Cannot resume a different scoped use protocol")
+        get(session,"withdraw_scoped_use",nothing)==get(config.execution,"withdraw_scoped_use",nothing) ||
+            error("Cannot change scoped intervention on resume")
         get(session,"temporal_input_version",nothing)===TddESCat.TEMPORAL_INPUT_VERSION ||
             error("Cannot resume a different program and circuit history protocol")
         get(session,"prefix_history_version",nothing)===TddESCat.PREFIX_HISTORY_VERSION ||
@@ -139,6 +143,8 @@ function capture(config, public_dir; supervised=false, collect_only=false)
         TddESCat.initialize_trial_evidence!(knowledge,prior)
         prepared = nothing
         frozen = collect_only || get(config.execution,"frozen_evaluation",false)
+        scoped_withdrawal=get(config.execution,"withdraw_scoped_use",nothing)
+        frozen && !isnothing(scoped_withdrawal) && error("Cannot withdraw scoped evidence during frozen evaluation")
         withdrawal=get(config.execution,"withdraw_click_sequence",nothing)
         frozen && !isnothing(withdrawal) && error("Cannot withdraw click evidence during frozen evaluation")
         fitted_counts=frozen ? 0 : 1
@@ -150,6 +156,7 @@ function capture(config, public_dir; supervised=false, collect_only=false)
                 TddESCat.seal_slot_sources!(store,config,prior) : []
             TddESCat.atomic_json(TddESCat.store_path(store,"learning","session.json"),Dict(
                 (isnothing(withdrawal) ? () : ("withdraw_click_sequence"=>withdrawal,))...,
+                (isnothing(scoped_withdrawal) ? () : ("withdraw_scoped_use"=>scoped_withdrawal,))...,
                 "slot_progress_sources"=>slot_sources,
                 "unified_cognition_version"=>config.learning["unified_cognition_version"],
                 "temporal_input_version"=>TddESCat.TEMPORAL_INPUT_VERSION,

@@ -1453,6 +1453,7 @@ function verify_cognitive_decision(store,ticket;verify_storage=false)
             error("Public decision differs from its frozen cognitive ticket")
         if verify_storage
             record=read_json(path)
+            check_scoped_dispatch(record,ticket.decision_record)
             version=get(record,"context_source_version",0)
             version isa Int && version in (0,1) &&
                 get(ticket,:context_source_version,0)===version &&
@@ -1505,7 +1506,10 @@ function cognitive_run_protocol(session,frozen)
     end
     context_version=get(session,"session_execution_version",0)
     context_version===0 || context_version===1 || error("Unknown execution context protocol")
-    return (;track_source_prefix=true,enforce_ordinary_closure=!frozen,
+    scoped=get(session,"scoped_use_version",0)
+    scoped isa Int && scoped in 0:SCOPED_USE_VERSION || error("Unknown scoped checkpoint protocol")
+    fields=scoped>0 ? (scoped_use_version=scoped,) : (;)
+    return (;fields...,track_source_prefix=true,enforce_ordinary_closure=!frozen,
         session_digest=response_digest(session),
         diagnosis_version=get(session,"self_diagnosis_version",0),
         preservation_feedback_version=get(session,"preservation_feedback_version",0),
@@ -1577,6 +1581,15 @@ function recover_session_watermarks!(store,sources,config,session,frozen)
     track_source_prefix=protocol.track_source_prefix
     verify_cognitive_decision(store,ticket;verify_storage=true)
     entry = only(s for s in sources if s.event["event_id"] == saved.manifest["event"])
+    if get(protocol,:scoped_use_version,0)==SCOPED_USE_VERSION
+        verify_scoped_prefix(store,state,sources,entry.event["sequence"];frozen)
+        if !isnothing(ticket) && ticket.kind!=:reset
+            record=ticket.decision_record
+            get(record,"scoped_use_version",0)==SCOPED_USE_VERSION || error("Missing scoped ticket")
+            scoped_prior_reads(state.knowledge.dependencies,record["scoped_uses"])==get(record,"scoped_history",NamedTuple[]) ||
+                error("Restored readers differ from the original dispatch")
+        end
+    end
     length(saved.remaining) <= 1 || error("Missing frozen decisions in cognitive journal")
     responses = ResponseLearning()
     commands = records(store,"commands")

@@ -26,6 +26,18 @@ root = normpath(joinpath(@__DIR__, "../.."))
                 @test_throws ArgumentError load_run_config(path)
             end
         end
+        selector="9/"*repeat("a",64)
+        for (value,additional,valid) in ((selector,"max_ordinary_actions=10",true),
+                (selector,"",false),(selector,"max_ordinary_actions=10\nwithdraw_click_sequence=9",false),
+                (selector,"max_ordinary_actions=10\nfrozen_evaluation=true",false),
+                ("9/abc","max_ordinary_actions=10",false))
+            write(path,replace(active,"[execution]"=>"[execution]\nwithdraw_scoped_use=\"$value\"\n$additional"))
+            if valid
+                @test load_run_config(path).execution["withdraw_scoped_use"]==value
+            else
+                @test_throws ArgumentError load_run_config(path)
+            end
+        end
         for hint in (0, 1342177280)
             write(path,replace(base,"[execution]"=>"[execution]\nsolver_heap_hint_bytes = $hint"))
             if hint==0

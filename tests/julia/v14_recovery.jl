@@ -32,7 +32,12 @@ function science(state)
     models = Dict(k=>(;version=c.version, reads=Set(c.witnesses), tested=c.checked,
         accepted=c.confirmed_contexts, rejected=c.contradicted_contexts)
         for (k,c) in state.relations.transitions.candidates)
+    index=state.knowledge.dependencies
+    scoped=Dict(id=>owner for (id,owner) in index.owners if startswith(id,"scoped-"))
+    live=Dict(k=>T.current_scoped_claim(index,v.origin.scope) for (k,v) in scoped if v.origin.kind==:scoped_claim)
     return (;history=state.history, completed=copy(state.service.receipts), round=state.service.number,
+        scoped,live,queue=copy(state.knowledge.constructions.queue),pending=state.service.pending,
+        generator=copy(state.generator),
         ready=state.service.remaining, blocked=state.service.blocked, trials=Set(keys(state.knowledge.observations)),
         arena=[T.relation_ref(row) for row in state.relations.samples], models,
         search=Dict(k=>recovery_snapshot(f) for (k,f) in state.relations.transitions.frontiers),
@@ -127,6 +132,7 @@ function exercise_recovery(public,output)
     @test first.state.knowledge.dependencies.invalid==reference.knowledge.dependencies.invalid
     check_recovery_state(first.state,reference,replica,events,build)
     actual = T.read_json(checked)
+    @test get(actual,"scoped_settlement",nothing)==get(expected_check,"scoped_settlement",nothing)
     for key in ("event_ref","effect_query_checks","assessments","revisions","public_relation_feedback",
             "program","effect_comparison","repeat_confirmation","coverage")
         @test actual[key] == expected_check[key]

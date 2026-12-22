@@ -217,7 +217,7 @@ function scoped_revision(scope,judgment,facts)
         since=first_fact.sequence,cause,wake=cause==:counterexample ? :new_before_attribute : :new_confirmation_group)
 end
 
-function publish_scoped_facts!(knowledge,rows)
+function publish_scoped_facts!(knowledge,rows;withdraw=nothing)
     index=knowledge.dependencies
     grouped=Dict{String,Vector{NamedTuple}}()
     for row in rows
@@ -239,6 +239,10 @@ function publish_scoped_facts!(knowledge,rows)
         row=unique_rows[id]
         haskey(index.owners,id) && continue
         write_construction_owner!(knowledge,id,(;kind=:scoped_fact,row.fact);reads=row.reads)
+    end
+    if !isnothing(withdraw)
+        haskey(unique_rows,withdraw) || error("Cannot withdraw a different scoped intervention")
+        invalidate_dependents!(index,[withdraw])
     end
     updates=NamedTuple[]
     for scope in sort!(collect(keys(grouped)))
@@ -269,7 +273,7 @@ function publish_scoped_facts!(knowledge,rows)
 end
 
 function settle_scoped_uses!(knowledge,decision,contracts,claims,checks,event,groups,settlement,controls,components;
-                             learn=true,consumers=())
+                             learn=true,consumers=(),withdrawal=nothing)
     frozen=decision["scoped_uses"]
     expected=scoped_services(contracts,decision["adopted_proofs"])
     expected==frozen.services || error("Scoped receipt changed the original service list")
@@ -330,8 +334,16 @@ function settle_scoped_uses!(knowledge,decision,contracts,claims,checks,event,gr
         end
     end
     facts=[w.fact for w in work]
+    selector=scoped_withdrawal(withdrawal)
+    withdraw=nothing
+    if !isnothing(selector) && sequence==selector.sequence
+        learn || error("Frozen session cannot withdraw a use")
+        any(e->e.id==selector.use,frozen.constructed) || error("No matching scoped use on this receipt")
+        withdraw=scoped_fact_key(ref,selector.use)
+    end
     if !isnothing(prior)
         supplied=prior.origin.result
+        get(supplied,:withdraw,nothing)==withdraw || error("Scoped withdrawal changed during recovery")
         supplied.services==services && supplied.facts==facts || error("Changed result for a settled scoped intervention")
         for row in work
             source=index.owners[row.fact.id]
@@ -339,12 +351,146 @@ function settle_scoped_uses!(knowledge,decision,contracts,claims,checks,event,gr
         end
         return supplied
     end
-    updates=learn ? publish_scoped_facts!(knowledge,work) : NamedTuple[]
+    updates=learn ? publish_scoped_facts!(knowledge,work;withdraw) : NamedTuple[]
     result=(;root,services,facts,updates)
+    isnothing(withdraw) || (result=merge(result,(;withdraw)))
     if learn
         origin=(;kind=:scoped_event,root,sequence,event=ref,dispatch=response_digest(frozen),result)
         write_construction_owner!(knowledge,root_key,origin;reads=[ref])
         write_construction_owner!(knowledge,"scoped-receipt/"*ref,(;kind=:scoped_receipt,sequence);reads=[root_key])
     end
     return result
+end
+
+# Reuse is proved only for an actual frozen reader with a surviving source.
+# Opening an alternative or comparing a candidate does not count.
+function scoped_prior_reads(index,frozen)
+    rows=NamedTuple[]
+    isempty(frozen.constructed) && return rows
+    for scope in sort!(unique([r.scope for r in frozen.constructed]))
+        owner=get(index.owners,scoped_claim_key(scope),nothing)
+        isnothing(owner) && continue
+        sources=[id for id in owner.origin.facts if id ∉ index.invalid]
+        result=reduce_scoped_facts(index.owners[id].origin.fact for id in sources)
+        push!(rows,(;scope,sources,result.status))
+    end
+    return rows
+end
+
+function attach_scoped_history!(decision,index)
+    prior=scoped_prior_reads(index,decision["scoped_uses"])
+    isempty(prior) || (decision["scoped_history"]=prior)
+    return decision
+end
+
+function scoped_withdrawal(selector)
+    isnothing(selector) && return nothing
+    selector isa String || throw(ArgumentError("Expected scoped sequence and use ID"))
+    value=match(r"^([1-9][0-9]*)/([0-9a-f]{64})\z",selector)
+    isnothing(value) && throw(ArgumentError("Invalid scoped withdrawal"))
+    seq=tryparse(Int,value.captures[1])
+    isnothing(seq) && throw(ArgumentError("Invalid scoped withdrawal sequence"))
+    return (;sequence=seq,use=String(value.captures[2]))
+end
+
+# A snapshot is only a shortcut to the confirmed public prefix. Reopen all
+# referenced original receipts on recovery, never on the ordinary hot path.
+function check_scoped_dispatch(record,ticket)
+    version=get(record,"scoped_use_version",0)
+    version isa Int && version in 0:SCOPED_USE_VERSION &&
+        get(ticket,"scoped_use_version",0)===version || error("Scoped dispatch protocol changed")
+    for key in ("scoped_uses","scoped_history","construction_use_lineage")
+        key=="construction_use_lineage" && version==0 && continue
+        haskey(record,key)==haskey(ticket,key) || error("Lost frozen field $key")
+        haskey(ticket,key) || continue
+        parse_json(JSON.json(ticket[key]))==record[key] || error("Changed frozen field $key")
+    end
+    (version>0)==haskey(ticket,"scoped_uses") || error("Missing or unversioned scoped dispatch")
+    return version
+end
+
+function verify_scoped_prefix(store,state,sources,through;frozen)
+    index=state.knowledge.dependencies
+    events=Set{String}()
+    expected=Set{String}()
+    counts=Dict{String,Int}()
+    for row in sources
+        event=row.event
+        sequence=event["sequence"]
+        sequence>through && break
+        event["action"]["id"]==0 && continue
+        ref=event["event_id"]
+        ref ∉ events || error("Repeated service on recovery")
+        push!(events,ref)
+        name=event["command_ref"]*".json"
+        path=store_path(store,"decisions",name)
+        content_hash_file(path)==event["dispatch"]["decision_sha256"] || error("Recovered decision seal changed")
+        decision=read_json(path)
+        get(decision,"scoped_use_version",0)===SCOPED_USE_VERSION || error("Different scoped decision protocol")
+        recorded=read_json(store_path(store,"checks",name))
+        check=recorded["scoped_settlement"]
+        closure=state.intervention_closure
+        final=get(closure.verdicts,ref,nothing)
+        if !isnothing(final)
+            proof=parse_json(String(read_blob(store,final.proof)))
+            proof["check"]==content_hash_file(store_path(store,"checks",name)) &&
+                proof["decision"]==event["dispatch"]["decision_sha256"] &&
+                proof["scoped"]==parse_json(JSON.json(scoped_verdict(check,event))) ||
+                error("Scoped verdict lost its original paid receipt")
+        else
+            haskey(closure.unfinished,ref) || error("Scoped intervention lost both work and verdict")
+        end
+        root=scoped_event_root(event)
+        recorded["event_ref"]==ref && check["root"]==root || error("Recovered another intervention")
+        frozen && continue
+        root_id=scoped_root_key(sequence)
+        receipt_id="scoped-receipt/"*ref
+        push!(expected,root_id,receipt_id)
+        link=index.owners[receipt_id]
+        link.origin.sequence==sequence && link.reads==[root_id] || error("Receipt sequence changed in storage")
+        entry=index.owners[root_id]
+        r=entry.origin
+        r.sequence==sequence && r.event==ref && r.root==root && entry.reads==[ref] &&
+            r.dispatch==response_digest(decision["scoped_uses"]) &&
+            parse_json(JSON.json(r.result))==check || error("Restored scoped settlement disagrees with the original")
+        for fact in r.result.facts
+            fact.id ∉ expected || error("Duplicate restored scope")
+            push!(expected,fact.id)
+            owner=index.owners[fact.id]
+            owner.origin.fact==fact && ref in owner.reads && fact.proof in owner.reads &&
+                all(input->fact.id in get(index.readers,input,()),owner.reads) ||
+                error("Incomplete restored scoped dependencies")
+            key=scoped_claim_key(fact.scope)
+            push!(expected,key)
+            fact.id in index.owners[key].origin.facts || error("Omitted restored scoped fact")
+            counts[key]=get(counts,key,0)+1
+        end
+    end
+    events==state.service.receipts || error("Service receipts differ from the restored prefix")
+    for (id,owner) in index.owners
+        kind=get(owner.origin,:kind,nothing)
+        kind in (:scoped_event,:scoped_receipt,:scoped_claim,:scoped_fact) || continue
+        id in expected || error("Foreign scoped receipt in checkpoint")
+        if kind==:scoped_claim
+            length(owner.origin.facts)==counts[id] && allunique(owner.origin.facts) ||
+                error("Unexpected proof in restored claim")
+        end
+    end
+    return length(events)
+end
+
+# Bind the classification and consumer chain to the original service and
+# independent confirmation groups. An observation alone conveys no gain.
+function scoped_verdict(settlement,event)
+    isnothing(settlement) && return nothing
+    root=scoped_event_root(event)
+    response_field(settlement,:root)==root || error("Wrong scoped verdict root")
+    updates=response_field(settlement,:updates)
+    facts=response_field(settlement,:facts)
+    scopes=sort!(unique([response_field(f,:scope) for f in facts]))
+    statuses=Set(string(response_field(response_field(u,:judgment),:status)) for u in updates)
+    classification=isempty(facts) ? :no_constructed_use : isempty(updates) ? :frozen_read :
+        !isdisjoint(statuses,("conflict","refuted")) ? :requires_revision :
+        "supported" in statuses ? :published : :unresolved
+    return (;root,scopes,classification,settlement=semantic_hash(parse_json(JSON.json(settlement))))
 end

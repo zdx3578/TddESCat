@@ -899,7 +899,8 @@ function intervention_fit(check,claims,proofs,choice,contracts,event;frozen,comp
                 row.before_ref==reading.before || error("Output observation gain differs from its checked receipt")
         end
     end
-    return (;roots,required_endpoints,control=confirmed_control_outputs(check,proofs,choice,endpoints),
+    scoped=scoped_verdict(get(check,"scoped_settlement",nothing),event)
+    return (;roots,required_endpoints,scoped,control=confirmed_control_outputs(check,proofs,choice,endpoints),
         history_gain,endpoint_gains,context_gain,binding_gain,circuit_gain,circuit_effect_gain,circuit_output_gain,program_interface_gain,
         joint_output_gains,output_observation_gains,learning_primary=compact,learning_changes,
         window_request_feedback=summarize_window_request_feedback(check))
@@ -1122,6 +1123,11 @@ function adjudicate_intervention!(store,state,event,work;advance=()->nothing,opt
     proof = (;event=ref,stage="event_fit",verdict,necessary_complete=true,
         work.source,
         control,roots,repairs,history_gain,endpoint_gains,context_gain,frozen=work.frozen,decision=work.ticket.decision_sha256,check)
+    scoped=get(fit,:scoped,nothing)
+    if !isnothing(scoped)
+        scoped.root==scoped_event_root(event) || error("Adjudication changed the original intervention")
+        proof=merge(proof,(;scoped))
+    end
     hasproperty(fit,:window_request_feedback) && (proof=merge(proof,(;fit.window_request_feedback)))
     isnothing(learning) || (proof=merge(proof,(;learning)))
     isnothing(binding_gain) || (proof=merge(proof,(;binding_gain)))

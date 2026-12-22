@@ -97,6 +97,69 @@ end
     @test T.scoped_qualified(knowledge.dependencies,merge(query,(qualification_origin=(question="task",evidence="proof-2"),)))
     @test T.current_scoped_claim(snapshot.dependencies,scoped.scope).proofs==["proof-1","proof-2"]
     next_event=merge(event,Dict("event_id"=>"z","sequence"=>7))
+    prior=T.scoped_prior_reads(snapshot.dependencies,reading)
+    @test length(prior)==3 && all(r->length(r.sources)==2,prior)
+    @test isempty(T.scoped_prior_reads(T.DependencyIndex(),reading))
+    @test T.attach_scoped_history!(copy(decision),snapshot.dependencies)["scoped_history"]==prior
+    selected=only(e for e in reading.constructed if e.proof=="proof-1" && e.purpose=="prediction")
+    @test T.scoped_withdrawal("3/"*selected.id)==(sequence=3,use=selected.id)
+    @test_throws ArgumentError T.scoped_withdrawal("3/"*selected.id*"f")
+    @test_throws ArgumentError T.scoped_withdrawal("0/"*selected.id)
+    unlicensed=T.OnlineKnowledge()
+    function shifted(k,selector)
+        T.settle_scoped_uses!(k,decision,[contract],[query],[check],event,groups,settlement,
+            Dict("one"=>answer),[component];withdrawal=selector)
+    end
+    changed=shifted(unlicensed,"3/"*selected.id)
+    @test changed.facts==first_read.facts && changed.withdraw==scoped.id
+    @test_throws ErrorException shifted(unlicensed,nothing)
+    @test shifted(unlicensed,"3/"*selected.id)==changed
+    @test T.current_scoped_claim(unlicensed.dependencies,scoped.scope).proofs==["proof-2"]
+    @test T.current_scoped_claim(snapshot.dependencies,scoped.scope).proofs==["proof-1","proof-2"]
+    @test T.scoped_prior_reads(unlicensed.dependencies,reading)!=prior
+    @test count(r->r.id in unlicensed.dependencies.invalid,first_read.facts)==1
+    @test shifted(T.OnlineKnowledge(),"5/"*selected.id)==first_read
+    @test_throws ErrorException shifted(T.OnlineKnowledge(),"3/"*repeat("e",64))
+    verdict=T.scoped_verdict(first_read,event)
+    @test verdict.classification==:requires_revision
+    @test T.scoped_verdict(T.parse_json(T.JSON.json(first_read)),event)==verdict
+    @test_throws ErrorException T.scoped_verdict(first_read,next_event)
+    public_record=T.parse_json(T.JSON.json(decision))
+    @test T.check_scoped_dispatch(public_record,decision)==2
+    @test_throws ErrorException T.check_scoped_dispatch(public_record,delete!(copy(decision),"scoped_uses"))
+    @test_throws ErrorException T.check_scoped_dispatch(public_record,merge(decision,Dict("scoped_use_version"=>1)))
+    @test_throws ErrorException T.check_scoped_dispatch(public_record,merge(decision,Dict("scoped_history"=>prior)))
+    reopened=T.unpack_cognition(T.parse_json(T.JSON.json(T.pack_cognition(unlicensed.dependencies))))
+    @test T.scoped_prior_reads(reopened,reading)==T.scoped_prior_reads(unlicensed.dependencies,reading)
+    @test T.current_scoped_claim(reopened,scoped.scope).proofs==["proof-2"]
+    mktempdir() do base
+        T.with_run(joinpath(base,"record")) do store
+            name="c000000003.json"
+            dp=T.store_path(store,"decisions",name)
+            cp=T.store_path(store,"checks",name)
+            T.atomic_json(dp,decision)
+            seal=Dict("decision_sha256"=>T.content_hash_file(dp))
+            paid=merge(event,Dict("command_ref"=>"c000000003","dispatch"=>seal))
+            k=T.OnlineKnowledge()
+            evidence=confirm(k,paid,answer,component,[check])
+            T.atomic_json(cp,Dict("event_ref"=>"a","scoped_settlement"=>evidence))
+            closure=(verdicts=Dict{String,Any}(),unfinished=Dict("a"=>true))
+            state=(knowledge=k,service=(receipts=Set(["a"]),),intervention_closure=closure)
+            sources=[(;event=paid)]
+            verify()=T.verify_scoped_prefix(store,state,sources,3;frozen=false)
+            @test verify()==1
+            proof=(;check=T.content_hash_file(cp),decision=seal["decision_sha256"],scoped=T.scoped_verdict(evidence,paid))
+            closure.verdicts["a"]=(proof=T.write_blob(store,codeunits(T.JSON.json(proof))),)
+            empty!(closure.unfinished)
+            @test verify()==1
+            @test_throws ErrorException T.verify_scoped_prefix(store,state,[sources;sources],3;frozen=false)
+            delete!(k.dependencies.readers["a"],scoped.id)
+            @test_throws ErrorException verify()
+            push!(k.dependencies.readers["a"],scoped.id)
+            T.atomic_json(cp,Dict("event_ref"=>"a","scoped_settlement"=>first_read))
+            @test_throws ErrorException verify()
+        end
+    end
     second_read=confirm(snapshot,next_event,merge(answer,(event="z",status=:supported)),
         merge(component,(event="z",continuation_status=:pending)),[merge(check,(event="z",status=:refuted))])
     @test !T.scoped_qualified(snapshot.dependencies,query)
@@ -120,6 +183,6 @@ end
     @test all(r->!r.eligible,dependent.facts) && all(r->r.judgment.status==:unresolved,dependent.updates)
     if haskey(ENV,"TDDE_SCOPED_EXAMPLE")
         T.atomic_json(ENV["TDDE_SCOPED_EXAMPLE"],(;query,action,contract,adopted,reading,event,check,answer,component,
-            settlement,groups,first_read,next_event,second_read))
+            settlement,groups,first_read,next_event,second_read,prior,verdict,changed,selected))
     end
 end
