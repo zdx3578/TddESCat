@@ -298,7 +298,7 @@ def summarize(public, *, diagnostic=None):
         contrast = contrasts.observe(event, prior, response)
         if not action["id"]:
             if effects:
-                effects.replay.reset(prior, response)
+                effects.replay.reset(prior, response, event)
             prior = response
             continue
         name = event["command_ref"] + ".json"

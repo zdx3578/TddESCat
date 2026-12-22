@@ -13659,7 +13659,7 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
                 attempt = public / "attempts" / (command + ".json")
                 stopped = json.loads(attempt.read_bytes()) if attempt.exists() else {}
                 scoped_audit.reset(event, stopped.get("goal_interruption"), stopped.get("motion_interruption"))
-            response_operator.reset(previous[1] if previous else None, response)
+            response_operator.reset(previous[1] if previous else None, response, event)
             contact_history.reset()
             stationary.reset(previous[1] if previous else None, response)
             producer_audit.reset()

@@ -1469,6 +1469,7 @@ function verify_cognitive_decision(store,ticket;verify_storage=false)
                 compute_digest(get(record,"timing_effects",nothing))==
                 response_digest(get(ticket.decision_record,"timing_effects",nothing)) ||
                 error("Changed frozen timing rivals")
+            haskey(record,"timing_effects") && verify_timing_initial(store,ticket.decision_record["timing_effects"])
             haskey(record,"timing_experiment")==haskey(ticket.decision_record,"timing_experiment") &&
                 compute_digest(get(record,"timing_experiment",nothing))==
                 response_digest(get(ticket.decision_record,"timing_experiment",nothing)) ||
@@ -1611,6 +1612,11 @@ function cognitive_run_protocol(session,frozen)
     timing===0 || (timing===TIMING_EFFECT_VERSION && get(session,"response_operator_version",0)===RESPONSE_OPERATOR_VERSION) ||
         error("Unknown timing protocol")
     timing>0 && (fields=merge(fields,(timing_effect_version=timing,)))
+    if haskey(session,"timing_origin_version")
+        origin=session["timing_origin_version"]
+        origin===TIMING_ORIGIN_VERSION && timing===1 || error("Invalid timing origin protocol")
+        fields=merge(fields,(timing_origin_version=origin,))
+    end
     if haskey(session,"timing_probe_version")
         probe=session["timing_probe_version"]
         probe===get(session,"primitive_probe_version",nothing) && (probe===0 ||
@@ -1650,6 +1656,8 @@ function checked_recovery_protocol(session,run,frozen)
         error("Missing or changed timing protocol")
     get(run,:timing_probe_version,nothing)===get(expected,:timing_probe_version,nothing) ||
         error("Missing or changed timing probe protocol")
+    get(run,:timing_origin_version,nothing)===get(expected,:timing_origin_version,nothing) ||
+        error("Missing or changed timing origin protocol")
     get(run,:motion_application_version,0)===get(expected,:motion_application_version,0) ||
         error("Missing or changed applied motion protocol")
     for (field,value) in pairs(expected)
@@ -1715,6 +1723,8 @@ function recover_session_watermarks!(store,sources,config,session,frozen)
             haskey(record,"timing_effects")==(
                 get(protocol,:timing_effect_version,0)===1 && haskey(record,"response_operator")) ||
                 error("Missing or unexpected timing ticket")
+            !haskey(record,"timing_effects") || hasproperty(record["timing_effects"],:initial)==
+                (get(protocol,:timing_origin_version,0)===1) || error("Missing or unexpected timing origin")
             !haskey(record,"timing_experiment") || (get(protocol,:timing_probe_version,0)===1 &&
                 haskey(record,"timing_effects")) || error("Unexpected timing experiment")
             get(record,"receipt_guard_version",0)===get(protocol,:receipt_guard_version,0) ||

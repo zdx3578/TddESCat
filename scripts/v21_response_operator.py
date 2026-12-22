@@ -350,7 +350,9 @@ def forecast(history, before, screen, command, *, route=True, contacts=True, com
     rows = [row for row in history if row[1] == command and 1 <= command[0] <= 6]
     parts = primary_parts(history, rows, screen, route, version)
     if timing is not None:
-        timing.extend(parts)
+        # Contact guards can revise a part in place after the raw
+        # hypotheses have been sealed. Keep only the original operands.
+        timing.extend(dict(mode=p["mode"], writes=tuple(tuple(w) for w in p["writes"])) for p in parts)
     extra = clocks.extend(parts, history, screen, command, spatial=version >= 4, integral=version >= 7,
                           rank_duration=rank_duration,
                           legacy_scope=version < 42 or not domains or bool(rows), exact=version >= 48) if version >= 2 else {}
@@ -452,8 +454,12 @@ class OperatorAudit:
         self.precedent = None
         from scripts.v21_timing_effects import TimingAudit
         self.timing = TimingAudit()
+        self.last_reset = None
+        self.groups = None
+        self.commands = {}
 
-    def reset(self, prior, response):
+    def reset(self, prior, response, event=None):
+        self.last_reset = event
         # Mirrors the public failure/level boundary in OnlineSession.
         # A voluntary same-level retry breaks the image trace but does not
         # release pending primitives. Retain committed advancement guides.
@@ -471,6 +477,18 @@ class OperatorAudit:
             require(type(version) is int and 1 <= version <= 50, "Invalid response operator version")
         required = version is not None and "query_batch" in decision and not decision["query_batch"]["transfer"]
         timing = self.timing.inputs(session, decision, check, required, version)
+        # Secondary readers (native reports and recorded domain audits)
+        # do not have the main verifier's group table. Rebuild it from
+        # the complete sequence, including the non-forecasting commands.
+        if groups is None and session.get("timing_effect_version"):
+            from scripts.v14_effect_alternatives import confirmation_groups, record_confirmation_group
+            if self.groups is None:
+                self.groups = confirmation_groups(session)
+            ref = event["event_id"]
+            require(ref not in self.commands, "A timing intervention was read twice")
+            record_confirmation_group(self.groups, event, decision, check, self.commands.__getitem__)
+            self.commands[ref] = (dict(action=dict(event["action"])),)
+            groups = self.groups
         require((key in decision) == required and (key in check) == required, "Missing or unbound response operator")
         if version is None or self.history and self.history[-1][0] != event["before_ref"]:
             self.history.clear()
@@ -493,7 +511,8 @@ class OperatorAudit:
             hypothesis = forecast(self.history, event["before_ref"], current, command, version=version,
                                   domain_excluded=self.domain_excluded, timing=timing)
             if timing is not None:
-                self.timing.verify(self.history, current, timing, command, decision, check, event, prior, response, groups)
+                self.timing.verify(self.history, current, timing, command, decision, check, event, prior, response,
+                                   groups, origins=session.get("timing_origin_version") == 1)
             require(encoded(hypothesis) == encoded(decision[key]), "Changed response operator or historical reads")
             require(encoded(settle(hypothesis, event, prior, response)) == encoded(check[key]),
                     "Wrong response effect, boundary or support")
@@ -530,6 +549,9 @@ class OperatorAudit:
                         after.branch_frames = response["frame"]
             if session.get("timing_effect_version"):
                 current.origin = event["before_ref"]
+                if session.get("timing_origin_version"):
+                    from scripts.v21_timing_effects import reset_condition
+                    current.initial = reset_condition(self.last_reset, event, prior)
             self.history.append((event["event_id"], command, current, after))
             # Independently use confirmed sequence numbers, never the solver's selected sources.
             if (command[0] == 6 and "withdraw_click_sequence" in session

@@ -13,9 +13,10 @@ from scripts.v21_receipt_dimensions import encoded
 from scripts.v21_response_clocks import trace
 from scripts.v21_response_operator import Screen
 from scripts.v21_timing_probes import context, settle, opportunities
+from scripts.v21_timing_effects import reset_condition
 
 
-def replay(public, report):
+def replay(public, report, *, origins=False):
     history = []
     previous = None
     received = {}
@@ -43,6 +44,10 @@ def replay(public, report):
             row = next(rows, None)
             wanted = dict(sequence=event["sequence"], before=event["before_ref"], action=action,
                           menu=menu, options=options)
+            if origins:
+                source = previous[0]
+                screen.initial = reset_condition(source if source["action"]["id"] == 0 else None, event, prior)
+                wanted["initial"] = history[0][2].initial if history else None
             require(row and encoded(wanted) == encoded({k: v for k, v in row.items() if k != "judgment"}),
                     "Temporal options changed before a response")
         response = public_response(public, event)
@@ -55,11 +60,12 @@ def replay(public, report):
             judgment = None
             if action["id"] in options:
                 ticket = dict(primary=False, question="replay", test=options[action["id"]])
-                judgment = settle(ticket, event, prior, response, groups)
+                judgment = settle(ticket, event, prior, response, groups, initial=wanted.get("initial", ...))
             require("judgment" in row and encoded(judgment) == encoded(row["judgment"]), "Unissued or altered outcome")
             if options:
                 checked.append((event["sequence"], sorted(options.keys()-sweeps.keys()), action["id"],
-                                (judgment or {}).get("matches"), (judgment or {}).get("origin")))
+                                (judgment or {}).get("matches"), (judgment or {}).get("origin"),
+                                (judgment or {}).get("intervention"), (judgment or {}).get("conditional_excluded")))
             if continuous_history(event, prior, response):
                 after = Screen(response["frame"][-1])
                 after.timing = len(response["frame"]) > 1
@@ -77,5 +83,7 @@ def replay(public, report):
 
 
 if __name__ == "__main__":
-    for directory, item in zip(sys.argv[2:], json.loads(Path(sys.argv[1]).read_bytes()), strict=True):
-        print(Path(directory).name, replay(Path(directory), item))
+    origins = sys.argv[1] == "--check-reset"
+    args = sys.argv[2:] if origins else sys.argv[1:]
+    for directory, item in zip(args[1:], json.loads(Path(args[0]).read_bytes()), strict=True):
+        print(Path(directory).name, replay(Path(directory), item, origins=origins))

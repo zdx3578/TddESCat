@@ -106,12 +106,37 @@ def compare(predictions, observed):
     return dict(observed=len(observed), unexplained=len(unknown), scores=scores, pairs=pairs)
 
 
+def reset_condition(reset, event, prior):
+    """Only the confirmed first picture of a continuous segment may condition its intervened samples."""
+    if not reset or event["before_ref"] != reset["event_id"]:
+        return None
+    if not (type(reset["action"]["id"]) is int and type(event["action"]["id"]) is int
+            and reset["action"] == {"id": 0} and reset["completion"] == event["completion"] == "confirmed"
+            and reset["sequence"] < event["sequence"] and event["action"]["id"] in range(1, 7)
+            and reset["version_refs"]["game"] == prior["game_id"] == event["version_refs"]["game"]
+            and reset["intervention_group"] == prior["guid"] == event["intervention_group"]):
+        raise ValueError("Invalid timing RESET evidence")
+    return dict(event=reset["event_id"], child=event["event_id"], sequence=reset["sequence"],
+                request=reset["request_sha256"], response=reset["response_blob"])
+
+
+def interventions(known, ref, sources, initial):
+    if initial and sources and sources[0] == initial["event"] and known.get(initial["event"]) is None:
+        if (ref == sources[0] or len(sources) < 2 or sources[1] != initial["child"]
+                or sources.count(initial["event"]) != 1):
+            raise ValueError("Changed first timing intervention")
+        sources = sources[1:]
+    return source_assessment(known, ref, sources)["source_status"]
+
+
 def settle(ticket, event, prior, response, groups):
     ref = event["event_id"]
     models = [ticket[k] for k in NAMES]
     known = ConfirmationGroups(groups or {})
     origins = [source_assessment(known, ref, m["sources"])["source_status"] for m in models]
     report = dict(event=ref, origins=origins, control=False)
+    if "initial" in ticket:
+        report["interventions"] = [interventions(known, ref, m["sources"], ticket["initial"]) for m in models]
     old = prior["frame"][-1]
     frames = response["frame"]
     if (not frames or receipt_boundary(event, prior, response) != "continuous" or
@@ -139,15 +164,22 @@ class TimingAudit:
         version = session.get("timing_effect_version", 0)
         if type(version) is not int or version not in (0, 1) or version and operator != 50:
             raise ValueError("Invalid timing effect protocol")
+        if "timing_origin_version" in session:
+            v = session["timing_origin_version"]
+            if type(v) is not int or v != 1 or version != 1:
+                raise ValueError("Invalid timing origin protocol")
         enabled = bool(version and required)
         if ("timing_effects" in decision) != enabled or ("timing_effects" in check) != enabled:
             raise ValueError("Missing or unrequested timing hypotheses")
         return [] if enabled else None
 
-    def verify(self, history, current, parts, command, decision, check, event, prior, response, groups):
+    def verify(self, history, current, parts, command, decision, check, event, prior, response, groups,
+               *, origins=False):
         from scripts.v21_response_operator import encoded
 
         ticket = forecast(history, current, command, event["before_ref"], parts)
+        if origins:
+            ticket["initial"] = history[0][2].initial if history and command[0] in range(1, 7) else None
         if encoded(ticket) != encoded(decision["timing_effects"]):
             raise ValueError("Timing hypotheses differ from the frozen public prefix")
         actual = settle(ticket, event, prior, response, groups)
@@ -162,6 +194,8 @@ class TimingAudit:
             score = actual["endpoint"]["scores"][i]
             if score is not None:
                 m[actual["origins"][i]] += 1
+                if "interventions" in actual:
+                    m["intervention_" + actual["interventions"][i]] += 1
                 m["duration_unresolved"] += any(p["scores"][i] is None for p in actual["phases"])
         for p in actual["phases"]:
             self.counts["windows"] += 1

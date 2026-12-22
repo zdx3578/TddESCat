@@ -97,7 +97,7 @@ def recorded(public, limit):
     indices = defaultdict(list)
     for step, segment, event, prior, response, decision, check in confirmed(public, limit):
         if not decision:
-            history.reset(prior, response)
+            history.reset(prior, response, event)
             continue
         history.verify(session, decision, check, event, prior, response)
         j = check.get("operator_judgment")

@@ -114,7 +114,7 @@ def simulate(public, limit, targets, replay, *, menu=None):
     branch = stop = release = None
     for step, segment, event, prior, response, decision, check in confirmed(public, limit):
         if not decision:
-            audit.reset(prior, response)
+            audit.reset(prior, response, event)
             for records in rows.values():
                 records.clear()
             continue

@@ -101,13 +101,17 @@ function timing_experiment(offers,choice,served)
     return isempty(matched) ? nothing : only(matched)
 end
 
-function settle_timing_experiment(ticket,event,pattern,before,after,groups)
+function settle_timing_experiment(ticket,event,pattern,before,after,groups;initial=missing)
     test=ticket.test
     event["before_ref"]==test.before==pattern.before && event["event_id"]==pattern.event &&
         event["action"]==Dict("id"=>test.id) && action_key(before.action)==test.previous ||
         error("Timing contrast moved to a new trigger")
     independence=assess_source_independence(groups,pattern.event,test.reads)
     base=(;event=pattern.event,ticket.question,ticket.primary,control=false,origin=string(independence.status))
+    if !ismissing(initial)
+        intervention=timing_interventions(groups,pattern.event,test.reads,initial)
+        base=merge(base,(;intervention,conditional_excluded=String[]))
+    end
     pattern.boundary==:continuous && length(pattern.windows)==1 && only(pattern.windows).alignment==:aligned ||
         return (;base...,status="unread",matches=String[],excluded=String[],comparison=nothing)
     clock=timing_set(test.clock.writes)
@@ -122,5 +126,8 @@ function settle_timing_experiment(ticket,event,pattern,before,after,groups)
     # the observed difference without eliminating a temporal candidate.
     tested=issubset(clock,actual) && independence.status==:separate
     excluded=tested ? setdiff(collect(models),matches) : String[]
+    if !ismissing(initial) && base.intervention=="separate" && issubset(clock,actual)
+        append!(base.conditional_excluded,setdiff(collect(models),matches))
+    end
     return (;base...,status="measured",matches,excluded,comparison)
 end

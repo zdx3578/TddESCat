@@ -7,7 +7,7 @@ Base.Experimental.@compiler_options infer=false optimize=0
 using ..TddESCat: blocked_goal_reason, register_dispatch!, seal_dispatch_inventory!, read_repaint_precedent, click_withdrawal, cognitive_run_protocol, cognitive_run_record
 using ..TddESCat: project_operator, projection_modifier, regulate_operator, ProjectionCache
 using ..TddESCat: regulation_research, regulation_offer, regulation_intervention
-using ..TddESCat: OperatorMonitor, paired_operator_judgment, primitive_experiments, bind_operator_probes!, timing_experiment, OPERATOR_MONITOR_VERSION
+using ..TddESCat: OperatorMonitor, paired_operator_judgment, primitive_experiments, bind_operator_probes!, timing_experiment, timing_initial, OPERATOR_MONITOR_VERSION
 using ..TddESCat: bind_slot_probes!, SLOT_PROBE_VERSION, bind_pulse_probes!, bind_guide_probes!, PERMUTATION_PLAN_VERSION
 using ..TddESCat: TEMPORAL_INPUT_VERSION, NUMERIC_HISTORY_VERSION, METER_GOAL_VERSION
 using ..TddESCat: ENDPOINT_HISTORY_VERSION, PREFIX_HISTORY_VERSION, register_click_query!, freeze_receipt_dimensions, measured_response_operator, RESPONSE_OPERATOR_VERSION, slot_source_seal, slot_route_sources, QUERY_ROLE_VERSION, query_batch, query_experiments!, query_requires_endpoint, freeze_query_batch, ACTIVE_EXECUTION, ExecutionTrace, execution_stage!,
@@ -1952,8 +1952,10 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
                         get(session_contract,"withdraw_click_sequence",nothing))
                     previous_repaint=ref->read_repaint_precedent(rec.store,ref)
                     timing=get(session_contract,"timing_effect_version",0)===1 ? Ref{Any}() : nothing
+                    initial_reader=get(session_contract,"timing_origin_version",0)===1 ?
+                        s->timing_initial(rec.store,s.before_id,s.event_id;frame=s.before) : nothing
                     decision_record["response_operator"]=measured_response_operator(knowledge.trials,
-                        rec.before_ref,last(obs.frames),item.action,operator_index;previous_repaint,domain_excluded,timing)
+                        rec.before_ref,last(obs.frames),item.action,operator_index;previous_repaint,domain_excluded,timing,initial_reader)
                     isnothing(timing) || (decision_record["timing_effects"]=timing[])
                     if !isnothing(primitive_menu) && primitive_menu.version==2
                         test=timing_experiment(arbitration.candidates,arbitration.choice,arbitration.served)

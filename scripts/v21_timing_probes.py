@@ -5,7 +5,7 @@ from scripts.v14_public_prefix import receipt_boundary
 from scripts.v20_target_audit import require
 from scripts.v21_receipt_dimensions import encoded
 from scripts.v21_response_clocks import face, predict_clocks, section
-from scripts.v21_timing_effects import NAMES, edits, compare
+from scripts.v21_timing_effects import NAMES, edits, compare, interventions
 
 
 def context(observation):
@@ -82,7 +82,7 @@ def opportunities(history, screen, scheduled):
     return out
 
 
-def settle(ticket, event, prior, response, groups):
+def settle(ticket, event, prior, response, groups, *, initial=...):
     test = ticket["test"]
     require(event["before_ref"] == test["before"] and event["action"] == {"id": test["id"]},
             "Temporal experiment changed command or predecessor")
@@ -90,6 +90,9 @@ def settle(ticket, event, prior, response, groups):
     status = source_assessment(ConfirmationGroups(groups or {}), ref, test["reads"])["source_status"]
     result = dict(event=ref, question=ticket["question"], primary=ticket["primary"], control=False,
                   origin=status, status="unread", matches=[], excluded=[], comparison=None)
+    if initial is not ...:
+        status = interventions(ConfirmationGroups(groups or {}), ref, test["reads"], initial)
+        result.update(intervention=status, conditional_excluded=[])
     old = prior["frame"][-1]
     frames = response["frame"]
     if (len(frames) != 1 or receipt_boundary(event, prior, response) != "continuous"
@@ -107,12 +110,15 @@ def settle(ticket, event, prior, response, groups):
     for name, theory in zip(NAMES, answers, strict=True):
         if actual == theory:
             result["matches"].append(name)
-        elif status == "separate" and clock <= actual:
-            result["excluded"].append(name)
+        elif clock <= actual:
+            if result["origin"] == "separate":
+                result["excluded"].append(name)
+            if result.get("intervention") == "separate":
+                result["conditional_excluded"].append(name)
     return result
 
 
-def verify_service(offers, decision, check, event, prior, response, groups, counts):
+def verify_service(offers, decision, check, event, prior, response, groups, counts, *, initial=...):
     arb = decision.get("task_arbitration") or {}
     accepted = []
     counts["offered"] += len(offers)
@@ -129,10 +135,13 @@ def verify_service(offers, decision, check, event, prior, response, groups, coun
             "Missing, invented or duplicate temporal experiment")
     if accepted:
         require(encoded(accepted[0]) == encoded(decision[key]), "Changed sealed temporal service")
-        measured = settle(accepted[0], event, prior, response, groups)
+        measured = settle(accepted[0], event, prior, response, groups, initial=initial)
         require(encoded(measured) == encoded(check[key]), "Changed temporal settlement")
         counts["primary" if measured["primary"] else "accompanying"] += 1
         counts[measured["status"]] += 1
         counts[measured["origin"]] += 1
         counts["exclusive"] += int(len(measured["matches"]) == 1)
         counts["refutations"] += len(measured["excluded"])
+        if "intervention" in measured:
+            counts["intervention_" + measured["intervention"]] += 1
+            counts["conditional_refutations"] += len(measured["conditional_excluded"])

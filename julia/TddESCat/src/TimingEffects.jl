@@ -157,6 +157,10 @@ function settle_timing_effects(contract,prior,entry,pattern,groups)
     readable=pattern.boundary==:continuous && length(pattern.windows)==length(entry.observation.frames) &&
         !isempty(pattern.windows) && all(w->w.alignment==:aligned,pattern.windows)
     report=(;event=pattern.event,origins,control=false)
+    if hasproperty(contract,:initial)
+        interventions=map(m->timing_interventions(groups,pattern.event,m.sources,contract.initial),models)
+        report=merge(report,(;interventions))
+    end
     if !readable
         return (;report...,status="boundary",endpoint=nothing,phases=nothing)
     end

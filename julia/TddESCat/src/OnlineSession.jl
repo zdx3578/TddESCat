@@ -1420,7 +1420,8 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
         end
         if haskey(decision_record,"timing_experiment")
             check_record["timing_experiment"]=settle_timing_experiment(decision_record["timing_experiment"],
-                resulting.event,after_regions.pattern,entry.observation,resulting.observation,confirmations.seen)
+                resulting.event,after_regions.pattern,entry.observation,resulting.observation,confirmations.seen;
+                initial=get(decision_record["timing_effects"],:initial,missing))
         end
         isnothing(regulation_test) || (check_record["regulation_test"]=regulation_test)
         if haskey(decision_record,"operator_judgment")

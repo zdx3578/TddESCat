@@ -402,7 +402,9 @@ class OperatorMonitorAudit:
                 wanted = check_release(p, wanted, self.deadlines, prior, arb["service_index"])
             require(("operator_probe" in p) == bool(wanted) and encoded(wanted) == encoded(p.get("operator_probe")),
                     "Detached operator probe, count or evidence")
-        temporal.verify_service(timing or {}, decision, check, event, prior, response, groups, self.temporal)
+        initial = trace[0][0][2].initial if timing and session.get("timing_origin_version") else ...
+        temporal.verify_service(timing or {}, decision, check, event, prior, response, groups, self.temporal,
+                                initial=initial)
         if active and session["response_operator_version"] >= 27 and "candidates" in arb:
             verify_reconsideration(arb, check, event, prior, response, trace[0])
         comparison = arb.get("comparison") or {}

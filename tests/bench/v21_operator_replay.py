@@ -123,7 +123,7 @@ def verify(public, rows, last_command, *, reviews=False, domain_pairs=None, lega
         blob = event["response_blob"]
         response = load(public / "blobs" / blob, blob)
         if not event["action"]["id"]:
-            history.reset(prior, response)
+            history.reset(prior, response, event)
             prior = response
             continue
         require(counts["ordinary"] < len(rows), "Missing executed command")
