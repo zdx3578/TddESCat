@@ -3290,6 +3290,7 @@ function record_partition_conflicts!(knowledge,task,diagnostics)
         end
         origin=(;kind=:construction_residual,key=task.base_question,task.family,d.baseline,front.output,task.selector,
             receipts,source_set,scopes,status,language,versions,reopen,uses=get(something(prior,(;)),:uses,NamedTuple[]),
+            qualified_uses=get(something(prior,(;)),:qualified_uses,()),
             publications=get(something(prior,(;)),:publications,NamedTuple[]),
             physical_sources=get(something(prior,(;)),:physical_sources,NamedTuple[]))
         reads=unique([task.base_question;[r.event for r in receipts];[r.before for r in receipts];before_reads;
@@ -3352,16 +3353,13 @@ function bind_method_publication!(knowledge,task,rows,definition,proof,invoked;m
     write_construction_owner!(knowledge,id,origin;reads=unique!(reads),watches=())
 end
 
-function matching_construction_publication(owner,definition,origin;head=true)
-    owner.kind in (:construction_residual,:construction_method_application) && !isnothing(origin) || return nothing
-    publications=get(owner,:publications,())
-    at=findfirst(publications) do p
-        direct=owner.kind==:construction_residual || head
-        p.definition==definition && (direct && origin.question==owner.key && origin.evidence==p.proof ||
+function matching_construction_publications(owner,definition,origin;head=true)
+    owner.kind in (:construction_residual,:construction_method_application) && !isnothing(origin) || return ()
+    return filter(get(owner,:publications,())) do p
+        p.definition==definition && (head && origin.question==owner.key && origin.evidence==p.proof ||
             any(a->a.definition==p.definition && a.question==owner.key && a.evidence==p.proof,
                 get(origin,:ancestor_evidence,())))
     end
-    return isnothing(at) ? nothing : publications[at]
 end
 
 function construction_lineage_row(problem,query,definition,question,publication)
@@ -3372,7 +3370,7 @@ end
 function freeze_construction_use_lineage(knowledge,claims)
     index=knowledge.dependencies
     lineage=NamedTuple[]
-    seen=Set{Tuple{String,String,String}}()
+    seen=Set{NTuple{4,String}}()
     by_definition=Dict{String,Any}()
     for q in output_readers(claims), read in get(q,:output_reads,())
         origin=get(q,:qualification_origin,nothing)
@@ -3380,37 +3378,35 @@ function freeze_construction_use_lineage(knowledge,claims)
         hits=get!(()->affected_by(index;changed=(read.definition,)),by_definition,read.definition)
         for hit in hits
             hit.id in index.invalid && continue
-            published=matching_construction_publication(hit.origin,read.definition,origin;
-                head=read.definition==first(q.output_reads).definition)
-            isnothing(published) && continue
-            key=(hit.id,q.query_ref,read.definition)
-            key in seen && continue
-            push!(seen,key)
-            push!(lineage,construction_lineage_row(hit.id,q.query_ref,read.definition,hit.origin.key,published))
+            for published in matching_construction_publications(hit.origin,read.definition,origin;
+                    head=read.definition==first(q.output_reads).definition)
+                key=(hit.id,q.query_ref,read.definition,published.proof)
+                key in seen && continue
+                push!(seen,key)
+                push!(lineage,construction_lineage_row(hit.id,q.query_ref,read.definition,hit.origin.key,published))
+            end
         end
     end
-    return sort!(lineage;by=r->(r.problem,r.query,r.definition))
+    return sort!(lineage;by=r->(r.problem,r.query,r.definition,r.proof))
 end
 
 function construction_settlement_lineage(index,q,frozen)
-    if !isnothing(frozen)
-        return get(frozen,q.query_ref,())
-    end
-    rows=NamedTuple[]
-    origin=get(q,:qualification_origin,nothing)
-    for read in get(q,:output_reads,()), hit in affected_by(index;changed=(read.definition,))
-        hit.id in index.invalid && continue
-        proof=matching_construction_publication(hit.origin,read.definition,origin;
-            head=read.definition==first(q.output_reads).definition)
-        isnothing(proof) || push!(rows,construction_lineage_row(hit.id,q.query_ref,read.definition,hit.origin.key,proof))
-    end
-    return rows
+    isnothing(frozen) || return get(frozen,q.query_ref,())
+    return freeze_construction_use_lineage((;dependencies=index),[q])
 end
 
 function settle_construction_consumers!(knowledge,forecasts,checks,event,group,decision,contracts;groups)
     by_query=Dict(c.query_ref=>c for c in checks if !isnothing(c.query_ref))
     index=knowledge.dependencies
     results=NamedTuple[]
+    staged=Dict{String,Vector{NamedTuple}}()
+    scoped=get(decision,"scoped_use_version",0)>=2
+    applications=Dict{Tuple,Vector{String}}()
+    if scoped
+        for e in decision["scoped_uses"].constructed
+            push!(get!(Vector{String},applications,(e.query,e.definition,e.question,e.proof)),e.id)
+        end
+    end
     frozen = if haskey(decision,"construction_use_lineage")
         rows=Dict{String,Vector{NamedTuple}}()
         for row in decision["construction_use_lineage"]
@@ -3427,11 +3423,13 @@ function settle_construction_consumers!(knowledge,forecasts,checks,event,group,d
             error("Construction consumer changed its frozen action")
         for reading in lineage
             owner=get(index.owners,reading.problem,nothing)
+            scoped && isnothing(owner) && error("Construction lost its frozen owner")
             isnothing(owner) && continue
             r=owner.origin
             r.kind in (:construction_residual,:construction_method_application) && r.key==reading.question || continue
             publications=get(r,:publications,())
             at=findfirst(p->p.definition==reading.definition && p.proof==reading.proof,publications)
+            scoped && isnothing(at) && error("Construction lost its frozen proof")
             isnothing(at) && continue
             proof=publications[at]
             get(reading,:methods,())==get(proof,:methods,()) || error("Construction method changed its frozen definition")
@@ -3443,7 +3441,8 @@ function settle_construction_consumers!(knowledge,forecasts,checks,event,group,d
             ancestors=[v for v in q.reads if v!=event["before_ref"]]
             independent &= outside_confirmation_sources(groups,event["event_id"],ancestors)
             adopted=any(p->get(p,:query_ref,nothing)==q.query_ref,decision["adopted_proofs"])
-            purpose=adopted ? :control : any(k->q.query_ref in k.queries,contracts) ? :accompanying : :prediction
+            purpose=scoped ? :prediction : adopted ? :control :
+                any(k->q.query_ref in k.queries,contracts) ? :accompanying : :prediction
             training=[(;s.event,s.before,s.response,s.cutoff,s.group) for s in r.receipts]
             use=(;reading.problem,question=r.key,r.source_set,proof=proof.proof,training,reading.definition,
                 q.definition_version,query=q.query_ref,purpose,
@@ -3451,16 +3450,42 @@ function settle_construction_consumers!(knowledge,forecasts,checks,event,group,d
                 action=event["action"],cutoff=event["sequence"],c.status,independent,group)
             hasproperty(proof,:factors) && (use=merge(use,(;proof.factors)))
             hasproperty(proof,:methods) && (use=merge(use,(;proof.methods)))
-            use in r.uses && continue
-            status=r.status
-            if independent && q.holds===true && q.guard=="proven"
-                c.status==:supported && (status=:adopted)
-                c.status==:refuted && (status=:externally_limited)
+            if scoped
+                ids=applications[(reading.query,reading.definition,reading.question,reading.proof)]
+                use=merge(use,(applications=sort!(unique(ids)),))
             end
-            write_construction_owner!(knowledge,reading.problem,merge(r,(;status,uses=[r.uses;use]));
-                reads=[owner.reads;use.event;use.query],watches=owner.watches)
-            push!(results,use)
+            key=(use.event,use.query,use.definition,use.proof)
+            batch=get!(Vector{NamedTuple},staged,reading.problem)
+            previous=findfirst(x->(x.event,x.query,x.definition,x.proof)==key,r.uses)
+            if !isnothing(previous)
+                r.uses[previous]==use || error("Construction receipt replay changed a consumer")
+                continue
+            end
+            eligible=independent && q.holds===true && q.guard=="proven"
+            any(w->w.use==use,batch) || push!(batch,(;use,eligible))
         end
+    end
+    for id in sort!(collect(keys(staged)))
+        batch=staged[id]
+        isempty(batch) && continue
+        owner=index.owners[id]
+        r=owner.origin
+        sort!(batch;by=w->(w.use.query,w.use.definition,w.use.proof))
+        fresh=[w.use for w in batch]
+        qualified=Set{Tuple}(get(r,:qualified_uses,()))
+        for w in batch
+            u=w.use
+            w.eligible && push!(qualified,(u.event,u.query,u.definition,u.proof))
+        end
+        uses=sort!([r.uses;fresh];by=u->(u.cutoff,u.event,u.query,u.definition,u.proof))
+        # This label is for discovery only. A scoped reader always consults
+        # its own proof and purpose, never the problem-level label.
+        statuses=Set(u.status for u in uses if (u.event,u.query,u.definition,u.proof) in qualified)
+        status=:refuted in statuses ? :externally_limited : :supported in statuses ? :adopted : r.status
+        origin=merge(r,(;status,uses,qualified_uses=sort!(collect(qualified))))
+        reads=scoped ? owner.reads : [owner.reads;getproperty.(fresh,:event);getproperty.(fresh,:query)]
+        write_construction_owner!(knowledge,id,origin;reads,watches=owner.watches)
+        append!(results,fresh)
     end
     return results
 end

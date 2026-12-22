@@ -833,7 +833,7 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
             push!(control_rank_reads,use.grant.event)
         end
         if control_routing
-            gap=control_preflight(use,p,item,origin,science_scope,preview)
+            gap=control_preflight(use,p,item,origin,science_scope,preview;index=control_index)
             if !isnothing(gap)
                 # Block this use only. Other experiments for this same full
                 # command retain their tickets and enter ordinary arbitration.

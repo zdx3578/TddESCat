@@ -34,6 +34,19 @@ function original_services(path)
         actual=T.scoped_services(contracts,adopted)
         @test T.parse_json(T.JSON.json(actual))==r["services"]
         @test T.scoped_services(reverse(contracts),reverse(adopted))==actual
+        path=T.store_path(store,"checks",event["command_ref"]*".json")
+        @test T.content_hash_file(path)==r["check"] && T.scoped_event_root(event)==r["root"]
+        check=T.read_json(path)
+        answers=[(question=q["question"],status=Symbol(q["status"]),event=q["event"],queries=q["queries"])
+            for q in check["question_settlement"]["questions"]]
+        controls=Dict(c["question"]=>(scope=c["scope"],event=c["event"],status=Symbol(c["status"]),
+            scope_conflict=c["scope_conflict"],source_outside=c["source_outside"],grant=c["grant"],
+            participation=Symbol(c["participation"])) for c in get(check,"control_qualifications",()))
+        components=[(question=c["question"],event=c["event"],scope=c["scope"],
+            continuation_status=Symbol(c["continuation_status"])) for c in get(check,"control_components",())]
+        results=T.scoped_service_results(actual,answers,controls,components)
+        @test T.parse_json(T.JSON.json(results))==r["results"]
+        @test T.scoped_service_results(actual,reverse(answers),controls,reverse(components))==results
     end
 end
 

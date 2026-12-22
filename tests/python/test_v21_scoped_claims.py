@@ -62,3 +62,67 @@ class ScopedUseTests(unittest.TestCase):
         self.assertEqual(sum(r["purpose"] == "control_validation" for r in uses["constructed"]), 2)
         with self.assertRaises(ValueError):
             checked_dispatch_uses(self.session, self.dispatch, self.event, lambda _: None)
+
+
+class SettlementTests(unittest.TestCase):
+    def test_proofs_are_not_interventions(self):
+        from scripts.v21_scoped_claims import adjudicate
+
+        base = dict(id="a", proof="a", group="one", sequence=4, eligible=True, outcome="supported",
+                    scope="q", question="task", purpose="control", reader="one")
+        duplicate = dict(base, id="b", proof="b")
+        negative = dict(base, id="c", group="two", sequence=5, outcome="refuted")
+        unread = dict(base, id="d", group="three", sequence=6, eligible=False)
+        decision = adjudicate([base, duplicate, negative, unread])
+        self.assertEqual(adjudicate([unread, negative, duplicate, base, base]), decision)
+        self.assertEqual(decision["judgment"], dict(status="conflict", support=["one"], against=["two"],
+                                                   proofs=["a", "b"], unread=["d"]))
+        self.assertEqual(decision["revision"]["since"], negative["sequence"])
+        again = dict(negative, id="e", sequence=8)
+        self.assertEqual(adjudicate([again, negative, base])["revision"], decision["revision"])
+        self.assertEqual(adjudicate([unread])["revision"]["since"], unread["sequence"])
+        self.assertEqual(adjudicate([base, duplicate])["judgment"]["support"], ["one"])
+        with self.assertRaises(ValueError):
+            adjudicate([base, dict(base, outcome="refuted")])
+
+    def test_paired_julia_consumer_evidence(self):
+        import json
+        import os
+        from pathlib import Path
+        from scripts.v21_scoped_claims import ScopedAudit
+
+        if "TDDE_SCOPED_EXAMPLE" not in os.environ:
+            self.skipTest("Set TDDE_SCOPED_EXAMPLE from v21_scoped_claims.jl")
+        rows = json.loads(Path(os.environ["TDDE_SCOPED_EXAMPLE"]).read_bytes())
+        session = dict(frozen=False, scoped_use_version=2)
+        audit = ScopedAudit()
+        q = rows["query"]
+        contract = dict(rows["contract"], before_ref=q["before_ref"], action=q["action"])
+        decision = dict(effect_declarations=[q], adopted_proofs=[rows["adopted"]], action=q["action"],
+                        question_contracts=[contract], before_ref=q["before_ref"], scoped_use_version=2,
+                        scoped_uses=rows["reading"])
+        for second in (False, True):
+            event = rows["next_event" if second else "event"]
+            ref = event["event_id"]
+            expected = checked_dispatch_uses(session, decision, event, lambda _: lambda *_: {})
+            answer = dict(rows["answer"], event=ref, status="supported" if second else "refuted")
+            component = dict(rows["component"], event=ref, continuation_status="pending" if second else "withdrawn")
+            question = dict(rows["settlement"]["questions"][0], reason="measured", event=ref)
+            verdict = dict(rows["check"], event=ref, status="refuted" if second else "supported")
+            check = dict(question_settlement=dict(questions=[question]), effect_query_checks=[verdict],
+                         control_components=[component], scoped_settlement=rows["second_read" if second else "first_read"])
+
+            def observe(data):
+                audit.observe(session, expected, decision, data, event, rows["groups"], {"q": verdict["status"]},
+                              {"one": ("resolved", "measured")}, {"one": dict(receipt=answer, verified=True)})
+
+            tampered = copy.deepcopy(check)
+            tampered["scoped_settlement"]["updates"][0]["judgment"]["status"] = "unknown"
+            with self.assertRaisesRegex(ValueError, "Scoped settlement changed"):
+                observe(tampered)
+            observe(check)
+            with self.assertRaisesRegex(ValueError, "counted twice"):
+                observe(check)
+        self.assertEqual(audit.report()["interventions"], 2)
+        self.assertEqual(audit.report()["scopes"], 3)
+        self.assertEqual(audit.report()["unverified"], [])

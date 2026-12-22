@@ -1502,6 +1502,12 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
         construction_request=get(decision_record,"window_construction_request",nothing)
         check_record["window_comparisons"]=compare_window_requests(request,construction_request,check_record)
     end
+    if get(decision_record,"scoped_use_version",0)>=2
+        check_record["scoped_settlement"]=settle_scoped_uses!(knowledge,decision_record,contracts,
+            claims,query_checks,event,confirmations.seen,service_result,control_answers_by_question,
+            get(check_record,"control_components",());learn=!frozen,
+            consumers=get(something(relation_feedback,(;)),:construction_uses,()))
+    end
     execution_stage!("persist_check")
     if source_groups isa ReceiptSources
         source_groups.requests==length(query_checks) || error("Source coverage lost a claim")
@@ -1911,6 +1917,10 @@ function raw_cognitive_experiment(rec,entry,state,coordinates,ready_at;session_c
         "question_contracts"=>contracts,"pending_before"=>sort!(collect(keys(state.service.pending))),
         "adopted_proofs"=>[],"grounding_read"=>(event=before,response_blob=entry.event["response_blob"]))
     register_dispatch!(record,session_contract,frozen;unfinished=state.intervention_closure.unfinished)
+    if get(session_contract,"scoped_use_version",0)==SCOPED_USE_VERSION
+        record["scoped_use_version"]=SCOPED_USE_VERSION
+        record["scoped_uses"]=freeze_scoped_uses((),contracts,(),())
+    end
     if compatible_service_votes
         record["task_arbitration"]=merge(record["task_arbitration"],(;service_vote_version=1,ar.ranking_ready))
     end
@@ -2002,6 +2012,16 @@ function dispatch_cognitive_action!(rec,entry,state,ticket,prediction,config,res
             error("An isolated action would interrupt a continuation")
     end
     check_served_contracts(ticket.arbitration.served,ticket.arbitration.contracts,action,entry.event["event_id"])
+    if get(ticket.decision_record,"scoped_use_version",0)>=2
+        for edge in ticket.decision_record["scoped_uses"].constructed
+            edge.purpose=="control" || continue
+            index=state.knowledge.dependencies
+            result=current_scoped_claim(index,edge.scope)
+            (edge.proof in index.invalid || edge.definition in index.invalid ||
+                !isnothing(result) && result.status in (:conflict,:refuted)) &&
+                error("Scoped control proof lost before dispatch")
+        end
+    end
     execution_stage!("verify_ticket")
     (;command,resulting,elapsed)=dispatch_recorded_action!(rec,entry.event["event_id"],action;
         prediction,decision_sha256=ticket.decision_sha256)

@@ -129,6 +129,7 @@ function diagnosis_intervention(store,event,state,progress;version=1,reference_v
     else
         error("Unknown window effect reference")
     end
+    haskey(check,"scoped_settlement") && (result=merge(result,(scoped_settlement=check["scoped_settlement"],)))
     return merge(result,(;verdict=verdict.verdict,check=check_digest,residuals,
         public_domain=get(coverage,"domain",nothing),unexplained_pixels=get(coverage,"unexplained_pixels",nothing),
         qualifications,goal=get(check,"policy",nothing),
@@ -328,6 +329,7 @@ function diagnosis_construction_requests(state,interventions,window)
     recent=Set(r.event for r in interventions)
     linked=Dict{String,NamedTuple}()
     repetitions=Dict{String,Dict{String,String}}()
+    revised=Set{String}()
     for ref in recent, id in get(index.readers,ref,())
         owner=get(index.owners,id,nothing)
         isnothing(owner) && continue
@@ -335,6 +337,27 @@ function diagnosis_construction_requests(state,interventions,window)
         if origin.kind==:construction_source_use && origin.event==ref
             hits=get!(Dict{String,String},repetitions,origin.task)
             hits[ref]=min(get(hits,ref,id),id)
+        end
+        if origin.kind==:scoped_fact
+            id in index.invalid && continue
+            fact=origin.fact
+            fact.scope in revised && continue
+            push!(revised,fact.scope)
+            claim=index.owners[scoped_claim_key(fact.scope)].origin
+            live=[index.owners[key].origin.fact for key in claim.facts if key ∉ index.invalid]
+            revision=scoped_revision(fact.scope,reduce_scoped_facts(live),live)
+            isnothing(revision) && continue
+            task=get(bank.tasks,revision.question,nothing)
+            (isnothing(task) || revision.question ∉ bank.queue) && continue
+            events=sort!(unique([r.event for r in live if r.sequence>=revision.since]))
+            source=(;kind="scoped_use_revision",id=fact.scope,events,revision)
+            candidate=(;question=revision.question,catalog=task.front.catalog,scope=task.domain,source)
+            prior=get(linked,revision.question,nothing)
+            if isnothing(prior) || prior.source.kind!="scoped_use_revision" ||
+                    (revision.since,source.id)<(prior.source.revision.since,prior.source.id)
+                linked[revision.question]=candidate
+            end
+            continue
         end
         origin.kind==:construction_residual && origin.status in (:needs_before_attribute,:blocked_read) || continue
         base=origin.key
@@ -344,7 +367,7 @@ function diagnosis_construction_requests(state,interventions,window)
         source=(;kind="retained_input_conflict",id,events=sort!([r.event for r in origin.receipts]))
         choice=(;question=base,catalog=task.front.catalog,scope=task.domain,source)
         prior=get(linked,base,nothing)
-        (isnothing(prior) || source.id<prior.source.id) && (linked[base]=choice)
+        (isnothing(prior) || prior.source.kind!="scoped_use_revision" && source.id<prior.source.id) && (linked[base]=choice)
     end
     for (base,hits) in repetitions
         length(hits)>=2 && !haskey(linked,base) && base in bank.queue || continue
@@ -358,7 +381,9 @@ function diagnosis_construction_requests(state,interventions,window)
     # neither an expression nor a use of an expression.
     return map(sort!(collect(keys(linked)))) do key
         task=linked[key]
-        id=response_digest([task.question,task.catalog,task.scope,task.source])
+        source=task.source
+        identity=source.kind=="scoped_use_revision" ? (;source.kind,source.id,source.revision) : source
+        id=response_digest([task.question,task.catalog,task.scope,identity])
         (;id,window,owner="construction",task...)
     end
 end

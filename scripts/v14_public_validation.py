@@ -3520,14 +3520,18 @@ def expected_construction_method_lineage(declarations, frozen_proofs):
 
 def construction_use_coverage(decision, check, prediction, event, verified, frozen_proofs):
     """Determine expected use from the frozen publication and the actual picked read."""
+    scoped = decision.get("scoped_use_version", 0) >= 2
+    fields = ("problem", "query", "definition", "proof") if scoped else ("problem", "query", "definition")
     frozen = decision.get("construction_use_lineage")
     declarations = {q["query_ref"]: q for q in decision.get("effect_declarations", ())}
     method_lineage = expected_construction_method_lineage(declarations, frozen_proofs)
+    if scoped:
+        method_lineage = {(*key, row["proof"]): row for key, row in method_lineage.items()}
     if frozen is None and not method_lineage:
         return dict(status="historical_lineage_unavailable", expected=[], missing=[], unexpected=[], pending=[])
     frozen_rows = {}
     for row in frozen or ():
-        identity = tuple(row[k] for k in ("problem", "query", "definition"))
+        identity = tuple(row[k] for k in fields)
         if identity in frozen_rows:
             raise ValueError("Frozen construction lineage repeated its declared output")
         if (frozen_proofs is not None and identity[0].startswith(CONSTRUCTION_METHOD_APPLICATION)
@@ -3542,12 +3546,14 @@ def construction_use_coverage(decision, check, prediction, event, verified, froz
     reader_sources = set(prediction["event_reads"])
     expected, pending = {}, []
     for identity, row in (frozen_rows | method_lineage).items():
-        _, query, definition = identity
+        _, query, definition = identity[:3]
         declaration = declarations.get(query)
         if declaration is None:
             raise ValueError("Frozen construction lineage changed its declared output")
         origin = declaration.get("qualification_origin") or {}
         direct = (origin.get("question"), origin.get("evidence")) == (row["question"], row["proof"])
+        if scoped:
+            direct = direct and definition == declaration["output_reads"][0]["definition"]
         ancestry = any((a["definition"], a["question"], a["evidence"]) == (definition, row["question"], row["proof"])
                        for a in origin.get("ancestor_evidence", ()))
         if (not (direct or ancestry) or declaration["action"] != event["action"]
@@ -3572,16 +3578,17 @@ def construction_use_coverage(decision, check, prediction, event, verified, froz
             pending.append(dict(row, state="frozen_read_without_settlement"))
             continue
         result = outcomes[query]["status"]
-        purpose = "control" if query in adopted else "accompanying" if query in question_reads else "prediction"
+        purpose = ("prediction" if scoped else
+                   "control" if query in adopted else "accompanying" if query in question_reads else "prediction")
         expected[identity] = dict(row, state="read", purpose=purpose, outcome=result,
                                   verified_outcome=verified.get(query),
                                   causal_choice_impact="requires_paired_frozen_decision")
-    reported = {tuple(row[k] for k in ("problem", "query", "definition"))
+    reported = {tuple(row[k] for k in fields)
                 for row in (check.get("public_relation_feedback") or {}).get("construction_uses") or ()}
-    waiting = {tuple(row[k] for k in ("problem", "query", "definition")) for row in pending
+    waiting = {tuple(row[k] for k in fields) for row in pending
                if row["state"] in ("publication_unavailable_at_dispatch", "frozen_read_without_settlement")}
     missing = (expected.keys() - reported) | (expected.keys() & missing_lineage)
-    return dict(status="compared", expected=list(expected.values()), missing=sorted(missing),
+    return dict(status="compared", fields=fields, expected=list(expected.values()), missing=sorted(missing),
                 unexpected=sorted(reported - expected.keys() - waiting), pending=pending)
 
 
@@ -3604,8 +3611,18 @@ def checked_construction_consumers(decision,check,prediction,event,verified,rece
     accompanying={q for c in decision.get("question_contracts",()) for q in c["queries"]}
     checked=set()
     verified_uses=[]
+    scoped = decision.get("scoped_use_version", 0) >= 2
+    applications = defaultdict(list)
+    if scoped:
+        for edge in decision["scoped_uses"]["constructed"]:
+            applications[edge["query"], edge["definition"], edge["question"], edge["proof"]].append(edge["id"])
     for use in results:
         identity=(use["problem"],use["query"],use["definition"])
+        if scoped:
+            identity += (use["proof"],)
+            links = applications[use["query"], use["definition"], use["question"], use["proof"]]
+            if not links or use.get("applications") != sorted(links):
+                raise ValueError("Missing scoped construction consumer or changed proof")
         if identity in unexpected:
             continue
         q=declarations[use["query"]]
@@ -3647,6 +3664,8 @@ def checked_construction_consumers(decision,check,prediction,event,verified,rece
                             and source["event"]!=ref and source["before"]!=event["before_ref"])
         independent &= outside_confirmation_sources(groups,ref,[r for r in q["reads"] if r!=event["before_ref"]])
         purpose="control" if q["query_ref"] in adopted else "accompanying" if q["query_ref"] in accompanying else "prediction"
+        if scoped:
+            purpose = "prediction"
         if (use["purpose"]!=purpose or use["independent"] is not independent or use["group"]!=group or identity in checked
                 or q["query_ref"] in verified and verified[q["query_ref"]]!=use["status"]):
             raise ValueError("Construction use confused training, control adoption or its original outcome")
@@ -13058,6 +13077,8 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
     open_waiting = {}
     preceding_pending = None
     ledger_events = {}
+    from scripts.v21_scoped_claims import ScopedAudit, checked_dispatch_uses
+    scoped_audit = ScopedAudit()
     unverified_questions = []
     expected_sources = {}
     query_heads = {}
@@ -13492,8 +13513,7 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
             decision_bytes = (public / "decisions" / (command + ".json")).read_bytes()
             decision, prediction = read_public_decision_and_prediction(public, command + ".json", decision_bytes=decision_bytes)
             from scripts.v21_dispatch_contract import raw_measurement
-            from scripts.v21_scoped_claims import checked_dispatch_uses
-            checked_dispatch_uses(closure_session, decision, event, frozen_construction_proof)
+            scoped_dispatch = checked_dispatch_uses(closure_session, decision, event, frozen_construction_proof)
             raw_dispatch = raw_measurement(closure_session, decision, prediction)
             registered_probe = raw_dispatch and "isolated_probe" in decision
             checked_action_object_contract_version(decision, action_object_version)
@@ -14169,6 +14189,9 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
                     elif context_gain is None and outcome == ("resolved","context_response_observed"):
                         context_gain = dict(event=ref,question=question["question"],consumer="changed_context_probes",
                                             comparison=check["public_outcome_facts"]["context_comparison"])
+            scoped_audit.observe(closure_session, scoped_dispatch, decision, check, event, control_groups,
+                                 verified_effects, verified_questions, scoped_controls or
+                                 ({} if scoped_control is None else {scoped_control["receipt"]["question"]: scoped_control}))
             from scripts.v19_discovery import checked_discovery_step
             categorizing = discovery_version >= 5 and action_object_version and not closure_session["frozen"]
             if bool(categorizing) != ("action_category" in check):
@@ -14455,6 +14478,7 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
         "distinction_uses": distinctions.report(accounting),
         "binary_forecasts":binary_group_scores(v for rows in forecasts.values() for v in rows),
         "construction_uses":construction_uses,
+        **({"scoped_uses": scoped_audit.report()} if closure_session.get("scoped_use_version", 0) >= 2 else {}),
         **({"guard_method_uses":guard_method_uses} if guard_method_uses else {}),
         "projected_distinction_continuations":projected_continuations,
         **({"visual_continuations":visual_continuation_events,"terminal_visual_offers":terminal_visual_offers}

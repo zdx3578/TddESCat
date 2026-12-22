@@ -1563,7 +1563,7 @@ function ranked_public_actions(knowledge, observation, history, attempts, max_ac
             # A refuted declaration is excluded from the frozen set above.
             # Each positive effect used for control needs a surviving declaration.
             prefix = guard_source isa GuardQueryFrame ? guard_source.event : guard_source
-            candidates=qualified_control_claims(model.rule,claims,knowledge.query_feedback;confirmation_groups)
+            candidates=qualified_control_claims(model.rule,claims,knowledge.query_feedback;confirmation_groups,index=hasproperty(knowledge,:dependencies) ? knowledge.dependencies : nothing)
             proofs = surviving_control_proofs(expected,candidates,retired,prefix,sequence_by_event)
             issubset(keys(expected),keys(proofs)) || continue
             if !isnothing(count_bases) && !isempty(count_bases)
@@ -1864,7 +1864,7 @@ function open_joint_bindings_agree(rule,fragments)
     return true
 end
 
-function qualified_control_claims(rule,claims,feedback;confirmation_groups=nothing)
+function qualified_control_claims(rule,claims,feedback;confirmation_groups=nothing,index=nothing)
     any(m->!isnothing(m.output_relation),rule.effects) || return claims
     candidates=NamedTuple[]
     joint=Dict(i=>Set{String}() for (i,m) in enumerate(rule.effects) if !isnothing(typed_joint_proof(m)))
@@ -1877,6 +1877,7 @@ function qualified_control_claims(rule,claims,feedback;confirmation_groups=nothi
             continue
         end
         isempty(get(claim,:output_revalidation,())) || continue
+        scoped_qualified(index,claim) || continue
         row=get(feedback,(claim.definition,claim.qualification),nothing)
         support=effect_control_support(row)
         (isnothing(support) || support.event in relation.sources) && continue

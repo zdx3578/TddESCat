@@ -537,13 +537,13 @@ def phase_observation_mismatches(rows, actions):
 
 def construction_projection_comparison(rows, actions, adjudicated):
     missed, extras, lineage = set(), set(), []
-    fields = ("problem", "query", "definition")
     for action in actions:
         event = action["event"]
         if event not in adjudicated:
             continue
         audit = action.get("audit") or {}
         coverage = audit.get("construction_use_coverage") or {}
+        fields = coverage.get("fields", ("problem", "query", "definition"))
         if coverage.get("status") == "missing_frozen_lineage":
             lineage.append(event)
         eligible = {tuple(row[key] for key in fields) for row in coverage.get("expected", ())}

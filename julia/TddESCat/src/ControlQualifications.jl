@@ -742,7 +742,7 @@ function spatial_recheck_source(index,use)
     return nothing
 end
 
-function control_preflight(use,p,item,origin,prefix,preview)
+function control_preflight(use,p,item,origin,prefix,preview;index=nothing)
     d=use.definition
     if d.owner==:relation
         isnothing(origin) && return :role_unbound
@@ -758,7 +758,18 @@ function control_preflight(use,p,item,origin,prefix,preview)
     endpoint=any(port->port.kind==:endpoint,d.ports) ? preview(p.action) : nothing
     bound=freeze_control_use(use,p,item,prefix.before_ref,prefix.cutoff,endpoint;strict=false)
     isnothing(bound) && return :successor_unbound
-    return any(port->isnothing(port.query),bound.ports) ? :missing_required_port : nothing
+    any(port->isnothing(port.query),bound.ports) && return :missing_required_port
+    if !isnothing(index) && !isnothing(use.grant) && any(r->r.kind==:effect,bound.ports)
+        refs=Set(r.query for r in bound.ports if r.kind==:effect)
+        for f in get(item,:forecasts,()), q in f.claims
+            q.query_ref in refs && !isempty(get(q,:output_reads,())) || continue
+            scoped_qualified(index,q) || return :scoped_prediction_unavailable
+            scope=scoped_claim_scope(q,"control",p.question,use.scope)
+            result=current_scoped_claim(index,scope)
+            !isnothing(result) && result.status in (:conflict,:refuted) && return :scoped_control_refuted
+        end
+    end
+    return nothing
 end
 
 include("SpatialControlService.jl")

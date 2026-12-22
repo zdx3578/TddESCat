@@ -3,6 +3,7 @@
 import argparse
 from collections import Counter
 import json
+from hashlib import sha256
 from pathlib import Path
 
 from scripts.check_v13_process import check_command_binding, public_response
@@ -10,7 +11,7 @@ from scripts.v14_public_prefix import (
     effect_declaration_rows, expand_effect_question_lists, ordered_event_paths, read_public_file,
 )
 from scripts.v14_public_validation import construction_proofs_by_dispatch
-from scripts.v21_scoped_claims import checked_dispatch_uses, dispatch_uses
+from scripts.v21_scoped_claims import checked_dispatch_uses, dispatch_uses, receipt_root, service_results
 
 
 def inspect(public):
@@ -42,7 +43,15 @@ def inspect(public):
         legacy = uses is None
         if legacy:
             uses = dispatch_uses(decision, publication=publication(event) if typed else None)
-        yield dict(event=event["event_id"], sequence=event["sequence"], before=event["before_ref"],
+        raw = read_public_file(public, Path("checks") / filename)[0]
+        check = json.loads(raw)
+        if check["event_ref"] != event["event_id"]:
+            raise ValueError("The verified action and its settlement differ")
+        controls = {c["question"]: c for c in check.get("control_qualifications", ())}
+        services = service_results(uses["services"], check["question_settlement"]["questions"],
+                                   controls, check.get("control_components", ()), event["event_id"])
+        yield dict(event=event["event_id"], root=receipt_root(event), check=sha256(raw).hexdigest(), results=services,
+                   sequence=event["sequence"], before=event["before_ref"],
                    action=event["action"], response=event["response_blob"], seal=command["dispatch"],
                    legacy_projection=legacy, typed=len(typed), **uses)
 
