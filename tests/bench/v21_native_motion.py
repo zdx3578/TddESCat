@@ -128,7 +128,7 @@ def encounter(decision, check, target, keys, sessions):
                 withdrawal=answer["withdrawal"])
 
 
-def capture(directory, role, sequence):
+def capture(directory, role, sequence, *, priority=None):
     verified = checked_capture(directory)
     summary, public = verified["summary"], verified["public"]
     build, origin = summary["build"], summary["origin"]
@@ -136,7 +136,9 @@ def capture(directory, role, sequence):
     require(origin["status"] == "verified_bounded_launch" and summary["source_unchanged"]
             and (summary["WIN"] or summary["actual_actions"] == build["ordinary_action_budget"]),
             "Incomplete native launch")
-    policy = contract(build, session, tomllib.loads((public / "agent.toml").read_text()), role, sequence)
+    config = tomllib.loads((public / "agent.toml").read_text())
+    policy = (contract(build, session, config, role, sequence) if priority is None else
+              priority.policy(summary, session, config, role, sequence))
     policy["game"] = load(public / "arc-source.json")
     keys, sessions, groups, events, target, prefix = {}, {}, {}, [], None, None
     receipts = iter(verified["receipts"])
@@ -197,7 +199,11 @@ def capture(directory, role, sequence):
                        question_count=len(check["question_settlement"]["questions"]),
                        request=scoped.get("motion_request"), payment=scoped.get("motion_payment"),
                        exclusions=len(decision.get("withheld_motions", [])), seconds=check["round_trip_seconds"])
+            if priority is not None:
+                priority.observe(row, decision, target, keys)
         events.append(row)
+    if priority is not None:
+        priority.finish()
     require(not domains and next(receipts, None) is None and events and events[-1]["step"] == summary["actual_actions"],
             "Incomplete native command chain")
     cost = summary["cost"]

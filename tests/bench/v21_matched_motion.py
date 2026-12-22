@@ -57,7 +57,7 @@ def observe(target, event, before, after):
                 exact=motion_read["complete"] if ready else None)
 
 
-def pair(events):
+def pair(events, *, adoption="recorded"):
     """Estimate only the observed difference. Repeating the retained arm does not add a new prefix."""
     first, other, last = events
     observations = [row["motion_observation"] for row in events]
@@ -76,7 +76,9 @@ def pair(events):
     if not all(r["readable"] for r in observations):
         return result
     result.update(same_debit=a["debit"] == b["debit"], different_landing=a["landing"] != b["landing"])
-    if not a["exact"] or a["landing"] != a["destination"] or a["debit"] != a["cost"]:
+    selected = {"recorded": a, "masked": b}[adoption]
+    if (not selected["exact"] or selected["landing"] != selected["destination"]
+            or selected["debit"] != selected["cost"]):
         return dict(result, status="declared_transition_refuted")
     if not result["same_debit"]:
         return dict(result, status="unequal_debit")
