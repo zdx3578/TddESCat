@@ -9,6 +9,7 @@ BODIES = {
     "program_root": "rank_without_click_cursor",
     "numeric_term": "term_within_one_operand_binding",
     "method_cover": "cover_result_within_one_generator_call",
+    "goal_producer": "effect_and_preconditions_on_one_action_and_model",
     "guard_components": "owner_and_groups_within_one_ranked_frame",
     "mechanism_identity": "version_and_meaning_within_frozen_program_offers",
 }
@@ -60,6 +61,11 @@ def inspect_reuse(previous, current):
             or work.get("program_root", {}).get("reused", 0) != counters["program_root_rankings_reused"]
             or work.get("program_root", {}).get("unbound", 0) != counters["program_root_cursor_dependent"]):
         raise ValueError("Reuse scope does not match producer costs")
+    goal = Counter(work.get("goal_producer", {}))
+    if (goal["requests"] != counters["goal_producer_applications"]
+            or goal["executions"] != counters["goal_producer_evaluations"]
+            or goal["scopes"] != goal["first"] or goal["unbound"] or goal["unlicensed"] or goal["invalidations"]):
+        raise ValueError("Inconsistent goal producer scope")
     evidence = []
     for op, item in sorted(work.items()):
         evidence.append(dict(generation=previous["generation"], command=previous["command"], before=previous["before"],

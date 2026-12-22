@@ -250,10 +250,9 @@ function program_ranking(root,knowledge,observation,history,draft,coordinates,me
     isnothing(root.inputs) || root.inputs===inputs || error("Changed program ranking inputs")
     root.inputs=inputs
     root.decision=reuse_value!(root.cache,nothing) do
-        reads=Ref(0)
-        decision=Base.ScopedValues.with(rank,PROGRAM_ROOT_READS=>(current_task(),reads))
-        root.numeric_requests=reads[]
-        decision
+        measured=measure_numeric_requests(rank)
+        root.numeric_requests=measured.requests
+        measured.value
     end
     root.reused=root.cache.work.reused
     return root.decision

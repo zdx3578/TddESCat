@@ -83,6 +83,27 @@ class ReuseTests(TestCase):
             inspect_reuse(b, dict(c, counters=dict(numeric_read_requests=7)))
         self.assertIsNone(audit_reuse(self.path, [dict(kind="start")], False))
 
+    def test_goal_uses_bind_the_same_preconditions_and_preserve_declined_calls(self):
+        body = dict(scopes=2, requests=6, first=2, same=4, eligible=4, reused=2, compared=1, declined=1,
+                    unlicensed=0, unbound=0, invalidations=0, executions=4,
+                    largest=dict(scope=1, source=1, last_use=3, uses=3))
+        base = dict(generation="j", command="c1", before="e", reuse_version=1, calls=[], reuse={}, counters={})
+        start = dict(base, sequence=1, stage="startup", monotonic_ns=0, previous_ns=None)
+        before = dict(base, sequence=2, stage="programs", monotonic_ns=1, previous_ns=1)
+        after = dict(base, sequence=3, stage="closed", monotonic_ns=12, previous_ns=11,
+                     reuse=dict(goal_producer=body), counters=dict(goal_producer_applications=6,
+                                                                   goal_producer_evaluations=4))
+        self.trace.write_text("".join(json.dumps(i)+"\n" for i in (start, before, after)))
+        ledger = self.review()
+        self.assertEqual(ledger[1]["diagnosis"]["avoidable"], 1)
+        self.assertEqual(audit_reuse(self.path, ledger, True)["by_operation"]["goal_producer"]["executions"], 4)
+        after["counters"]["goal_producer_evaluations"] = 3
+        self.trace.write_text("".join(json.dumps(i)+"\n" for i in (start, before, after)))
+        with self.assertRaisesRegex(ValueError, "goal producer"):
+            inspect_reuse(before, after)
+        with self.assertRaisesRegex(ValueError, "goal producer"):
+            audit_reuse(self.path, ledger, True)
+
     def test_component_work_follows_the_original_program_frame(self):
         entry = dict(scopes=2, requests=31, first=2, same=29, eligible=29, reused=29, compared=0, declined=0,
                      unlicensed=0, unbound=0, invalidations=0, executions=2,

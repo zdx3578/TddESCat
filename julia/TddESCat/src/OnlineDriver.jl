@@ -37,7 +37,7 @@ using ..TddESCat: ENDPOINT_HISTORY_VERSION, PREFIX_HISTORY_VERSION, register_cli
     freeze_parent_predictions, freeze_policy_inputs, freeze_prefix_responses, freeze_program_probe,
     freeze_action_opportunities, freeze_question_contracts, freeze_residual_omissions, frontier_preparation, frontier_preparation_reads,
     frozen_click_domain, frozen_context_coverage, frozen_effect_alternatives, frozen_effect_primary,
-    frozen_knowledge_digest, goal_control_use, goal_history_width, goal_producer_needs, goal_program,
+    frozen_knowledge_digest, goal_control_use, goal_history_width, goal_producer_batch, goal_program,
     goal_program_record, goal_query_record, goal_truth, guard_leaves, has_pending_effect_choices,
     history_dispatch_ticket, history_experiment, history_preparation_reads, history_program_offer,
     inner_predicate, interrupt_effect_confirmation!, intervention_offers, intervention_record,
@@ -55,7 +55,7 @@ using ..TddESCat: ENDPOINT_HISTORY_VERSION, PREFIX_HISTORY_VERSION, register_cli
     program_numeric_contract, program_numeric_probes, program_prepares_contact, program_relation_contract,
     program_repair_guards, program_repair_offers, program_repair_ready, program_use_scope,
     programs_for_relations, projected_contract, projected_distinction_marker, projected_effect_proofs,
-    projected_goal_relations, projected_receipt_dependencies, projected_receipt_goal,
+    projected_receipt_dependencies, projected_receipt_goal,
     projected_refutation_event, projected_support_reads!, projected_trace, projection_allowed,
     projection_record, projection_review_reads, propose_condition_plan, prospective_effect_claim_keys,
     proven, public_budget_available, public_goal_offers, public_goal_recheck, public_preparations,
@@ -621,8 +621,8 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
         program_offers = NamedTuple[]
         if programs_pending
             goals = isnothing(goal) ? shared_goals : [goal;shared_goals]
-            goals_and_needs = [(;goal=g,needs=goal_producer_needs(knowledge,g,obs,history,coordinates,meters;
-                state_history=live_history)) for g in goals]
+            goals_and_needs = goal_producer_batch(knowledge,goals,obs,history,coordinates,meters;
+                state_history=live_history)
             needs = [n for g in goals_and_needs for n in g.needs]
             state = semantic_hash([obs.levels_completed,frame_key(last(obs.frames)),obs.available_actions,
                 last(history,min(length(history),maximum(history_widths)))])
@@ -710,11 +710,9 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
                 end
                 previous_count = length(program_offers)
                 for target in goals_and_needs
-                    facts=projected_goal_relations(target.goal,(;frame=last(obs.frames),history,obs.available_actions,
-                        state_history=live_history))
-                    all(==(proven),facts) && continue
+                    all(==(proven),target.initial) && continue
                     result = program_establishes_goal(knowledge,target.goal,obs,history,cursor,
-                        coordinates,meters,remaining,target.needs;state_history=live_history,history_agenda=relations,
+                        coordinates,meters,remaining,target.needs;initial=target.initial,state_history=live_history,history_agenda=relations,
                         effect_evidence=projected_effect_evidence,guard_source=projected_guard_source,ranking_root)
                     if !isnothing(result)
                         if target.goal isa PublicPreparation

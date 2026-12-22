@@ -87,45 +87,88 @@ function goal_history_width(knowledge)
         for row in scope.conditions);init=width)
 end
 
-function goal_producer_needs(knowledge,goal,observation,history,coordinates,meters;state_history=nothing)
-    view = public_action_candidates(observation,coordinates)
-    facts = projected_goal_relations(goal,(;view.frame,history,observation.available_actions,state_history))
-    needs = NamedTuple[]
+joint_goal_output(g) = g isa PublicPreparation && g.condition.kind==:joint_effect_values
+
+# The unguarded binding and the guarded candidate may bind DIFFERENT
+# motion roles. Keep both calls. Only other goals on this exact action,
+# before, model, history and meter snapshot may share their joint result.
+function goal_producer_application(model,view,action,history,meters,need_pixels,need_values)
+    base=evaluate_joint_rule(model.rule,view.frame,view.groups,view.enclosure,action;
+        meters,history=guard_input(history,action["id"]))
+    base.truth==proven || return nothing
+    gate=candidate_evaluation(model,view.frame,view.groups,view.enclosure,action,history;meters)
+    gate.truth==proven && return nothing
+    choice=(;model,base.fragments)
+    patch=need_pixels ? projection_patch(choice,view.frame) : nothing
+    isnothing(patch) && !need_values && return nothing
+    reads=unique([model.rule.training_event;guard_support_reads(model.condition);model.counterexamples;
+        contrast_guard_reads(model.condition)])
+    contract=joint_effect_contract(choice,action,gate.truth,reads)
+    return (;contract,frame=isnothing(patch) ? nothing : patch.frame)
+end
+
+function bind_goal_producer!(row,body,model,history)
+    isnothing(body) && return
+    (;contract,frame)=body
+    (;goal,initial,needs)=row
+    after=if joint_goal_output(goal)
+        (preparation=joint_output_membership(goal.condition.rows,contract.rows),)
+    else
+        isnothing(frame) && return
+        projected_goal_relations(goal,(;frame,history=[history;contract.action["id"]],available_actions=nothing))
+    end
+    establishes=[key for key in keys(initial) if getproperty(initial,key)!=proven && getproperty(after,key)==proven]
+    isempty(establishes) && return
+    push!(needs,(;contract.rule,contract.action,truth=contract.gate,establishes,contract,
+        relations=contract.parameters,contract.conditions,effect=contract.outputs,
+        counterexamples=copy(model.counterexamples),contract.reads))
+end
+
+function goal_producer_batch(knowledge,goals,observation,history,coordinates,meters;state_history=nothing,mode=:reuse)
+    isempty(goals) && return NamedTuple[]
+    before=(;frame=last(observation.frames),history,observation.available_actions,state_history)
+    rows=[(;goal,initial=projected_goal_relations(goal,before),needs=NamedTuple[]) for goal in goals]
+    pending=filter(row->!all(==(proven),row.initial),rows)
+    # This access maintains the producer index even for satisfied goals.
     access=producer_access!(knowledge)
+    count_work!("goal_inputs",length(rows))
+    count_work!("goal_inputs_satisfied",length(rows)-length(pending))
+    isempty(pending) && return rows
+    need_pixels=any(row->!joint_goal_output(row.goal),pending)
+    need_values=any(row->joint_goal_output(row.goal),pending)
+    view=public_action_candidates(observation,coordinates)
     for action in view.actions
         for id in access_ids(access,"producer",(mechanism=[("action",action["id"])],))
             model=knowledge.active[access.producers[id]]
             isempty(model.condition.atoms) && continue
-            base = evaluate_joint_rule(model.rule,view.frame,view.groups,view.enclosure,action;
-                meters,history=guard_input(history,action["id"]))
-            base.truth == proven || continue
-            gate = candidate_evaluation(model,view.frame,view.groups,view.enclosure,action,history;meters)
-            gate.truth == proven && continue
-            reads = unique([model.rule.training_event;guard_support_reads(model.condition);model.counterexamples;
-                contrast_guard_reads(model.condition)])
-            contract=joint_effect_contract((;model,base.fragments),action,gate.truth,reads)
-            after = if goal isa PublicPreparation && goal.condition.kind==:joint_effect_values
-                (preparation=joint_output_membership(goal.condition.rows,contract.rows),)
-            else
-                patch = projection_patch((;model,base.fragments),view.frame)
-                isnothing(patch) && continue
-                projected_goal_relations(goal,(;frame=patch.frame,history=[history;action["id"]],available_actions=nothing))
+            # One short-lived scope per action × producer. No frame survives
+            # this loop, even when the same action occurs on the next turn.
+            table=ScopedReuse{Nothing,Any}(:goal_producer)
+            produce()=goal_producer_application(model,view,action,history,meters,need_pixels,need_values)
+            first_reads=0
+            for row in pending
+                measured=measure_numeric_requests() do
+                    reuse_value!(produce,table,nothing;mode)
+                end
+                table.ordinal==1 && (first_reads=measured.requests)
+                count_work!("goal_producer_numeric_requests",measured.requests)
+                table.last_reused && count_work!("goal_producer_numeric_requests_skipped",first_reads)
+                bind_goal_producer!(row,measured.value,model,history)
             end
-            establishes = [key for key in keys(facts) if getproperty(facts,key) != proven && getproperty(after,key)==proven]
-            isempty(establishes) && continue
-            push!(needs,(rule=model.rule.id,action,truth=gate.truth,establishes,
-                contract,
-                relations=producer_relations(model.rule,base.fragments),
-                conditions=predicate_record.(model.condition.atoms),
-                effect=plan_channels(base.fragments),counterexamples=copy(model.counterexamples),reads))
+            count_work!("goal_producer_applications",table.work.requests)
+            count_work!("goal_producer_evaluations",table.work.requests-table.work.reused)
+            close(table)
         end
     end
-    return needs
+    return rows
+end
+
+function goal_producer_needs(knowledge,goal,observation,history,coordinates,meters;state_history=nothing)
+    return only(goal_producer_batch(knowledge,(goal,),observation,history,coordinates,meters;state_history)).needs
 end
 
 function program_establishes_goal(knowledge,goal,obs,history,cursor,coordinates,meters,limit,needs;
-                                  state_history=nothing,history_agenda=nothing,effect_evidence=(;),guard_source=nothing,ranking_root=nothing)
-    initial = projected_goal_relations(goal,(;frame=last(obs.frames),history,obs.available_actions,state_history))
+                                  initial,state_history=nothing,history_agenda=nothing,effect_evidence=(;),guard_source=nothing,ranking_root=nothing)
     missing = [key for key in keys(initial) if getproperty(initial,key) != proven]
     width = goal_history_width(knowledge)
     tail = nothing

@@ -118,6 +118,19 @@ def decision_evidence(lines, *, progress=None, compression=False):
                             and total - omitted == work["program_ranked_ids"], "Unsupported private program demand")
                     r["root"]["demand"] = dict(calls=runs, available_ids=total, evaluated_ids=total-omitted,
                                                 excluded_ids=omitted)
+            names = {"goal_inputs", "goal_inputs_satisfied", "goal_producer_applications",
+                     "goal_producer_evaluations", "goal_producer_numeric_requests", "goal_producer_numeric_requests_skipped"}
+            if names.intersection(work):
+                uses, runs = work["goal_producer_applications"], work["goal_producer_evaluations"]
+                inputs, done = work["goal_inputs"], work["goal_inputs_satisfied"]
+                charged, skipped = work["goal_producer_numeric_requests"], work["goal_producer_numeric_requests_skipped"]
+                remaining = r["requests"] - r.get("root", {}).get("reads", 0)
+                require(all(type(work[k]) is int and work[k] >= 0 for k in names)
+                        and 0 < inputs and done <= inputs and charged <= remaining
+                        and (0 < runs <= uses and inputs > done or not (uses or runs or charged))
+                        and (not skipped or charged and uses > runs), "Impossible goal producer demand")
+                r["goal_producers"] = dict(inputs=inputs, satisfied=done, uses=uses, calls=runs, reads=charged,
+                                           skipped=skipped, saved_ns=None)
             if compression:
                 r["compression"] = compression_statement(intervals, stage)
             readings.append((ns, r["requests"]))

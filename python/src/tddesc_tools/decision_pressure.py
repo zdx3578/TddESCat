@@ -31,6 +31,21 @@ def program_reuse(work):
     return result
 
 
+def goal_demand(work, other_reads):
+    fields = ("goal_inputs", "goal_inputs_satisfied", "goal_producer_applications", "goal_producer_evaluations",
+              "goal_producer_numeric_requests", "goal_producer_numeric_requests_skipped")
+    if not any(k in work for k in fields):
+        return None
+    inputs, satisfied, uses, calls, reads, skipped = (work[k] for k in fields)
+    if (not all(type(work[k]) is int and work[k] >= 0 for k in fields)
+            or not inputs or satisfied > inputs or calls > uses or reads + other_reads > work[REQUESTS]
+            or (uses and (not calls or satisfied == inputs)) or (reads and not calls)
+            or (skipped and (not reads or calls == uses))):
+        raise ValueError("Inconsistent goal producer demand")
+    return dict(inputs=inputs, satisfied=satisfied, uses=uses, calls=calls, reads=reads, skipped=skipped,
+                saved_ns=None)
+
+
 class DecisionMonitor:
     """Use only earlier completed decisions in this Julia generation as comparators."""
 
@@ -98,6 +113,9 @@ class DecisionMonitor:
                        time_growth=time_growth, read_growth=read_growth)
             if name == "programs":
                 row["root"] = program_reuse(work[name])
+            goals = goal_demand(work[name], row.get("root", {}).get("reads", 0))
+            if goals:
+                row["goal_producers"] = goals
             if name in compression:
                 row["compression"] = compression[name].report()
             reports.append(row)

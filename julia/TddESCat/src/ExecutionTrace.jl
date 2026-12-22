@@ -116,6 +116,12 @@ end
 # contribute to the global interval but is not repeated by a consumer.
 const PROGRAM_ROOT_READS=Base.ScopedValues.ScopedValue{Union{Nothing,Tuple{Task,Base.RefValue{Int}}}}(nothing)
 
+function measure_numeric_requests(f)
+    reads=Ref(0)
+    value=Base.ScopedValues.with(f,PROGRAM_ROOT_READS=>(current_task(),reads))
+    return (;value,requests=reads[])
+end
+
 function numeric_requests!(n)
     meter=PROGRAM_ROOT_READS[]
     !isnothing(meter) && current_task()===first(meter) && (last(meter)[]+=n)

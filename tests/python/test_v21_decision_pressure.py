@@ -66,6 +66,23 @@ class PressureTests(TestCase):
         self.assertEqual((row["root"]["skipped"], row["root"]["saved_ns"]), (24, None))
         self.assertEqual(reports["c5", "before4"]["stages"][3]["prior"], 0)
 
+    def test_goal_work_is_disjoint_from_program_ranking(self):
+        counters = dict(goal_inputs=3, goal_inputs_satisfied=1, goal_producer_applications=4, goal_producer_evaluations=2,
+                        goal_producer_numeric_requests=6, goal_producer_numeric_requests_skipped=6,
+                        program_root_rankings_computed=1, program_root_numeric_requests=3)
+        self.decision(20, 9, root=counters)
+        r = PhaseReader(self.public)
+        r.refresh()
+        direct = decision_evidence(self.path.read_bytes().splitlines())
+        self.assertEqual(r.decisions.reports, direct)
+        goals = direct["c1", "before0"]["stages"][3]["goal_producers"]
+        self.assertEqual(goals, dict(inputs=3, satisfied=1, uses=4, calls=2, reads=6, skipped=6, saved_ns=None))
+        self.decision(30, 8, root=counters)
+        with self.assertRaisesRegex(ValueError, "goal producer"):
+            decision_evidence(self.path.read_bytes().splitlines())
+        with self.assertRaisesRegex(ValueError, "goal producer"):
+            r.refresh()
+
     def test_program_projection_filters_ids_without_claiming_numeric_savings(self):
         counters = dict(program_private_rankings=2, program_menu_ids=8, program_excluded_ids=6,
                         program_ranked_ids=2, program_projected_rankings=2)

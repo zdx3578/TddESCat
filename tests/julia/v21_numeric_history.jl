@@ -99,6 +99,43 @@ end
         return T.goal_producer_needs(knowledge,goal,obs,history,0,())
     end
     matched=needs([3,2])
+    open_goal(what,condition)=T.PublicPreparation(what,0,[1,2,3],Dict("id"=>2),condition,["training"],nothing)
+    satisfied=open_goal("satisfied",(;kind=:joint_public_rows,rows=[(1,1,3)]))
+    wrong=open_goal("wrong",(;kind=:joint_effect_values,rows=[merge(only(rows),(value=100,))]))
+    missing=open_goal("other",(;kind=:joint_public_rows,rows=[(1,1,4)]))
+    function batch(goals,mode;history=[3,2])
+        obs=T.PublicObservation("counter","s",[frame],"NOT_FINISHED",0,1,Dict("id"=>last(history)),[1,2,3],false)
+        trace=T.ExecutionTrace("","offline",ReentrantLock(),"","",0,0,Dict(),Dict())
+        result=Base.ScopedValues.with(T.ACTIVE_EXECUTION=>trace) do
+            T.goal_producer_batch(knowledge,goals,obs,history,0,();mode)
+        end
+        return result,trace
+    end
+    for mode in (:observe,:verify,:reuse)
+        targets=[wrong,satisfied,goal,missing,goal]
+        result,trace=batch(targets,mode)
+        @test getproperty.(result,:goal)==targets
+        @test result[2].initial.preparation==T.proven
+        @test length.(getproperty.(result,:needs))==[0,0,1,0,1]
+        @test result[3].needs==result[5].needs==matched
+        @test result[3].needs!==result[5].needs
+        @test only(result[3].needs).truth==T.disproven
+        stats=T.reuse_summary(trace.reuse[:goal_producer])
+        @test stats.first==stats.scopes==1 && stats.requests==4
+        @test stats.reused==3*(mode==:reuse) && stats.declined==3*(mode==:observe)
+        @test stats.compared==3*(mode==:verify) && stats.invalidations==0
+        @test trace.counters["goal_inputs"]==5 && trace.counters["goal_inputs_satisfied"]==1
+        @test stats.executions==trace.counters["goal_producer_evaluations"]
+        @test stats.requests==trace.counters["goal_producer_applications"]
+        changed,t=batch(targets,mode;history=[3,1])
+        @test all(row->isempty(row.needs),changed)
+        @test t.reuse[:goal_producer].first==1
+    end
+    for goals in ([satisfied],T.PublicPreparation[])
+        result,trace=batch(goals,:reuse)
+        @test length(result)==length(goals) && all(row->isempty(row.needs),result)
+        @test isempty(trace.reuse)
+    end
     @test length(matched)==1
     if !isempty(matched)
         need=only(matched)

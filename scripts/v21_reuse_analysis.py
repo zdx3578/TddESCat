@@ -49,6 +49,7 @@ def audit_reuse(public, ledger, enabled):
             "Missing reuse monitor")
     operations = dict(program_root="rank_without_click_cursor", numeric_term="term_within_one_operand_binding",
                       method_cover="cover_result_within_one_generator_call",
+                      goal_producer="effect_and_preconditions_on_one_action_and_model",
                       guard_components="owner_and_groups_within_one_ranked_frame",
                       mechanism_identity="version_and_meaning_within_frozen_program_offers")
     trace = read_public_file(public, "learning/execution.jsonl")[0]
@@ -74,12 +75,22 @@ def audit_reuse(public, ledger, enabled):
                 and root["reused"] == costs["program_root_rankings_reused"]
                 and root["first"] == costs["program_root_rankings_computed"] <= 1,
                 "Inconsistent physical request binding")
+        producer = work.get("goal_producer", {})
+        require(producer.get("requests", 0) == costs["goal_producer_applications"] and
+                producer.get("reused", 0) == costs["goal_producer_applications"] - costs["goal_producer_evaluations"],
+                "Mismatched goal producer cost")
         for operation, group in sorted(work.items()):
             counts, diagnosis = check_group(group)
             if operation == "mechanism_identity":
                 require(old["stage"] == "programs" and counts["first"] > 0
                         and counts["unlicensed"] == counts["unbound"] == 0,
                         "Mechanism identity outside its frozen program decision")
+            if operation == "goal_producer":
+                largest = group["largest"]
+                require(counts["scopes"] == counts["first"] and counts["unbound"] ==
+                        counts["unlicensed"] == counts["invalidations"] == 0 and
+                        (not largest or largest["source"] == 1 and largest["last_use"] == largest["uses"]),
+                        "Goal producer changed action or model")
             if operation == "guard_components":
                 largest = group["largest"]
                 require(counts["scopes"] == counts["first"] == counts["executions"]
