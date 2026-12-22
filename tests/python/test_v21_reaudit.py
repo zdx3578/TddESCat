@@ -83,6 +83,41 @@ class RecheckBoundary(unittest.TestCase):
 
     @patch("scripts.v18_public_pair.bounded_origin")
     @patch("scripts.v14_public_validation.same_public_projection", return_value=True)
+    @patch("scripts.v14_public_validation.subprocess.run")
+    def test_legacy_handoffs_only_when_absent_from_producer_and_truly_empty(self, blob, match, origin):
+        from subprocess import CompletedProcess
+
+        prior = dict(game_id="unit", receipt_hashes=[dict(ref="first")], ordinary_actions=5, scoped_uses={})
+        refused = dict(self.original, v18_origin=dict(status="unverified", error="ValueError",
+                                                     detail="Unexpected diagnostic override"),
+                       effective_template_match=True, independent_verification=prior)
+        self.identity.update(diagnostic_overrides={"withhold_motion_priority_sequence": 4}, git_commit="a" * 40)
+        origin.return_value = self.origin
+        old = b'def audit_game(public): return {"scoped_uses": scoped_audit.report()}'
+        blob.return_value = CompletedProcess([], 0, old)
+        empty = dict(boundaries=0, paid=0, waiting=0, rows=[])
+        new = dict(prior, level_handoffs=empty)
+
+        def read(audit):
+            return repeat_failed_audit(self.root, self.identity, refused, self.root, audit, self.template)
+
+        accepted = read(new)
+        self.assertEqual(accepted["independent_verification"]["level_handoffs"], empty)
+        self.assertNotIn("level_handoffs", prior)
+        self.assertEqual(blob.call_args.args[0][-1], self.identity["git_commit"] + ":scripts/v14_public_validation.py")
+        for altered in (dict(new, level_handoffs=dict(empty, paid=False)), dict(new, extra=1),
+                        dict(new, level_handoffs=dict(empty, rows=[{}])), dict(new, scoped_uses=None),
+                        {k: v for k, v in new.items() if k != "receipt_hashes"}):
+            with self.assertRaisesRegex(ValueError, "original action audit"):
+                read(altered)
+        for code, source in ((1, old), (0, b""), (0, old + b', "level_handoffs": True')):
+            blob.return_value = CompletedProcess([], code, source)
+            with self.assertRaisesRegex(ValueError, "original action audit"):
+                read(new)
+        self.assertEqual(origin.call_count, 1)
+
+    @patch("scripts.v18_public_pair.bounded_origin")
+    @patch("scripts.v14_public_validation.same_public_projection", return_value=True)
     def test_refused_option_requires_exact_original_verdict_and_all_audit_values(self, match, origin):
         audit = dict(game_id="unit", receipt_hashes=[dict(ref="original")], ordinary_actions=5,
                      confirmations=dict(paid=[1, 2]))

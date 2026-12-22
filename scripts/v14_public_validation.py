@@ -14944,6 +14944,29 @@ def audit(root, args):
     return STATUS_EXIT[aggregate_status(verdicts.values())]
 
 
+def added_empty_handoffs(identity, prior, audited):
+    """Distinguish an absent old column from a missing row of a published column."""
+    if not isinstance(prior, dict) or prior.keys() == audited.keys():
+        return None
+    # No row-bearing report or unknown schema change may be inferred. Read
+    # the producer's actual verifier as data. bounded_origin independently
+    # binds this exact commit to the native launch and its private seal.
+    commit = identity.get("git_commit")
+    empty = dict(boundaries=0, paid=0, waiting=0, rows=[])
+    if (not isinstance(commit, str) or not re.fullmatch("[0-9a-f]{40}", commit)
+            or prior.keys() - audited.keys() or audited.keys() - prior.keys() != {"level_handoffs"}
+            or "scoped_uses" not in prior
+            or json.dumps(audited["level_handoffs"], sort_keys=True) != json.dumps(empty, sort_keys=True)):
+        return None
+    src = subprocess.run(["git", "--no-replace-objects", "cat-file", "blob",
+                          commit + ":scripts/v14_public_validation.py"],
+                         cwd=Path(__file__).resolve().parents[1], capture_output=True)
+    if (src.returncode or b"level_handoffs" in src.stdout or b"def audit_game(" not in src.stdout
+            or b'"scoped_uses": scoped_audit.report()' not in src.stdout):
+        return None
+    return hashlib.sha256(src.stdout).hexdigest()
+
+
 def repeat_failed_audit(root, identity, result, public, audited, template):
     """Return a new read-only assessment of an original verifier exception.
 
@@ -14969,8 +14992,9 @@ def repeat_failed_audit(root, identity, result, public, audited, template):
             or "error" in audited):
         raise ValueError("Expected an original audit_game or diagnostic option exception, with no prior certification")
     if failed_option:
+        older = added_empty_handoffs(identity, prior, audited)
         if (not isinstance(prior, dict) or not {"game_id", "ordinary_actions", "receipt_hashes"} <= prior.keys()
-                or prior.keys() != audited.keys()):
+                or (prior.keys() != audited.keys() and older is None)):
             raise ValueError("Missing original action audit")
         # Compare the JSON wire values one top-level field at a time. Python
         # tuple/list differences disappear on the wire, booleans and integers do not.
@@ -15016,6 +15040,13 @@ def checked_capture(directory, *, reaudit_template=None):
             verifier_sha256=sha256_file(Path(__file__)), origin_verifier_sha256=sha256_file(
                 Path(__file__).with_name("v18_public_pair.py")), reader_sha256=sha256_file(
                 Path(__file__).resolve().parents[1] / "tests/bench/v14_computation_process.py"))
+        receipt = old["independent_verification"]
+        if "error" not in receipt and receipt.keys() != audited.keys():
+            producer = added_empty_handoffs(identity, receipt, audited)
+            if producer is None:
+                raise ValueError("Original action audit schema changed during recheck")
+            capture["summary"]["independent_recheck"].update(
+                original_verifier_sha256=producer, additional_empty_fields=["level_handoffs"])
     capture["confirmed_origins"] = origins
     return capture
 
