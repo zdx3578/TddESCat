@@ -112,7 +112,7 @@ function current_cover_revisions(ledger,invalid)
     return entries
 end
 
-function stage_cover_revisions(load,ledger,head,event,groups,invalid;guard_memo=nothing)
+function stage_cover_revisions(load,ledger,head,event,groups,invalid;guard_memo=nothing,derive=nothing)
     next=copy(ledger)
     results=NamedTuple[]
     now=event["event_id"]
@@ -165,7 +165,7 @@ function stage_cover_revisions(load,ledger,head,event,groups,invalid;guard_memo=
             if live && window ∉ replaced && isdisjoint(lineage.reads,invalid)
                 activate_transfer!(next,results,load,ledger,record,ref,event,groups,invalid,lineage)
                 publish_modifier!(next,results,ledger,lineage,record,ref,event,invalid)
-                publish_reader!(next,results,load,ledger,lineage,record,ref,event,groups,invalid;guard_memo)
+                publish_reader!(next,results,load,ledger,lineage,record,ref,event,groups,invalid;guard_memo,derive)
             end
         end
         push!(replaced,window)
@@ -190,7 +190,8 @@ function generator_transaction(store,event,phase,previous,owners,progress)
     load(ref)=parse_json(String(read_blob(store,ref)))
     guard_memo=get(run,:receipt_guard_version,0)===RECEIPT_GUARD_VERSION ? role_memory() : nothing
     stage=stage_cover_revisions(load,ledger,h["record"],event,run.state.confirmations.seen,
-        run.state.knowledge.dependencies.invalid;guard_memo)
+        run.state.knowledge.dependencies.invalid;guard_memo,
+        derive=get(run,:reader_derivation_version,0)===READER_DERIVATION_VERSION)
     stage.next==ledger && return nothing
     mark_cognitive_write!(:generator)
     return (;ledger,stage...,receipt=(;version=1,event=event["event_id"],source=h["record"],

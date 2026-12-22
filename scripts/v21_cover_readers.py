@@ -100,6 +100,38 @@ def _program(parent):
     return dict(body=body, definition=digest(body))
 
 
+def _derivation(parent, program, trials):
+    """Enumerate every Boolean bijection and check the empty fold as well."""
+    body = parent["generator"]["body"]
+    source = body["rule"]
+    guard = dict(version=source["version"], interface=interface(),
+                 condition=truth_losses(dict(kind="all", threshold=1)))
+    if source["version"] == 2:
+        guard["scope"] = "equal_rows"
+    require(body["solver"] == "learned" and type(source["version"]) is int
+            and source["version"] in (1, 2) and source["reader"] == dict(kind="all", threshold=1)
+            and source["condition"] == guard["condition"] and source["method"] == digest(guard),
+            "Different source for fold transport")
+    pairs = list(product((False, True), repeat=2))
+    steps = []
+    for rule in program["body"]["rules"]:
+        kind = rule["kind"]
+        fold = {"any": any, "all": all}[kind]
+        valid = []
+        for values in ((False, True), (True, False)):
+            if all(values[all(args)] == fold(values[x] for x in args)
+                   for n in range(3) for args in product((False, True), repeat=n)):
+                valid.append(values)
+        require(len(valid) == 1, "No unique fold transport")
+        values, = valid
+        indices = [1+pairs.index((values[a], values[b])) for a, b in pairs]
+        require(rule["condition"] == sorted(indices[j-1] for j in source["condition"]),
+                "Changed transported deletion guard")
+        examples = sum(t["reader"]["kind"] == kind for t in trials)
+        steps.append(dict(kind=kind, flip=values[False], indices=indices, method=rule["method"], examples=examples))
+    return dict(version=1, source=source["method"], inherited=True, inversions=0, work=0, steps=steps)
+
+
 def _answers(m):
     proof = m["proof"]
     selected = proof["selected"]
@@ -159,6 +191,8 @@ def expected_revision(record, parent, ledger, groups, invalid):
             return dict(prefix, status="insufficient_roots", roots=roots)
         offer = dict(prefix, roots=roots, trials=_trials(inputs), status="proposed",
                      permission="comparison", program=program)
+        if "derivation" in record["discovery"]["reader_revision"]:
+            offer["derivation"] = _derivation(parent, program, offer["trials"])
         uid = digest(offer)
         if uid in invalid or program["definition"] in invalid:
             return dict(prefix, roots=roots, status="withdrawn")

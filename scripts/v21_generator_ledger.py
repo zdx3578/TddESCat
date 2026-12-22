@@ -136,6 +136,10 @@ def checkpoint_protocol(run, session, manifest):
             and ("receipt_guard_version" in run) == bool(guard), "Changed numerical receipt guard protocol")
     if guard:
         expected["receipt_guard_version"] = guard
+    if "reader_derivation_version" in session or "reader_derivation_version" in run:
+        derivation = session.get("reader_derivation_version")
+        require(type(derivation) is int and derivation == guard, "Changed reader derivation protocol")
+        expected["reader_derivation_version"] = derivation
     if "cover_modifier_version" in session:
         expected["cover_modifier_version"] = session["cover_modifier_version"]
     if session.get("response_operator_version", 0) >= 44:
@@ -289,6 +293,8 @@ def check_publications(public, order, ordinary, groups, game, frozen, *, project
                 verify_transfer(record, parent, prior, groups, invalid, load)
                 if eligible_reader:
                     verified = verify_reader(record, parent, prior, groups, invalid)
+                    required = session.get("reader_derivation_version", 0) == 1 and verified["status"] == "proposed"
+                    require(required == ("derivation" in verified), "Missing or unexpected fold derivation")
                     readers["window_" + verified["status"]] += 1
                     calls = verified.get("calls", [])
                     readers["calls"] += len(calls)

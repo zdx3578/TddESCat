@@ -3,6 +3,7 @@ using Test, TddESCat
 @testset "已实用的删行父本由真实量词产生新读者，隔窗试用、撤证与恢复" begin
     T=TddESCat
     wire(x)=T.parse_json(T.JSON.json(x))
+    derive=get(ENV,"TDDE_TEST_DERIVE_FOLD","0")=="1"
     groups=Dict{String,String}()
     records=Dict{String,Any}()
     receipts=NamedTuple[]
@@ -29,7 +30,7 @@ using Test, TddESCat
         transfer=T.compare_live_revision(load,ledger,lineage,groups,invalid,"game",interventions)
         generator=(;version=3,parent=lineage.generator.definition,active=T.lineage_material(lineage),
             proposal,probe=(;status=:missing_knowledge),transfer)
-        trial=@timed T.reader_revision(lineage,ctx,materials,groups,invalid,scope,())
+        trial=@timed T.reader_revision(lineage,ctx,materials,groups,invalid,scope,();derive)
         price=(;elapsed_ns=T.compression_ns(trial),allocated=trial.bytes)
         reader_revision=merge(trial.value,(;price))
         record=wire((;id=scope.window,game="game",phase="settled",frozen=false,source_sequence=n*5,
@@ -41,7 +42,10 @@ using Test, TddESCat
     end
     function commit(l,n;invalid=Set{String}(),ref="w$n",sequence=n*5+1,save=true)
         event=wire((;event_id="now$sequence",action=(;id=1),sequence,version_refs=(;game="game")))
-        tx=T.stage_cover_revisions(load,l,ref,event,groups,invalid)
+        if n==3 && save
+            @test_throws ErrorException T.stage_cover_revisions(load,l,ref,event,groups,invalid;derive=!derive)
+        end
+        tx=T.stage_cover_revisions(load,l,ref,event,groups,invalid;derive)
         save && push!(receipts,(;before=l,after=tx.next,ref,event,invalid=sort!(String[invalid...]),tx.results))
         return tx.next
     end
@@ -54,6 +58,41 @@ using Test, TddESCat
     stage=step(parent,3,[a,d,e])
     p=stage.reader_revision
     @test p.status==:proposed && p.permission==:comparison
+    @test hasproperty(p,:derivation)==derive
+    inherited=T.derive_reader(stage.lineage.generator,p.trials)
+    scratch=T.derive_reader(T.cover_generator(),p.trials)
+    @test inherited.program==p.program
+    for rows in ([[2],[2]], [BitSet([2]),BitSet([2])], [[1,3] for _ in 1:64])
+        x=T.apply_deletion_rule(stage.lineage.generator.body.rule,rows)
+        @test x.kept==[1] && x.recovery==ones(Int,length(rows)) && isempty(x.unsatisfied)
+    end
+    @test T.apply_deletion_rule(stage.lineage.generator.body.rule,[Int[],Int[]]).unsatisfied==[1,2]
+    @test_throws ErrorException T.reader_trials(merge(stage.lineage.generator,(definition="wrong",)),[])
+    bad=merge(stage.lineage.generator.body.rule,(method="changed",))
+    @test isnothing(T.derive_reader(T.cover_generator(solver=:learned,rule=bad),p.trials))
+    @test scratch.program.body.rules==p.program.body.rules
+    @test scratch.derivation.inversions==1 && scratch.derivation.work>0
+    @test inherited.derivation.inherited && inherited.derivation.inversions==inherited.derivation.work==0
+    @test getproperty.(inherited.derivation.steps,:flip)==[false,true]
+    @test !inherited.derivation.steps[1].flip && inherited.derivation.steps[2].indices==(4,3,2,1)
+    @test isnothing(T.derive_reader(stage.lineage.generator,p.trials[1:4]))
+    @test isnothing(T.derive_reader(stage.lineage.generator,[p.trials;p.trials]))
+    for kind in (:weighted,:count), side in (true,false)
+        a,b=T.cover_reader(kind),T.cover_reader()
+        @test isnothing(side ? T.fold_transport(a,b) : T.fold_transport(b,a))
+    end
+    @test isnothing(T.fold_transport(T.cover_reader(:any;threshold=2),T.cover_reader()))
+    for extra in ((;feasible=(false,true,false,true)),(;counterexample=[1]),(;accepted=true))
+        changed=copy(p.trials)
+        changed[2]=merge(changed[2],extra)
+        @test isnothing(T.derive_reader(stage.lineage.generator,changed))
+    end
+    if derive
+        proof=stage.record["discovery"]["reader_revision"]["derivation"]
+        proof["steps"][2]["flip"]=false
+        @test !haskey(commit(parent,3;save=false),"reader/"*p.id)
+        proof["steps"][2]["flip"]=true
+    end
     @test [r.target.id for r in p.roots]==[d.definition,e.definition]
     @test count(t->!t.accepted,p.trials)==4
     @test all(t->t.accepted || t.counterexample==(t.reader.kind==:all ? Int[] : [2]),p.trials)

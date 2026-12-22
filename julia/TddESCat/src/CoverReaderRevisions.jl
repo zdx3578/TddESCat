@@ -3,6 +3,7 @@
 # Learn the second operation from the two reads of the discrimination
 # grammar (full selection and leave-one-out), keeping the uncut proof.
 const COVER_READER_VERSION=1
+include("ReaderDerivation.jl")
 
 function reader_atoms(m,groups,invalid,excluded)
     m["family"]=="numeric_guard" && haskey(m,"receipt") || return nothing
@@ -218,7 +219,7 @@ function reader_arm(t,program)
         answers=cost.value,elapsed_ns=compression_ns(cost),allocated=cost.bytes)
 end
 
-function reader_revision(lineage,ctx,materials,groups,invalid,scope,open)
+function reader_revision(lineage,ctx,materials,groups,invalid,scope,open;derive=false)
     prefix=(;version=COVER_READER_VERSION,basis=reader_parent(lineage),scope)
     !isempty(open) && return (;prefix...,status=:open_receipts)
     isempty(lineage.claims) && return (;prefix...,status=:missing_parent)
@@ -230,12 +231,12 @@ function reader_revision(lineage,ctx,materials,groups,invalid,scope,open)
         length(inputs)==2 || return (;prefix...,roots,status=:insufficient_roots)
         parent=lineage.generator
         trials=reader_trials(parent,inputs)
-        program=synthesize_reader(parent,trials)
-        isnothing(program) && return (;prefix...,roots,status=:incomplete_condition)
-        checked_reader(program,parent)
-        p=(;prefix...,roots,trials,program,status=:proposed,permission=:comparison)
+        result=derive ? derive_reader(parent,trials) : (;program=synthesize_reader(parent,trials))
+        (isnothing(result) || isnothing(result.program)) && return (;prefix...,roots,status=:incomplete_condition)
+        checked_reader(result.program,parent)
+        p=(;prefix...,roots,trials,result...,status=:proposed,permission=:comparison)
         id=response_digest(p)
-        isdisjoint([id;program.definition],invalid) || return (;prefix...,roots,status=:withdrawn)
+        isdisjoint([id;result.program.definition],invalid) || return (;prefix...,roots,status=:withdrawn)
         return (;p...,id)
     end
     request=(;prefix...,claim=ctx.claim["id"])
@@ -267,15 +268,19 @@ function reader_evidence(report)
     return response_digest(data)
 end
 
-function publish_reader!(next,results,load,ledger,lineage,record,ref,event,groups,invalid;guard_memo=nothing)
+function publish_reader!(next,results,load,ledger,lineage,record,ref,event,groups,invalid;guard_memo=nothing,derive=nothing)
     stored=get(record["discovery"],"reader_revision",nothing)
     (isnothing(stored) || stored["status"] ∉ ("proposed","verified")) && return
     record["phase"]=="settled" && !record["frozen"] && isempty(record["cognition"]["open"]) &&
         record["game"]==event["version_refs"]["game"] &&
         same_lineage(record["discovery"]["generator"],lineage) || return
+    if stored["status"]=="proposed" && !isnothing(derive)
+        derive===haskey(stored,"derivation") || error("Changed reader synthesis protocol")
+    end
     ctx=reader_context(load,lineage,ledger,invalid)
     materials=revision_materials((),record["interventions"])
-    actual=reader_revision(lineage,ctx,materials,groups,invalid,revision_scope(record),())
+    actual=reader_revision(lineage,ctx,materials,groups,invalid,revision_scope(record),();
+        derive=haskey(stored,"derivation"))
     actual.status in (:proposed,:verified) && reader_evidence(actual)==reader_evidence(stored) || return
     now=event["event_id"]
     sequence=event["sequence"]

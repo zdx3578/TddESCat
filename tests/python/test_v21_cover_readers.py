@@ -46,6 +46,17 @@ class ReaderRevisionTests(unittest.TestCase):
         cases = list(replay_cases(data))
         self.assertEqual([x[0]["status"] for x in cases],
                          ["missing_parent", "missing_parent", "proposed", "verified", "adopted"])
+        if "derivation" in cases[2][0]:
+            _, record, *args = cases[2]
+            for change in (lambda d: d.update(inherited=1),
+                           lambda d: d.update(inversions=1),
+                           lambda d: d["steps"][1].update(flip=False),
+                           lambda d: d["steps"][0]["indices"].reverse(),
+                           lambda d: d.update(source="changed")):
+                altered = deepcopy(record)
+                change(altered["discovery"]["reader_revision"]["derivation"])
+                with self.assertRaises(ValueError):
+                    verify_reader(altered, *args)
         for n, path, value in (
             (2, ("trials", 3, "counterexample"), []),
             (2, ("program", "body", "rules", 1, "kind"), "count"),

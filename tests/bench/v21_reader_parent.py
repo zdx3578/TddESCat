@@ -5,7 +5,7 @@ import json
 from pathlib import Path
 
 from scripts.v20_target_audit import require
-from scripts.v21_cover_readers import _answers, _inputs, _program, _timed, verify_reader
+from scripts.v21_cover_readers import _answers, _derivation, _inputs, _program, _timed, verify_reader
 from scripts.v21_generator_ledger import logical_ledger
 from scripts.v21_generator_lineage import active_lineage, original
 from tests.bench.v14_computation_process import canonical, digest
@@ -32,16 +32,30 @@ def verify(data, chain, raw):
     require(offer["status"] == "proposed", "Missing offered reader")
     learned = {k: offer[k] for k in ("roots", "trials", "program")}
     base = dict(learned, program=_program(removed))
+    if "derivation" in data["learned"] or "derivation" in offer:
+        trace = _derivation(live, learned["program"], learned["trials"])
+        learned["derivation"] = trace
+        # A fresh universal deletion has just one feasible loss bit.
+        # Inverting its extent visits the empty choice and that singleton.
+        seed = [x for x in offer["trials"] if x["reader"]["kind"] == "all"]
+        allowed = {j for j in range(4) if all(not t["feasible"][j] for t in seed if t["accepted"])}
+        obligations = [{j for j in allowed if t["feasible"][j]} for t in seed if not t["accepted"]]
+        require(obligations and all(v == obligations[0] and len(v) == 1 for v in obligations), "Bad deletion seed")
+        base["derivation"] = dict(trace, inherited=False, source=base["program"]["body"]["rules"][0]["method"],
+                                  inversions=1, work=1+len(obligations[0]))
     for key, arm in (("base", base), ("learned", learned), ("restored", base)):
         require(canonical(data[key]) == canonical(arm), "Changed trial, source or fold")
     costs = Counter()
-    require(len(data["times"]) == 40, "Incomplete pairs")
-    for i, t in enumerate(data["times"]):
-        active = (i % 4 in (1, 2))
-        require(type(t["round"]) is int and t["enabled"] is active
-                and _timed(t) == dict(round=i//2+1, enabled=active), "Changed alternation")
-        for name in ("allocated", "elapsed_ns"):
-            costs[("learned_" if active else "base_")+name] += t[name]
+    if "derivation" in learned:
+        require("direct" in data, "Missing original search")
+    for prefix, measures in [("", data["times"])] + ([("direct_", data["direct"])] if "direct" in data else []):
+        require(len(measures) == 40, "Incomplete pairs")
+        for i, t in enumerate(measures):
+            active = (i % 4 in (1, 2))
+            require(type(t["round"]) is int and t["enabled"] is active
+                    and _timed(t) == dict(round=i//2+1, enabled=active), "Changed alternation")
+            for name in ("allocated", "elapsed_ns"):
+                costs[prefix+("learned_" if active else "base_")+name] += t[name]
     later = logical_ledger(comparison["before"])
     denied = set(comparison["invalid"])
     parent = active_lineage(later, denied, load)

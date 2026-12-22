@@ -821,7 +821,8 @@ function next_window_diagnosis(store,event,phase,progress,prior,parent,run,relea
                         discovery=merge(discovery,(;generator))
                         if !isnothing(reader)
                             effort=@timed reader_revision(lineage,reader,inputs.observed,run.state.confirmations.seen,
-                                run.state.knowledge.dependencies.invalid,scope,progress.open)
+                                run.state.knowledge.dependencies.invalid,scope,progress.open;
+                                derive=get(run,:reader_derivation_version,0)===READER_DERIVATION_VERSION)
                             price=(elapsed_ns=compression_ns(effort)+compression_ns(lookup_reader),
                                 allocated=effort.bytes+lookup_reader.bytes)
                             discovery=merge(discovery,(reader_revision=merge(effort.value,(;price)),))

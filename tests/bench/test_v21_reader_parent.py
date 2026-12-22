@@ -15,6 +15,12 @@ class ParentStudy(unittest.TestCase):
         result = verify(data, chain, raw)
         self.assertTrue(result["equivalent"])
         self.assertGreater(result["successors"], 0)
+        if "derivation" in data["learned"]:
+            for arm in ("learned", "base", "restored"):
+                new = deepcopy(data)
+                new[arm]["derivation"]["work"] = -1
+                with self.assertRaisesRegex(ValueError, "Changed trial"):
+                    verify(new, chain, raw)
         for change in (lambda r: r.update(removed="no such claim"),
                        lambda r: r.update(check=r["source"]),
                        lambda r: r.update(restored=r["learned"]),

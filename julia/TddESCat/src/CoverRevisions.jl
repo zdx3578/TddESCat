@@ -189,6 +189,13 @@ valid_deletion_scope(rule)=(rule.version===1 && !hasproperty(rule,:scope)) ||
 function apply_deletion_rule(rule,rows)
     valid_deletion_scope(rule) && rule.condition==Tuple(changed_readings(rule.reader)) ||
         throw(ArgumentError("Changed deletion scope"))
+    # Repeated positive columns already have a unique representative.
+    # Avoid allocating a set, sorting and hashing every occurrence only
+    # to rediscover the first one. The recovery entry remains per source.
+    if rule.version===2 && !isempty(rows) && !isempty(first(rows)) &&
+            all(j->strict_integer(j) && j>0,first(rows)) && allequal(rows)
+        return (;kept=[firstindex(rows)],recovery=ones(Int,length(rows)),unsatisfied=Int[])
+    end
     sets=BitSet.(rows)
     t=rule.reader.threshold
     unsatisfied=findall(s->length(s)<t,sets)

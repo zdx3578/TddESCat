@@ -18,17 +18,17 @@ function unassisted_trials(parent,inputs)
     return trials
 end
 
-function fit_fold(parent,inputs)
+function fit_fold(parent,inputs,transport)
     trials=parent.body.solver==:original ? unassisted_trials(parent,inputs) : T.reader_trials(parent,inputs)
-    program=T.synthesize_reader(parent,trials)
-    T.checked_reader(program,parent)
-    return (;trials,program)
+    result=transport ? T.derive_reader(parent,trials) : (;program=T.synthesize_reader(parent,trials))
+    T.checked_reader(result.program,parent)
+    return (;trials,result...)
 end
 
-function paired_fit(materials,groups,invalid,blocked,parent)
+function paired_fit(materials,groups,invalid,blocked,parent,transport)
     inputs=T.reader_inputs(materials,groups,invalid,blocked,2)
     length(inputs)==2 || error("Missing independent inputs")
-    proposal=fit_fold(parent,inputs)
+    proposal=fit_fold(parent,inputs,transport)
     return (;roots=[(;t.target,t.proof) for t in inputs],proposal...)
 end
 
@@ -49,13 +49,19 @@ function parent_study(chain,raw)
     removed=T.active_lineage(load,ledger,groups,union(invalid,[first(live.claims)]),r["game"])
     @test removed==T.original_lineage()
     materials=T.revision_materials((),r["interventions"])
-    fit(p)=paired_fit(materials,groups,invalid,live.groups,p)
+    fit(p,transport=true)=paired_fit(materials,groups,invalid,live.groups,p,transport)
     base=fit(removed.generator)
     learned=fit(live.generator)
     restored=fit(removed.generator)
     @test base==restored
     paid=r["discovery"]["reader_revision"]
+    for (candidate,p) in ((learned,live.generator),(base,removed.generator))
+        @test candidate.program==T.synthesize_reader(p,candidate.trials)
+    end
+    @test base.derivation.inversions==1 && learned.derivation.inversions==0
+    @test base.derivation.work>learned.derivation.work==0
     for k in keys(learned)
+        k==:derivation && !haskey(paid,"derivation") && continue
         @test T.response_digest(learned[k])==T.response_digest(paid[string(k)])
     end
     @test base.roots==learned.roots && base.trials==learned.trials
@@ -67,12 +73,22 @@ function parent_study(chain,raw)
     roots=T.reader_inputs(materials,groups,invalid,live.groups,2)
     old=T.repetition_trials([(;t.target.id,t.rows,reader=T.cover_reader()) for t in roots])
     @test old.trials==filter(t->t.reader.kind==:all,base.trials)
+    for (candidate,p) in ((learned,live.generator),(base,removed.generator))
+        @test fit(p,false)==Base.structdiff(candidate,(derivation=nothing,))
+    end
     times=NamedTuple[]
-    for round in 1:20, enabled in (isodd(round) ? (false,true) : (true,false))
-        parent=enabled ? live.generator : removed.generator
-        cost=@timed fit(parent)
-        @test cost.value==(enabled ? learned : base)
-        push!(times,(;round,enabled,elapsed_ns=T.compression_ns(cost),allocated=cost.bytes))
+    direct=NamedTuple[]
+    # Four arms, each at every position once in four rounds.
+    for round in 1:20
+        for transport in (mod(round-1,4)<2 ? (false,true) : (true,false))
+            for enabled in (isodd(round) ? (false,true) : (true,false))
+                parent=enabled ? live.generator : removed.generator
+                cost=@timed fit(parent,transport)
+                expected=enabled ? learned : base
+                @test cost.value==(transport ? expected : Base.structdiff(expected,(derivation=nothing,)))
+                push!(transport ? times : direct,(;round,enabled,elapsed_ns=T.compression_ns(cost),allocated=cost.bytes))
+            end
+        end
     end
     claim=T.parse_json(tx["after"]["reader/"*paid["id"]])
     h=only(T.reader_inputs(T.revision_materials((),heldout["interventions"]),groups,
@@ -101,7 +117,7 @@ function parent_study(chain,raw)
     end
     @test !isempty(after)
     return (;source=tx["ref"],check=test["ref"],removed=first(live.claims),base,learned,restored,
-        times,validation,after)
+        times,direct,validation,after)
 end
 
 @testset "撤掉第一代后，同根同语法独立拟合并核对所有实用问题" begin

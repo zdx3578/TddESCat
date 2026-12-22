@@ -31,6 +31,10 @@ class GuardReaders(unittest.TestCase):
     def test_guard_scope(self):
         bounded = dict(max_ordinary_actions=32)
         check_guard_budget(bounded, SESSION)
+        check_guard_budget(bounded, dict(SESSION, reader_derivation_version=1))
+        for unexpected in (False, True, 0, 2):
+            with self.assertRaisesRegex(ValueError, "fold search"):
+                check_guard_budget(bounded, dict(SESSION, reader_derivation_version=unexpected))
         check_guard_budget({}, dict(SESSION, receipt_guard_version=0))
         check_guard_budget(bounded, dict(SESSION, frozen=True, receipt_guard_version=0))
         check_guard_budget(bounded, {})

@@ -1626,6 +1626,11 @@ function cognitive_run_protocol(session,frozen)
     guard=get(session,"receipt_guard_version",0)
     guard===0 || (guard===RECEIPT_GUARD_VERSION && reader==1 && !frozen) || error("Unknown receipt guard solver")
     guard>0 && (fields=merge(fields,(receipt_guard_version=guard,)))
+    if haskey(session,"reader_derivation_version")
+        v=session["reader_derivation_version"]
+        v===guard && (v===0 || v===READER_DERIVATION_VERSION) || error("Invalid fold transport protocol")
+        fields=merge(fields,(reader_derivation_version=v,))
+    end
     return (;fields...,track_source_prefix=true,enforce_ordinary_closure=!frozen,
         session_digest=response_digest(session),
         diagnosis_version=get(session,"self_diagnosis_version",0),

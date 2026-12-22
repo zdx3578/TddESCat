@@ -11,6 +11,13 @@ class RecoveryProtocol(TestCase):
         run = dict(common, intervention=None, ticket=None, track_source_prefix=True, enforce_ordinary_closure=True,
                    diagnosis_final=False, diagnosis_version=3)
         checkpoint_protocol(run, session, {})
+        reader = dict(cover_reader_version=1, receipt_guard_version=1, reader_derivation_version=1)
+        checkpoint_protocol(dict(run, **reader), dict(session, **reader), {})
+        for changed in (False, 0, True, 2):
+            with self.assertRaises(ValueError):
+                checkpoint_protocol(dict(run, **reader), dict(session, **dict(reader, reader_derivation_version=changed)), {})
+        with self.assertRaises(ValueError):
+            checkpoint_protocol(dict(run, **reader), dict(session, cover_reader_version=1, receipt_guard_version=1), {})
         for field in run:
             bad = run.copy()
             bad.pop(field)

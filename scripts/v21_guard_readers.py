@@ -16,6 +16,9 @@ def check_guard_budget(execution, session):
     active = (session["frozen"] is False and execution.get("frozen_evaluation", False) is False
               and type(budget) is int and budget > 0)
     require(type(version) is int and version == int(active), "Changed receipt guard budget")
+    if "reader_derivation_version" in session:
+        route = session["reader_derivation_version"]
+        require(type(route) is int and route == version, "Changed fold search budget")
 
 
 def first_guard(before, after):

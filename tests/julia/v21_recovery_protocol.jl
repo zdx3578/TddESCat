@@ -97,6 +97,11 @@ using Test,TddESCat
             @test_throws ErrorException T.cognitive_run_protocol(receipt,frozen)
         else
             @test T.cognitive_run_protocol(receipt,false).receipt_guard_version===1
+            derived=merge(receipt,Dict("reader_derivation_version"=>1))
+            @test T.cognitive_run_protocol(derived,false).reader_derivation_version===1
+            for bad in (true,0,2)
+                @test_throws ErrorException T.cognitive_run_protocol(merge(derived,Dict("reader_derivation_version"=>bad)),false)
+            end
         end
         @test_throws ErrorException T.cognitive_run_protocol(merge(receipt,Dict("receipt_guard_version"=>true)),frozen)
         @test_throws ErrorException T.cognitive_run_protocol(merge(receipt,Dict("cover_reader_version"=>0)),frozen)
