@@ -56,9 +56,19 @@ function replayguards(raw,chain)
         @test target["material"]["event"]==ref && target["material"]["reads"]==[before]
         @test target["definition"]==T.response_digest(target["material"])
         pattern=(;boundary=:continuous,before,windows=guard_windows(prior["after"],row["after"]))
+        # Historical revision studies have no committed ingestion pages.
+        # When present, the real page must precede this request, including
+        # after recovery. A later ledger cannot substitute for its parent.
+        original=haskey(chain,"ingestion")
+        invalid=Set{String}()
+        if original
+            start=chain["ingestion"][ref]
+            @test start["ledger"]==ledger
+            union!(invalid,start["invalid"])
+        end
         function issue(lines;withdraw=String[],enabled=true,reader=load)
             graph=T.DependencyIndex()
-            union!(graph.invalid,withdraw)
+            union!(graph.invalid,invalid,withdraw)
             check=Dict{String,Any}()
             guard=enabled ? (;load=reader,ledger=lines,game=e["version_refs"]["game"],sequence=n,deliveries=NamedTuple[]) : nothing
             price=@timed T.ingest_discovery_receipt!(check,Dict{Symbol,NamedTuple}(),pattern,graph,groups,ref,before,7;guard)
@@ -74,6 +84,15 @@ function replayguards(raw,chain)
         end
         baseline=evaluate(false)
         trial=evaluate(true)
+        if original
+            reported=get(row["check"],"receipt_guard",nothing)
+            @test isnothing(trial.delivered)==isnothing(reported)
+            if !isnothing(reported)
+                @test T.parse_json(T.JSON.json(Base.structdiff(trial.delivered,(elapsed_ns=0,allocated=0))))==
+                    Dict(k=>v for (k,v) in reported if k ∉ ("elapsed_ns","allocated"))
+            end
+        end
+        restored=nothing
         paired=NamedTuple[]
         omit=NamedTuple[]
         if !isnothing(trial.delivered)
@@ -93,7 +112,7 @@ function replayguards(raw,chain)
             @test groups[before]!=groups[ref]
             @test paid.target ∉ active
             push!(active,paid.target)
-            priorparent=T.active_lineage(load,ledger,groups,Set(),e["version_refs"]["game"])
+            priorparent=T.active_lineage(load,ledger,groups,invalid,e["version_refs"]["game"])
             # Revoke a live first-generation claim, the second-generation
             # program and its independent validation, one at a time.
             for uid in (first(priorparent.claims),paid.reader,paid.record)
@@ -105,7 +124,7 @@ function replayguards(raw,chain)
             @test Base.structdiff(restored.delivered,(elapsed_ns=0,allocated=0))==
                 Base.structdiff(paid,(elapsed_ns=0,allocated=0))
         end
-        push!(results,(;sequence=n,event=ref,target=target["definition"],baseline,trial,omit,paired))
+        push!(results,(;sequence=n,event=ref,target=target["definition"],baseline,trial,omit,paired,restored))
     end
     @test !isempty(active)
     return results
