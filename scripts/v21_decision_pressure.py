@@ -120,7 +120,7 @@ def decision_evidence(lines, *, progress=None, compression=False):
                                                 excluded_ids=omitted)
             names = {"goal_inputs", "goal_inputs_satisfied", "goal_producer_applications",
                      "goal_producer_evaluations", "goal_producer_numeric_requests", "goal_producer_numeric_requests_skipped"}
-            if names.intersection(work):
+            if names.intersection(work) or any(k.startswith("goal_filter_") for k in work):
                 uses, runs = work["goal_producer_applications"], work["goal_producer_evaluations"]
                 inputs, done = work["goal_inputs"], work["goal_inputs_satisfied"]
                 charged, skipped = work["goal_producer_numeric_requests"], work["goal_producer_numeric_requests_skipped"]
@@ -131,6 +131,15 @@ def decision_evidence(lines, *, progress=None, compression=False):
                         and (not skipped or charged and uses > runs), "Impossible goal producer demand")
                 r["goal_producers"] = dict(inputs=inputs, satisfied=done, uses=uses, calls=runs, reads=charged,
                                            skipped=skipped, saved_ns=None)
+                screen = {"goal_filter_rules", "goal_filter_excluded", "goal_filter_pairs", "goal_filter_retained"}
+                if screen.intersection(work):
+                    nr, reject = work["goal_filter_rules"], work["goal_filter_excluded"]
+                    total, keep = work["goal_filter_pairs"], work["goal_filter_retained"]
+                    require(screen <= work.keys() and all(type(work[k]) is int and work[k] >= 0 for k in screen)
+                            and reject <= nr <= total and total - keep >= reject and total <= nr * (inputs - done)
+                            and (nr > reject and keep >= nr - reject or nr == reject and not (keep or uses)),
+                            "Invalid goal support before click expansion")
+                    r["goal_producers"]["support"] = dict(rules=nr, excluded=reject, pairs=total, retained=keep)
             if compression:
                 r["compression"] = compression_statement(intervals, stage)
             readings.append((ns, r["requests"]))

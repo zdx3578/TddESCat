@@ -124,7 +124,7 @@ function bind_goal_producer!(row,body,model,history)
         counterexamples=copy(model.counterexamples),contract.reads))
 end
 
-function goal_producer_batch(knowledge,goals,observation,history,coordinates,meters;state_history=nothing,mode=:reuse)
+function goal_producer_batch(knowledge,goals,observation,history,coordinates,meters;state_history=nothing,mode=:reuse,screen=true)
     isempty(goals) && return NamedTuple[]
     before=(;frame=last(observation.frames),history,observation.available_actions,state_history)
     rows=[(;goal,initial=projected_goal_relations(goal,before),needs=NamedTuple[]) for goal in goals]
@@ -134,19 +134,18 @@ function goal_producer_batch(knowledge,goals,observation,history,coordinates,met
     count_work!("goal_inputs",length(rows))
     count_work!("goal_inputs_satisfied",length(rows)-length(pending))
     isempty(pending) && return rows
-    need_pixels=any(row->!joint_goal_output(row.goal),pending)
-    need_values=any(row->joint_goal_output(row.goal),pending)
-    view=public_action_candidates(observation,coordinates)
+    domain=goal_producer_domain(knowledge,access,pending,before,meters,screen)
+    isempty(domain) && return rows
+    menu=filter(code->haskey(domain,code),observation.available_actions)
+    view=public_action_candidates(observation,coordinates;menu)
     for action in view.actions
-        for id in access_ids(access,"producer",(mechanism=[("action",action["id"])],))
-            model=knowledge.active[access.producers[id]]
-            isempty(model.condition.atoms) && continue
+        for (;model,targets,need_pixels,need_values) in domain[action["id"]]
             # One short-lived scope per action × producer. No frame survives
             # this loop, even when the same action occurs on the next turn.
             table=ScopedReuse{Nothing,Any}(:goal_producer)
             produce()=goal_producer_application(model,view,action,history,meters,need_pixels,need_values)
             first_reads=0
-            for row in pending
+            for row in targets
                 measured=measure_numeric_requests() do
                     reuse_value!(produce,table,nothing;mode)
                 end

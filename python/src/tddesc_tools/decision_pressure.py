@@ -34,7 +34,7 @@ def program_reuse(work):
 def goal_demand(work, other_reads):
     fields = ("goal_inputs", "goal_inputs_satisfied", "goal_producer_applications", "goal_producer_evaluations",
               "goal_producer_numeric_requests", "goal_producer_numeric_requests_skipped")
-    if not any(k in work for k in fields):
+    if not any(k in work for k in fields) and not any(k.startswith("goal_filter_") for k in work):
         return None
     inputs, satisfied, uses, calls, reads, skipped = (work[k] for k in fields)
     if (not all(type(work[k]) is int and work[k] >= 0 for k in fields)
@@ -42,8 +42,19 @@ def goal_demand(work, other_reads):
             or (uses and (not calls or satisfied == inputs)) or (reads and not calls)
             or (skipped and (not reads or calls == uses))):
         raise ValueError("Inconsistent goal producer demand")
-    return dict(inputs=inputs, satisfied=satisfied, uses=uses, calls=calls, reads=reads, skipped=skipped,
-                saved_ns=None)
+    result = dict(inputs=inputs, satisfied=satisfied, uses=uses, calls=calls, reads=reads, skipped=skipped,
+                  saved_ns=None)
+    # Rules and pairs are counted before click coordinates are expanded.
+    # A retained pair may have zero, one or many concrete action bindings.
+    names = ("goal_filter_rules", "goal_filter_excluded", "goal_filter_pairs", "goal_filter_retained")
+    if any(k in work for k in names):
+        rules, excluded, pairs, kept = (work[k] for k in names)
+        if (not all(k in work and type(work[k]) is int and work[k] >= 0 for k in names)
+                or not 0 <= rules - excluded <= kept <= pairs - excluded or not rules <= pairs <= rules*(inputs-satisfied)
+                or (rules == excluded) != (kept == 0) or (uses and not kept)):
+            raise ValueError("Inconsistent pre-expansion goal support")
+        result["support"] = dict(rules=rules, excluded=excluded, pairs=pairs, retained=kept)
+    return result
 
 
 class DecisionMonitor:

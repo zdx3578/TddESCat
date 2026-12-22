@@ -66,6 +66,28 @@ class PressureTests(TestCase):
         self.assertEqual((row["root"]["skipped"], row["root"]["saved_ns"]), (24, None))
         self.assertEqual(reports["c5", "before4"]["stages"][3]["prior"], 0)
 
+    def test_rule_screen_is_before_coordinate_expansion_and_not_a_saving_estimate(self):
+        counters = dict(goal_inputs=3, goal_inputs_satisfied=1, goal_producer_applications=50,
+                        goal_producer_evaluations=25, goal_producer_numeric_requests=10,
+                        goal_producer_numeric_requests_skipped=10, goal_filter_rules=2, goal_filter_excluded=1,
+                        goal_filter_pairs=4, goal_filter_retained=2)
+        self.decision(20, 10, root=counters)
+        self.decision(12, 0, root=dict(goal_inputs=2, goal_filter_rules=2, goal_filter_excluded=2,
+                                       goal_filter_pairs=4, goal_filter_retained=0))
+        r = PhaseReader(self.public)
+        r.refresh()
+        direct = decision_evidence(self.path.read_bytes().splitlines())
+        self.assertEqual(r.decisions.reports, direct)
+        first = direct["c1", "before0"]["stages"][3]["goal_producers"]
+        self.assertEqual(first["support"], dict(rules=2, excluded=1, pairs=4, retained=2))
+        self.assertGreater(first["uses"], first["support"]["retained"])
+        self.assertEqual(direct["c2", "before1"]["stages"][3]["goal_producers"]["skipped"], 0)
+        self.decision(20, 10, root=dict(counters, goal_filter_excluded=2))
+        with self.assertRaisesRegex(ValueError, "goal support"):
+            decision_evidence(self.path.read_bytes().splitlines())
+        with self.assertRaisesRegex(ValueError, "goal support"):
+            r.refresh()
+
     def test_goal_work_is_disjoint_from_program_ranking(self):
         counters = dict(goal_inputs=3, goal_inputs_satisfied=1, goal_producer_applications=4, goal_producer_evaluations=2,
                         goal_producer_numeric_requests=6, goal_producer_numeric_requests_skipped=6,

@@ -142,5 +142,8 @@ function check_ranking(public_dir,digest)
         end
     end
 end
-length(ARGS)==2 || error("Expected PUBLIC and a settled MANIFEST digest")
-check_ranking(ARGS...)
+
+if abspath(PROGRAM_FILE)==@__FILE__
+    length(ARGS)==2 || error("Expected PUBLIC and a settled MANIFEST digest")
+    check_ranking(ARGS...)
+end
