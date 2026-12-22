@@ -1629,7 +1629,26 @@ function construction_source_schema(entry,body,sources,params,port)
         slot_sorts=fill(params,n),ports=fill(port,n))
 end
 
+# The earlier occurrence may have been withdrawn while a background
+# computation was pending. Only uncommitted work can start again under a
+# surviving occurrence of the identical definition.
+function current_output_task(knowledge,task;restart=false)
+    index=knowledge.dependencies
+    key=get(task,:base_question,nothing)
+    !isnothing(key) && "construction/"*key in index.invalid && return nothing
+    layout=get(task,:role_layout,nothing)
+    isnothing(layout) && return task
+    role=get(knowledge.role_language,task.selector,nothing)
+    !isnothing(role) && role_signature(role)==role_signature(layout) || return nothing
+    !isnothing(live_role_occurrence(index,task.selector,role,==(layout))) && return task
+    restart || return nothing
+    replacement=live_role_occurrence(index,task.selector,role)
+    isnothing(replacement) && return nothing
+    return merge(task,(role_layout=replacement,))
+end
+
 function accept_constructed_output!(knowledge,task,candidate,directory,limits)
+    isnothing(current_output_task(knowledge,task)) && return nothing
     image=candidate.image
     evidence=candidate.observation
     good=Set(evidence.supported)
@@ -1730,6 +1749,8 @@ function accept_constructed_output!(knowledge,task,candidate,directory,limits)
         method_dependencies=bound.dependencies
         union!(reads,bound.reads)
     end
+    isdisjoint(reads,knowledge.dependencies.invalid) && isdisjoint(parents,knowledge.dependencies.invalid) ||
+        return nothing
     rel=(;task.family,structure,sources,reads,certificate=(;question=task.base_question,catalog=task.front.catalog,evidence,evidence_ref),image=compact)
     isnothing(partition) || (rel=merge(rel,(residual_partition=partition,)))
     wm=replace_open_outputs(task.model,[bind_open_output(only(task.model.effects),rel)])
@@ -1945,7 +1966,13 @@ function advance_output_constructions!(knowledge,work,directory,limits;query_wor
         isempty(bank.queue) && break
         key=slice==1 ? window_construction_slice(bank,diagnosis,feedback) : popfirst!(bank.queue)
         push!(bank.queue,key)
-        task=bank.tasks[key]
+        previous=bank.tasks[key]
+        task=current_output_task(knowledge,previous;restart=true)
+        if task!==previous
+            delete!(bank.evaluations,key)
+            isnothing(task) && continue
+            bank.tasks[key]=task
+        end
         if !isnothing(path_changes) && key ∉ checked
             revalidate_generation_cache!(task.front,knowledge.dependencies.invalid,path_changes)
             push!(checked,key)

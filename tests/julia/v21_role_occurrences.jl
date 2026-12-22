@@ -89,3 +89,65 @@ end
         @test role.reads==["anchor","event","prior","witness"]
     end
 end
+
+@testset "角色问题可换完整证明，已冻结果不得继承新证明" begin
+    T=TddESCat
+    before=zeros(UInt8,6,6)
+    before[3,2:4].=1
+    after=copy(before)
+    after[3,3]=2
+    template=T.shape_template(only(g for g in T.public_components(before) if first(g)[3]==1))
+    name="definition-role/parent/"*T.semantic_hash([1,template])
+    row(id)=(;parent="parent",port=1,template,observed_at=id,reads=["pre-"*id,id])
+    a,b=row("a"),row("b")
+    k=T.OnlineKnowledge()
+    memory=T.TransitionMemory()
+    memory.dependencies=k.dependencies
+    deps=k.dependencies
+    for source in (a,b)
+        T.add_role_occurrences!(k.role_language,name,source;dependencies=deps)
+        T.sync_support_language!(memory,k.role_language)
+    end
+    view(f)=T.EndpointView(f,T.public_components(f))
+    language=memory.role_language
+    function selectors()
+        fs=T.support_frontiers(view(before),view(after),(0,1,"scope"),0,(0,0),"test","pre","domain";
+            language,dependencies=deps)
+        atoms=unique([s for f in fs for s in f.atoms if s.kind=="definition"])
+        rs=T.support_relation_roles((;before,after),view(before),language;dependencies=deps)
+        @test Set(atoms)==Set(s for (_,s) in rs if s.kind=="definition")
+        return atoms
+    end
+    selector=only(selectors())
+    @test selector.source_reads==a.reads
+    question=(;base_question="q",selector=name,role_layout=a)
+    @test T.current_output_task(k,question)===question
+    rule(s)=T.SupportTransform(1,2,[s],("copy",0,0),false)
+    @test T.support_role_reads(memory,rule(selector))==a.reads
+    T.invalidate_dependents!(deps,["pre-a"])
+    @test name ∉ deps.invalid
+    @test isnothing(T.support_role_reads(memory,rule(selector)))
+    @test isnothing(T.current_output_task(k,question))
+    changed=T.current_output_task(k,question;restart=true)
+    @test changed.role_layout==b
+    @test T.current_output_task(k,changed)===changed
+    @test only(selectors()).source_reads==b.reads
+    @test T.support_role_reads(memory,rule(only(selectors())))==b.reads
+    @test selector.source_reads==a.reads
+    @test T.accept_constructed_output!(k,question,nothing,nothing,nothing)===nothing
+    T.invalidate_dependents!(deps,[name])
+    @test isempty(selectors())
+    @test isnothing(T.current_output_task(k,changed;restart=true))
+    @test isempty(T.add_role_occurrences!(k.role_language,name,row("late");dependencies=deps))
+    @test name in deps.invalid
+    idx=T.DependencyIndex()
+    lang=Dict{String,NamedTuple}()
+    T.add_role_occurrences!(lang,name,a;dependencies=idx)
+    T.add_role_occurrences!(lang,name,b;dependencies=idx)
+    T.invalidate_dependents!(idx,["pre-a","b"])
+    @test isnothing(T.live_role_occurrence(idx,name,lang[name]))
+    T.add_role_occurrences!(lang,name,row("new");dependencies=idx)
+    @test T.live_role_occurrence(idx,name,lang[name])==row("new")
+    empty!(idx.readers["new"])
+    @test isnothing(T.live_role_occurrence(idx,name,lang[name]))
+end

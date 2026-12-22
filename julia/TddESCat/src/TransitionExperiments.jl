@@ -228,12 +228,12 @@ function frozen_support_roles(memory,pending)
     for (name,digest) in pending.reads
         current=get(memory.role_language,name,nothing)
         name in invalid && continue
-        replacement=live_role_occurrence(current,invalid)
+        replacement=live_role_occurrence(memory.dependencies,name,current)
         isnothing(replacement) && continue
         live[name]=replacement
         row=get(get(pending,:bindings,memory.role_language),name,nothing)
-        !isnothing(row) && semantic_hash(row)==digest && row in role_occurrences(current) &&
-            isdisjoint(row.reads,invalid) && (bindings[name]=row)
+        !isnothing(row) && semantic_hash(row)==digest &&
+            !isnothing(live_role_occurrence(memory.dependencies,name,current,==(row))) && (bindings[name]=row)
     end
     if sort!(collect(keys(bindings)))!=pending.added
         queue_role_snapshot!(memory,pending.scope,pending.source,live)
@@ -249,14 +249,13 @@ function support_role_reads(memory,rule)
         selector.kind in ("definition","partition_member") || continue
         role=get(memory.role_language,selector.ref,nothing)
         (isnothing(role) || selector.ref in memory.dependencies.invalid) && return nothing
-        source=findfirst(role_occurrences(role)) do row
-            canonical_bytes(row.template)==selector.shape && isdisjoint(row.reads,memory.dependencies.invalid) &&
-                (selector.kind=="partition_member" ?
-                    get(row,:witness,nothing)==selector.witness && row.members==selector.members :
-                    get(selector,:source_reads,role.reads)==row.reads)
-        end
+        canonical_bytes(role.template)==selector.shape || return nothing
+        source=live_role_occurrence(memory.dependencies,selector.ref,role,
+            row->selector.kind=="partition_member" ?
+                get(row,:witness,nothing)==selector.witness && row.members==selector.members :
+                get(selector,:source_reads,role.reads)==row.reads)
         isnothing(source) && return nothing
-        union!(reads,role_occurrences(role)[source].reads)
+        union!(reads,source.reads)
     end
     return reads
 end
@@ -278,7 +277,7 @@ function queue_supports!(memory,before,after,trigger,phase,origin,event,previous
                 (;scope=(trigger,phase),images,source=event))
         end
         support_frontiers(before,after,trigger,phase,origin,event,previous,context;
-            language=memory.role_language,residuals,edits,changes)
+            language=memory.role_language,dependencies=memory.dependencies,residuals,edits,changes)
     else
         SupportFrontier[]
     end
@@ -362,7 +361,7 @@ function next_support_relation!(memory,ground)
         trigger,phase=scope
         language=isnothing(pair.definitions) ? memory.role_language :
             get(()->Dict(n=>memory.role_language[n] for n in pair.definitions),pair,:bindings)
-        for candidate in support_transfer_factors(bank,events,ground;language,action_id=trigger[2],phase)
+        for candidate in support_transfer_factors(bank,events,ground;language,dependencies=memory.dependencies,action_id=trigger[2],phase)
             if isnothing(pair.definitions) || candidate.selector.kind in ("definition","partition_member")
                 push!(search.offers,merge(candidate,(;trigger,source=sources[index])))
             end

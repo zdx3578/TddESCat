@@ -827,7 +827,7 @@ function advance_typed_joint_sources!(knowledge,directory,limits,work;published=
     append!(knowledge.active,pending)
 end
 
-function support_relation_roles(row,view,language)
+function support_relation_roles(row,view,language;dependencies=nothing)
     edits=get(row,:edits,nothing)
     changed = if isnothing(edits)
         Set((p[2]-1,p[1]-1) for p in CartesianIndices(row.before) if row.before[p]!=row.after[p])
@@ -842,7 +842,8 @@ function support_relation_roles(row,view,language)
         push!(roles,(ink,support_selector("shape";shape)))
         for (ref,definition) in language
             canonical_bytes(definition.template)==shape || continue
-            push!(roles,(ink,support_role_selector(ref,definition,shape)))
+            proof=live_role_occurrence(dependencies,ref,definition)
+            isnothing(proof) || push!(roles,(ink,support_role_selector(ref,proof,shape)))
         end
     end
     return roles
@@ -1152,13 +1153,13 @@ function refine_support_transfer(bank,events,rule,phase,ground,refinement)
     return offers
 end
 
-function support_transfer_factors(bank,events,views;language,action_id,phase)
+function support_transfer_factors(bank,events,views;language,dependencies=nothing,action_id,phase)
     length(events) in (2,3) || error("A support factor needs two distinct source events")
     allunique(events) || error("A support factor repeated a confirmed event")
     rows=[bank[e] for e in events]
     all(row->get(row,:aligned,size(row.before)==size(row.after)),rows[1:2]) || return NamedTuple[]
     views=[views(row.before) for row in rows]
-    roles=union((support_relation_roles(row,view,language) for (row,view) in zip(rows[1:2],views[1:2]))...)
+    roles=union((support_relation_roles(row,view,language;dependencies) for (row,view) in zip(rows[1:2],views[1:2]))...)
     if action_id==6
         ink=screen_color(rows[1].before,rows[1].origin)
         isnothing(ink) || push!(roles,(ink,support_selector("clicked")))
@@ -3637,9 +3638,11 @@ function register_output_construction_interest!(knowledge,task)
     push!(watches,(;kind=:interest,space,pattern=("before-relation",string(task.family))))
     question=task.base_question
     sources=task.front.sources
-    layout=task.role_layout
+    # The question needs the role definition. A particular result must
+    # separately bind the exact occurrence it used at publication.
+    role=isnothing(task.role_layout) ? String[] : String[task.selector]
     register_consumer!(knowledge.dependencies,"construction/"*question,(;kind=:typed_construction,key=question);
-        reads=unique([task.parent;[s.before for s in sources];[s.event for s in sources];isnothing(layout) ? String[] : layout.reads]),watches)
+        reads=unique([task.parent;[s.before for s in sources];[s.event for s in sources];role]),watches)
 end
 
 function register_output_construction!(knowledge,schema,examples,model,library;new_roles=nothing)
@@ -3676,7 +3679,7 @@ function register_output_construction!(knowledge,schema,examples,model,library;n
     for selector in selectors
         layout=get(knowledge.role_language,selector,nothing)
         if !isnothing(layout)
-            layout=live_role_occurrence(layout,knowledge.dependencies.invalid)
+            layout=live_role_occurrence(knowledge.dependencies,selector,layout)
             isnothing(layout) && continue
         end
         sources=map(zip(examples,views,raw,windows)) do (x,groups,expected,observed_windows)

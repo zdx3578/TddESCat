@@ -160,6 +160,16 @@ role_signature(role)=(role.template,get(role,:members,nothing),get(role,:parent,
 
 function add_role_occurrences!(language,name,incoming;dependencies=nothing)
     old=get(language,name,nothing)
+    if !isnothing(dependencies) && name in dependencies.invalid
+        # The same language id cannot restore a directly withdrawn definition
+        # while a previous complete path still exists. A different appearance
+        # is not a new definition version.
+        owner=get(dependencies.owners,name,nothing)
+        if !isnothing(owner) && owner.origin.kind==:role_definition &&
+                any(path->isdisjoint(path,dependencies.invalid),owner.origin.proof_paths)
+            return NamedTuple[]
+        end
+    end
     previous=isnothing(old) || role_signature(old)!=role_signature(incoming) ? () : role_occurrences(old)
     fresh=NamedTuple[]
     for row in role_occurrences(incoming)
@@ -186,6 +196,24 @@ function live_role_occurrence(role,invalid)
     isnothing(role) && return nothing
     for row in role_occurrences(role)
         isdisjoint(row.reads,invalid) && return row
+    end
+    return nothing
+end
+
+# Bind a complete occurrence, never a union of individually usable edges.
+# Fresh readers may select another occurrence of the same definition.
+# A frozen reader passes its exact binding as the predicate instead.
+function live_role_occurrence(index,name,role,select=Returns(true))
+    isnothing(role) && return nothing
+    isnothing(index) && return role
+    name in index.invalid && return nothing
+    entry=get(index.owners,name,nothing)
+    !isnothing(entry) && entry.origin.kind===:role_definition &&
+        entry.origin.definition==semantic_hash(role_signature(role)) || return nothing
+    for row in role_occurrences(role)
+        select(row) && role_signature(row)==role_signature(role) &&
+            isdisjoint(row.reads,index.invalid) && row.reads in entry.origin.proof_paths &&
+            all(ref->name in get(index.readers,ref,()),row.reads) && return row
     end
     return nothing
 end

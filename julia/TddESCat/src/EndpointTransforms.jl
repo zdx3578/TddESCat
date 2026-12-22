@@ -532,7 +532,7 @@ function support_changes(before,after,edits)
 end
 
 function support_frontiers(before,after,trigger,phase,origin,event,previous,context;
-        language=nothing,reopening=false,residuals=(),edits=nothing,changes=support_changes(before,after,edits))
+        language=nothing,dependencies=nothing,reopening=false,residuals=(),edits=nothing,changes=support_changes(before,after,edits))
     result = SupportFrontier[]
     populations = Dict{Int,Int}()
     for g in before.groups
@@ -577,7 +577,9 @@ function support_frontiers(before,after,trigger,phase,origin,event,previous,cont
                 template=canonical_bytes(role.template)
                 candidate=support_selector("shape";shape=template)
                 haskey(ids,candidate) || continue
-                atom=support_role_selector(ref,role,template)
+                proof=live_role_occurrence(dependencies,ref,role)
+                isnothing(proof) && continue
+                atom=support_role_selector(ref,proof,template)
                 push!(prior,Int[atom!(atom)])
             end
         end
