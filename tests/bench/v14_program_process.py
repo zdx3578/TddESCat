@@ -3336,6 +3336,8 @@ class Fairness:
         verify(pulse==(comparison.get("pulse_experiment") or {}).get("reopened",[]),
                "A repaint test changed the protected service domain")
         added=[] if rebound or pulse else reopen(arb,offers,expected_ranked,priority,active)
+        from scripts.v21_reopening import checked_release
+        checked_release(arb,expected_ranked,priority,active,rebound,pulse,added)
         expected_ranked.update(pulse)
         expected.update(pulse)
         expected_ranked.update(rebound)

@@ -2,6 +2,7 @@
 from math import gcd
 
 from scripts.v20_target_audit import require
+from scripts.v21_reopening import history_blocks
 from scripts.v21_receipt_dimensions import encoded
 from scripts.v21_slot_routes import slot_preparation
 from tests.bench.v14_numeric_process import components
@@ -59,7 +60,7 @@ def displaced_cue(record, proof, source, boxes, shape, roles, *, goal_projection
 
 
 def slot_reopen(arb, offers, ready, priority, resumed, *, repaint=False):
-    if (not ready or not resumed or priority or arb.get("window_history_wait") or arb.get("window_history_review")
+    if (not ready or not resumed or priority or history_blocks(arb)
             or arb.get("branch_continuations") or arb.get("service_vote_version") != 1
             or not arb.get("action_comparison_version")):
         return []

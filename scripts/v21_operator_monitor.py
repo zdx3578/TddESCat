@@ -9,6 +9,7 @@ from scripts.v21_operator_regulation import settlement, verify_regulation
 from scripts.v21_sweep_probes import sweep_probes, verify_reconsideration
 
 from scripts.v20_target_audit import require
+from scripts.v21_reopening import history_blocks
 from scripts.v21_receipt_dimensions import encoded
 from scripts.v21_response_clocks import phase_changes
 
@@ -155,7 +156,7 @@ def probe(rows, before, offer, *, context=None, sweeps=None):
 def reopen(arb, offers, ranked, priority, resumed):
     """Rebuild the service exception on the unmodified current round."""
     if (not resumed or not ranked or priority or arb.get("branch_continuations")
-            or arb.get("window_history_wait") or arb.get("window_history_review")
+            or history_blocks(arb)
             or arb.get("service_vote_version") != 1 or not arb.get("action_comparison_version")):
         return []
     domain = [p for p in offers if p["question"] in ranked]

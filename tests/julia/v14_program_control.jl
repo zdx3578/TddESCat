@@ -99,6 +99,13 @@ end
         program=false,continuing_contact=false,conditional=false,object_probes=false,window_history=review,service)
     original=choose()
     reviewed=choose(window)
+    waiting=merge(window,(routing_version=3,))
+    ready=choose(waiting)
+    @test ready.history_review==reviewed.history_review && isnothing(ready.history_release)
+    without=T.task_arbitration(base,nothing,[novel],nothing,nothing;
+        program=false,continuing_contact=false,conditional=false,object_probes=false,window_history=waiting)
+    @test without.history_wait.reason==:no_history_start && !without.history_release.allowed
+    @test !without.history_release.selected && without.history_release.request==window.request["id"]
     @test original.choice.action==offer(history).action
     @test reviewed.choice.action==novel.action
     @test reviewed.history_review.original==original.choice

@@ -102,6 +102,21 @@ class OperatorMonitor(unittest.TestCase):
         arb = dict(service_vote_version=1, action_comparison_version=3, candidates=[click, other], choice=other,
                    comparison=dict(operator_experiment=trial))
         self.assertEqual(reopen(arb, arb["candidates"], {"click"}, [], True), ["other"])
+        from scripts.v21_reopening import checked_release
+
+        wait = dict(window_history_routing_version=3, window_history_wait=dict(id="w", reason="no_history_start"))
+        queued = dict(arb, **wait, history_release=dict(request="w", prior=["click"], added=["other"],
+                                                      selected=True, allowed=True, channel="operator"))
+        self.assertEqual(reopen(queued, arb["candidates"], {"click"}, [], True), ["other"])
+        checked_release(queued, {"click"}, [], True, [], [], ["other"])
+        for protected in (dict(window_history_routing_version=2), dict(history_starts=["p"]),
+                          dict(history_continuations=["p"]), dict(window_history_review={"a": 1}),
+                          dict(branch_continuations=["p"]), dict(window_history_wait={"reason": "committed_control"})):
+            self.assertEqual(reopen(queued | protected, arb["candidates"], {"click"}, [], True), [])
+        for invalid in (dict(history_release=None), dict(choice=click), dict(window_history_routing_version=1),
+                        dict(history_release=dict(queued["history_release"], prior=["other"]))):
+            with self.assertRaises(ValueError):
+                checked_release(queued | invalid, {"click"}, [], True, [], [], ["other"])
         for protected in ({"window_history_wait": {"reason": "continuing_history"}},
                           {"branch_continuations": ["q"]}, {"service_vote_version": 0}):
             self.assertEqual(reopen(arb | protected, arb["candidates"], {"click"}, [], True), [])

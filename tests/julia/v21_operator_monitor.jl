@@ -120,6 +120,19 @@ end
     old=Set(["a"])
     extra=T.operator_reopen(offers,old)
     @test extra==["x1"]
+    queued=(;request=Dict("id"=>"wait"),routing_version=3)
+    options=(;compatible=true,comparison=true,priority=Set{String}(),branches=Set{String}(),
+        committed=false,fresh=false,window=queued,continuations=String[],starts=String[])
+    function release(;kwargs...)
+        T.experiment_reopenings(offers,old,1;merge(options,(;kwargs...))...)
+    end
+    @test release().operator_reopened==extra
+    @test release().release==(;request="wait",allowed=true,channel=:operator,prior=["a"],added=["x1"])
+    for protections in ((;committed=true),(;fresh=true),(;starts=["h"]),(;continuations=["h"]),
+                        (;branches=Set(["paid"])),(;priority=Set(["q"])),(;compatible=false),
+                        (;window=merge(queued,(routing_version=2,))))
+        @test isempty(release(;protections...).operator_reopened)
+    end
     for protect in ((;control=true),(;pulse_probe=true),(;source=:base),(;slot_probes=[]),(;permutation_probe=true))
         @test isempty(T.operator_reopen([merge(click,protect),offers[2:end]...],old))
     end

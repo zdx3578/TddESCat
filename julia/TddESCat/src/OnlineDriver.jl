@@ -1714,6 +1714,10 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
             elseif !isnothing(arbitration.history_wait)
                 decision_record["task_arbitration"]=merge(decision_record["task_arbitration"],
                     (window_history_routing_version=history_routing_version,window_history_wait=arbitration.history_wait))
+                if !isnothing(arbitration.history_release)
+                    decision_record["task_arbitration"]=merge(decision_record["task_arbitration"],
+                        (history_release=arbitration.history_release,))
+                end
             end
             if receipt_frontier_routes && !isempty(arbitration.frontier_routes)
                 decision_record["task_arbitration"]=merge(decision_record["task_arbitration"],

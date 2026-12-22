@@ -890,7 +890,7 @@ def compare_runtime_diagnosis(public, snapshot, report):
     if type(version) is not int or version not in (1, 2, 3):
         raise ValueError("Unknown session diagnosis contract")
     routing=session.get("window_history_routing_version",1)
-    if type(routing) is not int or routing not in (1,2):
+    if type(routing) is not int or routing not in (1,2,3):
         raise ValueError("Unknown session history diagnosis routing version")
 
     records = diagnosis_records(public,snapshot)
@@ -962,7 +962,7 @@ def compare_runtime_diagnosis(public, snapshot, report):
         available = {key: r for key, r in requests.items() if key not in unpublished}
         for action in actions:
             checked=action.get("audit")
-            if routing==2 and checked is not None and not session.get("frozen"):
+            if routing>=2 and checked is not None and not session.get("frozen"):
                 reported=checked.get("window_history_wait") or checked.get("window_history_review")
                 if reported is not None:
                     if checked["window_history_routing_version"]!=routing:

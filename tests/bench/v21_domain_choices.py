@@ -7,6 +7,7 @@ from collections import Counter, defaultdict
 
 from scripts.v14_public_validation import read_diagnostic_report
 from scripts.v20_target_audit import require
+from scripts.v21_reopening import history_blocks
 from scripts.v21_operator_monitor import check_release, contrast_context, probe, reopen
 from scripts.v21_sweep_probes import sweep_probes
 from tests.bench.check_real_public import frozen_history_priority, frozen_offer_ranking
@@ -48,7 +49,7 @@ def choose(arb, candidates, resumed, *, original):
         reasons.append("committed_control")
     if earlier:
         reasons.append("prior_experiment")
-    if priority or arb.get("branch_continuations") or arb.get("window_history_wait") or arb.get("window_history_review"):
+    if priority or arb.get("branch_continuations") or history_blocks(arb):
         reasons.append("priority")
     extra = [] if reasons else reopen(arb, offers, base, priority, resumed)
     ranked = base | set(extra)

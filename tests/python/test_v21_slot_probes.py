@@ -104,6 +104,10 @@ class SlotProbe(unittest.TestCase):
         arb = dict(action_comparison_version=3, service_vote_version=1)
         pair = [regular, offer]
         self.assertEqual(slot_reopen(arb, pair, {"a"}, [], True), ["b"])
+        wait = dict(window_history_wait=dict(reason="no_history_start"), window_history_routing_version=3)
+        self.assertEqual(slot_reopen(arb | wait, pair, {"a"}, [], True), ["b"])
+        self.assertFalse(slot_reopen(arb | dict(wait, window_history_routing_version=2), pair, {"a"}, [], True))
+        self.assertFalse(slot_reopen(arb | dict(wait, history_starts=["q"]), pair, {"a"}, [], True))
         self.assertFalse(slot_reopen(arb, pair, {"a"}, ["p"], True))
         self.assertFalse(slot_reopen(arb, pair, {"a"}, [], False))
         self.assertFalse(slot_reopen(arb, [dict(regular, control=True), offer], {"a"}, [], True))

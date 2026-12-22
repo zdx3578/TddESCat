@@ -671,6 +671,24 @@ function contact_retry_witness(spatial,scope;require_binding=false)
         sources=sort!(unique!(sources)))
 end
 
+# A window request with no payable history start is still a pending
+# observation. It has no command to protect on this service turn.
+function experiment_reopenings(available,ready,index;compatible,comparison,priority,branches,
+                               committed,fresh,window,continuations,starts)
+    waiting=!isnothing(window) && get(window,:routing_version,1)>=3 &&
+        isempty(continuations) && isempty(starts) && !committed
+    allowed=compatible && comparison && isempty(priority) && isempty(branches) &&
+        (isnothing(window) || waiting) && !fresh && !committed
+    slot=allowed ? slot_reopen(available,ready) : String[]
+    pulse=allowed && isempty(slot) ? slot_reopen(available,ready;repaint=true) : String[]
+    operator=allowed && isempty(slot) && isempty(pulse) ? operator_reopen(available,ready;ordinal=index) : String[]
+    release=if waiting
+        channel=!isempty(slot) ? :slot : !isempty(pulse) ? :pulse : !isempty(operator) ? :operator : nothing
+        (;request=window.request["id"],allowed,channel,prior=sort!(collect(ready)),added=[slot;pulse;operator])
+    end
+    return (;slot_reopened=slot,pulse_reopened=pulse,operator_reopened=operator,release)
+end
+
 function task_arbitration(item,spatial,intervention,relation,experiment;
                           program,continuing_contact,conditional,object_probes,policy=nothing,
                           continuing_policy=false,policy_yield=false,frontier=nothing,confirmation=nothing,
@@ -1374,12 +1392,11 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
             empty!(spatial_starts)
         end
     end
-    can_reopen=compatible_service_votes && action_comparison && isempty(priority) &&
-        isempty(branch_continuations) && isnothing(window_history) && !fresh && !committed_control
-    slot_reopened=can_reopen ? slot_reopen(available,round_ready) : String[]
-    pulse_reopened=can_reopen && isempty(slot_reopened) ? slot_reopen(available,round_ready;repaint=true) : String[]
-    operator_reopened=can_reopen && isempty(slot_reopened) && isempty(pulse_reopened) ?
-        operator_reopen(available,round_ready;ordinal=length(service.receipts)) : String[]
+    audit_prefix=(;compatible=compatible_service_votes,comparison=action_comparison,priority,
+        branches=branch_continuations,committed=committed_control,fresh,window=window_history,
+        continuations=history_continuations,starts=history_starts)
+    (;slot_reopened,pulse_reopened,operator_reopened,release)=
+        experiment_reopenings(available,round_ready,length(service.receipts);audit_prefix...)
     union!(round_ready,slot_reopened,pulse_reopened,operator_reopened)
     selection=isempty(priority) ? round_ready : priority
     service_index = length(service.receipts)
@@ -1414,7 +1431,7 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
         else
             ordinary=select_action_group(available,round_ready,round_ready,service_index,comparison_inputs)
             deferred=nothing
-            if get(window_history,:routing_version,1)==2 && ordinary.choice.question in history_starts
+            if get(window_history,:routing_version,1)>=2 && ordinary.choice.question in history_starts
                 ordinary_ready=setdiff(round_ready,history_starts)
                 if !isempty(ordinary_ready)
                     intervention_round=select_action_group(available,ordinary_ready,round_ready,service_index,comparison_inputs)
@@ -1446,6 +1463,7 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
             action_id=request["action_id"],reason,candidate=waiting_candidate))
     end
     (;group,choice,counts)=ranked_group
+    history_release=isnothing(release) ? nothing : merge(release,(selected=choice.question in release.added,))
     action_comparison_report=ranked_group.comparison
     routing=if control_routing
         mode=ranked_group.recheck
@@ -1562,7 +1580,7 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
         history_continuations=sort!(collect(history_continuations)),
         branch_continuations=sort!(collect(branch_continuations)),
         visual_continuations=sort!(collect(visual_continuations)),spatial_starts=sort!(collect(spatial_starts)),
-        history_starts=sort!(collect(history_starts)),history_review,history_wait,shared_context_questions,shared_role_controls,
+        history_starts=sort!(collect(history_starts)),history_review,history_wait,history_release,shared_context_questions,shared_role_controls,
         blocked,endpoint_blocked,control_blocked,retired_controls=sort!(collect(retired_controls)),
         control_rank_reads=sort!(collect(control_rank_reads)),program_binding_offers,
         served,scientific_questions,scientific_readers,

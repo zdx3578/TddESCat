@@ -252,10 +252,10 @@ def frozen_history_priority(arbitration):
     review=arbitration.get("window_history_review")
     waiting=arbitration.get("window_history_wait")
     routing=arbitration.get("window_history_routing_version",1)
-    if type(routing) is not int or routing not in (1,2):
+    if type(routing) is not int or routing not in (1,2,3):
         raise ValueError("Unknown history diagnosis routing version")
     if review is None and waiting is None:
-        if routing==2:
+        if routing>=2:
             raise ValueError("History routing version has no diagnostic request")
         return service_priority(set(continuing or starting))
     if "history_starts" not in arbitration:
@@ -282,7 +282,7 @@ def frozen_history_priority(arbitration):
                                          compatible=compatible,arbitration=arbitration)
         priority=set()
         deferred=None
-        if routing==2 and selected["question"] in starting:
+        if routing>=2 and selected["question"] in starting:
             eligible=ranked.difference(starting)
             if eligible:
                 alternative,_,_=frozen_offer_ranking(offered,ranked,arbitration["service_index"],priority=eligible,

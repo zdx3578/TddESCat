@@ -204,7 +204,7 @@ function capture(config, public_dir; supervised=false, collect_only=false)
                 "open_query_rechecks_version"=>2,"frontier_preparation_version"=>2,"projected_distinction_version"=>8,
                 "action_comparison_version"=>3,"control_use_collection_version"=>2,"history_protocol_learning_version"=>2,
                 "coverage_predecessor_version"=>1,"action_domain_coverage_version"=>1,"coverage_service_version"=>1,"survey_history_version"=>1,
-                "self_diagnosis_version"=>3,"window_history_routing_version"=>2,"construction_use_audit_version"=>1,
+                "self_diagnosis_version"=>3,"window_history_routing_version"=>3,"construction_use_audit_version"=>1,
                 "scoped_use_version"=>TddESCat.SCOPED_USE_VERSION,
                 "phase_partition_version"=>fitted_counts,"unclaimed_version"=>fitted_counts,
                 "open_program_version"=>fitted_counts,
