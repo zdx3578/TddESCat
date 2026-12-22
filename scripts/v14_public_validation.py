@@ -13293,6 +13293,8 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
     spatial_start_version=closure_session.get("spatial_start_version",0)
     from scripts.v21_stationary_opportunities import StationaryCensus
     stationary = StationaryCensus(closure_session.get("stationary_opportunity_version", 0))
+    from scripts.v21_scope_rotation import rotation_version
+    rotation = rotation_version(closure_session)
     if stationary.version and spatial_start_version != 4:
         raise ValueError("Stationary opportunity audit requires spatial proposal version 4")
     from scripts.v21_contact_boundary import ContactSurveyHistory
@@ -13706,6 +13708,9 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
                     or projected_distinction_version>=8 and any(p.get("preparation_probe")
                         for p in (decision.get("task_arbitration") or {}).get("candidates", ()))))
             route_arb = decision.get("task_arbitration") or {}
+            expected_rotation = rotation if route_arb.get("action_comparison_version") and not closure_session["frozen"] else 0
+            if rotation_version(route_arb) != expected_rotation:
+                raise ValueError("Comparison scope rotation changed after session start")
             route_dispatch = "effect_route_rejections" in route_arb
             route_claim = ("effect_route" in (decision.get("policy") or {}) or "effect_route" in (check.get("policy") or {})
                            or any("route" in (p.get("capability") or {})

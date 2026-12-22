@@ -230,10 +230,11 @@ end
 
 # If the repeated trigger has a separate endpoint question, preserve
 # its turn. Only an ordinary click turn may be used for this experiment.
-function contact_reopen(offers,ready,ordinal)
+function contact_reopen(offers,ready,ordinal;scope_rotation_version=0)
     isnothing(ordinal) && return String[]
     domain=filter(p->p.question in ready,offers)
     scopes=sort!(unique(p.comparison_scope for p in domain))
+    rotate_scopes!(scopes,domain,scope_rotation_version)
     current=scopes[mod1(ordinal+1,length(scopes))]
     trigger=nothing
     for p in domain
@@ -264,7 +265,7 @@ ordinary_click(p)=p.source==:intervention && !p.control && p.reason=="probe_visi
 # action may interrupt a protected question, a paid continuation or a
 # spatial trial. On the remaining tied alternatives prefer the ones with
 # fewer real samples, without treating an unknown outcome as a success.
-function operator_reopen(offers,ready;ordinal=nothing)
+function operator_reopen(offers,ready;ordinal=nothing,scope_rotation_version=0)
     isempty(ready) && return String[]
     best=typemax(Int)
     extra=String[]
@@ -273,7 +274,7 @@ function operator_reopen(offers,ready;ordinal=nothing)
         if p.question in ready
             if !ordinary_click(p)
                 p.source==:endpoint && p.reason=="test_endpoint_transform" || return String[]
-                return contact_reopen(offers,ready,ordinal)
+                return contact_reopen(offers,ready,ordinal;scope_rotation_version)
             end
         elseif hasproperty(p,:operator_probe)
             if hasproperty(p.operator_probe,:sweeps)

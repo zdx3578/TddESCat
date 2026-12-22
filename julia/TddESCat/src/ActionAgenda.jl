@@ -446,9 +446,11 @@ function select_action_group(offers,ready_questions,service_ready,service_index,
             end
         end
     end
-    scope=scopes[mod1(service_index+1,length(scopes))]
-    eligible(p)=p.question in priority && p.comparison_scope==scope &&
+    competing(p)=p.question in priority &&
         (isnothing(start) ? (!cover || unexplored_command_offer(p)) : selected_start(p))
+    rotate_scopes!(scopes,admissible,get(comparison_inputs,:scope_rotation_version,0);eligible=competing)
+    scope=scopes[mod1(service_index+1,length(scopes))]
+    eligible(p)=p.comparison_scope==scope && competing(p)
     leaders=Dict{PublicActionKey,NamedTuple}()
     counts=Dict{PublicActionKey,Int}()
     for p in admissible
@@ -674,14 +676,14 @@ end
 # A window request with no payable history start is still a pending
 # observation. It has no command to protect on this service turn.
 function experiment_reopenings(available,ready,index;compatible,comparison,priority,branches,
-                               committed,fresh,window,continuations,starts)
+                               committed,fresh,window,continuations,starts,scope_rotation_version=0)
     waiting=!isnothing(window) && get(window,:routing_version,1)>=3 &&
         isempty(continuations) && isempty(starts) && !committed
     allowed=compatible && comparison && isempty(priority) && isempty(branches) &&
         (isnothing(window) || waiting) && !fresh && !committed
     slot=allowed ? slot_reopen(available,ready) : String[]
     pulse=allowed && isempty(slot) ? slot_reopen(available,ready;repaint=true) : String[]
-    operator=allowed && isempty(slot) && isempty(pulse) ? operator_reopen(available,ready;ordinal=index) : String[]
+    operator=allowed && isempty(slot) && isempty(pulse) ? operator_reopen(available,ready;ordinal=index,scope_rotation_version) : String[]
     release=if waiting
         channel=!isempty(slot) ? :slot : !isempty(pulse) ? :pulse : !isempty(operator) ? :operator : nothing
         (;request=window.request["id"],allowed,channel,prior=sort!(collect(ready)),added=[slot;pulse;operator])
@@ -702,7 +704,7 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
                           action_comparison=false,action_tradeoffs=false,control_collection=false,compact_distinction=false,finite_route=false,
                           protect_opportunities=false,joint_service=false,remaining_actions=typemax(Int),experiment_deadline_version=0,
                           control_routing=false,endpoint_preview=_->nothing,
-                          construction_offers=(),window_history=nothing,permutation_routes=false,coverage_service=false,spatial_start_version=0,preservation=(),preservation_feedback_version=1)
+                          construction_offers=(),window_history=nothing,permutation_routes=false,scope_rotation_version=0,coverage_service=false,spatial_start_version=0,preservation=(),preservation_feedback_version=1)
     experiment_deadline_version===0 || (experiment_deadline_version===1 && protect_opportunities &&
         action_comparison && compatible_service_votes && coverage_service) ||
         error("Experimental deadlines require protected, compatible coverage arbitration")
@@ -1360,7 +1362,7 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
     history_starts=isempty(history_continuations) && !committed_control ?
         Set(p.question for p in available if starts_history(p)) : Set{String}()
     service_index=length(service.receipts)
-    settings=(;preservation,preservation_feedback_version,planning_proofs,enabled=action_comparison,tradeoffs=action_tradeoffs,compatible=compatible_service_votes,
+    settings=(;preservation,preservation_feedback_version,scope_rotation_version,planning_proofs,enabled=action_comparison,tradeoffs=action_tradeoffs,compatible=compatible_service_votes,
         before_ref=get(something(science_scope,(;)),:before_ref,nothing),records=scientific_questions,scientific_domains,
         compact=compact_distinction,finite_route,protect=protect_opportunities,branches=branch_continuations,history=history_continuations,
         remaining=remaining_actions,experiment_deadline_version,joint_service,control_routing)

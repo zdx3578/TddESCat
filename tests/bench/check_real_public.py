@@ -1083,7 +1083,9 @@ def frozen_offer_ranking(offers, ready, index, *, priority=(), compatible=False,
                     if fresh_visual:
                         selection = ready
                     admissible = tests
-    scopes = sorted(coverage or {p["comparison_scope"] for p in admissible if p["question"] in selection})
+    from scripts.v21_scope_rotation import service_order
+    scopes = service_order((p for p in admissible if p["question"] in selection and
+                            (not coverage or p["unvisited"] and p["unit"] == "public_coverage")), arbitration)
     if not scopes:
         raise ValueError("No available comparison domain")
     scope = scopes[index % len(scopes)]

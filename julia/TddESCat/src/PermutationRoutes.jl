@@ -48,7 +48,8 @@ function decide_experiment_round(available,independent,context;early=true,prefer
         branches=branch_continuations,committed=committed_control,fresh,window=window_history,
         continuations=history_continuations,starts=history_starts)
     (;slot_reopened,pulse_reopened,operator_reopened,release)=
-        experiment_reopenings(available,round_ready,service_index;audit_prefix...)
+        experiment_reopenings(available,round_ready,service_index;audit_prefix...,
+            scope_rotation_version=get(settings,:scope_rotation_version,0))
     union!(round_ready,slot_reopened,pulse_reopened,operator_reopened)
     selection=isempty(priority) ? round_ready : priority
     coverage_start=coverage_service && fresh && isempty(priority) && isempty(branch_continuations) &&

@@ -54,7 +54,16 @@ def choose(arm, prefix=None):
 
     top = min(scope[min(scope)], key=priority)
     if prefix is None:
-        require(all(top[k] == arm[k] for k in ("source", "reason", "question", "action")), "wrong service choice")
+        fields = ("source", "reason", "question", "action")
+        require(all(top[k] == arm[k] for k in fields), "wrong service choice")
+        if "rotation" in arm:
+            from scripts.v21_scope_rotation import rotation_version, service_order
+            rotated = arm["rotation"]
+            require(rotation_version(rotated) == 1, "missing public order")
+            keys = service_order((dict(p, unit=p["comparison_domain"]["unit"])
+                                  for p in arm["offers"] if p["ready"]), rotated)
+            new = min(scope[keys[0]], key=priority)
+            require(all(new[k] == rotated[k] for k in fields), "altered public turn")
     return command(top["action"])
 
 
@@ -105,6 +114,7 @@ def compare(stream, positions):
     counts = Counter()
     answers = defaultdict(set)
     without_names = defaultdict(set)
+    rotated = defaultdict(set)
     visited = set()
     first = {}
     seen = set()
@@ -121,6 +131,12 @@ def compare(stream, positions):
         pair = tuple(command(trial[k]["action"]) for k in slots)
         answers[root].add(pair)
         without_names[root].add(tuple(choose(trial[k], prior_root) for k in slots))
+        if any("rotation" in trial[k] for k in slots):
+            alternative = tuple(command(trial[k]["rotation"]["action"]) for k in slots)
+            rotated[root].add(alternative)
+            counts["rotated_commands"] += 1
+            counts["rotation_changed_base"] += pair[0] != alternative[0]
+            counts["rotation_changed_proposed"] += pair[1] != alternative[1]
         changed = pair[0] != pair[1]
         counts["raw_changes"] += changed
         counts["raw_offers"] += len(trial["offers"])
@@ -142,6 +158,10 @@ def compare(stream, positions):
                        divergent=sum(len(pairs) > 1 for pairs in answers.values()),
                        divergent_after_rekey=sum(len(pairs) > 1 for pairs in without_names.values()),
                        changed_prefixes=len(first), unique_offers=len(seen)))
+    if rotated:
+        require(counts["rotated_commands"] == len(visited), "incomplete rotation replay")
+        counts["divergent_rotated"] = sum(len(pairs) > 1 for pairs in rotated.values())
+        counts["distinct_rotated_changes"] = sum(all(x != y for x, y in pairs) for pairs in rotated.values())
     return by_path, dict(coverage=coverage, counts=counts, first=first)
 
 

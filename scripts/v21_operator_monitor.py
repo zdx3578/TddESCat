@@ -175,7 +175,8 @@ def reopen(arb, offers, ranked, priority, resumed):
         ids = {p["action"]["id"] for p in endpoint}
         if len(ids) != 1 or not all("comparison_scope" in p for p in domain) or "service_index" not in arb:
             return []
-        scopes = sorted({p["comparison_scope"] for p in domain})
+        from scripts.v21_scope_rotation import service_order
+        scopes = service_order(domain, arb)
         if any(p["comparison_scope"] == scopes[arb["service_index"] % len(scopes)] for p in endpoint):
             return []
         return sorted({p["question"] for p in offers if p["question"] not in ranked and not p["control"]

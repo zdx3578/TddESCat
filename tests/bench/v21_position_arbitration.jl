@@ -56,22 +56,26 @@ function position_arbitration(public,limit,sources)
         if !isempty(fresh)
             direct=T.position_reviews(bank,obs,q.before;method=:direct)
             [r.action for r in direct]==[r.action for r in trace] || error("Position mismatch before arbitration")
-            choose(rows)=T.task_arbitration(first(decision.ranked),nothing,choices,rows,nothing;
-                program=false,continuing_contact=false,conditional=false,object_probes=true,service=T.ServiceRound())
+            choose(rows,scope_rotation_version=0)=T.task_arbitration(first(decision.ranked),nothing,choices,rows,nothing;
+                program=false,continuing_contact=false,conditional=false,object_probes=true,service=T.ServiceRound(),
+                scope_rotation_version)
             left,right=choose(baseline),choose(offers)
             for extra in fresh
                 any(p->p.source==:relation && p.action==extra.action && p.reason=="test_position_disagreement" &&
                     !p.control,right.candidates) || error("Position failed to enter experimental arbitration")
             end
-            function arm(ticket)
+            function arm(ticket,rotated)
                 c=ticket.choice
+                ticket.candidates==rotated.candidates || error("Rotation changed the evidence domain")
+                p=rotated.choice
+                rotation=(;scope_rotation_version=1,p.action,p.source,p.reason,p.question)
                 # No VSA score can affect the command. Measure the two exact
                 # readers independently on the command it would actually use.
-                offers=[(;p.source,p.reason,p.action,p.ready,p.question,p.comparison_scope,p.comparison_domain,
+                published=[(;p.source,p.reason,p.action,p.ready,p.question,p.comparison_scope,p.comparison_domain,
                     p.control,p.separation,p.information) for p in ticket.candidates]
-                return (;c.action,c.source,c.reason,c.question,ticket.service_index,offers,roles=roles(c.action))
+                return (;c.action,c.source,c.reason,c.question,ticket.service_index,offers=published,roles=roles(c.action),rotation)
             end
-            base,proposed=arm(left),arm(right)
+            base,proposed=arm(left,choose(baseline,1)),arm(right,choose(offers,1))
             trials=(;before=q.before,prefix=history.prefix,base,proposed,offers=[(;o.action,o.obligation,
                 exact_tests=length(o.tests),sources=o.reads) for o in fresh])
         end
