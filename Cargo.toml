@@ -13,3 +13,10 @@ egg = { path = "third_party/egg" }
 
 [profile.release]
 debug = true
+
+# Keep debug checks while exercising the full equality-saturation corpus.
+[profile.test.package.egg]
+opt-level = 3
+
+[profile.test.package.egg-stitch]
+opt-level = 3
