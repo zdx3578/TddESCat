@@ -19,7 +19,69 @@ function control_binding_result(use,answer,stability)
     return Symbol(x.result)
 end
 
-function control_components(use,answer,before,after,event,inputs,stability)
+# The consumer of a single path reads its original frozen action. A
+# disjunction can supply a command only through its observed branch.
+function goal_next_action(expected,answer)
+    hasproperty(expected,:branches) || return expected.next_action
+    return answer.status==:supported ? answer.result.next_action : nothing
+end
+
+function control_successor(use,answer,after)
+    target=get(use.definition,:target,nothing)
+    expected=use.definition.owner==:public_goal && !isnothing(target) ? get(target,:successor,nothing) : nothing
+    isnothing(expected) && return (;request=nothing,continuation=nothing,continuation_status=:not_requested)
+    branch=hasproperty(expected,:branches)
+    planned=branch ? get(answer.result,:next_action,nothing) : expected.next_action
+    if branch
+        ports=answer.result.indices
+        observed=filter(b->any(in(ports),b.indices),expected.branches)
+        isempty(observed)==isnothing(planned) &&
+            all(b->b.successor.next_action==planned,observed) &&
+            Set(ports)==Set(i for b in observed for i in b.indices) ||
+            error("Unobserved branch supplied a continuation")
+    end
+    continuation=goal_next_action(expected,answer)
+    available=!isnothing(continuation) && after.state=="NOT_FINISHED" &&
+        continuation["id"] in after.available_actions
+    status=answer.participation!=:dispatch ? :not_selected :
+        answer.status==:refuted ? :withdrawn :
+        answer.status!=:supported || !available ? :suspended : :pending
+    request=(;kind=branch ? :branch : :single,planned,available)
+    return (;request,continuation,continuation_status=status)
+end
+
+# Keep only the outstanding obligation and its exact ballot membership
+# on the immutable receipt ticket. A coincident command is not an adoption.
+function frozen_goal_offer(recheck,arb)
+    linked=filter(p->hasproperty(p,:goal_continuation),arb.candidates)
+    length(linked)<=1 || error("Ambiguous continuation offers")
+    link=recheck.link
+    offer=if !isempty(linked)
+        p=only(linked)
+        p.goal_continuation.previous==link.event && p.goal_continuation.root_command==link.root_command &&
+            p.action==link.next_action && link.status==:supported ||
+            error("Continuation is detached from its goal")
+        (;p.question,p.action,p.ready,voting=p.question in arb.ranking_ready)
+    end
+    return (;link,recheck.reason,offer)
+end
+
+function settle_goal_offer(frozen,pending,choice,event,progress)
+    (;link,offer,reason)=frozen
+    link==pending && event["before_ref"]==link.event && event["action"]==choice.action ||
+        error("Goal payment lost its frozen predecessor")
+    eligible=!isnothing(offer) && offer.ready && offer.voting
+    chosen=!isnothing(offer) && choice.question==offer.question
+    chosen && !(eligible && choice.source==:public_goal && choice.action==link.next_action) &&
+        error("Goal command does not serve the confirmed continuation")
+    disposition=link.status==:refuted ? :withdrawn : !eligible ? :suspended : chosen ? :issued : :switched
+    return (;version=1,link.root_command,previous=link.event,link.scope,link.next_action,reason,offer,
+        disposition,event=event["event_id"],choice.question,action=event["action"],
+        progress=chosen ? progress : :unread)
+end
+
+function control_components(use,answer,before,after,event,inputs,stability;version=1)
+    version in (1,2) || error("Unknown control component version")
     answer.event==event["event_id"] && answer.question==use.question &&
         answer.scope==use.scope && use.before_ref==event["before_ref"] &&
         use.definition.action==event["action"]==after.action ||
@@ -50,8 +112,9 @@ function control_components(use,answer,before,after,event,inputs,stability)
     binding=control_binding_result(use,answer,stability)
     preparation=get(answer.result,:preparation,nothing)
     continuation=get(answer.result,:next_action,nothing)
-    return (;version=1,answer.event,use.before_ref,action=event["action"],use.question,use.scope,
+    result=(;version,answer.event,use.before_ref,action=event["action"],use.question,use.scope,
         answer.participation,answer.group,answer.source_outside,binding,ports,joint,preparation,progress,
         continuation,continuation_status=isnothing(continuation) ? :not_requested : :pending,
         authorization=!isnothing(answer.admitted),revoked=!isnothing(answer.withdrawal))
+    return version==1 ? result : merge(result,control_successor(use,answer,after))
 end

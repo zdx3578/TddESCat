@@ -95,6 +95,9 @@ function diagnosis_intervention(store,event,state,progress;version=1,reference_v
     if haskey(check,"control_components")
         result=merge(result,(;control_components=check["control_components"]))
     end
+    if haskey(check,"control_followup")
+        result=merge(result,(;control_followup=check["control_followup"]))
+    end
     proof=parse_json(String(read_blob(store,verdict.proof)))
     proof["event"]==ref && proof["check"]==check_digest && proof["verdict"]==verdict.verdict ||
         error("Window diagnosis changed the original adjudication")

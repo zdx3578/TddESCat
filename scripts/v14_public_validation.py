@@ -13026,7 +13026,7 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
     rebound_version = closure_session.get("rebound_refinement_version", 0)
     discovery_version = closure_session.get("recursive_discovery_version", 0)
     components_version = closure_session.get("control_components_version", 0)
-    if (type(components_version) is not int or components_version not in (0, 1)
+    if (type(components_version) is not int or components_version not in (0, 1, 2)
             or components_version and discovery_version != 7):
         raise ValueError("Invalid control component version")
     if type(discovery_version) is not int or discovery_version not in (0, 1, 2, 3, 4, 5, 6, 7):
@@ -13766,6 +13766,9 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
                 prior_check = (effect_check_at(event["before_ref"])
                                if (prior_decision.get("policy") or {}).get("goal_plan") else {})
                 goal_recheck=checked_goal_recheck(decision,prediction,event,prior_event,prior_decision,prior_check)
+            from scripts.v21_control_components import checked_followup
+            checked_followup(decision, check, event, prior, response, goal_recheck,
+                             prior_check if goal_recheck else None)
             verified_goal_bindings = ()
             if bind_public_goals and not raw_dispatch:
                 from scripts.v14_control_qualification import checked_public_goal_bindings

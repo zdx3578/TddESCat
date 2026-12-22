@@ -422,11 +422,7 @@ function settle_public_goal_plan!(cursor,note,goal,use,answer,observation;state_
         note["invalidation"]=invalidation
     end
     expected=use.definition.target.successor
-    next_action=if hasproperty(expected,:branches)
-        answer.status==:supported ? answer.result.next_action : nothing
-    else
-        expected.next_action
-    end
+    next_action=goal_next_action(expected,answer)
     if feedback in ("supported","achieved")
         continuation=isnothing(next) ? goal.outcome_action : concrete_action(next.node.action)
         next_action==continuation || error("Confirmed goal branch changed its continuation command")

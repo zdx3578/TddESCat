@@ -1101,7 +1101,7 @@ def compare_runtime_diagnosis(public, snapshot, report):
                             raise ValueError("Window changed the outcome of a discovery experiment")
                         for definition in step.get("sources", ()):
                             source_windows[definition] = (action["event"], action["before"])
-                        for field in ("action_object_unit", "abstract_query_obligations", "control_components"):
+                        for field in ("action_object_unit", "abstract_query_obligations", "control_components", "control_followup"):
                             if row.get(field) != checked.get(field):
                                 raise ValueError(f"Runtime diagnosis changed the settled {field}")
                 for offer in body["proposals"]:

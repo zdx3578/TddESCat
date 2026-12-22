@@ -247,6 +247,9 @@ function receipt_dispatch_inputs(record, content, before, prediction, choice)
     # this projection. A mechanism's string identifier is not a protocol.
     retained=Dict{String,Any}(k=>v for (k,v) in record if k in keys_read ||
         (endswith(k,"_version") && v isa Int))
+    if get(record,"control_components_version",0)==2 && haskey(record,"public_goal_recheck")
+        retained["goal_offer"]=frozen_goal_offer(record["public_goal_recheck"],arbitration_record)
+    end
     return (;decision_record=retained,
             decision_sha256=compact ? String(content) : content_hash(content),fit_format=compact ? 2 : 1,
             read_events=isnothing(prediction) ? [before] : prediction.payload["event_reads"],
@@ -507,6 +510,12 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
         conditional_response,task) = ticket
     decision = ticket.decision
     entry,obs,event = before,before.observation,resulting.event
+    component_version=get(decision_record,"control_components_version",0)
+    previous_goal=hasproperty(goal_pending,:link) ? goal_pending.link : nothing
+    if component_version==2
+        haskey(decision_record,"goal_offer")==!isnothing(previous_goal) ||
+            error("Missing or unsolicited public goal follow-up")
+    end
     if hasproperty(goal_pending,:link)
         goal_pending.link.event==event["before_ref"] || error("Pending public goal lost its original receipt")
         goal_pending=nothing
@@ -1437,13 +1446,22 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
     isempty(program_binding_observations) || (check_record["program_binding_observations"]=program_binding_observations)
     if multiple_controls
         check_record["control_qualifications"]=[control_answers_by_question[k] for k in sort!(collect(keys(control_answers_by_question)))]
-        if get(decision_record,"control_components_version",0)==1 && !isempty(control_contracts)
+        if component_version in (1,2) && !isempty(control_contracts)
             stability=isnothing(prepared_object) ? nothing : prepared_object.stability
             check_record["control_components"]=[control_components(c.control_use,control_answers_by_question[c.question],
-                obs,resulting.observation,event,control_inputs,stability) for c in sort(collect(control_contracts);by=c->c.question)]
+                obs,resulting.observation,event,control_inputs,stability;version=component_version)
+                for c in sort(collect(control_contracts);by=c->c.question)]
         end
     elseif !isempty(control_answers_by_question)
         check_record["control_qualification"]=only(values(control_answers_by_question))
+    end
+    if component_version==2 && !isnothing(previous_goal)
+        after=resulting.observation
+        observed=receipt_query_boundary(obs,after)
+        progress=observed.reason in (:continuous,:level_boundary) ?
+            (after.state=="WIN" || observed.advanced ? :advanced : :unchanged) : :unread
+        check_record["control_followup"]=settle_goal_offer(decision_record["goal_offer"],previous_goal,
+            arbitration.choice,event,progress)
     end
     isnothing(click_trace) || (check_record["click_binding"]=click_trace)
     if haskey(decision_record,"joint_role_method")

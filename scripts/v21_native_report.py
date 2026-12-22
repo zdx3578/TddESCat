@@ -169,6 +169,35 @@ def attach_windows(summary, verified, discovery):
                               total_withdrawals=len(control["withdrawals"]))
 
 
+def continuation_ledger(rows):
+    """Read the next paid ticket without mutating the earlier pending receipt."""
+    pending = {}
+    dispositions = Counter()
+    for row in rows:
+        paid = row.get("control_followup")
+        previous = pending.pop(row["before"], None)
+        require((paid is None) == (previous is None), "Unmatched goal request and follow-up")
+        if paid is not None:
+            require(paid["event"] == row["event"] and paid["previous"] == row["before"]
+                    and paid["root_command"] == previous["root_command"] and paid["scope"] == previous["scope"]
+                    and paid["action"] == row["action"] and paid["next_action"] == previous["continuation"]
+                    and paid["disposition"] in ("issued", "switched", "suspended", "withdrawn"),
+                    "Mismatched goal continuation payment")
+            dispositions[previous["kind"], paid["disposition"]] += 1
+        for request in row.get("goal_requests", ()):
+            if request["participation"] != "dispatch":
+                dispositions[request["kind"], "not_selected"] += 1
+                continue
+            require(row["event"] not in pending and request["root_command"] is not None,
+                    "Multiple goal plans on one dispatch")
+            pending[row["event"]] = request
+    for request in pending.values():
+        dispositions[request["kind"], request["status"]] += 1
+    return {kind: dict(plans=sum(n for (k, _), n in dispositions.items() if k == kind),
+                       outcomes={s: n for (k, s), n in dispositions.items() if k == kind})
+            for kind in ("single", "branch")}
+
+
 def summarize(public, *, diagnostic=None):
     state = load(public / "supervision.json")
     require(state["state"] == "FINISHED" and original_launch_identity(public, state) == "verified",
@@ -278,6 +307,16 @@ def summarize(public, *, diagnostic=None):
                         excluded=sorted(set(rejected))))
         if effects:
             details["operator"] = effects.add(decision, check, event, prior, response)
+        if decision.get("control_components_version") == 2:
+            from scripts.v21_control_components import checked_control_components
+            checked_control_components(decision, check, event, prior, response)
+            plan = (decision.get("policy") or {}).get("goal_plan") or {}
+            details["goal_requests"] = [
+                dict(question=c["question"], scope=c["scope"], root_command=plan.get("root_command"),
+                     participation=c["participation"], continuation=c["continuation"],
+                     status=c["continuation_status"], **c["request"])
+                for c in check.get("control_components", ()) if c["request"]]
+            details["control_followup"] = check.get("control_followup")
         ordinary.append(details)
         prior = response
     require(type(learned["actions"]) is int and len(ordinary) == learned["actions"]
@@ -299,6 +338,8 @@ def summarize(public, *, diagnostic=None):
                    menu_opportunities=opportunities, action_counts=actions, unique_clicks=len(parameters),
                    queried={k: v for k, v in queries.items() if k != "trace"},
                    control=dict(controls, scopes=len(scopes)), effect_on_win=None, net_time_gain=None)
+    if session.get("control_components_version") == 2:
+        summary["goal_continuations"] = continuation_ledger(ordinary)
     if "withdraw_click_sequence" in session:
         summary["diagnostic_intervention"] = dict(withdraw_click_sequence=session["withdraw_click_sequence"])
     if effects:
