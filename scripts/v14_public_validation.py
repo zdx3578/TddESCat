@@ -14017,7 +14017,7 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
             from scripts.v21_queries import check_protocol
             check_protocol(closure_session, decision, raw_dispatch)
             receipt_dimensions.verify(closure_session, decision, check, event, prior, response)
-            response_operator.verify(closure_session, decision, check, event, prior, response)
+            response_operator.verify(closure_session, decision, check, event, prior, response, groups=control_groups)
             if raw_dispatch:
                 from scripts.v21_queries import continuous
                 if not continuous(event, prior, response):
@@ -14761,6 +14761,7 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
         "construction_uses":construction_uses,
         **({"scoped_uses": scoped_audit.report()} if closure_session.get("scoped_use_version", 0) >= 2 else {}),
         **({"level_handoffs": handoffs.report()} if handoffs is not None else {}),
+        **({"timing_effects": response_operator.timing.report()} if closure_session.get("timing_effect_version") else {}),
         **({"motion_priority": priority_reads.report()} if priority_reads.receipts or priority_reads.version else {}),
         **({"receipt_guards": audit_receipt_guards(public, head["manifest"], guard_requests, control_groups)}
            if closure_session.get("receipt_guard_version") else {}),
@@ -15046,6 +15047,8 @@ def summarize_capture(root, identity, result, public, audited):
         "dispatch_sources": audited["dispatch_sources"], "cross_level_revisions": audited["P45_confirmed_revisions"],
         "obligation_ledger": audited["P46_current_ledger"], "coverage": audited["action_parameter_reach"]}
 
+    if "timing_effects" in audited:
+        summary["timing_effects"] = audited["timing_effects"]
     if "level_handoffs" in audited:
         summary["level_handoffs"] = audited["level_handoffs"]
     if "receipt_guards" in audited:

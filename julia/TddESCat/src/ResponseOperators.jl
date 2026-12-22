@@ -481,6 +481,7 @@ include("PulseProbes.jl")
 include("GuideTransfer.jl")
 include("RepaintTransfer.jl")
 include("ResponseClocks.jl")
+include("TimingEffects.jl")
 include("StrokeClocks.jl")
 include("ResponseComposites.jl")
 include("MotionCompanions.jl")
@@ -495,7 +496,7 @@ include("SweepProbes.jl")
 include("OperatorMonitor.jl")
 include("ClickDomains.jl")
 
-function freeze_response_operator(trials,before,frame,action;route=true,protect_order=true,contacts=true,complete_contacts=true,companions=true,rank_duration=true,repaint=true,shared_clock=true,reversible=true,placement=true,domains=true,domain_excluded=(),previous_repaint=nothing,index=IdDict(),operator_version=RESPONSE_OPERATOR_VERSION)
+function freeze_response_operator(trials,before,frame,action;route=true,protect_order=true,contacts=true,complete_contacts=true,companions=true,rank_duration=true,repaint=true,shared_clock=true,reversible=true,placement=true,domains=true,domain_excluded=(),previous_repaint=nothing,index=IdDict(),operator_version=RESPONSE_OPERATOR_VERSION,timing=nothing)
     command=action_key(action)
     prefix=response_sources(trials,before,command;all_commands=true)
     ids=filter(i->action_key(trials[i].action)==command,prefix)
@@ -505,7 +506,12 @@ function freeze_response_operator(trials,before,frame,action;route=true,protect_
         push!(parts,(kind="same_image",mode="hold",writes=ResponseWrite[]))
     end
     rows=response_timeline(trials,prefix,index)
+    original=isnothing(timing) ? nothing : copy(parts)
     (;scope,phase)=transfer_response!(parts,rows,frame,command,index;rank_duration,legacy_scope=!domains || !isempty(ids))
+    if !isnothing(timing)
+        clocks=filter(p->p.kind=="clock",parts)
+        timing[]=freeze_timing_effects(trials,prefix,rows,frame,before,command,index,original,clocks)
+    end
     operator_version in (49,RESPONSE_OPERATOR_VERSION) || error("Unsupported response operator")
     rigid_programs!(parts,rows,frame,command,index;member_evidence=operator_version>=50)
     evidence=permutation_response!(parts,rows,frame,command,index;rank_duration,shared_clock)
@@ -623,8 +629,8 @@ end
 
 # This timing includes generation, proof search and both pure paths. The
 # allocation counter is process-wide. Neither enters the dispatch digest.
-function measured_response_operator(trials,before,frame,action,index;previous_repaint=nothing,domain_excluded=())
-    work=@timed freeze_response_operator(trials,before,frame,action;index,previous_repaint,domain_excluded)
+function measured_response_operator(trials,before,frame,action,index;previous_repaint=nothing,domain_excluded=(),timing=nothing)
+    work=@timed freeze_response_operator(trials,before,frame,action;index,previous_repaint,domain_excluded,timing)
     count_work!("operator_freeze_ns",round(Int,work.time*1e9))
     count_work!("operator_freeze_allocated_bytes",work.bytes)
     count_work!("operator_parts",length(work.value.parts))

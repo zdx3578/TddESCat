@@ -1950,8 +1950,10 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
                     domain_excluded=click_withdrawal(knowledge.trials,rec.before_ref,
                         get(session_contract,"withdraw_click_sequence",nothing))
                     previous_repaint=ref->read_repaint_precedent(rec.store,ref)
+                    timing=get(session_contract,"timing_effect_version",0)===1 ? Ref{Any}() : nothing
                     decision_record["response_operator"]=measured_response_operator(knowledge.trials,
-                        rec.before_ref,last(obs.frames),item.action,operator_index;previous_repaint,domain_excluded)
+                        rec.before_ref,last(obs.frames),item.action,operator_index;previous_repaint,domain_excluded,timing)
+                    isnothing(timing) || (decision_record["timing_effects"]=timing[])
                     if get(session_contract,"operator_monitor_version",0)===OPERATOR_MONITOR_VERSION
                         decision_record["operator_judgment"]=paired_operator_judgment(
                             operator_monitor,decision_record["response_operator"],arbitration.action_comparison_report,

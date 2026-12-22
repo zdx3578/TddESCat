@@ -320,12 +320,7 @@ def translate(history, rows, current, key, delta):
                 support=support, stopped=stopped, unknown=unknown, writes=writes)
 
 
-def forecast(history, before, screen, command, *, route=True, contacts=True, companion=True, rank_duration=True,
-             repaint=True, shared_clock=True, inverse=True, placement=True, domains=True, transfer=True, version=1,
-             domain_excluded=(), complete_contacts=True):
-    """Version declares available mechanisms. An ablation disables only its own mechanism."""
-    rank_duration = version >= 15 and rank_duration
-    rows = [row for row in history if row[1] == command and 1 <= command[0] <= 6]
+def primary_parts(history, rows, screen, route, version):
     parts = []
     if rows:
         parts.extend(cycles(rows, screen, route, certified_search=version >= 14, protect_order=version >= 45))
@@ -344,6 +339,18 @@ def forecast(history, before, screen, command, *, route=True, contacts=True, com
                     parts.append(part)
         if not parts and all(a.pixels == b.pixels == screen.pixels for _, _, a, b in rows):
             parts.append(dict(kind="same_image", mode="hold", writes=[]))
+    return parts
+
+
+def forecast(history, before, screen, command, *, route=True, contacts=True, companion=True, rank_duration=True,
+             repaint=True, shared_clock=True, inverse=True, placement=True, domains=True, transfer=True, version=1,
+             domain_excluded=(), complete_contacts=True, timing=None):
+    """Version declares available mechanisms. An ablation disables only its own mechanism."""
+    rank_duration = version >= 15 and rank_duration
+    rows = [row for row in history if row[1] == command and 1 <= command[0] <= 6]
+    parts = primary_parts(history, rows, screen, route, version)
+    if timing is not None:
+        timing.extend(parts)
     extra = clocks.extend(parts, history, screen, command, spatial=version >= 4, integral=version >= 7,
                           rank_duration=rank_duration,
                           legacy_scope=version < 42 or not domains or bool(rows), exact=version >= 48) if version >= 2 else {}
@@ -443,6 +450,8 @@ class OperatorAudit:
         self.monitor = OperatorMonitorAudit()
         self.guides = []
         self.precedent = None
+        from scripts.v21_timing_effects import TimingAudit
+        self.timing = TimingAudit()
 
     def reset(self, prior, response):
         # Mirrors the public failure/level boundary in OnlineSession.
@@ -455,12 +464,13 @@ class OperatorAudit:
         if prior is None or prior["state"] == "GAME_OVER" or prior["levels_completed"] != response["levels_completed"]:
             self.monitor.deadlines.clear()
 
-    def verify(self, session, decision, check, event, prior, response):
+    def verify(self, session, decision, check, event, prior, response, *, groups=None):
         key = "response_operator"
         version = session.get(key+"_version")
         if key+"_version" in session:
             require(type(version) is int and 1 <= version <= 50, "Invalid response operator version")
         required = version is not None and "query_batch" in decision and not decision["query_batch"]["transfer"]
+        timing = self.timing.inputs(session, decision, check, required, version)
         require((key in decision) == required and (key in check) == required, "Missing or unbound response operator")
         if version is None or self.history and self.history[-1][0] != event["before_ref"]:
             self.history.clear()
@@ -478,7 +488,9 @@ class OperatorAudit:
         current.precedent = self.precedent
         if required:
             hypothesis = forecast(self.history, event["before_ref"], current, command, version=version,
-                                  domain_excluded=self.domain_excluded)
+                                  domain_excluded=self.domain_excluded, timing=timing)
+            if timing is not None:
+                self.timing.verify(self.history, current, timing, command, decision, check, event, prior, response, groups)
             require(encoded(hypothesis) == encoded(decision[key]), "Changed response operator or historical reads")
             require(encoded(settle(hypothesis, event, prior, response)) == encoded(check[key]),
                     "Wrong response effect, boundary or support")
@@ -502,7 +514,9 @@ class OperatorAudit:
         if continuous_history(event, prior, response):
             after = Screen(response["frame"][-1])
             if version >= 2 and len(response["frame"]) > 1:
-                after.phases = clocks.phase_changes(prior, response)
+                archive = [] if session.get("timing_effect_version") else None
+                after.phases = clocks.phase_changes(prior, response, archive=archive)
+                after.timing = archive
                 if version >= 4:
                     after.pulse = pulse_bounds(prior, response)
                 if version >= 24 and command[0] in range(1, 6):
@@ -511,6 +525,8 @@ class OperatorAudit:
                             any(r[1][0] == command[0] and r[3].sweep and
                                 (not after.sweep or r[3].sweep[0] != after.sweep[0]) for r in self.history)):
                         after.branch_frames = response["frame"]
+            if session.get("timing_effect_version"):
+                current.origin = event["before_ref"]
             self.history.append((event["event_id"], command, current, after))
             # Independently use confirmed sequence numbers, never the solver's selected sources.
             if (command[0] == 6 and "withdraw_click_sequence" in session

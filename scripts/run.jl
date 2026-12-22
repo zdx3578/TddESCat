@@ -91,6 +91,8 @@ function resume_session(config,public_dir)
             error("Cannot change the click-domain intervention on resume")
         get(session,"response_operator_version",nothing)===TddESCat.RESPONSE_OPERATOR_VERSION ||
             error("Cannot resume a different response operator protocol")
+        get(session,"timing_effect_version",nothing)===TddESCat.TIMING_EFFECT_VERSION ||
+            error("Cannot resume a different timing comparison")
         get(session,"permutation_plan_version",nothing)===TddESCat.PERMUTATION_PLAN_VERSION ||
             error("Cannot resume a different permutation planner")
         get(session,"slot_probe_version",nothing)===TddESCat.SLOT_PROBE_VERSION ||
@@ -204,6 +206,7 @@ function capture(config, public_dir; supervised=false, collect_only=false)
                 "receipt_dimensions_version"=>TddESCat.RECEIPT_DIMENSIONS_VERSION,"click_query_version"=>1,
                 "relation_receipt_version"=>(frozen ? 0 : 1),
                 "response_operator_version"=>TddESCat.RESPONSE_OPERATOR_VERSION,
+                "timing_effect_version"=>TddESCat.TIMING_EFFECT_VERSION,
                 "operator_monitor_version"=>TddESCat.OPERATOR_MONITOR_VERSION,
                 "regulation_experiment_version"=>fitted_counts,
                 "primitive_probe_version"=>TddESCat.primitive_probe_version(config,frozen),

@@ -121,7 +121,7 @@ def only_clocks(row, clocks, *, exact=True):
                for u, v in zip(old, new, strict=True)) == covered
 
 
-def phase_changes(prior, response):
+def phase_changes(prior, response, *, archive=None):
     earlier = prior["frame"][-1]
     changes = []
     for later in response["frame"]:
@@ -131,6 +131,8 @@ def phase_changes(prior, response):
                 if (b := later[y][x]) != a:
                     raw.extend((x, y, a, b))
         changes.append(dict(changes=len(raw)//4, sha256=sha256(raw).hexdigest()))
+        if archive is not None:
+            archive.append(bytes(raw))
         earlier = later
     return changes
 
