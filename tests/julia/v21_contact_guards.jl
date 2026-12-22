@@ -58,3 +58,26 @@ end
     observe(2,d,pose(6,4))
     @test isnothing(probe(2,d,(0,-2)).guard)
 end
+
+@testset "部位局部有支持不代表全部极小解释已绑定" begin
+    T=TddESCat
+    evidence=[(;sample=[1,1,9],moved=true),(;sample=[2,2,9],moved=false)]
+    query(a,b,c=9;kwargs...)=T.contact_decision(evidence,[a,b,c],[1:2,3:3];kwargs...)
+    for (b,label) in [(1,"move"),(2,"hold")]
+        @test query(3,b;require_all=false).mode==label
+        partial=query(3,b)
+        @test isempty(partial.unbound) && partial.unmatched==[1]
+        @test partial.reason=="unbound_projection" && partial.mode=="unknown"
+        @test partial.suggestion==label && [r.positions for r in partial.readings]==[[1],[2]]
+        @test query(b,3).unmatched==[2] && query(b,3).mode=="unknown"
+        @test query(b,b).mode==label && query(b,b).reason=="unanimous"
+        @test query(b,b,0).reason=="unbound_body"
+    end
+    @test query(1,2).reason=="disagreement" && isnothing(query(1,2).suggestion)
+    @test query(1,1;limit=1).reason=="limited"
+    for order in (evidence,reverse(evidence)), x in 1:3, y in 1:3, z in 8:10
+        actual=T.contact_decision(order,[x,y,z],[1:2,3:3])
+        expected=z!=9 || x!=y || x==3 ? "unknown" : x==1 ? "move" : "hold"
+        @test actual.mode==expected
+    end
+end

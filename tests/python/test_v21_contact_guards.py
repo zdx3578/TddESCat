@@ -41,3 +41,23 @@ class ContactPredicates(unittest.TestCase):
         unseen = decide(past, [1, 7], [1, 1], answers)
         self.assertEqual(unseen["mode"], "unknown")
         self.assertEqual(unseen["unbound"], [2])
+
+    def test_partial_binding_does_not_authorize_either_answer(self):
+        past = [[1, 1, 9], [2, 2, 9]]
+        moved = [True, False]
+        for i, label in enumerate(("move", "hold"), 1):
+            prior = decide(past, [3, i, 9], [2, 1], moved, require_all=False)
+            self.assertEqual(prior["mode"], label)
+            self.assertNotIn("suggestion", prior)
+            partial = decide(past, [3, i, 9], [2, 1], moved)
+            self.assertEqual(partial["unbound"], [])
+            self.assertEqual(partial["unmatched"], [1])
+            self.assertEqual(partial["suggestion"], label)
+            self.assertEqual(partial["reason"], "unbound_projection")
+            self.assertEqual(partial["mode"], "unknown")
+        for x, y, z in product(range(1, 4), range(1, 4), range(8, 11)):
+            target = [x, y, z]
+            expected = {tuple(row): label for row, label in zip(past, ("move", "hold"), strict=True)}
+            for direction in (1, -1):
+                result = decide(past[::direction], target, [2, 1], moved[::direction])
+                self.assertEqual(result["mode"], expected.get(tuple(target), "unknown"))

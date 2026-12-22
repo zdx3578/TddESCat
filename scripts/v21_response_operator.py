@@ -322,7 +322,7 @@ def translate(history, rows, current, key, delta):
 
 def forecast(history, before, screen, command, *, route=True, contacts=True, companion=True, rank_duration=True,
              repaint=True, shared_clock=True, inverse=True, placement=True, domains=True, transfer=True, version=1,
-             domain_excluded=()):
+             domain_excluded=(), complete_contacts=True):
     """Version declares available mechanisms. An ablation disables only its own mechanism."""
     rank_duration = version >= 15 and rank_duration
     rows = [row for row in history if row[1] == command and 1 <= command[0] <= 6]
@@ -365,7 +365,8 @@ def forecast(history, before, screen, command, *, route=True, contacts=True, com
             and (sources := v21_placement_effects.placement(parts, history, screen, command))):
         extra.update(scope=sources)
     if version >= 6:
-        extra["contact"] = guards.apply(parts, history, screen, command) if contacts else None
+        extra["contact"] = guards.apply(
+            parts, history, screen, command, require_all=version >= 46 and complete_contacts) if contacts else None
     if companion and version >= 12:
         companions.extend(parts, history, screen)
     if (version >= 42 and domains and command[0] == 6 and not rows and extra["phase"] is None
@@ -454,7 +455,7 @@ class OperatorAudit:
         key = "response_operator"
         version = session.get(key+"_version")
         if key+"_version" in session:
-            require(type(version) is int and 1 <= version <= 45, "Invalid response operator version")
+            require(type(version) is int and 1 <= version <= 46, "Invalid response operator version")
         required = version is not None and "query_batch" in decision and not decision["query_batch"]["transfer"]
         require((key in decision) == required and (key in check) == required, "Missing or unbound response operator")
         if version is None or self.history and self.history[-1][0] != event["before_ref"]:

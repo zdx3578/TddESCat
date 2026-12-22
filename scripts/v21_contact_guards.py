@@ -65,7 +65,7 @@ def separators(columns, outcomes, limit=4096):
     return dict(status=status, first_conflict=first, checked=checked, pairs_scanned=scans, minimal=found)
 
 
-def decide(past, target, sizes, moved):
+def decide(past, target, sizes, moved, *, require_all=True):
     groups = defaultdict(list)
     columns = list(zip(*past, target, strict=True))
     for i, column in enumerate(columns, 1):
@@ -87,8 +87,17 @@ def decide(past, target, sizes, moved):
         require(len(labels) <= 1, "Ambiguous projection was promoted")
         answers.update(labels)
         readings.append(dict(positions=positions, matches=matches))
-    mode = "unknown" if missing or len(answers) != 1 else "move" if answers.pop() else "hold"
-    return dict(aliases=aliases, unbound=missing, search=search, readings=readings, mode=mode)
+    suggestion = "move" if answers == {True} else "hold" if answers == {False} else None
+    result = dict(aliases=aliases, unbound=missing, search=search, readings=readings,
+                  mode="unknown" if missing or not suggestion else suggestion)
+    if require_all:
+        unmatched = [i for i, r in enumerate(readings, 1) if not r["matches"]]
+        reason = (search["status"] if search["status"] != "complete" else
+                  "unbound_body" if missing else "unbound_projection" if unmatched else
+                  "disagreement" if len(answers) > 1 else "no_evidence" if not suggestion else "unanimous")
+        result.update(suggestion=suggestion, unmatched=unmatched, reason=reason,
+                      mode=suggestion if reason == "unanimous" else "unknown")
+    return result
 
 
 def anchor(screen, boxes):
@@ -98,7 +107,7 @@ def anchor(screen, boxes):
     return deltas.pop() if len(deltas) == 1 else None
 
 
-def apply(parts, history, screen, command):
+def apply(parts, history, screen, command, *, require_all=True):
     moving = [i for i, p in enumerate(parts, 1) if p["kind"] == "translation"]
     if not 1 <= command[0] <= 5 or len(moving) < 2:
         return None
@@ -145,7 +154,7 @@ def apply(parts, history, screen, command):
         examples.append(sample)
         modes.append(moved)
         sources.append(dict(event_id=ref, delta=(dx, dy), moved=moved))
-    decision = decide(examples, current, sizes, modes)
+    decision = decide(examples, current, sizes, modes, require_all=require_all)
     mode = decision["mode"]
     baseline = [p["mode"] for p in group]
     if (mode == "move" and set(baseline) != {"move"} or

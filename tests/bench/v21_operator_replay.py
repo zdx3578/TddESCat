@@ -119,6 +119,18 @@ def verify(public, rows, last_command, *, reviews=False, domain_pairs=None):
                 counts["contacts"] += 1
                 counts["contact_" + no_contacts["status"] + "_to_" + row["check"]["status"]] += 1
             require(encoded(no_contacts) == encoded(row["contact_removed"]), "Invalid contact ablation")
+            if prediction["version"] >= 46:
+                partial = None
+                if prediction["contact"]:
+                    proof = prediction["contact"]["decision"]
+                    prev = ablate(complete_contacts=False)
+                    partial = settle(prev, event, prior, response)
+                    counts["guard_" + proof["reason"]] += 1
+                    counts["guard_unmatched"] += len(proof["unmatched"])
+                    if prev["contact"]["mode"] != prediction["contact"]["mode"]:
+                        counts["guard_mode_changes"] += 1
+                        counts["guard_" + partial["status"] + "_to_" + row["check"]["status"]] += 1
+                require(encoded(partial) == encoded(row["partial_guard"]), "Invalid binding-only ablation")
         if prediction["version"] >= 12:
             baseline = None
             if any(p["kind"] == "companion" for p in prediction["parts"]):

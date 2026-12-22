@@ -71,7 +71,7 @@ end
 
 # Coalesce identical columns on *both* past observations and the pending
 # contact. Keep the aliases so a later distinction can split them again.
-function contact_decision(evidence,current,spans;limit=4096)
+function contact_decision(evidence,current,spans;limit=4096,require_all=true)
     classes=Dict{Vector{Int},Vector{Int}}()
     unbound=Int[]
     for (i,span) in pairs(spans)
@@ -99,15 +99,23 @@ function contact_decision(evidence,current,spans;limit=4096)
         end
         push!(readings,(;positions,matches))
     end
-    mode=if !isempty(unbound) || length(answers)!=1
-        "unknown"
-    else
-        only(answers) ? "move" : "hold"
+    # Known body coverage alone does not bind all competing projections.
+    # Keep partial support as a hypothesis, including which reads to acquire.
+    suggestion=length(answers)==1 ? (only(answers) ? "move" : "hold") : nothing
+    if !require_all
+        mode=isempty(unbound) && !isnothing(suggestion) ? suggestion : "unknown"
+        return (;aliases,unbound,search,readings,mode)
     end
-    return (;aliases,unbound,search,readings,mode)
+    unmatched=findall(r->isempty(r.matches),readings)
+    reason=search.status!="complete" ? search.status :
+        !isempty(unbound) ? "unbound_body" :
+        !isempty(unmatched) ? "unbound_projection" :
+        length(answers)>1 ? "disagreement" : isnothing(suggestion) ? "no_evidence" : "unanimous"
+    mode=reason=="unanimous" ? suggestion : "unknown"
+    return (;aliases,unbound,search,readings,mode,suggestion,unmatched,reason)
 end
 
-function contact_guard!(parts,rows,frame,command)
+function contact_guard!(parts,rows,frame,command;require_all=true)
     1<=command[1]<=5 || return nothing
     moving=findall(p->p.kind=="translation",parts)
     length(moving)>=2 || return nothing
@@ -123,7 +131,7 @@ function contact_guard!(parts,rows,frame,command)
     current=contact_sample(frame,sites,shift)
     isnothing(current) && return nothing
     evidence=history.evidence
-    decision=contact_decision(evidence,current,spans)
+    decision=contact_decision(evidence,current,spans;require_all)
     # A negative can cancel an extrapolation. A vote to move cannot
     # synthesize a missing underlay or overrule an exact contradiction.
     mode=decision.mode

@@ -1,7 +1,7 @@
 # Observational hypotheses for the next FINAL public image. Never a
 # control grant. The primitive programs are proposed from actual edits and
 # rebound on current components. Preserve every earlier counterexample.
-const RESPONSE_OPERATOR_VERSION=45
+const RESPONSE_OPERATOR_VERSION=46
 const ResponseBox=NTuple{5,Int} # screen x, y, width, height, colour
 const ResponseWrite=NTuple{4,Int} # x, y, old, new
 
@@ -495,7 +495,7 @@ include("SweepProbes.jl")
 include("OperatorMonitor.jl")
 include("ClickDomains.jl")
 
-function freeze_response_operator(trials,before,frame,action;route=true,protect_order=true,contacts=true,companions=true,rank_duration=true,repaint=true,shared_clock=true,reversible=true,placement=true,domains=true,domain_excluded=(),previous_repaint=nothing,index=IdDict())
+function freeze_response_operator(trials,before,frame,action;route=true,protect_order=true,contacts=true,complete_contacts=true,companions=true,rank_duration=true,repaint=true,shared_clock=true,reversible=true,placement=true,domains=true,domain_excluded=(),previous_repaint=nothing,index=IdDict())
     command=action_key(action)
     prefix=response_sources(trials,before,command;all_commands=true)
     ids=filter(i->action_key(trials[i].action)==command,prefix)
@@ -530,7 +530,7 @@ function freeze_response_operator(trials,before,frame,action;route=true,protect_
         witnesses=placement_response!(parts,rows,frame,command,index)
         isnothing(witnesses) || (scope=witnesses)
     end
-    contact=contacts ? contact_guard!(parts,rows,frame,command) : nothing
+    contact=contacts ? contact_guard!(parts,rows,frame,command;require_all=complete_contacts) : nothing
     companions && motion_companion!(parts,rows,frame)
     domain=nothing
     if domains && command[1]==6 && isempty(ids) && isnothing(phase) &&
