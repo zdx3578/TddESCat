@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import unittest
 
+from tests.bench.v21_matched_motion import observe, paid_forecasts, pair
 from tests.bench.v21_native_motion import MASK, ROLES, compare, contract, encounter, granted
 
 
@@ -53,14 +54,65 @@ class MotionComparison(unittest.TestCase):
             encounter(shared, check, source, keys, sessions)
         before = dict(seq=7, step=5, prefix="before", segment=1, command=1, group=1, visible="r7",
                       encounter=None, confirmation=7)
-        event = dict(before, seq=8, step=6, prefix="start", command=2, visible="r8", encounter=payment,
-                     confirmation=8, exclusions=0)
-        absent = dict(event, command=1, encounter=excluded, visible="different", exclusions=1)
+        target = data["choices"][0]["metered_offer"]["definition"]["target"]
+        step = data["applied"]
+        step["check"]["event_ref"] = "r8"
+        step["decision"]["task_arbitration"] = actual["task_arbitration"]
+        payment = encounter(step["decision"], step["check"], source, keys, sessions)
+        self.assertEqual(payment["forecasts"]["sample"]["preferred"], "same_site")
+        use = step["decision"]["question_contracts"][0]["control_use"]
+        result = step["check"]["scoped_settlement"]["motion_application"]
+        for change in (dict(selected=None), dict(before_ref="r2"), dict(request="other"), dict(control="wrong"),
+                       dict(actual="future"), dict(results=result["results"][:1]), dict(observed=-1)):
+            with self.assertRaises(ValueError):
+                paid_forecasts(use, dict(result, **change), payment["fact"], keys)
+        source["verified"] = True
+        payment["independent"] = True
+        action = data["rows"]["r8"]
+        original, current = data["raw"]["r7"], data["raw"]["r8"]
+        measured = observe(target, action, original, current)
+        event = dict(before, seq=8, step=6, prefix="start", command=(2, -1, -1), visible="r8", encounter=payment,
+                     confirmation=8, exclusions=0, event="r8", motion_observation=measured)
+        alt = dict(action, action=dict(id=1))
+        # Synthetic intervention with the same strip debit and a distinct landing.
+        changed = deepcopy(current)
+        changed["action_input"] = alt["action"]
+        frame = changed["frame"][-1]
+        for i in (1, 2):
+            frame[i][0], frame[i][4] = frame[i][4], 0
+        absent = dict(event, command=(1, -1, -1), encounter=excluded, visible="different", exclusions=1,
+                      motion_observation=observe(target, alt, original, changed))
+        measured_pair = pair((event, absent, event))
+        self.assertTrue(measured_pair["different_landing"] and measured_pair["same_debit"])
+        self.assertEqual(measured_pair["prefixes"], 1)
+        self.assertFalse(measured_pair["clock_excluded"])
+        for raw, result in ((dict(changed, frame=original["frame"]), "unequal_debit"),
+                            (dict(changed, frame=changed["frame"]*2), "unreadable"),
+                            (dict(changed, full_reset=True), "unreadable"),
+                            (dict(changed, levels_completed=1), "unreadable"),
+                            (dict(changed, frame=current["frame"]), "same_landing")):
+            alternative = dict(absent, motion_observation=observe(target, alt, original, raw))
+            self.assertEqual(pair((event, alternative, event))["status"], result)
+        with self.assertRaises(ValueError):
+            observe(target, alt, original, current)
+        with self.assertRaises(ValueError):
+            pair((event, dict(absent, motion_observation=dict(absent["motion_observation"], cost=2)), event))
         runs = {role: dict(game="g", build="version", budget=6, contract="one", chain=role, target=source,
                            events=[before, deepcopy(absent if role == "masked" else event)]) for role in ROLES}
         self.assertEqual(compare(runs)["status"], "confirmed_command_effect")
+        self.assertEqual(compare(runs)["intervention"]["status"], "different_landing")
+        trial = deepcopy(runs)
+        trial["restored"]["events"][1]["encounter"]["forecasts"]["sample"]["preferred"] = "displacement"
+        self.assertEqual(compare(trial)["status"], "restored_forecasts_differ")
+        trial = deepcopy(runs)
+        trial["masked"]["events"][1].pop("motion_observation")
+        with self.assertRaises(ValueError):
+            compare(trial)
+        trial = deepcopy(runs)
+        trial["recorded"]["events"][1]["encounter"]["independent"] = False
+        self.assertEqual(compare(trial)["status"], "dispatch_without_independent_support")
         for field, value, status in (("prefix", "other", "different_input_prefix"),
-                                     ("command", 2, "receipts_diverged_under_same_command"),
+                                     ("command", event["command"], "receipts_diverged_under_same_command"),
                                      ("encounter", None, "different_activation")):
             trial = deepcopy(runs)
             trial["masked"]["events"][1][field] = value

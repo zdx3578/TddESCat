@@ -9,6 +9,7 @@ from scripts.v20_target_audit import load, require
 from scripts.v21_goal_settlements import service_scope
 from scripts.v21_metered_motion import MASK, check_motion_exclusion
 from tests.bench.v21_domain_matrix import command, confirmed, digest
+from tests.bench.v21_matched_motion import observe, paid_forecasts, pair
 from tests.bench.v21_native_withdrawal import ROLES, invariant, normalize, observed
 
 
@@ -96,6 +97,8 @@ def encounter(decision, check, target, keys, sessions):
                 and payment["event"] in keys and grant["sequence"] < keys[payment["event"]]
                 <= keys[decision["before_ref"]], "Return payment outside the active prefix")
     evidence = dict(proof=proof, previous=keys[grant["event"]], return_step=keys[payment["event"]] if payment else None)
+    if payment:
+        evidence.update(request=payment["request"], resolution=payment["resolution"])
     if omitted:
         return dict(evidence, status="withheld")
     require(row["control"] and row["control_use"]["mode"] == "adopt" and row["control_use"]["scope"] == scope
@@ -113,6 +116,9 @@ def encounter(decision, check, target, keys, sessions):
     fact, = [f for f in r["facts"] if f["scope"] == paid and f["reader"] == use["question"]]
     revised, = [u for u in r["updates"] if u["scope"] == paid]
     measurement = answer["result"].get("meter_motion")
+    if decision.get("motion_application_version") == 1 and payment:
+        require("application" in use and "motion_application" in r, "Missing paid application")
+        evidence["forecasts"] = paid_forecasts(use, r["motion_application"], fact, keys)
     complete = (fact["eligible"] and fact["outcome"] == "supported" and revised["judgment"]["status"] == "supported"
                 and answer["status"] == "supported" and answer["source_outside"] and not answer["scope_conflict"]
                 and part["binding"] in ("located", "supported") and part["joint"] == "not_required"
@@ -134,6 +140,8 @@ def capture(directory, role, sequence):
     policy["game"] = load(public / "arc-source.json")
     keys, sessions, groups, events, target, prefix = {}, {}, {}, [], None, None
     receipts = iter(verified["receipts"])
+    domains = {row["event"]: row["control"] for row in summary["command_domains"]["rows"]}
+    observer, payments = None, {}
     for step, seg, event, prior, after, decision, check in confirmed(public, float("inf")):
         receipt = next(receipts, None)
         ref, n = event["event_id"], event["sequence"]
@@ -148,15 +156,41 @@ def capture(directory, role, sequence):
         visible = digest(dict(after, guid=guid))
         row = dict(seq=n, step=step, segment=seg, event=ref, command=command(event["action"]), prefix=prefix,
                    visible=visible, group=group, confirmation=confirmation, blob=event["response_blob"], encounter=None)
-        prefix = digest([prefix, n, seg, group, confirmation, visible])
+        prefix = digest([prefix, n, seg, group, confirmation, row["command"], visible])
         if decision:
             arb = decision["task_arbitration"]
+            domain = domains.pop(ref)
             if n == sequence:
                 target = granted(arb["choice"], decision, check, keys, sessions)
+                if target:
+                    observer = arb["choice"]["metered_offer"]["definition"]["target"]
+                    target["verified"] = target["grant"]["id"] in domain["verified_grants"]
             if n > sequence:
-                row["encounter"] = encounter(decision, check, target, keys, sessions)
+                visit = encounter(decision, check, target, keys, sessions)
+                row["encounter"] = visit
+                if visit:
+                    row["motion_observation"] = observe(observer, event, prior, after)
+                    if visit["return_step"] is not None:
+                        paid = payments.get(visit["resolution"])
+                        require(paid and paid["outcome"] == "supported" and paid["independent"]
+                                and paid["grant"] == target["grant"]["id"] and paid["request"] == visit["request"]
+                                and paid["authority"] == target["grant"]["scope"]
+                                and paid["previous"] == target["grant"]["event"]
+                                and keys[paid["event"]] == visit["return_step"], "Unsettled or substituted return")
+                    if visit["status"] == "dispatched":
+                        require(domain["adopted"] == target["grant"]["id"] and domain["fact"] == visit["fact"]["id"],
+                                "Adoption differs from the independently settled primary service")
+                        visit["independent"] = bool(domain["verified"] and domain["qualified"] and target["verified"])
+                        if "forecasts" in visit:
+                            actual = row["motion_observation"]["phases"][-1]
+                            sample = visit["forecasts"]["sample"]
+                            require(actual["pixels"] == sample["actual"] and actual["meter"] == sample["observed"],
+                                    "Post-dispatch meter or display was substituted")
             c = arb["choice"]
             scoped = check["scoped_settlement"]
+            if settled := scoped.get("motion_payment"):
+                require(settled["id"] not in payments and settled["event"] == ref, "Duplicate return")
+                payments[settled["id"]] = settled
             row.update(choice=c["question"], winner=(c["source"], c["reason"], c["control"]),
                        outcome=observed(prior, after), seal=event["dispatch"]["decision_sha256"],
                        candidate_count=len(arb["candidates"]), ready_count=len(arb["ranking_ready"]),
@@ -164,7 +198,7 @@ def capture(directory, role, sequence):
                        request=scoped.get("motion_request"), payment=scoped.get("motion_payment"),
                        exclusions=len(decision.get("withheld_motions", [])), seconds=check["round_trip_seconds"])
         events.append(row)
-    require(next(receipts, None) is None and events and events[-1]["step"] == summary["actual_actions"],
+    require(not domains and next(receipts, None) is None and events and events[-1]["step"] == summary["actual_actions"],
             "Incomplete native command chain")
     cost = summary["cost"]
     return dict(contract=digest(policy), chain=origin["receipt_chain_sha256"], target=target,
@@ -222,8 +256,18 @@ def compare(runs):
                 return dict(result, status="no_same_step_grant_effect")
             if paid["status"] != "dispatched" or back["status"] != "dispatched":
                 return dict(result, status="different_command_without_primary_adoption")
-            if not paid["supported"] or not back["supported"]:
+            inspected = [row.get("motion_observation") for row in (a, b, c)]
+            require(all(inspected), "Missing a paid observation at first command divergence")
+            result["intervention"] = pair((a, b, c))
+            if not paid["supported"] or not back["supported"] or any(
+                    visit.get("independent") is not True for visit in (paid, back)) or any(
+                    x["target"].get("verified") is not True for x in ordered):
                 return dict(result, status="dispatch_without_independent_support")
+            if "forecasts" in paid or "forecasts" in back:
+                require("forecasts" in paid and "forecasts" in back, "Missing restored forecasts")
+                if paid["forecasts"]["sample"] != back["forecasts"]["sample"]:
+                    return dict(result, status="restored_forecasts_differ")
+                result["forecasts"] = paid["forecasts"]["sample"]
             if paid["measurement"] != back["measurement"]:
                 return dict(result, status="different_actual_cost_or_landing")
             return dict(result, status="confirmed_command_effect", returned=paid["return_step"] is not None)
