@@ -7,7 +7,7 @@ module TddESCat
     using SHA
     import JSON
     import Main.ProductionConfirmation: frame_key,confirmation_response,content_hash,append_command_history!,
-        check_decision_blobs,parse_json,execution_stage!,receipt_query_boundary,query_window
+        check_decision_blobs,parse_json,execution_stage!,receipt_query_boundary,query_window,origin_price_history
     const written = Dict{String,Any}()
     json_value(value::NamedTuple) = Dict(string(key)=>json_value(item) for (key,item) in pairs(value))
     json_value(value::AbstractDict) = Dict(string(key)=>json_value(item) for (key,item) in value)

@@ -1,11 +1,11 @@
 using Test
 
-# Load the production algorithm directly.  This test needs only Julia's standard
-# library; it does not replace PublicObservation or the recorder in production.
+# Load the production algorithm and its real confirmation state initializer.
 module ConfirmationCore
 using SHA
 import JSON
-import TddESCat: confirmation_response, frame_key, receipt_query_boundary, query_window, append_command_history!
+import TddESCat: confirmation_response, frame_key, receipt_query_boundary, query_window, append_command_history!,
+    origin_price_history
 include(joinpath(@__DIR__, "../../julia/TddESCat/src/RunStore.jl"))
 include(joinpath(@__DIR__, "../../julia/TddESCat/src/ActionConfirmation.jl"))
 
