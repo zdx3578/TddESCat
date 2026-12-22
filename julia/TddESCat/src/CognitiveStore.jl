@@ -1572,6 +1572,10 @@ function cognitive_run_protocol(session,frozen)
     factors===0 || (factors===METHOD_FACTOR_VERSION && get(session,"method_pair_version",0)===METHOD_PAIR_VERSION &&
         get(session,"cover_modifier_version",0)===COVER_MODIFIER_VERSION) || error("Unknown search comparison protocol")
     factors>0 && (fields=merge(fields,(method_factor_version=factors,)))
+    reader=get(session,"cover_reader_version",0)
+    reader===0 || (reader===COVER_READER_VERSION && get(session,"generator_lineage_version",0)===GENERATOR_LINEAGE_VERSION &&
+        get(session,"recursive_discovery_version",0)===7) || error("Unknown cover reader protocol")
+    reader>0 && (fields=merge(fields,(cover_reader_version=reader,)))
     return (;fields...,track_source_prefix=true,enforce_ordinary_closure=!frozen,
         session_digest=response_digest(session),
         diagnosis_version=get(session,"self_diagnosis_version",0),

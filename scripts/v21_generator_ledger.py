@@ -6,6 +6,7 @@ import json
 from scripts.v14_public_prefix import public_blob
 from scripts.v18_numeric_dispatch import DispatchGraph
 from scripts.v20_target_audit import require
+from scripts.v21_cover_readers import publish_reader, verify_reader
 from scripts.v21_cover_revisions import checked_proposal
 from scripts.v21_generator_lineage import active_lineage, original, successor, unique, verify_transfer
 from scripts.v21_modifier_publication import account_execution, publish_modifier, verify_record
@@ -20,7 +21,8 @@ def proposal_dependencies(p):
 def logical_ledger(saved):
     result = {}
     for key, value in saved.items():
-        require(type(value) is str and (key == "cursor" or key.startswith(("claim/", "adopt/", "edit/", "installed/"))), "Unknown generator state")
+        require(type(value) is str and (key == "cursor" or key.startswith(
+            ("claim/", "adopt/", "edit/", "installed/", "reader/", "fold/"))), "Unknown generator state")
         result[key] = value if key == "cursor" else json.loads(value)
     return result
 
@@ -46,6 +48,10 @@ def check_transition(before, after, ticket, source, event, sequence, invalid, lo
                 row.update(kind="modifier")
             elif key.startswith("installed/"):
                 row.update(kind="modifier_adoption")
+            elif key.startswith("reader/"):
+                row.update(kind="reader")
+            elif key.startswith("fold/"):
+                row.update(kind="reader_adoption")
             results.append(row)
     cursor = before.get("cursor")
     seen, windows = set(), set()
@@ -95,6 +101,7 @@ def check_transition(before, after, ticket, source, event, sequence, invalid, lo
                 and record["source_sequence"] < sequence and record["game"] == game
                 and record["phase"] == "settled" and not record["frozen"] and not record["cognition"]["open"]):
             publish_modifier(expected, results, previous, current, record, ref, event, sequence, invalid)
+            publish_reader(expected, results, previous, current, record, ref, event, sequence, groups, invalid)
         windows.add(window)
         ref = record["previous_record"]
     expected["cursor"] = source
@@ -118,6 +125,11 @@ def checkpoint_protocol(run, session, manifest):
         version = session.get("session_execution_version")
         require(type(version) is int and version == 1, "Missing execution context protocol")
         expected["session_digest"] = digest(session)
+    if "cover_reader_version" in session or "cover_reader_version" in run:
+        reader = session.get("cover_reader_version")
+        require(type(reader) is int and reader == 1 and session["generator_lineage_version"] == 1
+                and session["recursive_discovery_version"] == 7, "Missing learned row reader protocol")
+        expected["cover_reader_version"] = reader
     if "cover_modifier_version" in session:
         expected["cover_modifier_version"] = session["cover_modifier_version"]
     if session.get("response_operator_version", 0) >= 44:
@@ -220,6 +232,7 @@ def check_publications(public, order, ordinary, groups, game, frozen, *, project
     transfers = adoptions = active_calls = descendants = 0
     inherited = False
     modifiers = Counter()
+    readers = Counter()
     for ref in sorted(order, key=order.get, reverse=True):
         m = load(ref)
         require(m["parent"] == previous, "Detached generator epoch")
@@ -248,6 +261,8 @@ def check_publications(public, order, ordinary, groups, game, frozen, *, project
             for row in ticket["results"]:
                 if row.get("kind") in {"modifier", "modifier_adoption"}:
                     modifiers[row["status"]] += 1
+                elif row.get("kind") in {"reader", "reader_adoption"}:
+                    readers["commit_" + row["status"]] += 1
                 else:
                     claims += int(row["status"] == "comparison")
                     retired += int(row["status"] == "withdrawn")
@@ -259,11 +274,26 @@ def check_publications(public, order, ordinary, groups, game, frozen, *, project
             require(record["previous_record"] == head, "Broken generator diagnosis chain")
             discovery = record.get("discovery") or {}
             certificate = discovery.get("generator") or {}
+            eligible_reader = certificate.get("version") == 3 and session.get("cover_reader_version", 0) == 1
+            require(("reader_revision" in discovery) == eligible_reader, "Lost or unexpected typed reader")
             if certificate.get("version") == 3:
                 inherited = True
                 prior = logical_ledger(current)
                 parent = active_lineage(prior, invalid, load)
                 verify_transfer(record, parent, prior, groups, invalid, load)
+                if eligible_reader:
+                    verified = verify_reader(record, parent, prior, groups, invalid)
+                    readers["window_" + verified["status"]] += 1
+                    calls = verified.get("calls", [])
+                    readers["calls"] += len(calls)
+                    if calls:
+                        proof = prior["fold/" + verified["claim"]]
+                        sources = {digest(m): m for m in discovery["sources"]}
+                        for call in calls:
+                            m = sources[call["id"]]
+                            used = {groups.get(ref) for ref in (m["event"], *m["reads"])}
+                            independent = None not in used and used.isdisjoint(proof["groups"])
+                            readers["independent_calls" if independent else "prior_or_unknown_calls"] += 1
                 if "modifier" in discovery:
                     verify_record(record, parent, prior, invalid, totals=modifiers)
                     account_execution(modifiers, discovery)
@@ -288,6 +318,8 @@ def check_publications(public, order, ordinary, groups, game, frozen, *, project
     result = dict(checkpoints=len(order), transactions=commits, comparisons=claims, withdrawals=retired, probes=probes)
     if modifiers:
         result["modifier"] = dict(modifiers)
+    if readers:
+        result["readers"] = dict(readers)
     if projections:
         result["projection_calls"] = len(projections)
         result["projection_modifications"] = sum(p["call"]["mode"] == "modified" for p in projections.values())

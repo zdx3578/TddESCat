@@ -232,7 +232,8 @@ end
 
 # Both readers owe the full fit and transport. Only the template reader
 # requests a second serialization and reified lower templates.
-function fit_cover_method(traces)
+cover_grammar()=[(;op,outer,inner) for op in (:equal,:different) for outer in (:any,:all) for inner in (:all,:any)]
+function fit_cover_method(traces;reader=nothing)
     missing=(;status=:insufficient_sources,programs=NamedTuple[])
     Set(t.family for t in traces)==Set(("numeric_guard","count_decoder")) || return missing
     seen=Set{String}()
@@ -245,9 +246,9 @@ function fit_cover_method(traces)
     # order for template provenance, even though the method sorts its sources.
     identities=[hasproperty(t,:receipt) ? role_digest(t) : response_digest(t) for t in traces]
     sources=sort!(unique(identities))
-    grammar=[(;op,outer,inner) for op in (:equal,:different) for outer in (:any,:all) for inner in (:all,:any)]
+    grammar=cover_grammar()
     evidence=cover_evidence.(traces)
-    local_answers=[filter(p->explains_prepared_cover(p,e),grammar) for e in evidence]
+    local_answers=[prepared_answers(grammar,e,id,reader) for (e,id) in zip(evidence,identities)]
     programs=reduce(intersect,local_answers)
     # Each trace can have more than one explanation. Require a *shared*
     # interpretation at the new task, under the fixed solver interface.
@@ -259,8 +260,8 @@ function fit_cover_method(traces)
     return (;status=:generated,programs,method,identities,evidence,transport)
 end
 
-function discover_cover_method(traces)
-    fit=fit_cover_method(traces)
+function discover_cover_method(traces;reader=nothing)
+    fit=fit_cover_method(traces;reader)
     fit.status==:generated || return fit
     (;programs,method,identities,evidence,transport)=fit
     return (;status=:generated,programs,method,definition=response_digest(method),

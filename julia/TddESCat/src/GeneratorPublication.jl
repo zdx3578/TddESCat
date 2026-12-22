@@ -49,6 +49,7 @@ function revision_materials(sources,interventions)
 end
 
 include("GeneratorLineage.jl")
+include("CoverReaderRevisions.jl")
 include("ModifierPublication.jl")
 
 function propose_cover_revision(materials,groups,scope;lineage=nothing)
@@ -115,7 +116,7 @@ function stage_cover_revisions(load,ledger,head,event,groups,invalid)
     results=NamedTuple[]
     now=event["event_id"]
     for key in sort!(collect(keys(ledger)))
-        any(p->startswith(key,p),("claim/","adopt/","edit/","installed/")) || continue
+        any(p->startswith(key,p),("claim/","adopt/","edit/","installed/","reader/","fold/")) || continue
         old=parse_json(ledger[key])
         old["status"] in ("comparison","adopted") && !isdisjoint(old["reads"],invalid) || continue
         old["status"]="withdrawn"
@@ -123,7 +124,8 @@ function stage_cover_revisions(load,ledger,head,event,groups,invalid)
         next[key]=JSON.json(old)
         item=(;id=old["id"],record=old["record"],status=:withdrawn)
         kind=startswith(key,"adopt/") ? :adoption : startswith(key,"edit/") ? :modifier :
-            startswith(key,"installed/") ? :modifier_adoption : nothing
+            startswith(key,"installed/") ? :modifier_adoption : startswith(key,"reader/") ? :reader :
+            startswith(key,"fold/") ? :reader_adoption : nothing
         push!(results,isnothing(kind) ? item : merge(item,(;kind)))
     end
     seen=Set{String}()
@@ -162,6 +164,7 @@ function stage_cover_revisions(load,ledger,head,event,groups,invalid)
             if live && window ∉ replaced && isdisjoint(lineage.reads,invalid)
                 activate_transfer!(next,results,load,ledger,record,ref,event,groups,invalid,lineage)
                 publish_modifier!(next,results,ledger,lineage,record,ref,event,invalid)
+                publish_reader!(next,results,load,ledger,lineage,record,ref,event,groups,invalid)
             end
         end
         push!(replaced,window)
@@ -218,11 +221,16 @@ function published_revision_probe(store,run,learned,tasks,interventions,sources,
     return (;status=:no_independent_target)
 end
 
-function generator_diagnosis(store,run,scope,learned,sources,interventions,tasks,open;lineage=nothing)
+function generator_inputs(sources,interventions)
     observed=[Dict("discovery"=>Dict("sources"=>get(r.discovery,:sources,()))) for r in interventions
         if hasproperty(r,:discovery) && !isnothing(r.discovery)]
     inputs=parse_json(JSON.json((;sources,observed)))
-    materials=revision_materials(inputs["sources"],inputs["observed"])
+    return (;sources=inputs["sources"],raw=inputs["observed"],observed=revision_materials((),inputs["observed"]))
+end
+
+function generator_diagnosis(store,run,scope,learned,sources,interventions,tasks,open;lineage=nothing,
+                             inputs=generator_inputs(sources,interventions))
+    materials=Any[inputs.sources;inputs.observed]
     groups=run.state.confirmations.seen
     active=isnothing(lineage) ? original_lineage() : lineage
     probe=published_revision_probe(store,run,learned,tasks,interventions,sources,scope.game;lineage=active)
@@ -232,7 +240,7 @@ function generator_diagnosis(store,run,scope,learned,sources,interventions,tasks
     end
     load(ref)=parse_json(String(read_blob(store,ref)))
     transfer=isempty(open) ? compare_live_revision(load,run.state.generator,active,groups,
-        run.state.knowledge.dependencies.invalid,scope.game,inputs["observed"]) : (;status=:open_receipts)
+        run.state.knowledge.dependencies.invalid,scope.game,inputs.raw) : (;status=:open_receipts)
     proposal=isempty(open) ? propose_cover_revision(materials,groups,scope;lineage) : (;status=:open_receipts)
     return (;version=3,parent=active.generator.definition,active=lineage_material(active),proposal,probe,transfer)
 end

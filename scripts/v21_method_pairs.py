@@ -88,6 +88,11 @@ def checked_pair_window(session, body):
     if (type(factors) is not int or factors not in (0, 1) or factors and version != 1
             or required != ("factors" in discovery)):
         raise ValueError("Unbound search attribution or missing comparison")
+    reader = session.get("cover_reader_version", 0)
+    lineage = (discovery.get("generator") or {}).get("version")
+    if (type(reader) is not int or reader not in (0, 1) or reader and lineage != 3
+            or bool(reader) != ("reader_revision" in discovery)):
+        raise ValueError("Missing or unexpected learned reader")
     menu = discovery.get("menu", {})
     for tasks, results in ((body["preservation_problems"], discovery["methods"]),
                            (menu.get("problems", ()), menu.get("methods", ()))):

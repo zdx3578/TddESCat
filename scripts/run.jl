@@ -200,6 +200,7 @@ function capture(config, public_dir; supervised=false, collect_only=false)
                 "permutation_plan_version"=>TddESCat.PERMUTATION_PLAN_VERSION,"permutation_route_version"=>1,"source_route_version"=>fitted_counts,
                 "method_pair_version"=>TddESCat.METHOD_PAIR_VERSION,
                 "method_factor_version"=>TddESCat.METHOD_FACTOR_VERSION,
+                "cover_reader_version"=>TddESCat.COVER_READER_VERSION,
                 "generator_lineage_version"=>TddESCat.GENERATOR_LINEAGE_VERSION,
                 "query_role_version"=>TddESCat.QUERY_ROLE_VERSION,
                 "cover_modifier_version"=>TddESCat.COVER_MODIFIER_VERSION,

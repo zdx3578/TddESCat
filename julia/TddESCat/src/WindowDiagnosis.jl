@@ -767,25 +767,31 @@ function next_window_diagnosis(store,event,phase,progress,prior,parent,run,relea
     discovery=nothing
     if phase=="settled"
         if version>=3
+            # Freeze the committed parent before either preservation solve. No
+            # proposal or comparison from this window can change those calls.
+            lineage=if get(run,:generator_lineage_version,0)===GENERATOR_LINEAGE_VERSION &&
+                    get(run,:recursive_discovery_version,0)==7 && enabled
+                active_lineage(ref->parse_json(String(read_blob(store,ref))),run.state.generator,
+                    run.state.confirmations.seen,run.state.knowledge.dependencies.invalid,game)
+            end
+            lookup_reader=if !isnothing(lineage) && get(run,:cover_reader_version,0)===COVER_READER_VERSION
+                @timed reader_context(ref->parse_json(String(read_blob(store,ref))),lineage,run.state.generator,
+                    run.state.knowledge.dependencies.invalid)
+            end
+            reader=isnothing(lookup_reader) ? nothing : lookup_reader.value
             learned=if get(run,:recursive_discovery_version,0)>=1 && enabled
                 excluded=[r.event for r in interventions]
                 get(run,:recursive_discovery_version,0)>=4 && append!(excluded,[r.before for r in interventions])
                 sources=available_discovery_sources(run.state.knowledge.dependencies,excluded;
                     groups=run.state.confirmations.seen)
-                discover_cover_method(sources)
+                fold=isnothing(reader) || isnothing(reader.proof) ? nothing : reader
+                discover_cover_method(sources;reader=fold)
             end
             previous=if get(run,:recursive_discovery_version,0)>=2 && !isnothing(learned) &&
                          learned.status==:generated && !isnothing(old) && !revision
                 parse_json(String(read_blob(store,old["record"])))
             end
             method_pairs=get(run,:method_pair_version,0)===METHOD_PAIR_VERSION && !isnothing(learned)
-            # Freeze the committed parent before either preservation solve. No
-            # proposal or comparison from this window can change those calls.
-            lineage=if get(run,:generator_lineage_version,0)===GENERATOR_LINEAGE_VERSION &&
-                    get(run,:recursive_discovery_version,0)==7 && !isnothing(learned)
-                active_lineage(ref->parse_json(String(read_blob(store,ref))),run.state.generator,
-                    run.state.confirmations.seen,run.state.knowledge.dependencies.invalid,game)
-            end
             parent_generator=isnothing(lineage) ? cover_generator() : lineage.generator
             frozen_modifier=if !isnothing(lineage) && get(run,:cover_modifier_version,0)===COVER_MODIFIER_VERSION
                 @timed modifier_state(lineage,run.state.generator,run.state.knowledge.dependencies.invalid)
@@ -806,9 +812,17 @@ function next_window_diagnosis(store,event,phase,progress,prior,parent,run,relea
                     method_pairs && (discovery=merge(discovery,(method_pair_version=METHOD_PAIR_VERSION,)))
                     if generator_enabled
                         scope=(;game,window=identity,revision,cutoff=event["event_id"])
+                        inputs=generator_inputs(sources,interventions)
                         generator=generator_diagnosis(store,run,scope,learned,sources,interventions,
-                            Iterators.flatten((invention.problems,menu.problems)),progress.open;lineage)
+                            Iterators.flatten((invention.problems,menu.problems)),progress.open;lineage,inputs)
                         discovery=merge(discovery,(;generator))
+                        if !isnothing(reader)
+                            effort=@timed reader_revision(lineage,reader,inputs.observed,run.state.confirmations.seen,
+                                run.state.knowledge.dependencies.invalid,scope,progress.open)
+                            price=(elapsed_ns=compression_ns(effort)+compression_ns(lookup_reader),
+                                allocated=effort.bytes+lookup_reader.bytes)
+                            discovery=merge(discovery,(reader_revision=merge(effort.value,(;price)),))
+                        end
                         if !isnothing(frozen_modifier)
                             lookup=(elapsed_ns=compression_ns(frozen_modifier),allocated=frozen_modifier.bytes)
                             revised=modifier_diagnosis(menu,lineage,frozen_modifier.value,run.state.generator,

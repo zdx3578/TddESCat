@@ -33,6 +33,12 @@ using Test,TddESCat
             end
         end
         @test_throws ErrorException T.cognitive_run_protocol(merge(session,Dict("goal_probability_version"=>2)),frozen)
+        reader=merge(session,Dict("cover_reader_version"=>T.COVER_READER_VERSION))
+        @test T.cognitive_run_protocol(reader,frozen).cover_reader_version===1
+        for (k,v) in (("cover_reader_version",true),("cover_reader_version",2),
+                      ("generator_lineage_version",0),("recursive_discovery_version",6))
+            @test_throws ErrorException T.cognitive_run_protocol(merge(reader,Dict(k=>v)),frozen)
+        end
         newer=merge(session,Dict("method_factor_version"=>T.METHOD_FACTOR_VERSION))
         @test T.cognitive_run_protocol(newer,frozen).method_factor_version==1
         @test_throws ErrorException T.cognitive_run_protocol(merge(session,Dict("method_factor_version"=>2)),frozen)
