@@ -4,7 +4,7 @@ using Test,TddESCat
     T=TddESCat
     for frozen in (false,true)
         session=Dict{String,Any}("frozen"=>frozen,"unified_cognition_version"=>1,
-            "scoped_use_version"=>T.SCOPED_USE_VERSION,
+            "scoped_use_version"=>T.SCOPED_USE_VERSION,"dispatch_inventory_version"=>1,
             "self_diagnosis_version"=>3,"preservation_feedback_version"=>1,
             "method_pair_version"=>T.METHOD_PAIR_VERSION,"generator_lineage_version"=>T.GENERATOR_LINEAGE_VERSION,
             "cover_modifier_version"=>T.COVER_MODIFIER_VERSION,"recursive_discovery_version"=>7,

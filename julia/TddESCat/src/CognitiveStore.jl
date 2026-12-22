@@ -1458,6 +1458,7 @@ function verify_cognitive_decision(store,ticket;verify_storage=false)
         if verify_storage
             record=read_json(path)
             check_scoped_dispatch(record,ticket.decision_record)
+            check_inventory_ticket(record,ticket.decision_record)
             check_stationary_dispatch(record,ticket.decision_record)
             version=get(record,"context_source_version",0)
             version isa Int && version in (0,1) &&
@@ -1514,6 +1515,9 @@ function cognitive_run_protocol(session,frozen)
     scoped=get(session,"scoped_use_version",0)
     scoped isa Int && scoped in 0:SCOPED_USE_VERSION || error("Unknown scoped checkpoint protocol")
     fields=scoped>0 ? (scoped_use_version=scoped,) : (;)
+    inventory=get(session,"dispatch_inventory_version",0)
+    inventory isa Int && inventory in (0,1) || error("Unknown inventory checkpoint protocol")
+    inventory>0 && (fields=merge(fields,(dispatch_inventory_version=inventory,)))
     confirmation=get(session,"confirmation_source_version",0)
     confirmation isa Int && confirmation in 0:CONFIRMATION_SOURCE_VERSION || error("Unknown confirmation protocol")
     confirmation==0 || (fields=merge(fields,(confirmation_source_version=confirmation,)))
@@ -1598,6 +1602,8 @@ function recover_session_watermarks!(store,sources,config,session,frozen)
         if !isnothing(ticket) && ticket.kind!=:reset
             record=ticket.decision_record
             get(record,"scoped_use_version",0)==protocol.scoped_use_version || error("Missing scoped ticket")
+            get(record,"dispatch_inventory_version",0)===get(protocol,:dispatch_inventory_version,0) ||
+                error("Missing command inventory ticket")
             scoped_prior_reads(state.knowledge.dependencies,record["scoped_uses"])==get(record,"scoped_history",NamedTuple[]) ||
                 error("Restored readers differ from the original dispatch")
         end

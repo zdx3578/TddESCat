@@ -247,6 +247,8 @@ function receipt_dispatch_inputs(record, content, before, prediction, choice)
     # this projection. A mechanism's string identifier is not a protocol.
     retained=Dict{String,Any}(k=>v for (k,v) in record if k in keys_read ||
         (endswith(k,"_version") && v isa Int))
+    haskey(record,"dispatch_inventory") &&
+        (retained["inventory_root"]=semantic_hash(parse_json(JSON.json(record["dispatch_inventory"]))))
     if get(record,"control_components_version",0)==2 && haskey(record,"public_goal_recheck")
         retained["goal_offer"]=frozen_goal_offer(record["public_goal_recheck"],arbitration_record)
     end
@@ -1869,13 +1871,15 @@ end
 
 # Selectors describe the contract of this session. They are not evidence that a
 # computation ran. In particular a deferred fit permits only a public probe.
+include("DispatchInventory.jl")
+
 const DISPATCH_SELECTORS=(
     "action_object_contract_version","action_object_stability_version","context_source_version",
     "numeric_relevance_version","numeric_role_demand_version","count_branch_demand_version",
     "count_guard_plan_version","count_partition_version","count_plan_version","count_pair_version",
     "source_capability_version","origin_derivations_version","count_expression_reads_version",
     "spatial_replication_version","control_object_proof_version","history_input_carrier_version",
-    "history_projection_version","receipt_endpoint_reuse_version","dispatch_registration_version")
+    "history_projection_version","receipt_endpoint_reuse_version","dispatch_registration_version","dispatch_inventory_version")
 const LEARNING_SELECTORS=("unclaimed_version","phase_partition_version","recursive_discovery_version","control_components_version",
     "coverage_predecessor_version","action_domain_coverage_version","family_audit_version")
 
@@ -1945,6 +1949,7 @@ function raw_cognitive_experiment(rec,entry,state,coordinates,ready_at;session_c
         "question_contracts"=>contracts,"pending_before"=>sort!(collect(keys(state.service.pending))),
         "adopted_proofs"=>[],"grounding_read"=>(event=before,response_blob=entry.event["response_blob"]))
     register_dispatch!(record,session_contract,frozen;unfinished=state.intervention_closure.unfinished)
+    seal_dispatch_inventory!(record,ar)
     if get(session_contract,"scoped_use_version",0)==SCOPED_USE_VERSION
         record["scoped_use_version"]=SCOPED_USE_VERSION
         record["scoped_uses"]=freeze_scoped_uses((),contracts,(),())

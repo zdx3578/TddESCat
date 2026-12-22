@@ -13157,6 +13157,12 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
     tracked = tracks_source_semantics(public)
     closure_tracked = tracks_cognitive_closure(public)
     closure_session=json.loads((public/"learning/session.json").read_bytes()) if closure_tracked else {}
+    from scripts.v21_dispatch_inventory import DispatchLedger
+
+    inventory_version = closure_session.get("dispatch_inventory_version", 0)
+    if type(inventory_version) is not int or inventory_version not in (0, 1):
+        raise ValueError("Unknown original command inventory")
+    inventory = DispatchLedger() if inventory_version else None
     from scripts.v21_open_programs import RoleProgramAudit
     role_programs = RoleProgramAudit(public, closure_session, window_snapshot is None)
     from scripts.v21_goal_producers import GoalProducerAudit
@@ -13545,6 +13551,8 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
         if not action["id"] and frontier_coverage is not None:
             frontier_coverage.previous=None
         if not action["id"]:
+            if inventory is not None:
+                inventory.reset(event)
             if closure_session.get("scoped_use_version") == 4 and not closure_session["frozen"]:
                 attempt = public / "attempts" / (command + ".json")
                 interruption = json.loads(attempt.read_bytes()).get("goal_interruption") if attempt.exists() else None
@@ -13613,6 +13621,10 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
             raw_dispatch = raw_measurement(closure_session, decision, prediction)
             producer_audit.consume(decision, event, prior, response, raw_dispatch)
             registered_probe = raw_dispatch and "isolated_probe" in decision
+            if (type(decision.get("dispatch_inventory_version", 0)) is not int
+                    or decision.get("dispatch_inventory_version", 0) != inventory_version
+                    or ("dispatch_inventory" in decision) != bool(inventory_version)):
+                raise ValueError("Dispatch lost its original candidate ledger")
             checked_action_object_contract_version(decision, action_object_version)
             check_stability_dispatch(decision, stability_version)
             source_review = closure_session.get("context_source_version", 0)
@@ -14308,6 +14320,8 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
                                  verified_effects, verified_questions, scoped_controls or
                                  ({} if scoped_control is None else {scoped_control["receipt"]["question"]: scoped_control}),
                                  followup=checked_payment, registry=control_grants)
+            if inventory is not None:
+                inventory.observe(decision, event, prior, check, control_groups, verified_questions, isolated=registered_probe)
             from scripts.v19_discovery import checked_discovery_step
             categorizing = discovery_version >= 5 and action_object_version and not closure_session["frozen"]
             if bool(categorizing) != ("action_category" in check):
@@ -14601,6 +14615,7 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
         "binary_forecasts":binary_group_scores(v for rows in forecasts.values() for v in rows),
         "construction_uses":construction_uses,
         **({"scoped_uses": scoped_audit.report()} if closure_session.get("scoped_use_version", 0) >= 2 else {}),
+        **({"dispatch_inventory": inventory.report(closure_verdicts)} if inventory is not None else {}),
         **({"phase_partitions": partitions} if closure_session.get("phase_partition_version", 0) else {}),
         **({"unclaimed": dict(observation_audit.stats)} if closure_session.get("unclaimed_version", 0) else {}),
         **({"open_programs": role_programs.report()} if closure_session.get("open_program_version", 0)

@@ -709,6 +709,13 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
         action_comparison && compatible_service_votes && coverage_service) ||
         error("Experimental deadlines require protected, compatible coverage arbitration")
     proposals = NamedTuple[]
+    # Retain a small receipt for entries that cannot be represented by a
+    # final candidate. The normal, deferred and passive offers use positions
+    # in the sealed candidate array and never copy their program or pixels.
+    precluded=NamedTuple[]
+    function exclude(source,action,question,reason,evidence)
+        push!(precluded,(;source,action,question,reason,evidence))
+    end
     scientific_questions = Dict{String,NamedTuple}()
     scientific_tests = Dict{String,Vector{NamedTuple}}()
     scientific_sources = Dict{String,Set{String}}()
@@ -776,9 +783,13 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
     end
     function add_circuit(offers)
         for c in as_offers(offers)
-            isfinite(c.information) && c.information>=0 || continue
             target = get(c.obligation,:comparison_scope,(get(c.obligation,:circuit,nothing),
                 get(c.obligation,:weight_version,nothing),get(c.obligation,:targets,nothing)))
+            if !(isfinite(c.information) && c.information>=0)
+                id=service_question_key(:circuit,get(c.obligation,:question_scope,target))
+                exclude(:circuit,c.action,id,:invalid_information,string(c.information))
+                continue
+            end
             add(:circuit,c.action,string(c.intent),get(c.obligation,:question_scope,target);
                 contrast=c.information>0,information=c.information,measure=target)
             hasproperty(c.obligation,:output_distinction) &&
@@ -926,8 +937,12 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
         experimental = get(p.note,"purpose","execute_program") == "test_program_interface"
         interface=get(p.item,:program_interface,nothing)
         if !isnothing(interface)
-            interface.ready && (experimental || interface.qualified) || continue
             identity=(identity,get(p.note,"purpose","execute_program"))
+            if !(interface.ready && (experimental || interface.qualified))
+                exclude(:program,p.item.action,service_question_key(:program,identity),:interface_unavailable,
+                    (;interface.ready,interface.qualified,experimental))
+                continue
+            end
         end
         prepare_use(:program,p.item,use,identity;ports=get(p.item,:program_ports,nothing)) || continue
         add(:program,p.item.action,p.item.reason,use;identity,control=!experimental,contrast=experimental)
@@ -955,6 +970,8 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
         linked=haskey(g.note,"goal_plan") || haskey(g.note,"prepared_goal")
         continuation=get(g.note,"prepared_goal",get(g.note,"goal_plan",nothing))
         if linked && isnothing(scoped)
+            exclude(:public_goal,g.item.action,service_question_key(:public_goal,identity),:missing_qualification,
+                (;goal=purpose,operation=g.note["operation"],continuation))
             push!(goal_rejections,(;continuation,goal=purpose,g.item.action,operation=g.note["operation"],
                 reason=:missing_qualification,question=nothing))
             continue
@@ -1236,8 +1253,15 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
             contrast=!isnothing(purpose),unvisited=isnothing(purpose))
         experiment_tickets[ticket_key(last(proposals))]=offer
     end
-    (isnothing(policy) || !qualify(policy)) || add(:relation_policy,policy.action,"execute_relation_policy",get(policy,:obligation,nothing);
-        control=continuing_policy || !policy_yield)
+    if !isnothing(policy)
+        obligation=get(policy,:obligation,nothing)
+        if qualify(policy)
+            add(:relation_policy,policy.action,"execute_relation_policy",obligation;control=continuing_policy || !policy_yield)
+        else
+            exclude(:relation_policy,policy.action,service_question_key(:relation_policy,obligation),
+                :policy_unqualified,false)
+        end
+    end
     isnothing(confirmation) || add(:repeat_confirmation,confirmation.action,"confirm_changed_action",
         (confirmation.origin,get(confirmation,:question,nothing),get(confirmation,:mode,nothing));contrast=true)
     if !isnothing(comparison) && comparison.stage != :repeat
@@ -1258,7 +1282,11 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
                     prior=get(p,:frontier_preparation,nothing)
                     !isnothing(prior) && frontier_preparation_identity(prior)==identity
                 end
-                duplicate && continue
+                if duplicate
+                    question=service_question_key(:frontier,identity)
+                    exclude(:frontier,task.action,question,:duplicate_preparation,question)
+                    continue
+                end
             end
             residual=!isnothing(preparation) && hasproperty(preparation.question,:residual)
             add(:frontier,task.action,string(task.intent),subject;identity,contrast=residual,
@@ -1269,7 +1297,11 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
     end
     if !isempty(control_blocked)
         bound=Set(p.question for p in proposals if p.ready && haskey(control_blocked,p.question))
-        filter!(p->!hasproperty(p,:evidence) || p.evidence.original ∉ bound,proposals)
+        filter!(proposals) do p
+            (!hasproperty(p,:evidence) || p.evidence.original ∉ bound) && return true
+            exclude(p.source,p.action,p.question,:already_bound,p.evidence.original)
+            return false
+        end
     end
     for (i,p) in pairs(proposals)
         ticket=get(tickets,ticket_key(p),nothing)
@@ -1492,7 +1524,7 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
             literal_count=get(literal_markers,p.scientific_question,nothing))
         for p in group
         if p.question in served && hasproperty(p,:scientific_question) && haskey(scientific_tests,p.scientific_question))
-    return (;choice,baseline,control_routing=routing,candidates=proposals,repair_bindings,repair_blocked,repair_questions,frontier_task,frontier_routes,experiment_offer,sources,relation_offer,intervention_offer,service_index,program_offer=lookup(program_ticket),
+    return (;choice,baseline,precluded,control_routing=routing,candidates=proposals,repair_bindings,repair_blocked,repair_questions,frontier_task,frontier_routes,experiment_offer,sources,relation_offer,intervention_offer,service_index,program_offer=lookup(program_ticket),
         goal_offer=lookup(goal_ticket),goal_rejections,output_distinctions,round=service.number+fresh,
         ready=sort!(collect(ready)),ranking_ready=compatible_service_votes || !isempty(retired_controls) ?
             sort!(collect(round_ready)) : String[],compatible_service_votes,service_vote_counts=counts,

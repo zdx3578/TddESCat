@@ -120,6 +120,16 @@ def attach_windows(summary, verified, discovery):
     require(coverage["independent_model_complete"] and verified["terminal_diagnosis"]
             and verified["recorded_categories"] == len(trace) == coverage["ordinary"],
             "Incomplete diagnosis or action coverage")
+    inventory = verified.get("dispatch_inventory")
+    if inventory is not None:
+        require([r["event"] for r in inventory["rows"]] == [r["event"] for r in trace]
+                and len(inventory["resets"]) == summary["resets"], "Inventory lost paid commands")
+        for window, checked in zip(summary["windows"], inventory["windows"], strict=True):
+            require((window["first"], window["last"]) == (checked["first"], checked["last"]),
+                    "Different five-action or tail boundaries")
+            window["services"] = checked
+        summary["dispatch_inventory"] = {k: inventory[k] for k in
+                                         ("modes", "multiple", "confirmed_groups", "missing_group")}
     classes = set()
     for row, step, observed in zip(trace, discovery, coverage["observations"], strict=True):
         category = step["category"]

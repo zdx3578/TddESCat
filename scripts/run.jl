@@ -57,6 +57,7 @@ function resume_session(config,public_dir)
             error("Cannot resume a different endpoint history protocol")
         get(session,"receipt_dimensions_version",nothing)===TddESCat.RECEIPT_DIMENSIONS_VERSION ||
             error("Cannot resume a different receipt dimension protocol")
+        get(session,"dispatch_inventory_version",nothing)===1 || error("Cannot resume another command inventory")
         get(session,"dispatch_registration_version",nothing)===1 ||
             error("Cannot resume a different public dispatch contract")
         get(session,"primitive_probe_version",nothing)===TddESCat.primitive_probe_version(config,session["frozen"]) ||
@@ -204,7 +205,7 @@ function capture(config, public_dir; supervised=false, collect_only=false)
                 "count_dependency_version"=>2,"join_dependency_version"=>2,"query_cost_version"=>1,
                 "distinction_cover_version"=>TddESCat.DISTINCTION_COVER_VERSION,
                 "numeric_history_version"=>TddESCat.NUMERIC_HISTORY_VERSION,
-                "session_execution_version"=>1,"dispatch_registration_version"=>1,
+                "session_execution_version"=>1,"dispatch_registration_version"=>1,"dispatch_inventory_version"=>1,
                 "numeric_guard_cover_version"=>1,"count_expression_reads_version"=>1,"numeric_relevance_version"=>1,
                 "numeric_role_demand_version"=>1,"count_branch_demand_version"=>fitted_counts,"count_guard_plan_version"=>fitted_counts,"count_partition_version"=>fitted_counts,"scalar_work_version"=>2,"meter_activation_version"=>3,
                 "sequence_phase_dependency_version"=>1,"visual_preparation_version"=>2,"spatial_start_version"=>4,"stationary_opportunity_version"=>1,"scope_rotation_version"=>1,"literal_routing_version"=>1,"goal_batch_version"=>1,
