@@ -832,24 +832,37 @@ function planning_abstractions(model,queries,belief,goal,observation,query_reads
             sum(get(last(p),:work,0) for p in parents)))
 end
 
-function lift_conflict(model,choices,token)
-    core=sort!(collect(keys(choices));by=repr)
-    common(ids)=reduce(intersect,(choices[s] for s in ids))
-    for state in reverse(copy(core))
-        length(core)>1 || break
-        rest=filter(!=(state),core)
-        isempty(common(rest)) && (core=rest)
+function lift_conflict(model,choices,token;interventions=model.enabled)
+    states=sort!(collect(keys(choices));by=repr)
+    family=length(states)>2 ? lift_probe_family(model,choices,token,interventions) : nothing
+    evidence=if !isnothing(family) && !isempty(family.cores)
+        first(family.cores)
+    else
+        # Preserve the single witness when the bounded family search
+        # was interrupted before the first witness could be certified.
+        core=copy(states)
+        common(ids)=reduce(intersect,(choices[s] for s in ids))
+        for state in reverse(states)
+            length(core)>1 || break
+            rest=filter(!=(state),core)
+            isempty(common(rest)) && (core=rest)
+        end
+        lift_core_evidence(choices,core)
     end
-    # Pairwise compatibility is insufficient. Preserve a larger obstruction
-    # as a single task and the surviving commands for every deletion.
-    deletion=[(;state,commands=sort!(collect(common(filter(!=(state),core)));by=repr))
-        for state in core if length(core)>1]
-    inputs=[(;state,commands=sort!(collect(choices[state]);by=repr)) for state in core]
-    left,right=first(core),last(core)
-    distinctions=length(core)==2 ? executable_abstraction_split(model,left,right) : NamedTuple[]
+    left,right=first(evidence.core),last(evidence.core)
+    source=left
+    if !isnothing(family)
+        # Carry *all* the belief states, including non-core states that may
+        # rule out an otherwise attractive experiment.
+        distinctions=filter(p->p.usable,family.probes)
+        query=(;lift_conflict=(;token,evidence...),lift_family=family,distinctions)
+    else
+        distinctions=length(evidence.core)==2 ? executable_abstraction_split(model,left,right) : NamedTuple[]
+        filter!(p->all(s->p.action in get(interventions,s,()),states),distinctions)
+        query=(;lift_conflict=(;token,evidence...),distinctions)
+    end
     actions=Set(r.action for r in distinctions)
-    query=(;lift_conflict=(;token,core,inputs,deletion),distinctions)
-    return (;left,right,actions,source=left,
+    return (;left,right,actions,source,
         reason=isempty(actions) ? :no_public_distinguishing_command : :intervention,query)
 end
 
@@ -874,7 +887,10 @@ function lift_abstract_policy(model::PlanningModel{S,A,O},view,node,belief;on_re
     end
     refs=reduce(intersect,values(choices))
     if isempty(refs)
-        isnothing(on_revision) || on_revision(lift_conflict(model,choices,node.action))
+        if !isnothing(on_revision)
+            interventions=isnothing(certificate) ? model.enabled : certificate.intervention_scope
+            on_revision(lift_conflict(model,choices,node.action;interventions))
+        end
         return nothing
     end
     pending=NamedTuple[]

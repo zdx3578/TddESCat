@@ -934,7 +934,16 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
         refutation=control_refutation(control_index,scoped)
         bound_item=linked ? (;g.item.action,chosen=get(g.item,:chosen,nothing)) : g.item
         probing=haskey(g.note,"policy_conflict_probe")
-        if isnothing(refutation) && isnothing(scope) && !hasproperty(g,:capability) && !probing
+        lifting=haskey(g.note,"lift_probe")
+        if lifting
+            isnothing(scoped) && isnothing(scope) && !linked && !probing && !isnothing(distinction) &&
+                g.note["operation"]=="test_control_abstraction" && g.note["status"]=="experimental" &&
+                Tuple(g.note["lift_probe"]["action"])==Tuple(g.note["command"]) ||
+                error("A joint distinction cannot grant control")
+        end
+        # An experimental contrast compares frozen public replies.
+        # It makes no claim about the ranked item's control forecast.
+        if isnothing(refutation) && isnothing(scope) && !hasproperty(g,:capability) && !probing && !lifting
             alternatives=get(g.item,:projected_choices,())
             prepared=if linked && !isempty(alternatives)
                 all(r->prepare_use(:public_goal,(;g.item.action,chosen=r.choice),use,identity),alternatives)
@@ -963,6 +972,7 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
         hasproperty(g,:family_task) && (proposals[end]=merge(last(proposals),(;g.family_task,)))
         hasproperty(g,:capability) && (proposals[end]=merge(last(proposals),(;g.capability)))
         probing && (proposals[end]=merge(last(proposals),(policy_conflict_probe=g.note["policy_conflict_probe"],)))
+        lifting && (proposals[end]=merge(last(proposals),(lift_probe=g.note["lift_probe"],)))
         if !isnothing(root)
             proposals[end]=merge(last(proposals),(;root_consequence=root))
             planning_proofs[root.domain.projection]=g.root_proof

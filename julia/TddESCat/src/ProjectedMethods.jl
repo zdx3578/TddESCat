@@ -171,6 +171,7 @@ end
 # Only a root-level, already eligible experimental question can request an
 # additional forecast. It changes neither the candidate nor its authority.
 function attach_scene_method!(note,knowledge,decision,obs)
+    haskey(note,"lift_probe") && return # Method validation is pair-specific.
     get(note,"phase",nothing)=="intervention" && get(note,"observable_successor_version",0)==1 &&
         get(note,"operation",nothing)=="test_control_abstraction" || return
     (isnothing(knowledge) || isnothing(obs) || !hasproperty(decision,:family_before)) && return

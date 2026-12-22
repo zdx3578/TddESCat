@@ -923,6 +923,15 @@ include("ProjectedDimensions.jl")
 include("ProjectedMethods.jl")
 
 function record_projection_abstraction_gap!(projection,role_maps,witness)
+    if hasproperty(witness.query,:lift_family)
+        # Record one obligation, without claiming that a probe was issued.
+        family=witness.query.lift_family
+        source=first(family.inputs).state
+        gap=(state=source,action=nothing,reason="joint_lift_conflict",
+            history=projection.states[source].history,query=family)
+        gap in projection.gaps || push!(projection.gaps,gap)
+        return nothing
+    end
     source=witness.source
     peer=source==witness.left ? witness.right : witness.left
     reason=isempty(witness.actions) ? string(witness.reason) : "abstract_intervention_disagreement"
@@ -1791,6 +1800,10 @@ function abstraction_experiment(projection,decision,goal;knowledge=nothing,obs=n
     witnesses=NamedTuple[]
     if observable_successors && conflict_probes
         for gap in projection.gaps
+            if gap.reason=="joint_lift_conflict"
+                append!(witnesses,lift_experiments(gap.query))
+                continue
+            end
             gap.reason in ("common_policy_conflict","open_policy_contrast") || continue
             problem=semantic_hash(parse_json(JSON.json(gap.query)))
             if gap.reason=="open_policy_contrast"
@@ -1834,7 +1847,8 @@ function abstraction_experiment(projection,decision,goal;knowledge=nothing,obs=n
         append!(witnesses,sort!(delayed;by=w->(w.delayed.start!=1,length(w.delayed.future.steps))))
     end
     function propose(witness)
-        states = (witness.state,witness.other)
+        joint=get(witness,:lift_probe,nothing)
+        states=isnothing(joint) ? (witness.state,witness.other) : joint["members"]
         delayed=get(witness,:delayed,nothing)
         conflict=hasproperty(witness,:problem)
         prepared=conflict && hasproperty(witness,:targets)
@@ -1902,12 +1916,18 @@ function abstraction_experiment(projection,decision,goal;knowledge=nothing,obs=n
         if !isnothing(knowledge)
             append!(events,[a.rule.training_event for a in knowledge.active if a.rule.id in reads])
         end
-        question = semantic_hash([obligation["definition"],witness.action,comparisons])
-        first_case,second_case=comparisons
-        first_outcomes,second_outcomes=comparison_outcomes.(comparisons)
-        comparable=all(c->c["domain"]==string(proven),comparisons) && !isempty(first_outcomes) && !isempty(second_outcomes)
-        separated=(first_case["complete"] && !issubset(second_outcomes,first_outcomes)) ||
-            (second_case["complete"] && !issubset(first_outcomes,second_outcomes))
+        material=Any[obligation["definition"],witness.action,comparisons]
+        isnothing(joint) || push!(material,joint)
+        question = semantic_hash(material)
+        outcomes=comparison_outcomes.(comparisons)
+        comparable=all(c->c["domain"]==string(proven),comparisons) && all(!isempty,outcomes)
+        separated=if isnothing(joint)
+            length(comparisons)==2 || error("Pair experiment changed its arity")
+            (comparisons[1]["complete"] && !issubset(outcomes[2],outcomes[1])) ||
+                (comparisons[2]["complete"] && !issubset(outcomes[1],outcomes[2]))
+        else
+            matching_lift_outcomes(witness.support,comparisons)
+        end
         if !comparable || !separated
             push!(reachability,(;question,target=witness.state,command=witness.action,status="predictions_not_distinguishable"))
             return nothing
@@ -1927,6 +1947,7 @@ function abstraction_experiment(projection,decision,goal;knowledge=nothing,obs=n
             note["scene_distinction"]=(;source,witness.query.scene_definition,witness.query.definition,witness.query.expected)
             union!(note["event_reads"],[source])
         end
+        isnothing(joint) || (note["lift_probe"]=joint)
         observable_successors && (note["observable_successor_version"]=1)
         isnothing(delayed) || (note["delayed_distinction_version"]=1)
         if conflict
@@ -2363,12 +2384,18 @@ function observe_abstraction_trial!(memory, note, command, event, before, after,
                 "unknown"
             end
         end for row in comparisons]
-        resolved = "counterexample" in verdicts && "unknown" ∉ verdicts
-        separator = resolved && verdicts[1] == "compatible" ? abstraction_separator(comparisons) : nothing
+        assessment=if haskey(note,"lift_probe")
+            direct=[comparison_source_matches(row,last(before.frames),before.available_actions,history,before_history)
+                for row in comparisons]
+            settle_lift_probe(note["lift_probe"],comparisons,verdicts,direct)
+        end
+        resolved = isnothing(assessment) ? "counterexample" in verdicts && "unknown" ∉ verdicts : assessment["resolved"]
+        separator = resolved && verdicts[1] == "compatible" ? common_abstraction_separator(comparisons,verdicts) : nothing
         evidence=Dict{String,Any}("question"=>note["question"],"game"=>before.game_id,"level"=>before.levels_completed,
             "event"=>event,"before"=>public_before,"after"=>actual,"command"=>collect(note["command"]),
             "history"=>context,"comparisons"=>deepcopy(comparisons),"verdicts"=>verdicts,
             "status"=>resolved ? "resolved" : "open","separator"=>separator)
+        isnothing(assessment) || (evidence["lift_result"]=assessment)
         modern && (evidence["successor"]=successor)
         if haskey(note,"scene_distinction")
             evidence["scene_query"]=scene_query_feedback(memory,note["scene_distinction"],after,matched)
@@ -2426,6 +2453,12 @@ end
 
 function direct_refutation_cases(row)
     comparisons=row["comparisons"]
+    # A group can eliminate an interpretation without a counterexample
+    # to its rule at a different public input.
+    if haskey(row,"lift_result")
+        return [c for (i,c) in pairs(comparisons) if row["verdicts"][i]=="counterexample" &&
+            row["lift_result"]["direct"][i] && (i==1 || length(c["successors"])==1)]
+    end
     # Only a probe on two factored roots verifies BOTH contexts against
     # the same public input. Never cross-attribute rules in a union.
     return [c for (i,c) in pairs(comparisons) if row["verdicts"][i]=="counterexample" &&

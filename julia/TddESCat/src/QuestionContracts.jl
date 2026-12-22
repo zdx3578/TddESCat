@@ -287,6 +287,7 @@ function freeze_question_contracts(arbitration,item,before_ref,proofs,relation_t
         hasproperty(p,:capability) && (record=merge(record,(;p.capability)))
         hasproperty(p,:projected_distinction) && (record=merge(record,(;p.projected_distinction)))
         hasproperty(p,:policy_conflict_probe) && (record=merge(record,(;p.policy_conflict_probe)))
+        hasproperty(p,:lift_probe) && (record=merge(record,(;p.lift_probe)))
         if hasproperty(p,:frontier_preparation)
             frontier_preparation_action(p.frontier_preparation)==item.action ||
                 error("Frontier preparation belongs to a different command")

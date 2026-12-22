@@ -1,0 +1,122 @@
+# A lifted command is admissible only on the intersection of the
+# per-state realizations of the abstract operation. A diagnostic command
+# instead belongs to the common *public* intervention scope.
+function lift_core_evidence(choices,core)
+    common(ids)=reduce(intersect,(choices[s] for s in ids))
+    inputs=[(;state,commands=sort!(collect(choices[state]);by=repr)) for state in core]
+    deletion=[(;state,commands=sort!(collect(common(filter(!=(state),core)));by=repr))
+        for state in core if length(core)>1]
+    return (;core,inputs,deletion)
+end
+
+function lift_obstruction_family(choices;limit=128)
+    states=sort!(collect(keys(choices));by=repr)
+    # Assign ordinal indices so generic states need no total ordering.
+    # Remove later states first as in the original single-core reduction.
+    reverse_states=reverse(states)
+    common(ids)=reduce(intersect,(choices[reverse_states[i]] for i in ids))
+    inspect(ids)=isempty(common(ids)) ? :conflict : :solved
+    family=policy_core_family(inspect,eachindex(reverse_states);limit)
+    cores=[lift_core_evidence(choices,reverse_states[reverse(c)]) for c in family.cores]
+    return (;states,cores,family.status,family.examined)
+end
+
+function lift_response(model,state,action)
+    support=observable_successors(model,[state],action)
+    labels=collect(keys(support.branches))
+    complete=support.complete && !isempty(labels) && !any(unresolved_mapping_value,labels)
+    return (;state,complete,labels=sort!(labels;by=repr),reads=sort!(collect(support.dependencies)))
+end
+
+function lift_probe(model,family,action)
+    support=[lift_response(model,s,action) for s in family.states]
+    reads=sort!(unique([r for row in support for r in row.reads]))
+    labels=sort!(unique([o for row in support for o in row.labels if !unresolved_mapping_value(o)]);by=repr)
+    function branch(outcome)
+        survivors=[r.state for r in support if !r.complete || outcome in r.labels]
+        remaining=findall(c->issubset(c.core,survivors),family.cores)
+        return (;outcome,survivors,remaining)
+    end
+    branches=branch.(labels)
+    # Missing rows are compatible with *all* outcomes, including one never
+    # seen. Missing replies leave the original obligation intact. Never
+    # turn partial enumeration into a guarantee or a permission to act.
+    closed=family.status==:closed && all(r->r.complete,support) && !isempty(branches)
+    n=length(family.cores)
+    worst=closed ? maximum(b->length(b.remaining),branches) : nothing
+    best=closed ? minimum(b->length(b.remaining),branches) : nothing
+    usable=closed && best<n && all(c->length(c.core)>1,family.cores)
+    return (;action,support,reads,branches,worst,best,unread=n,usable)
+end
+
+function lift_probe_family(model,choices,token,interventions;limit=128)
+    family=lift_obstruction_family(choices;limit)
+    domains=[(;state,commands=sort!(collect(intersect(get(model.enabled,state,empty(choices[state])),
+            get(interventions,state,empty(choices[state]))));by=repr)) for state in family.states]
+    common=reduce(intersect,(Set(x.commands) for x in domains))
+    probes=[lift_probe(model,family,a) for a in sort!(collect(common);by=repr)]
+    # Keep open and non-distinguishing actions in the audit census.
+    sort!(probes;by=p->(!p.usable,something(p.worst,typemax(Int)),length(p.reads),repr(p.action)))
+    inputs=[(;state,commands=sort!(collect(choices[state]);by=repr)) for state in family.states]
+    return (;version=1,token,inputs,domains,family.status,family.examined,family.cores,probes)
+end
+
+# Bind the discharged task separately from the actually dispatched
+# command. Preparation can take several receipts and must keep this ID.
+function lift_experiments(problem)
+    any(p->p.usable,problem.probes) || return NamedTuple[]
+    digest=semantic_hash(parse_json(JSON.json(problem)))
+    members=[r.state for r in problem.inputs]
+    length(members)>2 || error("Joint probe needs a group")
+    cores=[r.core for r in problem.cores]
+    return [(;state=members[1],other=members[2],p.action,p.support,
+        lift_probe=Dict{String,Any}("version"=>1,"problem"=>digest,"members"=>members,
+            "cores"=>cores,"action"=>p.action,"worst"=>p.worst,"best"=>p.best,"unread"=>p.unread))
+        for p in problem.probes if p.usable]
+end
+
+function matching_lift_outcomes(support,comparisons)
+    length(support)==length(comparisons) && all(zip(support,comparisons)) do (old,row)
+        old.complete && row["complete"] && old.state==row["state"] && old.reads==row["reads"] &&
+            Set(old.labels)==Set(semantic_hash(s) for s in row["successors"])
+    end
+end
+
+function settle_lift_probe(probe,comparisons,verdicts,direct)
+    members=probe["members"]
+    length(members)==length(comparisons)==length(verdicts)==length(direct) &&
+        members==[r["state"] for r in comparisons] || error("Joint experiment changed its members")
+    survivors=[s for (s,v) in zip(members,verdicts) if v!="counterexample"]
+    rejected=findall(==("counterexample"),verdicts)
+    unexplained=isempty(survivors)
+    unread="unknown" in verdicts
+    # A reply outside the whole family reopens the task. No member
+    # surviving does not prove that a common command now exists.
+    remaining=unexplained ? collect(eachindex(probe["cores"])) : findall(c->issubset(c,survivors),probe["cores"])
+    resolved=!unread && !unexplained && !isempty(rejected) && isempty(remaining)
+    return Dict{String,Any}("problem"=>probe["problem"],"direct"=>direct,"unexplained"=>unexplained,
+        "survivors"=>survivors,"remaining"=>remaining,"unread"=>unread,"resolved"=>resolved)
+end
+
+# A pair-derived feature can leave another refuted interpretation in the
+# same cell. Publish it for reuse only if every rejection supports it.
+function common_abstraction_separator(rows,verdicts)
+    rejected=findall(==("counterexample"),verdicts)
+    isempty(rejected) && return nothing
+    feature=abstraction_separator((first(rows),rows[first(rejected)]))
+    isnothing(feature) && return nothing
+    # Verify the proposed split once per member, including each
+    # survivor. The first pair alone does not license generalization.
+    for (row,v) in zip(rows,verdicts)
+        matches=if feature["kind"]=="history_suffix"
+            a=row["history"]
+            last(a,min(length(a),feature["width"]))==feature["value"]
+        elseif feature["kind"]=="legal_actions"
+            row["source_actions"]==feature["value"]
+        else
+            collect(get(row["public_roles"],feature["role"],()))==feature["value"]
+        end
+        matches==(v=="compatible") || return nothing
+    end
+    return feature
+end

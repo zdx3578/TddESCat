@@ -671,7 +671,7 @@ function public_goal_offers(goals,agenda,knowledge,obs,history,decision,coordina
             open_contrasts=open_contrasts && compare_actions && !isnothing(query_obligations))
         if !isnothing(query_obligations)
             for gap in result.projection.gaps
-                gap.reason in ("query_disagreement","no_public_distinguishing_command","common_policy_conflict","open_policy_contrast") || continue
+                gap.reason in ("query_disagreement","no_public_distinguishing_command","common_policy_conflict","open_policy_contrast","joint_lift_conflict") || continue
                 scene=get(gap.query,:scene_dimension,nothing)
                 !isnothing(scene) && get(decision,:scene_queries,nothing)===query_obligations && continue
                 reads=isnothing(scene) ? result.learned : unique([result.learned;scene.event])

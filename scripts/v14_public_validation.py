@@ -13558,9 +13558,12 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
                 raise ValueError("Receipt settlement changed the frozen abstraction queries")
             if query_obligations is not None and any(
                     row["before_ref"]!=event["before_ref"] or row["gap"]["action"] is not None or
-                    row["gap"]["reason"] not in ("query_disagreement", "no_public_distinguishing_command", "common_policy_conflict", "open_policy_contrast")
+                    row["gap"]["reason"] not in ("query_disagreement", "no_public_distinguishing_command",
+                                                 "common_policy_conflict", "open_policy_contrast", "joint_lift_conflict")
                     for row in query_obligations):
                 raise ValueError("An unresolved abstraction query claimed a dispatch or another prefix")
+            from scripts.v21_lift_conflicts import checked_lift_dispatch
+            checked_lift_dispatch(decision, event)
             for row in query_obligations or ():
                 checked_future_abstraction(row["gap"], prior)
             if query_obligations or (decision.get("policy") or {}).get("scene_distinction"):

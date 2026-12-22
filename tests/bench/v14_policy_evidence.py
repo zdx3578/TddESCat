@@ -656,23 +656,37 @@ def checked_comparison_partition(partition, pairs, declared):
 
 def checked_abstraction_comparisons(note, event, prior, receipt, refutations=None):
     from scripts.v14_public_validation import transition_condition_continuous
-    left, right = note["comparisons"]
+    comparisons = note["comparisons"]
     modern = note.get("observable_successor_version", 0) == 1
+    joint = note.get("lift_probe")
+    if joint is not None:
+        if (not modern or len(comparisons) <= 2 or not all(r["complete"] for r in comparisons)
+                or joint["action"] != note["command"] or joint["members"] != [r["state"] for r in comparisons]
+                or any(k in note for k in ("scene_method", "scene_distinction", "policy_conflict_probe"))):
+            raise ValueError("Joint experiment changed the binding of a member")
+    elif len(comparisons) != 2:
+        raise ValueError("Pair experiment changed its arity")
     if modern:
-        for row in (left, right):
+        for row in comparisons:
             if not {"source_shape", "source_actions", "source_history_version", "successors"} <= row.keys() or "frames" in row:
                 raise ValueError("Distinction lost its complete public successor contract")
             outcomes = [successor_key(s) for s in row["successors"]]
             if outcomes != sorted(set(outcomes)) or not projected_command_legal(
                     {"actions": row["source_actions"]}, note["command"]):
                 raise ValueError("Distinction changed its canonical successors or legal input")
-    a, b = map(comparison_outcomes, (left, right))
-    if (not a or not b or any(r["domain"] != "proven" for r in (left, right))
-            or not (left["complete"] and b-a or right["complete"] and a-b)
-            or note["question"] != semantic_digest([note["goal"]["definition"], note["command"], note["comparisons"]])):
+    outcomes = [comparison_outcomes(r) for r in comparisons]
+    material = [note["goal"]["definition"], note["command"], comparisons]
+    if joint is not None:
+        material.append(joint)
+        separate = any(o != outcomes[0] for o in outcomes[1:])
+    else:
+        a, b = outcomes
+        separate = comparisons[0]["complete"] and b-a or comparisons[1]["complete"] and a-b
+    if (not all(outcomes) or any(r["domain"] != "proven" for r in comparisons)
+            or not separate or note["question"] != semantic_digest(material)):
         raise ValueError("Experiment lacks a frozen distinguishable prediction")
     sources = set()
-    for row, declared in zip((left, right), (a, b), strict=True):
+    for row, declared in zip(comparisons, outcomes, strict=True):
         scope=dict(frame=row["before"],shape=row["source_shape"],actions=row["source_actions"],
                    history=row["history"],history_version=row["source_history_version"]) if modern else None
         sources.update(checked_projection_refutation_reads(row["versions"],scope,note["command"],
@@ -732,21 +746,45 @@ def checked_observable_distinction(note, found, event, prior, response, receipt,
         if found is not None:
             raise ValueError("Distinction settled outside its public scene")
         return False, False
-    left, right = note["comparisons"]
-    inputs = (left, right) if "policy_conflict_probe" in note else (left,)
-    matched = all(comparison_input_matches(c, event["before_ref"], prior, receipt)
-                  and c["source_history_version"] in (None, before_version) for c in inputs)
+    comparisons = note["comparisons"]
+    left = comparisons[0]
+    joint = note.get("lift_probe")
+    if joint is None and len(comparisons) != 2:
+        raise ValueError("Unexpected group experiment")
+    inputs = comparisons if joint is not None or "policy_conflict_probe" in note else [left]
+    direct = [comparison_input_matches(c, event["before_ref"], prior, receipt)
+              and c["source_history_version"] in (None, before_version) for c in inputs]
+    matched = all(direct) if "policy_conflict_probe" in note else direct[0]
     successor = observable_successor(response) if response["state"] == "NOT_FINISHED" else None
     key = None if successor is None else successor_key(successor)
     verdicts = [("unknown" if not matched or key is None or row["domain"] != "proven"
                  else "compatible" if key in comparison_outcomes(row)
-                 else "counterexample" if row["complete"] else "unknown") for row in (left, right)]
+                 else "counterexample" if row["complete"] else "unknown") for row in comparisons]
     resolved = "counterexample" in verdicts and "unknown" not in verdicts
+    if joint is not None:
+        from scripts.v21_lift_conflicts import checked_lift_result
+        assessment = checked_lift_result(joint, comparisons, verdicts, direct)
+        resolved = assessment["resolved"]
+    separator = None
+    if resolved and verdicts[0] == "compatible":
+        feature = abstraction_separator(left, comparisons[verdicts.index("counterexample")])
+        if feature is not None:
+            def read(row):
+                if feature["kind"] == "history_suffix":
+                    return row["history"][-feature["width"]:]
+                if feature["kind"] == "legal_actions":
+                    return row["source_actions"]
+                return row["public_roles"].get(feature["role"], [])
+            if all((read(r) == feature["value"]) == (v == "compatible")
+                   for r, v in zip(comparisons, verdicts, strict=True)):
+                separator = feature
     expected = dict(question=note["question"], game=prior["game_id"], level=prior["levels_completed"],
         event=event["event_id"], before=frame_digest(prior["frame"][-1]), after=frame_digest(response["frame"][-1]),
         command=note["command"], history=left["history"], comparisons=note["comparisons"], verdicts=verdicts,
         status="resolved" if resolved else "open", successor=successor,
-        separator=abstraction_separator(left, right) if resolved and verdicts[0] == "compatible" else None)
+        separator=separator)
+    if joint is not None:
+        expected["lift_result"] = assessment
     if "policy_conflict_probe" in note:
         expected["policy_conflict_probe"] = note["policy_conflict_probe"]
     if "scene_distinction" in note:
@@ -914,6 +952,7 @@ def checked_projected_continuations(decision, event, prior, receipt, prepared, b
         question = candidate["question"]
         if (mark != expected or candidate["source"] != "public_goal" or candidate["subject"] != use
                 or candidate.get("policy_conflict_probe") != original.get("policy_conflict_probe")
+                or candidate.get("lift_probe") != original.get("lift_probe")
                 or question != semantic_digest(["public_goal", identity])
                 or command != [action["id"], action.get("x", -1), action.get("y", -1)]):
             raise ValueError("Projected continuation changed the frozen experiment or successor node")
@@ -986,7 +1025,8 @@ def checked_projected_distinction(decision, check, prediction, event, prior, res
                            history=source["history"],history_version=source["source_history_version"],
                            versions=source["versions"],successors=source["successors"])
                       for i,source in enumerate(note["comparisons"]) if found["verdicts"][i]=="counterexample"
-                      and (i == 0 or "policy_conflict_probe" in note and len(source["successors"]) == 1)]
+                      and (i == 0 or len(source["successors"]) == 1 and ("policy_conflict_probe" in note
+                           or "lift_probe" in note and found["lift_result"]["direct"][i]))]
             if scopes:
                 register(scopes)
         return resolved
@@ -1277,7 +1317,7 @@ def inspect_plans(public, sequence, state, refutations=None):
         if not events or not all(e in sequence and sequence[e]<sequence[ref] for e in events):
             continue
         point={"event":ref,"question":note["question"],"sources":events,"verdicts":expect}
-        if matched and len(comparisons)>=2 and comparisons[0]["history"]!=comparisons[1]["history"] and comparison_outcomes(comparisons[0])!=comparison_outcomes(comparisons[1]):
+        if matched and len(comparisons)==2 and comparisons[0]["history"]!=comparisons[1]["history"] and comparison_outcomes(comparisons[0])!=comparison_outcomes(comparisons[1]):
             state.record("P33","history_similarity",point)
         if row["status"]=="resolved" and "counterexample" in expect and "unknown" not in expect:
             state.record("P33","heldout_counterexample",point); failed[ref]=row
