@@ -43,6 +43,28 @@ function reader_inputs(materials,groups,invalid,excluded,n)
     return inputs
 end
 
+function reader_observations!(trials,t,witness)
+    duplicate=findfirst(!=(witness),eachindex(t.rows))
+    for kind in (:all,:any)
+        reader=cover_reader(kind)
+        for (keep,drop) in ((witness,duplicate),(nothing,witness))
+            feasible=fill(false,4)
+            counterexample=nothing
+            for selected in ([t.selected],Int[])
+                k=isnothing(keep) ? observe_rows(reader,()) : !isdisjoint(t.rows[keep],selected)
+                d=!isdisjoint(t.rows[drop],selected)
+                feasible[1+2*k+d]=true
+                if observe_rows(reader,(k,d))!=observe_rows(reader,(k,))
+                    counterexample=selected
+                end
+            end
+            push!(trials,(;t.target.id,reader,keep,drop,feasible=Tuple(feasible),
+                accepted=isnothing(counterexample),counterexample))
+        end
+    end
+    return trials
+end
+
 function reader_trials(parent,inputs)
     body=parent.body
     response_digest(body)==parent.definition && body.solver==:learned &&
@@ -53,24 +75,7 @@ function reader_trials(parent,inputs)
         length(plan.kept)==1 && all(==(1),plan.recovery) && isempty(plan.unsatisfied) ||
             error("Parent cannot recover the original guards")
         witness=only(plan.kept)
-        duplicate=findfirst(!=(witness),eachindex(t.rows))
-        for kind in (:all,:any)
-            reader=cover_reader(kind)
-            for (keep,drop) in ((witness,duplicate),(nothing,witness))
-                feasible=fill(false,4)
-                counterexample=nothing
-                for selected in ([t.selected],Int[])
-                    k=isnothing(keep) ? observe_rows(reader,()) : !isdisjoint(t.rows[keep],selected)
-                    d=!isdisjoint(t.rows[drop],selected)
-                    feasible[1+2*k+d]=true
-                    if observe_rows(reader,(k,d))!=observe_rows(reader,(k,))
-                        counterexample=selected
-                    end
-                end
-                push!(trials,(;t.target.id,reader,keep,drop,feasible=Tuple(feasible),
-                    accepted=isnothing(counterexample),counterexample))
-            end
-        end
+        reader_observations!(trials,t,witness)
     end
     return trials
 end
