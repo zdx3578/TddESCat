@@ -141,8 +141,11 @@ def check_factors(menu, active, pending, invalid, factors, *, budget=10000):
         learned = compare(after, reordered, "learned_edit", totals)
         if all(x is not None for x in (old, new, default, learned)):
             totals["complete"] += 1
-            for key in new.keys() & old.keys() & default.keys() & learned.keys():
-                totals["interaction_" + key] += new[key] - old[key]
+            # Retain the original measurement order on every interpreter
+            # seed. Only dimensions paid in all four arms have a contrast.
+            for key in new:
+                if key in old and key in default and key in learned:
+                    totals["interaction_" + key] += new[key] - old[key]
         else:
             totals["partial"] += 1
     require(not eligible and next(trials, None) is None and totals["challenger_ns"] <= totals["comparison_ns"],

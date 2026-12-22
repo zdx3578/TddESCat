@@ -49,6 +49,12 @@ class MethodFactorTrials(unittest.TestCase):
                              ("primary_ns", "peer_ns", "comparison_ns", "ablation_ns")))
             self.assertGreaterEqual(totals["comparison_ns"], totals["challenger_ns"])
 
+    def test_interactions_follow_the_measured_order(self):
+        for c in self.cases:
+            totals = check(c)
+            observed = [k.removeprefix("interaction_") for k in totals if k.startswith("interaction_")]
+            self.assertEqual(observed, [k for k in ("reads", "work", "solves", "ns", "allocated") if k in observed])
+
     def test_cannot_reassign_evidence_or_impute_missing_cells(self):
         prefix = ("factors", "experiments", 0)
         parent = ("menu", "methods", 0, "audit", "order_reference")
