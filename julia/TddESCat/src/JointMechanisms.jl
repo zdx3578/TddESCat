@@ -893,7 +893,7 @@ end
 function evaluate_joint_rule(rule, before, groups, enclosure, action; meters=(), relative_transfer=false,
                              measurement_transfer=false,observed_click=nothing, trained_click=nothing,
                              role_index=nothing,binding_guard=nothing,role_condition=nothing,history=nothing,before_ref=nothing,
-                             output_binding_only=false,numeric_cache=nothing,trial_consensus_only=false)
+                             output_binding_only=false,numeric_cache=nothing,trial_consensus_only=false,joint_compiler=nothing)
     clicked = nothing
     support = nothing
     relative = false
@@ -953,7 +953,7 @@ function evaluate_joint_rule(rule, before, groups, enclosure, action; meters=(),
             end
         end
     end
-    closed = !defer || resolve_joint_outputs!(fragments,rule,joint_image,action,before_ref)
+    closed = !defer || resolve_joint_outputs!(fragments,rule,joint_image,action,before_ref;compiler=joint_compiler)
     any(isnothing,fragments) && return (truth=unknown_truth, fragments, reason="incomplete_effect_binding")
     closed || return (truth=unknown_truth, fragments, reason="unresolved_joint_output")
     open_joint_bindings_agree(rule,fragments) ||

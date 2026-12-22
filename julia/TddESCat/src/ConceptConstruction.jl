@@ -147,16 +147,61 @@ function frozen_join_reads(reads,before,program)
         if hasproperty(row,:join) && row.before==before && row.program==root]))
 end
 
-function execute_output_relation(image,evaluation;count_reads=nothing)
+# One unpublished candidate owns this compiler for its training and assessment.
+# It has no event, answer, count receipt, table, or revocation state.
+mutable struct JointCompiler
+    candidate::Union{Nothing,NamedTuple}
+    preparations::Int
+    reuses::Int
+end
+JointCompiler()=JointCompiler(nothing,0,0)
+
+function same_joint_definition(a,b)
+    typeof(a)===typeof(b) || return false
+    if a isa AbstractDict
+        length(a)==length(b) || return false
+        return all(k->haskey(b,k) && same_joint_definition(a[k],b[k]),keys(a))
+    elseif a isa AbstractArray
+        return axes(a)==axes(b) && all(same_joint_definition(x,y) for (x,y) in zip(a,b))
+    elseif a isa Tuple || a isa NamedTuple
+        return length(a)==length(b) && all(same_joint_definition(x,y) for (x,y) in zip(a,b))
+    end
+    return isequal(a,b)
+end
+
+function joint_compilation!(state,program,signature,library,slots)
+    if isnothing(state.candidate)
+        frozen=deepcopy((;program,signature,library,slots))
+        prepared=prepare_relation_query(frozen.program,frozen.signature;slots=frozen.slots,library=frozen.library)
+        state.candidate=(;frozen,prepared)
+        state.preparations+=1
+        count_work!("joint_program_preparations")
+    else
+        same_joint_definition(state.candidate.frozen,(;program,signature,library,slots)) ||
+            error("Joint composition changed during training")
+        state.reuses+=1
+        count_work!("joint_program_reuses")
+    end
+    return state.candidate.prepared
+end
+
+function execute_output_relation(image,evaluation;count_reads=nothing,compiler=nothing)
     library=get(image,:library,[])
     slots=fill("SceneBefore",max(1,evaluation.role_slots))
-    isnothing(COMPRESSION_RUN[]) && return evaluate_relation(image.program,evaluation,image.signature;
-        slots,library,purpose=:prediction,count_reads)
+    evaluation.scope.phase=="before" || error("Prediction requires a before scene")
+    prepared=isnothing(compiler) ? nothing : joint_compilation!(compiler,image.program,image.signature,library,slots)
+    function evaluate(reads)
+        isnothing(prepared) && return evaluate_relation(image.program,evaluation,image.signature;
+            slots,library,purpose=:prediction,count_reads=reads)
+        return evaluate_prepared_relation(prepared,evaluation,:prediction;count_reads=reads)
+    end
+    isnothing(COMPRESSION_RUN[]) && return evaluate(count_reads)
     direct_reads=isnothing(count_reads) ? nothing : empty(count_reads)
     streamed_reads=isnothing(count_reads) ? nothing : empty(count_reads)
-    direct()=evaluate_relation(image.program,evaluation,image.signature;slots,library,purpose=:prediction,count_reads=direct_reads)
+    direct()=evaluate(direct_reads)
     function streamed()
-        cursor=relation_execution(image.program,evaluation,image.signature;slots,library,purpose=:prediction)
+        cursor=isnothing(prepared) ? relation_execution(image.program,evaluation,image.signature;slots,library,purpose=:prediction) :
+            prepared_relation_execution(prepared,evaluation;purpose=:prediction)
         while true
             r=advance_relation_execution!(cursor,evaluation,256;count_reads=streamed_reads)
             r.status==:completed && return r.table
@@ -229,7 +274,7 @@ end
 
 const JOINT_COUNT_READS_VERSION=Base.ScopedValues.ScopedValue{Int}(0)
 
-function execute_joint_output(image,inputs,before_ref;count_reads=nothing)
+function execute_joint_output(image,inputs,before_ref;count_reads=nothing,compiler=nothing)
     scene=isnothing(before_ref) ? semantic_hash(inputs) : before_ref
     scope=RelationScope(isnothing(before_ref) ? "hypothetical-frame" : "visible-frame",scene,
         "components-exact","joint-output","before")
@@ -247,7 +292,7 @@ function execute_joint_output(image,inputs,before_ref;count_reads=nothing)
         end
         bind_prediction_input!(evaluation,image,input.name,input.rows;public_ref=before_ref,complete=input.complete,slot)
     end
-    return execute_output_relation(image,evaluation;count_reads)
+    return execute_output_relation(image,evaluation;count_reads,compiler)
 end
 
 function singleton_output_row(table)
@@ -365,7 +410,7 @@ function bound_residual_omissions(relation,inputs,value,witnesses,before;capacit
     return isempty(rivals) ? nothing : (;values,baseline,rivals)
 end
 
-function resolve_joint_outputs!(fragments,rule,image,action,before_ref)
+function resolve_joint_outputs!(fragments,rule,image,action,before_ref;compiler=nothing)
     inputs=joint_input_tables(rule.effects,fragments,image)
     # A joint invocation owns one root and one set of role slots. Its
     # internal count operations cannot be attributed to a standalone call.
@@ -375,7 +420,7 @@ function resolve_joint_outputs!(fragments,rule,image,action,before_ref)
     end
     row=if !isnothing(inputs)
         try
-            singleton_output_row(execute_joint_output(image,inputs,before_ref;count_reads=capture))
+            singleton_output_row(execute_joint_output(image,inputs,before_ref;count_reads=capture,compiler))
         catch ex
             ex isa OverflowError || rethrow()
             nothing
@@ -563,7 +608,7 @@ function register_typed_joint_sources!(bank,compiled,events)
     end
 end
 
-function typed_joint_source(rule,trial,ports,action;observation=nothing)
+function typed_joint_source(rule,trial,ports,action;observation=nothing,joint_compiler=nothing)
     sample=trial.sample
     result=trial.effects
     sources=isnothing(observation) ? ports : observation.samples
@@ -582,7 +627,7 @@ function typed_joint_source(rule,trial,ports,action;observation=nothing)
     end
     groups=public_components(sample.before)
     eval=evaluate_joint_rule(rule,sample.before,groups,enclosure_pairs(groups),trial.action;
-        meters,history=sample.previous_actions,before_ref=sample.before_id)
+        meters,history=sample.previous_actions,before_ref=sample.before_id,joint_compiler)
     eval.truth==proven && allunique(scope_key.(eval.fragments)) || return nothing
     row=first(eval.fragments).joint_prediction.row
     actual=if isnothing(observation)
@@ -732,9 +777,10 @@ function advance_typed_joint_sources!(knowledge,directory,limits,work;published=
             effects=[bind_open_output(e,merge(e.output_relation,(;joint_image=image))) for e in effects]
             draft=replace_open_outputs(model,effects)
             sources=NamedTuple[]
+            joint_compiler=JointCompiler()
             for event in eligible
                 observation=get(observed,event,nothing)
-                source=typed_joint_source(draft,trials[event],get(owner.sources,event,()),owner.action;observation)
+                source=typed_joint_source(draft,trials[event],get(owner.sources,event,()),owner.action;observation,joint_compiler)
                 isnothing(source) || push!(sources,source)
                 isnothing(refinement) && length(sources)==2 && break
             end
@@ -763,7 +809,7 @@ function advance_typed_joint_sources!(knowledge,directory,limits,work;published=
             end
             rule=JointMechanism(id,model.action_id,effects,[definition;collect(definitions)],model.training_event,model.anchors,
                 model.spacing,model.entry_colors,model.parent,nothing,model.click)
-            active=fit_joint_condition(rule,knowledge.trials,limits;knowledge)
+            active=fit_joint_condition(rule,knowledge.trials,limits;knowledge,joint_compiler)
             path=joinpath(directory,"joint-compositions",certificate*".json")
             isfile(path) || atomic_json(path,proof)
             evidence=(;certificate,definitions,samples=[(;s.event,s.before,s.inputs,s.row) for s in sources])

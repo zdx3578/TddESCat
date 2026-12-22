@@ -62,9 +62,15 @@ end
 function relation_execution(term,evaluation,signature;slots,library=[],purpose=:observation,pattern=nothing)
     purpose in (:observation,:prediction) || error("Invalid relation execution purpose")
     purpose==:prediction && evaluation.scope.phase!="before" && error("Prediction requires a before scene")
-    registry,definitions=registry_from(signature,library)
-    root=decode_program(term isa AbstractString ? term : render_term(term),registry)
-    sort=wire_sort(root,registry;slots)
+    prepared=prepare_relation_query(term,signature;slots,library)
+    return prepared_relation_execution(prepared,evaluation;purpose,pattern)
+end
+
+function prepared_relation_execution(prepared,evaluation;purpose,pattern=nothing)
+    purpose in (:observation,:prediction) || error("Invalid relation execution purpose")
+    purpose==:prediction && evaluation.scope.phase!="before" && error("Prediction requires a before scene")
+    (;signature,slots,registry,definitions,wire,sort)=prepared
+    root=wire
     header=query_columns(signature,sort)
     range=isnothing(pattern) ? Tuple(nothing for _ in header) : Tuple(pattern)
     length(range)==length(header) || throw(ArgumentError("Requested range arity differs"))

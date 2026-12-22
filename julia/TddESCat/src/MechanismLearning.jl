@@ -167,7 +167,7 @@ function refresh_trial_inputs!(trial,rule,components)
     delete!(trial.role_trials,rule)
 end
 
-function evaluate_joint_trial(rule, trial;frame_components=nothing,numeric_cache=nothing)
+function evaluate_joint_trial(rule, trial;frame_components=nothing,numeric_cache=nothing,joint_compiler=nothing)
     trial.action["id"] == rule.action_id || return nothing
     refresh_trial_inputs!(trial,rule,frame_components)
     return get!(trial.assessments,rule) do
@@ -178,7 +178,7 @@ function evaluate_joint_trial(rule, trial;frame_components=nothing,numeric_cache
         # forecasts separately materialize the explanatory alternatives.
         evaluation = evaluate_joint_rule(rule,row.before,groups,enclosure,trial.action;
             meters,relative_transfer=true,measurement_transfer=true,history=row.previous_actions,
-            before_ref=row.before_id,trial_consensus_only=true,numeric_cache)
+            before_ref=row.before_id,trial_consensus_only=true,numeric_cache,joint_compiler)
         if evaluation.reason in ("competing_measurement_successors","entry_colors_out_of_scope") &&
                 any(m->m.family==:measurement,rule.effects)
             return measured_motion_ports(rule,trial,evaluation.fragments,groups,frame_components;
@@ -288,7 +288,7 @@ function fit_role_boundary(rule,trials;frame_components=nothing)
     return (;predicate=RoleBoundary(sort!(atoms),colors,reads),support=unique(r.event for r in positives))
 end
 
-function fit_joint_condition(rule, trials, limits;frontier=nothing,knowledge=nothing,certificate=nothing,
+function fit_joint_condition(rule, trials, limits;frontier=nothing,knowledge=nothing,certificate=nothing,joint_compiler=nothing,
                              association_scope=isnothing(knowledge) ? nothing : knowledge.trial_scope,
                              frame_components=trial_component_reader())
     rule = refine_measurement_scope(rule,trials;work=something(get(limits,:guard_work,nothing),1),
@@ -298,7 +298,7 @@ function fit_joint_condition(rule, trials, limits;frontier=nothing,knowledge=not
     actions = PublicActionKey[]
     numeric_cache=any(m->!isnothing(m.numeric),rule.effects) ? TrialProgramCache() : nothing
     for trial in trials
-        evaluated = evaluate_joint_trial(rule,trial;frame_components,numeric_cache)
+        evaluated = evaluate_joint_trial(rule,trial;frame_components,numeric_cache,joint_compiler)
         isnothing(evaluated) && continue
         push!(chosen,evaluated)
         push!(rows,trial.sample)

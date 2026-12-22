@@ -28,10 +28,12 @@ using TddESCat
         store=T.RunStore(directory)
         capture=T.OperationReceipts((;store,before_ref="frame"),ReentrantLock(),Dict(),Set())
         capture.counts[("relations",T.operation_sample_name("CountDistinct",:ordinary))]=T.OPERATION_RECEIPT_SAMPLE_LIMIT
-        function solve(version,frame)
+        compiler=T.JointCompiler()
+        function solve(version,frame;cached=true)
             parts=fragments()
             Base.ScopedValues.with(T.OPERATION_RECEIPTS=>capture,T.JOINT_COUNT_READS_VERSION=>version) do
-                @test T.resolve_joint_outputs!(parts,rule,image,Dict("id"=>1),frame)
+                @test T.resolve_joint_outputs!(parts,rule,image,Dict("id"=>1),frame;
+                    compiler=cached ? compiler : nothing)
             end
             @test getproperty.(parts,:expected)==[(2,7),(1,3)]
             @test first(parts).joint_prediction==last(parts).joint_prediction
@@ -63,5 +65,31 @@ using TddESCat
             push!(slots,node["term"])
         end
         @test length(slots)==2
+        @test compiler.preparations==1 && compiler.reuses==2
+        @test bound==solve(1,"frame";cached=false)
+        function query(rows,ref;compiled=true)
+            inputs=[(;slot=i-1,name="open-role-pair",rows=rs,complete=true) for (i,rs) in pairs(rows)]
+            return T.execute_joint_output(image,inputs,ref;compiler=compiled ? compiler : nothing)
+        end
+        original=query(input_rows,"frame")
+        moved=query(reverse(input_rows),"other")
+        @test T.singleton_output_row(moved)==(1,3,2,7)
+        @test T.same_relation(moved,query(reverse(input_rows),"other";compiled=false))
+        @test T.singleton_output_row(original)==(2,7,1,3)
+        @test original.completion_ref!=query(input_rows,"other").completion_ref
+        @test !query(input_rows[1:1],"frame").domain_complete
+        @test compiler.preparations==1 && compiler.reuses==6
+        @test !T.same_joint_definition(Any[1],Any[true])
+        @test_throws ErrorException T.joint_compilation!(compiler,image.program,image.signature,image.library,["SceneBefore"])
+        image.signature["schema_version"]=4
+        @test_throws ErrorException query(input_rows,"frame")
+        image.signature["schema_version"]=3
+        @test T.same_relation(original,query(input_rows,"frame"))
+        @test !T.same_joint_definition(reshape([1,2],1,2),reshape([1,2],2,1))
+        T.with_compression_run(store) do _
+            @test T.same_relation(original,query(input_rows,"frame"))
+            @test T.same_relation(moved,query(reverse(input_rows),"other"))
+            @test solve(1,"frame")==bound
+        end
     end
 end
