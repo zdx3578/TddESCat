@@ -23,6 +23,16 @@ using Test,TddESCat
                 ("timing_effect_version",2))
             @test_throws ErrorException T.cognitive_run_protocol(merge(timing,Dict(field=>bad)),frozen)
         end
+        probe=merge(timing,Dict("primitive_probe_version"=>1,"timing_probe_version"=>1))
+        if frozen
+            @test_throws ErrorException T.cognitive_run_protocol(probe,true)
+        else
+            @test T.cognitive_run_protocol(probe,false).timing_probe_version===1
+        end
+        for (field,wrong) in (("primitive_probe_version",0),("timing_effect_version",0),
+                ("timing_probe_version",true),("timing_probe_version",0))
+            @test_throws ErrorException T.cognitive_run_protocol(merge(probe,Dict(field=>wrong)),frozen)
+        end
         application=merge(session,Dict("motion_application_version"=>1))
         if frozen
             @test_throws ErrorException T.cognitive_run_protocol(application,true)

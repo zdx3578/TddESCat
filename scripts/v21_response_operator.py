@@ -483,6 +483,9 @@ class OperatorAudit:
         command = (a["id"], a.get("x", -1), a.get("y", -1))
         current = self.history[-1][3] if self.history else Screen(prior["frame"][-1])
         current.available_actions = prior.get("available_actions")
+        if session.get("timing_probe_version"):
+            from scripts.v21_timing_probes import context
+            current.context = context(prior)
         if not self.history and self.precedent and self.precedent["advance"] != event["before_ref"]:
             self.precedent = None
         current.precedent = self.precedent
@@ -503,7 +506,7 @@ class OperatorAudit:
                                 (old["id"], old.get("x", -1), old.get("y", -1)), version=version,
                                 domain_excluded=self.domain_excluded)
         self.monitor.verify(session, decision, check, event, prior, response, required, original,
-                            trace=(self.history, current), domain_excluded=self.domain_excluded)
+                            trace=(self.history, current), domain_excluded=self.domain_excluded, groups=groups)
         if version >= 25 and not session.get("frozen"):
             outcome = (check.get("public_relation_feedback") or {}).get("public_outcome") or {}
             if outcome.get("result") == "advancement" and (source := guide_template(event, prior, response, decision)):

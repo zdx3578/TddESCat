@@ -14762,6 +14762,8 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
         **({"scoped_uses": scoped_audit.report()} if closure_session.get("scoped_use_version", 0) >= 2 else {}),
         **({"level_handoffs": handoffs.report()} if handoffs is not None else {}),
         **({"timing_effects": response_operator.timing.report()} if closure_session.get("timing_effect_version") else {}),
+        **({"timing_probes": dict(response_operator.monitor.temporal)}
+           if closure_session.get("timing_probe_version") else {}),
         **({"motion_priority": priority_reads.report()} if priority_reads.receipts or priority_reads.version else {}),
         **({"receipt_guards": audit_receipt_guards(public, head["manifest"], guard_requests, control_groups)}
            if closure_session.get("receipt_guard_version") else {}),
@@ -15049,6 +15051,8 @@ def summarize_capture(root, identity, result, public, audited):
 
     if "timing_effects" in audited:
         summary["timing_effects"] = audited["timing_effects"]
+    if "timing_probes" in audited:
+        summary["timing_probes"] = audited["timing_probes"]
     if "level_handoffs" in audited:
         summary["level_handoffs"] = audited["level_handoffs"]
     if "receipt_guards" in audited:

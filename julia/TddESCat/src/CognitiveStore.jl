@@ -1469,6 +1469,10 @@ function verify_cognitive_decision(store,ticket;verify_storage=false)
                 compute_digest(get(record,"timing_effects",nothing))==
                 response_digest(get(ticket.decision_record,"timing_effects",nothing)) ||
                 error("Changed frozen timing rivals")
+            haskey(record,"timing_experiment")==haskey(ticket.decision_record,"timing_experiment") &&
+                compute_digest(get(record,"timing_experiment",nothing))==
+                response_digest(get(ticket.decision_record,"timing_experiment",nothing)) ||
+                error("Changed frozen timing experiment")
             get(record,"receipt_guard_version",0)===get(ticket.decision_record,"receipt_guard_version",0) ||
                 error("Receipt guard protocol changed after dispatch")
             check_inventory_ticket(record,ticket.decision_record)
@@ -1607,6 +1611,12 @@ function cognitive_run_protocol(session,frozen)
     timing===0 || (timing===TIMING_EFFECT_VERSION && get(session,"response_operator_version",0)===RESPONSE_OPERATOR_VERSION) ||
         error("Unknown timing protocol")
     timing>0 && (fields=merge(fields,(timing_effect_version=timing,)))
+    if haskey(session,"timing_probe_version")
+        probe=session["timing_probe_version"]
+        probe===get(session,"primitive_probe_version",nothing) && (probe===0 ||
+            probe===TIMING_PROBE_VERSION && timing===1 && !frozen) || error("Invalid timing probe protocol")
+        fields=merge(fields,(timing_probe_version=probe,))
+    end
     guard=get(session,"receipt_guard_version",0)
     guard===0 || (guard===RECEIPT_GUARD_VERSION && reader==1 && !frozen) || error("Unknown receipt guard solver")
     guard>0 && (fields=merge(fields,(receipt_guard_version=guard,)))
@@ -1638,6 +1648,8 @@ function checked_recovery_protocol(session,run,frozen)
         error("Missing or changed motion priority protocol")
     get(run,:timing_effect_version,0)===get(expected,:timing_effect_version,0) ||
         error("Missing or changed timing protocol")
+    get(run,:timing_probe_version,nothing)===get(expected,:timing_probe_version,nothing) ||
+        error("Missing or changed timing probe protocol")
     get(run,:motion_application_version,0)===get(expected,:motion_application_version,0) ||
         error("Missing or changed applied motion protocol")
     for (field,value) in pairs(expected)
@@ -1703,6 +1715,8 @@ function recover_session_watermarks!(store,sources,config,session,frozen)
             haskey(record,"timing_effects")==(
                 get(protocol,:timing_effect_version,0)===1 && haskey(record,"response_operator")) ||
                 error("Missing or unexpected timing ticket")
+            !haskey(record,"timing_experiment") || (get(protocol,:timing_probe_version,0)===1 &&
+                haskey(record,"timing_effects")) || error("Unexpected timing experiment")
             get(record,"receipt_guard_version",0)===get(protocol,:receipt_guard_version,0) ||
                 error("Missing adopted reader protocol")
             get(record,"dispatch_inventory_version",0)===get(protocol,:dispatch_inventory_version,0) ||

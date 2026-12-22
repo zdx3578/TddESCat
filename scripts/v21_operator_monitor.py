@@ -1,5 +1,8 @@
 """Check prequential operator judgments against the earlier public prefix."""
+from collections import Counter
 from fractions import Fraction
+
+from scripts import v21_timing_probes as temporal
 
 from scripts.v21_form_probes import bound_trial, form_probes, ordinary, position
 from scripts.v21_placement_probes import bound_placement, placement_probes
@@ -300,6 +303,11 @@ def check_release(offer, wanted, deadlines, prior, ordinal):
 def check_primitive_contract(session, config):
     """Bind permission to the original plan, including resumes and frozen collection."""
     key = "primitive_probe_version"
+    if "timing_probe_version" in session:
+        probe = session["timing_probe_version"]
+        require(type(probe) is int and probe == session.get(key) and probe in (0, 1)
+                and session.get("timing_effect_version") == 1 and session.get("response_operator_version") == 50,
+                "Temporal experiment changed plan")
     if session.get("response_operator_version", 0) < 47:
         require(key not in session, "Primitive experiment on a legacy session")
         return
@@ -308,7 +316,7 @@ def check_primitive_contract(session, config):
     require(type(session.get(key)) is int and session[key] == int(allowed), "Primitive experiment plan changed")
 
 
-def verify_primitive_menu(decision, prior, trace, deadlines, ordinal):
+def verify_primitive_menu(decision, prior, trace, deadlines, ordinal, *, timing=None):
     """Rebuild all permitted proposals, even if the producer dropped the whole comparison."""
     ids = sorted(set(prior["available_actions"]).intersection(range(1, 6)))
     level = prior["levels_completed"]
@@ -319,8 +327,12 @@ def verify_primitive_menu(decision, prior, trace, deadlines, ordinal):
     released = {aid for aid, paths in sweeps.items() if paths and all("contact" in p for p in paths)}
     eligible = set(scheduled) | released
     motions = motion_probes(*trace, [potential[aid] for aid in eligible])
-    presented = sorted(set(motions) | eligible.intersection(sweeps))
-    proof = dict(version=1, ordinal=ordinal, menu=ids, scheduled=scheduled, presented=presented)
+    offered = set(motions) | eligible.intersection(sweeps)
+    if timing is not None:
+        timing.update(temporal.opportunities(*trace, set(scheduled)-sweeps.keys()))
+        offered.update(timing)
+    presented = sorted(offered)
+    proof = dict(version=1 if timing is None else 2, ordinal=ordinal, menu=ids, scheduled=scheduled, presented=presented)
     require(encoded(proof) == encoded(decision.get("primitive_menu")), "Primitive opportunity or schedule missing")
     offers = [p for p in decision["task_arbitration"]["candidates"] if p["source"] == "intervention"]
     require(all(motion_offer(p) and p["action"] == {"id": p["action"]["id"]} for p in offers)
@@ -334,9 +346,10 @@ class OperatorMonitorAudit:
         self.rows = []
         self.deadlines = {}
         self.research = RegulationAudit()
+        self.temporal = Counter()
 
     def verify(self, session, decision, check, event, prior, response, required, baseline=None, *, trace=None,
-               domain_excluded=()):
+               domain_excluded=(), groups=None):
         version = session.get("operator_monitor_version", 0)
         enabled = session.get("response_operator_version", 0) >= 9
         require(type(version) is int and version == int(enabled), "Invalid operator monitor version")
@@ -362,8 +375,10 @@ class OperatorMonitorAudit:
                      and 6 not in prior["available_actions"]
                      and any(a in range(1, 6) for a in prior["available_actions"]))
         require(("primitive_menu" in decision) == primitive, "Unbound or missing primitive menu")
+        timing = {} if session.get("timing_probe_version") == 1 else None
         if primitive:
-            probes, sweeps = verify_primitive_menu(decision, prior, trace, self.deadlines, arb["service_index"])
+            probes, sweeps = verify_primitive_menu(decision, prior, trace, self.deadlines, arb["service_index"],
+                                                   timing=timing)
         else:
             probes = motion_probes(*trace, candidates) if explore else {}
             sweeps = (sweep_probes(*trace, candidates, forks=session["response_operator_version"] >= 30,
@@ -380,10 +395,14 @@ class OperatorMonitorAudit:
             require(("motion_probe" in p) == bool(motion) and encoded(motion) == encoded(p.get("motion_probe")),
                     "Motion probe lacks a reversible witness or changed its landing")
             wanted = probe(self.rows, event["before_ref"], p, context=context, sweeps=sweeps) if active else None
+            if timing and motion_offer(p) and (aid := p["action"]["id"]) in timing:
+                wanted = dict(version=5, history=rate([r for r in self.rows if r["command"][0] == aid]),
+                              timing=timing[aid])
             if active and session["response_operator_version"] >= 37:
                 wanted = check_release(p, wanted, self.deadlines, prior, arb["service_index"])
             require(("operator_probe" in p) == bool(wanted) and encoded(wanted) == encoded(p.get("operator_probe")),
                     "Detached operator probe, count or evidence")
+        temporal.verify_service(timing or {}, decision, check, event, prior, response, groups, self.temporal)
         if active and session["response_operator_version"] >= 27 and "candidates" in arb:
             verify_reconsideration(arb, check, event, prior, response, trace[0])
         comparison = arb.get("comparison") or {}

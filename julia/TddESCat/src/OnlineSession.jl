@@ -224,7 +224,7 @@ function receipt_dispatch_inputs(record, content, before, prediction, choice)
                  "history_prediction", "context_coverage", "click_binding_domain", "public_relation_task", "adopted_proofs",
                  "control_experiment_sources", "effect_choice_rechecks", "effect_control_alternatives",
                  "effect_control_primary", "window_preservation", "window_construction_request", "visual_preparation", "construction_use_lineage", "scoped_uses", "scoped_history",
-                 "abstract_query_obligations", "discovery_obligations", "discovery_offers", "query_batch", "receipt_dimensions", "response_operator", "timing_effects", "operator_judgment", "regulation_research", "observation_forecast", "member_forecast", "motion_priority", "isolated_probe")
+                 "abstract_query_obligations", "discovery_obligations", "discovery_offers", "query_batch", "receipt_dimensions", "response_operator", "timing_effects", "timing_experiment", "operator_judgment", "regulation_research", "observation_forecast", "member_forecast", "motion_priority", "isolated_probe")
     compact = content isa AbstractString
     chosen=(;choice.action,choice.source,choice.question,choice.control)
     hasproperty(choice,:receipt_goal) && (chosen=merge(chosen,(;choice.receipt_goal)))
@@ -1417,6 +1417,10 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
         if haskey(decision_record,"timing_effects")
             check_record["timing_effects"]=settle_timing_effects(decision_record["timing_effects"],
                 entry,resulting,after_regions.pattern,confirmations.seen)
+        end
+        if haskey(decision_record,"timing_experiment")
+            check_record["timing_experiment"]=settle_timing_experiment(decision_record["timing_experiment"],
+                resulting.event,after_regions.pattern,entry.observation,resulting.observation,confirmations.seen)
         end
         isnothing(regulation_test) || (check_record["regulation_test"]=regulation_test)
         if haskey(decision_record,"operator_judgment")

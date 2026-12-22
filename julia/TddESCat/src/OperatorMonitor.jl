@@ -158,21 +158,21 @@ primitive_probe_version(config,frozen)=Int(!frozen && !isnothing(config.planning
 
 # A menu without coordinates can still offer a measured landing or
 # intersection. Do not introduce extra votes for unmeasured primitives.
-function primitive_experiments(memory,monitor,obs,ranked,attempts,ordinal,trials,before,index)
+function primitive_experiments(memory,monitor,obs,ranked,attempts,ordinal,trials,before,index;timing=false)
     ids=sort!(unique(id for id in obs.available_actions if 1<=id<=5))
     ordinary=filter(r->r.action["id"] in ids,ranked)
     options=primitive_alternatives(memory,obs,ordinary,attempts,ordinal;ordinary_only=true)
     offered=sort!([p.action["id"] for p in options])
     delays=(;ranked=ordinary,schedule=memory.primitive_schedule,level=obs.levels_completed,ordinal)
-    bind_operator_probes!(options,monitor,before;trials,frame=last(obs.frames),index,delays,clicks=false)
+    bind_operator_probes!(options,monitor,before;trials,frame=last(obs.frames),index,delays,clicks=false,timing)
     filter!(p->hasproperty(p,:motion_probe) || (hasproperty(p,:operator_probe) &&
-        hasproperty(p.operator_probe,:sweeps)),options)
-    evidence=(;version=1,ordinal,menu=ids,scheduled=offered,
+        (hasproperty(p.operator_probe,:sweeps) || hasproperty(p.operator_probe,:timing))),options)
+    evidence=(;version=timing ? 2 : 1,ordinal,menu=ids,scheduled=offered,
         presented=sort!([p.action["id"] for p in options]))
     return (;options,evidence)
 end
 
-function bind_operator_probes!(offers,memory,before;trials=nothing,frame=nothing,index=nothing,delays=nothing,clicks=true)
+function bind_operator_probes!(offers,memory,before;trials=nothing,frame=nothing,index=nothing,delays=nothing,clicks=true,timing=false)
     eligible(p)=p.reason=="sample_action_alternative" && isnothing(p.goal) && 1<=p.action["id"]<=5
     if clicks && !isnothing(trials)
         bind_form_probes!(offers,trials,before,frame)
@@ -192,13 +192,18 @@ function bind_operator_probes!(offers,memory,before;trials=nothing,frame=nothing
         end
     end
     isempty(offered) && isempty(pending) && return
-    rows=clocks=frontiers=sweeps=nothing
+    rows=clocks=frontiers=sweeps=temporal=nothing
     if !isnothing(trials) && length(trials)>=2
         available=isempty(pending) ? offered : union(offered,keys(pending))
         prefix=response_sources(trials,before,(first(available),-1,-1);all_commands=true)
         rows=response_timeline(trials,prefix,index)
         current=response_index!(index,frame)
         sweeps=sweep_probes(rows,frame,current,available)
+        if timing && !clicks
+            # A timing comparison never releases a deferred primitive
+            # and never displaces an existing contact measurement.
+            temporal=timing_probes(rows,frame,current,setdiff(offered,keys(sweeps)))
+        end
         for id in sort!(collect(keys(pending)))
             haskey(sweeps,id) && all(s->hasproperty(s,:contact),sweeps[id]) || continue
             p=pending[id]
@@ -221,6 +226,11 @@ function bind_operator_probes!(offers,memory,before;trials=nothing,frame=nothing
                 (;repeats,due)=pending[id]
                 probe=merge(probe,(version=4,release=(;repeats,due,delays.ordinal)))
             end
+            offers[i]=merge(p,(operator_probe=probe,))
+            continue
+        end
+        if !isnothing(temporal) && haskey(temporal,id)
+            probe=(;version=5,history=monitor_rate(memory,before,id,""),timing=temporal[id])
             offers[i]=merge(p,(operator_probe=probe,))
             continue
         end
