@@ -169,6 +169,15 @@ def run_diagnostic(root, args, suite, out):
     withdrawal = getattr(args, "withdraw_click_sequence", None)
     motion = getattr(args, "withhold_motion_grant_sequence", None)
     regulation = getattr(args, "withhold_regulation_sequence", None)
+    priority = getattr(args, "withhold_motion_priority_sequence", None)
+    if priority is not None:
+        from scripts.v21_metered_motion import EXCLUSIONS, PRIORITY_MASK
+        execution = tomllib.loads(cfg.read_text())["execution"]
+        if (any(v is not None for v in (motion, scoped, withdrawal, regulation)) or EXCLUSIONS.intersection(execution)
+                or execution.get("frozen_evaluation") or type(priority) is not int or not 0 < priority < 2**63):
+            raise ValueError("Motion priority exclusion needs one bounded active intervention")
+        overrides[PRIORITY_MASK] = priority
+        lines.insert(lines.index("[execution]") + 1, f"{PRIORITY_MASK} = {priority}")
     if regulation is not None:
         from scripts.v21_metered_motion import EXCLUSIONS
         execution = tomllib.loads(cfg.read_text())["execution"]
@@ -13505,6 +13514,10 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
     if (type(source_route_version) is not int or source_route_version not in (0, 1)
             or source_route_version and (not deadline_enabled or closure_session.get("motion_experiment_version") != 2)):
         raise ValueError("Unsupported source comparison contract")
+    from scripts.v21_motion_priority import MotionPriorities, check_session as check_priority_session
+    check_priority_session(runtime_options if closure_tracked and (public / "agent.toml").is_file() else {},
+                           closure_session)
+    priority_reads = MotionPriorities(closure_session, scoped_audit)
     source_history = Fairness() if source_route_version else None
     source_evidence = Evidence() if source_route_version else None
     prepared_experiments={}
@@ -13705,6 +13718,10 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
             producer_audit.consume(decision, event, prior, response, raw_dispatch)
             registered_probe = raw_dispatch and "isolated_probe" in decision
             source_continuations = set()
+            if (type(decision.get("motion_priority_version", 0)) is not int
+                    or decision.get("motion_priority_version", 0) != priority_reads.version
+                    or ("motion_priority" in decision and (registered_probe or not priority_reads.version))):
+                raise ValueError("Unregistered motion priority intervention")
             if (type(decision.get("source_route_version", 0)) is not int
                     or decision.get("source_route_version", 0) != source_route_version
                     or ("source_replay" in (decision.get("task_arbitration") or {}) and
@@ -14320,7 +14337,8 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
                     projected_continuations.append(row)
                     source_continuations.add(row["question"])
             if source_history is not None:
-                source_history.consume(event, decision, check, source_evidence, source_continuations)
+                source_history.consume(event, decision, check, source_evidence, source_continuations,
+                                       motion_priority=priority_reads, prediction=prediction)
             from scripts.v21_goal_probability import check_offers as check_goal_probability_offers
             check_goal_probability_offers(closure_session, decision, prediction, event, prior, receipt, frontier_visits,
                                            control_groups, projected_refutations, preparation_before)
@@ -14729,6 +14747,7 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
         "binary_forecasts":binary_group_scores(v for rows in forecasts.values() for v in rows),
         "construction_uses":construction_uses,
         **({"scoped_uses": scoped_audit.report()} if closure_session.get("scoped_use_version", 0) >= 2 else {}),
+        **({"motion_priority": priority_reads.report()} if priority_reads.receipts or priority_reads.version else {}),
         **({"dispatch_inventory": inventory.report(closure_verdicts)} if inventory is not None else {}),
         **({"command_domains": command_domains.report(len(paths)-reset_count)} if command_domains is not None else {}),
         **({"phase_partitions": partitions} if closure_session.get("phase_partition_version", 0) else {}),
@@ -14777,7 +14796,7 @@ def same_public_projection(template, public, game, *, ordinary_cap=None, diagnos
     live = tomllib.loads((public / "agent.toml").read_text())
     if diagnostic_overrides:
         from scripts.v21_scoped_claims import valid_withdrawal
-        from scripts.v21_metered_motion import EXCLUSIONS, MASK
+        from scripts.v21_metered_motion import EXCLUSIONS, MASK, PRIORITY_MASK
         if len(EXCLUSIONS.intersection(diagnostic_overrides.keys() | expected["execution"].keys())) > 1:
             return False
         if type(ordinary_cap) is not int or ordinary_cap <= 0:
@@ -14787,7 +14806,7 @@ def same_public_projection(template, public, game, *, ordinary_cap=None, diagnos
                 return False
             if key == "julia_opt_level" and type(value) is int and value in range(4):
                 expected["execution"][key] = value
-            elif (key in ("withdraw_click_sequence", "withhold_regulation_sequence", MASK) and type(value) is int and 0 < value < 2**63
+            elif (key in ("withdraw_click_sequence", "withhold_regulation_sequence", MASK, PRIORITY_MASK) and type(value) is int and 0 < value < 2**63
                   and not expected["execution"].get("frozen_evaluation")):
                 expected["execution"][key] = value
             elif (key == "withdraw_scoped_use" and valid_withdrawal(value)
@@ -15011,6 +15030,8 @@ def summarize_capture(root, identity, result, public, audited):
         "dispatch_sources": audited["dispatch_sources"], "cross_level_revisions": audited["P45_confirmed_revisions"],
         "obligation_ledger": audited["P46_current_ledger"], "coverage": audited["action_parameter_reach"]}
 
+    if "motion_priority" in audited:
+        summary["motion_priority"] = audited["motion_priority"]
     if "member_concepts" in audited:
         summary["member_concepts"] = audited["member_concepts"]
     if "command_domains" in audited:
@@ -15083,6 +15104,8 @@ def main():
     small.add_argument("--withdraw-scoped-use", help="After confirmation, isolate only SEQUENCE/USE_ID from its later readers")
     small.add_argument("--withhold-regulation-sequence", type=int,
                        help="Exclude the later regulatory proposal on one public command sequence including resets")
+    small.add_argument("--withhold-motion-priority-sequence", type=int,
+                       help="Omit one verified service from first-encounter priority only, preserving the permission")
     small.add_argument("--withhold-motion-grant-sequence", type=int,
                        help="Exclude the metered permission earned by one confirmed sequence before offer generation")
     small.add_argument("--withdraw-click-sequence", type=int,

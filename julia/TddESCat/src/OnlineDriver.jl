@@ -1018,6 +1018,8 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
                 decision.groups;context,before_ref=rec.before_ref,required_endpoint=true),
             share_observations=observe_omissions && get(session_contract,"unclaimed_version",0)>=3,
             source_routes=!frozen && get(session_contract,"source_route_version",0)==1,
+            motion_priority=get(session_contract,"motion_priority_version",0)===1,
+            withhold_priority=get(session_contract,"withhold_motion_priority_sequence",nothing),
             scope_rotation_version,permutation_routes=!frozen && get(session_contract,"permutation_route_version",0)==1,
             coverage_service=coverage_service_version==1 && !frozen,experiment_deadline_version,spatial_start_version)
         arbitration = attach_phase_response(arbitration,phase_reader)
@@ -1578,6 +1580,7 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
                 union!(prediction.payload["event_reads"],arbitration.scientific_readers[id].reads)
             end
             union!(prediction.payload["event_reads"],arbitration.control_rank_reads)
+            isempty(arbitration.motion_priority) || (decision_record["motion_priority"]=arbitration.motion_priority)
             if !isempty(withheld_motions)
                 decision_record["withheld_motions"]=copy(withheld_motions)
                 for cut in withheld_motions

@@ -139,7 +139,8 @@ def check_metered_offer(offer, previous, reads, context, receipt):
 
 
 MASK = "withhold_motion_grant_sequence"
-EXCLUSIONS = frozenset((MASK, "withdraw_scoped_use", "withdraw_click_sequence", "withhold_regulation_sequence"))
+PRIORITY_MASK = "withhold_motion_priority_sequence"
+EXCLUSIONS = frozenset((MASK, PRIORITY_MASK, "withdraw_scoped_use", "withdraw_click_sequence", "withhold_regulation_sequence"))
 
 
 def check_motion_exclusion(execution, session):

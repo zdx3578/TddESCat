@@ -1542,6 +1542,17 @@ function cognitive_run_protocol(session,frozen)
     routes=get(session,"source_route_version",0)
     routes===0 || (routes===1 && !frozen && experiment==2) || error("Unknown proposal comparison protocol")
     routes>0 && (fields=merge(fields,(source_route_version=routes,)))
+    priority=get(session,"motion_priority_version",0)
+    priority===0 || (priority===1 && application==1 && routes==1) || error("Unknown motion priority protocol")
+    priority>0 && (fields=merge(fields,(motion_priority_version=priority,)))
+    if haskey(session,"withhold_motion_priority_sequence")
+        sequence=session["withhold_motion_priority_sequence"]
+        priority==1 && sequence isa Int && sequence>0 &&
+            !any(k->haskey(session,k),("withdraw_click_sequence","withdraw_scoped_use",
+                "withhold_motion_grant_sequence","withhold_regulation_sequence")) ||
+            error("Invalid motion priority exclusion protocol")
+        fields=merge(fields,(withhold_motion_priority_sequence=sequence,))
+    end
     observations=get(session,"unclaimed_version",0)
     observations isa Int && (observations in 0:2 || observations in 3:UNCLAIMED_VERSION && routes==1) ||
         error("Unknown observation companion protocol")
@@ -1603,6 +1614,9 @@ function checked_recovery_protocol(session,run,frozen)
         get(session,"unified_cognition_version",nothing)===1 || error("Missing unified cognition session")
     end
     expected=cognitive_run_protocol(session,frozen)
+    get(run,:motion_priority_version,0)===get(expected,:motion_priority_version,0) &&
+        get(run,:withhold_motion_priority_sequence,nothing)===get(expected,:withhold_motion_priority_sequence,nothing) ||
+        error("Missing or changed motion priority protocol")
     get(run,:motion_application_version,0)===get(expected,:motion_application_version,0) ||
         error("Missing or changed applied motion protocol")
     for (field,value) in pairs(expected)
@@ -1666,6 +1680,8 @@ function recover_session_watermarks!(store,sources,config,session,frozen)
                 error("Missing probability ticket")
             get(record,"motion_experiment_version",0)===get(protocol,:motion_experiment_version,0) ||
                 error("Missing return experiment ticket")
+            get(record,"motion_priority_version",0)===get(protocol,:motion_priority_version,0) ||
+                error("Missing motion priority ticket")
             get(record,"motion_application_version",0)===get(protocol,:motion_application_version,0) ||
                 error("Missing applied motion ticket")
             get(record,"source_route_version",0)===get(protocol,:source_route_version,0) ||

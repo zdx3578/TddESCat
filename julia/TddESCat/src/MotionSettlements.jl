@@ -158,6 +158,11 @@ function check_motion_ticket(record,ticket)
         error("Return experiment protocol changed in storage")
     get(record,"motion_application_version",0)===get(ticket.decision_record,"motion_application_version",0) ||
         error("Motion application protocol changed in storage")
+    get(record,"motion_priority_version",0)===get(ticket.decision_record,"motion_priority_version",0) &&
+        haskey(record,"motion_priority")==haskey(ticket.decision_record,"motion_priority") &&
+        response_digest(get(record,"motion_priority",nothing))==
+            response_digest(get(ticket.decision_record,"motion_priority",nothing)) ||
+        error("Motion priority owner changed in storage")
     version>=2 || return
     # Compare the original command's exact reader and payment to its one
     # contract owner. Do not copy all contracts into the compact decision.

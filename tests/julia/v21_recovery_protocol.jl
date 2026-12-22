@@ -18,6 +18,20 @@ using Test,TddESCat
         else
             @test T.cognitive_run_protocol(application,false).motion_application_version===1
         end
+        priority=merge(application,Dict("motion_priority_version"=>1,"source_route_version"=>1,
+            "withhold_motion_priority_sequence"=>8))
+        if frozen
+            @test_throws ErrorException T.cognitive_run_protocol(priority,true)
+        else
+            actual=T.cognitive_run_protocol(priority,false)
+            @test actual.motion_priority_version===1 && actual.withhold_motion_priority_sequence===8
+            for (key,value) in (("motion_priority_version",true),("source_route_version",0),
+                    ("motion_application_version",0),("withhold_motion_priority_sequence",true),
+                    ("withhold_motion_priority_sequence",0),("withhold_motion_grant_sequence",6),
+                    ("withhold_regulation_sequence",3),("withdraw_click_sequence",4))
+                @test_throws ErrorException T.cognitive_run_protocol(merge(priority,Dict(key=>value)),false)
+            end
+        end
         for (key,bad) in (("motion_application_version",true),("motion_application_version",2),
                           ("motion_experiment_version",1))
             @test_throws ErrorException T.cognitive_run_protocol(merge(application,Dict(key=>bad)),frozen)

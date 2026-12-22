@@ -67,6 +67,8 @@ function resume_session(config,public_dir)
             error("Cannot resume another count producer protocol")
         get(session,"dispatch_inventory_version",nothing)===1 || error("Cannot resume another command inventory")
         get(session,"goal_probability_version",nothing)===1 || error("Cannot resume another goal probability protocol")
+        get(session,"motion_priority_version",nothing)===(session["frozen"] ? 0 : 1) ||
+            error("Cannot resume another motion priority protocol")
         get(session,"motion_application_version",nothing)===(session["frozen"] ? 0 : 1) ||
             error("Cannot resume another applied motion protocol")
         get(session,"motion_experiment_version",nothing)===2 || error("Cannot resume another motion experiment protocol")
@@ -81,6 +83,8 @@ function resume_session(config,public_dir)
             error("Cannot resume a different relation receipt protocol")
         get(session,"withhold_regulation_sequence",nothing)===get(config.execution,"withhold_regulation_sequence",nothing) ||
             error("Cannot change a regulation exclusion on resume")
+        get(session,"withhold_motion_priority_sequence",nothing)===get(config.execution,"withhold_motion_priority_sequence",nothing) ||
+            error("Cannot change the motion priority exclusion on resume")
         get(session,"withhold_motion_grant_sequence",nothing)===get(config.execution,"withhold_motion_grant_sequence",nothing) ||
             error("Cannot change a motion grant exclusion on resume")
         get(session,"withdraw_click_sequence",nothing)===get(config.execution,"withdraw_click_sequence",nothing) ||
@@ -171,6 +175,8 @@ function capture(config, public_dir; supervised=false, collect_only=false)
         frozen && !isnothing(scoped_withdrawal) && error("Cannot withdraw scoped evidence during frozen evaluation")
         skip_study=get(config.execution,"withhold_regulation_sequence",nothing)
         frozen && !isnothing(skip_study) && error("Cannot withhold regulation during frozen evaluation")
+        deferred=get(config.execution,"withhold_motion_priority_sequence",nothing)
+        frozen && !isnothing(deferred) && error("Cannot withhold motion priority during frozen evaluation")
         withheld=get(config.execution,"withhold_motion_grant_sequence",nothing)
         frozen && !isnothing(withheld) && error("Cannot withhold motion grants during frozen evaluation")
         withdrawal=get(config.execution,"withdraw_click_sequence",nothing)
@@ -185,6 +191,7 @@ function capture(config, public_dir; supervised=false, collect_only=false)
             TddESCat.atomic_json(TddESCat.store_path(store,"learning","session.json"),Dict(
                 (isnothing(skip_study) ? () : ("withhold_regulation_sequence"=>skip_study,))...,
                 (isnothing(withheld) ? () : ("withhold_motion_grant_sequence"=>withheld,))...,
+                (isnothing(deferred) ? () : ("withhold_motion_priority_sequence"=>deferred,))...,
                 (isnothing(withdrawal) ? () : ("withdraw_click_sequence"=>withdrawal,))...,
                 (isnothing(scoped_withdrawal) ? () : ("withdraw_scoped_use"=>scoped_withdrawal,))...,
                 "slot_progress_sources"=>slot_sources,
@@ -232,7 +239,7 @@ function capture(config, public_dir; supervised=false, collect_only=false)
                 "distinction_cover_version"=>TddESCat.DISTINCTION_COVER_VERSION,
                 "numeric_history_version"=>TddESCat.NUMERIC_HISTORY_VERSION,
                 "session_execution_version"=>1,"dispatch_registration_version"=>1,"dispatch_inventory_version"=>1,"metered_motion_version"=>1,"motion_experiment_version"=>2,
-                "motion_application_version"=>fitted_counts,
+                "motion_application_version"=>fitted_counts,"motion_priority_version"=>fitted_counts,
                 "numeric_guard_cover_version"=>1,"count_expression_reads_version"=>1,"numeric_relevance_version"=>1,
                 "numeric_role_demand_version"=>1,"count_branch_demand_version"=>fitted_counts,"count_guard_plan_version"=>fitted_counts,"count_partition_version"=>fitted_counts,"scalar_work_version"=>2,"meter_activation_version"=>3,
                 "sequence_phase_dependency_version"=>1,"visual_preparation_version"=>2,"spatial_start_version"=>4,"stationary_opportunity_version"=>1,"scope_rotation_version"=>1,"literal_routing_version"=>1,"goal_batch_version"=>1,

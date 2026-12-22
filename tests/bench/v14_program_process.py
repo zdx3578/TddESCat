@@ -3237,7 +3237,7 @@ class Fairness:
                 blockers[question] = "endpoint_binding_or_models_unavailable"
         return blockers
 
-    def consume(self,event,decision,check,state,projected_continuations=()):
+    def consume(self,event,decision,check,state,projected_continuations=(),*,motion_priority=None,prediction=None):
         arb=decision.get("task_arbitration") or {}
         claims=decision.get("question_contracts")
         settlement=check.get("question_settlement") or {}
@@ -3253,6 +3253,7 @@ class Fairness:
         if confirmed:
             self.service_receipts.add(event["event_id"])
         if claims is None or "service_index" not in arb or "comparison_scope" not in arb["choice"]:
+            verify("motion_priority" not in decision, "A service priority was recorded outside a round")
             return
         candidates=arb.get("candidates",arb.get("ranking",[]))
         offers=[p for p in candidates if p["ready"]]
@@ -3318,9 +3319,13 @@ class Fairness:
             expected.update(p["question"] for p in offers if p["control"] and
                             (p.get("root_consequence") or {}).get("guaranteed") is not None and
                             p["root_consequence"]["guaranteed"] < arb["remaining_actions"])
+        from scripts.v21_motion_priority import priority_view
+        if motion_priority is not None:
+            motion_priority.observe(event, decision, prediction, self, continued)
+        scheduling = priority_view(self, decision)
         if decision.get("source_route_version") or "source_replay" in arb:
             from scripts.v21_source_routes import check_readers, check_source_routes
-            check_source_routes(arb, self, continued, enabled=decision.get("source_route_version") == 1)
+            check_source_routes(arb, scheduling, continued, enabled=decision.get("source_route_version") == 1)
             check_readers(decision)
         if decision.get("metered_motion_version") == 1:
             from scripts.v21_control_service import REVISIT
@@ -3330,7 +3335,7 @@ class Fairness:
                             or (p["control"] and "metered_offer" not in p)) for p in offers)):
                 continued.update(p["question"] for p in offers if p["control"] and p["reason"] == REVISIT
                                  and "metered_offer" in p and
-                                 (p["question"], p["control_use"]["scope"]) not in self.metered_dispatches)
+                                 (p["question"], p["control_use"]["scope"]) not in scheduling.metered_dispatches)
             from scripts.v21_motion_experiments import experiment_questions
             continued.update(experiment_questions(offers, decision.get("motion_experiment_version") in (1, 2),
                                                   expected, continued, visual, arb.get("history_continuations")))

@@ -183,7 +183,7 @@ using Test,TddESCat
     altered=deepcopy(samples)
     last(altered["r4"].frames)[8,11]=0x05
     @test phase(only(extra(5;data=altered)))===nothing
-    function decide(n,rows;idx=graph)
+    function decide(n,rows;idx=graph,priority=false,cut=nothing)
         id=n==6 ? 2 : 1
         site=(positions[n],1)
         next=site .+ (id==2 ? 2 : -2,0)
@@ -193,6 +193,7 @@ using Test,TddESCat
         return T.task_arbitration((action=action(id),reason="coverage"),alternative,nothing,nothing,nothing;
             program=false,continuing_contact=false,conditional=false,object_probes=false,service=T.ServiceRound(),
             control_index=idx,control_routing=true,spatial_services=rows,qualify_control_uses=true,
+            motion_priority=priority,withhold_priority=cut,
             control_collection=true,protect_opportunities=true,joint_service=true,compatible_service_votes=true,
             action_comparison=true,remaining_actions=8-n,science_scope=(before_ref="r$n",cutoff=n,context="c"))
     end
@@ -368,6 +369,52 @@ using Test,TddESCat
     @test T.preferred_motion_method(later(applying))=="same_site"
     applied_graph=T.unpack_cognition(T.parse_json(T.JSON.json(T.pack_cognition(applying))))
     motion_owner=T.scoped_receipt(applied_graph,"r8")
+    # Only the single service can change its first-use priority. The
+    # reversible motion, authorization and actual payment remain identical.
+    fresh=only(decide(7,restored_offers;idx=resumed,priority=true).motion_priority)
+    @test fresh.first && fresh.status==:fresh && !fresh.withheld
+    function priority(idx,excluded)
+        T.motion_priority_read(idx,issued.question,issued.scope,issued.return_receipt,excluded)
+    end
+    prior=priority(applying,nothing)
+    @test !prior.first && !prior.withheld && prior.status==:supported
+    @test prior==priority(applying,7)==priority(applied_graph,nothing)
+    @test only(prior.issued).event=="r8" && only(prior.issued).id==paid_application.control
+    cut=priority(applied_graph,8)
+    @test cut.first && cut.withheld && cut==merge(prior,(withheld=true,first=true))
+    @test prior==priority(applied_graph,nothing)
+    @test T.first_metered_encounter(applied_graph,revisit.choice,Dict((issued.question,issued.scope)=>cut))
+    @test !T.first_metered_encounter(applied_graph,revisit.choice,Dict((issued.question,issued.scope)=>prior))
+    @test !T.first_metered_encounter(applied_graph,revisit.choice,nothing)
+    priority_record=Dict{String,Any}("motion_priority_version"=>1,"motion_priority"=>[cut])
+    @test isnothing(T.check_motion_priority(applied_graph,priority_record,8))
+    priority_ticket=(;decision_record=deepcopy(priority_record))
+    @test isnothing(T.check_motion_ticket(priority_record,priority_ticket))
+    for wrong in (Dict("motion_priority_version"=>1),Dict("motion_priority"=>[cut]),
+                  merge(priority_record,Dict("motion_priority"=>[prior])))
+        @test_throws ErrorException T.check_motion_ticket(wrong,priority_ticket)
+    end
+    following=decide(7,restored_offers;idx=applied_graph,priority=true)
+    excluded=decide(7,restored_offers;idx=applied_graph,priority=true,cut=8)
+    @test only(following.motion_priority)==prior && only(excluded.motion_priority)==cut
+    @test following.candidates==excluded.candidates
+    @test issued.question ∉ following.branch_continuations && issued.question in excluded.branch_continuations
+    @test excluded.choice.action==revisit.choice.action
+    @test "r8" in following.control_rank_reads && following.control_rank_reads==excluded.control_rank_reads
+    @test prior==priority(applied_graph,nothing)
+    @test_throws ErrorException T.check_motion_priority(applied_graph,priority_record,nothing)
+    @test_throws ErrorException T.check_motion_priority(applied_graph,
+        merge(priority_record,Dict("motion_priority"=>[cut,cut])),8)
+    removed_prior=deepcopy(applied_graph)
+    T.invalidate_dependents!(removed_prior,[only(prior.issued).id])
+    left=priority(removed_prior,8)
+    @test !left.first && !left.withheld && left.status==:unresolved
+    @test all(r->T.motion_method_read(removed_prior,r.scope,8).groups==1,application.rows)
+    @test_throws ErrorException T.check_motion_priority(removed_prior,priority_record,8)
+    if haskey(ENV,"TDDE_MOTION_PRIORITY")
+        write(ENV["TDDE_MOTION_PRIORITY"],T.JSON.json((;fresh,prior,cut,left,applied=applied.result,
+            offer=revisit.choice,blocked=only(prior.issued).id)))
+    end
     reverify()=T.verify_application_evidence(applied_graph,motion_owner,T.parse_json(T.JSON.json(applied.decision)),
         rows["r8"],(event=rows["r7"],observation=samples["r7"]),(observation=samples["r8"],))
     @test isnothing(reverify())

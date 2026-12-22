@@ -224,7 +224,7 @@ function receipt_dispatch_inputs(record, content, before, prediction, choice)
                  "history_prediction", "context_coverage", "click_binding_domain", "public_relation_task", "adopted_proofs",
                  "control_experiment_sources", "effect_choice_rechecks", "effect_control_alternatives",
                  "effect_control_primary", "window_preservation", "window_construction_request", "visual_preparation", "construction_use_lineage", "scoped_uses", "scoped_history",
-                 "abstract_query_obligations", "discovery_obligations", "discovery_offers", "query_batch", "receipt_dimensions", "response_operator", "operator_judgment", "regulation_research", "observation_forecast", "member_forecast", "isolated_probe")
+                 "abstract_query_obligations", "discovery_obligations", "discovery_offers", "query_batch", "receipt_dimensions", "response_operator", "operator_judgment", "regulation_research", "observation_forecast", "member_forecast", "motion_priority", "isolated_probe")
     compact = content isa AbstractString
     chosen=(;choice.action,choice.source,choice.question,choice.control)
     hasproperty(choice,:receipt_goal) && (chosen=merge(chosen,(;choice.receipt_goal)))
@@ -1900,7 +1900,7 @@ const DISPATCH_SELECTORS=(
     "spatial_replication_version","control_object_proof_version","history_input_carrier_version",
     "history_projection_version","receipt_endpoint_reuse_version","dispatch_registration_version","dispatch_inventory_version","metered_motion_version",
     "goal_probability_version","motion_experiment_version","source_route_version","regulation_experiment_version")
-const LEARNING_SELECTORS=("motion_application_version","unclaimed_version","phase_partition_version","recursive_discovery_version","control_components_version",
+const LEARNING_SELECTORS=("motion_application_version","motion_priority_version","unclaimed_version","phase_partition_version","recursive_discovery_version","control_components_version",
     "coverage_predecessor_version","action_domain_coverage_version","family_audit_version")
 
 function register_dispatch!(record,session,frozen;unfinished=nothing)
@@ -2044,12 +2044,13 @@ end
 
 # The sealed arbitration is the sole contract owner in a compact ticket.
 # Both restored and ordinary dispatch must use the same checked objects.
-function check_dispatch_permissions(index,ticket,action,before;obs=nothing,known=())
+function check_dispatch_permissions(index,ticket,action,before;obs=nothing,known=(),withhold_priority=nothing)
     arbitration=ticket.arbitration
     check_served_contracts(arbitration.served,arbitration.contracts,action,before)
     record=ticket.decision_record
     get(record,"scoped_use_version",0)>=2 && check_scoped_permission(index,record,arbitration.contracts)
     get(record,"unclaimed_version",0)>=4 && check_role_permissions(index,arbitration.contracts)
+    check_motion_priority(index,record,withhold_priority)
     check_member_permissions(index,record,action,before;obs,known)
     return nothing
 end
@@ -2077,7 +2078,8 @@ function dispatch_cognitive_action!(rec,entry,state,ticket,prediction,config,res
             error("An isolated action would interrupt a continuation")
     end
     check_dispatch_permissions(state.knowledge.dependencies,ticket,action,entry.event["event_id"];
-        obs=entry.observation,known=keys(state.knowledge.role_language))
+        obs=entry.observation,known=keys(state.knowledge.role_language),
+        withhold_priority=get(config.execution,"withhold_motion_priority_sequence",nothing))
     offer=get(ticket.decision_record,"goal_offer",nothing)
     if !isnothing(offer) && !isnothing(offer.offer) && get(ticket.decision_record,"scoped_use_version",0)>=3
         offer.link.event==rec.before_ref && isnothing(blocked_goal_reason(state.knowledge.dependencies,rec.before_ref)) ||

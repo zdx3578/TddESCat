@@ -694,7 +694,7 @@ end
 # Reconstruct eligibility from the prior receipt. No priority, service
 # exception, deadline or branch of the paid round may carry across.
 function service_domain(available,service,endpoint_pending,protect_opportunities,remaining_actions,
-                        projected_predecessor,control_index)
+                        projected_predecessor,control_index;priorities=nothing)
     questions=Set(p.question for p in available)
     active=intersect(questions,service.remaining)
     fresh = isempty(active)
@@ -757,7 +757,7 @@ function service_domain(available,service,endpoint_pending,protect_opportunities
                 p.control && !hasproperty(p,:metered_offer)),available)
         for p in available
             p.control && hasproperty(p,:metered_offer) && p.reason==REVISIT_SPATIAL_CONTROL || continue
-            isnothing(current_scoped_claim(control_index,control_service_scope(p.question,p.control_use.scope))) || continue
+            first_metered_encounter(control_index,p,priorities) || continue
             push!(branch_continuations,p.question)
             push!(round_ready,p.question)
         end
@@ -810,7 +810,7 @@ end
 function task_arbitration(item,spatial,intervention,relation,experiment;
                           program,continuing_contact,conditional,object_probes,policy=nothing,
                           continuing_policy=false,policy_yield=false,frontier=nothing,confirmation=nothing,
-                          program_offers=(),goal_offers=(),
+                          program_offers=(),goal_offers=(),motion_priority=false,withhold_priority=nothing,
                           comparison=nothing,endpoint=nothing,contrast=nothing,circuit=nothing,open_questions=(),repair_offers=(),
                           distinguish_outputs=nothing,
                           service=ServiceRound(),qualify=_->true,assess_use=qualify,evidence_frame=nothing,
@@ -974,6 +974,7 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
     ticket_key(p) = (p.question,action_key(p.action))
     control_tickets=Dict{Tuple{String,PublicActionKey},NamedTuple}()
     control_rank_reads=Set{String}()
+    prior_services=Dict{Tuple{String,String},NamedTuple}()
     previews=Dict{PublicActionKey,Any}()
     preview(action)=get!(() -> endpoint_preview(action),previews,action_key(action))
     function bind_control_use(use,refutation=control_refutation(control_index,use);item=nothing,origin=nothing)
@@ -1011,6 +1012,11 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
             if hasproperty(use,:return_receipt)
                 union!(control_rank_reads,[use.return_receipt.previous,use.return_receipt.event])
                 p=merge(p,(;use.return_receipt))
+                if motion_priority && p.reason==REVISIT_SPATIAL_CONTROL && p.ready && p.control
+                    priority=motion_priority_read(control_index,p.question,use.scope,use.return_receipt,withhold_priority)
+                    get!(prior_services,(p.question,use.scope),priority)==priority || error("Different priority aliases")
+                    union!(control_rank_reads,(f.event for f in priority.issued))
+                end
             end
             use=Base.structdiff(use,(metered_proof=nothing,))
         end
@@ -1460,7 +1466,7 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
     blocked=sort!(collect(union(setdiff(service.remaining,questions,retired_controls),keys(endpoint_blocked),
         keys(control_blocked),keys(repair_blocked))))
     domain(offers)=service_domain(offers,service,endpoint_pending,protect_opportunities,remaining_actions,
-                                  projected_predecessor,control_index)
+                                  projected_predecessor,control_index;priorities=prior_services)
     primary=domain(available)
     (;fresh,round_ready,history_starts,history_continuations,visual_continuations,branch_continuations)=primary
     service_index=length(service.receipts)
@@ -1652,6 +1658,7 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
         history_starts=sort!(collect(history_starts)),history_review,history_wait,history_release,permutation_route,shared_context_questions,shared_role_controls,observation_companions,
         blocked,endpoint_blocked,control_blocked,retired_controls=sort!(collect(retired_controls)),
         control_rank_reads=sort!(collect(control_rank_reads)),program_binding_offers,
+        motion_priority=sort!(collect(values(prior_services));by=r->(r.reader,r.target)),
         served,scientific_questions,scientific_readers,
         literal_routes,literal_comparisons=Dict(k=>v for (k,v) in literal_evaluations if !isnothing(v)),action_comparison_report,planning_proofs,
         control_use=get(get(control_tickets,ticket_key(choice),(;)),:use,nothing),control_offers,
