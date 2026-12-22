@@ -1,0 +1,6 @@
+# Candidate generation parameters. No prediction or execution permission.
+[symbols]
+version = 1
+dimensions = 128
+generator = "sha256-big-endian-u32-phase-v1"
+tie_tolerance = 1.0e-10

@@ -2422,7 +2422,8 @@ function compose_guard_conditions!(candidates,generated_by,signature,operands,co
 end
 
 function construct_relation(examples;index=AssociationIndex(),registered=false,operands=(),port=1,methods=nothing,
-                            local_sources=nothing,published_only=false,guard_scope=nothing,search_history=nothing,joint_work=nothing)
+                            local_sources=nothing,published_only=false,guard_scope=nothing,search_history=nothing,joint_work=nothing,
+                            role_proposal=nothing)
     isempty(examples) && return nothing
     recalled = if isnothing(local_sources)
         registered || foreach(example->index_association!(index,example),examples)
@@ -2433,6 +2434,7 @@ function construct_relation(examples;index=AssociationIndex(),registered=false,o
     else
         local_sources
     end
+    isnothing(role_proposal) || (recalled=apply_role_proposal(recalled,role_proposal))
     any(entry->entry.verdict == proven,recalled) || return nothing
     meter=isnothing(methods) || isnothing(OPERATION_RECEIPTS[]) ? nothing : guard_cost_meter()
     method_groups=eligible_guard_methods(methods,recalled)

@@ -104,7 +104,7 @@ function rebinding_comparison(a,b)
     end
 end
 
-function transfer_proposal(library,role,code)
+function transfer_proposal(library,role,code;proposal=nothing,inspection=nothing)
     plan=transfer_plan(library,role.key)
     rows=get(library.rows,role.key,())
     if !isempty(rows)
@@ -123,7 +123,12 @@ function transfer_proposal(library,role,code)
     comparisons=map(1:6) do axis
         [compare_dimension_scopes(v,role.axes[axis]).relation for v in plan.classes[axis].values]
     end
-    for (position,i) in enumerate(plan.observed)
+    positions=isnothing(proposal) ? eachindex(plan.observed) : proposal.order
+    if !isnothing(proposal)
+        isperm(positions) && length(positions)==length(plan.observed) || error("Lost a transfer candidate")
+    end
+    for position in positions
+        i=plan.observed[position]
         relations=ntuple(k->comparisons[k][plan.classes[k].index[position]],6)
         signatures[relations]=get(signatures,relations,0)+1
         all(==(:equivalent),relations) && push!(exact,i)
@@ -132,6 +137,17 @@ function transfer_proposal(library,role,code)
         for (j,key) in enumerate(plan.selected)
             all(k->relations[k]==:equivalent,key) && push!(groups[j],i)
         end
+    end
+    if !isnothing(inspection)
+        firsts=Set(first(g) for g in groups if !isempty(g))
+        inspection[]=(;first_joint=isempty(compatible) ? nothing : first(compatible),
+            first_projection=findfirst(k->plan.observed[k] in firsts,positions),
+            first_eligible=findfirst(k->plan.observed[k] in compatible,positions))
+    end
+    if !isnothing(proposal)
+        sort!(exact)
+        sort!(compatible)
+        foreach(sort!,groups)
     end
     subjects=sort!(collect(signatures);by=first)
     counts=[(;axes=collect(keys),n) for (keys,n) in subjects]
