@@ -225,7 +225,14 @@ scheduler. History advances only after a successful decision write.
 function count_reader_receipt(plan,calls)
     calls==0 && return nothing
     c=only(plan.steps)
-    return (;capability_description(c)...,c.meaning,calls)
+    # This exact value is both written to the public decision and hashed
+    # in memory after the write. Keep symbols and implementation types out
+    # of the signed material without widening the canonical value domain.
+    contract=c.meaning::CapabilityMeaning
+    fields=fieldnames(CapabilityMeaning)
+    meaning=NamedTuple{fields}(map(k->String(getfield(contract,k)),fields))
+    return (;name=String(c.name),c.version,inputs=map(String,c.inputs),output=String(c.output),
+        kind=String(c.kind),effect=String(c.effect),meaning,calls)
 end
 
 function settle_computation_plan!(decision)

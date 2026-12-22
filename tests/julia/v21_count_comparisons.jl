@@ -43,6 +43,19 @@ using TddESCat, Test, JSON
         @test work==stamp && length(data.definitions)==2 && isempty(memo.planner.history)
         @test T.settle_computation_plan!(d)===first
         @test isnothing(first.ledger.comparison.equivalent)
+        # Production writes the decision before recording the physical plan.
+        # The live typed receipt and its persisted form must seal identically.
+        T.record_count_plan!(d)
+        @test memo.planner.committed["request"]==T.semantic_hash(T.parse_json(JSON.json(first.ledger)))
+        @test length(only(values(memo.planner.history)))==1
+        T.record_count_plan!(d)
+        @test length(only(values(memo.planner.history)))==1
+        schedule=first.ledger.capabilities.schedule
+        caps=merge(first.ledger.capabilities,(schedule=merge(schedule,(calls=schedule.calls+1,)),))
+        d["count_settlement"]=merge(first,(ledger=merge(first.ledger,(capabilities=caps,)),))
+        @test_throws ErrorException T.record_count_plan!(d)
+        @test length(only(values(memo.planner.history)))==1
+        d["count_settlement"]=first
         if haskey(ENV,"TDDE_COUNT_CASE")
             write(ENV["TDDE_COUNT_CASE"],JSON.json(d))
         end
