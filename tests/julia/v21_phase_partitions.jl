@@ -37,6 +37,29 @@ using Test,TddESCat
         T.partition_role_candidates(before.observation,e.observation,regions,"b";prior=before,entry=e,isolated)
     end
     roles=candidates(current)
+    # Shared storage is not permission to count whole outlines for a
+    # partition. A later published shape with that outline must still wake.
+    frontier=T.ScalarFrontier()
+    template=first(values(roles)).template
+    shape=(;template,parent="explicit",port=1,reads=["b","a"])
+    definition="definition-role/explicit/"*T.semantic_hash([1,template])
+    another="definition-role/later/"*T.semantic_hash([1,template])
+    language=copy(roles)
+    for deduplicate in (false,true)
+        Base.ScopedValues.with(T.NUMERIC_RELEVANCE=>deduplicate) do
+            @test !T.needs_numeric_roles(frontier,roles)
+            @test isempty(T.additional_numeric_roles(frontier.role_language,roles;deduplicate))
+            mixed=merge(language,Dict(definition=>shape,another=>merge(shape,(;parent="later",))))
+            @test T.needs_numeric_roles(frontier,mixed)
+            admitted=T.additional_numeric_roles(frontier.role_language,mixed;deduplicate)
+            @test Set(keys(admitted))==Set(deduplicate ? [definition] : [definition,another])
+            @test admitted[definition]==shape
+            @test T.additional_numeric_roles(admitted,mixed;deduplicate)==Dict()
+            @test all(n->!T.numeric_role_definition(n,merge(roles[n],(;parent="unrelated"))),keys(roles))
+            @test all(n->haskey(mixed,n),keys(roles))
+        end
+    end
+    @test roles==language
     rows=T.partition_role_receipt(roles)
     @test length(rows)==2 && all(r->length(r.members)==3,rows)
     @test all(r->!hasproperty(r.witness,:point) && r.witness.evidence.origin=="command",rows)

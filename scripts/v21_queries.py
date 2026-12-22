@@ -308,8 +308,12 @@ def _check_quantity_dependencies(effect):
     for branch in effect["branches"]:
         expr = branch["expression"]
         names = [*expr["ports"], *(name for name, _ in expr["guard"])]
+        require(all(isinstance(name, str) and not name.startswith("partition-role/")
+                    and (not name.startswith("definition-role/") or name in language) for name in names),
+                "Quantity expression needs a published definition")
         roles = [language[name] for name in names if name in language]
-        require(branch["definitions"] == list(dict.fromkeys(role["parent"] for role in roles))
+        require(all(isinstance(role.get("parent"), str) and "members" not in role for role in roles)
+                and branch["definitions"] == list(dict.fromkeys(role["parent"] for role in roles))
                 and all(set(role["reads"]) <= set(branch["reads"]) for role in roles),
                 "Quantity expression lost a role or its provenance")
         required.update(branch["reads"])

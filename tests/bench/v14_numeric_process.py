@@ -134,6 +134,18 @@ def numeric_port_role(scope, frame, groups):
     return dict(kind=family,instance=scope["instance"],support=support,template=template)
 
 
+def numeric_role_template(name, role):
+    if (not isinstance(role, dict) or "members" in role or not isinstance(role.get("parent"), str)
+            or not role["parent"] or type(role.get("port")) is not int or role["port"] < 1
+            or not role.get("template")):
+        raise ValueError("Numeric input lacks a published whole-component role")
+    template = tuple(map(tuple, role["template"]))
+    expected = "definition-role/" + role["parent"] + "/" + digest([role["port"], template])
+    if name != expected:
+        raise ValueError("Published source role refers to different geometry")
+    return template
+
+
 def read_state(scope, frame, groups, action, previous_action):
     v, members = scoped_read(scope, frame, groups)
     features = {"command": action["id"], "role-members": len(members)}
@@ -170,10 +182,7 @@ def read_state(scope, frame, groups, action, previous_action):
     if language and not isinstance(groups, ComponentIndex):
         groups = ComponentIndex(groups)
     for name, role in language.items():
-        template = tuple(map(tuple, role["template"]))
-        expected = "definition-role/" + role["parent"] + "/" + digest([role["port"], template])
-        if name != expected:
-            raise ValueError("Published source role refers to different geometry")
+        template = numeric_role_template(name, role)
         features[name] = len(groups.matching(template))
         if scope["family"] == "count":
             slots[name] = features[name]

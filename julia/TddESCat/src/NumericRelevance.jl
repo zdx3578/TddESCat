@@ -118,25 +118,41 @@ function wake_role_seeds!(f,row,new_slots)
     return emitted
 end
 
+# The shared vocabulary also holds partitions. Their output is a set of
+# member offsets in a parent support. Counting complete components with
+# the same outline would silently replace that question with another one.
+# A scalar may consume only the published pre-action support definition.
+function numeric_role_definition(name,role)
+    (hasproperty(role,:members) || startswith(name,"partition-role/")) && return false
+    parent=get(role,:parent,nothing)
+    port=get(role,:port,nothing)
+    return parent isa AbstractString && !isempty(parent) && strict_integer(port) && port>0 &&
+        hasproperty(role,:template) && !isempty(role.template)
+end
+
 # bound_numeric_state reads an integer by exact shape_template equality.
 # Equal templates therefore denote one observable on *every* frame. Equal
 # counts in past frames alone never authorize this reduction. Keep the first
 # owner already used by the frontier and never inherit another owner's proof.
-function additional_numeric_roles(existing,language)
+function additional_numeric_roles(existing,language;deduplicate=true)
     additions=Dict{String,NamedTuple}()
     isnothing(language) && return additions
     templates=Set{MotionShape}()
-    for role in values(existing)
-        hasproperty(role,:template) && !isempty(role.template) && push!(templates,role.template)
+    if deduplicate
+        for (name,role) in existing
+            numeric_role_definition(name,role) && push!(templates,role.template)
+        end
     end
-    for name in sort!(collect(keys(language)))
+    names=deduplicate ? sort!(collect(keys(language))) : keys(language)
+    for name in names
         role=language[name]
+        numeric_role_definition(name,role) || continue
         if haskey(existing,name)
-            get(existing[name],:template,nothing)==get(role,:template,nothing) ||
-                error("A numeric role changed its shape without a revision")
+            role_signature(existing[name])==role_signature(role) ||
+                error("A numeric role changed its definition without a revision")
             continue
         end
-        if hasproperty(role,:template) && !isempty(role.template)
+        if deduplicate
             role.template in templates && continue
             push!(templates,role.template)
         end
@@ -148,7 +164,7 @@ end
 function needs_numeric_roles(f,language)
     isempty(language) && return false
     NUMERIC_RELEVANCE[] && return !isempty(additional_numeric_roles(f.role_language,language))
-    return length(f.role_language)<length(language)
+    return any(numeric_role_definition(name,role) && !haskey(f.role_language,name) for (name,role) in language)
 end
 
 # A predicate must have a readable contrast. Missing values are not zero.

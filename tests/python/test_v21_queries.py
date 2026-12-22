@@ -4,6 +4,7 @@ import json
 import unittest
 
 from scripts.v21_queries import check_protocol, historical
+from tests.bench.v14_numeric_process import digest, numeric_role_template
 
 
 class BlockedQueries(unittest.TestCase):
@@ -11,6 +12,17 @@ class BlockedQueries(unittest.TestCase):
         root = Path(__file__).resolve().parents[2]
         source, = (root / "docs/changelog").glob("2026-12-17-V20*/验收/ls20-bindings.json")
         self.archive = json.loads(source.read_bytes())
+
+    def test_outline_does_not_publish_a_partition(self):
+        template = [[0, 0, 4], [1, 0, 4]]
+        original = dict(parent="schema", port=2, template=template)
+        name = "definition-role/schema/" + digest([2, template])
+        self.assertEqual(numeric_role_template(name, original), ((0, 0, 4), (1, 0, 4)))
+        part = dict(template=template, members=[[0, 0]], witness={"event": "split"})
+        for key, data in ((name, part), (name, dict(original, **part)), (name, dict(original, port=True)),
+                          (name, dict(original, port=1)), ("partition-role/example", original)):
+            with self.subTest(key=key, data=data), self.assertRaises(ValueError):
+                numeric_role_template(key, data)
 
     def test_first_binding_wakes_original_consumers(self):
         result = historical(self.archive)

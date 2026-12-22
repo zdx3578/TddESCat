@@ -501,8 +501,8 @@ function refine_measurement_scope(rule,trials;work=1,language=nothing)
     action=trials[source].action
     refined=map(rule.effects) do model
         isnothing(model.numeric) && return model
-        extension=NUMERIC_RELEVANCE[] ? additional_numeric_roles(model.numeric.role_language,language) : language
-        expanded=!isnothing(extension) && any(id->!haskey(model.numeric.role_language,id),keys(extension))
+        extension=additional_numeric_roles(model.numeric.role_language,language;deduplicate=NUMERIC_RELEVANCE[])
+        expanded=!isempty(extension)
         backfill=Set{String}()
         pending=filter(trials) do trial
             trial.action["id"]==action["id"] || return false
