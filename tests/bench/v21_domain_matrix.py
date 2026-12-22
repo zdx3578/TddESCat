@@ -141,21 +141,28 @@ def matrix(groups):
              for k in ("supported", "refuted", "abstained")}
     separate = defaultdict(list)
     opportunities = Counter()
+    population = Counter()
     for index, group in enumerate(groups):
         for row in group["events"]:
             key = [index, row["step"]]
+            if "julia_pair" in row:
+                group_name = (row["domain_probe"] or {}).get("opportunity", "legacy")
+                population[group_name] += 1
+                if row["julia_pair"]:
+                    population["julia_pairs"] += 1
             if row.get("separate"):
                 separate[row["separate"]].append(key)
                 continue
             cells[row["without"]][row["enabled"]].append(key)
             opportunities[row["opportunity"]] += 1
-    return dict(cells=cells, separate=dict(separate), opportunities=dict(opportunities))
+    return dict(cells=cells, separate=dict(separate), opportunities=dict(opportunities),
+                population=dict(population))
 
 
-def audit_capture(public, batch, limit, *, reviews=False):
+def audit_capture(public, batch, limit, *, reviews=False, legacy_domain_log=False):
     source = capture(public)
     pairs, events = [], []
-    verify(public, batch, limit, reviews=reviews, domain_pairs=pairs)
+    verify(public, batch, limit, reviews=reviews, domain_pairs=pairs, legacy_domain_log=legacy_domain_log)
     require(len(pairs) == len(batch), "No domain switch in this replay")
     for step, segment, event, prior, response, decision, _ in confirmed(public, limit):
         if not decision:
@@ -177,7 +184,9 @@ def audit_capture(public, batch, limit, *, reviews=False):
         eligible = (cmd[0] == 6 and not prediction["sources"] and prediction["phase"] is None
                     and prediction["parts"] and all(p["kind"] == "clock" for p in prediction["parts"]))
         opportunity = "explained" if "domain" in prediction else "no_explanation" if eligible else "not_applicable"
+        probe = row.get("domain_probe")
         events.append(dict(step=step, segment=segment, event=event["event_id"], before=before, command=cmd,
+                           domain_probe=probe, julia_pair=row["domain_removed"] is not None,
                            response=event["response_blob"], dispatch=event["dispatch"], replay=version, separate=separate,
                            opportunity=opportunity, **paired(old, prediction, original, new)))
     return dict(source=source, events=events)
@@ -187,6 +196,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--reviews", action="store_true")
     parser.add_argument("--replay", type=Path)
+    parser.add_argument("--legacy-domain-log", action="store_true")
     parser.add_argument("--limit", type=int, required=True)
     parser.add_argument("public", type=Path, nargs="+")
     args = parser.parse_args()
@@ -195,7 +205,8 @@ def main():
         for line in args.replay.read_text().splitlines():
             row = json.loads(line)
             rows[row["game"]].append(row)
-        groups = [audit_capture(p, take_capture(rows, p, args.limit), args.limit, reviews=args.reviews)
+        groups = [audit_capture(p, take_capture(rows, p, args.limit), args.limit, reviews=args.reviews,
+                                legacy_domain_log=args.legacy_domain_log)
                   for p in args.public]
         require(not rows, "Unverified games")
         print(json.dumps(dict(mode="paid_command_replay", groups=groups, **matrix(groups))))

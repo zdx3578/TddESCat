@@ -74,7 +74,40 @@ def protected_order_pair(live, disabled, counts):
                     counts["next_training_" + ("lower" if outcome < 0 else "equal" if outcome == 0 else "higher")] += 1
 
 
-def verify(public, rows, last_command, *, reviews=False, domain_pairs=None):
+def domain_opportunity(history, action):
+    if action["id"] != 6:
+        return "other"
+    key = (6, action["x"], action["y"])
+    return "repeat" if any(item[1] == key for item in history) else "fresh"
+
+
+def verify_domain_probe(row, opportunity, original, outcome, counts, *, legacy=False):
+    """Reconstruct enrolment even when neither arm produced an explanation."""
+    prediction = row["prediction"]
+    explained = "domain" in prediction
+    fresh = opportunity == "fresh"
+    require(not explained or fresh, "Domain explanation outside the eligible prefix")
+    if legacy:
+        require("domain_probe" not in row and prediction["version"] <= 47, "Not a legacy domain capture")
+        counts["legacy_domain_log"] += 1
+        enrolled = explained
+    else:
+        expected = dict(version=2, opportunity=opportunity,
+                        original={k: original[k] for k in ("scope", "status")} if fresh else None)
+        require(encoded(row.get("domain_probe")) == encoded(expected), "Changed domain opportunity or scope")
+        enrolled = fresh
+    require("domain_removed" in row and encoded(outcome if enrolled else None) == encoded(row["domain_removed"]),
+            "Invalid click domain ablation")
+    if enrolled:
+        counts["domain_fresh"] += 1
+        if explained:
+            counts["domain_" + prediction["domain"]["reason"]] += 1
+        else:
+            counts["domain_no_proof"] += 1
+        counts["without_domain_" + outcome["status"] + "_to_" + row["check"]["status"]] += 1
+
+
+def verify(public, rows, last_command, *, reviews=False, domain_pairs=None, legacy_domain_log=False):
     require(last_command > 0 and rows, "No replay receipts")
     game = load(public / "arc-source.json")["game_id"]
     history = OperatorAudit()
@@ -85,6 +118,7 @@ def verify(public, rows, last_command, *, reviews=False, domain_pairs=None):
         if event["sequence"] > last_command:
             break
         require(event["before_ref"] == ref and event["completion"] == "confirmed", "Changed prefix")
+        opportunity = domain_opportunity(history.history, event["action"])
         ref = event["event_id"]
         blob = event["response_blob"]
         response = load(public / "blobs" / blob, blob)
@@ -174,17 +208,13 @@ def verify(public, rows, last_command, *, reviews=False, domain_pairs=None):
                 counts["without_placement_" + baseline["status"] + "_to_" + row["check"]["status"]] += 1
             require(encoded(baseline) == encoded(row["placement_removed"]), "Invalid placement ablation")
         if prediction["version"] >= 42:
-            baseline = None
-            if domain_pairs is not None or "domain" in prediction:
+            without = outcome = None
+            if domain_pairs is not None or opportunity == "fresh":
                 without = ablate(domains=False)
                 outcome = settle(without, event, prior, response)
                 if domain_pairs is not None:
                     domain_pairs.append((without, outcome))
-            if "domain" in prediction:
-                baseline = outcome
-                counts["domain_" + prediction["domain"]["reason"]] += 1
-                counts["without_domain_" + baseline["status"] + "_to_" + row["check"]["status"]] += 1
-            require(encoded(baseline) == encoded(row["domain_removed"]), "Invalid contact domain ablation")
+            verify_domain_probe(row, opportunity, without, outcome, counts, legacy=legacy_domain_log)
         if prediction["version"] >= 44:
             baseline = None
             if any("precedent" in p for p in prediction["parts"]):
@@ -262,6 +292,8 @@ def take_capture(rows, public, limit):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--reviews", action="store_true")
+    parser.add_argument("--legacy-domain-log", action="store_true",
+                        help="Read a pre-v2 replay with Julia comparisons on explained rows only")
     parser.add_argument("log", type=Path)
     parser.add_argument("last_command", type=int)
     parser.add_argument("public", type=Path, nargs="+")
@@ -273,7 +305,8 @@ def main():
             rows[row["game"]].append(row)
     for public in args.public:
         batch = take_capture(rows, public, args.last_command)
-        print(json.dumps(verify(public, batch, args.last_command, reviews=args.reviews)))
+        print(json.dumps(verify(public, batch, args.last_command, reviews=args.reviews,
+                                legacy_domain_log=args.legacy_domain_log)))
     require(not rows, "Unverified games")
 
 

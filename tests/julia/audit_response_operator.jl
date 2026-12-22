@@ -7,12 +7,21 @@ function replay(public,limit;reviews=false)
     trials=NamedTuple[]
     prior=nothing
     prediction=ablation=unguarded=uncoupled=unranked=unpainted=unshared=oneway=unplaced=undistinguished=judgment=decision=nothing
+    domain_probe=nothing
     monitor=T.OperatorMonitor()
     prior_edge=without_edge=partial=nothing
     previous_repaint=ref->!isnothing(prior_edge) && prior_edge.advance==ref ? prior_edge : nothing
     function before_action(cmd)
         cmd.action["id"]==0 && return
         input=(trials,cmd.before,last(prior.observation.frames),cmd.action)
+        # Freeze the population before asking the new rule for a proof. An
+        # unseen click can lose an old permit without producing any proof.
+        key=T.action_key(cmd.action)
+        opportunity=key[1]!=6 ? "other" :
+            isempty(T.response_sources(trials,cmd.before,key)) ? "fresh" : "repeat"
+        undistinguished=opportunity=="fresh" ? T.freeze_response_operator(input...;previous_repaint,domains=false) : nothing
+        domain_probe=(;version=2,opportunity,
+            original=isnothing(undistinguished) ? nothing : (;undistinguished.status,undistinguished.scope))
         prediction=T.freeze_response_operator(input...;previous_repaint)
         without_edge=any(p->hasproperty(p,:precedent),prediction.parts) ? T.freeze_response_operator(input...) : nothing
         judgment=T.freeze_operator_judgment(monitor,prediction)
@@ -32,7 +41,6 @@ function replay(public,limit;reviews=false)
             !isnothing(get(exposure,:stroke,nothing)) && !isnothing(exposure.stroke.ranking)
         end
         shared=any(p->hasproperty(get(p,:exposure,(;)),:shared),prediction.parts)
-        undistinguished=hasproperty(prediction,:domain) ? T.freeze_response_operator(input...;previous_repaint,domains=false) : nothing
         unplaced=any(p->p.kind=="placement",prediction.parts) ? T.freeze_response_operator(input...;previous_repaint,placement=false) : nothing
         oneway=any(p->p.kind=="reversible",prediction.parts) ? T.freeze_response_operator(input...;previous_repaint,reversible=false) : nothing
         unshared=shared ? T.freeze_response_operator(input...;previous_repaint,shared_clock=false) : nothing
@@ -70,7 +78,7 @@ function replay(public,limit;reviews=false)
             repaint_removed=isnothing(unpainted) ? nothing : T.settle_response_operator(unpainted,prior,entry,pattern)
             duration_removed=isnothing(unranked) ? nothing : T.settle_response_operator(unranked,prior,entry,pattern)
             partial_guard=isnothing(partial) ? nothing : T.settle_response_operator(partial,prior,entry,pattern)
-            println(T.JSON.json((;game,action,prediction,check,alternative,partial_guard,contact_removed,companion_removed,duration_removed,repaint_removed,shared_removed,inverse_removed,placement_removed,domain_removed,edge_removed,judgment,feedback,comparisons,
+            println(T.JSON.json((;game,action,prediction,check,alternative,partial_guard,contact_removed,companion_removed,duration_removed,repaint_removed,shared_removed,inverse_removed,placement_removed,domain_probe,domain_removed,edge_removed,judgment,feedback,comparisons,
                 removed=[(;p.kind,p.mode,paid=[a.paid for a in get(p,:attempts,())]) for p in ablation.parts])))
             flush(stdout)
             if pattern.boundary==:continuous && action["id"]!=7 && entry.observation.state=="NOT_FINISHED"
