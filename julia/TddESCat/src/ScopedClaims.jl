@@ -593,22 +593,24 @@ end
 
 # Keep the evidence checks independent of the session's immutable learning
 # mode. A proof set is not a value for the frozen-evaluation switch.
-function check_scoped_permission(index,record)
+function check_scoped_permission(index,record,contracts=get(record,"question_contracts",()))
     uses=record["scoped_uses"]
     get(record,"scoped_history",NamedTuple[])==scoped_prior_reads(index,uses) ||
         error("Scoped consumer changed before dispatch")
     for c in uses.services
         "control" in c.roles && !isnothing(c.target) || continue
         if get(record,"motion_experiment_version",0)>=2
-            grant=active_control_grant(index,c.target)
-            if !isnothing(grant)
-                saved=get(index.owners[c.target].origin,:spatial_use,nothing)
-                if hasproperty(saved,:motion_experiment) && saved.motion_experiment.version>=2
-                    payment=motion_return_read(index,grant)
-                    !isnothing(payment) && any(row->row.question==c.reader &&
-                        get(get(row,:control_use,(;)),:return_receipt,nothing)==payment,record["question_contracts"]) ||
-                        error("Control lost its independent return receipt")
-                end
+            owner=get(index.owners,c.target,nothing)
+            saved=isnothing(owner) ? nothing : get(owner.origin,:spatial_use,nothing)
+            pos=findfirst(row->row.question==c.reader,contracts)
+            use=isnothing(pos) ? nothing : get(contracts[pos],:control_use,nothing)
+            required=hasproperty(saved,:motion_experiment) && saved.motion_experiment.version>=2
+            if required || hasproperty(use,:return_receipt)
+                grant=active_control_grant(index,c.target)
+                payment=isnothing(grant) ? nothing : motion_return_read(index,grant)
+                required && !isnothing(payment) && hasproperty(use,:return_receipt) &&
+                    use.question==c.reader && use.scope==c.target && use.grant==grant &&
+                    use.return_receipt==payment || error("Control lost its independent return receipt")
             end
         end
         result=current_scoped_claim(index,control_service_scope(c.reader,c.target))

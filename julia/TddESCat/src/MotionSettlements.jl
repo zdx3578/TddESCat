@@ -152,6 +152,32 @@ function bind_motion_return(index,use,saved)
     return isnothing(receipt) ? nothing : merge(use,(return_receipt=receipt,))
 end
 
+function check_motion_ticket(record,ticket)
+    version=get(record,"motion_experiment_version",0)
+    version===get(ticket.decision_record,"motion_experiment_version",0) ||
+        error("Return experiment protocol changed in storage")
+    version>=2 || return
+    # Compare the original command's exact reader and payment to its one
+    # contract owner. Do not copy all contracts into the compact decision.
+    function linked(contracts)
+        result=NamedTuple[]
+        for row in contracts
+            use=response_field(row,:control_use,nothing)
+            isnothing(use) && continue
+            receipt=response_field(use,:return_receipt,nothing)
+            isnothing(receipt) && continue
+            push!(result,(question=response_field(row,:question),scope=response_field(use,:scope),
+                grant=response_field(use,:grant),receipt))
+        end
+        return result
+    end
+    expected=linked(get(record,"question_contracts",()))
+    actual=linked(ticket.arbitration.contracts)
+    isempty(expected) && isempty(actual) && return
+    response_digest(expected)==response_digest(actual) || error("Changed frozen control return contract")
+    return
+end
+
 function verify_motion_payment(index,payment,boundary,expected)
     key=motion_return_key(payment.grant)
     entry=index.owners[key]

@@ -224,6 +224,25 @@ using Test,TddESCat
             "question_contracts"=>[contract],"task_arbitration"=>(choice=(;question),),"effect_declarations"=>[],
             "command_id"=>event["command_ref"])
         T.check_scoped_permission(idx,block)
+        choice=(;action=event["action"],source=:spatial,question,control=!isnothing(ticket.grant))
+        sealed=T.receipt_dispatch_inputs(block,"digest",event["before_ref"],nothing,choice)
+        @test !haskey(sealed.decision_record,"question_contracts")
+        compact=(;sealed.decision_record,arbitration=(;served=[question],contracts=[contract]))
+        check(t)=T.check_dispatch_permissions(idx,t,event["action"],event["before_ref"])
+        @test isnothing(check(compact))
+        original=T.parse_json(T.JSON.json(block))
+        @test isnothing(T.check_motion_ticket(original,compact))
+        if hasproperty(ticket,:return_receipt)
+            @test_throws ErrorException T.check_scoped_permission(idx,compact.decision_record)
+            @test_throws ErrorException check(merge(compact,(arbitration=(;served=[question],contracts=[]),)))
+            altered=merge(ticket,(return_receipt=merge(ticket.return_receipt,(resolution="elsewhere",)),))
+            for use in (altered,merge(ticket,(scope="another",)),merge(ticket,(grant=nothing,)))
+                fake=merge(contract,(control_use=use,))
+                wrong=merge(compact,(arbitration=(;served=[question],contracts=[fake]),))
+                @test_throws ErrorException check(wrong)
+                @test_throws ErrorException T.check_motion_ticket(original,wrong)
+            end
+        end
         questions=(event=response.event,questions=[(;question,response.event,queries=String[],status=:resolved,reason=:read)])
         part=(;question,response.event,response.scope,response.group,participation=:dispatch,binding=:located,
             joint=:not_required,request=nothing,continuation_status=:not_requested)

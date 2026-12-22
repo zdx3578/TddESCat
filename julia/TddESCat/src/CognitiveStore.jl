@@ -1458,6 +1458,7 @@ function verify_cognitive_decision(store,ticket;verify_storage=false)
         if verify_storage
             record=read_json(path)
             check_scoped_dispatch(record,ticket.decision_record)
+            check_motion_ticket(record,ticket)
             check_inventory_ticket(record,ticket.decision_record)
             check_stationary_dispatch(record,ticket.decision_record)
             get(record,"source_route_version",0)===get(ticket.decision_record,"source_route_version",0) ||

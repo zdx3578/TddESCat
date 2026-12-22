@@ -2034,6 +2034,16 @@ function dispatch_recorded_action!(rec,before_ref,action;prediction=nothing,deci
     return (;command,resulting,elapsed)
 end
 
+# The sealed arbitration is the sole contract owner in a compact ticket.
+# Both restored and ordinary dispatch must use the same checked objects.
+function check_dispatch_permissions(index,ticket,action,before)
+    arbitration=ticket.arbitration
+    check_served_contracts(arbitration.served,arbitration.contracts,action,before)
+    record=ticket.decision_record
+    get(record,"scoped_use_version",0)>=2 && check_scoped_permission(index,record,arbitration.contracts)
+    return nothing
+end
+
 function dispatch_cognitive_action!(rec,entry,state,ticket,prediction,config,responses,backends;
                                     frozen::Bool,commit)
     action=ticket.item.action
@@ -2056,9 +2066,7 @@ function dispatch_cognitive_action!(rec,entry,state,ticket,prediction,config,res
             rebound_refinement_version=get(ticket,:rebound_refinement_version,0)) &&
             error("An isolated action would interrupt a continuation")
     end
-    check_served_contracts(ticket.arbitration.served,ticket.arbitration.contracts,action,entry.event["event_id"])
-    get(ticket.decision_record,"scoped_use_version",0)>=2 &&
-        check_scoped_permission(state.knowledge.dependencies,ticket.decision_record)
+    check_dispatch_permissions(state.knowledge.dependencies,ticket,action,entry.event["event_id"])
     offer=get(ticket.decision_record,"goal_offer",nothing)
     if !isnothing(offer) && !isnothing(offer.offer) && get(ticket.decision_record,"scoped_use_version",0)>=3
         offer.link.event==rec.before_ref && isnothing(blocked_goal_reason(state.knowledge.dependencies,rec.before_ref)) ||
