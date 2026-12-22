@@ -136,6 +136,9 @@ function diagnosis_intervention(store,event,state,progress;version=1,reference_v
         observations=(;open=[(scope=r["scope"],cause=r["cause"]) for r in missed["rows"]],
             unknown=missed["unknown"],reused=length(missed["reused"]),
             read=[(scope=r["scope"],mode=r["mode"],status=r["status"],outside=r["outside"]) for r in evidence["answers"]])
+        transfers=[(;scope=r["scope"],result=r["role_rebinding"]) for r in evidence["answers"]
+            if haskey(r,"role_rebinding")]
+        isempty(transfers) || (observations=merge(observations,(;transfers)))
         result=merge(result,(;observations))
     end
     return merge(result,(;verdict=verdict.verdict,check=check_digest,residuals,

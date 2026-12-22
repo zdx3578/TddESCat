@@ -5,6 +5,7 @@ from itertools import combinations
 from scripts.v14_public_prefix import receipt_boundary
 from scripts.v21_click_domains import readings
 from scripts.v21_response_operator import Screen
+from scripts.v21_role_rebinding import evaluate, projection
 from scripts.v21_scoped_claims import digest as question_key, receipt_root
 from tests.bench.v14_computation_process import action_key, digest
 
@@ -182,20 +183,25 @@ class ObservationAudit:
         self.index = defaultdict(set)
         self.stats = Counter()
 
-    def pending(self, prior, before):
+    def pending(self, prior, before, *, rebind=False):
         screen = Screen(prior["frame"][-1])
         choices = {}
 
         def order(p):
             return p["mode"] != "repeat", len(p["facts"]), p["first_sequence"], p["scope"]
 
-        for scope in self.index.get(digest(domain(prior)), ()):
+        scopes = self.index.get(digest(domain(prior)), ())
+        for scope in scopes:
             proposal = reader(self.facts[scope].values(), screen, before)
             if not proposal:
                 continue
             key = tuple(action_key(proposal["action"])), proposal["mode"] != "repeat"
             if key not in choices or order(proposal) < order(choices[key]):
                 choices[key] = proposal
+        if rebind:
+            for proposal in choices.values():
+                if proposal["mode"] == "repeat" and proposal["spec"]["kind"] == "role_destination":
+                    proposal["role_rebinding"] = projection(self.facts, scopes, proposal)
         return [choices[k] for k in sorted(choices)]
 
     def settle(self, prior, response, event, decision, check, consumed):
@@ -210,6 +216,15 @@ class ObservationAudit:
             answers.append(dict(question=question, scope=probe["scope"], spec=probe["spec"], rival=rival,
                                 answer=actual, expected=probe["answer"], status=state, mode=probe["mode"],
                                 groups=probe["groups"], event=event["event_id"], outside=outside))
+            if "role_rebinding" in probe:
+                answers[-1]["role_sources"] = probe["facts"]
+                plan = probe["role_rebinding"]
+                if plan:
+                    result = evaluate(plan, actual, group, outside)
+                    answers[-1]["role_rebinding"] = result
+                    self.stats["projection_" + result["status"]] += 1
+                    if result["independent"]:
+                        self.stats["independent_projection_" + result["status"]] += 1
             self.stats["actual_read"] += 1
             if outside and actual is not None:
                 self.stats["outside_" + state] += 1
@@ -237,7 +252,7 @@ class ObservationAudit:
         version = session.get("unclaimed_version", 0)
         offers = (decision.get("task_arbitration") or {}).get("candidates", ())
         contracts = decision.get("question_contracts", ())
-        if (type(version) is not int or version not in (0, 1, 2, 3)
+        if (type(version) is not int or version not in (0, 1, 2, 3, 4)
                 or type(decision.get("unclaimed_version", 0)) is not int
                 or decision.get("unclaimed_version", 0) != version):
             raise ValueError("Invalid observation protocol")
@@ -248,7 +263,7 @@ class ObservationAudit:
             return
         if session["frozen"] or event["completion"] != "confirmed":
             raise ValueError("Unconfirmed or frozen observation")
-        pending = [] if "isolated_probe" in decision else self.pending(prior, event["before_ref"])
+        pending = [] if "isolated_probe" in decision else self.pending(prior, event["before_ref"], rebind=version >= 4)
         expected = {question_key(["effect_discrimination", ["unclaimed", p["scope"], p["facts"]]]): p
                     for p in pending if p["mode"] == "repeat"}
         selected = [p for p in pending if p["mode"] != "repeat" and p["action"] == event["action"]]
@@ -296,7 +311,9 @@ class ObservationAudit:
             self.stats["ranked_reads"] += len(same) - len(companions)
             self.stats["passive_reads"] += len(selected)
         consumed.extend((None, p) for p in selected)
-        if any(set(p["events"]) - set((prediction or {}).get("event_reads", ())) for _, p in consumed):
+        reads = set((prediction or {}).get("event_reads", ()))
+        if any((set(p["events"]) | set((p.get("role_rebinding") or {}).get("events", ()))) - reads
+               for _, p in consumed):
             raise ValueError("Incomplete observation proof")
         expected_record = self.settle(prior, response, event, decision, check, consumed)
         if digest(expected_record) != digest(check.get("unclaimed")):

@@ -1,6 +1,6 @@
 # Late settlement of omissions. Distinguish an exposed pixel from a joint
 # question about it, and a repeatable observation from a cause or a policy.
-const UNCLAIMED_VERSION=3
+const UNCLAIMED_VERSION=4
 
 # Every stored shape was a connected component in the source. A later
 # superset at the same cells must not silently rebind a merged object.
@@ -148,8 +148,9 @@ function observation_example(before,event,group,row)
     readings=contact_readings(last(before.frames),(6,x,y))
     root=scoped_event_root(event)
     id="observation-fact/"*response_digest([row.scope,root])
-    return (;id,row.scope,row.spec,row.answer,row.rival,readings,root,group,
+    fact=(;id,row.scope,row.spec,row.answer,row.rival,readings,root,group,
         event=event["event_id"],before=event["before_ref"],sequence=event["sequence"])
+    return hasproperty(row,:role_sources) ? merge(fact,(role_sources=String.(row.role_sources),)) : fact
 end
 
 function publish_observations!(knowledge,before,event,group,opened,answered)
@@ -216,7 +217,7 @@ function observation_reader(live,frame,before,action)
         groups=getproperty.(ordered,:group),first_sequence=source.sequence)
 end
 
-function pending_observations(index,obs,before)
+function pending_observations(index,obs,before;rebind=false)
     domain=observation_domain(obs)
     space="observation/"*response_digest(domain)
     # A new request may share the paid command with an already learned
@@ -237,7 +238,11 @@ function pending_observations(index,obs,before)
             (isnothing(prior) || order(proposal)<order(prior)) && (selected[command]=proposal)
         end
     end
-    return [selected[k] for k in sort!(collect(keys(selected)))]
+    return map(sort!(collect(keys(selected)))) do k
+        p=selected[k]
+        rebind && p.mode=="repeat" && p.spec.kind=="role_destination" ?
+            merge(p,(role_rebinding=role_rebinding(index,space,p),)) : p
+    end
 end
 
 function observation_offers(readers)
@@ -252,8 +257,9 @@ function read_observation_probes(contracts,passive,obs,after,event,pattern,alter
             event["event_id"] ∉ p.events || error("Unbound observation probe")
         actual=observation_answer(p.spec,obs,after,pattern,alternatives)
         status=isnothing(actual) ? "unknown" : actual==p.answer ? "supported" : "refuted"
-        push!(readings,(;question,p.scope,p.spec,rival=actual==p.rival ? p.answer : p.rival,answer=actual,expected=p.answer,status,
-            p.mode,p.groups,event=event["event_id"]))
+        row=(;question,p.scope,p.spec,rival=actual==p.rival ? p.answer : p.rival,answer=actual,expected=p.answer,status,
+            p.mode,p.groups,event=event["event_id"])
+        push!(readings,hasproperty(p,:role_rebinding) ? merge(row,(role_probe=p,)) : row)
     end
     for c in contracts
         hasproperty(c,:observation_probe) && read(c.observation_probe,c.question)
@@ -274,8 +280,13 @@ function close_observations!(knowledge,obs,after,event,effects,readings,decision
     missed=unclaimed_observations(obs,after,event,effects.pattern,get(feedback,:residual_questions,()),
         effects.residual,effects.alternatives,get(decision,"response_operator",nothing);isolated,role_questions)
     group=check["coverage"]["confirmation_group"]
-    answers=[(;r...,outside=!isnothing(group) && all(!isnothing,r.groups) && group ∉ r.groups)
-        for r in readings]
+    answers=map(readings) do r
+        outside=!isnothing(group) && all(!isnothing,r.groups) && group ∉ r.groups
+        hasproperty(r,:role_probe) || return (;r...,outside)
+        get(decision,"unclaimed_version",0)>=4 || error("Unversioned role forecast")
+        clean=Base.structdiff(r,(role_probe=nothing,))
+        return role_observation(r.role_probe,(;clean...,outside),group)
+    end
     fresh=publish_observations!(knowledge,obs,event,group,missed.rows,answers)
     return (;missed,answers,fresh)
 end
@@ -284,7 +295,7 @@ end
 # including both sides of the observation. A pointer is never its own proof.
 function check_observation_record!(index,before,event,decision,recorded,expected,counts)
     version=get(decision,"unclaimed_version",0)
-    version isa Int && version in (0,1,2,UNCLAIMED_VERSION) &&
+    version isa Int && version in 0:UNCLAIMED_VERSION &&
         (version>0)==haskey(recorded,"unclaimed") ||
         error("Unversioned or missing observation settlement")
     version==0 && return
@@ -311,6 +322,7 @@ function check_observation_record!(index,before,event,decision,recorded,expected
                 c["observation_probe"]==get(readers,c["question"],nothing),contracted) &&
             allunique(matched) && issetequal(matched,keys(readers)) && issubset(matched,ar["served"]) ||
             error("Observation companion recovery changed its paid command or reader")
+        version>=4 && verify_role_record!(index,before,event,readers,data,recorded["coverage"]["confirmation_group"])
     end
     group=recorded["coverage"]["confirmation_group"]
     retained=Set{String}()
@@ -320,6 +332,10 @@ function check_observation_record!(index,before,event,decision,recorded,expected
         version<2 && spec["kind"]=="role_destination" && error("Unversioned role experiment")
         reading=(scope=row["scope"],spec=(kind=spec["kind"],point=Tuple(spec["point"]),phase=spec["phase"],
             attribute=spec["attribute"],ink=spec["ink"]),answer=row["answer"],rival=row["rival"])
+        if haskey(row,"role_sources")
+            version>=4 && spec["kind"]=="role_destination" || error("Unversioned role sources")
+            reading=merge(reading,(role_sources=row["role_sources"],))
+        end
         fact=observation_example(before,event,group,reading)
         fact.id in retained && continue
         fact.id ∉ expected || error("Repeated recovered observation")

@@ -6,6 +6,7 @@ using Test, TddESCat
         store=T.RunStore(run["public"])
         trace=T.recover_run(store;read_only=true)
         bank=T.OnlineKnowledge()
+        rebind=get(run,"rebind",false)
         n=0
         previous=nothing
         for entry in trace
@@ -18,7 +19,7 @@ using Test, TddESCat
                 decision=T.read_json(T.store_path(store,"decisions",name))
                 obs=previous.observation
                 pending=haskey(decision,"isolated_probe") ? NamedTuple[] :
-                    T.pending_observations(bank.dependencies,obs,event["before_ref"])
+                    T.pending_observations(bank.dependencies,obs,event["before_ref"];rebind)
                 @test T.parse_json(T.JSON.json((;pending)))["pending"]==row["pending"]
                 selection=filter(p->p.action==event["action"],pending)
                 check=T.read_json(T.store_path(store,"checks",name))
@@ -34,7 +35,7 @@ using Test, TddESCat
                 e=check["evidence"]
                 effects=(;pattern,residual=Tuple.(e["residual"]),alternatives=String.(e["alternatives"]))
                 if get(run,"role_questions",false)
-                    decision["unclaimed_version"]=2
+                    decision["unclaimed_version"]=rebind ? 4 : 2
                     delta=Dict{String,Any}(e["public_delta"])
                     if haskey(delta,"competing_supports")
                         delta["competing_supports"]=[T.ColorCell[Tuple(cell) for cell in s] for s in delta["competing_supports"]]
@@ -42,12 +43,30 @@ using Test, TddESCat
                     effects=merge(effects,(event_id=event["event_id"],before_id=event["before_ref"],
                         action=event["action"],public_delta=delta))
                 end
-                readings=T.read_observation_probes((),selection,obs,entry.observation,event,pattern,effects.alternatives)
+                contracts=NamedTuple[]
+                if rebind
+                    for p in selection
+                        p.mode=="repeat" || continue
+                        q=only(c for c in decision["question_contracts"] if
+                            haskey(c,"observation_probe") && c["observation_probe"]["scope"]==p.scope)
+                        @test T.parse_json(T.JSON.json((;probe=Base.structdiff(p,(role_rebinding=nothing,)))))["probe"]==
+                            q["observation_probe"]
+                        push!(contracts,(;question=q["question"],observation_probe=p))
+                        # Project only onto the same observed reader, in memory.
+                        q["observation_probe"]=T.parse_json(T.JSON.json(p))
+                        candidate=only(x for x in decision["task_arbitration"]["candidates"] if x["question"]==q["question"])
+                        candidate["observation_probe"]=q["observation_probe"]
+                    end
+                    filter!(p->p.mode!="repeat",selection)
+                    T.check_role_permissions(bank.dependencies,contracts)
+                end
+                readings=T.read_observation_probes(contracts,selection,obs,entry.observation,event,pattern,effects.alternatives)
                 recorded=T.close_observations!(bank,obs,entry.observation,event,effects,readings,decision,check)
                 @test T.parse_json(T.JSON.json(recorded))==row["expected"]
                 check["unclaimed"]=row["expected"]
                 counts=Dict{String,Int}()
-                T.check_observation_record!(bank.dependencies,obs,event,Dict("unclaimed_version"=>get(decision,"unclaimed_version",1)),check,
+                T.check_observation_record!(bank.dependencies,obs,event,
+                    rebind ? decision : Dict("unclaimed_version"=>get(decision,"unclaimed_version",1)),check,
                     Set{String}(),counts)
                 @test sum(values(counts);init=0)==length(recorded.fresh)
             end

@@ -904,8 +904,9 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
         residual_observations=residual_omission_experiments ? knowledge.constructions.residual_omission_observations : nothing
         prepared_residual=residual_preparations && !isnothing(exploration_frontier) ?
             terminal_residual_omission_route(exploration_frontier,relations,obs,rec.before_ref) : nothing
-        observe_omissions=relation_tasks && get(session_contract,"unclaimed_version",0) in (1,2,UNCLAIMED_VERSION)
-        observation_readers=observe_omissions ? pending_observations(knowledge.dependencies,obs,rec.before_ref) : ()
+        observe_omissions=relation_tasks && get(session_contract,"unclaimed_version",0) in 1:UNCLAIMED_VERSION
+        observation_readers=observe_omissions ? pending_observations(knowledge.dependencies,obs,rec.before_ref;
+            rebind=get(session_contract,"unclaimed_version",0)>=4) : ()
         open_questions = relation_tasks ? open_effect_questions(decision,knowledge.query_feedback;
             residual_observations,prepared_residual,control_validation,confirmation_groups=confirmations.seen,confirmation,
             observation_readers) : ()
@@ -1585,7 +1586,11 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
                 union!(prediction.payload["event_reads"],outlook.events)
             end
             for c in contracts
-                hasproperty(c,:observation_probe) && union!(prediction.payload["event_reads"],c.observation_probe.events)
+                if hasproperty(c,:observation_probe)
+                    union!(prediction.payload["event_reads"],c.observation_probe.events)
+                    role=get(c.observation_probe,:role_rebinding,nothing)
+                    isnothing(role) || union!(prediction.payload["event_reads"],role.events)
+                end
                 if hasproperty(c,:regulation_probe)
                     p=c.regulation_probe
                     union!(prediction.payload["event_reads"],(p.source,p.group))

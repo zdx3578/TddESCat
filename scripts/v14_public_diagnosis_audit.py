@@ -808,6 +808,10 @@ def checked_observation_window(row, checked):
     expected = dict(open=[dict(scope=r["scope"], cause=r["cause"]) for r in missed["rows"]],
                     unknown=missed["unknown"], reused=len(missed["reused"]),
                     read=[{k: r[k] for k in ("scope", "mode", "status", "outside")} for r in result["answers"]])
+    transfers = [dict(scope=r["scope"], result=r["role_rebinding"]) for r in result["answers"]
+                 if "role_rebinding" in r]
+    if transfers:
+        expected["transfers"] = transfers
     if canonical(row.get("observations")) != canonical(expected):
         raise ValueError("Window changed first observation opportunities or subsequent outcomes")
 

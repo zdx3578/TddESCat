@@ -1540,11 +1540,11 @@ function cognitive_run_protocol(session,frozen)
     routes===0 || (routes===1 && !frozen && experiment==2) || error("Unknown proposal comparison protocol")
     routes>0 && (fields=merge(fields,(source_route_version=routes,)))
     observations=get(session,"unclaimed_version",0)
-    observations isa Int && (observations in 0:2 || observations==3 && routes==1) ||
+    observations isa Int && (observations in 0:2 || observations in 3:UNCLAIMED_VERSION && routes==1) ||
         error("Unknown observation companion protocol")
     observations>=3 && (fields=merge(fields,(unclaimed_version=observations,)))
     regulation=get(session,"regulation_experiment_version",0)
-    regulation===0 || (regulation===REGULATION_EXPERIMENT_VERSION && observations===3 &&
+    regulation===0 || (regulation===REGULATION_EXPERIMENT_VERSION && observations in 3:UNCLAIMED_VERSION &&
         get(session,"operator_monitor_version",0)===OPERATOR_MONITOR_VERSION) ||
         error("Unknown regulation experiment protocol")
     regulation>0 && (fields=merge(fields,(regulation_experiment_version=regulation,)))

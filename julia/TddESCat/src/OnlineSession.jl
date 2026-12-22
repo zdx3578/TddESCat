@@ -1349,7 +1349,7 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
         empty!(relations.query_heads)
         nothing
     end
-    observe_omissions=!frozen && get(decision_record,"unclaimed_version",0) in (1,2,UNCLAIMED_VERSION)
+    observe_omissions=!frozen && get(decision_record,"unclaimed_version",0) in 1:UNCLAIMED_VERSION
     observation_readings=observe_omissions ? read_observation_probes(contracts,
         get(decision_record,"observation_forecast",nothing),obs,resulting.observation,event,effects.pattern,
         effects.alternatives) : ()
@@ -2041,6 +2041,7 @@ function check_dispatch_permissions(index,ticket,action,before)
     check_served_contracts(arbitration.served,arbitration.contracts,action,before)
     record=ticket.decision_record
     get(record,"scoped_use_version",0)>=2 && check_scoped_permission(index,record,arbitration.contracts)
+    get(record,"unclaimed_version",0)>=4 && check_role_permissions(index,arbitration.contracts)
     return nothing
 end
 
