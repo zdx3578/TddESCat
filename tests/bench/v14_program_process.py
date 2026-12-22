@@ -3006,10 +3006,13 @@ def record_query_consumers(public, state, event, prior, dec, check, pred):
         if count_adoptions:
             state.count_updates["adopted_read"]+=len(count_adoptions)
     arb=dec.get("task_arbitration") or {}
-    if arb.get("literal_comparisons"):
+    if arb.get("literal_comparisons") or arb.get("literal_routes"):
         from tests.bench.v14_computation_process import digest as wire_digest
         for vote, counted in arb["literal_comparisons"].items():
             state.query_outputs.add(("literal_batch",event["before_ref"],vote,wire_digest(counted)))
+        for vote, attempt in arb.get("literal_routes", {}).items():
+            if attempt["status"] != "delivered":
+                state.query_outputs.add(("literal_batch",event["before_ref"],vote,wire_digest(attempt)))
 
 
 def original_decision(public,state,event,prior,response,seen,dec,check,pred,report):

@@ -1,3 +1,14 @@
+"""An answer can be used only by a reader with the same interpretation."""
+struct CapabilityMeaning
+    algebra::Symbol
+    unit::Symbol
+    domain::Symbol
+    quantifier::Symbol
+    missing::Symbol
+    proof::Symbol
+    purpose::Symbol
+end
+
 """A build-local catalogue of executable, checked producers. No observations or grants live here."""
 struct ComputeCapability
     name::Symbol
@@ -8,6 +19,13 @@ struct ComputeCapability
     version::Int
     effect::Symbol
     kind::Symbol
+    meaning::Union{Nothing,CapabilityMeaning}
+end
+ComputeCapability(name,out,inputs,run,verify,version,effect,kind)=
+    ComputeCapability(name,out,inputs,run,verify,version,effect,kind,nothing)
+
+function capability_matches(c,requirements)
+    return all(p->first(p)!=c.output || last(p)===c.meaning,requirements)
 end
 
 struct ComputeCapabilities
@@ -17,11 +35,11 @@ end
 ComputeCapabilities()=ComputeCapabilities(Dict(),Set())
 
 function register_capability!(catalog,name,output,inputs,run,verify;
-                              version=1,effect=:pure,kind=:executable_algorithm)
+                              version=1,effect=:pure,kind=:executable_algorithm,meaning=nothing)
     version isa Int && version>0 && allunique(inputs) || throw(ArgumentError("Invalid capability contract"))
     any(c->c.name==name && c.version==version,Iterators.flatten(values(catalog.producers))) &&
         throw(ArgumentError("Capability version already registered"))
-    producer=ComputeCapability(name,output,inputs,run,verify,version,effect,kind)
+    producer=ComputeCapability(name,output,inputs,run,verify,version,effect,kind,meaning)
     push!(get!(Vector{ComputeCapability},catalog.producers,output),producer)
     return producer
 end
@@ -30,8 +48,12 @@ withdraw_capability!(catalog,name,version)=push!(catalog.withdrawn,(name,version
 capability_available(catalog,c)=c.effect===:pure && (c.name,c.version) ∉ catalog.withdrawn
 
 """Reverse reachability first. A cyclic dependency without a grounded input cannot produce a fact."""
-function resolve_capability(catalog,goal,inputs;bindings=())
+function resolve_capability(catalog,goal,inputs;bindings=(),requirements=())
+    demands=Tuple(requirements)
+    all(p->p isa Pair{Symbol,CapabilityMeaning},demands) && allunique(first.(demands)) ||
+        throw(ArgumentError("Expected a unique answer meaning per requested output"))
     known=Set{Symbol}(inputs)
+    isdisjoint(known,first.(demands)) || throw(ArgumentError("Unverified inputs cannot satisfy a typed output"))
     pending=Symbol[goal]
     relevant=Set{Symbol}()
     candidates=ComputeCapability[]
@@ -45,7 +67,7 @@ function resolve_capability(catalog,goal,inputs;bindings=())
         found=false
         for c in get(catalog.producers,key,())
             push!(catalogue,c)
-            capability_available(catalog,c) && selected(c) || continue
+            capability_available(catalog,c) && selected(c) && capability_matches(c,demands) || continue
             found=true
             push!(candidates,c)
             append!(pending,c.inputs)
@@ -102,7 +124,7 @@ function resolve_capability(catalog,goal,inputs;bindings=())
     # delivery. No Cartesian product of independent derivations is built.
     # A local readiness fact can depend on its rival. Check it by pinning
     # the producer and grounding the whole query again before substitution.
-    frontier=(;catalogue,known,bindings=Tuple(bindings))
+    frontier=(;catalogue,known,bindings=Tuple(bindings),requirements=demands)
     return (;goal,catalog,inputs=Tuple(inputs),ready=goal in known,steps,missing=sort!(gaps),frontier)
 end
 
@@ -117,6 +139,8 @@ function capability_derivations(plan)
             :effectful
         elseif id in plan.catalog.withdrawn
             :withdrawn
+        elseif !capability_matches(c,plan.frontier.requirements)
+            :incompatible
         elseif any(p->first(p)==c.output && last(p)!=id,plan.frontier.bindings)
             :excluded
         elseif id in used
@@ -133,7 +157,7 @@ end
 function rebind_capability(plan,output,producer,version)
     constraints=filter(p->first(p)!=output,plan.frontier.bindings)
     next=resolve_capability(plan.catalog,plan.goal,plan.inputs;
-        bindings=(constraints...,output=>(producer,version)))
+        bindings=(constraints...,output=>(producer,version)),requirements=plan.frontier.requirements)
     # Pinning an unrelated, unused producer does not certify an alternative.
     any(c->c.output==output && (c.name,c.version)==(producer,version),next.steps) || return nothing
     return next
@@ -144,6 +168,7 @@ function execute_capability(plan,inputs::NamedTuple)
     values=Dict{Symbol,Any}(pairs(inputs))
     for c in plan.steps
         capability_available(plan.catalog,c) || error("Withdrawn or effectful capability: $(c.name)")
+        capability_matches(c,plan.frontier.requirements) || error("Changed answer meaning")
         args=map(k->values[k],c.inputs)
         value=c.run(args...)
         c.verify(value,args...)===true || error("Unverified capability output: $(c.name)")

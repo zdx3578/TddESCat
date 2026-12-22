@@ -235,6 +235,8 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
     preservation_feedback_version in (0,1) || error("Unknown preservation feedback version")
     action_comparison_version=get(session_contract,"action_comparison_version",0)
     action_comparison=relation_tasks && action_comparison_version in (1,2,3)
+    literal_routing_version=get(session_contract,"literal_routing_version",0)
+    literal_routing_version===0 || literal_routing_version===1 || error("Unknown literal routing contract")
     scope_rotation_version=action_comparison && !frozen ? get(session_contract,"scope_rotation_version",0) : 0
     projected_prefix_version=get(session_contract,"projected_prefix_version",0)
     projected_prefix_version===0 || projected_prefix_version===1 || error("Unknown projected prefix contract")
@@ -1665,6 +1667,12 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
             if !frozen && recursive_discovery_version>=6
                 decision_record["task_arbitration"]=merge(decision_record["task_arbitration"],
                     (;revision_service_version))
+            end
+            if literal_routing_version==1
+                decision_record["task_arbitration"]=merge(decision_record["task_arbitration"],
+                    (;literal_routing_version,arbitration.literal_routes))
+            elseif any(r->r.status!=:delivered,values(arbitration.literal_routes))
+                error("Legacy contract cannot record an unanswered count. Dispatch withheld")
             end
             if scope_rotation_version==1
                 decision_record["task_arbitration"]=merge(decision_record["task_arbitration"],(;scope_rotation_version))

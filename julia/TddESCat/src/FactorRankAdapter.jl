@@ -106,7 +106,7 @@ function factor_literal_counts!(worker,snapshot,layout,formula,target,bits;
     try
         for expression in (formula,target)
             result=compute_request!(worker,snapshot,"compile_bool",(;layout,formula=expression);evidence_cutoff)
-            compute_has_value(result) || return result
+            compute_has_value(result) || return merge(result,(;compiled))
             push!(compiled,(scope=result.requested_scope,handle=result.value))
         end
         result=compute_request!(worker,snapshot,"count_literals",

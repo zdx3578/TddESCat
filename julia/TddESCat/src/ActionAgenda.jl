@@ -713,6 +713,7 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
     scientific_tests = Dict{String,Vector{NamedTuple}}()
     scientific_sources = Dict{String,Set{String}}()
     literal_evaluations = Dict{String,Union{Nothing,NamedTuple}}()
+    literal_routes=Dict{String,NamedTuple}()
     literal_markers = Dict{String,NamedTuple}()
     scientific_domains=Dict{String,NamedTuple}()
     planning_proofs=Dict{String,NamedTuple}()
@@ -720,6 +721,7 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
                  measure=nothing,identity=question,available=true,scientific=nothing)
         vote=nothing
         marker=nothing
+        unscored=false
         if !isnothing(scientific)
             request=scientific.request
             digest=response_digest(request)
@@ -734,15 +736,20 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
             measure=(;request.kind,target=digest)
             if !isnothing(literal_available) && action["id"] in literal_available &&
                     (action["id"]!=6 || all(k->strict_integer(action[k]) && 0<=action[k]<64,("x","y")))
-                evaluated=get!(() -> bound_literal_comparison(record,literal_worker),literal_evaluations,vote)
+                evaluated=get!(() -> bound_literal_comparison(record,literal_worker;routes=literal_routes),literal_evaluations,vote)
                 if !isnothing(evaluated)
                     separation=evaluated.separation
                     measure=evaluated.domain
                     literal=only(p for p in evaluated.literals if p.bit==evaluated.bit)
                     marker=(proof=response_digest(evaluated),literal.bit,literal.reader,literal.value)
                     literal_markers[vote]=marker
+                elseif haskey(literal_routes,vote)
+                    unscored=true
+                    available=control=contrast=unvisited=false
+                    information=0.0
+                    separation=nothing
                 end
-                if action_comparison
+                if action_comparison && !unscored
                     cases=literal_prediction_cases(request)
                     if !isnothing(cases) && length(cases)>=2
                         census=sort!(collect(keys(cases)))
@@ -756,7 +763,7 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
             end
         end
         q = service_question_key(source,identity)
-        unit = source==:circuit || information>0 ? :nats : separation>0 || haskey(scientific_domains,vote) ? :excluded_models : control ? :control :
+        unit = unscored ? :unscored : source==:circuit || information>0 ? :nats : separation>0 || haskey(scientific_domains,vote) ? :excluded_models : control ? :control :
             contrast ? :controlled_contrast : unvisited ? :public_coverage : :observation
         comparison_domain=(;unit=string(unit),target=measure)
         direct_definitions=source==:effect_discrimination && reason=="distinguish_effect_definitions" && measure isa Vector{String}
@@ -1496,7 +1503,7 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
         blocked,endpoint_blocked,control_blocked,retired_controls=sort!(collect(retired_controls)),
         control_rank_reads=sort!(collect(control_rank_reads)),program_binding_offers,
         served,scientific_questions,scientific_readers,
-        literal_comparisons=Dict(k=>v for (k,v) in literal_evaluations if !isnothing(v)),action_comparison_report,planning_proofs,
+        literal_routes,literal_comparisons=Dict(k=>v for (k,v) in literal_evaluations if !isnothing(v)),action_comparison_report,planning_proofs,
         control_use=get(get(control_tickets,ticket_key(choice),(;)),:use,nothing),control_offers,
         goal_ticket_question=isnothing(goal_ticket) ? nothing : goal_ticket.question,
         coverage_start,without_comparison=without_source(:effect_comparison),

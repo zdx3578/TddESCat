@@ -373,12 +373,49 @@ end
         verdict=T.settle_service!(service,ticket,after.event;observations=(;scientific=result.responses))
         @test only(verdict.questions).reason==:bound_effects_distinguished
 
+        @test length(arb.literal_routes)==length(arb.literal_comparisons)
+        @test all(info->info.status==:delivered,values(arb.literal_routes))
+        @test all(info->info.route.reason==:local,values(native_rows.literal_routes))
+        if !isnothing(worker)
+            failures=Dict{String,NamedTuple}()
+            py=get(ENV,"TD_TEST_PYTHON","python3")
+            shim=joinpath(@__DIR__,"../bench/v21_literal_perturbation.py")
+            for mode in ("interrupt","conflict")
+                broken=T.ComputeWorker(`$py $shim $path $mode`)
+                try
+                    T.declare_compute_backend!(broken,"test failure","atddc",["count_literals"])
+                    trial=choose(T.ServiceRound(),strong_cases;literal_worker=broken,action_comparison=true)
+                    @test isempty(trial.literal_comparisons)
+                    @test length(trial.literal_routes)==2
+                    @test trial.choice.action==base.action
+                    @test trial.choice.source==:base
+                    @test all(p->!p.ready && p.unit==:unscored && isnothing(p.separation) &&
+                        !hasproperty(p,:literal_count), filter(p->hasproperty(p,:scientific_question),trial.candidates))
+                    for item in values(trial.literal_routes)
+                        @test item.status==(mode=="interrupt" ? :unavailable : :disagreement)
+                        @test item.owed==:literal_counts && item.route.backend=="factor_kernel"
+                        @test item.elapsed_ns>=sum(c.elapsed_ns for c in item.calls)
+                        if mode=="interrupt"
+                            @test isnothing(item.reference) && isnothing(item.answer)
+                        else
+                            @test item.reference==native_rows.literal_comparisons[item.route.request].values
+                            @test item.answer!=item.reference && item.stage=="verify"
+                        end
+                    end
+                    failures[mode]=(;trial.choice,trial.candidates,trial.scientific_questions,
+                        trial.literal_comparisons,trial.literal_routes,literal_routing_version=1)
+                finally
+                    close(broken)
+                end
+            end
+            haskey(ENV,"TD_TEST_LITERAL_FAILURE") && T.atomic_json(ENV["TD_TEST_LITERAL_FAILURE"],failures)
+        end
         if haskey(ENV,"TD_TEST_LITERAL_DESIGN")
             raw(e)=(;e.observation.game_id,e.observation.guid,e.observation.state,e.observation.levels_completed,
                 e.observation.available_actions,full_reset=false,action_input=e.observation.action,
                 frame=[[collect(row) for row in eachrow(f)] for f in e.observation.frames])
             task_arbitration=(;arb.choice,arb.candidates,arb.scientific_questions,arb.literal_comparisons,
-                arb.ready,arb.served,arb.blocked,arb.round,arb.service_index,arb.history_continuations,arb.history_starts)
+                arb.literal_routes,literal_routing_version=1,arb.ready,arb.served,arb.blocked,arb.round,arb.service_index,arb.history_continuations,arb.history_starts)
             dispatch=(;task_arbitration,question_contracts=contracts)
             T.atomic_json(ENV["TD_TEST_LITERAL_DESIGN"],(;dispatch,event=after.event,
                 before=raw(before),response=raw(after),settled=verdict))

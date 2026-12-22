@@ -256,33 +256,86 @@ function scored_bound_literal(row,model_count)
     return Int(yes.joint*(no.total-no.joint)+no.joint*(yes.total-yes.joint))
 end
 
-function bound_literal_comparison(record,worker)
+const LITERAL_MEANING=CapabilityMeaning(:natural_count,:distinct_model,:frozen_hypotheses,
+    :complete,:unscored,:both_partitions,:experimental_ranking)
+
+function literal_backend(record,plan,worker)
+    required=("compile_bool","count_literals","release")
+    operations=isnothing(worker) || isnothing(worker.capabilities) ? nothing : worker.capabilities["operations"]
+    enabled=!isnothing(worker) && (isnothing(operations) || issubset(required,operations))
+    # A closed generation still owes its original request. It cannot change
+    # the declared capability set in order to select the reference evaluator.
+    reason=isnothing(worker) ? :local : enabled ? :declared_kernel : :missing_operations
+    inputs=enabled ? (:problem,:kernel) : (:problem,)
+    book=ComputeCapabilities()
+    valid=(out,args...)->out isa NamedTuple && hasproperty(out,:answer) && hasproperty(out,:response)
+    register_capability!(book,:factor_kernel,:literal_counts,(:problem,:kernel),count_literal_kernel,valid;
+        meaning=LITERAL_MEANING)
+    register_capability!(book,:finite_rows,:literal_counts,(:problem,),
+        p->(;answer=count_bound_literal_rows(p.plan),response=nothing),valid;meaning=LITERAL_MEANING)
+    proof=resolve_capability(book,:literal_counts,inputs;requirements=(:literal_counts=>LITERAL_MEANING,))
+    selected=only(proof.steps)
+    selected.name==(enabled ? :factor_kernel : :finite_rows) || error("Unexpected literal producer")
+    request=response_digest(record)
+    problem=(;plan,request,cutoff=record.before_ref)
+    args=enabled ? (;problem,kernel=worker) : (;problem)
+    absent=isnothing(operations) ? String[] : [op for op in required if op ∉ operations]
+    route=(;version=1,request,before=problem.cutoff,backend=string(selected.name),reason,absent,
+        meaning=LITERAL_MEANING,domain=response_digest(plan.domain))
+    return (;proof,args,route)
+end
+
+function count_literal_kernel(problem,worker)
+    (;plan,request,cutoff)=problem
+    response=factor_literal_counts!(worker,request,plan.layout,plan.formula,plan.target,
+        getproperty.(plan.literals,:bit);evidence_cutoff=cutoff)
+    return (;answer=compute_has_value(response) ? response.value : nothing,response)
+end
+
+function bound_literal_comparison(record,worker;routes=nothing)
     meter=ordinary_query_meter(record.before_ref)
     plan=bound_literal_plan(record)
     isnothing(plan) && return nothing
-    id=response_digest(record)
-    query()=factor_literal_counts!(worker,id,plan.layout,plan.formula,plan.target,getproperty.(plan.literals,:bit);
-            evidence_cutoff=record.before_ref)
-    calls=isnothing(meter) ? nothing : NamedTuple[]
+    started=time_ns()
+    (;proof,args,route)=literal_backend(record,plan,worker)
+    id=route.request
+    calls=NamedTuple[]
+    computed=route.backend=="factor_kernel"
     query_mark!(meter,:generate)
-    queried=if isnothing(worker) || !worker.available || !isnothing(worker.capabilities) &&
-            "count_literals" ∉ worker.capabilities["operations"]
-        nothing
-    elseif isnothing(meter)
-        query()
-    else
-        Base.ScopedValues.with(query,FACTOR_COST_CALLS=>calls)
-    end
-    computed=!isnothing(queried) && compute_has_value(queried)
-    # Price the complete positive and negative partitions for the same bits.
-    # A failed worker is charged and the finite evaluator still serves the request.
-    trial=computed && !isnothing(meter) ? next_query_trial!(COMPRESSION_RUN[].query_costs,:literal_batch) : nothing
+    query=()->execute_capability(proof,args)
+    run=computed ? Base.ScopedValues.with(query,FACTOR_COST_CALLS=>calls) : nothing
     query_mark!(meter,:worker)
-    reference=!computed || (!isnothing(trial) && ispow2(trial)) ? count_bound_literal_rows(plan) : nothing
+    if !computed
+        run=query()
+    end
+    values,queried=run.answer,run.response
+    # Compare only a returned value. This read has no authority to supply
+    # an answer if the selected plan failed, even for an identical question.
+    reference=computed && !isnothing(values) ? count_bound_literal_rows(plan) : nothing
     query_mark!(meter,:finite)
-    values=computed ? queried.value : reference
-    computed && !isnothing(reference) && values!=reference &&
-        error("Literal backend changed a frozen model count")
+    observed_digest=isnothing(values) ? nothing : compute_digest(values)
+    reference_digest=isnothing(reference) ? nothing : compute_digest(reference)
+    conflict=computed && !isnothing(reference) && observed_digest!=reference_digest
+    if isnothing(values) || conflict
+        problem=conflict ? :disagreement : :unavailable
+        step=conflict ? "verify" : queried.requested_scope["operation"]
+        failure=(;route,status=problem,stage=step,execution=queried.execution_status,
+            completeness=queried.completeness,semantic=queried.semantic_status,scope=queried.requested_scope,
+            compiled=get(queried,:compiled,()),answer=values,reference,calls,
+            elapsed_ns=Int(time_ns()-started),owed=:literal_counts)
+        isnothing(routes) || (routes[id]=failure)
+        if !isnothing(meter)
+            query_mark!(meter,:verify_and_score)
+            origin=(;worker.generation,worker.startup_ns,worker.startup_allocated,
+                worker.pin,worker.config_digest,peak_bytes=worker_peak_bytes(worker))
+            detail=(;request=id,output=response_digest(failure),values=nothing,trial=nothing,
+                reference=nothing,route.backend,calls,worker=origin,failure=problem)
+            publish_query_cost!(meter,"literal_batch",detail)
+        end
+        return nothing
+    end
+    trial=computed && !isnothing(meter) ? next_query_trial!(COMPRESSION_RUN[].query_costs,:literal_batch) : nothing
+    isnothing(routes) || (routes[id]=(;route,status=:delivered))
     count=length(plan.rows)
     values["semiring"]=="natural_count" && values["unconditional"]==parse_json(JSON.json(count_measure(count,1))) &&
         [row["bit"] for row in values["literals"]]==getproperty.(plan.literals,:bit) ||
@@ -298,8 +351,8 @@ function bound_literal_comparison(record,worker)
         query_mark!(meter,:verify_and_score)
         origin=isempty(calls) ? nothing : (;worker.generation,worker.startup_ns,worker.startup_allocated,
             worker.pin,worker.config_digest,peak_bytes=worker_peak_bytes(worker))
-        detail=(;request=id,output=response_digest(result),values=compute_digest(values),trial,
-            reference=computed && !isnothing(reference) ? compute_digest(reference) : nothing,
+        detail=(;request=id,output=response_digest(result),values=observed_digest,trial,
+            reference=reference_digest,verified=computed,
             result.backend,calls,worker=origin)
         publish_query_cost!(meter,"literal_batch",detail)
     end

@@ -8414,6 +8414,11 @@ def checked_scientific_questions(arbitration, event, prior, cutoff=None, relatio
     from tests.bench.v14_computation_process import checked_literal_model_evaluation, digest, literal_prediction_cases
 
     registry = arbitration.get("scientific_questions", {})
+    from scripts.v21_literal_routes import check_literal_route, routing_version
+    version = routing_version(arbitration)
+    routes = arbitration.get("literal_routes", {})
+    if ("literal_routes" in arbitration) != bool(version) or not isinstance(routes, dict):
+        raise ValueError("Invalid literal-count route registry")
     comparisons = arbitration.get("literal_comparisons")
     if require_literals and comparisons is None:
         raise ValueError("Scientific arbitration lost its literal counting registry")
@@ -8456,12 +8461,23 @@ def checked_scientific_questions(arbitration, event, prior, cutoff=None, relatio
         legal = action["id"] in prior["available_actions"] and (action["id"] != 6 or
                 all(type(action.get(c)) is int and 0<=action[c]<64 for c in ("x","y")))
         if comparisons is not None:
+            counted = comparisons.get(key)
             if key not in evaluated:
                 evaluated[key] = checked_literal_model_evaluation(record) if legal else None
+                if version and evaluated[key] is not None:
+                    if key not in routes:
+                        raise ValueError("Original literal-count choice was lost")
+                    check_literal_route(key, record["before_ref"], evaluated[key], routes[key], counted)
             expected = evaluated[key]
-            counted = comparisons.get(key)
+            if version and expected is not None and counted is None:
+                if (p["ready"] is not False or p["unit"] != "unscored" or p["separation"] is not None
+                        or p["information"] != 0 or any(p[k] is not False for k in ("control", "contrast", "unvisited"))
+                        or "literal_count" in p or arbitration["choice"].get("scientific_question") == key
+                        or p["comparison_domain"] != domain or p["comparison_scope"] != digest(domain)):
+                    raise ValueError("An unanswered count influenced comparison or service")
+                continue
             if expected is not None:
-                if counted is None or {k:v for k,v in counted.items() if k not in ("backend","computation")} != expected:
+                if counted is None or digest({k:v for k,v in counted.items() if k not in ("backend","computation")}) != digest(expected):
                     raise ValueError("Literal model count differs from the unique frozen hypotheses")
                 backend, computed = counted["backend"], counted["computation"]
                 if backend == "factor_kernel":
@@ -8506,7 +8522,12 @@ def checked_scientific_questions(arbitration, event, prior, cutoff=None, relatio
             domain=dict(unit="excluded_models",target=scientific_comparison_domain(record,cases))
         if p["comparison_domain"] != domain or p["comparison_scope"] != digest(domain):
             raise ValueError("Scientific vote used a different comparison domain")
-    if comparisons is not None and set(comparisons) != {k for k,v in evaluated.items() if v is not None}:
+    requested = {k for k, v in evaluated.items() if v is not None}
+    if version:
+        if comparisons is None or set(routes) != requested:
+            raise ValueError("Literal routing ledger omitted or invented a request")
+        requested = {k for k in requested if routes[k]["status"] == "delivered"}
+    if comparisons is not None and set(comparisons) != requested:
         raise ValueError("Literal registry contains an unserved prediction design")
     selected = arbitration["choice"].get("scientific_question")
     if (selected and arbitration["choice"]["source"] == "relation" and relation_task
@@ -13295,6 +13316,8 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
     stationary = StationaryCensus(closure_session.get("stationary_opportunity_version", 0))
     from scripts.v21_scope_rotation import rotation_version
     rotation = rotation_version(closure_session)
+    from scripts.v21_literal_routes import routing_version
+    literal_routing = routing_version(closure_session)
     if stationary.version and spatial_start_version != 4:
         raise ValueError("Stationary opportunity audit requires spatial proposal version 4")
     from scripts.v21_contact_boundary import ContactSurveyHistory
@@ -13708,6 +13731,8 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
                     or projected_distinction_version>=8 and any(p.get("preparation_probe")
                         for p in (decision.get("task_arbitration") or {}).get("candidates", ()))))
             route_arb = decision.get("task_arbitration") or {}
+            if "literal_comparisons" in route_arb and literal_routing != routing_version(route_arb):
+                raise ValueError("Literal routing contract changed after session start")
             expected_rotation = rotation if route_arb.get("action_comparison_version") and not closure_session["frozen"] else 0
             if rotation_version(route_arb) != expected_rotation:
                 raise ValueError("Comparison scope rotation changed after session start")

@@ -51,7 +51,7 @@ def literal_bindings(arbitration, cutoff):
         record = arbitration["scientific_questions"][key]
         required = checked_literal_model_evaluation(record)
         require(digest(record) == key and record["before_ref"] == cutoff and required is not None and
-                {k:v for k,v in result.items() if k not in ("backend", "computation")} == required,
+                digest({k:v for k,v in result.items() if k not in ("backend", "computation")}) == digest(required),
                 "Literal cost lost the frozen hypotheses or an obligatory count")
         expected = []
         proof = result["computation"]
@@ -68,6 +68,16 @@ def literal_bindings(arbitration, cutoff):
             require(result["backend"] == "finite_rows" and proof is None, "Unknown literal cost route")
         bindings[cutoff, key, digest(result)] = (expected, digest(required["values"]),
                                                  len(required["domain"]["census"]), len(required["literals"]))
+    for key, attempt in arbitration.get("literal_routes", {}).items():
+        if attempt["status"] == "delivered":
+            continue
+        from scripts.v21_literal_routes import check_literal_route
+        record = arbitration["scientific_questions"][key]
+        expected = checked_literal_model_evaluation(record)
+        require(digest(record) == key and record["before_ref"] == cutoff and expected is not None and
+                key not in arbitration["literal_comparisons"], "Spurious unscored count")
+        check_literal_route(key, cutoff, expected, attempt, None)
+        bindings[cutoff, key, digest(attempt)] = attempt
     return bindings
 
 
@@ -105,7 +115,19 @@ def literal_cost(detail, cutoff, sample, bindings, workers, transactions):
             last = serial
             work[scope["operation"]+"_ns"] += call["elapsed_ns"]
     computed = detail["backend"] == "factor_kernel"
-    matched = paired(detail["trial"])
+    if "failure" in detail:
+        attempt = bindings.get((cutoff, detail["request"], detail["output"]))
+        require(computed and detail["trial"] is None and detail["values"] is None and detail["reference"] is None,
+                "Failed literal count claimed a price comparison")
+        if attempt is None:
+            return "unbound", work, None, "no_confirmed_vote"
+        require(isinstance(attempt, dict) and attempt["status"] == detail["failure"] and attempt["calls"] == calls,
+                "Uncharged or modified literal failure")
+        return "unscored", work, None, attempt["status"]
+    if "verified" in detail:
+        require(detail["verified"] is computed and (computed or not calls),
+                "An unverified worker answer or undeclared local substitution entered ranking")
+    matched = detail.get("verified") is True or paired(detail["trial"])
     require((detail["reference"] is not None) == matched and
             (not matched or detail["reference"] == detail["values"]) and
             (computed or detail["trial"] is None), "Missing or spurious full literal comparison")
@@ -126,7 +148,7 @@ def literal_cost(detail, cutoff, sample, bindings, workers, transactions):
     require(detail["values"] == values and bool(expected) == computed, "Literal cost has a different output")
     work.update(models=models, required_bits=bits, required_measurements=2*bits+1)
     if not computed:
-        return "fallback", work, None, "finite_only"
+        return ("finite_rows" if "verified" in detail else "fallback"), work, None, "finite_only"
     complete = True
     for call, (op, inp, out, frozen) in zip(calls, expected, strict=True):
         scope = call["scope"]
@@ -634,7 +656,7 @@ def checked_query_costs(public, refs, original, actions, sequence, outputs, *, d
             if kind == "literal_batch":
                 lane, work, comparison, gap = literal_cost(detail, cutoff, sample, bindings(cutoff), workers, transactions)
                 target = (kind,cutoff,detail["request"],detail["output"])
-                if detail["backend"] == "factor_kernel":
+                if detail["backend"] == "factor_kernel" and "failure" not in detail:
                     family = "literal_batch"
             else:
                 operation = detail["operation"]
