@@ -110,8 +110,9 @@ using Test,TddESCat
             @test_throws ErrorException T.cognitive_run_protocol(merge(reader,Dict(k=>v)),frozen)
         end
         newer=merge(session,Dict("method_factor_version"=>T.METHOD_FACTOR_VERSION))
-        @test T.cognitive_run_protocol(newer,frozen).method_factor_version==1
-        @test_throws ErrorException T.cognitive_run_protocol(merge(session,Dict("method_factor_version"=>2)),frozen)
+        @test T.cognitive_run_protocol(newer,frozen).method_factor_version==2
+        @test T.cognitive_run_protocol(merge(session,Dict("method_factor_version"=>1)),frozen).method_factor_version==1
+        @test_throws ErrorException T.cognitive_run_protocol(merge(session,Dict("method_factor_version"=>3)),frozen)
         state=(;unified_cognition_version=1,generator=Dict{String,String}(),pending=["q"])
         jobs=(;inflight="source")
         original=T.cognitive_run_record(p,state,jobs,nothing,nothing;diagnosis_final=true)

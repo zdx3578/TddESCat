@@ -140,6 +140,11 @@ def checkpoint_protocol(run, session, manifest):
         derivation = session.get("reader_derivation_version")
         require(type(derivation) is int and derivation == guard, "Changed reader derivation protocol")
         expected["reader_derivation_version"] = derivation
+    if "method_factor_version" in session or "method_factor_version" in run:
+        factors = session.get("method_factor_version")
+        require(type(factors) is int and factors in (1, 2) and session["method_pair_version"] == 1
+                and session.get("cover_modifier_version") == 2, "Changed modifier attribution")
+        expected["method_factor_version"] = factors
     if "cover_modifier_version" in session:
         expected["cover_modifier_version"] = session["cover_modifier_version"]
     if session.get("response_operator_version", 0) >= 44:
@@ -307,6 +312,8 @@ def check_publications(public, order, ordinary, groups, game, frozen, *, project
                             independent = None not in used and used.isdisjoint(proof["groups"])
                             readers["independent_calls" if independent else "prior_or_unknown_calls"] += 1
                 if "modifier" in discovery:
+                    require(session.get("method_factor_version", 0) == discovery.get("factors", {}).get("version", 0),
+                            "Modifier opportunity protocol changed in diagnosis")
                     verify_record(record, parent, prior, invalid, totals=modifiers)
                     account_execution(modifiers, discovery)
                 transfers += int(certificate["transfer"]["status"] == "fewer_rows")

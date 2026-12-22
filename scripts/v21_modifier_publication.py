@@ -30,12 +30,21 @@ def row_reads(r):
     return {r["id"], r["cohort"], r["before"], r["source"], r["answer"], *r["groups"]}
 
 
-def pending_modifier(current, ledger, invalid):
+def pending_modifiers(current, ledger, invalid):
     basis = digest(current["active"])
-    return min((e for k, e in ledger.items() if k.startswith("edit/") and e["basis"] == basis
-                and e["status"] == "comparison" and invalid.isdisjoint(e["reads"])
-                and "installed/" + e["id"] not in ledger),
-               key=lambda e: (e["sequence"], e["id"]), default=None)
+    candidates = []
+    for k, e in ledger.items():
+        if not k.startswith("edit/"):
+            continue
+        require(k == "edit/" + e["id"], "Changed modifier key")
+        if (e["basis"] == basis and e["status"] == "comparison" and invalid.isdisjoint(e["reads"])
+                and "installed/" + e["id"] not in ledger):
+            candidates.append(e)
+    return sorted(candidates, key=lambda e: (e["sequence"], e["id"]))
+
+
+def pending_modifier(current, ledger, invalid):
+    return next(iter(pending_modifiers(current, ledger, invalid)), None)
 
 
 def expected_record(record, current, ledger, invalid):
@@ -48,7 +57,8 @@ def expected_record(record, current, ledger, invalid):
         return dict(prefix, status="open_receipts")
     if not invalid.isdisjoint(current["reads"]):
         return dict(prefix, status="invalid_parent")
-    pending = pending_modifier(current, ledger, invalid)
+    pending_all = pending_modifiers(current, ledger, invalid)
+    pending = pending_all[0] if pending_all else None
     tasks = inputs(discovery["menu"], active["parent"], version=version, training=pending is None)
     rows = [r for r in tasks if invalid.isdisjoint(row_reads(r))]
     if pending is None:
@@ -57,6 +67,15 @@ def expected_record(record, current, ledger, invalid):
             return dict(prefix, evidence=evidence, status=evidence["status"])
         proposal = dict(prefix, evidence=evidence, status="proposed", permission="comparison")
         return dict(proposal, id=digest(proposal))
+    if discovery.get("factors", {}).get("version") == 2:
+        from scripts.v21_method_factors import opportunities
+        candidates, selected, target = opportunities(discovery["menu"], active, pending_all, invalid, tasks)
+        request = dict(prefix, claim=selected["id"], candidates=candidates)
+        if target is None:
+            return dict(request, status="no_independent_target")
+        trial = discovery["modifier"]["trial"]
+        verify_arms(active["program"], selected["next"], target, trial)
+        return dict(request, status="compared", trial=trial)
     request = dict(prefix, claim=pending["id"])
     for r in rows:
         applies = (checked_steps(pending["next"])[-1] == "unresolved") == (not r["columns"])
@@ -78,8 +97,10 @@ def verify_record(record, lineage, ledger, invalid, *, totals=None):
     discovery = record["discovery"]
     if "factors" in discovery:
         from scripts.v21_method_factors import check_factors
-        pending = pending_modifier(current, ledger, invalid) if "claim" in expected else None
-        measured = check_factors(discovery["menu"], current["active"], pending, invalid, discovery["factors"])
+        pending = ledger["edit/"+expected["claim"]] if "claim" in expected else None
+        candidates = expected.get("candidates", []) if discovery["factors"]["version"] == 2 else None
+        measured = check_factors(discovery["menu"], current["active"], pending, invalid, discovery["factors"],
+                                 candidates=candidates, ledger=ledger)
         if totals is not None:
             totals.update({"factor_" + k: v for k, v in measured.items()})
     return expected

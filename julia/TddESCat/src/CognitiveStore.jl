@@ -1601,7 +1601,7 @@ function cognitive_run_protocol(session,frozen)
     confirmation isa Int && confirmation in 0:CONFIRMATION_SOURCE_VERSION || error("Unknown confirmation protocol")
     confirmation==0 || (fields=merge(fields,(confirmation_source_version=confirmation,)))
     factors=get(session,"method_factor_version",0)
-    factors===0 || (factors===METHOD_FACTOR_VERSION && get(session,"method_pair_version",0)===METHOD_PAIR_VERSION &&
+    factors===0 || ((factors===1 || factors===METHOD_FACTOR_VERSION) && get(session,"method_pair_version",0)===METHOD_PAIR_VERSION &&
         get(session,"cover_modifier_version",0)===COVER_MODIFIER_VERSION) || error("Unknown search comparison protocol")
     factors>0 && (fields=merge(fields,(method_factor_version=factors,)))
     reader=get(session,"cover_reader_version",0)

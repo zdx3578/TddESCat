@@ -84,9 +84,10 @@ def checked_pair_window(session, body):
             or version and session.get("recursive_discovery_version") != 7):
         raise ValueError("Changed method-pair protocol")
     factors = session.get("method_factor_version", 0)
-    required = factors == 1 and "modifier" in discovery
-    if (type(factors) is not int or factors not in (0, 1) or factors and version != 1
-            or required != ("factors" in discovery)):
+    required = factors in (1, 2) and "modifier" in discovery
+    if (type(factors) is not int or factors not in (0, 1, 2) or factors and version != 1
+            or required != ("factors" in discovery)
+            or required and discovery["factors"].get("version", 1) != factors):
         raise ValueError("Unbound search attribution or missing comparison")
     reader = session.get("cover_reader_version", 0)
     lineage = (discovery.get("generator") or {}).get("version")

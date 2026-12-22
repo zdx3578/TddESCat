@@ -808,7 +808,8 @@ function next_window_diagnosis(store,event,phase,progress,prior,parent,run,relea
                 discovery=(;version=generator_enabled ? 5 : 4,learning=learned.status,sources,invention.methods,
                     obligations=discovery_window(interventions))
                 if get(run,:recursive_discovery_version,0)>=4
-                    trace_order=get(run,:method_factor_version,0)===METHOD_FACTOR_VERSION && !isnothing(frozen_modifier)
+                    factors_version=get(run,:method_factor_version,0)
+                    trace_order=factors_version in (1,2) && !isnothing(frozen_modifier)
                     menu=menu_transfer(interventions,learned,previous,run.state.confirmations.seen;
                         method_pairs,generator=parent_generator,modifier,trace_order)
                     discovery=merge(discovery,(;menu))
@@ -830,11 +831,11 @@ function next_window_diagnosis(store,event,phase,progress,prior,parent,run,relea
                         if !isnothing(frozen_modifier)
                             lookup=(elapsed_ns=compression_ns(frozen_modifier),allocated=frozen_modifier.bytes)
                             revised=modifier_diagnosis(menu,lineage,frozen_modifier.value,run.state.generator,
-                                run.state.knowledge.dependencies.invalid,scope,progress.open,lookup)
+                                run.state.knowledge.dependencies.invalid,scope,progress.open,lookup;all_pending=factors_version===2)
                             discovery=merge(discovery,(modifier=revised,))
                             if trace_order
                                 factors=method_factors(menu,learned,parent_generator,revised,run.state.generator,
-                                    run.state.knowledge.dependencies.invalid)
+                                    run.state.knowledge.dependencies.invalid;version=factors_version)
                                 discovery=merge(discovery,(;factors))
                             end
                         end

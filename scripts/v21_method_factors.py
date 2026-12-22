@@ -8,7 +8,7 @@ from scripts.v21_method_pairs import measured_extents
 from tests.bench.v14_computation_process import canonical, digest
 
 
-def eligible_calls(menu, active, pending, invalid):
+def eligible_calls(menu, active, pending, invalid, *, rows=None):
     from scripts.v21_modifier_publication import row_reads
     accepted, observations = set(), []
     if pending is None:
@@ -18,7 +18,9 @@ def eligible_calls(menu, active, pending, invalid):
     require(steps and steps[:-1] == checked_steps(active["program"])
             and pending["status"] == "comparison" and pending["basis"] == digest(active)
             and invalid.isdisjoint(pending["reads"]), "The comparison lost its installed parent")
-    for row in inputs(menu, active["parent"], version=active["program"]["body"]["version"]):
+    if rows is None:
+        rows = inputs(menu, active["parent"], version=active["program"]["body"]["version"])
+    for row in rows:
         if not invalid.isdisjoint(row_reads(row)):
             reason = "withdrawn"
         elif not set(row["groups"]).isdisjoint(pending["groups"]):
@@ -32,6 +34,30 @@ def eligible_calls(menu, active, pending, invalid):
             accepted.add(row["cohort"])
         observations.append(dict(id=row["id"], reason=reason))
     return accepted, observations
+
+
+def opportunities(menu, active, pending, invalid, rows):
+    """Every still-live proof is judged before selecting any measured answer."""
+    owners = {}
+    decisions = []
+    selected = target = None
+    for edit in pending:
+        program = edit["next"]
+        _, observations = eligible_calls(menu, active, edit, invalid, rows=rows)
+        calls = []
+        for row, decision in zip(rows, observations, strict=True):
+            reason = decision["reason"]
+            owner = None
+            if reason == "eligible":
+                owner = owners.setdefault((program["definition"], row["cohort"]), edit["id"])
+                if owner != edit["id"]:
+                    reason = "same_execution"
+                elif selected is None:
+                    selected, target = edit, row
+            calls.append(dict(id=row["id"], cohort=row["cohort"], reason=reason, owner=owner))
+        decisions.append(dict(claim=edit["id"], sequence=edit["sequence"],
+                              modifier=program["definition"], calls=calls))
+    return decisions, selected or pending[0], target
 
 
 def checked_measurement(task, trace, generator, modifier, primary, rewrite, budget):
@@ -73,17 +99,38 @@ def compare(left, right, prefix, totals):
     return diff
 
 
-def check_factors(menu, active, pending, invalid, factors, *, budget=10000):
+def check_factors(menu, active, pending, invalid, factors, *, budget=10000, candidates=None, ledger=None):
     """Charge each physical call once. A direction without both arms has no delta."""
-    eligible, observations = eligible_calls(menu, active, pending, invalid)
+    jobs = {}
+    if candidates is None:
+        eligible, observations = eligible_calls(menu, active, pending, invalid)
+        jobs = {cohort: [pending["next"]] for cohort in eligible}
+        marker = observations
+    else:
+        marker = digest(candidates)
+        observations = []
+        for candidate in candidates:
+            edit = ledger["edit/"+candidate["claim"]]
+            require(edit["next"]["definition"] == candidate["modifier"], "Wrong modifier owner")
+            for call in candidate["calls"]:
+                observations.append(call)
+                if call["reason"] == "eligible":
+                    payments = jobs.setdefault(call["cohort"], [])
+                    require(call["owner"] == candidate["claim"] and
+                            all(p["definition"] != candidate["modifier"] for p in payments),
+                            "Duplicate modifier cost")
+                    payments.append(edit["next"])
     require(set(factors) == {"version", "basis", "claim", "observations", "experiments", "price"}
-            and type(factors["version"]) is int and factors["version"] == 1
+            and type(factors["version"]) is int and factors["version"] == (1 if candidates is None else 2)
             and factors["basis"] == digest(active)
             and factors["claim"] == (pending["id"] if pending else None)
-            and canonical(factors["observations"]) == canonical(observations)
+            and canonical(factors["observations"]) == canonical(marker)
             and not verify_cost(factors["price"]), "Missing opportunity or changed parent")
     totals = Counter(comparison_ns=factors["price"]["elapsed_ns"], comparison_bytes=factors["price"]["allocated"])
     totals.update("calls_" + row["reason"] for row in observations)
+    if candidates is not None:
+        totals["pending"] = len(candidates)
+        totals["unique_programs"] = len({c["modifier"] for c in candidates})
     trials = iter(factors["experiments"])
     incumbent = active["program"] if active["claims"] else None
     for task, item in zip(menu["problems"], menu["methods"], strict=True):
@@ -118,37 +165,35 @@ def check_factors(menu, active, pending, invalid, factors, *, budget=10000):
         for i, arm in enumerate(audit.get("comparison", ())):
             if i != 2 or ordered:
                 totals["ablation_ns"] += arm["elapsed_ns"]
-        if task["cohort"] not in eligible:
-            continue
-        eligible.remove(task["cohort"])
-        trial = next(trials, None)
-        order = rewrite["order"]["definition"] if ordered else None
-        expected = dict(cohort=task["cohort"], problem=problem, method=audit["definition"],
-                        modifier=pending["next"]["definition"], order=order)
-        require(isinstance(trial, dict) and set(trial) == set(expected) | {"standard", "reordered"}
-                and all(trial[k] == v for k, v in expected.items())
-                and (trial["reordered"] is not None) == ordered, "Invented or omitted factorial arm")
-        standard, reordered = trial["standard"], trial["reordered"]
-        checked_measurement(task, standard, body, pending["next"],
-                            "base_search" if audit["primary"] == "base_search" else "default_order", {}, budget)
-        totals["challenger_ns"] += standard["elapsed_ns"]
-        if ordered:
-            checked_measurement(task, reordered, body, pending["next"], "learned_order", rewrite, budget)
-            totals["challenger_ns"] += reordered["elapsed_ns"]
-        old = compare(before, after, "parent_order", totals)
-        new = compare(standard, reordered, "candidate_order", totals)
-        default = compare(before, standard, "default_edit", totals)
-        learned = compare(after, reordered, "learned_edit", totals)
-        if all(x is not None for x in (old, new, default, learned)):
-            totals["complete"] += 1
-            # Retain the original measurement order on every interpreter
-            # seed. Only dimensions paid in all four arms have a contrast.
-            for key in new:
-                if key in old and key in default and key in learned:
-                    totals["interaction_" + key] += new[key] - old[key]
-        else:
-            totals["partial"] += 1
-    require(not eligible and next(trials, None) is None and totals["challenger_ns"] <= totals["comparison_ns"],
+        for challenger in jobs.pop(task["cohort"], ()):
+            trial = next(trials, None)
+            order = rewrite["order"]["definition"] if ordered else None
+            expected = dict(cohort=task["cohort"], problem=problem, method=audit["definition"],
+                            modifier=challenger["definition"], order=order)
+            require(isinstance(trial, dict) and set(trial) == set(expected) | {"standard", "reordered"}
+                    and all(trial[k] == v for k, v in expected.items())
+                    and (trial["reordered"] is not None) == ordered, "Invented or omitted factorial arm")
+            standard, reordered = trial["standard"], trial["reordered"]
+            checked_measurement(task, standard, body, challenger,
+                                "base_search" if audit["primary"] == "base_search" else "default_order", {}, budget)
+            totals["challenger_ns"] += standard["elapsed_ns"]
+            if ordered:
+                checked_measurement(task, reordered, body, challenger, "learned_order", rewrite, budget)
+                totals["challenger_ns"] += reordered["elapsed_ns"]
+            old = compare(before, after, "parent_order", totals)
+            new = compare(standard, reordered, "candidate_order", totals)
+            default = compare(before, standard, "default_edit", totals)
+            learned = compare(after, reordered, "learned_edit", totals)
+            if all(x is not None for x in (old, new, default, learned)):
+                totals["complete"] += 1
+                # Retain the original measurement order on every interpreter
+                # seed. Only dimensions paid in all four arms have a contrast.
+                for key in new:
+                    if key in old and key in default and key in learned:
+                        totals["interaction_" + key] += new[key] - old[key]
+            else:
+                totals["partial"] += 1
+    require(not jobs and next(trials, None) is None and totals["challenger_ns"] <= totals["comparison_ns"],
             "Unmatched trials or overlapping costs")
     totals["paid_ns"] = sum(totals[k] for k in ("primary_ns", "peer_ns", "ablation_ns", "comparison_ns"))
     return totals

@@ -51,28 +51,30 @@ function modifier_state(lineage,ledger,invalid;version=COVER_MODIFIER_VERSION,ac
     return (;active=modifier_basis(lineage,program,claims),groups,reads)
 end
 
-function pending_modifier(state,ledger,invalid)
+function pending_modifiers(state,ledger,invalid)
     basis=response_digest(state.active)
     pending=Any[]
     for (k,v) in ledger
         startswith(k,"edit/") || continue
         edit=parse_json(v)
+        k=="edit/"*edit["id"] || error("Changed modifier key")
         edit["basis"]==basis && edit["status"]=="comparison" && isdisjoint(edit["reads"],invalid) &&
             !haskey(ledger,"installed/"*edit["id"]) && push!(pending,edit)
     end
-    isempty(pending) ? nothing : argmin(r->(r["sequence"],r["id"]),pending)
+    return sort!(pending;by=r->(r["sequence"],r["id"]))
 end
 
 modifier_reads(r)=[r.id;r.cohort;r.before;r.source;r.answer;r.groups]
 
-function modifier_search(menu,lineage,state,ledger,invalid,scope,open)
+function modifier_search(menu,lineage,state,ledger,invalid,scope,open;all_pending=false)
     active=state.active
     code=active.program
     version=code.body.version
     prefix=(;version,active,scope)
     !isempty(open) && return (;prefix...,status=:open_receipts)
     isdisjoint(state.reads,invalid) || return (;prefix...,status=:invalid_parent)
-    pending=pending_modifier(state,ledger,invalid)
+    pending_all=pending_modifiers(state,ledger,invalid)
+    pending=isempty(pending_all) ? nothing : first(pending_all)
     tasks=modifier_inputs(menu,active.parent;version,training=isnothing(pending))
     rows=filter(x->isdisjoint(modifier_reads(x),invalid),tasks)
     if isnothing(pending)
@@ -80,6 +82,13 @@ function modifier_search(menu,lineage,state,ledger,invalid,scope,open)
         evidence.status==:generated || return (;prefix...,evidence,status=evidence.status)
         proposal=(;prefix...,evidence,status=:proposed,permission=:comparison)
         return (;proposal...,id=response_digest(proposal))
+    end
+    if all_pending
+        schedule=modifier_opportunities(tasks,pending_all,active,invalid)
+        request=(;prefix...,claim=schedule.claim,candidates=schedule.candidates)
+        isnothing(schedule.target) && return (;request...,status=:no_independent_target)
+        trial=compare_modifiers(lineage.generator,code,schedule.challenger,schedule.target)
+        return (;request...,trial,status=:compared)
     end
     next=read_modifier(pending["next"])
     # Eligibility is decided on arguments and prior provenance. Do not
@@ -97,8 +106,8 @@ function modifier_search(menu,lineage,state,ledger,invalid,scope,open)
     return (;request...,status=:no_independent_target)
 end
 
-function modifier_diagnosis(menu,lineage,state,ledger,invalid,scope,open,lookup)
-    work=@timed modifier_search(menu,lineage,state,ledger,invalid,scope,open)
+function modifier_diagnosis(menu,lineage,state,ledger,invalid,scope,open,lookup;all_pending=false)
+    work=@timed modifier_search(menu,lineage,state,ledger,invalid,scope,open;all_pending)
     price=(;lookup,elapsed_ns=compression_ns(work),allocated=work.bytes)
     return (;work.value...,price)
 end
@@ -136,7 +145,8 @@ function publish_modifier!(next,results,ledger,lineage,record,ref,event,invalid)
     for row in (price,price["lookup"]), field in ("elapsed_ns","allocated")
         strict_integer(row[field]) && row[field]>=0 || error("Invalid modifier cost")
     end
-    expected=modifier_search(discovery["menu"],lineage,state,ledger,invalid,revision_scope(record),())
+    full=get(get(discovery,"factors",Dict()),"version",1)===2
+    expected=modifier_search(discovery["menu"],lineage,state,ledger,invalid,revision_scope(record),();all_pending=full)
     modifier_evidence(observed)==modifier_evidence(expected) || return
     commit=(;record=ref,window=record["id"],claimed=event["event_id"],sequence=event["sequence"])
     if expected.status==:proposed
