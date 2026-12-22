@@ -1525,6 +1525,9 @@ function cognitive_run_protocol(session,frozen)
     motion=get(session,"metered_motion_version",0)
     motion isa Int && (motion==0 || motion==1 && inventory==1) || error("Unknown metered motion protocol")
     motion>0 && (fields=merge(fields,(metered_motion_version=motion,)))
+    experiment=get(session,"motion_experiment_version",0)
+    experiment isa Int && (experiment==0 || experiment==1 && motion==1) || error("Unknown return experiment protocol")
+    experiment>0 && (fields=merge(fields,(motion_experiment_version=experiment,)))
     if haskey(session,"withhold_motion_grant_sequence")
         sequence=session["withhold_motion_grant_sequence"]
         !frozen && motion==1 && sequence isa Int && sequence>0 &&
@@ -1620,6 +1623,8 @@ function recover_session_watermarks!(store,sources,config,session,frozen)
                 error("Missing command inventory ticket")
             get(record,"goal_probability_version",0)===get(protocol,:goal_probability_version,0) ||
                 error("Missing probability ticket")
+            get(record,"motion_experiment_version",0)===get(protocol,:motion_experiment_version,0) ||
+                error("Missing return experiment ticket")
             get(record,"metered_motion_version",0)===get(protocol,:metered_motion_version,0) ||
                 error("Missing metered motion ticket")
             scoped_prior_reads(state.knowledge.dependencies,record["scoped_uses"])==get(record,"scoped_history",NamedTuple[]) ||

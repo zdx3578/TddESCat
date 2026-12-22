@@ -4,16 +4,30 @@ const EXACT_SPATIAL_CONTROL="spatial-control-context-v1"
 const REVISIT_SPATIAL_CONTROL="revisit_authorized_spatial_transition"
 const TEST_SPATIAL_CONTROL="validate_measured_spatial_transition"
 
+include("MotionExperiments.jl")
+
 function retained_spatial_use(use)
     d=use.definition
     d.owner==:spatial && d.action["id"] in 1:5 && isempty(d.ports) &&
         hasproperty(d,:context) && hasproperty(d.target,:binding) || return nothing
-    return (;definition=deepcopy(d),training=copy(use.training))
+    saved=(;definition=deepcopy(d),training=copy(use.training))
+    origin=get(use,:origin,nothing)
+    if get(use,:participation,nothing)==:dispatch && hasproperty(origin,:motion_experiment)
+        request=origin.motion_experiment
+        if request.phase==:validate_return && hasproperty(d.target,:meter_motion)
+            return merge(saved,(motion_experiment=deepcopy(request),))
+        end
+    end
+    return saved
 end
 
-function spatial_control_watches(d,retained)
+function spatial_control_watches(d,retained,ref=nothing)
     existing=recheck_watches(d)
     isnothing(retained) && return existing
+    if hasproperty(retained,:motion_experiment)
+        existing=(existing...,(kind=:interest,space=MOTION_EXPERIMENT,pattern=(retained.motion_experiment.law,)),
+            (kind=:interest,space=MOTION_EXPERIMENT,pattern=(ref,)))
+    end
     key=response_digest(d.context)
     return (existing...,(kind=:interest,space=EXACT_SPATIAL_CONTROL,pattern=(key,)))
 end
@@ -120,7 +134,8 @@ function measured_motion_offer(index,model,visual,obs,binding,id,read_motion)
     return (;use,origin,witness)
 end
 
-function spatial_control_services(index,model,visual,obs,cutoff,existing,read_motion;prefix=nothing)
+function spatial_control_services(index,model,visual,obs,cutoff,existing,read_motion;prefix=nothing,
+                                  before_ref=nothing,remaining=0)
     rows=NamedTuple[]
     (isnothing(model) || isnothing(visual) || obs.action["id"] in (0,7) || obs.state!="NOT_FINISHED" ||
         length(unique(model.role_reads))<2+length(model.orientations)) && return rows
@@ -146,10 +161,20 @@ function spatial_control_services(index,model,visual,obs,cutoff,existing,read_mo
             revisit(metered_context(obs,visual.meters[key].binding))
         end
     end
+    paired=!isnothing(prefix) && !isnothing(before_ref) && !isnothing(remaining) && remaining>=2
+    inverse=paired ? return_experiment(index,model,visual,obs,binding,before_ref,cutoff,read_motion) : nothing
+    if !isnothing(inverse) && !any(row->row.origin.id==inverse.origin.id,rows)
+        push!(rows,inverse)
+        push!(offered,inverse.origin.id)
+    end
     for id in sort(obs.available_actions)
         (id in 1:5 && id ∉ offered) || continue
         candidate=measured_motion_offer(index,model,visual,obs,binding,id,read_motion)
-        isnothing(candidate) || push!(rows,candidate)
+        isnothing(candidate) && continue
+        if paired && remaining>=3 && isnothing(inverse)
+            candidate=motion_experiment(candidate,index,model,visual,obs,before_ref,read_motion,prefix)
+        end
+        push!(rows,candidate)
     end
     return rows
 end

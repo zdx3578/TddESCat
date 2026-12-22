@@ -1857,6 +1857,7 @@ function interleaving_blocked(state,before,obs,remaining;rebound_preparation=fal
             isnothing(r.withdrawal) || return false
         get(r,:scene,context)==context && return true
         saved=get(r,:spatial_use,nothing)
+        !isnothing(saved) && hasproperty(saved,:motion_experiment) && r.grant.event==before && return true
         return !isnothing(saved) && hasproperty(saved.definition.target,:meter_motion) &&
             saved.definition.context==control_input_context(saved.definition,obs)
     end && return true
@@ -1884,7 +1885,7 @@ const DISPATCH_SELECTORS=(
     "source_capability_version","origin_derivations_version","count_expression_reads_version",
     "spatial_replication_version","control_object_proof_version","history_input_carrier_version",
     "history_projection_version","receipt_endpoint_reuse_version","dispatch_registration_version","dispatch_inventory_version","metered_motion_version",
-    "goal_probability_version")
+    "goal_probability_version","motion_experiment_version")
 const LEARNING_SELECTORS=("unclaimed_version","phase_partition_version","recursive_discovery_version","control_components_version",
     "coverage_predecessor_version","action_domain_coverage_version","family_audit_version")
 

@@ -1003,6 +1003,8 @@ def checked_control_ranking(decision, check, prediction, event, prior, *, receip
             services.add(p["action"]["id"])
             context = control_context(service["definition"], decision, event, previous, prior, receipt)
             checked_spatial_service(p, registry, reads, prior, context, previous["sequence"], receipt)
+            from scripts.v21_motion_experiments import check_experiment
+            check_experiment(p, decision, registry, reads, previous, prior, receipt)
         if "control_recheck" in p:
             from scripts.v20_control import checked_recheck
             context = control_context(p["control_recheck"]["definition"], decision, event, previous, prior, receipt)
@@ -1409,6 +1411,9 @@ def checked_control_uses(decision, check, prediction, event, prior, response, fa
                 admitted=dict(material,id=digest(material))
                 pending[scope]=dict(grant=admitted,withdrawn=False,verified=verified,definition=use["definition"],
                                     control_training=use["training"])
+                if use["definition"]["owner"]=="spatial":
+                    from scripts.v21_motion_experiments import register_experiment
+                    register_experiment(pending[scope], use)
                 if any(paths):
                     pending[scope]["object_paths"] = paths
             elif old is None and evidence["status"]=="refuted":

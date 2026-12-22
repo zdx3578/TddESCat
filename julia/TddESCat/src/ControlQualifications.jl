@@ -502,7 +502,7 @@ function apply_control_evidence!(index,use,evidence,event;changes,learn,aliases=
         isnothing(aliases) || (owner=merge(owner,(;representative=use.question,aliases=copy(aliases))))
         retained=retained_spatial_use(use)
         isnothing(retained) || (owner=merge(owner,(spatial_use=retained,)))
-        register_consumer!(index,use.scope,owner;reads=[admitted.id],watches=spatial_control_watches(d,retained))
+        register_consumer!(index,use.scope,owner;reads=[admitted.id],watches=spatial_control_watches(d,retained,ref))
         record_learning_change!(changes,ref,"control_qualification",use.question,use.scope,
             :unqualified,:qualified,admitted)
     elseif learn && !haskey(index.owners,use.scope) && evidence.status==:refuted

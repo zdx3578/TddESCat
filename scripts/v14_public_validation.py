@@ -13175,6 +13175,10 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
     if (type(motion_version) is not int or motion_version not in (0, 1)
             or motion_version and (not inventory_version or closure_session.get("spatial_replication_version") != 1)):
         raise ValueError("Unknown original motion protocol")
+    experiment_version = closure_session.get("motion_experiment_version", 0)
+    if (type(experiment_version) is not int or experiment_version not in (0, 1)
+            or experiment_version and not motion_version):
+        raise ValueError("Unknown return experiment protocol")
     inventory = DispatchLedger() if inventory_version else None
     from scripts.v21_open_programs import RoleProgramAudit
     role_programs = RoleProgramAudit(public, closure_session, window_snapshot is None)
@@ -13643,6 +13647,9 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
             if (type(decision.get("metered_motion_version", 0)) is not int
                     or decision.get("metered_motion_version", 0) != motion_version):
                 raise ValueError("Dispatch changed its metered motion protocol")
+            if (type(decision.get("motion_experiment_version", 0)) is not int
+                    or decision.get("motion_experiment_version", 0) != experiment_version):
+                raise ValueError("Dispatch changed its return experiment protocol")
             checked_action_object_contract_version(decision, action_object_version)
             check_stability_dispatch(decision, stability_version)
             source_review = closure_session.get("context_source_version", 0)

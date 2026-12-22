@@ -149,4 +149,99 @@ using Test,TddESCat
             for (ref,obs) in samples)
         write(ENV["TDDE_METERED_MOTION"],T.JSON.json((;rows,raw,paid,accurate,choice=round.choice,excluded)))
     end
+    # The paid approach r4 -> r5 is a mechanical inverse of the motion
+    # independently measured at r3 and r4. No future row is in the model.
+    study=deepcopy(model)
+    study.role_reads=["r2","r3"]
+    study.offsets[2]=Dict((2,0)=>["r3","r4"])
+    for i in 3:5
+        study.motion_contexts["r$i"]=T.MotionContext("r$(i-1)",last(samples["r$(i-1)"].frames),inputs[i-1])
+    end
+    study.trials[((4,1),1)]=[T.ObservedMove((2,1),(2,1),"r5",1,1,true)]
+    graph=T.DependencyIndex()
+    function extra(n;idx=graph,budget=3,data=samples,enable=true,reader=nothing,seen=nothing)
+        calls=Tuple[]
+        paid_read=(ref,seed)->begin
+            push!(calls,(ref,seed))
+            @test rows[ref]["before_ref"]==seed && rows[ref]["sequence"]<=n
+            (data[seed],data[ref])
+        end
+        read=isnothing(reader) ? (u->prefix(u,n;data)) : reader
+        T.spatial_control_services(idx,study,visual,data["r$n"],n,seen,paid_read;prefix=read,
+            before_ref=enable ? "r$n" : nothing,remaining=budget)
+    end
+    phase(row)=get(get(row.origin,:motion_experiment,(;)),:phase,nothing)
+    initial_offer=only(extra(5))
+    @test phase(initial_offer)==:validate_return && isnothing(initial_offer.use.grant)
+    @test initial_offer.use.training==["r$i" for i in 1:5]
+    @test phase(only(extra(5;budget=2)))===nothing
+    @test phase(only(extra(5;enable=false)))===nothing
+    @test phase(only(extra(5;reader=_ -> nothing)))===nothing
+    stale=deepcopy(graph)
+    push!(stale.invalid,"r4")
+    @test all(o->isnothing(phase(o)),extra(5;idx=stale))
+    altered=deepcopy(samples)
+    last(altered["r4"].frames)[8,11]=0x05
+    @test phase(only(extra(5;data=altered)))===nothing
+    function decide(n,rows;idx=graph)
+        id=n==6 ? 2 : 1
+        site=(positions[n],1)
+        next=site .+ (id==2 ? 2 : -2,0)
+        approach=(previous=(event="r$n",),next=(prepares=true,action=action(id),before=site,landing=next))
+        alternative=(;id,reason="experiment_on_unknown_visual_effect",role=site,destination=next,frontier=next,
+            visual_continuation=approach)
+        return T.task_arbitration((action=action(id),reason="coverage"),alternative,nothing,nothing,nothing;
+            program=false,continuing_contact=false,conditional=false,object_probes=false,service=T.ServiceRound(),
+            control_index=idx,control_routing=true,spatial_services=rows,qualify_control_uses=true,
+            control_collection=true,protect_opportunities=true,joint_service=true,compatible_service_votes=true,
+            action_comparison=true,remaining_actions=8-n,science_scope=(before_ref="r$n",cutoff=n,context="c"))
+    end
+    function issue(n,round)
+        f=T.freeze_control_uses(round.control_offers,(action=round.choice.action,),"r$n",n,nothing)
+        @test isempty(f.gaps) && length(f.uses)==1
+        use=only(values(f.uses))
+        @test use.participation==:dispatch && use.question==round.choice.question
+        return merge(use,(replication_basis=["r$i" for i in 1:n],replication=prefix(use,n)))
+    end
+    outbound=decide(5,[initial_offer])
+    @test outbound.choice.action==action(2) && !outbound.choice.control
+    @test T.motion_phase(outbound.choice)==:validate_return
+    first_paid=issue(5,outbound)
+    shadow=deepcopy(graph)
+    shadowed=pay(shadow,merge(first_paid,(participation=:shared,)),samples["r6"])
+    @test !isnothing(shadowed.admitted) && isempty(filter(o->!isnothing(phase(o)),extra(6;idx=shadow)))
+    admitted=pay(graph,first_paid,samples["r6"])
+    @test !isnothing(admitted.admitted)
+    resumed=T.unpack_cognition(T.parse_json(T.JSON.json(T.pack_cognition(graph))))
+    next_offers=extra(6;idx=resumed)
+    inverse=only(o for o in next_offers if phase(o)==:restore_input)
+    @test inverse.origin.id==1 && isnothing(inverse.use.grant) && inverse.witness=="r5"
+    @test all(o->isnothing(phase(o)),extra(6;budget=1))
+    stopped=deepcopy(resumed)
+    T.revalidate_consumers!(stopped;withdrawn=[admitted.admitted.id])
+    @test all(o->isnothing(phase(o)),extra(6;idx=stopped))
+    altered=deepcopy(samples)
+    push!(altered["r6"].frames,copy(last(samples["r6"].frames)))
+    @test all(o->isnothing(phase(o)),extra(6;data=altered))
+    back=decide(6,next_offers;idx=resumed)
+    @test back.choice.action==action(1) && T.motion_phase(back.choice)==:restore_input
+    return_paid=issue(6,back)
+    returned=pay(resumed,return_paid,samples["r7"])
+    @test returned.status==:supported && returned.scope!=admitted.scope
+    restored_offers=extra(7;idx=resumed)
+    revisit=decide(7,restored_offers;idx=resumed)
+    @test revisit.choice.control && revisit.choice.action==action(2)
+    @test revisit.choice.control_use.grant==admitted.admitted.id
+    masked=NamedTuple[]
+    rejected=extra(7;idx=resumed,reader=u->T.eligible_metered_prefix!(masked,u,6,prefix(u,7),resumed))
+    @test length(masked)==1 && decide(7,rejected;idx=resumed).choice.action==action(1)
+    issued=issue(7,revisit)
+    effect=pay(resumed,issued,samples["r8"])
+    @test effect.status==:supported && effect.grant==admitted.admitted
+    if haskey(ENV,"TDDE_MOTION_EXPERIMENT")
+        raw=Dict(ref=>(;obs.game_id,obs.guid,obs.levels_completed,obs.state,obs.available_actions,obs.full_reset,
+            action_input=obs.action,frame=[[collect(row) for row in eachrow(f)] for f in obs.frames]) for (ref,obs) in samples)
+        T.atomic_json(ENV["TDDE_MOTION_EXPERIMENT"],(;rows,raw,admitted,returned,effect,masked,
+            choices=[outbound.choice,back.choice,revisit.choice],payments=[first_paid,return_paid,issued]))
+    end
 end

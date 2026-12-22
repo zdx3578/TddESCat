@@ -1404,6 +1404,22 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
             push!(round_ready,p.question)
         end
     end
+    # Use at most one immediately reversible experiment. It competes with
+    # visual preparation, never with a live plan, grant or confirmation.
+    if any(r->hasproperty(r.origin,:motion_experiment),spatial_services) &&
+            isempty(history_continuations) && issubset(branch_continuations,visual_continuations) &&
+            !any(p->p.question in round_ready && (p.control || p.source==:repeat_confirmation),available)
+        for phase in (:restore_input,:validate_return)
+            options=[p for p in available if motion_phase(p)==phase]
+            isempty(options) && continue
+            if length(options)==1
+                q=only(options).question
+                push!(branch_continuations,q)
+                push!(round_ready,q)
+            end
+            break
+        end
+    end
     committed_control=any(p->p.question in round_ready && (p.control || p.source==:repeat_confirmation),available)
     # The first binding after a counterexample may expire with this input.
     # A control or confirmation waiting for the next round has no vote yet.
