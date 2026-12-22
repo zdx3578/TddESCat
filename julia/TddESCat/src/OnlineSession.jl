@@ -1991,7 +1991,7 @@ function dispatch_recorded_action!(rec,before_ref,action;prediction=nothing,deci
 end
 
 function dispatch_cognitive_action!(rec,entry,state,ticket,prediction,config,responses,backends;
-                                    frozen,commit)
+                                    frozen::Bool,commit)
     action=ticket.item.action
     if hasproperty(ticket,:dispatch_scope)
         gate=ticket.dispatch_scope
@@ -2013,19 +2013,8 @@ function dispatch_cognitive_action!(rec,entry,state,ticket,prediction,config,res
             error("An isolated action would interrupt a continuation")
     end
     check_served_contracts(ticket.arbitration.served,ticket.arbitration.contracts,action,entry.event["event_id"])
-    if get(ticket.decision_record,"scoped_use_version",0)>=2
-        frozen=ticket.decision_record["scoped_uses"]
-        get(ticket.decision_record,"scoped_history",NamedTuple[])==scoped_prior_reads(state.knowledge.dependencies,frozen) ||
-            error("Scoped consumer changed before dispatch")
-        for edge in frozen.constructed
-            edge.purpose=="control" || continue
-            index=state.knowledge.dependencies
-            result=current_scoped_claim(index,edge.scope)
-            (edge.proof in index.invalid || edge.definition in index.invalid ||
-                !isnothing(result) && result.status in (:conflict,:refuted)) &&
-                error("Scoped control proof lost before dispatch")
-        end
-    end
+    get(ticket.decision_record,"scoped_use_version",0)>=2 &&
+        check_scoped_permission(state.knowledge.dependencies,ticket.decision_record)
     execution_stage!("verify_ticket")
     (;command,resulting,elapsed)=dispatch_recorded_action!(rec,entry.event["event_id"],action;
         prediction,decision_sha256=ticket.decision_sha256)
@@ -2038,7 +2027,7 @@ function dispatch_cognitive_action!(rec,entry,state,ticket,prediction,config,res
     # fitting and repair methods on the pre-dispatch path of every ticket type.
     execution_stage!("ingest")
     return Base.invokelatest(settle_confirmed_intervention!,rec.store,entry,resulting,state,ticket,config,responses,backends;
-        frozen,remaining=remaining_public_actions(rec),elapsed,commit)
+        frozen=frozen::Bool,remaining=remaining_public_actions(rec),elapsed,commit)
 end
 
 # Replay must use the same relevance filters, proofs, demand settings and

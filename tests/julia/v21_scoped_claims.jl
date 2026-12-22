@@ -58,7 +58,13 @@ end
             merge(only(settlement.questions),(event=e["event_id"],))]))
         T.settle_scoped_uses!(k,decision,[contract],[query],checks,e,g,result,Dict("one"=>answers),[components])
     end
+    @test isnothing(T.check_scoped_permission(knowledge.dependencies,decision))
+    @test_throws TypeError T.dispatch_cognitive_action!(nothing,nothing,nothing,nothing,nothing,nothing,nothing,nothing;
+        frozen=reading,commit=identity)
     first_read=confirm(knowledge,event,answer,component,[check])
+    @test_throws ErrorException T.check_scoped_permission(knowledge.dependencies,decision)
+    rechecked=T.attach_scoped_history!(copy(decision),knowledge.dependencies)
+    @test_throws ErrorException T.check_scoped_permission(knowledge.dependencies,rechecked)
     @test length(first_read.facts)==6 && length(first_read.updates)==3
     @test count(r->r.judgment.status==:supported,first_read.updates)==2
     @test only(r.revision for r in first_read.updates if !isnothing(r.revision)).purpose=="control"

@@ -494,3 +494,19 @@ function scoped_verdict(settlement,event)
         "supported" in statuses ? :published : :unresolved
     return (;root,scopes,classification,settlement=semantic_hash(parse_json(JSON.json(settlement))))
 end
+
+# Keep the evidence checks independent of the session's immutable learning
+# mode. A proof set is not a value for the frozen-evaluation switch.
+function check_scoped_permission(index,record)
+    uses=record["scoped_uses"]
+    get(record,"scoped_history",NamedTuple[])==scoped_prior_reads(index,uses) ||
+        error("Scoped consumer changed before dispatch")
+    for edge in uses.constructed
+        edge.purpose=="control" || continue
+        result=current_scoped_claim(index,edge.scope)
+        (edge.proof in index.invalid || edge.definition in index.invalid ||
+            !isnothing(result) && result.status in (:conflict,:refuted)) &&
+            error("Scoped control proof lost before dispatch")
+    end
+    return nothing
+end
