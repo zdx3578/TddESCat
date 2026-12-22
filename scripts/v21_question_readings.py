@@ -101,7 +101,7 @@ def count_residual(evidence, event, prior, response, groups):
     return covered == whole
 
 
-def _check_numeric_identity(q, pre, row, event, scope_keys, reads):
+def check_numeric_identity(q, pre, row, event, scope_keys, reads):
     fields = ("definition_version", "semantic_digest", "context", "qualification", "channel", "phase", "window")
     if (any(pre[k] != q[k] for k in (*fields, "before_ref", "port", "guard", "holds", "semantics", "value"))
             or any(row[k] != q[k] for k in (*fields, "definition", "query_ref"))
@@ -114,7 +114,7 @@ def _check_numeric_identity(q, pre, row, event, scope_keys, reads):
 
 def check_numeric_receipt(q, pre, row, event, scope_keys, reads):
     """Only an independent port can receive a measured scalar vote."""
-    _check_numeric_identity(q, pre, row, event, scope_keys, reads)
+    check_numeric_identity(q, pre, row, event, scope_keys, reads)
     if row["independent"] is not True:
         raise ValueError("Numeric vote lacks an independent port")
 
@@ -133,7 +133,7 @@ def checked_missing_count(q, pre, row, event, scope_keys, reads, scope, joint):
     """A dependent port can remain pending, but cannot acquire a measurement."""
     if not missing_count(q, row, scope):
         return None
-    _check_numeric_identity(q, pre, row, event, scope_keys, reads)
+    check_numeric_identity(q, pre, row, event, scope_keys, reads)
     bound = q["source_slice"] is not None and q["binding"] is not None
     if row["independent"] is not (bound or count_owner(q) not in joint):
         raise ValueError("Incomplete count changed its joint port or binding")

@@ -3,7 +3,7 @@ from functools import lru_cache
 
 from scripts.v14_public_prefix import receipt_boundary
 from scripts.v20_target_audit import require
-from scripts.v21_question_readings import check_numeric_receipt
+from scripts.v21_question_readings import check_numeric_identity, check_numeric_receipt, count_owner
 from tests.bench.v14_numeric_process import compare_numeric, components, digest, matching_components, scoped_read
 
 
@@ -67,7 +67,33 @@ def negative_count(q, row, scope, raw, frame, groups):
     return status
 
 
-def missing_count_votes(missing, declarations, check, prediction, event, prior, response, earlier, receipt, check_at):
+def joint_group(query):
+    return count_owner(query), query["predicate"], query["semantics"], query["guard"]
+
+
+def dependent_count(q, row, raw, gaps):
+    """A visible port cannot distinguish definitions if a required sibling was unreadable."""
+    if q.get("source_slice") is not None or q.get("binding") is not None:
+        return None
+    positive = q["guard"] == "proven" and q["holds"] is True
+    negative = q["guard"] == "disproven" and q["holds"] is False and q["semantics"] == "total"
+    if not (positive or negative) or not any(
+            port != q["port"] and channel != q["channel"] for port, channel in gaps.get(joint_group(q), ())):
+        return None
+    require(type(raw) is int and type(q["value"]) is int
+            and type(row["actual"]) is int and row["actual"] == raw
+            and type(row["raw_value"]) is int and row["raw_value"] == raw
+            and row["raw_effect"] is (raw == q["value"])
+            and row["applicability"] == ("applicable" if positive else "inapplicable")
+            and row["observable"] is True and row["observation_reason"] == "observed"
+            and row["independent"] is False and row["joint_status"] == "unresolved"
+            and row["status"] == row["agreement"] == "unknown",
+            "Incomplete joint count acquired a vote or changed its reading")
+    return "unknown"
+
+
+def missing_count_votes(missing, declarations, check, prediction, event, prior, response, earlier, receipt, check_at,
+                        *, verified):
     """Use the count for discrimination only, without qualifying a joint mechanism."""
     if not missing or receipt_boundary(event, prior, response) != "continuous":
         return {}
@@ -87,13 +113,42 @@ def missing_count_votes(missing, declarations, check, prediction, event, prior, 
         _, before = receipt(origin["before_ref"])
         return count_origin(origin, before, after, check_at(ref)["evidence"], frozen["numeric-scope-"+key])
 
+    def reread(q, r):
+        check_numeric_identity(q, frozen["claim-"+q["query_ref"]], r, event, scope_keys, reads)
+        compare_numeric(q, r, prediction, earlier, prior, response, event["action"],
+                        prior.get("action_input", {}).get("id"), groups, local)
+        return local[q["numeric_scope"]][2]
+
+    gaps = {}
     for r in check["effect_query_checks"]:
         ref = r["query_ref"]
-        if ref not in missing or r["independent"] is not True or r.get("observation_reason") != "observed":
+        if (verified.get(ref) != "unknown" or r["observable"] is not False
+                or r.get("observation_reason") != "unobserved_role" or r["independent"] is not False
+                or r["joint_status"] != "unresolved"):
+            continue
+        q = declarations[ref]
+        key = q.get("numeric_scope")
+        if (not key or frozen["numeric-scope-"+key]["family"] != "count" or q["holds"] is None
+                or q.get("binding") is not None or q.get("source_slice") is not None
+                or (q.get("expression") or {}).get("code") is None):
+            continue
+        if reread(q, r) is None and r["actual"] is None and r["raw_value"] is None and r["raw_effect"] is None:
+            gaps.setdefault(joint_group(q), set()).add((q["port"], q["channel"]))
+
+    for r in check["effect_query_checks"]:
+        ref = r["query_ref"]
+        if ref not in missing or r.get("observation_reason") != "observed":
             continue
         q = declarations[ref]
         key = q.get("numeric_scope")
         scope = frozen.get("numeric-scope-"+key) if key else None
+        if r["independent"] is not True:
+            if (scope and scope["family"] == "count" and (q.get("expression") or {}).get("code") is not None
+                    and joint_group(q) in gaps):
+                status = dependent_count(q, r, reread(q, r), gaps)
+                if status is not None:
+                    votes[ref] = status
+            continue
         witness = q.get("source_slice")
         if (not scope or scope["family"] != "count" or not witness or not q.get("binding")
                 or q["guard"] != "disproven" or q["holds"] is not False or q["semantics"] != "total"

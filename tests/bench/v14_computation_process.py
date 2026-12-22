@@ -49,8 +49,13 @@ def wire(x):
     if type(x) is str:
         data = x.encode()
         return f"s{len(data)}:".encode() + data
-    if type(x) is list:
+    # Reconstructed residuals use tuples as dictionary keys. On the
+    # cross-language wire they have the same ordered array representation
+    # as the original JSON readings, including empty and nested arrays.
+    if type(x) in (list, tuple):
         return b"[" + b"".join(map(wire, x)) + b"]"
+    if not isinstance(x, dict):
+        raise ValueError("Unsupported public computation value")
     return b"{" + b"".join(wire(k) + wire(x[k]) for k in sorted(x)) + b"}"
 
 

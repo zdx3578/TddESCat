@@ -61,3 +61,30 @@ class CountObservations(unittest.TestCase):
                       dict(actual=False), dict(raw_value=False), dict(observable=False)):
             with self.assertRaises(ValueError):
                 verify(answer=dict(row, **wrong))
+
+    def test_visible_sibling_stays_unresolved_only_in_its_own_joint_forecast(self):
+        from scripts.v21_count_observations import dependent_count, joint_group
+
+        q = dict(definition_version="version", semantic_digest="digest", context="context", predicate="condition",
+                 port=2, channel="second", guard="proven", holds=True, semantics="total", value=0,
+                 binding=None, source_slice=None)
+        row = dict(actual=0, raw_value=0, observable=True, raw_effect=True, observation_reason="observed",
+                   joint_status="unresolved", status="unknown", agreement="unknown",
+                   applicability="applicable", independent=False)
+        gaps = {joint_group(q): {(1, "first")}}
+        self.assertEqual(dependent_count(q, row, 0, gaps), "unknown")
+        negative = dict(q, guard="disproven", holds=False)
+        self.assertEqual(dependent_count(negative, dict(row, applicability="inapplicable"), 0,
+                                         {joint_group(negative): {(1, "first")}}), "unknown")
+        for mutation in (dict(port=1), dict(channel="first"), dict(semantics="sufficient"), dict(holds=None),
+                         dict(definition_version="other"), dict(semantic_digest="other"), dict(context="other"),
+                         dict(predicate="other"), dict(binding="elsewhere"), dict(source_slice={"event": "p"})):
+            self.assertIsNone(dependent_count(dict(q, **mutation), row, 0, gaps))
+        self.assertIsNone(dependent_count(q, row, 0, {}))
+        for mutation in (dict(raw_value=False), dict(actual=False), dict(independent=True), dict(status="supported"),
+                         dict(joint_status="established"), dict(agreement="refuted"), dict(raw_effect=False),
+                         dict(observable=False), dict(applicability="inapplicable"), dict(observation_reason="other")):
+            with self.assertRaises(ValueError):
+                dependent_count(q, dict(row, **mutation), 0, gaps)
+        with self.assertRaises(ValueError):
+            dependent_count(q, row, 1, gaps)

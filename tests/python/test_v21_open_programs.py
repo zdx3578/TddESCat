@@ -9,6 +9,14 @@ from tests.bench.v14_numeric_process import checked_partition_interface
 
 
 class EffectDiagrams(unittest.TestCase):
+    def test_residual_arrays_preserve_signed_values_and_order(self):
+        from tests.bench.v14_computation_process import wire
+        self.assertEqual(wire([(), (2, (-1, 0)), (2,)]), wire([[], [2, [-1, 0]], [2]]))
+        self.assertNotEqual(wire((1, 2)), wire((2, 1)))
+        self.assertNotEqual(wire(()), wire({}))
+        with self.assertRaises(ValueError):
+            wire({1, 2})
+
     @unittest.skipUnless(os.environ.get("TDDE_OPEN_PROGRAMS"), "Bound public programs")
     def test_sources_order_calls_and_identity(self):
         sessions = json.loads(Path(os.environ["TDDE_OPEN_PROGRAMS"]).read_bytes())
@@ -45,6 +53,12 @@ class EffectDiagrams(unittest.TestCase):
     def test_protected_answers_and_deletions(self):
         case = json.loads(Path(os.environ["TDDE_PARTITION_READERS"]).read_bytes())
         checked_partition_interface(**case)
+        # The reconstructed partition uses tuples for grouping. Hashing
+        # must still match the original ordered Julia vectors.
+        restored = dict(case, residuals=[tuple(values) for values in case["residuals"]])
+        checked_partition_interface(**restored)
+        with self.assertRaises(ValueError):
+            checked_partition_interface(**dict(case, residuals=[(7, 1), (-1,), (7, 1), (-1,)]))
         for key in ("authority", "output", "position", "same_event", "lost"):
             changed = deepcopy(case)
             reader = changed["rewrite"]["reader"]

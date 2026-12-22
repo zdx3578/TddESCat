@@ -8349,7 +8349,7 @@ def checked_question_outcomes(decision, check, event, prior, response, endpoint_
                     and query_local is not None and receipt is not None and check_at is not None):
                 from scripts.v21_count_observations import missing_count_votes
                 extra = missing_count_votes(set(c["queries"]) - votes.keys(), declarations, check, prediction,
-                                            event, prior, response, query_local, receipt, check_at)
+                                            event, prior, response, query_local, receipt, check_at, verified=votes)
                 for ref, status in extra.items():
                     votes[ref] = status
                     by_channel[declarations[ref]["channel"]].add(status)
@@ -14718,7 +14718,33 @@ def audit(root, args):
     return STATUS_EXIT[aggregate_status(verdicts.values())]
 
 
-def checked_capture(directory):
+def repeat_failed_audit(root, identity, result, public, audited, template):
+    """Return a new read-only assessment of an original verifier exception.
+
+    An unsealed launch, an incomplete attempt, or a conflicting positive
+    verdict cannot enter by this route. Keep the original verdict intact.
+    """
+    from scripts.v18_public_pair import bounded_origin
+
+    prior = result.get("independent_verification")
+    if (not isinstance(prior, dict) or set(prior) != {"error", "detail"}
+            or result.get("v18_origin") != dict(status="unverified", stage="audit_game", **prior)
+            or result.get("budget_completed_or_won") is not False or "effective_template_match" in result
+            or "error" in audited):
+        raise ValueError("Expected an original audit_game exception, with no prior certification")
+    if (sha256_file(template) != identity["agent_template"]
+            or not same_public_projection(template, public, identity["game"],
+                                          ordinary_cap=result["environment_run"]["budget_ordinary_actions"],
+                                          diagnostic_overrides=identity.get("diagnostic_overrides"))):
+        raise ValueError("The supplied template does not reproduce the captured configuration")
+    candidate = dict(result, independent_verification=audited, effective_template_match=True)
+    origin = bounded_origin(root, identity, candidate, audited)
+    if origin["status"] != "verified_bounded_launch" or not origin["attempt_completed_or_won"]:
+        raise ValueError("Independent recheck did not verify the original launch and complete attempt")
+    return dict(candidate, v18_origin=origin, budget_completed_or_won=True)
+
+
+def checked_capture(directory, *, reaudit_template=None):
     """Reopen the selected original attempt and replay every charged command."""
     from scripts.v18_public_pair import selected_public
 
@@ -14729,9 +14755,20 @@ def checked_capture(directory):
     if not isinstance(env, dict):
         raise ValueError("The original diagnostic has no completed environment run")
     public = selected_public(root, identity, env)
+    old = result
+    original_hash = sha256_file(diagnostic_report_path(root)) if reaudit_template is not None else None
     origins = {}
     audited = audit_game(public, identity["game"], measure_costs=True, replay_groups=origins)
+    if reaudit_template is not None:
+        result = repeat_failed_audit(root, identity, old, public, audited, reaudit_template)
     capture = summarize_capture(root, identity, result, public, audited)
+    if reaudit_template is not None:
+        if original_hash != sha256_file(diagnostic_report_path(root)):
+            raise ValueError("Original report changed during recheck")
+        capture["summary"]["independent_recheck"] = dict(original_report_sha256=original_hash,
+            original_origin=old["v18_origin"], original_completed=old["budget_completed_or_won"],
+            verifier_sha256=sha256_file(Path(__file__)), reader_sha256=sha256_file(
+                Path(__file__).resolve().parents[1] / "tests/bench/v14_computation_process.py"))
     capture["confirmed_origins"] = origins
     return capture
 
@@ -14894,6 +14931,8 @@ def main():
     verify.add_argument("--output", type=Path, required=True)
     verify.add_argument("--v19-report", type=Path,
                         help="Also produce the compact V19 report from the same independent window read")
+    verify.add_argument("--reaudit-template", type=Path,
+                        help="Recheck an audit_game exception against the exact original agent template")
     verify.add_argument("--recheck-context", action="store_true",
                         help="Recompute refuted context predictions and their repairs on the original public rows")
     verify.add_argument("--recheck-categories", action="store_true",
@@ -14918,9 +14957,11 @@ def main():
         if target is not None and (target.resolve().is_relative_to(args.capture.resolve()) or
                                    target.resolve() == args.output.resolve() or target.exists()):
             parser.error("Choose a distinct new V19 report path outside the original capture")
-        capture = checked_capture(args.capture)
+        if args.reaudit_template is not None and args.output.exists():
+            parser.error("Choose a fresh output for the independent recheck")
+        capture = checked_capture(args.capture, reaudit_template=args.reaudit_template)
         summary = capture["summary"]
-        if args.check_windows or target is not None or summary["learning_discovery_version"] >= 5:
+        if args.reaudit_template is not None or args.check_windows or target is not None or summary["learning_discovery_version"] >= 5:
             from scripts.v14_public_windows import verify_capture_windows
             if target is not None:
                 windows, brief = verify_capture_windows(capture, audit_game, include_compact=True)
