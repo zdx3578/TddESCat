@@ -13424,6 +13424,8 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
     if action_object_version == 6 and closure_session.get("cognitive_closure_version", 0) < 28:
         raise ValueError("Separated learning evidence requires signed change ledgers")
     spatial_start_version=closure_session.get("spatial_start_version",0)
+    from scripts.v21_level_handoffs import LevelHandoffs
+    handoffs = LevelHandoffs() if closure_session.get("scoped_use_version", 0) >= 2 else None
     from scripts.v21_stationary_opportunities import StationaryCensus
     stationary = StationaryCensus(closure_session.get("stationary_opportunity_version", 0))
     from scripts.v21_scope_rotation import rotation_version
@@ -14671,6 +14673,10 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
                 assert all(q["definition"] in declared and q["event"] == ref for q in rows)
                 verified_predictions.append({"event": ref, "outcomes": dict(Counter(q["status"] for q in rows)),
                                              "definitions": sorted({q["definition"] for q in rows})})
+        if handoffs is not None:
+            first_read = (dict(decision=decision, check=check, uses=scoped_dispatch, verified=verified_questions)
+                          if action["id"] and handoffs.pending else {})
+            handoffs.observe(event, previous[1] if previous else None, response, receipt, **first_read)
         if not action["id"] and effect_control_evidence is not None:
             effect_control_evidence.sessions[ref] = effect_control_evidence.session_start
         if effect_choices:
@@ -14754,6 +14760,7 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
         "binary_forecasts":binary_group_scores(v for rows in forecasts.values() for v in rows),
         "construction_uses":construction_uses,
         **({"scoped_uses": scoped_audit.report()} if closure_session.get("scoped_use_version", 0) >= 2 else {}),
+        **({"level_handoffs": handoffs.report()} if handoffs is not None else {}),
         **({"motion_priority": priority_reads.report()} if priority_reads.receipts or priority_reads.version else {}),
         **({"receipt_guards": audit_receipt_guards(public, head["manifest"], guard_requests, control_groups)}
            if closure_session.get("receipt_guard_version") else {}),
@@ -15039,6 +15046,8 @@ def summarize_capture(root, identity, result, public, audited):
         "dispatch_sources": audited["dispatch_sources"], "cross_level_revisions": audited["P45_confirmed_revisions"],
         "obligation_ledger": audited["P46_current_ledger"], "coverage": audited["action_parameter_reach"]}
 
+    if "level_handoffs" in audited:
+        summary["level_handoffs"] = audited["level_handoffs"]
     if "receipt_guards" in audited:
         summary["receipt_guards"] = audited["receipt_guards"]
     if "motion_priority" in audited:
