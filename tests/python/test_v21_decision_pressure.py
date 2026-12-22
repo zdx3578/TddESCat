@@ -137,3 +137,45 @@ class PressureTests(TestCase):
                                                   program_root_rankings_computed=1))
         self.assertEqual({(i["kind"], i["source"]) for i in investigations(profile, [], 0)},
                          {("request", "numeric_read_requests"), ("construction", "program_root_rankings_computed")})
+
+    def test_growing_unfinished_forecast_does_not_create_a_second_decision(self):
+        from scripts.v21_decision_pressure import decision_evidence
+        from tddesc_tools.resource_watch import execution_tail
+        self.decision(1, 2)
+        self.decision(17, 7)
+        last = self.records[-3:]
+        self.records = self.records[:-3]
+        base = self.records[-1]
+        for elapsed, volume in [(10**9, 3), (3*10**9, 5)]:
+            record = dict(base, program_sample=dict(start_ns=base["monotonic_ns"], elapsed_ns=elapsed),
+                          previous_ns=base["monotonic_ns"]+elapsed-self.records[-1]["monotonic_ns"],
+                          monotonic_ns=base["monotonic_ns"]+elapsed,
+                          sequence=len(self.records)+1, counters={"numeric_read_requests": volume})
+            self.records.append(record)
+        self.path.write_text("".join(json.dumps(r)+"\n" for r in self.records))
+        output = StringIO()
+        service = ReviewService(self.public, dict(max_workers=1), output, None)
+        service.phases.refresh()
+        reports = list(map(json.loads, output.getvalue().splitlines()))
+        self.assertEqual([(r["elapsed_ns"], r["requests"], r["review"]) for r in reports],
+                         [(10**9, 3, "inspect_repeated_work"), (3*10**9, 8, "inspect_repeated_work")])
+        self.assertTrue(all(r["kind"] == "program_progress" and not r["terminal"] for r in reports))
+        self.assertEqual(len(service.phases.decisions.reports), 1)
+        self.assertEqual(execution_tail(self.public)["interval_numeric_requests"], 5)
+        with self.path.open("a") as stream:
+            for row in last:
+                row["monotonic_ns"] += 3*10**9
+                row["sequence"] += 2
+                stream.write(json.dumps(row)+"\n")
+        service.phases.refresh()
+        progress = []
+        sealed = decision_evidence(self.path.read_bytes().splitlines(), progress=progress)
+        self.assertEqual(sealed, service.phases.decisions.reports)
+        self.assertEqual([r["requests"] for r in progress], [3, 8])
+        self.assertEqual((sealed["c2","before1"]["requests"], sealed["c2","before1"]["elapsed_ns"]),
+                         (17,3*10**9+22))
+        with self.assertRaisesRegex(ValueError, "Unexpected program sample"):
+            decision_evidence(self.path.read_bytes().splitlines())
+        self.records[-1]["program_sample"]["elapsed_ns"] -= 1
+        with self.assertRaisesRegex(ValueError, "sample clock"):
+            decision_evidence(map(json.dumps, self.records), progress=[])

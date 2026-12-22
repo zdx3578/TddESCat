@@ -300,7 +300,11 @@ def execution_tail(public):
                 raise ValueError("Missing complete execution line in tail")
             return None
         row = json.loads(lines[-1])
-    return {key: row[key] for key in ("generation", "command", "before", "stage", "monotonic_ns", "sequence")}
+    stage = {key: row[key] for key in ("generation", "command", "before", "stage", "monotonic_ns", "sequence")}
+    if "program_sample" in row:
+        stage["program_elapsed_ns"] = row["program_sample"]["elapsed_ns"]
+        stage["interval_numeric_requests"] = row["counters"].get("numeric_read_requests", 0)
+    return stage
 
 
 class SolverPressure:

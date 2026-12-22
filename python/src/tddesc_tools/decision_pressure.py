@@ -27,6 +27,7 @@ class DecisionMonitor:
         self.samples = defaultdict(lambda: defaultdict(list))
         self.reports = {}
         self.pending = {}
+        self.on_progress = None
 
     def observe(self, old, new):
         stage = old["stage"]
@@ -41,6 +42,24 @@ class DecisionMonitor:
         _, before, times, work = state
         times[stage] += new["previous_ns"]
         work[stage].update(new["counters"])
+        if "program_sample" in new:
+            if (stage != "programs" or new["stage"] != stage or new["command"] != command
+                    or new["before"] != before or new["program_sample"] != dict(
+                        start_ns=new["monotonic_ns"]-times[stage], elapsed_ns=times[stage])):
+                raise ValueError("Unbound program progress")
+            past = self.samples[generation]
+            durations, volumes = past[stage, "ns"], past[stage, "requests"]
+            prior = len(durations)
+            middle = (prior - 1) // 2
+            ns, n = times[stage], work[stage][REQUESTS]
+            slower = prior > 0 and ns > durations[middle]
+            larger = prior > 0 and n > volumes[middle]
+            if self.on_progress:
+                self.on_progress(generation=generation, command=command, before=before, sequence=new["sequence"],
+                                 elapsed_ns=ns, requests=n, prior=prior, time_growth=slower, read_growth=larger,
+                                 review="inspect_repeated_work" if slower and larger else "observe",
+                                 terminal=False)
+
         if new["stage"] != "seal":
             return
         del self.pending[generation]

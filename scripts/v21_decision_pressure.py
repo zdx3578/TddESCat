@@ -13,21 +13,42 @@ def require(test, reason):
         raise ValueError(reason)
 
 
-def decision_evidence(lines):
+def decision_evidence(lines, *, progress=None):
     """Rebuild sealed intervals by command. Counters close the preceding stage."""
     phases = ("observation", "ranking", "spatial", "programs", "arbitration", "prediction")
     previous, history, completed = {}, defaultdict(list), {}
     pending = defaultdict(list)
+    last_sample = {}
     for line in lines:
         new = json.loads(line)
         generation = new["generation"]
         old = previous.get(generation)
         previous[generation] = new
+        sampling = "program_sample" in new
         if not old or old["stage"] not in phases:
+            require(not sampling, "Program sample outside decision")
             continue
         if old["stage"] == "observation":
             pending[generation].clear()
+            last_sample[generation] = 0
         pending[generation].append((old, new))
+        if old["stage"] == new["stage"] == "programs" or sampling:
+            require(sampling and progress is not None and old["stage"] == new["stage"] == "programs"
+                    and all(old[k] == new[k] for k in ("command", "before")), "Unexpected program sample")
+            start = next(p["monotonic_ns"] for p, q in pending[generation] if p["stage"] == "programs")
+            ns = new["monotonic_ns"] - start
+            require(ns >= max(10**9, 2*last_sample[generation]) and
+                    new["program_sample"] == dict(start_ns=start, elapsed_ns=ns), "Changed program sample clock")
+            last_sample[generation] = ns
+            requests = sum(q["counters"].get("numeric_read_requests", 0) for p, q in pending[generation]
+                           if p["stage"] == "programs")
+            earlier = history[generation, "programs"]
+            slow = bool(earlier and ns > median_low([duration for duration, _ in earlier]))
+            large = bool(earlier and requests > median_low([n for _, n in earlier]))
+            progress.append(dict(generation=generation, command=old["command"], before=old["before"],
+                                 sequence=new["sequence"], elapsed_ns=ns, requests=requests, prior=len(earlier),
+                                 time_growth=slow, read_growth=large,
+                                 review="inspect_repeated_work" if slow and large else "observe", terminal=False))
         if new["stage"] != "seal":
             continue
         intervals = pending.pop(generation)
@@ -74,7 +95,11 @@ def decision_evidence(lines):
     return completed
 
 
-def audit_pressure(public, ledger, actions, tasks, enabled):
+def audit_pressure(public, ledger, actions, tasks, enabled, *, samples=False):
+    partial = [{k:v for k,v in row.items() if k not in ("kind", "time_ns", "elapsed_seconds")}
+               for row in ledger if row["kind"] == "program_progress"]
+    require((enabled and ledger[0].get("program_samples_version") == 1) if samples else
+            ("program_samples_version" not in ledger[0] and not partial), "Unknown program sampling version")
     observed = [row for row in ledger if row["kind"] == "decision_pressure"]
     queued = [row["obligation"] for row in ledger if row["kind"] == "priority_recheck"]
     if not enabled:
@@ -83,8 +108,11 @@ def audit_pressure(public, ledger, actions, tasks, enabled):
         return None
     require(ledger[0].get("decision_pressure_version") == 1 and len(observed) == len(actions),
             "Missing per-action pressure review")
-    lines = read_public_file(Path(public), "learning/execution.jsonl")[0].splitlines() if actions else ()
-    sealed = decision_evidence(lines)
+    lines = read_public_file(Path(public), "learning/execution.jsonl")[0].splitlines() if actions or samples else ()
+    expected_progress = []
+    sealed = decision_evidence(lines, progress=expected_progress if samples else None)
+    require(json.dumps(expected_progress, sort_keys=True) == json.dumps(partial, sort_keys=True),
+            "Missing or changed mid-decision review")
     probes = None
     selected = set()
     reports = []
@@ -118,4 +146,7 @@ def audit_pressure(public, ledger, actions, tasks, enabled):
                 and not r["superseded"] and r["obligation"] in due]
     require(expected == queued and set(expected) == due, "Dropped or invented pressure recheck")
     repeats = {r["obligation"] for r in ledger if r["kind"] == "checked" and r["repeat"] and not r["superseded"]}
-    return dict(actions=reports, prioritized=len(due), rechecked=len(due & repeats))
+    report = dict(actions=reports, prioritized=len(due), rechecked=len(due & repeats))
+    if samples:
+        report["progress"] = expected_progress
+    return report

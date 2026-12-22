@@ -190,6 +190,16 @@ mutable struct ProgramRankingRoot
 end
 
 function Base.close(root::ProgramRankingRoot)
+    isnothing(root.owner) && return
+    require_scope(root.cache)
+    # Publish root costs together with their reuse scope. Numeric batches
+    # can have closed on earlier intervals of this same decision.
+    work=root.cache.work
+    work.first>0 && count_work!("program_root_rankings_computed",work.first)
+    work.unbound>0 && count_work!("program_root_cursor_dependent",work.unbound)
+    work.reused>0 && count_work!("program_root_rankings_reused",work.reused)
+    work.first>0 && count_work!("program_root_numeric_requests",root.numeric_requests)
+    work.reused>0 && count_work!("program_root_numeric_requests_skipped",root.numeric_requests*work.reused)
     close(root.cache)
     root.owner=root.inputs=root.decision=nothing
 end
@@ -204,7 +214,6 @@ function program_ranking(root,knowledge,observation,history,draft,coordinates,me
     # Click candidates depend on the cursor. They are outside the equivalence
     # contract, including when two screens happen to look alike.
     if 6 in observation.available_actions
-        count_work!("program_root_cursor_dependent")
         return reuse_value!(rank,root.cache,nothing;bound=false)
     end
     inputs=(knowledge,observation,history,coordinates,meters,state_history,effect_evidence,guard_source)
@@ -214,15 +223,9 @@ function program_ranking(root,knowledge,observation,history,draft,coordinates,me
         reads=Ref(0)
         decision=Base.ScopedValues.with(rank,PROGRAM_ROOT_READS=>(current_task(),reads))
         root.numeric_requests=reads[]
-        count_work!("program_root_numeric_requests",reads[])
-        count_work!("program_root_rankings_computed")
         decision
     end
-    if root.cache.last_reused
-        root.reused+=1
-        count_work!("program_root_rankings_reused")
-        count_work!("program_root_numeric_requests_skipped",root.numeric_requests)
-    end
+    root.reused=root.cache.work.reused
     return root.decision
 end
 

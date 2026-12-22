@@ -66,6 +66,8 @@ end
             trace.command="c000000021"
             trace.before="e-demo-c000000020"
             T.execution_stage!("programs")
+            # This fixture tests a single close irrespective of compilation time.
+            trace.program.next=typemax(UInt64)
             k=T.OnlineKnowledge()
             frame=zeros(UInt8,4,5)
             frame[2,2]=3
@@ -96,5 +98,39 @@ end
         if haskey(ENV,"TDDE_REUSE_CASES")
             cp(trace.path,ENV["TDDE_REUSE_CASES"])
         end
+    end
+end
+
+@testset "长推演在数值批次完成后分段报告，不截断推演也不重复计量" begin
+    T=TddESCat
+    clock=T.ProgramInterval(current_task(),UInt64(10),UInt64(15))
+    @test !T.program_sample_due!(clock,UInt64(14))
+    @test T.program_sample_due!(clock,UInt64(16)) && clock.next==22
+    @test !fetch(@async T.program_sample_due!(clock,UInt64(24)))
+    @test T.program_sample_due!(clock,UInt64(22)) && clock.next==34
+    mktempdir() do dir
+        t=T.ExecutionTrace(T.RunStore(dir))
+        Base.ScopedValues.with(T.ACTIVE_EXECUTION=>t) do
+            T.execution_stage!("startup")
+            @test_throws ErrorException T.execution_stage!("programs";sample=true)
+            for stage in ("observation","ranking","spatial","programs")
+                T.execution_stage!(stage)
+            end
+            # Synthesize an earlier start in the test trace only.
+            t.program.start-=UInt64(10^9)
+            t.program.next=t.program.start
+            for key in (1,2)
+                table=T.ScopedReuse{Int,Int}(:numeric_term)
+                T.reuse_value!(() -> 3,table,key)
+                close(table)
+            end
+            T.execution_stage!("arbitration")
+            @test isnothing(t.program)
+        end
+        rows=T.parse_json.(readlines(t.path))
+        progress=filter(r->haskey(r,"program_sample"),rows)
+        @test !isempty(progress) && all(r->r["stage"]=="programs",progress)
+        @test sum(get(row["counters"],"numeric_read_requests",0) for row in rows)==2
+        @test sum(get(get(row["reuse"],"numeric_term",Dict()),"requests",0) for row in rows)==2
     end
 end

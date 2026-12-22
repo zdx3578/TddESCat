@@ -46,6 +46,21 @@ function close_settlement_phase!(clock,now)
     clock.lock_ns=clock.read_ns=clock.missing=0
 end
 
+# A long program forecast can span many heartbeat polls. Emit a bounded
+# number of ordinary interval boundaries while the producer is running.
+# The geometric schedule is a telemetry cost limit, never a search budget.
+mutable struct ProgramInterval
+    owner::Task
+    start::UInt64
+    next::UInt64
+end
+
+function program_sample_due!(p,now)
+    (p.owner===current_task() && now>=p.next) || return false
+    p.next=now+(now-p.start)
+    return true
+end
+
 mutable struct ExecutionTrace
     path::String
     generation::String
@@ -58,9 +73,10 @@ mutable struct ExecutionTrace
     calls::Dict{Tuple{String,String,String},Dict{String,Int}}
     settlement::Union{Nothing,SettlementClock}
     reuse::Dict{Symbol,ReuseAnalysis}
+    program::Union{Nothing,ProgramInterval}
 end
 ExecutionTrace(path,generation,gate,command,before,sequence,previous,counters,calls)=
-    ExecutionTrace(path,generation,gate,command,before,sequence,previous,counters,calls,nothing,Dict())
+    ExecutionTrace(path,generation,gate,command,before,sequence,previous,counters,calls,nothing,Dict(),nothing)
 
 function ExecutionTrace(store)
     path = store_path(store,"learning","execution.jsonl")
@@ -75,6 +91,10 @@ function record_reuse!(operation,work)
     lock(trace.gate) do
         operation==:numeric_term && numeric_requests!(work.requests)
         accumulate_reuse!(get!(ReuseAnalysis,trace.reuse,operation),work)
+        if operation==:numeric_term && !isnothing(trace.program) &&
+                program_sample_due!(trace.program,time_ns())
+            execution_stage!("programs";sample=true)
+        end
     end
 end
 
@@ -144,7 +164,7 @@ function bridge_work!(trace,generation,op,status,id,marks,service_ns)
     end
 end
 
-function execution_stage!(stage,rec=nothing)
+function execution_stage!(stage,rec=nothing;sample=false)
     t=ACTIVE_EXECUTION[]
     isnothing(t) && return
     lock(t.gate) do
@@ -153,6 +173,15 @@ function execution_stage!(stage,rec=nothing)
             t.before=something(rec.before_ref,"")
         end
         now=time_ns()
+        if sample
+            !isnothing(t.program) && stage=="programs" && isnothing(rec) && t.program.owner===current_task() ||
+                error("Unbound partial program interval")
+            t.program.next=now+(now-t.program.start)
+        elseif stage=="programs"
+            t.program=ProgramInterval(current_task(),now,now+UInt64(10^9))
+        else
+            t.program=nothing
+        end
         previous_ns=iszero(t.previous) ? nothing : now-t.previous
         t.sequence+=1
         t.previous=now
@@ -160,6 +189,7 @@ function execution_stage!(stage,rec=nothing)
         row=(;t.generation,t.command,t.before,t.sequence,stage,monotonic_ns=now,previous_ns,t.counters,calls,
             settlement_version=1,reuse_version=1,
             reuse=Dict(name=>reuse_summary(work) for (name,work) in t.reuse))
+        sample && (row=merge(row,(;program_sample=(;start_ns=t.program.start,elapsed_ns=now-t.program.start))))
         if !isnothing(t.settlement)
             clock=t.settlement
             try

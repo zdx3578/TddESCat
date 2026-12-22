@@ -19,7 +19,7 @@ if __name__ == "__main__":
 
 from tddesc_tools.deep_review import coverage, inspect
 from tddesc_tools.execution_pressure import (
-    DECISION_PRESSURE_VERSION, INVESTIGATIONS_VERSION, REUSE_ANALYSIS_VERSION, PhaseReader,
+    DECISION_PRESSURE_VERSION, INVESTIGATIONS_VERSION, PROGRAM_SAMPLES_VERSION, REUSE_ANALYSIS_VERSION, PhaseReader,
 )
 from tddesc_tools.reuse_analysis import inspect_reuse
 from tddesc_tools.review_catalog import ReviewCatalog
@@ -100,6 +100,7 @@ class ReviewService:
         self.high = 0
         self.phases = PhaseReader(public)
         self.phases.observe_reuse = self.inspect_reuse
+        self.phases.decisions.on_progress = lambda **fields: self.log("program_progress", **fields)
         self.catalog = ReviewCatalog()
         self.review_ns = {}
         self.previous_focus = {}
@@ -478,6 +479,7 @@ def review_service(public, cfg, sampler, state):
         review = ReviewService(public, cfg, stream, sampler)
         review.log("start", version=1, investigation_version=INVESTIGATIONS_VERSION,
                    decision_pressure_version=DECISION_PRESSURE_VERSION, reuse_version=REUSE_ANALYSIS_VERSION,
+                   program_samples_version=PROGRAM_SAMPLES_VERSION,
                    settings=cfg, build=state["solver_source_sha256"],
                    implementation=state["implementation_commit"], config=state["config_sha256"],
                    checker=sha256(Path(sys.modules[inspect.__module__].__file__).read_bytes()).hexdigest(),

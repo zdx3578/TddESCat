@@ -8,6 +8,7 @@ from .decision_pressure import DecisionMonitor
 
 DECISION_PRESSURE_VERSION = 1
 REUSE_ANALYSIS_VERSION = 1
+PROGRAM_SAMPLES_VERSION = 1
 
 # Version 1 treated every counter as a construction. Retain it for replay of
 # the original unversioned investigation records only.
