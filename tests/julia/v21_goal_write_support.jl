@@ -68,6 +68,73 @@ end
     run(screen)=T.goal_producer_batch(knowledge,goals,obs,[3,2],0,();screen)
     old,bounded=run(false),run(true)
     @test old==bounded
+    choice=(;source=:program,action=Dict("id"=>1),question="q")
+    arb=(;choice)
+    reported=nothing
+    for mode in (:observe,:verify,:reuse),screen in (false,true)
+        audit=T.GoalProducerAudit()
+        rows=T.goal_producer_batch(knowledge,goals,obs,[3,2],0,();mode,screen,audit)
+        @test rows==bounded && audit.pending==[2,3,4]
+        @test only(audit.commands)==(1,-1,-1) && length(audit.rules)==1
+        profile=only(values(audit.profiles))
+        @test length(profile.exclusions)==2screen
+        @test all(e->e.reason==:insufficient_writes,profile.exclusions)
+        @test profile.accepted==(screen ? [2] : [2,3,4])
+        reading=only(audit.evaluations)
+        @test only(reading.bindings)==(;target=2,establishes=[:preparation])
+        @test reading.gate=="disproven" && reading.contract.version==only(audit.rules).version
+        @test reading.executions==(screen || mode==:reuse ? 1 : 3)
+        @test_throws ErrorException T.goal_producer_batch(knowledge,goals,obs,[3,2],0,();mode,screen,audit)
+        reported=T.goal_producer_record(audit,"before",obs,[3,2],(),0,true,arb)
+    end
+    @test reported.inputs[1].initial.preparation=="proven"
+    @test reported.selected==(;choice.action,choice.question,choice.source)
+    @test T.pixel_write_evidence((;rule=(;patch,effects=[(;family=:new_writer)])),frame,())[1]==:unknown_writer
+    @test isnothing(T.goal_rejection(goals[2],nothing,:unknown_writer,nothing,frame))
+    menu=T.PublicPreparation("menu",0,[1,2],Dict("id"=>2),(;kind=:observed_context,context="different"),["training"],nothing)
+    @test T.goal_rejection(menu,nothing,:available,nothing,frame).reason==:no_successor_menu
+    # One explicit position goal and duplicate public claims belong to
+    # independent slots, even if the ensuing command is shared.
+    explicit=T.ObservedGoal(0x03,T.geometry(role),T.ColorCell[(0,0,7)],0x04,1)
+    mixed=Any[explicit,goals[2],goals[2],menu]
+    unfiltered=T.goal_producer_batch(knowledge,mixed,obs,[3,2],0,();mode=:observe,screen=false)
+    mixture=T.GoalProducerAudit()
+    filtered=T.goal_producer_batch(knowledge,mixed,obs,[3,2],0,();audit=mixture)
+    @test filtered==unfiltered && filtered[2].needs!==filtered[3].needs
+    @test mixture.inputs[1].explicit && !mixture.inputs[2].explicit
+    @test mixture.inputs[1].query["role_geometry"]==explicit.role_geometry
+    @test only(values(mixture.profiles)).accepted==[1,2,3]
+    @test only(only(values(mixture.profiles)).exclusions).target==4
+    @test only(mixture.evaluations).requests==3 && only(mixture.evaluations).executions==1
+    changed=T.GoalProducerAudit()
+    T.goal_producer_batch(knowledge,mixed,obs,[1,2],0,();audit=changed)
+    @test only(changed.evaluations).gate=="proven" && isempty(only(changed.evaluations).bindings)
+    unused=T.goal_producer_record(T.GoalProducerAudit(),"before",obs,[3,2],(),0,false,arb)
+    @test keys(unused.context)==(:before,) && isempty(unused.inputs)
+    cursor=(;program=(;definition="chain"),next_step=1)
+    result=(;regression=(;producer=only(bounded[2].needs)),contract="establishes_goal_relation",target="target")
+    service=["publication","chain","run",1,nothing]
+    start=(;note=Dict("service_question"=>service),forecast=result,item=(;choice.action))
+    invoked=T.GoalProducerAudit()
+    T.ranked_public_actions(knowledge,obs,[3,2],Dict{T.ConcreteAction,Int}(),0;goal_versions=invoked.ranked)
+    @test invoked.ranked[only(knowledge.active)]==T.active_id(only(knowledge.active))
+    @test_throws ErrorException T.ranked_public_actions(knowledge,obs,[3,2],Dict{T.ConcreteAction,Int}(),0;goal_versions=invoked.ranked)
+    T.goal_producer_batch(knowledge,goals,obs,[3,2],0,();audit=invoked)
+    @test invoked.rules==reported.rules
+    T.register_goal_program!(invoked,2,cursor,result,start)
+    T.register_goal_program!(invoked,3,cursor,nothing,nothing)
+    c=merge(choice,(;subject=(service,(result.contract,result.target)),ready=true))
+    candidates=[c,merge(c,(;question="other",ready=false)),merge(c,(;subject="different"))]
+    arbitration=(;choice,candidates,ready=["q"],ranking_ready=String[],served=["q"],
+        compatible_service_votes=true,retired_controls=String[])
+    used=T.goal_producer_record(invoked,"before",obs,[3,2],(),0,true,arbitration)
+    @test length(used.programs)==2 && isempty(last(used.programs).votes)
+    @test first(used.programs).producer.rule=="repaint"
+    @test first(used.programs).votes==[(;question="q",ready=true,ranked=false,selected=true,served=true),
+        (;question="other",ready=false,ranked=false,selected=false,served=false)]
+    if haskey(ENV,"TDDE_GOAL_PRODUCERS")
+        T.atomic_json(ENV["TDDE_GOAL_PRODUCERS"],(;reported,used,unused,arbitration,frame=collect.(eachrow(frame)),choice))
+    end
     @test length.(getproperty.(bounded,:needs))==[0,1,0,0]
     if !isempty(bounded[2].needs)
         proof=only(bounded[2].needs)

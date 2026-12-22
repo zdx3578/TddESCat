@@ -101,20 +101,23 @@ joint_goal_output(g) = g isa PublicPreparation && g.condition.kind==:joint_effec
 # The unguarded binding and the guarded candidate may bind DIFFERENT
 # motion roles. Keep both calls. Only other goals on this exact action,
 # before, model, history and meter snapshot may share their joint result.
-function goal_producer_application(model,view,action,history,meters,need_pixels,need_values)
+function attempt_goal_producer(model,view,action,history,meters,need_pixels,need_values)
     base=evaluate_joint_rule(model.rule,view.frame,view.groups,view.enclosure,action;
         meters,history=guard_input(history,action["id"]))
-    base.truth==proven || return nothing
+    base.truth==proven || return (;base=base.truth,gate=nothing,body=nothing)
     gate=candidate_evaluation(model,view.frame,view.groups,view.enclosure,action,history;meters)
-    gate.truth==proven && return nothing
+    gate.truth==proven && return (;base=base.truth,gate=gate.truth,body=nothing)
     choice=(;model,base.fragments)
     patch=need_pixels ? projection_patch(choice,view.frame) : nothing
-    isnothing(patch) && !need_values && return nothing
+    isnothing(patch) && !need_values && return (;base=base.truth,gate=gate.truth,body=nothing)
     reads=unique([model.rule.training_event;guard_support_reads(model.condition);model.counterexamples;
         contrast_guard_reads(model.condition)])
     contract=joint_effect_contract(choice,action,gate.truth,reads)
-    return (;contract,frame=isnothing(patch) ? nothing : patch.frame)
+    body=(;contract,frame=isnothing(patch) ? nothing : patch.frame)
+    return (;base=base.truth,gate=gate.truth,body)
 end
+
+goal_producer_application(args...)=attempt_goal_producer(args...).body
 
 function bind_goal_producer!(row,body,model,history)
     isnothing(body) && return
@@ -133,36 +136,49 @@ function bind_goal_producer!(row,body,model,history)
         counterexamples=copy(model.counterexamples),contract.reads))
 end
 
-function goal_producer_batch(knowledge,goals,observation,history,coordinates,meters;state_history=nothing,mode=:reuse,screen=true)
+function goal_producer_batch(knowledge,goals,observation,history,coordinates,meters;state_history=nothing,mode=:reuse,screen=true,audit=nothing)
     isempty(goals) && return NamedTuple[]
     before=(;frame=last(observation.frames),history,observation.available_actions,state_history)
     rows=[(;goal,initial=projected_goal_relations(goal,before),needs=NamedTuple[]) for goal in goals]
+    isnothing(audit) || register_goal_inputs!(audit,rows)
     pending=filter(row->!all(==(proven),row.initial),rows)
     # This access maintains the producer index even for satisfied goals.
     access=producer_access!(knowledge)
     count_work!("goal_inputs",length(rows))
     count_work!("goal_inputs_satisfied",length(rows)-length(pending))
     isempty(pending) && return rows
-    domain=goal_producer_domain(knowledge,access,pending,before,meters,screen)
+    domain=goal_producer_domain(knowledge,access,pending,before,meters,screen;audit)
     isempty(domain) && return rows
     menu=filter(code->haskey(domain,code),observation.available_actions)
     view=public_action_candidates(observation,coordinates;menu)
-    for action in view.actions
-        for (;model,targets,need_pixels,need_values) in domain[action["id"]]
+    count_work!("goal_filter_commands",length(view.actions))
+    count_work!("goal_filter_clicks",view.click_count)
+    isnothing(audit) || append!(audit.commands,action_key.(view.actions))
+    for (command,action) in enumerate(view.actions)
+        for (;model,targets,need_pixels,need_values,index) in domain[action["id"]]
             # One short-lived scope per action × producer. No frame survives
             # this loop, even when the same action occurs on the next turn.
             table=ScopedReuse{Nothing,Any}(:goal_producer)
-            produce()=goal_producer_application(model,view,action,history,meters,need_pixels,need_values)
+            produce()=attempt_goal_producer(model,view,action,history,meters,need_pixels,need_values)
             first_reads=0
-            for row in targets
+            bindings=isnothing(audit) ? nothing : NamedTuple[]
+            result=nothing
+            for (position,row) in enumerate(targets)
                 measured=measure_numeric_requests() do
                     reuse_value!(produce,table,nothing;mode)
                 end
                 table.ordinal==1 && (first_reads=measured.requests)
                 count_work!("goal_producer_numeric_requests",measured.requests)
                 table.last_reused && count_work!("goal_producer_numeric_requests_skipped",first_reads)
-                bind_goal_producer!(row,measured.value,model,history)
+                result=measured.value
+                prior=length(row.needs)
+                bind_goal_producer!(row,result.body,model,history)
+                if !isnothing(audit) && length(row.needs)>prior
+                    target=audit.profiles[audit.rules[index].profile].accepted[position]
+                    push!(bindings,(;target,establishes=last(row.needs).establishes))
+                end
             end
+            isnothing(audit) || record_goal_attempt!(audit,index,command,result,bindings,table)
             count_work!("goal_producer_applications",table.work.requests)
             count_work!("goal_producer_evaluations",table.work.requests-table.work.reused)
             close(table)

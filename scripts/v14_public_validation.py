@@ -13120,6 +13120,9 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
     closure_session=json.loads((public/"learning/session.json").read_bytes()) if closure_tracked else {}
     from scripts.v21_open_programs import RoleProgramAudit
     role_programs = RoleProgramAudit(public, closure_session, window_snapshot is None)
+    from scripts.v21_goal_producers import GoalProducerAudit
+    producer_audit = GoalProducerAudit(closure_session, tomllib.loads((public / "agent.toml").read_text())
+                                       if closure_session.get("goal_batch_version") else {})
     from scripts.v21_slot_routes import observe_outcome, prior_routes
     from scripts.v21_slot_probes import verify_slot_probes
     from scripts.v21_permutation_plans import verify_plans
@@ -13498,6 +13501,7 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
             response_operator.reset(previous[1] if previous else None, response)
             contact_history.reset()
             stationary.reset(previous[1] if previous else None, response)
+            producer_audit.reset()
             query_heads.clear()
             selected_goal_graph = None
             if effect_preparations is not None:
@@ -13556,6 +13560,7 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
             from scripts.v21_dispatch_contract import raw_measurement
             scoped_dispatch = checked_dispatch_uses(closure_session, decision, event, frozen_construction_proof)
             raw_dispatch = raw_measurement(closure_session, decision, prediction)
+            producer_audit.consume(decision, event, prior, response, raw_dispatch)
             registered_probe = raw_dispatch and "isolated_probe" in decision
             checked_action_object_contract_version(decision, action_object_version)
             check_stability_dispatch(decision, stability_version)

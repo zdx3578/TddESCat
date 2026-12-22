@@ -103,11 +103,11 @@ end
     satisfied=open_goal("satisfied",(;kind=:joint_public_rows,rows=[(1,1,3)]))
     wrong=open_goal("wrong",(;kind=:joint_effect_values,rows=[merge(only(rows),(value=100,))]))
     missing=open_goal("other",(;kind=:joint_public_rows,rows=[(1,1,4)]))
-    function batch(goals,mode;history=[3,2],screen=false)
+    function batch(goals,mode;history=[3,2],screen=false,audit=nothing)
         obs=T.PublicObservation("counter","s",[frame],"NOT_FINISHED",0,1,Dict("id"=>last(history)),[1,2,3],false)
         trace=T.ExecutionTrace("","offline",ReentrantLock(),"","",0,0,Dict(),Dict())
         result=Base.ScopedValues.with(T.ACTIVE_EXECUTION=>trace) do
-            T.goal_producer_batch(knowledge,goals,obs,history,0,();mode,screen)
+            T.goal_producer_batch(knowledge,goals,obs,history,0,();mode,screen,audit)
         end
         return result,trace
     end
@@ -127,8 +127,12 @@ end
         @test trace.counters["goal_inputs"]==5 && trace.counters["goal_inputs_satisfied"]==1
         @test stats.executions==trace.counters["goal_producer_evaluations"]
         @test stats.requests==trace.counters["goal_producer_applications"]
-        bounded,v=batch(targets,mode;screen=true)
+        audit=T.GoalProducerAudit()
+        bounded,v=batch(targets,mode;screen=true,audit)
         @test bounded==result
+        @test only(only(values(audit.profiles)).exclusions).reason==:missing_patch
+        @test getproperty.(only(audit.evaluations).bindings,:target)==[3,5]
+        @test only(audit.evaluations).typed && !only(audit.evaluations).projected
         @test v.counters["goal_filter_pairs"]==4 && v.counters["goal_filter_retained"]==3
         @test v.counters["goal_filter_excluded"]==0 && v.reuse[:goal_producer].requests==3
         rejected,w=batch([missing],mode;screen=true)

@@ -40,7 +40,7 @@ using ..TddESCat: ENDPOINT_HISTORY_VERSION, PREFIX_HISTORY_VERSION, register_cli
     freeze_action_opportunities, freeze_question_contracts, freeze_residual_omissions, frontier_preparation, frontier_preparation_reads,
     frozen_click_domain, frozen_context_coverage, frozen_effect_alternatives, frozen_effect_primary,
     frozen_knowledge_digest, goal_control_use, goal_history_width, goal_producer_batch, goal_program,
-    goal_program_record, goal_query_record, goal_truth, guard_leaves, has_pending_effect_choices,
+    GoalProducerAudit, goal_producer_record, register_goal_program!, goal_program_record, goal_query_record, goal_truth, guard_leaves, has_pending_effect_choices,
     history_dispatch_ticket, history_experiment, history_preparation_reads, history_program_offer,
     inner_predicate, interrupt_effect_confirmation!, intervention_offers, intervention_record,
     intervention_scene, learned_advancement, load_learning_input, may_retry_visual_attempt!,
@@ -473,7 +473,9 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
             confirmation_groups=typed_control_sources ? confirmations.seen : nothing,prediction_training,receipt_successors)
         projected_effect_evidence=qualify_projected_effects ? effect_evidence : (;effect_evidence.review_successors)
         projected_guard_source=qualify_projected_effects ? guard_source : nothing
-        decision = ranked_public_actions(knowledge,obs,history,attempts,coordinates;effect_evidence...,scalar_work_version,meter_activation,
+        producer_audit=!frozen && get(session_contract,"goal_batch_version",0)==1 ? GoalProducerAudit() : nothing
+        goal_versions=programs_pending && !isnothing(producer_audit) ? producer_audit.ranked : nothing
+        decision = ranked_public_actions(knowledge,obs,history,attempts,coordinates;effect_evidence...,scalar_work_version,meter_activation,goal_versions,
             guard_source,state_history=live_history,composing,programs_pending,program_cursor,meters,object_probes,regions=knowledge.receipt,competition,
             program_continuations,include_program_starts=true,observe_unseen_outputs=relation_tasks && !frozen,
             trace_effect_choices=!frozen,complete_effect_choices,compare_residual_omissions=residual_omission_experiments,
@@ -627,7 +629,7 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
         if programs_pending
             goals = isnothing(goal) ? shared_goals : [goal;shared_goals]
             goals_and_needs = goal_producer_batch(knowledge,goals,obs,history,coordinates,meters;
-                state_history=live_history)
+                state_history=live_history,audit=producer_audit)
             needs = [n for g in goals_and_needs for n in g.needs]
             state = semantic_hash([obs.levels_completed,frame_key(last(obs.frames)),obs.available_actions,
                 last(history,min(length(history),maximum(history_widths)))])
@@ -714,8 +716,9 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
                     continue
                 end
                 previous_count = length(program_offers)
-                for target in goals_and_needs
+                for (index,target) in enumerate(goals_and_needs)
                     all(==(proven),target.initial) && continue
+                    offer_count=length(program_offers)
                     result = program_establishes_goal(knowledge,target.goal,obs,history,cursor,
                         coordinates,meters,remaining,target.needs;initial=target.initial,state_history=live_history,history_agenda=relations,
                         effect_evidence=projected_effect_evidence,guard_source=projected_guard_source,ranking_root)
@@ -725,6 +728,10 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
                             result = merge(result,(public_goal=target.goal,regression=merge(result.regression,(;reads)),))
                         end
                         offer(cursor,result,next)
+                    end
+                    if !isnothing(producer_audit)
+                        start=length(program_offers)>offer_count ? last(program_offers) : nothing
+                        register_goal_program!(producer_audit,index,cursor,result,start)
                     end
                 end
                 if !isnothing(contact_domain)
@@ -1418,6 +1425,10 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
             grid_candidates = grid_version===1 ? (relation_tasks || transfer ? arbitration.candidates : ()) : nothing
             decision_record["click_binding_domain"]=frozen_click_domain(obs,click_sites,rec.before_ref,item.action,
                 prior_actions;candidates=grid_candidates)
+        end
+        if !isnothing(producer_audit)
+            decision_record["goal_batch"]=goal_producer_record(producer_audit,rec.before_ref,obs,history,
+                meters,coordinates,programs_pending,arbitration)
         end
         if !isempty(shared_goals)
             alternatives=NamedTuple[]

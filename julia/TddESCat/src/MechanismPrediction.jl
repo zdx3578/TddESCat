@@ -1373,7 +1373,8 @@ function ranked_public_actions(knowledge, observation, history, attempts, max_ac
         observe_unseen_outputs=true,confirmation_groups=nothing,trace_effect_choices=false,complete_effect_choices=false,
         compare_residual_omissions=false,prediction_training=nothing,committed_effect_refits=nothing,
         receipt_successors=nothing,review_successors=false,scalar_work_version=0,meter_activation=false,
-        step_demand=false,identities=nothing,identity_mode=:reuse)
+        step_demand=false,identities=nothing,identity_mode=:reuse,goal_versions=nothing)
+    isnothing(goal_versions) || isempty(goal_versions) || error("Goal versions crossed a ranking")
     isnothing(identities) || composing || error("Only frozen projections may share mechanism names")
     isnothing(NUMERIC_TRIAL_PROJECTIONS[]) || empty!(NUMERIC_TRIAL_PROJECTIONS[])
     qualified_state_history=qualified_history_read(state_history)
@@ -1696,6 +1697,14 @@ function ranked_public_actions(knowledge, observation, history, attempts, max_ac
         [evaluate_action(action,numeric_cache,work,false,partition,identities) for action in values.actions]
     finally
         partition isa GuardPartition && close(partition)
+    end
+    if !isnothing(goal_versions)
+        # Export names already read on this prefix only. Never force a
+        # version for an excluded action or share any projected results.
+        for group in Base.values(models_by_action), model in group
+            id=model.rule.id
+            haskey(versions,id) && (goal_versions[model]=versions[id])
+        end
     end
     sort!(judged;by=row->row.rank,alg=Base.Sort.MergeSort)
     decision=(;ranked=judged,values.click_count,values.groups,values.enclosure,evaluate_action,supplement,
