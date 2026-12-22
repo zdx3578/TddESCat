@@ -113,9 +113,28 @@ def service(rows, cfg):
     workers, ready, attempts = set(), set(), set()
     pulses, gaps, replies, peaks = [], [], [], []
     rotations = []
+    cadence = head.get("review_cadence_version")
+    require("review_cadence_version" not in head or type(cadence) is int and cadence == 1,
+            "Unknown worker cadence protocol")
+    beat, beat_peak = 0., 0.
+    anchor, completed_peak = None, 0.
     costs = defaultdict(lambda: [0,0.,0.])
     for row in rows:
         kind, pid = row["kind"], row.get("pid")
+        if cadence and kind in ("heartbeat", "end"):
+            at = row["elapsed_seconds"]
+            beat_peak = max(beat_peak, at - beat)
+            beat = at
+            outstanding = None if anchor is None else max(completed_peak, at - anchor)
+            valid = beat_peak <= cfg["max_gap_seconds"] and (outstanding is None or
+                    outstanding <= cfg["review_seconds"] + cfg["max_gap_seconds"])
+            expected = dict(timely=valid, heartbeat_gap=beat_peak, rotation_gap=outstanding)
+            require(json.dumps(row.get("cadence"), sort_keys=True) == json.dumps(expected, sort_keys=True),
+                    "Worker completion gap disappeared")
+            if kind == "end":
+                require(valid or row["checker"] == "inconclusive", "Late rotation declared healthy")
+        else:
+            require("cadence" not in row, "Unversioned worker cadence")
         if kind == "worker_start":
             require(pid not in workers, "Duplicate worker launch")
             workers.add(pid)
@@ -132,6 +151,11 @@ def service(rows, cfg):
             require(len(workers) == row["workers"] and 0 <= row["active"] <= len(ready)
                     and row["pending"] >= 0, "Invalid worker supply")
             capacity(row["capacity"], resident)
+            if cadence:
+                busy, target = row.get("busy_owners"), row.get("target")
+                require(type(busy) is int and 0 <= busy <= min(row["active"], max(1, limit-resident))
+                        and type(target) is int and min(limit, resident+busy) <= target <= len(workers),
+                        "Deep reviews displaced regular capacity")
             pulses.append(row)
         elif kind == "checked":
             require(pid in ready and row["attempt"] not in attempts and
@@ -140,6 +164,10 @@ def service(rows, cfg):
                     "Invalid physical review cost")
             attempts.add(row["attempt"])
             replies.append(row)
+            if cadence and (anchor is None or row["repeat"]):
+                if anchor is not None:
+                    completed_peak = max(completed_peak, row["elapsed_seconds"]-anchor)
+                anchor = row["elapsed_seconds"]
             if row["repeat"]:
                 rotations.append(row)
             entry = costs[row["obligation"].split("/")[0]]
@@ -641,6 +669,8 @@ def reflection_report(public, terminal=None):
         pressure = subprocess.check_output(
             ["git","cat-file","blob",commit+":python/src/tddesc_tools/execution_pressure.py"],
             cwd=Path(__file__).resolve().parents[1])
+        require(("review_cadence_version" in head) == (b"REVIEW_CADENCE_VERSION = 1\n" in pressure),
+                "Unregistered reviewer cadence")
         version = investigation_version(pressure,rows)
         bridge_version = bridge_contract(pressure)
     computational = computation_windows(public,rows,tasks,results,version,bridge_version,trace,

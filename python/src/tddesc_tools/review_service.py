@@ -20,7 +20,7 @@ if __name__ == "__main__":
 from tddesc_tools.deep_review import coverage, inspect
 from tddesc_tools.execution_pressure import (
     COMPRESSION_REVIEW_VERSION, DECISION_PRESSURE_VERSION, INVESTIGATIONS_VERSION, PROGRAM_SAMPLES_VERSION,
-    REUSE_ANALYSIS_VERSION, PhaseReader,
+    REUSE_ANALYSIS_VERSION, REVIEW_CADENCE_VERSION, PhaseReader,
 )
 from tddesc_tools.reuse_analysis import inspect_reuse
 from tddesc_tools.review_catalog import ReviewCatalog
@@ -76,6 +76,29 @@ def continuous_prefix(ordered, complete):
     return len(ordered)
 
 
+class ReviewCadence:
+    """Use physical completions, including the intervals before and after rotation."""
+
+    def __init__(self):
+        self.beat = self.max_beat = 0.
+        self.anchor = self.max_rotation = None
+
+    def completed(self, elapsed, repeat):
+        if self.anchor is None:
+            self.anchor = elapsed
+        elif repeat:
+            self.max_rotation = max(self.max_rotation or 0., elapsed - self.anchor)
+            self.anchor = elapsed
+
+    def measure(self, elapsed, cfg):
+        self.max_beat = max(self.max_beat, elapsed - self.beat)
+        self.beat = elapsed
+        gap = None if self.anchor is None else max(self.max_rotation or 0., elapsed - self.anchor)
+        return dict(heartbeat_gap=self.max_beat, rotation_gap=gap,
+                    timely=self.max_beat <= cfg["max_gap_seconds"] and (
+                        gap is None or gap <= cfg["review_seconds"] + cfg["max_gap_seconds"]))
+
+
 class ReviewService:
     """Single writer. Reopen original refs on restart, with a new physical attempt id."""
 
@@ -107,9 +130,20 @@ class ReviewService:
         self.previous_focus = {}
         self.pressure_due = set()
         self.promoted_stages = set()
+        self.cadence = ReviewCadence()
 
     def log(self, kind, **details):
-        self.stream.write(json.dumps(dict(kind=kind, time_ns=time_ns(), elapsed_seconds=monotonic()-self.start,
+        elapsed = monotonic() - self.start
+        if kind == "checked":
+            self.cadence.completed(elapsed, details["repeat"])
+        elif kind in ("heartbeat", "end"):
+            cadence = self.cadence.measure(elapsed, self.cfg)
+            details["cadence"] = cadence
+            if kind == "end" and not cadence["timely"]:
+                details["checker"] = "inconclusive"
+                if self.summary is not None:
+                    self.summary["checker"] = details["checker"]
+        self.stream.write(json.dumps(dict(kind=kind, time_ns=time_ns(), elapsed_seconds=elapsed,
                                           **details), separators=(",", ":")) + "\n")
 
     def launch(self):
@@ -348,6 +382,25 @@ class ReviewService:
                     pending_requests=record.get("pending_requests"), record=record.get("record"),
                     independent_model_review="awaiting_terminal_audit", control_success=None)
 
+    def busy_owners(self):
+        return sum(bool(s["active"]) and s["active"][1]["kind"] == "owners" for s in self.workers.values())
+
+    def next_check(self):
+        # A second long graph walk may not take the last regular reviewer.
+        # On a single-worker host, retain all work and report actual gaps.
+        if self.busy_owners() < max(1, self.limit - self.cfg["resident_workers"]):
+            return self.queue.popleft()
+        for index, entry in enumerate(self.queue):
+            if entry[1]["kind"] != "owners":
+                del self.queue[index]
+                return entry
+        return None
+
+    def worker_target(self, estimate):
+        base = self.cfg["resident_workers"]
+        walks = self.busy_owners() + sum(task["kind"] == "owners" for _, task, _ in self.queue)
+        return min(self.limit, max(base + walks, min(estimate, len(self.workers) + len(self.queue))))
+
     def poll(self, child):
         state = self.workers[child]
         try:
@@ -360,7 +413,10 @@ class ReviewService:
                 raise EOFError("Reviewer exited")
             if state["ready"] and state["active"] is None:
                 while self.queue:
-                    key, task, repeat = self.queue.popleft()
+                    entry = self.next_check()
+                    if entry is None:
+                        break
+                    key, task, repeat = entry
                     if self.tasks[key] != task:
                         continue
                     self.attempts += 1
@@ -430,17 +486,17 @@ class ReviewService:
                 self.queue.append((key, self.tasks[key], True))
             self.last_rotation = now
         capacity = self.capacity(now)
-        target = min(self.limit, max(self.cfg["resident_workers"],
-                                     min(capacity["target"], len(self.workers)+len(self.queue))))
+        target = self.worker_target(capacity["target"])
         if self.queue and not self.queue[0][2] and now-self.arrival[self.queue[0][0]] > self.cfg["catchup_seconds"]:
             target = min(self.limit, max(target, len(self.workers)+1))
-        if not final or self.queue:
+        if not final or self.queue or self.busy_owners():
             while len(self.workers) < target:
                 self.launch()
         if now-self.last_report >= self.cfg["max_gap_seconds"]/2:
             ages = [now-self.arrival[k] for k, _, repeat in self.queue if not repeat]
             self.log("heartbeat", workers=len(self.workers), active=sum(bool(s["active"]) for s in self.workers.values()),
-                     capacity=capacity, pending=len(self.queue), oldest_seconds=max(ages, default=None),
+                     capacity=capacity, target=target, busy_owners=self.busy_owners(),
+                     pending=len(self.queue), oldest_seconds=max(ages, default=None),
                      outputs=len(self.results), last_manifest=self.head, receipts=len(self.events),
                      sampler=self.sampler.health() if self.sampler else None, observer_gap_seconds=now-self.last_report)
             self.last_report = now
@@ -484,7 +540,7 @@ def review_service(public, cfg, sampler, state):
         review.log("start", version=1, investigation_version=INVESTIGATIONS_VERSION,
                    decision_pressure_version=DECISION_PRESSURE_VERSION, reuse_version=REUSE_ANALYSIS_VERSION,
                    program_samples_version=PROGRAM_SAMPLES_VERSION, compression_review_version=COMPRESSION_REVIEW_VERSION,
-                   settings=cfg, build=state["solver_source_sha256"],
+                   review_cadence_version=REVIEW_CADENCE_VERSION, settings=cfg, build=state["solver_source_sha256"],
                    implementation=state["implementation_commit"], config=state["config_sha256"],
                    checker=sha256(Path(sys.modules[inspect.__module__].__file__).read_bytes()).hexdigest(),
                    host_limit=review.limit, host=os.uname().nodename, sampler=Path(sampler.stream.name).name if sampler else None)
