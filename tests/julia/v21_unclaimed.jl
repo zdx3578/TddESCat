@@ -47,6 +47,35 @@ using Test,TddESCat
     @test isempty(probe.queries) && probe.observation_probe==only(pending)
     @test_throws ErrorException T.freeze_question_contracts(arb,item,"wrong",(),nothing)
     later=reading(4)
+    receipt=Ref{Any}()
+    @testset "同一条实发命令独立读取待轮换观察，不追授票或权限" begin
+        root=arb.baseline.question
+        service=T.ServiceRound(2,Set([root]),Dict(),Set())
+        select(companions;tasks=questions)=T.task_arbitration(item,nothing,nothing,nothing,nothing;
+            program=false,continuing_contact=false,conditional=false,object_probes=false,open_questions=tasks,
+            compatible_service_votes=true,service,share_observations=companions)
+        earlier=select(false)
+        shared=select(true)
+        other=probe.question
+        @test earlier.choice==shared.choice && shared.choice.question==root
+        @test shared.ranking_ready==earlier.ranking_ready==[root]
+        @test earlier.service_vote_counts==shared.service_vote_counts
+        @test other ∉ earlier.served && shared.observation_companions==[other]
+        @test Set(shared.served)==Set([root,other]) && Set(shared.ready)==Set(shared.served)
+        @test isempty(shared.control_offers) && isnothing(shared.control_use)
+        inventory=T.dispatch_inventory(shared,"e3",item.action)
+        @test count(==(:companion),inventory.decisions)==1
+        @test count(==(:selected),inventory.decisions)==1
+        companion=T.freeze_question_contracts(shared,item,"e3",(),nothing)
+        r=only(T.read_observation_probes(companion,nothing,before,after,later,pattern,String[]))
+        @test r.question==other && r.status=="supported" && r.event=="e4"
+        receipt[]=T.parse_json(T.JSON.json((unclaimed_version=3,question_contracts=companion,task_arbitration=(;
+            shared.candidates,shared.ranking_ready,shared.choice,shared.served,shared.observation_companions))))
+        @test service.number==2 && service.remaining==Set([root])
+        different=T.observation_offers([merge(only(pending),(;action=Dict("id"=>2)))])
+        @test isempty(select(true;tasks=different).observation_companions)
+        @test_throws ErrorException select(true;tasks=[questions;questions])
+    end
     answers=T.read_observation_probes(contracts,nothing,before,after,later,pattern,String[])
     @test only(answers).answer==1 && only(answers).status=="supported"
     @test T.question_result(probe,Dict(),(observation_readings=answers,);event="e4")==(:resolved,:observed_distinction)
@@ -58,6 +87,24 @@ using Test,TddESCat
     result=T.close_observations!(bank,before,after,later,(;pattern,residual=T.Pixel[],alternatives=String[]),
         answers,Dict(),check)
     @test only(result.answers).outside && length(result.fresh)==1
+    recorded=T.parse_json(T.JSON.json((coverage=check["coverage"],unclaimed=result)))
+    function recover(d,record=recorded)
+        counts=Dict{String,Int}()
+        T.check_observation_record!(bank.dependencies,before,later,d,record,Set{String}(),counts)
+        return counts
+    end
+    @test recover(receipt[])==Dict("observation-question/"*reversal.scope=>1)
+    for key in ("observation_companions","served")
+        bad=deepcopy(receipt[])
+        empty!(bad["task_arbitration"][key])
+        @test_throws ErrorException recover(bad)
+    end
+    bad=deepcopy(receipt[])
+    empty!(bad["question_contracts"])
+    @test_throws ErrorException recover(bad)
+    stale=deepcopy(recorded)
+    push!(stale["unclaimed"]["answers"],only(stale["unclaimed"]["answers"]))
+    @test_throws ErrorException recover(receipt[],stale)
     next=only(T.pending_observations(bank.dependencies,before,"e5"))
     @test next.mode=="subsequent" && isempty(T.observation_offers([next]))
     ticket=T.receipt_dispatch_inputs(Dict("observation_forecast"=>next,"unclaimed_version"=>1),"digest","e5",nothing,

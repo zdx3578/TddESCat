@@ -903,7 +903,7 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
         residual_observations=residual_omission_experiments ? knowledge.constructions.residual_omission_observations : nothing
         prepared_residual=residual_preparations && !isnothing(exploration_frontier) ?
             terminal_residual_omission_route(exploration_frontier,relations,obs,rec.before_ref) : nothing
-        observe_omissions=relation_tasks && get(session_contract,"unclaimed_version",0) in (1,UNCLAIMED_VERSION)
+        observe_omissions=relation_tasks && get(session_contract,"unclaimed_version",0) in (1,2,UNCLAIMED_VERSION)
         observation_readers=observe_omissions ? pending_observations(knowledge.dependencies,obs,rec.before_ref) : ()
         open_questions = relation_tasks ? open_effect_questions(decision,knowledge.query_feedback;
             residual_observations,prepared_residual,control_validation,confirmation_groups=confirmations.seen,confirmation,
@@ -1008,6 +1008,7 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
             control_collection,construction_offers,window_history,preservation,preservation_feedback_version,
             control_routing,endpoint_preview=action->bind_transition_trials(relations,nothing,obs,action,
                 decision.groups;context,before_ref=rec.before_ref,required_endpoint=true),
+            share_observations=observe_omissions && get(session_contract,"unclaimed_version",0)>=3,
             source_routes=!frozen && get(session_contract,"source_route_version",0)==1,
             scope_rotation_version,permutation_routes=!frozen && get(session_contract,"permutation_route_version",0)==1,
             coverage_service=coverage_service_version==1 && !frozen,experiment_deadline_version,spatial_start_version)
@@ -1699,6 +1700,10 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
             end
             if scope_rotation_version==1
                 decision_record["task_arbitration"]=merge(decision_record["task_arbitration"],(;scope_rotation_version))
+            end
+            if observe_omissions && get(session_contract,"unclaimed_version",0)>=3
+                decision_record["task_arbitration"]=merge(decision_record["task_arbitration"],
+                    (;arbitration.observation_companions))
             end
             if !isnothing(arbitration.source_replay)
                 decision_record["task_arbitration"]=merge(decision_record["task_arbitration"],(;arbitration.source_replay))

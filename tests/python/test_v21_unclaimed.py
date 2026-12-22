@@ -24,7 +24,7 @@ class FirstObservationTests(unittest.TestCase):
         self.prior = input_frame([[[0, 0, 2], [4, 1, 0]]])
         self.after = input_frame([[[1, 0, 2], [4, 1, 0]], [[0, 2, 2], [4, 1, 0]]])
         claim = dict(event="e2", action={"id": 1}, id="old", window="final", points=[[1, 0]])
-        self.check = dict(evidence=dict(residual=[[1, 0]], alternatives=[]), coverage=dict(confirmation_group="g2"),
+        self.check = dict(evidence=dict(residual=[[1, 0]], alternatives=[], public_delta={}), coverage=dict(confirmation_group="g2"),
                           public_relation_feedback=dict(residual_questions=[claim]))
         self.decision = dict(unclaimed_version=1)
         self.session = dict(unclaimed_version=1, frozen=False)
@@ -77,6 +77,24 @@ class FirstObservationTests(unittest.TestCase):
                 c["unclaimed"]["fresh"] = []
             with self.subTest(corrupt=corrupt), self.assertRaises(ValueError):
                 deepcopy(self.audit).verify(self.session, d, p, c, later, self.prior, self.after)
+        arb = dict(candidates=[dict(probe, ready=True, control=False)], choice=dict(question="primary"),
+                   ranking_ready=["primary"], served=["primary", key], ready=["primary", key],
+                   observation_companions=[key])
+        new = dict(decision, task_arbitration=arb, unclaimed_version=3)
+        session = dict(self.session, unclaimed_version=3)
+        audit = deepcopy(self.audit)
+        audit.verify(session, new, prediction, check, later, self.prior, self.after)
+        self.assertEqual(audit.stats["companion_reads"], 1)
+        self.assertEqual(audit.stats["ranked_reads"], 0)
+        for change in (dict(observation_companions=[]), dict(ranking_ready=["primary", key]),
+                       dict(served=["primary"]), dict(ready=["primary"]), dict(choice=dict(question=key)),
+                       dict(candidates=[dict(probe, ready=True, control=True)])):
+            with self.assertRaises(ValueError):
+                deepcopy(self.audit).verify(session, dict(new, task_arbitration=dict(arb, **change)),
+                                            prediction, check, later, self.prior, self.after)
+        with self.assertRaises(ValueError):
+            deepcopy(self.audit).verify(session, dict(new, question_contracts=[]),
+                                        prediction, check, later, self.prior, self.after)
         self.audit.verify(self.session, decision, prediction, check, later, self.prior, self.after)
         active, future = self.audit.pending(self.prior, "e5")
         self.assertEqual(active["mode"], "repeat")

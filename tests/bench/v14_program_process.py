@@ -3379,6 +3379,12 @@ class Fairness:
                "Operator experiment changed the paid service round or displaced a protected question")
         expected_ranked.update(added)
         expected.update(added)
+        if decision.get("unclaimed_version", 0) >= 3 and "isolated_probe" not in decision:
+            companions = {p["question"] for p in offers if "observation_probe" in p
+                          and p["action"] == event["action"]} - expected_ranked
+            verify(sorted(companions) == arb.get("observation_companions") and companions <= set(arb["served"]),
+                   "A passive reader changed the actual ranking or lost the paid command")
+            expected.update(companions)
         expected.update(arb.get("shared_context_questions",()))
         expected.update(arb.get("program_binding_questions",()))
         phase = arb.get("phase_companion")

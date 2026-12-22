@@ -819,7 +819,7 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
                           action_comparison=false,action_tradeoffs=false,control_collection=false,compact_distinction=false,finite_route=false,
                           protect_opportunities=false,joint_service=false,remaining_actions=typemax(Int),experiment_deadline_version=0,
                           control_routing=false,endpoint_preview=_->nothing,
-                          construction_offers=(),window_history=nothing,permutation_routes=false,source_routes=false,scope_rotation_version=0,coverage_service=false,spatial_start_version=0,preservation=(),preservation_feedback_version=1)
+                          construction_offers=(),window_history=nothing,permutation_routes=false,source_routes=false,share_observations=false,scope_rotation_version=0,coverage_service=false,spatial_start_version=0,preservation=(),preservation_feedback_version=1)
     experiment_deadline_version===0 || (experiment_deadline_version===1 && protect_opportunities &&
         action_comparison && compatible_service_votes && coverage_service) ||
         error("Experimental deadlines require protected, compatible coverage arbitration")
@@ -1510,7 +1510,23 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
     repair_questions=sort!(unique(p.question for p in group if hasproperty(p,:repair_probe)))
     shared_role_controls=sort!(unique(p.question for p in group if hasproperty(p,:role_binding_probe) &&
         get(get(p,:control_use,(;)),:mode,nothing)==:adopt))
-    ready = union(round_ready,shared_context_questions,keys(program_bindings),repair_questions)
+    # The winner and all votes have already been fixed. An ordinary public
+    # observation can now be read on an exactly matching command, without
+    # promoting it to a ranking vote or authorizing any other action.
+    observation_companions=String[]
+    if share_observations
+        compatible_service_votes || error("Unranked observations need separate service and vote sets")
+        for p in group
+            hasproperty(p,:observation_probe) && p.question ∉ round_ready || continue
+            p.source==:effect_discrimination && p.reason=="test_unclaimed_observation" &&
+                !p.control && p.ready && p.action==choice.action==p.observation_probe.action &&
+                p.observation_probe.mode=="repeat" && !hasproperty(p,:control_use) ||
+                error("Unqualified observation companion")
+            push!(observation_companions,p.question)
+        end
+        length(observation_companions)<=1 || error("Several observation roots for one pending command")
+    end
+    ready = union(round_ready,shared_context_questions,keys(program_bindings),repair_questions,observation_companions)
     # These references describe every proposal served by the one public command.
     served = sort!(collect(union(intersect(ready,Set(p.question for p in group)),shared_role_controls)))
     contrasts=NamedTuple[]
@@ -1626,7 +1642,7 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
         history_continuations=sort!(collect(history_continuations)),
         branch_continuations=sort!(collect(branch_continuations)),
         visual_continuations=sort!(collect(visual_continuations)),spatial_starts=sort!(collect(spatial_starts)),
-        history_starts=sort!(collect(history_starts)),history_review,history_wait,history_release,permutation_route,shared_context_questions,shared_role_controls,
+        history_starts=sort!(collect(history_starts)),history_review,history_wait,history_release,permutation_route,shared_context_questions,shared_role_controls,observation_companions,
         blocked,endpoint_blocked,control_blocked,retired_controls=sort!(collect(retired_controls)),
         control_rank_reads=sort!(collect(control_rank_reads)),program_binding_offers,
         served,scientific_questions,scientific_readers,

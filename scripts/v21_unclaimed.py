@@ -237,7 +237,9 @@ class ObservationAudit:
         version = session.get("unclaimed_version", 0)
         offers = (decision.get("task_arbitration") or {}).get("candidates", ())
         contracts = decision.get("question_contracts", ())
-        if type(version) is not int or version not in (0, 1, 2) or decision.get("unclaimed_version", 0) != version:
+        if (type(version) is not int or version not in (0, 1, 2, 3)
+                or type(decision.get("unclaimed_version", 0)) is not int
+                or decision.get("unclaimed_version", 0) != version):
             raise ValueError("Invalid observation protocol")
         if not version:
             if ("unclaimed" in check or "observation_forecast" in decision
@@ -263,6 +265,10 @@ class ObservationAudit:
             actual.add(offer["question"])
         if actual != expected.keys():
             raise ValueError("Missing first observation offer")
+        arb = decision.get("task_arbitration") or {}
+        sharing = version >= 3 and "isolated_probe" not in decision
+        if ("observation_companions" in arb) != sharing:
+            raise ValueError("Unregistered companion observation protocol")
         consumed = []
         for contract in contracts:
             q = contract["question"]
@@ -276,6 +282,19 @@ class ObservationAudit:
         if ([decision["observation_forecast"]] if "observation_forecast" in decision else []) != selected or (
                 [evidence["observation_forecast"]] if "observation_forecast" in evidence else []) != selected:
             raise ValueError("Changed subsequent observation forecast")
+        if sharing:
+            same = {q for q, p in expected.items() if p["action"] == event["action"]}
+            paid = [q for q, _ in consumed]
+            companions = sorted(same - set(arb["ranking_ready"]))
+            if (len(same) > 1 or sorted(paid) != sorted(same) or companions != arb["observation_companions"]
+                    or arb["choice"]["question"] in companions or not same.issubset(arb["ready"])
+                    or not same.issubset(arb["served"]) or any(
+                        p["question"] in same and (not p["ready"] or p["control"] or "control_use" in p)
+                        for p in offers)):
+                raise ValueError("Same command lost a companion or changed its voting rights")
+            self.stats["companion_reads"] += len(companions)
+            self.stats["ranked_reads"] += len(same) - len(companions)
+            self.stats["passive_reads"] += len(selected)
         consumed.extend((None, p) for p in selected)
         if any(set(p["events"]) - set((prediction or {}).get("event_reads", ())) for _, p in consumed):
             raise ValueError("Incomplete observation proof")

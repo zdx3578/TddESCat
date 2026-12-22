@@ -1462,6 +1462,8 @@ function verify_cognitive_decision(store,ticket;verify_storage=false)
             check_stationary_dispatch(record,ticket.decision_record)
             get(record,"source_route_version",0)===get(ticket.decision_record,"source_route_version",0) ||
                 error("Proposal counterfactual protocol changed after dispatch")
+            get(record,"unclaimed_version",0)===get(ticket.decision_record,"unclaimed_version",0) ||
+                error("Observation protocol changed after dispatch")
             version=get(record,"context_source_version",0)
             version isa Int && version in (0,1) &&
                 get(ticket,:context_source_version,0)===version &&
@@ -1533,6 +1535,10 @@ function cognitive_run_protocol(session,frozen)
     routes=get(session,"source_route_version",0)
     routes===0 || (routes===1 && !frozen && experiment==2) || error("Unknown proposal comparison protocol")
     routes>0 && (fields=merge(fields,(source_route_version=routes,)))
+    observations=get(session,"unclaimed_version",0)
+    observations isa Int && (observations in 0:2 || observations==3 && routes==1) ||
+        error("Unknown observation companion protocol")
+    observations>=3 && (fields=merge(fields,(unclaimed_version=observations,)))
     counts=get(session,"count_capability_version",0)
     counts===0 || (counts===1 && !frozen && get(session,"count_pair_version",0)===COUNT_PAIR_VERSION) ||
         error("Unknown count proof protocol")
@@ -1636,6 +1642,10 @@ function recover_session_watermarks!(store,sources,config,session,frozen)
                 error("Missing return experiment ticket")
             get(record,"source_route_version",0)===get(protocol,:source_route_version,0) ||
                 error("Missing proposal comparison ticket")
+            if hasproperty(protocol,:unclaimed_version) || get(record,"unclaimed_version",0)>=3
+                get(record,"unclaimed_version",0)===get(protocol,:unclaimed_version,0) ||
+                    error("Missing observation companion ticket")
+            end
             get(record,"count_capability_version",0)===get(protocol,:count_capability_version,0) ||
                 error("Missing count proof ticket")
             get(record,"metered_motion_version",0)===get(protocol,:metered_motion_version,0) ||

@@ -1,6 +1,6 @@
 # Late settlement of omissions. Distinguish an exposed pixel from a joint
 # question about it, and a repeatable observation from a cause or a policy.
-const UNCLAIMED_VERSION=2
+const UNCLAIMED_VERSION=3
 
 # Every stored shape was a connected component in the source. A later
 # superset at the same cells must not silently rebind a merged object.
@@ -284,11 +284,34 @@ end
 # including both sides of the observation. A pointer is never its own proof.
 function check_observation_record!(index,before,event,decision,recorded,expected,counts)
     version=get(decision,"unclaimed_version",0)
-    version isa Int && version in (0,1,UNCLAIMED_VERSION) &&
+    version isa Int && version in (0,1,2,UNCLAIMED_VERSION) &&
         (version>0)==haskey(recorded,"unclaimed") ||
         error("Unversioned or missing observation settlement")
     version==0 && return
     data=recorded["unclaimed"]
+    if version>=3 && !haskey(decision,"isolated_probe")
+        ar=decision["task_arbitration"]
+        ranked=Set(ar["ranking_ready"])
+        readers=Dict{String,Any}()
+        for p in ar["candidates"]
+            haskey(p,"observation_probe") && p["action"]==event["action"] || continue
+            probe=p["observation_probe"]
+            isempty(readers) && p["ready"] && !p["control"] && !haskey(p,"control_use") &&
+                p["source"]=="effect_discrimination" && p["reason"]=="test_unclaimed_observation" &&
+                probe["mode"]=="repeat" && probe["action"]==event["action"] &&
+                probe["before"]==event["before_ref"] || error("Changed observation candidate")
+            readers[p["question"]]=probe
+        end
+        offered=sort!(collect(setdiff(keys(readers),ranked)))
+        contracted=[c for c in decision["question_contracts"] if haskey(c,"observation_probe")]
+        matched=String[r["question"] for r in data["answers"] if !isnothing(r["question"])]
+        offered==ar["observation_companions"] && length(offered)<=1 &&
+            ar["choice"]["question"] ∉ offered && length(readers)==length(contracted) &&
+            all(c->c["action"]==event["action"] && isempty(c["queries"]) &&
+                c["observation_probe"]==get(readers,c["question"],nothing),contracted) &&
+            allunique(matched) && issetequal(matched,keys(readers)) && issubset(matched,ar["served"]) ||
+            error("Observation companion recovery changed its paid command or reader")
+    end
     group=recorded["coverage"]["confirmation_group"]
     retained=Set{String}()
     for row in Iterators.flatten((data["answers"],data["missed"]["rows"]))

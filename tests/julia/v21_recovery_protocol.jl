@@ -13,13 +13,16 @@ using Test,TddESCat
         p=T.cognitive_run_protocol(session,frozen)
         @test p.goal_probability_version===1
         select=merge(session,Dict("count_capability_version"=>1,"count_pair_version"=>T.COUNT_PAIR_VERSION,
-                                  "source_route_version"=>1))
+                                  "source_route_version"=>1,"unclaimed_version"=>T.UNCLAIMED_VERSION))
         if frozen
             @test_throws ErrorException T.cognitive_run_protocol(select,true)
         else
             proof=T.cognitive_run_protocol(select,false)
             @test proof.count_capability_version===proof.source_route_version===1
-            for (k,bad) in (("source_route_version",true),("count_capability_version",true),
+            @test proof.unclaimed_version===3
+            @test !hasproperty(T.cognitive_run_protocol(merge(select,Dict("unclaimed_version"=>2)),false),:unclaimed_version)
+            for (k,bad) in (("unclaimed_version",true),("unclaimed_version",4),("source_route_version",0),
+                            ("source_route_version",true),("count_capability_version",true),
                             ("count_pair_version",0),("motion_experiment_version",1))
                 @test_throws ErrorException T.cognitive_run_protocol(merge(select,Dict(k=>bad)),false)
             end

@@ -1349,7 +1349,7 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
         empty!(relations.query_heads)
         nothing
     end
-    observe_omissions=!frozen && get(decision_record,"unclaimed_version",0) in (1,UNCLAIMED_VERSION)
+    observe_omissions=!frozen && get(decision_record,"unclaimed_version",0) in (1,2,UNCLAIMED_VERSION)
     observation_readings=observe_omissions ? read_observation_probes(contracts,
         get(decision_record,"observation_forecast",nothing),obs,resulting.observation,event,effects.pattern,
         effects.alternatives) : ()

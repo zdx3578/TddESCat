@@ -57,6 +57,8 @@ function resume_session(config,public_dir)
             error("Cannot resume a different endpoint history protocol")
         get(session,"receipt_dimensions_version",nothing)===TddESCat.RECEIPT_DIMENSIONS_VERSION ||
             error("Cannot resume a different receipt dimension protocol")
+        get(session,"unclaimed_version",nothing)===(session["frozen"] ? 0 : TddESCat.UNCLAIMED_VERSION) ||
+            error("Cannot resume with different observation readers")
         get(session,"source_route_version",nothing)===(session["frozen"] ? 0 : 1) ||
             error("Cannot resume another proposal comparison protocol")
         get(session,"count_capability_version",nothing)===(session["frozen"] ? 0 : 1) ||
