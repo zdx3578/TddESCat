@@ -204,11 +204,37 @@ function Base.close(root::ProgramRankingRoot)
     root.owner=root.inputs=root.decision=nothing
 end
 
+# This executes only the pure command binding prefix of current_program_step.
+# A variable may accept several commands. Keep every one in menu order so a
+# competing port map or candidate can still invalidate the whole step.
+function program_step_actions(cursor,obs,groups)
+    menu=obs.available_actions
+    step=cursor.program.steps[cursor.next_step]
+    actions=Dict{String,Int}[]
+    if step["action"]["id"] == 6
+        if 6 in menu && program_accepts_action(cursor,6)
+            hits=qualified_program_commands(cursor,(;groups,public_observation=obs))
+            length(hits)==1 && push!(actions,only(hits).action)
+        end
+    else
+        for id in menu
+            program_accepts_action(cursor,id) && push!(actions,Dict("id"=>id))
+        end
+    end
+    count_work!("program_private_rankings")
+    count_work!("program_menu_ids",length(menu))
+    count_work!("program_ranked_ids",length(actions))
+    count_work!("program_excluded_ids",length(menu)-length(actions))
+    return actions
+end
+
 function program_ranking(root,knowledge,observation,history,draft,coordinates,meters,state_history,
-                         effect_evidence,guard_source)
+                         effect_evidence,guard_source;step_demand=false)
+    step_demand && !isnothing(root) && 6 ∉ observation.available_actions &&
+        error("A shared root cannot be limited to one cursor")
     rank()=ranked_public_actions(knowledge,observation,history,Dict{ConcreteAction,Int}(),
         coordinates;composing=true,programs_pending=true,program_cursor=draft,meters,state_history,
-        guard_source,effect_evidence...)
+        guard_source,step_demand,effect_evidence...)
     isnothing(root) && return rank()
     root.owner===current_task() || error("Expired program ranking scope")
     # Click candidates depend on the cursor. They are outside the equivalence
@@ -241,8 +267,10 @@ function forecast_program(knowledge,obs,history,cursor,coordinates,meters,accept
     for i in 1:min(steps_available,length(draft.program.steps)-draft.next_step+1)
         source = i==1 ? guard_source : nothing
         i>1 && !isnothing(ranking_root) && count_work!("program_projected_rankings")
-        decision = program_ranking(i==1 ? ranking_root : nothing,knowledge,observation,
-            recent,draft,coordinates,meters,state_history,effect_evidence,source)
+        root=i==1 ? ranking_root : nothing
+        step_demand=isnothing(root) || 6 in observation.available_actions
+        decision = program_ranking(root,knowledge,observation,recent,draft,coordinates,meters,
+            state_history,effect_evidence,source;step_demand)
         item = current_program_step(draft,decision)
         isnothing(item) && return nothing
         frame = item.projection

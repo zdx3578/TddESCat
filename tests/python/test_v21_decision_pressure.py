@@ -66,6 +66,26 @@ class PressureTests(TestCase):
         self.assertEqual((row["root"]["skipped"], row["root"]["saved_ns"]), (24, None))
         self.assertEqual(reports["c5", "before4"]["stages"][3]["prior"], 0)
 
+    def test_program_projection_filters_ids_without_claiming_numeric_savings(self):
+        counters = dict(program_private_rankings=2, program_menu_ids=8, program_excluded_ids=6,
+                        program_ranked_ids=2, program_projected_rankings=2)
+        self.decision(9, 5, root=counters)
+        r = PhaseReader(self.public)
+        r.refresh()
+        independent = decision_evidence(self.path.read_bytes().splitlines())
+        self.assertEqual(r.decisions.reports, independent)
+        root = independent["c1", "before0"]["stages"][3]["root"]
+        self.assertEqual(root["demand"], dict(calls=2, available_ids=8, evaluated_ids=2, excluded_ids=6))
+        self.assertEqual((root["skipped"], root["saved_ns"]), (0, None))
+        for change in (dict(program_menu_ids=9), dict(program_private_rankings=1), dict(program_excluded_ids=-2)):
+            self.decision(7, 4, root=dict(counters, **change))
+            with self.assertRaisesRegex(ValueError, "demand"):
+                PhaseReader(self.public).refresh()
+            with self.assertRaisesRegex(ValueError, "demand"):
+                decision_evidence(self.path.read_bytes().splitlines())
+            self.events.pop()
+            del self.records[-7:]
+
     def test_false_savings_and_mixed_scope_rejected(self):
         self.decision(2, 4, root=dict(program_root_rankings_computed=1, program_root_rankings_reused=3,
                                     program_root_numeric_requests=3, program_root_numeric_requests_skipped=8))

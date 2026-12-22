@@ -15,9 +15,18 @@ def program_reuse(work):
     avoided = work["program_root_numeric_requests_skipped"]
     if bodies > 1 or (reuse or issued) and not bodies or issued > work[REQUESTS] or avoided != issued * reuse:
         raise ValueError("Unbound program ranking reuse")
-    return dict(computed=bodies, reused=reuse, reads=issued, skipped=avoided,
-                cursor_dependent=work["program_root_cursor_dependent"],
-                projected=work["program_projected_rankings"], saved_ns=None)
+    result = dict(computed=bodies, reused=reuse, reads=issued, skipped=avoided,
+                  cursor_dependent=work["program_root_cursor_dependent"],
+                  projected=work["program_projected_rankings"], saved_ns=None)
+    fields = ("program_private_rankings", "program_menu_ids", "program_ranked_ids", "program_excluded_ids")
+    if any(k in work for k in fields):
+        calls, menu, ranked, excluded = (work[k] for k in fields)
+        if (not all(k in work and type(work[k]) is int and work[k] >= 0 for k in fields)
+                or not calls or calls < result["projected"] + result["cursor_dependent"]
+                or menu != ranked + excluded):
+            raise ValueError("Inconsistent private program demand")
+        result["demand"] = dict(calls=calls, available_ids=menu, evaluated_ids=ranked, excluded_ids=excluded)
+    return result
 
 
 class DecisionMonitor:

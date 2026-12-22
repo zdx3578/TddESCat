@@ -72,3 +72,54 @@ end
     @test reads[]==16 && trace.counters["numeric_read_requests"]==39
     @test isnothing(T.PROGRAM_ROOT_READS[])
 end
+
+@testset "私有推演只剔除程序绝不接受的指令，共享首步、同域多解与坐标歧义分别处理" begin
+    T=TddESCat
+    obs(f,ids)=T.PublicObservation("game","guid",[f],"NOT_FINISHED",0,1,Dict("id"=>0),ids,false)
+    frame=zeros(UInt8,5,8)
+    frame[2,2]=3
+    observation=obs(frame,[4,1,2,6,3])
+    k=T.OnlineKnowledge()
+    action=Dict("id"=>6,"x"=>1,"y"=>1)
+    support=T.ColorCell[(1,1,3)]
+    create(v)=isnothing(v) ? (;sort="Integer",literal=nothing,variable="command") :
+        (;sort="Integer",literal=v,variable=nothing)
+    function draft(v)
+        step=v===6 ? Dict("action"=>action,"before_ref"=>"event","effects"=>[],
+            "command_role"=>Dict("before_ref"=>"event","support"=>support)) :
+            Dict("action"=>Dict("id"=>2),"effects"=>[])
+        params=(;action=create(v),command=nothing)
+        program=(;steps=[step],parameters=[params])
+        return (;program,next_step=1,binding_gap=nothing,substitution=Dict{String,NamedTuple}())
+    end
+    rank(c;root=nothing,step_demand=true,o=observation)=
+        T.program_ranking(root,k,o,Int[],c,0,(),nothing,(;),nothing;step_demand)
+    trace=T.ExecutionTrace("","a",ReentrantLock(),"","",0,0,Dict(),Dict())
+    Base.ScopedValues.with(T.ACTIVE_EXECUTION=>trace) do
+        for v in (2,nothing,6,7)
+            c=draft(v)
+            ref=rank(c;step_demand=false)
+            scoped=rank(c)
+            @test scoped.public_observation===observation
+            @test [x.action for x in scoped.ranked]==[x.action for x in ref.ranked if T.program_accepts_action(c,x.action["id"])]
+            @test isempty(c.substitution)
+            @test T.current_program_step(c,ref)===T.current_program_step(c,scoped)===nothing
+        end
+    end
+    @test trace.counters["program_private_rankings"]==4
+    @test trace.counters["program_menu_ids"]==20
+    @test trace.counters["program_ranked_ids"]==6
+    @test trace.counters["program_excluded_ids"]==14
+    variable=draft(nothing)
+    variable.substitution["command"]=(;sort="Integer",value=3)
+    @test only(rank(variable).ranked).action==Dict("id"=>3)
+    twin=copy(frame)
+    twin[2,6]=3
+    @test isempty(rank(draft(6);o=obs(twin,[6])).ranked)
+    @test only(rank(draft(6)).ranked).action==action
+    r=T.ProgramRankingRoot()
+    @test_throws ErrorException rank(draft(2);o=obs(frame,[1,2]),root=r)
+    @test length(rank(draft(2);o=obs(frame,[1,2]),root=r,step_demand=false).ranked)==2
+    close(r)
+    @test_throws ErrorException T.ranked_public_actions(k,observation,Int[],Dict(),10;step_demand=true)
+end

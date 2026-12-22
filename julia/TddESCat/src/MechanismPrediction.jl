@@ -1179,14 +1179,15 @@ function ranking_disagreement(forecasts;work=nothing,action=nothing,activation=n
 end
 
 function public_action_candidates(observation, max_action_coordinates;object_probes=false,regions=nothing,
-                                  partition=isnothing(regions) ? nothing : last(regions.frames))
+                                  partition=isnothing(regions) ? nothing : last(regions.frames),
+                                  menu=observation.available_actions)
     frame = last(observation.frames)
     groups = isnothing(partition) ? public_components(frame) :
         sort(guard_partition(frame,partition).groups;by=public_component_order)
     enclosure = enclosure_pairs(groups)
     actions = Dict{String,Int}[]
     click_count = 0
-    for id in observation.available_actions
+    for id in menu
         if id != 6
             push!(actions,Dict("id"=>id))
             continue
@@ -1358,13 +1359,24 @@ function ranked_public_actions(knowledge, observation, history, attempts, max_ac
         object_probes=false, regions=nothing,competition=nothing,guard_source=nothing,state_history=nothing,
         observe_unseen_outputs=true,confirmation_groups=nothing,trace_effect_choices=false,complete_effect_choices=false,
         compare_residual_omissions=false,prediction_training=nothing,committed_effect_refits=nothing,
-        receipt_successors=nothing,review_successors=false,scalar_work_version=0,meter_activation=false)
+        receipt_successors=nothing,review_successors=false,scalar_work_version=0,meter_activation=false,
+        step_demand=false)
     isnothing(NUMERIC_TRIAL_PROJECTIONS[]) || empty!(NUMERIC_TRIAL_PROJECTIONS[])
     qualified_state_history=qualified_history_read(state_history)
     partition = isnothing(regions) ? GuardPartition(:guard_components,last(observation.frames)) : last(regions.frames)
-    values = public_action_candidates(observation,max_action_coordinates;object_probes,partition)
+    # A private program projection consumes only commands admitted by its
+    # current substitution. The public menu and shared first ranking stay whole.
+    if step_demand
+        composing && programs_pending && !isnothing(program_cursor) && isnothing(required_action) &&
+            !include_program_starts && isempty(program_continuations) && scalar_work_version==0 ||
+            error("A private program demand cannot limit a public competition")
+    end
+    menu=step_demand ? () : observation.available_actions
+    values = public_action_candidates(observation,max_action_coordinates;object_probes,partition,menu)
     transients = isnothing(regions) ? receipt_transient_colors(observation.frames) : regions.transients
-    if programs_pending
+    if step_demand
+        append!(values.actions,program_step_actions(program_cursor,observation,values.groups))
+    elseif programs_pending
         for action in program_click_actions(knowledge,program_cursor,values.groups,observation.available_actions;
                 continuations=program_continuations,include_starts=include_program_starts)
             action in values.actions || push!(values.actions,action)

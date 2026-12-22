@@ -79,6 +79,14 @@ def decision_evidence(lines, *, progress=None):
                 r["root"] = dict(computed=body, reused=hits, reads=initial, skipped=hits * initial, saved_ns=None,
                                  cursor_dependent=work["program_root_cursor_dependent"],
                                  projected=work["program_projected_rankings"])
+                fields = {"program_private_rankings", "program_menu_ids", "program_ranked_ids", "program_excluded_ids"}
+                if fields.intersection(work):
+                    runs, total, omitted = work["program_private_rankings"], work["program_menu_ids"], work["program_excluded_ids"]
+                    require(fields <= work.keys() and all(type(work[k]) is int and work[k] >= 0 for k in fields)
+                            and runs >= max(1, r["root"]["projected"] + r["root"]["cursor_dependent"])
+                            and total - omitted == work["program_ranked_ids"], "Unsupported private program demand")
+                    r["root"]["demand"] = dict(calls=runs, available_ids=total, evaluated_ids=total-omitted,
+                                                excluded_ids=omitted)
             readings.append((ns, r["requests"]))
             stages.append(r)
         target = None
