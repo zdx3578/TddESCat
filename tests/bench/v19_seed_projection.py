@@ -80,7 +80,7 @@ def path_identity(row, front, program, events):
     return result
 
 
-def seed(view, ref, family, front, events):
+def seed(view, ref, family, front, events, *, active=False):
     row = view.named(ref)
     program = row["program"]
     require(isinstance(program, str), "Missing construction program")
@@ -97,6 +97,13 @@ def seed(view, ref, family, front, events):
         body = view.value(row["signature"])
         signature = digest([program, body])
         extras = {k: view.value(v) for k, v in row.items() if k not in ("program", "signature", "generation_paths")}
+        if "catalog_template" in row:
+            fields = ("signature", "program", "library", "catalog_template")
+            require(not active and tuple(row) in (fields, (*fields, "generation_paths")) and
+                    row["library"] == front[3] and extras["library"] and
+                    extras.pop("catalog_template") == digest(["typed-output-template-v1", family, program,
+                                                               body, extras["library"]]),
+                    "Changed catalog template or unmaterialized active image")
         base = (extras == {"library": []} and body.get("signature_id") == "bound-role-image-v1"
                 and not view.vector(front[3]))
         if extras == {"library": []}:
@@ -144,7 +151,7 @@ def bank(public, record, events):
         pending = None
         if key in active:
             evaluation = view.named(active[key])
-            pending = seed(view, evaluation["image"], family, front, events)
+            pending = seed(view, evaluation["image"], family, front, events, active=True)
             require(not pending["pending"], "An evaluation still holds a recipe")
         result[identity] = dict(key=key, initial=key == front[0], family=family, turn=front[13], tested=tested, active=pending,
                                 seeds=[seed(view, ref, family, front, events) for ref in items])

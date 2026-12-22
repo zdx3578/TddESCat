@@ -3762,8 +3762,26 @@ function initial_output_seeds(front,family)
     return NamedTuple[template.recipe]
 end
 
+# Only catalog-generated scalar calls share an unexecuted signature. The
+# template is data, not an observed answer or a permission to use the method.
+catalog_image_digest(family,image)=semantic_hash(["typed-output-template-v1",String(family),
+    image.program,image.signature,image.library])
+
 function take_output_seed!(task)
     seed=first(task.seeds)
+    if hasproperty(seed,:catalog_template)
+        keys(seed) in ((:signature,:program,:library,:catalog_template),
+            (:signature,:program,:library,:catalog_template,:generation_paths)) &&
+            !isempty(seed.library) && seed.library===task.front.library &&
+            seed.catalog_template==catalog_image_digest(task.family,seed) ||
+            error("Incompatible queued catalog image")
+        # Give the evaluator a private signature, as with an eagerly generated
+        # candidate. Keep the precise local proof paths, including withdrawals.
+        image=(;signature=deepcopy(seed.signature),seed.program,seed.library)
+        hasproperty(seed,:generation_paths) && (image=merge(image,(;seed.generation_paths)))
+        popfirst!(task.seeds)
+        return image
+    end
     token=get(seed,:pending_base,nothing)
     token isa PendingBaseImage || return popfirst!(task.seeds)
     token.family===task.family && token.version==1 &&
@@ -4379,7 +4397,47 @@ function residual_output_seeds(front,family;required_attribute=nothing,diagnosti
     return conditioned_residual_outputs(front,base,residuals;required_attribute,diagnostics)
 end
 
-function stage_output_catalog!(knowledge,original,language,introduced)
+# A publication can wake thousands of questions about the same read-only
+# grammar. Share only its derivations within this publication. The identity
+# key includes both frozen directories and the ordered output ports. A new
+# catalog, including one rebuilt from disk, gets its own preparation.
+function output_catalog_candidates!(batch,front,family)
+    key=(family,front.signature,front.library,Tuple(front.output))
+    return get!(batch,key) do
+        map(output_construction_seeds(front,family)) do image
+            if keys(image)==(:signature,:program,:library) && image.library===front.library && !isempty(image.library)
+                image=merge(image,(;catalog_template=catalog_image_digest(family,image)))
+            end
+            (;image,used=Ref{Union{Nothing,Vector{String}}}(nothing))
+        end
+    end
+end
+
+function staged_output_seeds!(batch,front,family,fresh)
+    candidates=output_catalog_candidates!(batch,front,family)
+    new_probe=any(row->output_probe(row.image) in fresh,candidates)
+    seeds=NamedTuple[]
+    for (;image,used) in candidates
+        probe=output_probe(image)
+        if new_probe && !isnothing(probe)
+            probe in fresh || !hasproperty(get(front.tested,image.program,(;)),:forecasts) || continue
+        else
+            haskey(front.tested,image.program) && continue
+            if isnothing(used[])
+                root=decode_program(image.program,first(registry_from(image.signature,image.library)))
+                entries=construction_vocabulary(image.signature,image.library,[root]).library
+                used[]=String[e["stable_id"] for e in entries]
+            end
+            any(in(fresh),used[]) || continue
+        end
+        push!(seeds,hasproperty(image,:catalog_template) ? image : deepcopy(image))
+    end
+    # Read the definition which reopened this problem before missing peers.
+    new_probe && sort!(seeds;by=image->output_probe(image) ∉ fresh)
+    return seeds
+end
+
+function stage_output_catalog!(knowledge,original,language,introduced;batch=IdDict{Any,Any}())
     registered=Set(e["stable_id"] for e in language.entries)
     methods=get(language,:methods,())
     any(in(introduced),registered) || any(m->m["id"] in introduced,methods) ||
@@ -4402,20 +4460,7 @@ function stage_output_catalog!(knowledge,original,language,introduced)
     end
     front.introduced=fresh
     front.tested=original.front.tested
-    candidates=output_construction_seeds(front,original.family)
-    new_probe=any(image->output_probe(image) in fresh,candidates)
-    seeds=filter(candidates) do image
-        probe=output_probe(image)
-        if new_probe && !isnothing(probe)
-            return probe in fresh || !hasproperty(get(front.tested,image.program,(;)),:forecasts)
-        end
-        haskey(front.tested,image.program) && return false
-        root=decode_program(image.program,first(registry_from(image.signature,image.library)))
-        used=construction_vocabulary(image.signature,image.library,[root]).library
-        any(e->e["stable_id"] in fresh,used)
-    end
-    # Read the definition which reopened this problem before filling missing peer readings.
-    new_probe && sort!(seeds;by=image->output_probe(image) ∉ fresh)
+    seeds=staged_output_seeds!(batch,front,original.family,fresh)
     task=bank.tasks[key]=merge(original,(;front,seeds,inherited=fresh,prediction_catalog_version=language.version))
     push!(bank.queue,key)
     return (;status=:created,key,task)
@@ -4425,12 +4470,13 @@ function stage_output_methods!(knowledge,library,methods)
     isempty(methods) && return
     space="typed-output-construction"
     updates=[(;kind=:interest,space,values=("method",m["header"]),id=m["id"]) for m in methods]
+    batch=IdDict{Any,Any}()
     for hit in affected_by(knowledge.dependencies;updates)
         hit.origin.kind==:typed_construction || continue
         original=get(knowledge.constructions.tasks,hit.origin.key,nothing)
         isnothing(original) && continue
         language=output_construction_language(original.family,library;access=knowledge.access)
-        stage_output_catalog!(knowledge,original,language,Set(change.id for change in hit.causes))
+        stage_output_catalog!(knowledge,original,language,Set(change.id for change in hit.causes);batch)
     end
 end
 
@@ -4460,12 +4506,13 @@ function stage_output_catalogs!(knowledge,library,added)
     # Residual subscriptions are keyed by their actual source domain. A typed publication
     # can wake them only when its pre-action expression is available to that domain.
     linear=filter(u->u.space!=CONSTRUCTION_RESIDUAL_INTERFACE,updates)
+    batch=IdDict{Any,Any}()
     for hit in affected_by(index;updates=linear)
         hit.origin.kind==:typed_construction || continue
         original=get(knowledge.constructions.tasks,hit.origin.key,nothing)
         isnothing(original) && continue
         language=output_construction_language(original.family,library;access=knowledge.access)
-        stage_output_catalog!(knowledge,original,language,Set(change.id for change in hit.causes))
+        stage_output_catalog!(knowledge,original,language,Set(change.id for change in hit.causes);batch)
     end
     domain=knowledge.trial_scope
     isnothing(domain) && return
@@ -4479,7 +4526,7 @@ function stage_output_catalogs!(knowledge,library,added)
         available=Set(e["stable_id"] for e in language.entries)
         introduced=sort!(unique(c.id for c in hit.causes if c.id in available && !haskey(r.reopen,c.id)))
         isempty(introduced) && continue
-        staged=stage_output_catalog!(knowledge,original,language,Set(introduced))
+        staged=stage_output_catalog!(knowledge,original,language,Set(introduced);batch)
         isnothing(staged.task) && continue
         reopen=copy(r.reopen)
         for definition in introduced
@@ -4540,6 +4587,7 @@ function stage_join_attribute_suggestions!(knowledge,library,ledger)
     isempty(suggestions) && return
     index=knowledge.dependencies
     bank=knowledge.constructions
+    batch=IdDict{Any,Any}()
     for suggestion in sort!(suggestions;by=s->s.id)
         before=suggestion.before
         isnothing(before) && continue
@@ -4555,15 +4603,15 @@ function stage_join_attribute_suggestions!(knowledge,library,ledger)
             isnothing(vocabulary) && continue
             checkbounds(Bool,vocabulary.header,c.column+1) && vocabulary.header[c.column+1]==(c.sort,c.phase) || continue
             language=output_construction_language(original.family,library;access=knowledge.access)
-            staged=stage_output_catalog!(knowledge,original,language,Set([c.definition]))
+            staged=stage_output_catalog!(knowledge,original,language,Set([c.definition]);batch)
             task=staged.task
             isnothing(task) && continue
             staged.key in bank.queue && get(bank.tasks,staged.key,nothing)===task || continue
-            candidates=output_construction_seeds(task.front,task.family)
-            probe=findfirst(image->get(image,:attribute_probe,nothing)==c.definition,candidates)
+            candidates=output_catalog_candidates!(batch,task.front,task.family)
+            probe=findfirst(row->get(row.image,:attribute_probe,nothing)==c.definition,candidates)
             isnothing(probe) && continue
-            image=candidates[probe]
-            any(s->s.program==image.program,task.seeds) || pushfirst!(task.seeds,image)
+            image=candidates[probe].image
+            any(s->s.program==image.program,task.seeds) || pushfirst!(task.seeds,deepcopy(image))
             reopen=copy(r.reopen)
             get!(reopen,c.definition,(;source_set=r.source_set,library=library.snapshot.version,status=:awaiting_read))
             findings=get(r,:physical_sources,NamedTuple[])
