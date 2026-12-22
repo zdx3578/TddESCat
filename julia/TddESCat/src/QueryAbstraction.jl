@@ -832,9 +832,9 @@ function planning_abstractions(model,queries,belief,goal,observation,query_reads
             sum(get(last(p),:work,0) for p in parents)))
 end
 
-function lift_conflict(model,choices,token;interventions=model.enabled)
+function lift_conflict(model,choices,token;interventions=model.enabled,context=nothing)
     states=sort!(collect(keys(choices));by=repr)
-    family=length(states)>2 ? lift_probe_family(model,choices,token,interventions) : nothing
+    family=length(states)>2 ? lift_probe_family(model,choices,token,interventions;context) : nothing
     evidence=if !isnothing(family) && !isempty(family.cores)
         first(family.cores)
     else
@@ -866,7 +866,8 @@ function lift_conflict(model,choices,token;interventions=model.enabled)
         reason=isempty(actions) ? :no_public_distinguishing_command : :intervention,query)
 end
 
-function lift_abstract_policy(model::PlanningModel{S,A,O},view,node,belief;on_revision=nothing) where {S,A,O}
+function lift_abstract_policy(model::PlanningModel{S,A,O},view,node,belief;on_revision=nothing,
+                              lift_context=nothing,prefix=NamedTuple[]) where {S,A,O}
     !isempty(belief) && all(s->haskey(view.alpha,s) && view.alpha[s] in node.belief,belief) || return nothing
     certificate=get(view,:task_scope,nothing)
     if !isnothing(certificate)
@@ -889,7 +890,17 @@ function lift_abstract_policy(model::PlanningModel{S,A,O},view,node,belief;on_re
     if isempty(refs)
         if !isnothing(on_revision)
             interventions=isnothing(certificate) ? model.enabled : certificate.intervention_scope
-            on_revision(lift_conflict(model,choices,node.action;interventions))
+            context=if !isnothing(lift_context) && length(choices)>2
+                function scope()
+                    states=sort!(collect(keys(choices));by=repr)
+                    mapping=[(;state,commands=sort!(collect(get(view.rho,(state,node.action),Set{A}()));by=repr))
+                        for state in states]
+                    allowed=[(;state,commands=sort!(collect(get(interventions,state,Set{A}()));by=repr)) for state in states]
+                    (;lift_context.target,prefix,mapping,allowed,proof=lift_context.proof())
+                end
+                (;lift_context.target,lift_context.cursors,scope)
+            end
+            on_revision(lift_conflict(model,choices,node.action;interventions,context))
         end
         return nothing
     end
@@ -899,8 +910,9 @@ function lift_abstract_policy(model::PlanningModel{S,A,O},view,node,belief;on_re
         step = observable_successors(model,belief,a)
         step.complete && all(label->haskey(view.labels,label) && haskey(node.branches,view.labels[label]),keys(step.branches)) || continue
         for (label,states) in step.branches
+            path=isnothing(lift_context) ? prefix : [prefix; (;action=a,label)]
             child = lift_abstract_policy(model,view,node.branches[view.labels[label]],states;
-                on_revision=isnothing(on_revision) ? nothing : w->push!(pending,w))
+                lift_context,prefix=path,on_revision=isnothing(on_revision) ? nothing : w->push!(pending,w))
             isnothing(child) && break
             branches[label] = child
         end

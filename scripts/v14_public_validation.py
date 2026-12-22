@@ -13108,6 +13108,7 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
     from scripts.v21_scoped_claims import ScopedAudit, checked_dispatch_uses
     from scripts.v21_unclaimed import ObservationAudit
     observation_audit = ObservationAudit()
+    lift_cursors = {}
     scoped_audit = ScopedAudit()
     partitions = []
     unverified_questions = []
@@ -13624,7 +13625,7 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
                     for row in query_obligations):
                 raise ValueError("An unresolved abstraction query claimed a dispatch or another prefix")
             from scripts.v21_lift_conflicts import checked_lift_dispatch
-            checked_lift_dispatch(decision, event)
+            checked_lift_dispatch(decision, event, cursors=lift_cursors)
             for row in query_obligations or ():
                 checked_future_abstraction(row["gap"], prior)
             if query_obligations or (decision.get("policy") or {}).get("scene_distinction"):

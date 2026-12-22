@@ -30,7 +30,10 @@ mutable struct ProjectionMemory
     identities::Dict{String,String}
     scopes::Dict{String,ProjectionScope}
     abstraction_trials::Dict{String,Dict{String,Any}}
+    lift_cursors::Dict{String,Dict{String,Any}}
 end
+
+ProjectionMemory(identities,scopes,trials) = ProjectionMemory(identities,scopes,trials,Dict())
 
 ProjectionMemory(identities,scopes) = ProjectionMemory(identities,scopes,Dict{String,Dict{String,Any}}())
 ProjectionMemory() = ProjectionMemory(Dict(),Dict())

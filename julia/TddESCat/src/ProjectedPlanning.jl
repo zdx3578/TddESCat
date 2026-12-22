@@ -979,7 +979,13 @@ function search_observed_goal(knowledge,obs,history,goal,history_width,max_actio
         projection.model.versions[event] = semantic_hash(knowledge.projections.abstraction_trials[event])
     end
     family_task=nothing
-    solved = solve_policy(projection.model,projection.roots,projection.goals;depth=prefix_depth,
+    function lift_proof()
+        wire=planning_wire(projection.model,projection.roots,projection.goals,nothing)
+        return merge(wire,(projected_inputs=projection_inputs(projection;prefix_depth),))
+    end
+    lift_target=hasproperty(goal,:definition) ? goal.definition : semantic_hash(goal_query_record(goal))
+    lift_context=(target=lift_target,cursors=knowledge.projections.lift_cursors,proof=lift_proof)
+    solved = solve_policy(projection.model,projection.roots,projection.goals;depth=prefix_depth,lift_context,
         on_revision=w->record_projection_abstraction_gap!(projection,role_maps,w),
         observation=o->role_maps[o].observation,queries=learned.queries,query_reads=learned.reads)
     if !isnothing(root_decision) && get(root_decision,:recursive_discovery_version,0)>=4 &&

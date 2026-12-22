@@ -59,7 +59,7 @@ end
 
 """For open transition scopes, `observed_only` searches conditionally over the
 explicitly supplied successors and reports an observed policy, never a guarantee."""
-function solve_policy(model::PlanningModel{S,A,O},belief,goal;depth=nothing,max_work=nothing,abstract=true,on_revision=nothing,observation=identity,queries=(),query_reads=String[],observed_only=false,root_frontier=false,prepare_comparison=false) where {S,A,O}
+function solve_policy(model::PlanningModel{S,A,O},belief,goal;depth=nothing,max_work=nothing,abstract=true,on_revision=nothing,lift_context=nothing,observation=identity,queries=(),query_reads=String[],observed_only=false,root_frontier=false,prepare_comparison=false) where {S,A,O}
     (isnothing(depth) || strict_integer(depth) && depth >= 0) &&
         (isnothing(max_work) || positive_integer(max_work)) || throw(ArgumentError("Invalid policy query limit"))
     issubset(belief,model.states) && issubset(goal,model.states) ||
@@ -83,7 +83,7 @@ function solve_policy(model::PlanningModel{S,A,O},belief,goal;depth=nothing,max_
                     high = solve_policy(view.quotient,Set(view.alpha[s] for s in belief),
                         Set(view.alpha[s] for s in goal if haskey(view.alpha,s));depth,abstract=false)
                     isnothing(high.policy) && return nothing
-                    policy = lift_abstract_policy(model,view,high.policy,Set{S}(belief);on_revision)
+                    policy = lift_abstract_policy(model,view,high.policy,Set{S}(belief);on_revision,lift_context)
                     return isnothing(policy) || !finite_policy_certificate(model,policy,belief,goal) ? nothing : merge(high,(;policy,backend="validated_quotient",
                         abstraction=view,work=high.work+view.work))
                 end

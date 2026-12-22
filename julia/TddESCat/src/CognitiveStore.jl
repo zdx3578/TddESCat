@@ -763,6 +763,8 @@ function unpack_cognition(wire;store=nothing,epoch=nothing)
                 # Old null and port-level memo entries lack a binding version.
                 filter!(pair->!isnothing(last(pair)) && isempty(last(pair).ports),assessments)
                 PublicTrial(sample,action,effects,assessments,IdDict())
+            elseif T===ProjectionMemory && length(fields)==fieldcount(T)-1
+                ProjectionMemory((unpack(v) for v in fields)...)
             elseif T===TransitionMemory && length(fields)==fieldcount(T)-1
                 TransitionMemory((unpack(v) for v in fields)...,SlotSearch())
             elseif T===TransitionMemory && length(fields) in (fieldcount(T)-2,fieldcount(T)-3)

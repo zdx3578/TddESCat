@@ -1436,6 +1436,7 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
     end
     if haskey(decision_record,"abstract_query_obligations")
         check_record["abstract_query_obligations"]=decision_record["abstract_query_obligations"]
+        settle_lift_searches!(knowledge.projections,check_record["abstract_query_obligations"])
     end
     isnothing(visual_preparation_confirmation) || (check_record["visual_preparation_confirmation"]=visual_preparation_confirmation)
     if action_object_version>=1

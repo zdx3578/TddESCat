@@ -9,16 +9,22 @@ function lift_core_evidence(choices,core)
     return (;core,inputs,deletion)
 end
 
-function lift_obstruction_family(choices;limit=128)
+function lift_choice_identity(choices,states,source)
+    return semantic_hash(parse_json(JSON.json((;source,
+        choices=[(;s,actions=sort!(collect(choices[s]);by=repr)) for s in states]))))
+end
+
+function lift_obstruction_family(choices;limit=128,resume=nothing,source=nothing)
     states=sort!(collect(keys(choices));by=repr)
     # Assign ordinal indices so generic states need no total ordering.
     # Remove later states first as in the original single-core reduction.
     reverse_states=reverse(states)
     common(ids)=reduce(intersect,(choices[reverse_states[i]] for i in ids))
     inspect(ids)=isempty(common(ids)) ? :conflict : :solved
-    family=policy_core_family(inspect,eachindex(reverse_states);limit)
+    identity=lift_choice_identity(choices,states,source)
+    family=policy_core_family(inspect,eachindex(reverse_states);limit,resume,identity,retain=true,partition=!isnothing(source))
     cores=[lift_core_evidence(choices,reverse_states[reverse(c)]) for c in family.cores]
-    return (;states,cores,family.status,family.examined)
+    return (;states,cores,family.status,family.examined,family.cursor,family.slices,identity)
 end
 
 function lift_response(model,state,action)
@@ -49,8 +55,19 @@ function lift_probe(model,family,action)
     return (;action,support,reads,branches,worst,best,unread=n,usable)
 end
 
-function lift_probe_family(model,choices,token,interventions;limit=128)
-    family=lift_obstruction_family(choices;limit)
+function lift_probe_family(model,choices,token,interventions;limit=128,context=nothing)
+    states=sort!(collect(keys(choices));by=repr)
+    source=slot=resume=scope=nothing
+    if !isnothing(context)
+        slot=semantic_hash((;context.target,token,states))
+        scope=context.scope()
+        source=semantic_hash(parse_json(JSON.json((;slot,scope))))
+        prior=get(context.cursors,slot,nothing)
+        if !isnothing(prior) && prior["body"]["identity"]==lift_choice_identity(choices,states,source)
+            resume=prior
+        end
+    end
+    family=lift_obstruction_family(choices;limit,resume,source)
     domains=[(;state,commands=sort!(collect(intersect(get(model.enabled,state,empty(choices[state])),
             get(interventions,state,empty(choices[state]))));by=repr)) for state in family.states]
     common=reduce(intersect,(Set(x.commands) for x in domains))
@@ -58,8 +75,35 @@ function lift_probe_family(model,choices,token,interventions;limit=128)
     # Keep open and non-distinguishing actions in the audit census.
     sort!(probes;by=p->(!p.usable,something(p.worst,typemax(Int)),length(p.reads),repr(p.action)))
     inputs=[(;state,commands=sort!(collect(choices[state]);by=repr)) for state in family.states]
-    return (;version=1,token,inputs,domains,family.status,family.examined,family.cores,probes)
+    result=(;version=1,token,inputs,domains,family.status,family.examined,family.cores,probes)
+    isnothing(context) && return result
+    search=(;slot,limit,family.slices,family.cursor,family.identity)
+    return merge(result,(;version=2,scope,search))
 end
+
+# A proposal is speculative until the command is confirmed. The exact
+# continuation from the frozen ticket, including a completed search, is
+# committed on the same receipt as the other projection observations.
+function settle_lift_searches!(memory,obligations)
+    for row in obligations
+        gap=response_field(row,:gap)
+        response_field(gap,:reason)=="joint_lift_conflict" || continue
+        query=response_field(gap,:query)
+        search=response_field(query,:search)
+        isnothing(search) && continue
+        slot=response_field(search,:slot)
+        cursor=response_field(search,:cursor)
+        if isnothing(cursor)
+            delete!(memory.lift_cursors,slot)
+        else
+            cursor["seal"]==semantic_hash(cursor["body"]) &&
+                cursor["body"]["identity"]==response_field(search,:identity) ||
+                error("Unbound pending lift search")
+            memory.lift_cursors[slot]=deepcopy(cursor)
+        end
+    end
+end
+
 
 # Bind the discharged task separately from the actually dispatched
 # command. Preparation can take several receipts and must keep this ID.

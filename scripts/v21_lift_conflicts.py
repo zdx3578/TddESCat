@@ -34,55 +34,133 @@ def verify_cores(problem, legal):
         deleted = {s: common(set(ids)-{s}) for s in ids if len(ids) > 1}
         require(all(deleted.values()) and commands(cell["deletion"]) == deleted, "wrong deletion witness")
         cores.append(set(ids))
-    require(type(problem["examined"]) is int and 0 < problem["examined"] <= 128
+    require(type(problem["examined"]) is int and problem["examined"] > 0
             and problem["status"] in ("closed", "work_limit"), "missing search scope")
-    # Replay the bounded search using command intersections, including
-    # the work charged for reductions, and reject a truncated census.
-    reverse = tuple(reversed(legal))
-    queried, visited, found = set(), set(), []
-    pending = [frozenset(legal)]
-
-    def conflicts(group):
-        if len(queried) == 128 and group not in queried:
-            raise OverflowError
-        queried.add(group)
-        return not common(group)
-
-    try:
-        while pending:
-            group = pending.pop()
-            if not group or group in visited:
-                continue
-            if len(visited) == 128:
-                raise OverflowError
-            visited.add(group)
-            core = next((c for c in found if c <= group), None)
-            if core is None:
-                if not conflicts(group):
-                    continue
-                core = group
-                for s in reverse:
-                    if len(core) == 1:
-                        break
-                    if s in core and conflicts(core-{s}):
-                        core -= {s}
-                found.append(core)
-            pending.extend(group-{s} for s in reverse if s in core)
-        status = "closed"
-    except OverflowError:
-        status = "work_limit"
-    require(found == cores and status == problem["status"] and len(queried) == problem["examined"],
-            "unreported minimal conflict or altered search cost")
+    replay_search(problem, legal, cores)
     return cores
+
+
+def replay_search(problem, legal, cores):
+    """Rebuild the exact traversal. A sealed but truncated stack is still wrong."""
+    search = problem.get("search")
+    limit, slices = 128, 1
+    if problem["version"] == 2:
+        require(isinstance(search, dict) and type(search["limit"]) is int and search["limit"] == limit
+                and type(search["slices"]) is int and search["slices"] > 0, "unknown search allowance")
+        slices = search["slices"]
+        scope = problem["scope"]
+        slot = semantic_digest(dict(target=scope["target"], token=problem["token"], states=list(legal)))
+        source = semantic_digest(dict(slot=slot, scope=scope))
+        identity = semantic_digest(dict(source=source, choices=[
+            dict(s=r["state"], actions=r["commands"]) for r in problem["inputs"]]))
+        require(slot == search["slot"] and identity == search["identity"], "continuation changed its bindings")
+    else:
+        require(search is None and "scope" not in problem, "unversioned search state")
+    reverse = tuple(reversed(legal))
+    root = tuple(range(1, len(reverse) + 1))
+    pending, visited, found, queried = [root], set(), [], {}
+    required = [()]
+
+    def conflict(cell):
+        if cell not in queried:
+            if len(queried) - reads == limit:
+                raise OverflowError
+            queried[cell] = not set.intersection(*(legal[reverse[i-1]] for i in cell))
+        return queried[cell]
+
+    for turn in range(1, slices + 1):
+        visits, reads = len(visited), len(queried)
+        try:
+            while pending:
+                cell = pending[-1]
+                if not cell or cell in visited:
+                    if search:
+                        required.pop()
+                    pending.pop()
+                    continue
+                if len(visited)-visits == limit:
+                    raise OverflowError
+                core = next((c for c in found if set(c).issubset(cell)), None)
+                if core is None:
+                    core = cell
+                    if search and len(cell) > 2:
+                        fixed = required[-1]
+                        trial = tuple(sorted((*fixed, *(s for s in cell if s not in fixed))[:2]))
+                        if conflict(trial):
+                            core = trial
+                    if not conflict(core):
+                        if search:
+                            required.pop()
+                        visited.add(pending.pop())
+                        continue
+                    for s in core:
+                        if len(core) == 1:
+                            break
+                        reduced = tuple(i for i in core if i != s)
+                        if conflict(reduced):
+                            core = reduced
+                    found.append(core)
+                visited.add(pending.pop())
+                if search:
+                    fixed = required.pop()
+                    for s in core:
+                        if s in fixed:
+                            continue
+                        if any(set(c).issubset(fixed) for c in found):
+                            break
+                        required.append(fixed)
+                        fixed += (s,)
+                        pending.append(tuple(i for i in cell if i != s))
+                else:
+                    pending.extend(tuple(i for i in cell if i != s) for s in core)
+            require(turn == slices, "spurious resumption of closed search")
+            status = "closed"
+        except OverflowError:
+            status = "work_limit"
+    expected = [{reverse[i-1] for i in g} for g in found]
+    require(cores == expected and status == problem["status"] and len(queried) == problem["examined"],
+            "unreported minimal conflict or altered search cost")
+    if search is not None:
+        expected_cursor = None
+        if status == "work_limit":
+            body = dict(identity=identity, root=list(root), limit=limit, slices=slices, pending=list(map(list, pending)),
+                        partition=True, required=list(map(list, required)),
+                        seen=list(map(list, sorted(visited))), cores=list(map(list, found)),
+                        cache=[[list(k), "conflict" if queried[k] else "solved"] for k in sorted(queried)])
+            expected_cursor = dict(body=body, seal=semantic_digest(body))
+        require(search["cursor"] == expected_cursor and semantic_digest(search["cursor"]) == semantic_digest(expected_cursor),
+                "missing pending branch or invented visit")
+
+
+def checked_lift_scope(problem, legal, domains):
+    from tests.bench.check_real_public import projection_guarantees
+
+    scope = problem["scope"]
+    proof = scope["proof"]
+    require(proof["max_work"] is None, "changed projection workload")
+    successor, _, _, _ = projection_guarantees(proof)
+    roots = frozenset(proof["belief"])
+    for step in scope["prefix"]:
+        children, _ = successor(roots, tuple(step["action"]))
+        require(children and step["label"] in children, "unreachable lift prefix")
+        roots = children[step["label"]]
+    enabled = {r["state"]: set(map(tuple, r["actions"])) for r in proof["enabled"]}
+    allowed, mapping = commands(scope["allowed"]), commands(scope["mapping"])
+    require(roots == legal.keys() == mapping.keys() == allowed.keys()
+            and all(domains[s] == enabled[s] & allowed[s] and legal[s] == domains[s] & mapping[s] for s in roots),
+            "changed realization or allowed intervention")
+    return successor
 
 
 def checked_lift_family(problem):
     """Return eligible experiments in the verified worst-case order."""
     legal, scope = commands(problem["inputs"]), commands(problem["domains"])
     members = list(legal)
-    require(problem["version"] == 1 and len(members) > 2 and members == sorted(members, key=str)
+    require(type(problem["version"]) is int and problem["version"] in (1, 2) and len(members) > 2 and members == sorted(members, key=str)
             and list(scope) == members and all(legal[s] <= scope[s] for s in members)
             and not set.intersection(*legal.values()), "changed belief or intervention scope")
+    if problem["version"] == 2:
+        checked_lift_scope(problem, legal, scope)
     cores = verify_cores(problem, legal)
     remaining = set.intersection(*scope.values())
     ranking = []
@@ -117,9 +195,10 @@ def checked_lift_family(problem):
     return eligible
 
 
-def checked_lift_dispatch(decision, event):
+def checked_lift_dispatch(decision, event, *, cursors=None):
     """An obligation is not a dispatch. Link any offer to that exact public obligation."""
     problems = {}
+    updates = {}
     for o in decision.get("abstract_query_obligations") or ():
         gap = o["gap"]
         if gap["reason"] == "joint_lift_conflict":
@@ -127,6 +206,20 @@ def checked_lift_dispatch(decision, event):
             require(o["before_ref"] == event["before_ref"] and gap["action"] is None
                     and gap["state"] == q["inputs"][0]["state"], "different before or claimed dispatch")
             problems[o["goal"], semantic_digest(q)] = checked_lift_family(q)
+            if q["version"] == 2:
+                s = q["search"]
+                require(q["scope"]["target"] == o["goal"], "different goal for the committed search")
+                if cursors is not None:
+                    prior = cursors.get(s["slot"]) or {}
+                    expected = prior["slices"] + 1 if prior.get("identity") == s["identity"] else 1
+                    require(s["slices"] == expected, "search without its previous confirmed receipt")
+                updates[s["slot"]] = s
+    if cursors is not None:
+        for slot, s in updates.items():
+            if s["cursor"]:
+                cursors[slot] = dict(slices=s["slices"], identity=s["identity"])
+            else:
+                cursors.pop(slot, None)
     offered = {}
     for candidate in (decision.get("task_arbitration") or {}).get("candidates", ()):
         if "lift_probe" not in candidate:
