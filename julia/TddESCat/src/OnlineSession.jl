@@ -223,7 +223,7 @@ function receipt_dispatch_inputs(record, content, before, prediction, choice)
     keys_read = ("command_id", "before_ref", "action", "definition_refs", "circuit_prediction", "joint_role_method",
                  "history_prediction", "context_coverage", "click_binding_domain", "public_relation_task", "adopted_proofs",
                  "control_experiment_sources", "effect_choice_rechecks", "effect_control_alternatives",
-                 "effect_control_primary", "window_preservation", "window_construction_request", "visual_preparation", "construction_use_lineage",
+                 "effect_control_primary", "window_preservation", "window_construction_request", "visual_preparation", "construction_use_lineage", "scoped_uses",
                  "abstract_query_obligations", "discovery_obligations", "discovery_offers", "query_batch", "receipt_dimensions", "response_operator", "operator_judgment")
     compact = content isa AbstractString
     chosen=(;choice.action,choice.source,choice.question,choice.control)

@@ -13492,6 +13492,8 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
             decision_bytes = (public / "decisions" / (command + ".json")).read_bytes()
             decision, prediction = read_public_decision_and_prediction(public, command + ".json", decision_bytes=decision_bytes)
             from scripts.v21_dispatch_contract import raw_measurement
+            from scripts.v21_scoped_claims import checked_dispatch_uses
+            checked_dispatch_uses(closure_session, decision, event, frozen_construction_proof)
             raw_dispatch = raw_measurement(closure_session, decision, prediction)
             registered_probe = raw_dispatch and "isolated_probe" in decision
             checked_action_object_contract_version(decision, action_object_version)

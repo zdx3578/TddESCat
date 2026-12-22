@@ -33,6 +33,7 @@ using ..TddESCat: ENDPOINT_HISTORY_VERSION, PREFIX_HISTORY_VERSION, register_cli
     effect_preparation_reads, endpoint_preparation_note, evaluate_circuit_designs, executed_intervention,
     experiment_entry, experiment_event, failure_retry!, family_control, finalize_learning!, finish_startup!,
     frame_key, freeze_circuit_prediction, freeze_construction_use_lineage, freeze_control_use,
+    SCOPED_USE_VERSION, freeze_scoped_uses,
     freeze_control_uses, freeze_spatial_replications!, freeze_effect_choice_adoptions, freeze_effect_values!, freeze_history_prediction,
     freeze_parent_predictions, freeze_policy_inputs, freeze_prefix_responses, freeze_program_probe,
     freeze_action_opportunities, freeze_question_contracts, freeze_residual_omissions, frontier_preparation, frontier_preparation_reads,
@@ -1586,6 +1587,11 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
             if relation_tasks && get(session_contract,"construction_use_audit_version",0)==1
                 decision_record["construction_use_lineage"]=freeze_construction_use_lineage(knowledge,claims)
             end
+        end
+        if get(session_contract,"scoped_use_version",0)==SCOPED_USE_VERSION
+            decision_record["scoped_use_version"]=SCOPED_USE_VERSION
+            decision_record["scoped_uses"]=freeze_scoped_uses(claims,contracts,decision_record["adopted_proofs"],
+                get(decision_record,"construction_use_lineage",()))
         end
         comparisons = [(;row.action,row.role_comparisons) for row in decision.ranked if !isempty(row.role_comparisons)]
         isempty(comparisons) || (decision_record["competing_bindings"] = comparisons)
