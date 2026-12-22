@@ -82,6 +82,10 @@ end
 timed_dispatch_exception(work) = timed_dispatch_exception(work.failure,get(work,:endpoint_timeout,nothing),
     intervention_work_status(work))
 
+const ISOLATED_READER_OUTPUTS=("binding_method","context_coverage","joint_role_method","family_proofs",
+    "scalar_work","scalar_supplement","count_settlement","discovery_offers","discovery_obligations",
+    "query_batch","receipt_dimensions","response_operator","operator_judgment","primitive_menu",
+    "goal_producers","window_history_request","window_construction_request","window_preservation")
 const RAW_INTERVENTION_SOURCES = (:base,:frontier,:experiment)
 const COGNITIVE_DISPATCH_READS = ("effect_declarations","definition_refs","adopted_proofs",
     "circuit_prediction","history_prediction","state_definition","mechanism_version","public_relation_task",
@@ -193,6 +197,7 @@ function independent_action_scope(entry,closure,decision,receipt,choice,contract
         isnothing(value) || value isa Union{Tuple,NamedTuple,AbstractDict,AbstractVector,AbstractString} && isempty(value)
     end
     all(unread,COGNITIVE_DISPATCH_READS) || return nothing
+    any(k->haskey(decision,k),ISOLATED_READER_OUTPUTS) && return nothing
     before=entry.event["event_id"]
     receipt.read_events==[before] && choice.action["id"] in entry.observation.available_actions || return nothing
     binding=cognitive_click_binding(entry.observation,choice.action)

@@ -4,7 +4,7 @@
 module OnlineDriver
 Base.Experimental.@compiler_options infer=false optimize=0
 
-using ..TddESCat: read_repaint_precedent, click_withdrawal, cognitive_run_protocol, cognitive_run_record
+using ..TddESCat: register_dispatch!, read_repaint_precedent, click_withdrawal, cognitive_run_protocol, cognitive_run_record
 using ..TddESCat: project_operator, projection_modifier, regulate_operator, ProjectionCache
 using ..TddESCat: OperatorMonitor, paired_operator_judgment, primitive_experiments, bind_operator_probes!, OPERATOR_MONITOR_VERSION
 using ..TddESCat: bind_slot_probes!, SLOT_PROBE_VERSION, bind_pulse_probes!, bind_guide_probes!, PERMUTATION_PLAN_VERSION
@@ -273,7 +273,6 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
         error("Unknown revision service contract")
     future_distinction_version=get(session_contract,"future_distinction_version",0)
     future_distinction_version===0 || future_distinction_version===1 || error("Unknown shared-command conflict contract")
-    action_domain_version=relation_tasks ? get(session_contract,"action_domain_coverage_version",0) : 0
     coverage_service_version=relation_tasks ? get(session_contract,"coverage_service_version",0) : 0
     deadline_protocol=get(session_contract,"experiment_deadline_version",0)
     deadline_protocol===0 || deadline_protocol===1 || error("Unknown experiment deadline protocol")
@@ -298,9 +297,7 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
     action_object_stability_version=get(session_contract,"action_object_stability_version",0)
     action_object_stability_version===0 || (action_object_stability_version===1 && action_object_contract_version===6 &&
         get(session_contract,"cognitive_closure_version",0)>=29) || error("Unsupported action–object stability contract")
-    history_input_carrier_version=get(session_contract,"history_input_carrier_version",0)
     history_projection_version=get(session_contract,"history_projection_version",0)
-    receipt_endpoint_reuse_version=get(session_contract,"receipt_endpoint_reuse_version",0)
     visual_preparation_version=relation_tasks ? get(session_contract,"visual_preparation_version",0) : 0
     spatial_start_version=relation_tasks && !frozen ? get(session_contract,"spatial_start_version",0) : 0
     goal = composing && isnothing(restored) ? bind_observed_goal(last(rec.observation.frames),config.planning["goal"]) : nothing
@@ -371,11 +368,9 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
             state=current_state()
             may_interleave=frozen || all(timed_dispatch_exception,values(intervention_closure.unfinished))
             probe=may_interleave ? raw_cognitive_experiment(rec,entry,state,coordinates,ready_at;
-                click_evidence,grid_version,compatible_service_votes,action_domain_version,action_object_contract_version,
+                session_contract,frozen,click_evidence,grid_version,compatible_service_votes,action_object_contract_version,
                 action_object_stability_version,control_routing,rebound_preparation,rebound_refinement_version,
-                visual_preparation_version,receipt_endpoint_reuse_version,history_input_carrier_version,history_projection_version,
-                recursive_discovery_version=frozen ? 0 : recursive_discovery_version,
-                all_levels=effect_preparation_version>=5) : nothing
+                visual_preparation_version,all_levels=effect_preparation_version>=5) : nothing
             if isnothing(probe)
                 resume_closed_source_fits!(rec.store,entry,state,commit_intervention)
             else
@@ -1372,8 +1367,6 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
         isempty(reviews) || (decision_record["projected_successor_reviews"]=reviews)
         isnothing(public_goal_bindings) || (decision_record["public_goal_bindings"]=public_goal_bindings)
         if recursive_discovery_version>=1 && !frozen
-            decision_record["recursive_discovery_version"]=recursive_discovery_version
-            control_components_version>0 && (decision_record["control_components_version"]=control_components_version)
             candidates=discovery_offers(arbitration,goal_offers)
             isempty(candidates) || (decision_record["discovery_offers"]=candidates)
         end
@@ -1389,12 +1382,10 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
         isempty(obligations) || (decision_record["discovery_obligations"]=obligations)
         isempty(query_obligations) || (decision_record["abstract_query_obligations"]=unique(query_obligations))
         if relation_tasks
-            get(session_contract,"coverage_predecessor_version",0)==1 && (decision_record["coverage_predecessor_version"]=1)
             lookup=get(decision,:binding_lookup,nothing)
             isnothing(lookup) || (decision_record["binding_method"]=lookup.audit)
             isnothing(joint_trial) || (decision_record["joint_role_method"]=freeze_joint_method(joint_trial,arbitration,item.action))
             decision_record["context_coverage"] = frozen_context_coverage(exploration_frontier,relations,obs;lookup)
-            action_domain_version==1 && (decision_record["action_domain_coverage_version"]=1)
             history_prediction = freeze_history_prediction(responses,relations,context,item.action,rec.before_ref,id;
                 selected_ticket=history_dispatch_ticket(arbitration))
             isnothing(history_prediction) || (decision_record["history_prediction"] = history_prediction)
@@ -1782,21 +1773,7 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
         end
         diagnosis_request=active_window_construction_request(window_requests,knowledge,obs)
         isnothing(diagnosis_request) || (decision_record["window_construction_request"]=diagnosis_request)
-        action_object_contract_version>=5 && (decision_record["action_object_contract_version"]=action_object_contract_version)
-        action_object_stability_version==1 && (decision_record["action_object_stability_version"]=1)
-        get(session_contract,"context_source_version",0)==1 && (decision_record["context_source_version"]=1)
-        get(session_contract,"numeric_relevance_version",0)==1 && (decision_record["numeric_relevance_version"]=1)
-        for key in ("numeric_role_demand_version","count_branch_demand_version","count_guard_plan_version","count_partition_version","count_plan_version","count_pair_version")
-            get(session_contract,key,0)===1 && (decision_record[key]=1)
-        end
-        get(session_contract,"source_capability_version",0)==1 && (decision_record["source_capability_version"]=1)
-        get(session_contract,"origin_derivations_version",0)==1 && (decision_record["origin_derivations_version"]=1)
-        get(session_contract,"count_expression_reads_version",0)==1 && (decision_record["count_expression_reads_version"]=1)
-        replication_version==1 && (decision_record["spatial_replication_version"]=1)
-        get(session_contract,"control_object_proof_version",0)==1 && (decision_record["control_object_proof_version"]=1)
-        history_input_carrier_version==2 && (decision_record["history_input_carrier_version"]=2)
-        history_projection_version>=1 && (decision_record["history_projection_version"]=history_projection_version)
-        receipt_endpoint_reuse_version!=0 && (decision_record["receipt_endpoint_reuse_version"]=receipt_endpoint_reuse_version)
+        register_dispatch!(decision_record,session_contract,frozen)
         # The isolated probe path above has its own independent dispatch.
         # Never publish an ordinary decision built before a pending fit.
         state = current_state()
@@ -1826,10 +1803,6 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
         empty!(withdrawn_before_dispatch)
         scalar_work_version>0 && (decision_record["scalar_work"]=decision.scalar_work)
         meter_activation==3 && (decision_record["scalar_supplement"]=scalar_supplement)
-        decision_record["unified_cognition_version"]=1
-        decision_record["temporal_input_version"]=TEMPORAL_INPUT_VERSION
-        decision_record["prefix_history_version"]=PREFIX_HISTORY_VERSION
-        decision_record["endpoint_history_version"]=ENDPOINT_HISTORY_VERSION
         if relation_tasks || transfer
             if !transfer && !isnothing(click_sites)
                 register_click_query!(relations,obs,decision,meters,item.action,click_sites;selected=true)

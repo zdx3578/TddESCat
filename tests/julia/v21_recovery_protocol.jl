@@ -84,3 +84,34 @@ end
     @test T.checked_recovery_protocol(session,run,false)==p
     @test_throws ErrorException T.checked_recovery_protocol(merge(session,Dict("guard_attribution_version"=>0)),run,false)
 end
+
+@testset "普通派发与穿插取证沿用同一会话协议，未读计算没有产物" begin
+    T=TddESCat
+    session=Dict{String,Any}(k=>1 for k in (T.DISPATCH_SELECTORS...,T.LEARNING_SELECTORS...))
+    merge!(session,Dict("action_object_contract_version"=>6,"control_components_version"=>2,
+        "recursive_discovery_version"=>7,"role_binding_version"=>4,"history_input_carrier_version"=>2,
+        "history_projection_version"=>2,"frozen"=>false))
+    function register(s=session;frozen=false,unfinished=Dict("c"=>true,"a"=>true))
+        T.register_dispatch!(Dict{String,Any}("before_ref"=>"b"),s,frozen;unfinished)
+    end
+    ordinary=register(;unfinished=nothing)
+    isolated=register()
+    @test !haskey(ordinary,"isolated_probe")
+    @test isolated["isolated_probe"].unfinished==["a","c"]
+    @test isolated["isolated_probe"].before=="b"
+    @test all(k->isolated[k]==ordinary[k]==session[k],(T.DISPATCH_SELECTORS...,T.LEARNING_SELECTORS...))
+    @test all(k->!haskey(isolated,k),T.ISOLATED_READER_OUTPUTS)
+    @test isempty(isolated["family_searches"]) && isempty(isolated["role_readout_scopes"])
+    choice=(;action=Dict("id"=>2),source=:experiment,question="q",control=false)
+    record=merge(isolated,Dict("command_id"=>"c1","action"=>choice.action,"adopted_proofs"=>[]))
+    ticket=T.receipt_dispatch_inputs(record,"digest","b",nothing,choice)
+    @test all(k->ticket.decision_record[k]==ordinary[k],(T.DISPATCH_SELECTORS...,T.LEARNING_SELECTORS...))
+    @test_throws "Different dispatch mode" register(;frozen=true)
+    @test_throws "no open work" register(;unfinished=Dict())
+    @test_throws "Invalid dispatch selector" register(merge(session,Dict("count_pair_version"=>true)))
+    @test_throws "Unsupported dispatch contract" register(merge(session,Dict("temporal_input_version"=>-1)))
+    frozen=register(merge(session,Dict("frozen"=>true));frozen=true)
+    @test all(k->!haskey(frozen,k),T.LEARNING_SELECTORS)
+    @test !haskey(frozen,"role_readout_scopes")
+    haskey(ENV,"TDDE_ISOLATED_PROBE") && T.atomic_json(ENV["TDDE_ISOLATED_PROBE"],(;session,ordinary,isolated))
+end

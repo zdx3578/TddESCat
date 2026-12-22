@@ -8824,7 +8824,9 @@ def checked_independent_dispatch(public,dispatch,decision,decision_digest):
         metadata=json.loads(read_public_file(public,Path("learning/session.json"))[0])
         if metadata.get("cognitive_closure_version",0)>=24 and not metadata["frozen"]:
             checked_ordinary_dispatch_gate(p)
-    if p["completed"]==dispatch["event"]:
+    from scripts.v21_dispatch_contract import checked_probe_origin
+    checked_probe_origin(metadata, decision, p, dispatch["event"])
+    if p["completed"]==dispatch["event"] and not p["open"]:
         return
     independent=p.get("independent")
     choice=decision["task_arbitration"]["choice"]
@@ -13413,6 +13415,9 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
             attempted.add(binding_key)
             decision_bytes = (public / "decisions" / (command + ".json")).read_bytes()
             decision, prediction = read_public_decision_and_prediction(public, command + ".json", decision_bytes=decision_bytes)
+            from scripts.v21_dispatch_contract import raw_measurement
+            raw_dispatch = raw_measurement(closure_session, decision, prediction)
+            registered_probe = raw_dispatch and "isolated_probe" in decision
             checked_action_object_contract_version(decision, action_object_version)
             check_stability_dispatch(decision, stability_version)
             source_review = closure_session.get("context_source_version", 0)
@@ -13441,7 +13446,10 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
                 from scripts.v21_count_settlement import verify_count_settlement
                 if (public / "learning/online-resumes" / (command + ".json")).is_file():
                     definition_pair_state.clear()
-                verify_count_settlement(definition_pair_state, decision, frame=prior["frame"][-1])
+                # An independent measurement creates no count-plan maintenance.
+                # Keep the previous real consumer unless the process restarted.
+                if not registered_probe:
+                    verify_count_settlement(definition_pair_state, decision, frame=prior["frame"][-1])
             if (type(decision.get("count_expression_reads_version", 0)) is not int
                     or decision.get("count_expression_reads_version", 0) != count_sources):
                 raise ValueError("Count expression source protocol changed during dispatch")
@@ -13564,7 +13572,7 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
                 raise ValueError("A preservation request changed its comparison protocol")
             history_transfers={}
             method_version = closure_session.get("binding_method_version", 0)
-            study = bool(method_version and not closure_session["frozen"])
+            study = bool(method_version and not closure_session["frozen"] and not registered_probe)
             if (type(method_version) is not int or method_version not in (0, 1, 2)
                     or study != ("binding_method" in decision) or study and frontier_coverage is None):
                 raise ValueError("Binding discovery lost its original public scope")
@@ -13661,7 +13669,6 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
             control = (arbitration.get("choice") or {}).get("control") is True
             if prediction["created_before_command"] != {"command_id":command,"sequence":event["sequence"]} or prediction["action"]!=action:
                 raise ValueError("Forecast belongs to a different command")
-            raw_dispatch="verify_public_parameter_in_isolated_cognitive_scope" in prediction.get("assumptions",())
             from scripts.v21_queries import check_protocol
             check_protocol(closure_session, decision, raw_dispatch)
             receipt_dimensions.verify(closure_session, decision, check, event, prior, response)

@@ -1215,6 +1215,9 @@ end
     @test only(evidence.isolated).writes==["endpoint"] && evidence.binding==free
     other=merge(choice,(;action=Dict("id"=>2)))
     @test !isnothing(T.independent_action_scope(entry,closure,Dict(),receipt,other,()))
+    for key in T.ISOLATED_READER_OUTPUTS
+        @test isnothing(T.independent_action_scope(entry,closure,Dict(key=>[]),receipt,other,()))
+    end
     @test isnothing(T.independent_action_scope(entry,closure,Dict("definition_refs"=>["endpoint"]),receipt,other,()))
     recheck=Dict("effect_choice_rechecks"=>[(impact="refuted-control",action=new)])
     @test isnothing(T.independent_action_scope(entry,closure,recheck,receipt,other,()))

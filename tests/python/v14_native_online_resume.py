@@ -368,6 +368,8 @@ def run(args):
         require(tomllib.loads((case/"agent.toml").read_text())["execution"]["memory_enforcement"]=="native_process",
                 "Expected native process memory enforcement")
         profile=(case/"agent.toml").read_text().replace("[execution]",f"[execution]\nmax_ordinary_actions = {args.actions}")
+        if args.julia_opt_level is not None:
+            profile=profile.replace("[execution]",f"[execution]\njulia_opt_level = {args.julia_opt_level}")
         if args.phase in ("cognitive_timeout","isolated_fit"):
             require(args.cognition_seconds is not None and args.cognition_seconds>0,"Specify the measured cognition deadline")
             profile=profile.replace("[execution]",f"[execution]\nrequired_cognition_seconds = {args.cognition_seconds}")
@@ -403,6 +405,7 @@ if __name__=="__main__":
     parser.add_argument("--interrupt-after",type=int,default=2)
     parser.add_argument("--phase",choices=("confirmed_tail","source_semantics","event_fit","cognitive_timeout","isolated_fit"),default="confirmed_tail")
     parser.add_argument("--cognition-seconds",type=float)
+    parser.add_argument("--julia-opt-level",type=int,choices=range(4))
     parser.add_argument("--audit-existing",action="store_true",help="read an actual prior live case without dispatching commands")
     parser.add_argument("--timeout",type=int,default=1800)
     run(parser.parse_args())

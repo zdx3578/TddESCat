@@ -1833,11 +1833,48 @@ function interleaving_blocked(state,before,obs,remaining;rebound_preparation=fal
     return !isnothing(trial) && get(trial,"phase",nothing)=="preparation" && trial["status"]=="confirmed"
 end
 
-function raw_cognitive_experiment(rec,entry,state,coordinates,ready_at;click_evidence=false,grid_version=0,compatible_service_votes=false,
-                                  action_domain_version=0,action_object_contract_version=0,visual_preparation_version=0,
+# Selectors describe the contract of this session. They are not evidence that a
+# computation ran. In particular a deferred fit permits only a public probe.
+const DISPATCH_SELECTORS=(
+    "action_object_contract_version","action_object_stability_version","context_source_version",
+    "numeric_relevance_version","numeric_role_demand_version","count_branch_demand_version",
+    "count_guard_plan_version","count_partition_version","count_plan_version","count_pair_version",
+    "source_capability_version","origin_derivations_version","count_expression_reads_version",
+    "spatial_replication_version","control_object_proof_version","history_input_carrier_version",
+    "history_projection_version","receipt_endpoint_reuse_version","dispatch_registration_version")
+const LEARNING_SELECTORS=("recursive_discovery_version","control_components_version",
+    "coverage_predecessor_version","action_domain_coverage_version","family_audit_version")
+
+function register_dispatch!(record,session,frozen;unfinished=nothing)
+    get(session,"frozen",frozen)===frozen || error("Different dispatch mode")
+    for (key,value) in (("unified_cognition_version",1),("temporal_input_version",TEMPORAL_INPUT_VERSION),
+            ("prefix_history_version",PREFIX_HISTORY_VERSION),("endpoint_history_version",ENDPOINT_HISTORY_VERSION))
+        get(session,key,value)===value || error("Unsupported dispatch contract: $key")
+        record[key]=value
+    end
+    for key in (DISPATCH_SELECTORS...,LEARNING_SELECTORS...)
+        version=frozen && key in LEARNING_SELECTORS ? 0 : get(session,key,0)
+        version isa Int && version>=0 || error("Invalid dispatch selector: $key")
+        key=="action_object_contract_version" && version<5 && continue
+        get(record,key,version)===version || error("Changed dispatch selector: $key")
+        version>0 && (record[key]=version)
+    end
+    if !isnothing(unfinished)
+        get(record,"dispatch_registration_version",0)===1 && !isempty(unfinished) ||
+            error("Independent probe has no open work or dispatch contract")
+        record["isolated_probe"]=(;version=1,before=record["before_ref"],unfinished=sort!(collect(keys(unfinished))),
+            input="public_legal_actions_and_binding",reason="unfinished_endpoint_fit",unread=ISOLATED_READER_OUTPUTS)
+        # Real empty obligation inventories are distinct from computed predictions.
+        haskey(record,"family_audit_version") && (record["family_searches"]=String[])
+        !frozen && get(session,"role_binding_version",0)>=4 && (record["role_readout_scopes"]=String[])
+    end
+    return record
+end
+
+function raw_cognitive_experiment(rec,entry,state,coordinates,ready_at;session_contract,frozen,click_evidence=false,grid_version=0,compatible_service_votes=false,
+                                  action_object_contract_version=0,visual_preparation_version=0,
                                   action_object_stability_version=0,control_routing=false,rebound_preparation=false,rebound_refinement_version=0,
-                                  receipt_endpoint_reuse_version=0,history_input_carrier_version=0,history_projection_version=0,
-                                  recursive_discovery_version=0,all_levels=true)
+                                  all_levels=true)
     isempty(state.intervention_closure.unfinished) && return nothing
     obs=entry.observation
     remaining=remaining_public_actions(rec)
@@ -1873,17 +1910,7 @@ function raw_cognitive_experiment(rec,entry,state,coordinates,ready_at;click_evi
             ar.endpoint_blocked,ar.retired_controls,ar.service_index,remaining_actions=remaining),
         "question_contracts"=>contracts,"pending_before"=>sort!(collect(keys(state.service.pending))),
         "adopted_proofs"=>[],"grounding_read"=>(event=before,response_blob=entry.event["response_blob"]))
-    record["unified_cognition_version"]=1
-    record["temporal_input_version"]=TEMPORAL_INPUT_VERSION
-    record["prefix_history_version"]=PREFIX_HISTORY_VERSION
-    record["endpoint_history_version"]=ENDPOINT_HISTORY_VERSION
-    action_domain_version==1 && (record["action_domain_coverage_version"]=1)
-    history_input_carrier_version==2 && (record["history_input_carrier_version"]=2)
-    history_projection_version>=1 && (record["history_projection_version"]=history_projection_version)
-    recursive_discovery_version>=1 && (record["recursive_discovery_version"]=recursive_discovery_version)
-    action_object_contract_version>=5 && (record["action_object_contract_version"]=action_object_contract_version)
-    action_object_stability_version==1 && (record["action_object_stability_version"]=1)
-    receipt_endpoint_reuse_version!=0 && (record["receipt_endpoint_reuse_version"]=receipt_endpoint_reuse_version)
+    register_dispatch!(record,session_contract,frozen;unfinished=state.intervention_closure.unfinished)
     if compatible_service_votes
         record["task_arbitration"]=merge(record["task_arbitration"],(;service_vote_version=1,ar.ranking_ready))
     end
@@ -1966,6 +1993,8 @@ function dispatch_cognitive_action!(rec,entry,state,ticket,prediction,config,res
         end
     end
     if !isnothing(get(ticket,:cognitive_independence,nothing))
+        ticket.cognitive_independence.unfinished==sort!(collect(keys(state.intervention_closure.unfinished))) ||
+            error("Open work changed between independent probe and dispatch")
         Base.invokelatest(interleaving_blocked,state,entry.event["event_id"],entry.observation,remaining_public_actions(rec);
             all_levels=get(ticket,:all_levels,false),
             rebound_preparation=get(ticket,:rebound_preparation,false),
