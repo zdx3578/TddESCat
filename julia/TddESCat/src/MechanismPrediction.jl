@@ -1353,6 +1353,19 @@ function joint_output_observation(knowledge,rule,image,selected,binding,groups,r
     return (;probe,observations)
 end
 
+# The two names depend on the complete frozen model, never on the
+# candidate action or projected frame. A rule id by itself is insufficient
+# because guards, calibration and the fitted numeric frontier can change.
+const MechanismIdentityTable=ScopedReuse{ActiveMechanism,Tuple{String,String}}
+
+function mechanism_names!(table::MechanismIdentityTable,knowledge,model;mode=:reuse)
+    require_scope(table)
+    table.work.requests==0 && (table.binding=knowledge)
+    reuse_value!(table,model;binding=knowledge,mode) do
+        (active_id(model),mechanism_digest(model))
+    end
+end
+
 function ranked_public_actions(knowledge, observation, history, attempts, max_action_coordinates;
         composing=false, required_action=nothing,sequence_by_event=nothing, programs_pending=false, program_cursor=nothing,meters=(),
         program_continuations=(),include_program_starts=isnothing(program_cursor),
@@ -1360,7 +1373,8 @@ function ranked_public_actions(knowledge, observation, history, attempts, max_ac
         observe_unseen_outputs=true,confirmation_groups=nothing,trace_effect_choices=false,complete_effect_choices=false,
         compare_residual_omissions=false,prediction_training=nothing,committed_effect_refits=nothing,
         receipt_successors=nothing,review_successors=false,scalar_work_version=0,meter_activation=false,
-        step_demand=false)
+        step_demand=false,identities=nothing,identity_mode=:reuse)
+    isnothing(identities) || composing || error("Only frozen projections may share mechanism names")
     isnothing(NUMERIC_TRIAL_PROJECTIONS[]) || empty!(NUMERIC_TRIAL_PROJECTIONS[])
     qualified_state_history=qualified_history_read(state_history)
     partition = isnothing(regions) ? GuardPartition(:guard_components,last(observation.frames)) : last(regions.frames)
@@ -1429,7 +1443,7 @@ function ranked_public_actions(knowledge, observation, history, attempts, max_ac
     end
     feedback_digests=meter_activation>=2 ? covered_feedback_digests(knowledge.query_feedback,effect_definition_memo()) : nothing
     function evaluate_action(action,numeric_cache=nothing,shared_work=nothing,required=false,
-                             guard_components=frame_regions)
+                             guard_components=frame_regions,identity_table=nothing)
         action["id"] in observation.available_actions || error("Unavailable public action")
         supports = []
         forecasts = NamedTuple[]
@@ -1460,6 +1474,10 @@ function ranked_public_actions(knowledge, observation, history, attempts, max_ac
         observed_click = action["id"] == 6 && any(model->!isnothing(model.rule.click),models) ?
             role_at_click(values.groups,(action["x"],action["y"]),frame_regions,click_bindings) : nothing
         for model in models
+            if !isnothing(identity_table) && !haskey(versions,model.rule.id)
+                versions[model.rule.id],digests[model.rule.id]=
+                    mechanism_names!(identity_table,knowledge,model;mode=identity_mode)
+            end
             scope = model.rule.click
             trained_click = isnothing(scope) ? nothing : get!(
                 () -> click_role_signature(click_support_signature(scope.support),scope.point),click_roles,model.rule.id)
@@ -1675,7 +1693,7 @@ function ranked_public_actions(knowledge, observation, history, attempts, max_ac
     end
     work=proposal_work()
     judged = try
-        [evaluate_action(action,numeric_cache,work,false,partition) for action in values.actions]
+        [evaluate_action(action,numeric_cache,work,false,partition,identities) for action in values.actions]
     finally
         partition isa GuardPartition && close(partition)
     end

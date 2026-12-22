@@ -49,7 +49,8 @@ def audit_reuse(public, ledger, enabled):
             "Missing reuse monitor")
     operations = dict(program_root="rank_without_click_cursor", numeric_term="term_within_one_operand_binding",
                       method_cover="cover_result_within_one_generator_call",
-                      guard_components="owner_and_groups_within_one_ranked_frame")
+                      guard_components="owner_and_groups_within_one_ranked_frame",
+                      mechanism_identity="version_and_meaning_within_frozen_program_offers")
     trace = read_public_file(public, "learning/execution.jsonl")[0]
     earlier, summaries, index = {}, {}, 0
     for line in trace.splitlines():
@@ -75,6 +76,10 @@ def audit_reuse(public, ledger, enabled):
                 "Inconsistent physical request binding")
         for operation, group in sorted(work.items()):
             counts, diagnosis = check_group(group)
+            if operation == "mechanism_identity":
+                require(old["stage"] == "programs" and counts["first"] > 0
+                        and counts["unlicensed"] == counts["unbound"] == 0,
+                        "Mechanism identity outside its frozen program decision")
             if operation == "guard_components":
                 largest = group["largest"]
                 require(counts["scopes"] == counts["first"] == counts["executions"]

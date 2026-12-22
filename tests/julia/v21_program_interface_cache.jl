@@ -123,3 +123,39 @@ end
     close(r)
     @test_throws ErrorException T.ranked_public_actions(k,observation,Int[],Dict(),10;step_demand=true)
 end
+
+@testset "同轮投影共享机制版本及含义，重学、换库、强制复核各自记账" begin
+    T=TddESCat
+    k=T.OnlineKnowledge()
+    rows=[(;before=x,after=x-1,event="e$x") for x in 1:5]
+    port=T.EffectModel(:count,T.ColorCell[(0,0,0x03)],nothing,[2,1],T.ColorCell[],false,
+        nothing,T.CountDomain(),rows)
+    rule=T.JointMechanism("test",1,[port],String[],"e1",T.Pixel[],T.Pixel[],UInt8[],nothing,nothing)
+    guard=T.GuardSearch(T.MotionPredicate[],["e1"],String[],String[],true,true,1)
+    model=T.ActiveMechanism(rule,guard,String[],String[])
+    push!(k.active,model)
+    root=T.ProgramRankingRoot()
+    table=root.identities
+    names=T.mechanism_names!(table,k,model)
+    @test names==(T.active_id(model),T.mechanism_digest(model))
+    for mode in (:reuse,:observe,:verify)
+        @test names==T.mechanism_names!(table,k,model;mode)
+    end
+    current=T.reuse_summary(table.work)
+    @test (current.first,current.reused,current.declined,current.compared,current.executions)==(1,1,1,1,3)
+    revised=deepcopy(model)
+    push!(revised.meter_scopes,("other",))
+    updated=T.mechanism_names!(table,k,revised)
+    @test updated!=names && updated==(T.active_id(revised),T.mechanism_digest(revised))
+    @test table.work.first==2
+    @test T.mechanism_names!(table,T.OnlineKnowledge(),model)==names && table.work.invalidations==1
+    @test T.mechanism_names!(table,k,model)==names && table.work.invalidations==2
+    # Deliberate mutation of the frozen input must fail an equality control.
+    push!(model.meter_scopes,("changed",))
+    @test_throws ErrorException T.mechanism_names!(table,k,model;mode=:verify)
+    @test isempty(table.values)
+    close(root)
+    @test isnothing(table.binding) && isnothing(table.owner)
+    @test_throws ErrorException T.mechanism_names!(table,k,model)
+    @test_throws ErrorException T.ranked_public_actions(k,nothing,Int[],Dict(),0;identities=table,composing=false)
+end

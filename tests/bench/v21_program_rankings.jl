@@ -58,12 +58,12 @@ function scoring_inputs(h,training)
     return (;obs,knowledge,history,live,meters,evidence,guard=T.GuardQueryFrame(before,last(obs.frames)),h.coordinates)
 end
 
-function score(inputs,cursor,root;step_demand=false)
+function score(inputs,cursor,root;step_demand=false,identities=isnothing(root) ? nothing : root.identities,identity_mode=:reuse)
     (;knowledge,obs,history,live,meters,evidence,guard,coordinates)=inputs
     trace=T.ExecutionTrace("","offline",ReentrantLock(),"","",0,0,Dict(),Dict())
     stats=Base.ScopedValues.with(T.ACTIVE_EXECUTION=>trace) do
         @timed T.program_ranking(root,knowledge,obs,history,cursor,coordinates,meters,live,
-                                 evidence,guard;step_demand)
+                                 evidence,guard;step_demand,identities,identity_mode)
     end
     costs=(;stats.time,stats.bytes,reads=get(trace.counters,"numeric_read_requests",0),
             actions=length(stats.value.ranked),reuse=Dict(k=>T.reuse_summary(v) for (k,v) in trace.reuse))
@@ -111,12 +111,16 @@ function compare_inputs(h,inputs)
             expected=get!(() -> commitments.(ref),seen,key)
             # Exercise the private path even when this public frame has
             # a shared root. This is a comparison, not a claimed saving.
-            private,local_cost=score(inputs,cursor,nothing;step_demand=true)
+            # Explicit controls are charged as executions. All modes use
+            # the same models, and only the two computed names can be shared.
+            identity_mode=(:observe,:verify,:reuse)[mod1(complete+1,3)]
+            private,local_cost=score(inputs,cursor,nothing;step_demand=true,
+                identities=root.identities,identity_mode)
             isequal(commitments.(private.ranked),expected) || error("Changed eligible program inputs")
             step=selected(cursor,shared)
             isequal(selected(cursor,private),step) || error("Changed executable step")
             complete+=1
-            println(T.JSON.json((;program=program.definition,cost,local_cost,
+            println(T.JSON.json((;program=program.definition,cost,local_cost,identity_mode,
                 commands=collect(key),declarations=sum(length(x.queries) for x in expected;init=0),
                 selected=isnothing(step) ? nothing : step.action)))
             flush(stdout)
@@ -125,7 +129,8 @@ function compare_inputs(h,inputs)
         close(root)
     end
     complete>0 || error("No program opportunity in this checkpoint")
-    println(T.JSON.json((;compared=complete,shared=T.reuse_summary(root.cache.work))))
+    println(T.JSON.json((;compared=complete,shared=T.reuse_summary(root.cache.work),
+                         names=T.reuse_summary(root.identities.work))))
 end
 
 function check_ranking(public_dir,digest)

@@ -186,7 +186,9 @@ mutable struct ProgramRankingRoot
     reused::Int
     numeric_requests::Int
     cache::ScopedReuse{Nothing,NamedTuple}
-    ProgramRankingRoot()=new(current_task(),nothing,nothing,0,0,ScopedReuse{Nothing,NamedTuple}(:program_root))
+    identities::MechanismIdentityTable
+    ProgramRankingRoot()=new(current_task(),nothing,nothing,0,0,ScopedReuse{Nothing,NamedTuple}(:program_root),
+        MechanismIdentityTable(:mechanism_identity))
 end
 
 function Base.close(root::ProgramRankingRoot)
@@ -201,6 +203,7 @@ function Base.close(root::ProgramRankingRoot)
     work.first>0 && count_work!("program_root_numeric_requests",root.numeric_requests)
     work.reused>0 && count_work!("program_root_numeric_requests_skipped",root.numeric_requests*work.reused)
     close(root.cache)
+    close(root.identities)
     root.owner=root.inputs=root.decision=nothing
 end
 
@@ -229,12 +232,13 @@ function program_step_actions(cursor,obs,groups)
 end
 
 function program_ranking(root,knowledge,observation,history,draft,coordinates,meters,state_history,
-                         effect_evidence,guard_source;step_demand=false)
+                         effect_evidence,guard_source;step_demand=false,
+                         identities=isnothing(root) ? nothing : root.identities,identity_mode=:reuse)
     step_demand && !isnothing(root) && 6 ∉ observation.available_actions &&
         error("A shared root cannot be limited to one cursor")
     rank()=ranked_public_actions(knowledge,observation,history,Dict{ConcreteAction,Int}(),
         coordinates;composing=true,programs_pending=true,program_cursor=draft,meters,state_history,
-        guard_source,step_demand,effect_evidence...)
+        guard_source,step_demand,identities,identity_mode,effect_evidence...)
     isnothing(root) && return rank()
     root.owner===current_task() || error("Expired program ranking scope")
     # Click candidates depend on the cursor. They are outside the equivalence
@@ -270,7 +274,8 @@ function forecast_program(knowledge,obs,history,cursor,coordinates,meters,accept
         root=i==1 ? ranking_root : nothing
         step_demand=isnothing(root) || 6 in observation.available_actions
         decision = program_ranking(root,knowledge,observation,recent,draft,coordinates,meters,
-            state_history,effect_evidence,source;step_demand)
+            state_history,effect_evidence,source;step_demand,
+            identities=isnothing(ranking_root) ? nothing : ranking_root.identities)
         item = current_program_step(draft,decision)
         isnothing(item) && return nothing
         frame = item.projection

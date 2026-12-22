@@ -87,6 +87,23 @@ class ReuseTests(TestCase):
         with self.assertRaisesRegex(ValueError, "Changed"):
             audit_reuse(self.path, log, True)
 
+    def test_identity_comparisons_are_charged_and_bound_to_programs(self):
+        group = dict(example(), first=5, unlicensed=0, unbound=0, same=5)
+        base = dict(generation="j", command="c1", before="e", reuse_version=1, calls=[], reuse={}, counters={})
+        a = dict(base, sequence=1, stage="startup", monotonic_ns=0, previous_ns=None)
+        b = dict(base, sequence=2, stage="programs", monotonic_ns=5, previous_ns=5)
+        c = dict(base, sequence=3, stage="arbitration", monotonic_ns=21, previous_ns=16,
+                 reuse=dict(mechanism_identity=group))
+        self.trace.write_text("".join(json.dumps(i)+"\n" for i in (a,b,c)))
+        log = self.review()
+        self.assertEqual(log[1]["diagnosis"]["avoidable"], 1)
+        counts = audit_reuse(self.path, log, True)["by_operation"]["mechanism_identity"]
+        self.assertEqual((counts["executions"], counts["compared"], counts["reused"]), (7,1,3))
+        b["stage"] = log[1]["stage"] = "ranking"
+        self.trace.write_text("".join(json.dumps(i)+"\n" for i in (a,b,c)))
+        with self.assertRaisesRegex(ValueError, "frozen program"):
+            audit_reuse(self.path, log, True)
+
     def review(self):
         stream = StringIO()
         service = ReviewService(self.path, dict(max_workers=1), stream, None)

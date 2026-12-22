@@ -10,6 +10,7 @@ BODIES = {
     "numeric_term": "term_within_one_operand_binding",
     "method_cover": "cover_result_within_one_generator_call",
     "guard_components": "owner_and_groups_within_one_ranked_frame",
+    "mechanism_identity": "version_and_meaning_within_frozen_program_offers",
 }
 
 

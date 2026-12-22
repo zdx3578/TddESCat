@@ -159,7 +159,8 @@ function program_establishes_goal(knowledge,goal,obs,history,cursor,coordinates,
                 proofs=NamedTuple[]
                 if goal isa PublicPreparation || !isempty(effect_evidence)
                     choices=ranked_public_actions(knowledge,after,after.history,Dict{ConcreteAction,Int}(),coordinates;
-                        composing=true,required_action=need.action,meters,state_history=after.state_history,effect_evidence...)
+                        composing=true,required_action=need.action,meters,state_history=after.state_history,
+                        identities=isnothing(ranking_root) ? nothing : ranking_root.identities,effect_evidence...)
                     selected=findfirst(r->r.action==need.action,choices.ranked)
                     isnothing(selected) && continue
                     item=choices.ranked[selected]
