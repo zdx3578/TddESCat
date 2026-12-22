@@ -3,6 +3,24 @@
 import json
 
 
+def expected_producers(rows):
+    """Recover the registered reader contracts from the original attempts."""
+    scheduled = sum(row["reason"] != "withdrawn" for row in rows)
+    schedule = dict(
+        name="mixed_identity_schedule", version=1, inputs=["shape", "prior", "required"],
+        output="identity_schedule", kind="improvement_method", effect="pure", calls=scheduled,
+        meaning=dict(algebra="integer_bounds", unit="identity_evaluations", domain="count_shape",
+                     quantifier="covered_range", missing="ordinary_path", proof="checked_forecast",
+                     purpose="physical_schedule"))
+    settlement = dict(
+        name="check_count_delivery", version=1, inputs=["physical", "observed"],
+        output="identity_settlement", kind="executable_algorithm", effect="pure", calls=len(rows),
+        meaning=dict(algebra="integer_accounting", unit="identity_evaluations", domain="observed_count",
+                     quantifier="all_readers", missing="unsettled", proof="reconcile_recovery",
+                     purpose="physical_settlement"))
+    return dict(schedule=schedule if scheduled else None, settlement=settlement if rows else None)
+
+
 def verify_count_settlement(state, decision, *, frame=None):
     """Call in dispatch order with an empty state after each process restart."""
     from scripts.v18_scalar_work import action_key, natural, require
@@ -13,6 +31,9 @@ def verify_count_settlement(state, decision, *, frame=None):
             and natural(sealed["monitoring_ns"]), "Missing or malformed count settlement")
     version = count_recovery_version(decision)
     require(state.get("version", version) == version, "Count settlement protocol changed within a process")
+    producers = decision.get("count_capability_version", 0)
+    require(type(producers) is int and producers in (0, 1) and (not producers or decision.get("count_pair_version"))
+            and state.get("producers", producers) == producers, "Unsupported count producer receipt")
     previous = sealed["previous_maintenance"]
     if state:
         require(isinstance(previous, dict) and set(previous) == {"command", "history_ns"}
@@ -78,6 +99,8 @@ def verify_count_settlement(state, decision, *, frame=None):
     expected = dict(version=version, before=decision["before_ref"], command=decision["command_id"], selected=selected,
                     rows=rows, first_deviation=first_difference,
                     comparison=dict(equivalent=None, first_difference="unpaired", gross_ns=None, net_ns=None))
+    if producers:
+        expected["capabilities"] = expected_producers(rows)
     if protocol:
         from scripts.v21_count_pairs import verify_count_pairs
         expected["definition_pairs"] = verify_count_pairs(sealed["ledger"], requested, frame=frame)
@@ -87,7 +110,7 @@ def verify_count_settlement(state, decision, *, frame=None):
         require(sealed["monitoring_ns"] >= sum(p["monitoring_ns"] for p in expected["definition_pairs"]["readers"]),
                 "Definition comparison cost outside settlement")
         state["pair_version"] = protocol
-    state.update(version=version, previous=decision["command_id"], shapes=prior_shapes | shapes)
+    state.update(version=version, producers=producers, previous=decision["command_id"], shapes=prior_shapes | shapes)
     return dict(definition_pairs=len(requested), groups=len(rows), shapes=len(shapes), first_shapes=len(shapes - prior_shapes),
                 first_groups=sum(r["first_shape"] for r in rows),
                 forecasts=sum(r["delivery"]["identity_error"] is not None for r in rows),

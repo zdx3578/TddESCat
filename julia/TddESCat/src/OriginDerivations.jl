@@ -49,14 +49,14 @@ OriginDerivations(catalog;pricing=nothing)=OriginDerivations(catalog,nothing,not
 function origin_program!(service,reuse)
     if isnothing(service.base)
         book=isnothing(service.catalog) ? compute_capabilities(;retained=true) : service.catalog
-        base=resolve_capability(book,:source_independence,(:groups,:event,:sources))
+        base=resolve_capability(book,:source_independence,(:groups,:event,:sources);requirements=ORIGIN_REQUIREMENTS)
         base.ready || error("Source assessment unavailable: $(base.missing)")
         service.base=base
     end
     reuse || return service.base
     if isnothing(service.reuse)
         base=service.base
-        expanded=resolve_capability(base.catalog,base.goal,(base.inputs...,:retained))
+        expanded=resolve_capability(base.catalog,base.goal,(base.inputs...,:retained);requirements=ORIGIN_REQUIREMENTS)
         chosen=rebind_capability(expanded,:origins,:reuse_verified_origins,1)
         isnothing(chosen) && error("Unproved origin reuse path")
         service.reuse=chosen

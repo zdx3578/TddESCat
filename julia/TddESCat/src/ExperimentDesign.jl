@@ -262,7 +262,7 @@ const LITERAL_MEANING=CapabilityMeaning(:natural_count,:distinct_model,:frozen_h
 function literal_backend(record,plan,worker)
     required=("compile_bool","count_literals","release")
     operations=isnothing(worker) || isnothing(worker.capabilities) ? nothing : worker.capabilities["operations"]
-    enabled=!isnothing(worker) && (isnothing(operations) || issubset(required,operations))
+    enabled=!isnothing(operations) && issubset(required,operations)
     # A closed generation still owes its original request. It cannot change
     # the declared capability set in order to select the reference evaluator.
     reason=isnothing(worker) ? :local : enabled ? :declared_kernel : :missing_operations
@@ -275,11 +275,10 @@ function literal_backend(record,plan,worker)
         p->(;answer=count_bound_literal_rows(p.plan),response=nothing),valid;meaning=LITERAL_MEANING)
     proof=resolve_capability(book,:literal_counts,inputs;requirements=(:literal_counts=>LITERAL_MEANING,))
     selected=only(proof.steps)
-    selected.name==(enabled ? :factor_kernel : :finite_rows) || error("Unexpected literal producer")
     request=response_digest(record)
     problem=(;plan,request,cutoff=record.before_ref)
     args=enabled ? (;problem,kernel=worker) : (;problem)
-    absent=isnothing(operations) ? String[] : [op for op in required if op ∉ operations]
+    absent=isnothing(worker) ? String[] : [op for op in required if isnothing(operations) || op ∉ operations]
     route=(;version=1,request,before=problem.cutoff,backend=string(selected.name),reason,absent,
         meaning=LITERAL_MEANING,domain=response_digest(plan.domain))
     return (;proof,args,route)

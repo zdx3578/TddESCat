@@ -31,7 +31,7 @@ def encoded(value):
 
 
 def selected_attempts(decision, *, session=None):
-    for name in ("count_branch_demand_version", "count_guard_plan_version", "count_partition_version", "count_plan_version", "count_pair_version"):
+    for name in ("count_branch_demand_version", "count_guard_plan_version", "count_partition_version", "count_plan_version", "count_pair_version", "count_capability_version"):
         flag = decision.get(name, 0)
         require(type(flag) is int and flag in (0, 1)
                 and (session is None or type(session.get(name, 0)) is int and session.get(name, 0) == flag),

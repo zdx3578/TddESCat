@@ -33,7 +33,7 @@ end
 function role_pairing_plan()
     memory=role_memory()
     !isnothing(memory) && !isnothing(memory.pairing) && return memory.pairing
-    plan=resolve_capability(calculation_methods(),:source_pair,(:left,:right))
+    plan=resolve_capability(calculation_methods(),:source_pair,(:left,:right);requirements=(:source_pair=>SOURCE_PAIR_MEANING,))
     isnothing(memory) || (memory.pairing=plan)
     return plan
 end

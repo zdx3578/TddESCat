@@ -45,10 +45,18 @@ function register_capability!(catalog,name,output,inputs,run,verify;
 end
 
 withdraw_capability!(catalog,name,version)=push!(catalog.withdrawn,(name,version))
-capability_available(catalog,c)=c.effect===:pure && (c.name,c.version) ∉ catalog.withdrawn
+capability_registered(catalog,c)=any(x->x===c,get(catalog.producers,c.output,()))
+capability_available(catalog,c)=c.effect===:pure && (c.name,c.version) ∉ catalog.withdrawn &&
+    capability_registered(catalog,c)
+
+capability_id(c)=(c.name,c.version)
+function canonical_producers(catalog,key)
+    items=get(catalog.producers,key,())
+    return length(items)<2 ? items : sort(items;by=capability_id)
+end
 
 """Reverse reachability first. A cyclic dependency without a grounded input cannot produce a fact."""
-function resolve_capability(catalog,goal,inputs;bindings=(),requirements=())
+function grounded_capability(catalog,goal,inputs,bindings,requirements)
     demands=Tuple(requirements)
     all(p->p isa Pair{Symbol,CapabilityMeaning},demands) && allunique(first.(demands)) ||
         throw(ArgumentError("Expected a unique answer meaning per requested output"))
@@ -65,9 +73,10 @@ function resolve_capability(catalog,goal,inputs;bindings=(),requirements=())
         (key in known || key in relevant) && continue
         push!(relevant,key)
         found=false
-        for c in get(catalog.producers,key,())
+        for c in canonical_producers(catalog,key)
             push!(catalogue,c)
-            capability_available(catalog,c) && selected(c) && capability_matches(c,demands) || continue
+            c.effect===:pure && capability_id(c) ∉ catalog.withdrawn &&
+                selected(c) && capability_matches(c,demands) || continue
             found=true
             push!(candidates,c)
             append!(pending,c.inputs)
@@ -128,6 +137,46 @@ function resolve_capability(catalog,goal,inputs;bindings=(),requirements=())
     return (;goal,catalog,inputs=Tuple(inputs),ready=goal in known,steps,missing=sort!(gaps),frontier)
 end
 
+# The closure supplies one witness. A second locally ready producer can
+# depend on that witness (including indirectly). Certify only substitutions
+# which ground the complete reader again. Preserve other user bindings.
+function pinned_witness(plan,c)
+    f=plan.frontier
+    constraints=filter(p->first(p)!=c.output,f.bindings)
+    rebound=grounded_capability(plan.catalog,plan.goal,plan.inputs,
+        (constraints...,c.output=>capability_id(c)),f.requirements)
+    return any(x->x===c,rebound.steps) ? rebound : nothing
+end
+
+function resolve_capability(catalog,goal,inputs;bindings=(),requirements=())
+    plan=grounded_capability(catalog,goal,inputs,Tuple(bindings),Tuple(requirements))
+    alternatives=NamedTuple[]
+    choices=[plan.steps]
+    f=plan.frontier
+    if plan.ready && length(f.catalogue)>length(plan.steps)
+        chosen=Dict(c.output=>c for c in plan.steps)
+        for c in f.catalogue
+            haskey(chosen,c.output) && c!==chosen[c.output] || continue
+            capability_available(catalog,c) && capability_matches(c,f.requirements) || continue
+            any(p->first(p)==c.output,f.bindings) && continue
+            all(k->k in f.known,c.inputs) || continue
+            rebound=pinned_witness(plan,c)
+            isnothing(rebound) && continue
+            push!(choices,rebound.steps)
+        end
+    end
+    # No price is inferred from a missing measurement. Break ties on
+    # grounded definitions, starting at the requested output. Origin price
+    # comparisons use an explicit binding from an earlier sealed window.
+    length(choices)==1 && return merge(plan,(;alternatives))
+    sort!(choices;by=steps->map(capability_id,reverse(steps)))
+    steps=first(choices)
+    for other in Iterators.drop(choices,1)
+        push!(alternatives,(;steps=capability_id.(other)))
+    end
+    return merge(plan,(;steps,alternatives))
+end
+
 capability_description(c)=(;c.name,c.version,c.inputs,c.output,c.kind,c.effect)
 
 function capability_derivations(plan)
@@ -174,6 +223,7 @@ function execute_capability(plan,inputs::NamedTuple)
         c.verify(value,args...)===true || error("Unverified capability output: $(c.name)")
         values[c.output]=value
     end
+    all(c->capability_available(plan.catalog,c),plan.steps) || error("Proof withdrawn before delivery")
     return values[plan.goal]
 end
 
@@ -224,15 +274,21 @@ function check_independence_witness(answer,origins,event,sources)
         answer.status==(overlap>0 ? :overlap : missing>0 || isempty(sources) ? :unknown : :separate)
 end
 
+const ORIGIN_MEANING=CapabilityMeaning(:partial_map,:confirmation_group,:receipt_references,
+    :all_references,:explicit_unknown,:lookup_equality,:independence_input)
+const INDEPENDENCE_MEANING=CapabilityMeaning(:three_valued,:independent_group,:receipt_references,
+    :all_sources,:unknown,:complete_inverse_image,:source_eligibility)
+const ORIGIN_REQUIREMENTS=(:origins=>ORIGIN_MEANING,:source_independence=>INDEPENDENCE_MEANING)
+
 function compute_capabilities(;retained=false)
     catalog=ComputeCapabilities()
     register_capability!(catalog,:read_confirmation_origins,:origins,(:groups,:event,:sources),
-        read_confirmation_origins,check_confirmation_origins)
+        read_confirmation_origins,check_confirmation_origins;meaning=ORIGIN_MEANING)
     register_capability!(catalog,:assess_source_independence,:source_independence,(:origins,:event,:sources),
-        assess_source_independence,check_independence_witness)
+        assess_source_independence,check_independence_witness;meaning=INDEPENDENCE_MEANING)
     if retained
         register_capability!(catalog,:reuse_verified_origins,:origins,(:groups,:event,:sources,:retained),
-            reuse_verified_origins,verify_reused_origins;kind=:derived_method)
+            reuse_verified_origins,verify_reused_origins;kind=:derived_method,meaning=ORIGIN_MEANING)
     end
     return catalog
 end
@@ -268,7 +324,7 @@ function receipt_sources(groups,event;routing=false,catalog=nothing,pricing=noth
     start=time_ns()
     plan=if !routing
         book=isnothing(catalog) ? compute_capabilities() : catalog
-        p=resolve_capability(book,:source_independence,(:groups,:event,:sources))
+        p=resolve_capability(book,:source_independence,(:groups,:event,:sources);requirements=ORIGIN_REQUIREMENTS)
         p.ready || error("Source assessment unavailable: $(p.missing)")
         p
     end

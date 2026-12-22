@@ -32,7 +32,7 @@ using TddESCat, Test, JSON
         group=(;version="reader",attempted=24,active=24,withdrawn=0,demand)
         vote=(;action=(1,-1,-1),attempts=[group])
         d=Dict{String,Any}("scalar_work"=>(;competition=[vote]),"action"=>Dict("id"=>2),
-            "command_id"=>"request","before_ref"=>"input","count_pair_version"=>1)
+            "command_id"=>"request","before_ref"=>"input","count_pair_version"=>1,"count_capability_version"=>1)
         stamp=copy(work)
         first=T.settle_computation_plan!(d)
         pair=only(first.ledger.definition_pairs.readers)

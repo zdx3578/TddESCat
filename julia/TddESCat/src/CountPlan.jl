@@ -18,10 +18,11 @@ mutable struct CountPlanMemory
     previous_maintenance::Union{Nothing,NamedTuple}
     definition_reads::Union{Nothing,IdDict{Dict{String,Int},NamedTuple}}
 end
-function CountPlanMemory(;compare_definitions=false)
-    catalog=calculation_methods()
-    schedule=resolve_capability(catalog,:identity_schedule,(:shape,:prior,:required))
-    settlement=resolve_capability(catalog,:identity_settlement,(:physical,:observed))
+function CountPlanMemory(;compare_definitions=false,catalog=calculation_methods())
+    schedule=resolve_capability(catalog,:identity_schedule,(:shape,:prior,:required);
+        requirements=(:identity_schedule=>SCHEDULE_MEANING,))
+    settlement=resolve_capability(catalog,:identity_settlement,(:physical,:observed);
+        requirements=(:identity_settlement=>DELIVERY_MEANING,))
     schedule.ready && settlement.ready || error("Missing mixed identity producer or verifier")
     records=compare_definitions ? IdDict{Dict{String,Int},NamedTuple}() : nothing
     return CountPlanMemory(Dict(),CountShape[],schedule,settlement,Dict(),Dict(),nothing,records)
@@ -221,6 +222,12 @@ end
 """Freeze the physical reader ledger before dispatch, without training the
 scheduler. History advances only after a successful decision write.
 """
+function count_reader_receipt(plan,calls)
+    calls==0 && return nothing
+    c=only(plan.steps)
+    return (;capability_description(c)...,c.meaning,calls)
+end
+
 function settle_computation_plan!(decision)
     start=time_ns()
     memory=effect_definition_memo().planner
@@ -261,6 +268,13 @@ function settle_computation_plan!(decision)
     # have same-input controls. The other consumers still have no timing pair.
     comparison=compare_count_deliveries(nothing,nothing)
     ledger=(;version=2,before,command,selected,rows,first_deviation,comparison)
+    if get(decision,"count_capability_version",0)===1
+        paired || error("Typed count receipts require the definition comparison protocol")
+        issued=count(r->r.reason!="withdrawn",rows)
+        capabilities=(;schedule=count_reader_receipt(memory.schedule,issued),
+            settlement=count_reader_receipt(memory.settlement,length(rows)))
+        ledger=merge(ledger,(;capabilities))
+    end
     if paired
         definition_pairs=isnothing(prior) ? probes : prior.ledger.definition_pairs
         ledger=merge(ledger,(;definition_pairs))

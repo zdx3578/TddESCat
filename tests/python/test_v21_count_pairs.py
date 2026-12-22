@@ -26,6 +26,22 @@ class DefinitionPairs(unittest.TestCase):
             with self.assertRaises(ValueError):
                 check_origin(source, *args)
 
+    def test_reader_contracts(self):
+        d = self.d
+        if "count_capability_version" not in d:
+            self.skipTest("Historical dispatch without typed count receipts")
+        verify_count_settlement({}, d, frame=[[1]])
+        for field in ("version", "calls", "meaning", "name"):
+            for name in ("schedule", "settlement"):
+                changed = deepcopy(d)
+                receipt = changed["count_settlement"]["ledger"]["capabilities"][name]
+                receipt[field] = True if field != "meaning" else dict(receipt[field], purpose="authorization")
+                with self.assertRaises(ValueError):
+                    verify_count_settlement({}, changed, frame=[[1]])
+        del d["count_settlement"]["ledger"]["capabilities"]
+        with self.assertRaises(ValueError):
+            verify_count_settlement({}, d, frame=[[1]])
+
     def test_negative_controls(self):
         for change in (lambda p: p["readers"].clear(),
                        lambda p: p["readers"].append(p["readers"][0]),

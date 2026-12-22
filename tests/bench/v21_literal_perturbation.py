@@ -18,6 +18,10 @@ def main(binary, fault):
                 response = child.stdout.readline()
                 if not response:
                     break
+                if fault == "incomplete" and request["operation"] == "capabilities":
+                    answer = json.loads(response)
+                    answer["value"]["operations"].remove("count_models")
+                    response = json.dumps(answer).encode() + b"\n"
                 if fault == "conflict" and request["operation"] == "count_literals":
                     answer = json.loads(response)
                     answer["value"]["literals"][0]["negative"]["joint"] = ["4", "1"]

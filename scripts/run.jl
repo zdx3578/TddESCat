@@ -57,6 +57,8 @@ function resume_session(config,public_dir)
             error("Cannot resume a different endpoint history protocol")
         get(session,"receipt_dimensions_version",nothing)===TddESCat.RECEIPT_DIMENSIONS_VERSION ||
             error("Cannot resume a different receipt dimension protocol")
+        get(session,"count_capability_version",nothing)===(session["frozen"] ? 0 : 1) ||
+            error("Cannot resume another count producer protocol")
         get(session,"dispatch_inventory_version",nothing)===1 || error("Cannot resume another command inventory")
         get(session,"goal_probability_version",nothing)===1 || error("Cannot resume another goal probability protocol")
         get(session,"motion_experiment_version",nothing)===2 || error("Cannot resume another motion experiment protocol")
@@ -195,7 +197,8 @@ function capture(config, public_dir; supervised=false, collect_only=false)
                 "frozen"=>frozen,"frozen_relation_version"=>Int(transfer),"native_online_precompile"=>TddESCat.PRECOMPILE_ONLINE,"online_startup_version"=>1,
                 "prior_relation_policies_only"=>only_policies,"julia_opt_level"=>Int(Base.JLOptions().opt_level),
                 "julia_trace_compile"=>(Base.JLOptions().trace_compile != C_NULL && Base.JLOptions().trace_compile_timing==1),
-                "terminal_timing_version"=>1,"control_routing_version"=>1,"count_plan_version"=>fitted_counts,"count_pair_version"=>fitted_counts,
+                "terminal_timing_version"=>1,"control_routing_version"=>1,"count_plan_version"=>fitted_counts,
+                "count_pair_version"=>fitted_counts,"count_capability_version"=>fitted_counts,
                 "source_semantics_version"=>1,"indexed_residual_version"=>1,"history_input_carrier_version"=>2,"history_projection_version"=>2,
                 "ordered_control_version"=>1,"preservation_feedback_version"=>1,"control_components_version"=>2,
                 "knowledge_release_version"=>1,"relation_image_version"=>1,"base_model_service_version"=>1,

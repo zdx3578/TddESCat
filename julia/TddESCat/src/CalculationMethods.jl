@@ -38,24 +38,37 @@ function priority_checks(items)
     sortperm(items;by=r->(!r.integrity_gap,-r.blocking_ns,-r.repeated,r.last_checked))
 end
 
+const SCHEDULE_MEANING=CapabilityMeaning(:integer_bounds,:identity_evaluations,:count_shape,
+    :covered_range,:ordinary_path,:checked_forecast,:physical_schedule)
+const DELIVERY_MEANING=CapabilityMeaning(:integer_accounting,:identity_evaluations,:observed_count,
+    :all_readers,:unsettled,:reconcile_recovery,:physical_settlement)
+const SOURCE_PAIR_MEANING=CapabilityMeaning(:disjoint_sets,:proof_pair,:ordered_proofs,
+    :first_pair,:no_authorization,:disjoint_witness,:independent_support)
+const CHECK_ORDER_MEANING=CapabilityMeaning(:permutation,:check,:pending_checks,
+    :all_checks,:no_order,:permutation,:diagnostic)
+const PARTITION_MEANING=CapabilityMeaning(:equivalence,:row,:declared_rows,
+    :all_rows,:no_reuse,:row_equality,:reuse_index)
+const LEADERS_MEANING=CapabilityMeaning(:projection,:row,:declared_rows,
+    :all_rows,:no_reuse,:inverse_projection,:pure_reuse)
+
 function calculation_methods()
     catalog=compute_capabilities()
     register_capability!(catalog,:mixed_identity_schedule,:identity_schedule,(:shape,:prior,:required),
-        mixed_identity_schedule,verify_identity_schedule;kind=:improvement_method)
+        mixed_identity_schedule,verify_identity_schedule;kind=:improvement_method,meaning=SCHEDULE_MEANING)
     register_capability!(catalog,:check_count_delivery,:identity_settlement,(:physical,:observed),
-        count_delivery,verify_count_delivery)
+        count_delivery,verify_count_delivery;meaning=DELIVERY_MEANING)
     register_capability!(catalog,:pair_by_independent_groups,:source_pair,(:left,:right),
-        first_disjoint_pair,check_pair)
+        first_disjoint_pair,check_pair;meaning=SOURCE_PAIR_MEANING)
     register_capability!(catalog,:order_pending_checks,:check_order,(:pending,),priority_checks,
-        (v,rows)->isperm(v) && length(v)==length(rows))
+        (v,rows)->isperm(v) && length(v)==length(rows);meaning=CHECK_ORDER_MEANING)
     register_capability!(catalog,:refine_projection,:partition,(:rows,:prior),
         (rows,prior)->discover_projection!(DeclarationProjectionMemory(copy(prior),false),rows),
         (plan,rows,prior)->!isnothing(plan) && length(rows)==length(plan.slots) &&
             all(i->isequal(rows[i],rows[plan.leaders[plan.slots[i]]]),eachindex(rows));
-        kind=:improvement_method)
+        kind=:improvement_method,meaning=PARTITION_MEANING)
     register_capability!(catalog,:reuse_pure_rows,:leaders,(:partition,:rows),
         (part,rows)->rows[part.leaders],
-        (v,part,rows)->all(i->isequal(rows[i],v[part.slots[i]]),eachindex(rows)))
+        (v,part,rows)->all(i->isequal(rows[i],v[part.slots[i]]),eachindex(rows));meaning=LEADERS_MEANING)
     return catalog
 end
 

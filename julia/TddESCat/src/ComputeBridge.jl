@@ -240,7 +240,8 @@ function declare_compute_backend!(worker,entry,expected,required)
     capabilities["backend"] == expected && nonempty_string(get(capabilities,"version",nothing)) &&
         operations isa AbstractVector && all(nonempty_string,operations) && allunique(operations) ||
         error("Invalid compute capabilities for " * entry)
-    issubset(required,operations) || error("Compute backend is missing required operations for " * entry)
+    missing=setdiff(required,operations)
+    isempty(missing) || error("Compute backend is missing required operations for " * entry * ": " * join(missing,", "))
     worker.capabilities = capabilities
     return worker
 end
@@ -249,6 +250,14 @@ function native_compute_worker_command(path=nothing;root=normpath(joinpath(@__DI
     python=configured_host_python("compute_python",path;root)
     launcher=joinpath(root,"python","compute","src","tddesc_compute","launch.py")
     return Cmd([python,"-I",launcher])
+end
+
+function required_factor_operations(learning)
+    required=["compile_bool","entails_bool","release","contract_rational","count_models"]
+    if !isnothing(learning) && get(learning,"competing_role_backend","native")=="factor"
+        push!(required,"evaluate_bool_batch")
+    end
+    return required
 end
 
 function with_compute(f,config)
@@ -279,10 +288,7 @@ function with_compute(f,config)
                 elseif name == "solver_python"
                     declare_compute_backend!(worker,name,"cvc5",["solve","synthesize_guard"])
                 else
-                    required = ["compile_bool","entails_bool","release","contract_rational"]
-                    if !isnothing(config.learning) && get(config.learning,"competing_role_backend","native") == "factor"
-                        push!(required,"evaluate_bool_batch")
-                    end
+                    required=required_factor_operations(config.learning)
                     declare_compute_backend!(worker,name,"atddc",required)
                 end
             end

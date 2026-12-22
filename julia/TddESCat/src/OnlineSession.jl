@@ -1883,7 +1883,7 @@ include("DispatchInventory.jl")
 const DISPATCH_SELECTORS=(
     "action_object_contract_version","action_object_stability_version","context_source_version",
     "numeric_relevance_version","numeric_role_demand_version","count_branch_demand_version",
-    "count_guard_plan_version","count_partition_version","count_plan_version","count_pair_version",
+    "count_guard_plan_version","count_partition_version","count_plan_version","count_pair_version","count_capability_version",
     "source_capability_version","origin_derivations_version","count_expression_reads_version",
     "spatial_replication_version","control_object_proof_version","history_input_carrier_version",
     "history_projection_version","receipt_endpoint_reuse_version","dispatch_registration_version","dispatch_inventory_version","metered_motion_version",
@@ -2116,6 +2116,9 @@ function with_session_learning(f,session_contract,frozen;capture=nothing)
     pair_version=get(session_contract,"count_pair_version",0)
     pair_version===0 || (pair_version===COUNT_PAIR_VERSION && plan_version===1) ||
         error("Unsupported count comparison protocol")
+    capability_version=get(session_contract,"count_capability_version",0)
+    capability_version===0 || (capability_version===1 && pair_version===COUNT_PAIR_VERSION) ||
+        error("Unsupported count producer protocol")
     definition_memo=EffectDefinitionMemo(;plan_version,compare_definitions=pair_version===COUNT_PAIR_VERSION)
     role_memo=!frozen && get(session_contract,"recursive_discovery_version",0)>=6 ? RoleCoverMemory() : nothing
     return Base.ScopedValues.with(f,OPERATION_RECEIPTS=>capture,REVALIDATE_TYPED_OUTPUT_HEAD=>revalidate_output_head,

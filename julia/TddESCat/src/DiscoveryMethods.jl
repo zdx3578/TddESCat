@@ -133,7 +133,7 @@ function available_discovery_sources(index,excluded;groups=nothing,role_inputs=f
     end
     left,right=families["numeric_guard"],families["count_decoder"]
     if !isempty(left) && !isempty(right)
-        plan=resolve_capability(calculation_methods(),:source_pair,(:left,:right))
+        plan=resolve_capability(calculation_methods(),:source_pair,(:left,:right);requirements=(:source_pair=>SOURCE_PAIR_MEANING,))
         pair=execute_capability(plan,(;left,right))
         isnothing(pair) || return NamedTuple[original(left[pair[1]]),original(right[pair[2]])]
     end
