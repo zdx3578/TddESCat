@@ -1393,7 +1393,8 @@ end
 function relation_experiments(agenda,obs,decision,interventions,context;meters=(),uncertainty=Dict{Int,Float64}(),
                              circuit_ref=nothing,history_model=nothing,frontier=nothing,circuit_comparison=nothing,
                              role_control_index=nothing,click_sites=nothing,joint_roles=false,phase_responses=true,
-                             phase_reader=nothing,role_interpretation_index=nothing,before_ref=nothing)
+                             phase_reader=nothing,role_interpretation_index=nothing,before_ref=nothing,
+                             position_bank=nothing,position_method=:spectral,position_trace=nothing)
     offers = history_test_proposals(history_model,decision,obs.available_actions)
     append!(offers,role_binding_offers(agenda,obs,decision;control_index=role_control_index,click_sites,joint_roles,
         interpretation_index=role_interpretation_index,before_ref))
@@ -1604,6 +1605,8 @@ function relation_experiments(agenda,obs,decision,interventions,context;meters=(
                 obligation=get(choice,:effect_experiment,nothing)))
         end
     end
+    isnothing(position_bank) || position_experiments!(offers,position_bank,obs,decision,agenda,context,before_ref;
+        meters,condition_view,method=position_method,reviews=position_trace)
     return offers
 end
 

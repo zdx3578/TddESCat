@@ -4,3 +4,11 @@ version = 1
 dimensions = 128
 generator = "sha256-big-endian-u32-phase-v1"
 tie_tolerance = 1.0e-10
+
+[functions]
+version = 1
+units = "relative-public-pixel"
+basis = "full-integer-grid"
+kernel = "squared-dirichlet-product"
+bandwidths = [1, 2, 4, 8, 16]
+tolerance = 1.0e-9

@@ -202,7 +202,7 @@ def training_set(paths, limit):
     return catalog
 
 
-def check_vote(p, target, role, source, keys, revoked, code):
+def evaluate_vote(target, role, source, keys, revoked, code):
     status, minima = keys
     comparisons = Counter()
     exact, compatible = [], []
@@ -216,14 +216,6 @@ def check_vote(p, target, role, source, keys, revoked, code):
         if not ({"incomparable", "strictly_coarser"} & set(relations)):
             compatible.append(i)
             axis_values[i] = {k for k, rel in enumerate(relations, 1) if rel == "equivalent"}
-    require(p["key"] == role.key and p["site"] == list(role.site) and p["observed"] == len(source),
-            "wrong intervention binding")
-    require(p["counts"] == [dict(axes=list(k), n=v) for k, v in sorted(comparisons.items())],
-            "different six-dimensional comparison")
-    require(p["comparisons"] == [len({s.role.axes[i] for s in source.values()}) for i in range(6)],
-            "wrong comparison multiplicity")
-    require(exact == p["exact"] and compatible == p["compatible"], "lost or spliced a role")
-    require(p["minimal"] == minima and p["separation"] == status, "changed joint projection")
     hypotheses = []
     for key in minima:
         hits = [i for i in compatible if axis_values[i].issuperset(key)]
@@ -242,8 +234,24 @@ def check_vote(p, target, role, source, keys, revoked, code):
              "unresolved" if not minima else "missing_binding" if not hypotheses else
              "withdrawn" if not values else "conflict" if len(values) > 1 else "probe")
     expected = next(iter(values)) if state == "probe" else None
-    require(p["hypotheses"] == hypotheses and (p["expected"], p["status"]) == (expected, state),
-            "changed hypothesis, source groups or local withdrawals")
+    return dict(key=role.key, site=list(role.site), observed=len(source),
+                counts=[dict(axes=list(k), n=v) for k, v in sorted(comparisons.items())],
+                comparisons=[len({s.role.axes[i] for s in source.values()}) for i in range(6)],
+                exact=exact, compatible=compatible, minimal=minima, separation=status,
+                hypotheses=hypotheses, expected=expected, status=state)
+
+
+def check_vote(p, target, role, source, keys, revoked, code):
+    reference = evaluate_vote(target, role, source, keys, revoked, code)
+    for fields, reason in (
+        (("key", "site", "observed"), "wrong intervention binding"),
+        (("counts",), "different six-dimensional comparison"),
+        (("comparisons",), "wrong comparison multiplicity"),
+        (("exact", "compatible"), "lost or spliced a role"),
+        (("minimal", "separation"), "changed joint projection"),
+        (("hypotheses", "expected", "status"), "changed hypothesis, source groups or local withdrawals"),
+    ):
+        require(all(p[key] == reference[key] for key in fields), reason)
 
 
 def next_record(stream, kind):
