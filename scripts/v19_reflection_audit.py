@@ -647,7 +647,8 @@ def reflection_report(public, terminal=None):
         settlement_version=1 if b"SETTLEMENT_PROFILE_VERSION = 1\n" in pressure else None) if reader else None
     decision_pressure = audit_pressure(public, rows, actions, tasks,
                                        reader and b"DECISION_PRESSURE_VERSION = 1\n" in pressure,
-                                       samples=reader and b"PROGRAM_SAMPLES_VERSION = 1\n" in pressure)
+                                       samples=reader and b"PROGRAM_SAMPLES_VERSION = 1\n" in pressure,
+                                       compression=reader and b"COMPRESSION_REVIEW_VERSION = 1\n" in pressure)
     reuse = audit_reuse(public, rows, reader and b"REUSE_ANALYSIS_VERSION = 1\n" in pressure)
     calls = worker_coverage(public,snap["confirmed_actions"],windows,trace)
     closed = {e for e in actions if "dispatch/"+e in results and "settlement/"+e in results}

@@ -19,7 +19,8 @@ if __name__ == "__main__":
 
 from tddesc_tools.deep_review import coverage, inspect
 from tddesc_tools.execution_pressure import (
-    DECISION_PRESSURE_VERSION, INVESTIGATIONS_VERSION, PROGRAM_SAMPLES_VERSION, REUSE_ANALYSIS_VERSION, PhaseReader,
+    COMPRESSION_REVIEW_VERSION, DECISION_PRESSURE_VERSION, INVESTIGATIONS_VERSION, PROGRAM_SAMPLES_VERSION,
+    REUSE_ANALYSIS_VERSION, PhaseReader,
 )
 from tddesc_tools.reuse_analysis import inspect_reuse
 from tddesc_tools.review_catalog import ReviewCatalog
@@ -226,10 +227,13 @@ class ReviewService:
         except (ValueError, KeyError, IndexError, TypeError, OSError) as exc:
             self.log("execution_gap", event=event["event_id"], detail=str(exc))
         focus = profile and profile["focus"]
-        bucket = (len(self.actions)-1)//WINDOW_SIZE, focus
-        promote = focus is not None and bucket not in self.promoted_stages
+        window = (len(self.actions)-1)//WINDOW_SIZE
+        scopes = {(window, focus)} if focus is not None else set()
+        if profile:
+            scopes.update((window, *op) for op in profile.get("opportunities", ()))
+        promote = bool(scopes - self.promoted_stages)
         if promote:
-            self.promoted_stages.add(bucket)
+            self.promoted_stages.update(scopes)
             self.pressure_due.add(key)
         self.log("decision_pressure", version=DECISION_PRESSURE_VERSION, event=event["event_id"],
                  before=event["before_ref"], command=event["command_ref"], profile=profile,
@@ -479,7 +483,7 @@ def review_service(public, cfg, sampler, state):
         review = ReviewService(public, cfg, stream, sampler)
         review.log("start", version=1, investigation_version=INVESTIGATIONS_VERSION,
                    decision_pressure_version=DECISION_PRESSURE_VERSION, reuse_version=REUSE_ANALYSIS_VERSION,
-                   program_samples_version=PROGRAM_SAMPLES_VERSION,
+                   program_samples_version=PROGRAM_SAMPLES_VERSION, compression_review_version=COMPRESSION_REVIEW_VERSION,
                    settings=cfg, build=state["solver_source_sha256"],
                    implementation=state["implementation_commit"], config=state["config_sha256"],
                    checker=sha256(Path(sys.modules[inspect.__module__].__file__).read_bytes()).hexdigest(),

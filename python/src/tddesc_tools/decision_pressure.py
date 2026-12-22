@@ -2,6 +2,8 @@
 from bisect import insort
 from collections import Counter, defaultdict
 
+from .reuse_analysis import CompressionReview
+
 
 DECISION_STAGES = ("observation", "ranking", "spatial", "programs", "arbitration", "prediction")
 REQUESTS = "numeric_read_requests"
@@ -44,11 +46,14 @@ class DecisionMonitor:
             return
         generation, command = old["generation"], old["command"]
         if stage == "observation":
-            self.pending[generation] = (command, old.get("before"), Counter(), defaultdict(Counter))
+            self.pending[generation] = (command, old.get("before"), Counter(), defaultdict(Counter),
+                                        defaultdict(CompressionReview))
         state = self.pending.get(generation)
         if state is None or state[:2] != (command, old.get("before")):
             return
-        _, before, times, work = state
+        _, before, times, work, compression = state
+        if new.get("reuse_version") == 1:
+            compression[stage].include(new)
         times[stage] += new["previous_ns"]
         work[stage].update(new["counters"])
         if "program_sample" in new:
@@ -64,10 +69,11 @@ class DecisionMonitor:
             slower = prior > 0 and ns > durations[middle]
             larger = prior > 0 and n > volumes[middle]
             if self.on_progress:
+                extra = dict(compression=compression[stage].report()) if stage in compression else {}
                 self.on_progress(generation=generation, command=command, before=before, sequence=new["sequence"],
                                  elapsed_ns=ns, requests=n, prior=prior, time_growth=slower, read_growth=larger,
                                  review="inspect_repeated_work" if slower and larger else "observe",
-                                 terminal=False)
+                                 terminal=False, **extra)
 
         if new["stage"] != "seal":
             return
@@ -92,6 +98,8 @@ class DecisionMonitor:
                        time_growth=time_growth, read_growth=read_growth)
             if name == "programs":
                 row["root"] = program_reuse(work[name])
+            if name in compression:
+                row["compression"] = compression[name].report()
             reports.append(row)
             insort(durations, ns)
             insort(volumes, n)
@@ -101,6 +109,10 @@ class DecisionMonitor:
         self.reports[command, before] = dict(generation=generation, seal=new["sequence"], stages=reports,
                                              elapsed_ns=elapsed, requests=requests,
                                              focus=focus and focus["stage"])
+        if compression:
+            self.reports[command, before]["opportunities"] = [
+                [r["stage"], op] for r in reports for op in r.get("compression", {}).get("targets", ())
+            ]
 
     def report(self, command, before):
         return self.reports.get((command, before))

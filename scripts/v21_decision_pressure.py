@@ -13,7 +13,36 @@ def require(test, reason):
         raise ValueError(reason)
 
 
-def decision_evidence(lines, *, progress=None):
+def compression_statement(intervals, stage):
+    """Independently regroup the producer ledgers by their closing sequence."""
+    from scripts.v21_reuse_analysis import check_group
+    per_op = defaultdict(list)
+    for a, b in intervals:
+        if a["stage"] != stage:
+            continue
+        require(b.get("reuse_version") == 1 and isinstance(b.get("reuse"), dict), "Missing compression interval")
+        for op, values in b["reuse"].items():
+            counts, _ = check_group(values)
+            largest = values["largest"]
+            per_op[op].append((counts, largest and dict(largest, close=b["sequence"])))
+    rows = {}
+    for op, groups in sorted(per_op.items()):
+        total = sum((Counter(counts) for counts, _ in groups), Counter())
+        peak = max((item for _, item in groups if item), key=lambda v: v["uses"], default=None)
+        rows[op] = dict(requests=total["requests"], scopes=total["scopes"], first=total["first"],
+                        executed=total["executions"], saved_calls=total["reused"], protected=total["unlicensed"],
+                        controls=total["compared"], unknown=total["unbound"], avoidable=total["declined"], largest=peak)
+    unresolved = sorted(k for k, row in rows.items() if row["unknown"] > 0)
+    opportunities = sorted(k for k, row in rows.items() if row["avoidable"] > 0)
+    status = "no_witness_in_scope" if rows else "unmeasured"
+    if unresolved:
+        status = "unresolved_binding"
+    if opportunities:
+        status = "eligible_repeated_execution"
+    return dict(by_operation=rows, targets=opportunities, unresolved=unresolved, finding=status, saved_ns=None)
+
+
+def decision_evidence(lines, *, progress=None, compression=False):
     """Rebuild sealed intervals by command. Counters close the preceding stage."""
     phases = ("observation", "ranking", "spatial", "programs", "arbitration", "prediction")
     previous, history, completed = {}, defaultdict(list), {}
@@ -49,6 +78,8 @@ def decision_evidence(lines, *, progress=None):
                                  sequence=new["sequence"], elapsed_ns=ns, requests=requests, prior=len(earlier),
                                  time_growth=slow, read_growth=large,
                                  review="inspect_repeated_work" if slow and large else "observe", terminal=False))
+            if compression:
+                progress[-1]["compression"] = compression_statement(pending[generation], "programs")
         if new["stage"] != "seal":
             continue
         intervals = pending.pop(generation)
@@ -87,6 +118,8 @@ def decision_evidence(lines, *, progress=None):
                             and total - omitted == work["program_ranked_ids"], "Unsupported private program demand")
                     r["root"]["demand"] = dict(calls=runs, available_ids=total, evaluated_ids=total-omitted,
                                                 excluded_ids=omitted)
+            if compression:
+                r["compression"] = compression_statement(intervals, stage)
             readings.append((ns, r["requests"]))
             stages.append(r)
         target = None
@@ -100,10 +133,15 @@ def decision_evidence(lines, *, progress=None):
         completed[key] = dict(generation=generation, seal=new["sequence"], stages=stages,
                               elapsed_ns=sum(r["ns"] for r in stages), requests=sum(r["requests"] for r in stages),
                               focus=target)
+        if compression:
+            completed[key]["opportunities"] = [[r["stage"], op] for r in stages for op in r["compression"]["targets"]]
     return completed
 
 
-def audit_pressure(public, ledger, actions, tasks, enabled, *, samples=False):
+def audit_pressure(public, ledger, actions, tasks, enabled, *, samples=False, compression=False):
+    require((enabled and type(ledger[0].get("compression_review_version")) is int
+             and ledger[0]["compression_review_version"] == 1) if compression else
+            "compression_review_version" not in ledger[0], "Missing or unexpected compression review")
     partial = [{k:v for k,v in row.items() if k not in ("kind", "time_ns", "elapsed_seconds")}
                for row in ledger if row["kind"] == "program_progress"]
     require((enabled and ledger[0].get("program_samples_version") == 1) if samples else
@@ -118,7 +156,7 @@ def audit_pressure(public, ledger, actions, tasks, enabled, *, samples=False):
             "Missing per-action pressure review")
     lines = read_public_file(Path(public), "learning/execution.jsonl")[0].splitlines() if actions or samples else ()
     expected_progress = []
-    sealed = decision_evidence(lines, progress=expected_progress if samples else None)
+    sealed = decision_evidence(lines, progress=expected_progress if samples else None, compression=compression)
     require(json.dumps(expected_progress, sort_keys=True) == json.dumps(partial, sort_keys=True),
             "Missing or changed mid-decision review")
     probes = None
@@ -141,15 +179,20 @@ def audit_pressure(public, ledger, actions, tasks, enabled, *, samples=False):
                     and set(decision["timing_seconds"]) == {"observation"},
                     "Measured dispatch lost its decision intervals")
         stage = profile and profile["focus"]
-        scope = ((step - 1) // WINDOW_SIZE, stage)
-        promote = stage is not None and scope not in selected
+        window = (step - 1) // WINDOW_SIZE
+        scopes = [(window, stage)] if stage is not None else []
+        if profile and compression:
+            scopes.extend((window, stage_name, op) for stage_name, op in profile["opportunities"])
+        promote = any(scope not in selected for scope in scopes)
         require(row["priority"] == (key if promote else None), "Unexpected pressure priority")
         if promote:
-            selected.add(scope)
+            selected.update(scopes)
             due.add(key)
         reports.append(dict(step=step, event=ref, measured=bool(profile), focus=stage, priority=promote,
                             scope="ordinary" if profile else "isolated_probe",
                             program=profile and profile["stages"][3]))
+        if compression:
+            reports[-1]["opportunities"] = profile and profile["opportunities"]
     expected = [r["obligation"] for r in ledger if r["kind"] == "checked" and not r["repeat"]
                 and not r["superseded"] and r["obligation"] in due]
     require(expected == queued and set(expected) == due, "Dropped or invented pressure recheck")

@@ -8,7 +8,7 @@ from unittest import TestCase
 
 from scripts.v21_reuse_analysis import audit_reuse, check_group
 from tddesc_tools.review_service import ReviewService
-from tddesc_tools.reuse_analysis import analyze_reuse, inspect_reuse
+from tddesc_tools.reuse_analysis import CompressionReview, analyze_reuse, inspect_reuse
 
 
 def example():
@@ -24,6 +24,25 @@ class ReuseTests(TestCase):
         self.path = Path(tmp.name)
         (self.path / "learning").mkdir()
         self.trace = self.path / "learning" / "execution.jsonl"
+
+    def test_compression_summary_preserves_local_witness_and_actionable_counts(self):
+        review = CompressionReview()
+        self.assertEqual(review.report()["finding"], "unmeasured")
+        controlled = dict(example(), declined=0, compared=2)
+        review.include(dict(reuse=dict(numeric_term=controlled), sequence=6))
+        partial = review.report()
+        self.assertEqual(partial["finding"], "unresolved_binding")
+        self.assertFalse(partial["targets"])
+        review.include(dict(reuse=dict(numeric_term=example(), method_cover=example()), sequence=7))
+        report = review.report()
+        self.assertEqual(report["targets"], ["method_cover", "numeric_term"])
+        self.assertEqual(report["unresolved"], report["targets"])
+        local = report["by_operation"]["numeric_term"]
+        self.assertEqual((local["scopes"], local["requests"], local["first"], local["avoidable"]), (4,20,6,1))
+        self.assertEqual((local["largest"]["close"], local["largest"]["uses"]), (6,4))
+        self.assertEqual((local["controls"], local["protected"], local["unknown"]), (3,2,2))
+        self.assertEqual(partial["by_operation"]["numeric_term"]["requests"], 10)
+        self.assertIsNone(report["saved_ns"])
 
     def test_conservation_and_unknowns(self):
         group = example()

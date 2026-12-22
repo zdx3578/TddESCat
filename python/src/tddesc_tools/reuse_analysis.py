@@ -66,3 +66,36 @@ def inspect_reuse(previous, current):
                              sequence=previous["sequence"], stage=previous["stage"], operation=op, body=BODIES[op],
                              accounting=item, diagnosis=analyze_reuse(item)))
     return evidence
+
+
+class CompressionReview:
+    """Combine completed scopes, without equating inputs from different calls.
+
+    A repeated operand, a mechanism version and a ranking are different
+    physical units. Never add them, or infer an elapsed saving from a count.
+    """
+
+    def __init__(self):
+        self.operations = {}
+        self.witnesses = {}
+
+    def include(self, interval):
+        for op, group in interval["reuse"].items():
+            diagnosis = analyze_reuse(group)
+            counts = self.operations.setdefault(op, Counter())
+            counts.update(requests=group["requests"], first=group["first"], scopes=group["scopes"],
+                          **{k: diagnosis[k] for k in ("executed", "saved_calls", "controls", "protected",
+                                                       "avoidable", "unknown")})
+            witness = group["largest"]
+            if witness and witness["uses"] > self.witnesses.get(op, {}).get("uses", 0):
+                self.witnesses[op] = dict(close=interval["sequence"], **witness)
+
+    def report(self):
+        rows = {op: dict(totals, largest=self.witnesses.get(op)) for op, totals in sorted(self.operations.items())}
+        missing = [op for op, values in rows.items() if values["unknown"]]
+        targets = [op for op, values in rows.items() if values["avoidable"]]
+        # A mandatory equality control, a legally protected use and an
+        # unbound call cannot be counted as a missing substitution.
+        finding = ("eligible_repeated_execution" if targets else
+                   "unresolved_binding" if missing else "no_witness_in_scope" if rows else "unmeasured")
+        return dict(finding=finding, targets=targets, unresolved=missing, by_operation=rows, saved_ns=None)

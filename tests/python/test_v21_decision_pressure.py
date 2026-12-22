@@ -86,6 +86,51 @@ class PressureTests(TestCase):
             self.events.pop()
             del self.records[-7:]
 
+    def test_opportunity_promotes_a_review_even_without_a_timing_spike(self):
+        ev = self.decision(3, 4)
+        for row in self.records:
+            row.update(reuse_version=1, reuse={})
+            n = row["counters"].get("numeric_read_requests")
+            if n:
+                group = dict(scopes=1, requests=n, first=1, same=n-1, eligible=n-1, reused=n-2,
+                             compared=int(n == 2), declined=int(n == 4), unlicensed=0, unbound=0,
+                             invalidations=0, executions=2,
+                             largest=dict(scope=1, source=1, last_use=n, uses=n))
+                row["reuse"]["numeric_term"] = group
+        self.path.write_text("".join(json.dumps(r)+"\n" for r in self.records))
+        output = StringIO()
+        service = ReviewService(self.public, dict(max_workers=1), output, None)
+        service.log("start", decision_pressure_version=1, compression_review_version=1)
+        ref = ev["event_id"]
+        key = "dispatch/" + ref
+        service.actions.append(ref)
+        service.submit(key, dict(kind="dispatch", event=ref, previous=ev["before_ref"]))
+        service.inspect_decision(ev)
+        self.assertIn(key, service.pressure_due)
+        rows = list(map(json.loads, output.getvalue().splitlines()))
+        observed = next(row for row in rows if row["kind"] == "decision_pressure")
+        report = observed["profile"]
+        self.assertIsNone(report["focus"])
+        self.assertEqual(report["opportunities"], [["programs", "numeric_term"]])
+        self.assertEqual(report["stages"][1]["compression"]["finding"], "unmeasured")
+        self.assertEqual(report["stages"][0]["compression"]["finding"], "no_witness_in_scope")
+        programs = report["stages"][3]["compression"]
+        self.assertIsNone(programs["saved_ns"])
+        terms = programs["by_operation"]["numeric_term"]
+        self.assertEqual((terms["avoidable"], terms["saved_calls"], terms["largest"]["close"]), (1,2,6))
+        rows.extend([dict(kind="checked", obligation=key, repeat=False, superseded=False),
+                     dict(kind="priority_recheck", obligation=key)])
+        def audit():
+            return audit_pressure(self.public, rows, service.actions, service.tasks, True, compression=True)
+        self.assertEqual(audit()["prioritized"], 1)
+        terms["avoidable"] = 0
+        with self.assertRaisesRegex(ValueError, "Changed"):
+            audit()
+        terms["avoidable"] = 1
+        rows[0].pop("compression_review_version")
+        with self.assertRaisesRegex(ValueError, "compression review"):
+            audit()
+
     def test_false_savings_and_mixed_scope_rejected(self):
         self.decision(2, 4, root=dict(program_root_rankings_computed=1, program_root_rankings_reused=3,
                                     program_root_numeric_requests=3, program_root_numeric_requests_skipped=8))
@@ -196,6 +241,27 @@ class PressureTests(TestCase):
                          (17,3*10**9+22))
         with self.assertRaisesRegex(ValueError, "Unexpected program sample"):
             decision_evidence(self.path.read_bytes().splitlines())
+        loaded = list(map(json.loads, self.path.read_bytes().splitlines()))
+        for row in loaded:
+            row.update(reuse_version=1, reuse={})
+            count = row["counters"].get("numeric_read_requests")
+            if count:
+                row["reuse"]["numeric_term"] = dict(scopes=1, requests=count, first=1,
+                    same=count-1, eligible=count-1, reused=count-1, compared=0, declined=0, unlicensed=0,
+                    unbound=0, invalidations=0, executions=1,
+                    largest=dict(scope=1, source=1,last_use=count,uses=count) if count > 1 else None)
+        self.path.write_text("".join(json.dumps(row)+"\n" for row in loaded))
+        reader = PhaseReader(self.public)
+        snapshots = []
+        reader.decisions.on_progress = lambda **fields: snapshots.append(fields)
+        reader.refresh()
+        expected = []
+        result = decision_evidence(map(json.dumps,loaded),progress=expected,compression=True)
+        self.assertEqual(snapshots, expected)
+        self.assertEqual(result,reader.decisions.reports)
+        details = [s["compression"]["by_operation"]["numeric_term"] for s in snapshots]
+        self.assertEqual([r["requests"] for r in details],[3,8])
+        self.assertEqual([r["largest"]["uses"] for r in details],[3,5])
         self.records[-1]["program_sample"]["elapsed_ns"] -= 1
         with self.assertRaisesRegex(ValueError, "sample clock"):
             decision_evidence(map(json.dumps, self.records), progress=[])
