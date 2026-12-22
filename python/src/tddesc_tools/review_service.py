@@ -18,7 +18,7 @@ if __name__ == "__main__":
     sys.path[:0] = [str(repository / "python/src"), str(repository)]
 
 from tddesc_tools.deep_review import coverage, inspect
-from tddesc_tools.execution_pressure import INVESTIGATIONS_VERSION, PhaseReader
+from tddesc_tools.execution_pressure import DECISION_PRESSURE_VERSION, INVESTIGATIONS_VERSION, PhaseReader
 from tddesc_tools.review_catalog import ReviewCatalog
 from tddesc_tools.resource_watch import checkpoint_reviews
 from tddesc_tools.window_observer import WINDOW_SIZE, receipt_paths
@@ -99,6 +99,8 @@ class ReviewService:
         self.catalog = ReviewCatalog()
         self.review_ns = {}
         self.previous_focus = {}
+        self.pressure_due = set()
+        self.promoted_stages = set()
 
     def log(self, kind, **details):
         self.stream.write(json.dumps(dict(kind=kind, time_ns=time_ns(), elapsed_seconds=monotonic()-self.start,
@@ -158,6 +160,7 @@ class ReviewService:
                 prior = path.stem
                 if event["action"]["id"]:
                     self.actions.append(path.stem)
+                    self.inspect_decision(event)
             if final:
                 inventory = {p.stem for p in directory.glob("*.json")}
                 if inventory != set(self.events):
@@ -200,6 +203,26 @@ class ReviewService:
                             end=end, events=self.actions[start-1:end]))
                 self.diagnosis = current
             self.head = ref
+
+    def inspect_decision(self, event):
+        # The completed decision intervals precede the receipt. Do not wait
+        # for the fit, the checkpoint owner scan or the next five-step close.
+        key = "dispatch/" + event["event_id"]
+        profile = None
+        try:
+            self.phases.refresh()
+            profile = self.phases.decisions.report(event["command_ref"], event["before_ref"])
+        except (ValueError, KeyError, IndexError, TypeError, OSError) as exc:
+            self.log("execution_gap", event=event["event_id"], detail=str(exc))
+        focus = profile and profile["focus"]
+        bucket = (len(self.actions)-1)//WINDOW_SIZE, focus
+        promote = focus is not None and bucket not in self.promoted_stages
+        if promote:
+            self.promoted_stages.add(bucket)
+            self.pressure_due.add(key)
+        self.log("decision_pressure", version=DECISION_PRESSURE_VERSION, event=event["event_id"],
+                 before=event["before_ref"], command=event["command_ref"], profile=profile,
+                 priority=key if promote else None)
 
     def route(self, task, result):
         event = task["event"]
@@ -244,7 +267,14 @@ class ReviewService:
                     self.failures.add(key)
             self.results[key] = result
             if not repeat and task["kind"] != "owners":
-                self.rotation.append(key)
+                # Reorder only periodic checks. Never displace a first
+                # verification, close an open task or send a game command.
+                if key in self.pressure_due:
+                    self.pressure_due.remove(key)
+                    self.rotation.appendleft(key)
+                    self.log("priority_recheck", obligation=key)
+                else:
+                    self.rotation.append(key)
             if not repeat and task["kind"] == "settlement":
                 self.route(task, result)
             if task["kind"] == "window":
@@ -436,6 +466,7 @@ def review_service(public, cfg, sampler, state):
     with path.open("x", encoding="utf-8", buffering=1) as stream:
         review = ReviewService(public, cfg, stream, sampler)
         review.log("start", version=1, investigation_version=INVESTIGATIONS_VERSION,
+                   decision_pressure_version=DECISION_PRESSURE_VERSION,
                    settings=cfg, build=state["solver_source_sha256"],
                    implementation=state["implementation_commit"], config=state["config_sha256"],
                    checker=sha256(Path(sys.modules[inspect.__module__].__file__).read_bytes()).hexdigest(),

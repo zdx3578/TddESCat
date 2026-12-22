@@ -839,7 +839,7 @@ function numeric_images(f,state,input;lower=0,upper=nothing,scalar_binding=nothi
         push!(images,(;expression=syntax,value,applicable,reads=refs,definitions))
     end
     if !isnothing(ACTIVE_EXECUTION[]) && !isempty(images)
-        count_work!("numeric_read_requests",length(images))
+        numeric_requests!(length(images))
         count_work!("numeric_read_prefixes",length(blocks.prefixes))
         count_work!("numeric_read_calibrations",Int(!isnothing(blocks.calibration)))
         count_work!("numeric_read_roles",length(blocks.roles))

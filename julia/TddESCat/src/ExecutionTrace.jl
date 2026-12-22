@@ -82,6 +82,16 @@ function settlement_phase!(name)
     end
 end
 
+# Meter the producer task only. A bridge or concurrent background fit can
+# contribute to the global interval but is not repeated by a consumer.
+const PROGRAM_ROOT_READS=Base.ScopedValues.ScopedValue{Union{Nothing,Tuple{Task,Base.RefValue{Int}}}}(nothing)
+
+function numeric_requests!(n)
+    meter=PROGRAM_ROOT_READS[]
+    !isnothing(meter) && current_task()===first(meter) && (last(meter)[]+=n)
+    count_work!("numeric_read_requests",n)
+end
+
 function count_work!(name,amount=1)
     trace=ACTIVE_EXECUTION[]
     isnothing(trace) && return

@@ -4,6 +4,10 @@ import json
 import os
 import stat
 
+from .decision_pressure import DecisionMonitor
+
+DECISION_PRESSURE_VERSION = 1
+
 # Version 1 treated every counter as a construction. Retain it for replay of
 # the original unversioned investigation records only.
 INVESTIGATIONS_VERSION = 2
@@ -117,6 +121,7 @@ class PhaseReader:
         self.settlements = defaultdict(list)
         self.commands = {}
         self.attempts = defaultdict(list)
+        self.decisions = DecisionMonitor()
 
     def refresh(self):
         try:
@@ -150,6 +155,7 @@ class PhaseReader:
                       or r["previous_ns"] < 0):
                     raise ValueError("Broken stage accounting")
                 else:
+                    self.decisions.observe(old, r)
                     request = (old["generation"], old["command"])
                     if settlement is not None:
                         self.settlements[request].append(settlement)
@@ -222,7 +228,11 @@ def investigations(profile, settlements, review_cost_ns, *, version=INVESTIGATIO
         if version == 2:
             # Counters stay in the immutable profile. Averted work is not an
             # invocation and gives no measurement of time saved.
-            if field.endswith("_skipped") or field == "joint_domains_without_witnesses":
+            # Root reads are a subset of numeric_read_requests. Reuse
+            # consumes an existing result and cannot count as a new body.
+            if field.endswith("_skipped") or field in ("joint_domains_without_witnesses",
+                                                       "program_root_numeric_requests",
+                                                       "program_root_rankings_reused"):
                 continue
             if field in ("source_requests", "source_eligibility", "numeric_read_requests"):
                 add("request", field, None, count)

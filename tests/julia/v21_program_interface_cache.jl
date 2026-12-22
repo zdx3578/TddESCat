@@ -55,3 +55,20 @@ end
     @test isnothing(root.decision) && isnothing(root.inputs)
     @test_throws ErrorException rank(root,plain)
 end
+
+@testset "程序根读取限于生成任务，独立运行与异步任务各自计账" begin
+    T=TddESCat
+    trace=T.ExecutionTrace("","a",ReentrantLock(),"","",0,0,Dict(),Dict())
+    reads=Ref(0)
+    Base.ScopedValues.with(T.ACTIVE_EXECUTION=>trace) do
+        T.numeric_requests!(3)
+        Base.ScopedValues.with(T.PROGRAM_ROOT_READS=>(current_task(),reads)) do
+            T.numeric_requests!(5)
+            @sync @async T.numeric_requests!(7)
+            T.numeric_requests!(11)
+        end
+        T.numeric_requests!(13)
+    end
+    @test reads[]==16 && trace.counters["numeric_read_requests"]==39
+    @test isnothing(T.PROGRAM_ROOT_READS[])
+end

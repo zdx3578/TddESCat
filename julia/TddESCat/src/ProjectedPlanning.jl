@@ -184,7 +184,8 @@ mutable struct ProgramRankingRoot
     inputs::Union{Nothing,Tuple}
     decision::Union{Nothing,NamedTuple}
     reused::Int
-    ProgramRankingRoot()=new(current_task(),nothing,nothing,0)
+    numeric_requests::Int
+    ProgramRankingRoot()=new(current_task(),nothing,nothing,0,0)
 end
 
 function Base.close(root::ProgramRankingRoot)
@@ -206,17 +207,22 @@ function program_ranking(root,knowledge,observation,history,draft,coordinates,me
                 root.inputs===inputs || error("Changed program ranking inputs")
                 root.reused+=1
                 count_work!("program_root_rankings_reused")
+                count_work!("program_root_numeric_requests_skipped",root.numeric_requests)
                 return root.decision
             end
             root.inputs=inputs
             count_work!("program_root_rankings_computed")
         end
     end
-    decision=ranked_public_actions(knowledge,observation,history,Dict{ConcreteAction,Int}(),
+    rank()=ranked_public_actions(knowledge,observation,history,Dict{ConcreteAction,Int}(),
         coordinates;composing=true,programs_pending=true,program_cursor=draft,meters,state_history,
         guard_source,effect_evidence...)
-    isnothing(root) || (root.decision=decision)
-    return decision
+    isnothing(root) && return rank()
+    reads=Ref(0)
+    root.decision=Base.ScopedValues.with(rank,PROGRAM_ROOT_READS=>(current_task(),reads))
+    root.numeric_requests=reads[]
+    count_work!("program_root_numeric_requests",reads[])
+    return root.decision
 end
 
 function forecast_program(knowledge,obs,history,cursor,coordinates,meters,accepts,reaches,steps_available;
@@ -230,6 +236,7 @@ function forecast_program(knowledge,obs,history,cursor,coordinates,meters,accept
     recent = history
     for i in 1:min(steps_available,length(draft.program.steps)-draft.next_step+1)
         source = i==1 ? guard_source : nothing
+        i>1 && !isnothing(ranking_root) && count_work!("program_projected_rankings")
         decision = program_ranking(i==1 ? ranking_root : nothing,knowledge,observation,
             recent,draft,coordinates,meters,state_history,effect_evidence,source)
         item = current_program_step(draft,decision)

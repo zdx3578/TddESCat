@@ -1,0 +1,78 @@
+"""Stage-local demand observed before an issued command, without access to its outcome."""
+from bisect import insort
+from collections import Counter, defaultdict
+
+
+DECISION_STAGES = ("observation", "ranking", "spatial", "programs", "arbitration", "prediction")
+REQUESTS = "numeric_read_requests"
+
+
+def program_reuse(work):
+    """Count logical consumers separately from calls and from elapsed time."""
+    bodies = work["program_root_rankings_computed"]
+    reuse = work["program_root_rankings_reused"]
+    issued = work["program_root_numeric_requests"]
+    avoided = work["program_root_numeric_requests_skipped"]
+    if bodies > 1 or (reuse or issued) and not bodies or issued > work[REQUESTS] or avoided != issued * reuse:
+        raise ValueError("Unbound program ranking reuse")
+    return dict(computed=bodies, reused=reuse, reads=issued, skipped=avoided,
+                cursor_dependent=work["program_root_cursor_dependent"],
+                projected=work["program_projected_rankings"], saved_ns=None)
+
+
+class DecisionMonitor:
+    """Use only earlier completed decisions in this Julia generation as comparators."""
+
+    def __init__(self):
+        self.samples = defaultdict(lambda: defaultdict(list))
+        self.reports = {}
+        self.pending = {}
+
+    def observe(self, old, new):
+        stage = old["stage"]
+        if stage not in DECISION_STAGES:
+            return
+        generation, command = old["generation"], old["command"]
+        if stage == "observation":
+            self.pending[generation] = (command, old.get("before"), Counter(), defaultdict(Counter))
+        state = self.pending.get(generation)
+        if state is None or state[:2] != (command, old.get("before")):
+            return
+        _, before, times, work = state
+        times[stage] += new["previous_ns"]
+        work[stage].update(new["counters"])
+        if new["stage"] != "seal":
+            return
+        del self.pending[generation]
+        if tuple(times) != DECISION_STAGES:
+            return
+        elapsed = sum(times.values())
+        requests = sum(w[REQUESTS] for w in work.values())
+        prior = self.samples[generation]
+        reports = []
+        for name in DECISION_STAGES:
+            ns, n = times[name], work[name][REQUESTS]
+            durations, volumes = prior[name, "ns"], prior[name, "requests"]
+            history = len(durations)
+            middle = (history - 1) // 2
+            dominant = 2 * ns > elapsed
+            concentrated = 2 * n > requests
+            time_growth = dominant and bool(history) and ns > durations[middle]
+            read_growth = concentrated and bool(history) and n > volumes[middle]
+            row = dict(stage=name, ns=ns, requests=n, prior=history, dominant=dominant, concentrated=concentrated,
+                       median_ns=durations[middle] if history else None, median_requests=volumes[middle] if history else None,
+                       time_growth=time_growth, read_growth=read_growth)
+            if name == "programs":
+                row["root"] = program_reuse(work[name])
+            reports.append(row)
+            insort(durations, ns)
+            insort(volumes, n)
+        # Joint dominance cannot occur at two stages. Neither dominance
+        # nor a high read count is evidence that the work was redundant.
+        focus = next((r for r in reports if r["time_growth"] and r["read_growth"]), None)
+        self.reports[command, before] = dict(generation=generation, seal=new["sequence"], stages=reports,
+                                             elapsed_ns=elapsed, requests=requests,
+                                             focus=focus and focus["stage"])
+
+    def report(self, command, before):
+        return self.reports.get((command, before))

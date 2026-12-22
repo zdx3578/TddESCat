@@ -1,0 +1,121 @@
+"""Independent audit of the per-action pressure signal and its effect on the review queue."""
+from collections import Counter, defaultdict
+import json
+from pathlib import Path
+from statistics import median_low
+
+from scripts.v14_public_prefix import read_public_decision, read_public_file
+from tddesc_tools.window_observer import WINDOW_SIZE
+
+
+def require(test, reason):
+    if not test:
+        raise ValueError(reason)
+
+
+def decision_evidence(lines):
+    """Rebuild sealed intervals by command. Counters close the preceding stage."""
+    phases = ("observation", "ranking", "spatial", "programs", "arbitration", "prediction")
+    previous, history, completed = {}, defaultdict(list), {}
+    pending = defaultdict(list)
+    for line in lines:
+        new = json.loads(line)
+        generation = new["generation"]
+        old = previous.get(generation)
+        previous[generation] = new
+        if not old or old["stage"] not in phases:
+            continue
+        if old["stage"] == "observation":
+            pending[generation].clear()
+        pending[generation].append((old, new))
+        if new["stage"] != "seal":
+            continue
+        intervals = pending.pop(generation)
+        key = (old["command"], old["before"])
+        require(all((a["command"], a["before"]) == key for a, b in intervals)
+                and tuple(dict.fromkeys(a["stage"] for a, b in intervals)) == phases,
+                "Mixed or incomplete decision pressure interval")
+        stages = []
+        for stage in phases:
+            work = Counter()
+            ns = 0
+            for a, b in intervals:
+                if a["stage"] == stage:
+                    ns += b["monotonic_ns"] - a["monotonic_ns"]
+                    work.update(b["counters"])
+            readings = history[generation, stage]
+            prior_ns = median_low([t for t, _ in readings]) if readings else None
+            prior_reads = median_low([n for _, n in readings]) if readings else None
+            r = dict(stage=stage, ns=ns, requests=work["numeric_read_requests"], prior=len(readings),
+                     median_ns=prior_ns, median_requests=prior_reads)
+            if stage == "programs":
+                body = work["program_root_rankings_computed"]
+                hits = work["program_root_rankings_reused"]
+                initial = work["program_root_numeric_requests"]
+                require(body in (0, 1) and (body or not (hits or initial)) and initial <= r["requests"]
+                        and hits * initial == work["program_root_numeric_requests_skipped"],
+                        "Unsupported reuse count or read charge")
+                r["root"] = dict(computed=body, reused=hits, reads=initial, skipped=hits * initial, saved_ns=None,
+                                 cursor_dependent=work["program_root_cursor_dependent"],
+                                 projected=work["program_projected_rankings"])
+            readings.append((ns, r["requests"]))
+            stages.append(r)
+        target = None
+        for r in stages:
+            r["dominant"] = r["ns"] > sum(s["ns"] for s in stages if s is not r)
+            r["concentrated"] = r["requests"] > sum(s["requests"] for s in stages if s is not r)
+            r["time_growth"] = bool(r["dominant"] and r["prior"] and r["ns"] > r["median_ns"])
+            r["read_growth"] = bool(r["concentrated"] and r["prior"] and r["requests"] > r["median_requests"])
+            if r["time_growth"] and r["read_growth"]:
+                target = r["stage"]
+        completed[key] = dict(generation=generation, seal=new["sequence"], stages=stages,
+                              elapsed_ns=sum(r["ns"] for r in stages), requests=sum(r["requests"] for r in stages),
+                              focus=target)
+    return completed
+
+
+def audit_pressure(public, ledger, actions, tasks, enabled):
+    observed = [row for row in ledger if row["kind"] == "decision_pressure"]
+    queued = [row["obligation"] for row in ledger if row["kind"] == "priority_recheck"]
+    if not enabled:
+        require(not observed and not queued and "decision_pressure_version" not in ledger[0],
+                "Unexpected per-action pressure report")
+        return None
+    require(ledger[0].get("decision_pressure_version") == 1 and len(observed) == len(actions),
+            "Missing per-action pressure review")
+    lines = read_public_file(Path(public), "learning/execution.jsonl")[0].splitlines() if actions else ()
+    sealed = decision_evidence(lines)
+    probes = None
+    selected = set()
+    reports = []
+    due = set()
+    for step, (ref, row) in enumerate(zip(actions, observed, strict=True), 1):
+        key = "dispatch/" + ref
+        before = tasks[key]["previous"]
+        command = ref.rsplit("-", 1)[1]
+        profile = sealed.get((command, before))
+        require(row["version"] == 1 and (row["event"], row["command"], row["before"]) == (ref, command, before)
+                and json.dumps(row["profile"], sort_keys=True) == json.dumps(profile, sort_keys=True),
+                "Changed stage costs, priority input or decision binding")
+        if not profile:
+            if probes is None:
+                probes = {(r["command"], r["before"]) for r in map(json.loads, lines) if r["stage"] == "probe_checkpoint"}
+            decision = read_public_decision(public, command + ".json")
+            require((command, before) in probes and (decision["command_id"], decision["before_ref"]) == (command, before)
+                    and set(decision["timing_seconds"]) == {"observation"},
+                    "Measured dispatch lost its decision intervals")
+        stage = profile and profile["focus"]
+        scope = ((step - 1) // WINDOW_SIZE, stage)
+        promote = stage is not None and scope not in selected
+        require(row["priority"] == (key if promote else None), "Unexpected pressure priority")
+        if promote:
+            selected.add(scope)
+            due.add(key)
+        reports.append(dict(step=step, event=ref, measured=bool(profile), focus=stage, priority=promote,
+                            scope="ordinary" if profile else "isolated_probe",
+                            program=profile and profile["stages"][3]))
+    expected = [r["obligation"] for r in ledger if r["kind"] == "checked" and not r["repeat"]
+                and not r["superseded"] and r["obligation"] in due]
+    require(expected == queued and set(expected) == due, "Dropped or invented pressure recheck")
+    repeats = {r["obligation"] for r in ledger if r["kind"] == "checked" and r["repeat"] and not r["superseded"]}
+    return dict(actions=reports, prioritized=len(due), rechecked=len(due & repeats))
