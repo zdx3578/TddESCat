@@ -490,7 +490,7 @@ end
 
 function observe_relations!(agenda,before,after,effects,contact,site_changes,proposal;
                             groups=nothing,after_groups=nothing,after_regions=nothing,
-                            context_obligation=nothing,scientific=nothing,
+                            context_obligation=nothing,scientific=nothing,partitions=nothing,
                             confirmation_group::Union{Nothing,String}=nothing,
                             role_binding_contracts=(),learning_changes=nothing,click_trace=nothing,endpoint_view=nothing,
                             progress_entry=nothing)
@@ -618,7 +618,7 @@ function observe_relations!(agenda,before,after,effects,contact,site_changes,pro
     end
     residual_questions=[sequence_residual_queries(before,after,effects);transient_residual_queries(before,after,effects;endpoint_view)]
     transitions = observe_transitions!(agenda.transitions,prev,next,effects.event_id,effects.before_id,
-        proposal,groups,after_groups;context=sample.context,after_regions,pattern=effects.pattern,
+        proposal,groups,after_groups;context=sample.context,after_regions,partitions,pattern=effects.pattern,
         residuals=residual_questions,history=endpoint_history(agenda,sample.context;before_ref=effects.before_id),endpoint_view)
     if !isempty(transitions.checks)
         feedback = merge(feedback,(transition_checks=transitions.checks,))

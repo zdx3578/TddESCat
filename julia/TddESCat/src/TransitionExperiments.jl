@@ -1557,7 +1557,7 @@ function register_transition!(candidate,key,trigger,origin,input,output,context,
 end
 
 function observe_transitions!(memory,prev,next,event,before_ref,proposal,groups,after_groups;
-        context=relation_context(prev),after_regions=nothing,pattern=nothing,residuals=(),history=EMPTY_ENDPOINT_HISTORY,
+        context=relation_context(prev),after_regions=nothing,partitions=nothing,pattern=nothing,residuals=(),history=EMPTY_ENDPOINT_HISTORY,
         endpoint_view=nothing,slot_work=SLOT_PROGRAM_WORK)
     history=endpoint_input_history(next.action,history)
     trials = isnothing(proposal) ? () : get(proposal,:transitions,())
@@ -1639,9 +1639,9 @@ function observe_transitions!(memory,prev,next,event,before_ref,proposal,groups,
         return (;checks,learned,witnessed)
     end
     trigger = (prev.levels_completed,next.action["id"],binding.profile)
-    if next.action["id"]==6 && !isnothing(after_regions)
+    if !isnothing(partitions) || next.action["id"]==6 && !isnothing(after_regions)
         after_regions.event==event || error("Partition evidence belongs to another receipt")
-        roles=clicked_partition_roles(prev,next,after_regions,before_ref)
+        roles=isnothing(partitions) ? clicked_partition_roles(prev,next,after_regions,before_ref) : partitions
         isempty(roles) || sync_support_language!(memory,roles)
     end
     if !changed

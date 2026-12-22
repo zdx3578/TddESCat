@@ -426,3 +426,69 @@ function selected_before_role(selector,bound,groups,index=nothing;layout=nothing
         nearest_open_role(basis,candidates)
     return other
 end
+
+"""Read only the requested addresses in an ordered interval of a confirmed receipt.
+
+Phase -1 is the last public frame before dispatch. A net hold and a hold
+throughout the path are different claims. Invisible addresses never imply a
+specific background colour, even if both ends are outside the current view.
+"""
+function read_effect_support(pattern::ReceiptPattern,prior,entry,points;
+        from_phase=-1,to_phase=length(pattern.windows)-1,obscured=(),role=nothing)
+    event=entry.event
+    event["completion"]=="confirmed" && event["event_id"]==pattern.event &&
+        event["before_ref"]==pattern.before && prior.event["event_id"]==pattern.before ||
+        error("Effect support changed its confirmed sources")
+    prev,next=prior.observation,entry.observation
+    frames=next.frames
+    pattern.boundary==receipt_source_boundary(prev,next) && pattern.before_phase==length(prev.frames)-1 &&
+        length(frames)==length(pattern.windows) || error("Effect support changed its phase domain")
+    from_phase isa Int && to_phase isa Int && -1<=from_phase<to_phase<length(frames) ||
+        throw(ArgumentError("Expected a forward interval inside one public receipt"))
+    material=sort!(unique!(Pixel[pt for pt in points]))
+    hidden=Set{Tuple{Int,Pixel}}(obscured)
+    frame(i)=i<0 ? last(prev.frames) : frames[i+1]
+    changed=NTuple{4,Int}[]
+    held=NTuple{3,Int}[]
+    unknown=NamedTuple[]
+    writes=NTuple{5,Int}[]
+    returned=Pixel[]
+    for point in material
+        x,y=point
+        old=screen_color(frame(from_phase),point)
+        first_color=old
+        missing=(from_phase,point) in hidden ? :obscured : nothing
+        first_gap=from_phase
+        start=length(writes)
+        for i in from_phase+1:to_phase
+            new=screen_color(frame(i),point)
+            alignment=pattern.windows[i+1].alignment
+            reason=if (i,point) in hidden || (i-1,point) in hidden
+                :obscured
+            elseif isnothing(old)
+                isnothing(new) ? :outside_view : :appeared
+            elseif isnothing(new)
+                :disappeared
+            elseif alignment!=:aligned
+                alignment
+            end
+            if !isnothing(reason)
+                isnothing(missing) && ((missing,first_gap)=(reason,i))
+            elseif old!=new
+                push!(writes,(i,x,y,old,new))
+            end
+            old=new
+        end
+        if !isnothing(missing)
+            push!(unknown,(;point,phase=first_gap,reason=missing))
+        elseif first_color!=old
+            push!(changed,(x,y,first_color,old))
+        else
+            push!(held,(x,y,old))
+            length(writes)>start && push!(returned,point)
+        end
+    end
+    length(changed)+length(held)+length(unknown)==length(material) || error("Lost an addressed effect")
+    source=(;pattern.event,pattern.before,from_phase,to_phase,role,addresses=length(material))
+    return (;source,changed,held,unknown,returned,writes=sort!(writes))
+end

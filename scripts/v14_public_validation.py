@@ -3841,15 +3841,16 @@ def check_partition_source(term, dispatch, earlier, receipt):
     action=origin["action"]
     if (not {w["event"],w["before_ref"]} <= earlier or origin["completion"]!="confirmed" or
             origin["event_id"]!=w["event"] or origin["before_ref"]!=parent["event_id"] or parent["event_id"]!=w["before_ref"] or
-            not parent["sequence"] < origin["sequence"] < dispatch["sequence"] or action["id"]!=6 or
-            w["point"]!=[action["x"],action["y"]] or w["side"] not in ("split","merge") or type(phase) is not int or
+            not parent["sequence"] < origin["sequence"] < dispatch["sequence"] or action["id"]==7 or
+            ("evidence" not in w and (action["id"]!=6 or w["point"]!=[action["x"],action["y"]])) or
+            w["side"] not in ("split","merge") or type(phase) is not int or
             not transition_condition_continuous(origin,prior,response) or
             not support_phase_aligned(prior["frame"][-1],response["frame"],phase)):
         raise ValueError("Partition role changed its source, point or phase")
     left=prior["frame"][-1] if phase==0 else response["frame"][phase-1]
     right=response["frame"][phase]
     original,other=(left,right) if w["side"]=="split" else (right,left)
-    point=tuple(w["point"])
+    point=tuple(w["evidence"]["locator"] if "evidence" in w else w["point"])
     if not (0<=point[1]<len(original) and 0<=point[0]<len(original[0])):
         raise ValueError("Partition point lies outside its source frame")
     ink,cells=next((color,g) for color,g in components(original) if point in g)
@@ -3858,6 +3859,11 @@ def check_partition_source(term, dispatch, earlier, receipt):
     if len(pieces)<2:
         raise ValueError("Partition source has no two surviving component overlaps")
     remainder=cells.difference(*pieces)
+    if "evidence" in w:
+        from scripts.v21_phase_partitions import partition_witness
+        if not remainder or w != partition_witness(origin, phase, w["side"], ink, cells, remainder,
+                                                  [*pieces, remainder], left, right):
+            raise ValueError("Partition evidence changed its contact or affected support")
     if "grouping" in w:
         parts = pieces + ([remainder] if remainder else [])
         members = sorted((sorted((x, y, ink) for x, y in part) for part in parts),
@@ -13092,6 +13098,7 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
     ledger_events = {}
     from scripts.v21_scoped_claims import ScopedAudit, checked_dispatch_uses
     scoped_audit = ScopedAudit()
+    partitions = []
     unverified_questions = []
     expected_sources = {}
     query_heads = {}
@@ -13582,6 +13589,8 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
                 raise ValueError("Control component contract changed across dispatch")
             from scripts.v21_control_components import checked_control_components
             checked_control_components(decision, check, event, prior, response)
+            from scripts.v21_phase_partitions import checked_partitions
+            partitions.extend(checked_partitions(closure_session, decision, event, prior, response, check))
             if closure_session.get("cognitive_closure_version", 0) >= 29 or any(
                     k in check for k in ("control_qualification", "control_qualifications")):
                 record_confirmation_group(control_groups, event, decision, check, receipt)
@@ -14494,6 +14503,7 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
         "binary_forecasts":binary_group_scores(v for rows in forecasts.values() for v in rows),
         "construction_uses":construction_uses,
         **({"scoped_uses": scoped_audit.report()} if closure_session.get("scoped_use_version", 0) >= 2 else {}),
+        **({"phase_partitions": partitions} if closure_session.get("phase_partition_version", 0) else {}),
         **({"guard_method_uses":guard_method_uses} if guard_method_uses else {}),
         "projected_distinction_continuations":projected_continuations,
         **({"visual_continuations":visual_continuation_events,"terminal_visual_offers":terminal_visual_offers}

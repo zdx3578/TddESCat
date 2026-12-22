@@ -190,47 +190,88 @@ function live_role_occurrence(role,invalid)
     return nothing
 end
 
-"""Candidate parts of the clicked component witnessed by a split or merge in an aligned public window."""
-function clicked_partition_roles(prev,next,regions,before_ref)
+"""Recover split and merge witnesses from affected parent labels, with or without a click."""
+function partition_role_candidates(prev,next,regions,before_ref;previous_regions=nothing,
+        clicked_only=false,prior=nothing,entry=nothing,isolated=false)
     roles=Dict{String,NamedTuple}()
-    next.action["id"]==6 && !isnothing(regions) && continuous_scene(prev,next) || return roles
-    point=(next.action["x"],next.action["y"])
+    (isolated || isnothing(regions) || !continuous_scene(prev,next) || next.action["id"]==7) && return roles
     first_frame=last(prev.frames)
-    checkbounds(Bool,first_frame,point[2]+1,point[1]+1) || return roles
+    point=next.action["id"]==6 ? (next.action["x"],next.action["y"]) : nothing
+    visible=!isnothing(point) && checkbounds(Bool,first_frame,point[2]+1,point[1]+1)
+    clicked_only && !visible && return roles
+    if !clicked_only
+        !isnothing(prior) && !isnothing(entry) && !isnothing(regions.pattern) &&
+            prior.event["event_id"]==before_ref && entry.event["event_id"]==regions.event &&
+            prior.observation===prev && entry.observation===next || error("Partition needs its real receipt pair")
+    end
     for (i,change) in pairs(regions.topology)
         size(next.frames[i])==size(first_frame) || break
         isnothing(change) && continue
         change.status=="observed_overlap" || break
         isempty(change.splits) && isempty(change.merges) && continue
-        before=i==1 ? frame_regions(first_frame) : regions.frames[i-1]
+        before=i>1 ? regions.frames[i-1] : isnothing(previous_regions) ? frame_regions(first_frame) :
+            last(previous_regions.frames)
         after=regions.frames[i]
         for (side,parent,other,branches) in (("split",before,after,change.splits),("merge",after,before,change.merges))
-            label=parent.owner[point[2]+1,point[1]+1]
-            any(b->(side=="split" ? b.before : b.after)==label,branches) || continue
-            group=parent.groups[label]
-            template=shape_template(group)
-            x0,y0=anchor(group)
-            portions=Dict{Int,Vector{Pixel}}()
-            for (x,y,ink) in group
-                neighbor=other.owner[y+1,x+1]
-                part=first(other.groups[neighbor])[3]==ink ? neighbor : 0
-                push!(get!(Vector{Pixel},portions,part),(x-x0,y-y0))
-            end
-            parent_frame=side=="merge" ? next.frames[i] : i==1 ? first_frame : next.frames[i-1]
-            source=side=="split" && i==1 ? before_ref : regions.event
-            phase=side=="merge" ? i : i-1
-            pieces=[[(x+x0,y+y0,first(group)[3]) for (x,y) in part] for part in values(portions)]
-            interpretation=member_binding(parent_frame,pieces,source;phase)
-            !isnothing(interpretation) && interpretation.support==sort(group) || error("Unbound public partition")
-            grouping=semantic_hash(interpretation.grouping)
-            for members in values(portions)
-                ref="partition-role/"*semantic_hash([template,members])
-                witness=(;event=regions.event,before_ref,phase=i-1,side,point,grouping)
-                add_role_occurrences!(roles,ref,(;template,members,witness,reads=[before_ref,regions.event]))
+            for branch in branches
+                label=side=="split" ? branch.before : branch.after
+                clicked=visible && parent.owner[point[2]+1,point[1]+1]==label
+                clicked_only && !clicked && continue
+                group=parent.groups[label]
+                template=shape_template(group)
+                x0,y0=anchor(group)
+                portions=Dict{Int,Vector{Pixel}}()
+                for (x,y,ink) in group
+                    neighbor=other.owner[y+1,x+1]
+                    part=first(other.groups[neighbor])[3]==ink ? neighbor : 0
+                    push!(get!(Vector{Pixel},portions,part),(x-x0,y-y0))
+                end
+                count(!=(0),keys(portions))>=2 || error("Partition lost its common members")
+                parent_frame=side=="merge" ? next.frames[i] : i==1 ? first_frame : next.frames[i-1]
+                source=side=="split" && i==1 ? before_ref : regions.event
+                phase=side=="merge" ? i : i-1
+                pieces=[[(x+x0,y+y0,first(group)[3]) for (x,y) in part] for part in values(portions)]
+                interpretation=member_binding(parent_frame,pieces,source;phase)
+                !isnothing(interpretation) && interpretation.support==sort(group) || error("Unbound public partition")
+                grouping=semantic_hash(interpretation.grouping)
+                witness=(;event=regions.event,before_ref,phase=i-1,side,grouping)
+                if clicked
+                    witness=merge(witness,(;point))
+                end
+                if !clicked_only
+                    # The changed part, not an invented contact, locates the
+                    # parent in a non-click action or a remote response.
+                    points=[(x+x0,y+y0) for (x,y) in get(portions,0,Pixel[])]
+                    reading=read_effect_support(regions.pattern,prior,entry,points;from_phase=i-2,to_phase=i-1,role=grouping)
+                    isempty(reading.unknown) && !isempty(points) && length(reading.changed)==length(points) ||
+                        error("Unwitnessed component split or merge")
+                    locator=minimum(points)
+                    evidence=(;locator,changes=semantic_hash(reading.changed),writes=length(points),
+                        origin=clicked ? "contact" : isnothing(point) ? "command" : "remote")
+                    witness=merge(witness,(;evidence))
+                end
+                for members in values(portions)
+                    sort!(members)
+                    ref="partition-role/"*semantic_hash([template,members])
+                    add_role_occurrences!(roles,ref,(;template,members,witness,reads=[before_ref,regions.event]))
+                end
             end
         end
     end
     return roles
+end
+
+clicked_partition_roles(prev,next,regions,before_ref)=
+    partition_role_candidates(prev,next,regions,before_ref;clicked_only=true)
+
+function partition_role_receipt(roles)
+    groups=Dict{String,NamedTuple}()
+    for ref in sort!(collect(keys(roles))), row in role_occurrences(roles[ref])
+        key=semantic_hash(row.witness)
+        group=get!(()->(;row.witness,members=String[]),groups,key)
+        push!(group.members,ref)
+    end
+    return [groups[k] for k in sort!(collect(keys(groups)))]
 end
 
 # The predecessor link is durable even across a reset or a scene boundary.

@@ -346,7 +346,7 @@ def forecast(history, before, screen, command, *, route=True, contacts=True, com
             parts.append(dict(kind="same_image", mode="hold", writes=[]))
     extra = clocks.extend(parts, history, screen, command, spatial=version >= 4, integral=version >= 7,
                           rank_duration=rank_duration,
-                          legacy_scope=version < 42 or not domains or bool(rows)) if version >= 2 else {}
+                          legacy_scope=version < 42 or not domains or bool(rows), exact=version >= 48) if version >= 2 else {}
     if version >= 3:
         composite.extend(parts, history, screen, command)
     if version >= 5 and (sources := permutations.extend(
@@ -455,7 +455,7 @@ class OperatorAudit:
         key = "response_operator"
         version = session.get(key+"_version")
         if key+"_version" in session:
-            require(type(version) is int and 1 <= version <= 47, "Invalid response operator version")
+            require(type(version) is int and 1 <= version <= 48, "Invalid response operator version")
         required = version is not None and "query_batch" in decision and not decision["query_batch"]["transfer"]
         require((key in decision) == required and (key in check) == required, "Missing or unbound response operator")
         if version is None or self.history and self.history[-1][0] != event["before_ref"]:

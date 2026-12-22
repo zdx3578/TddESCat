@@ -90,8 +90,25 @@ def predict_clocks(history, screen, *, integral=False, rank_duration=False):
     return predicted
 
 
-def only_clocks(row, clocks):
+def only_clocks(row, clocks, *, exact=True):
     _, _, a, b = row
+    if exact:
+        expected = set()
+        for p in clocks:
+            k = p["edge"]
+            key = face(p["box"], k)
+            if key not in a.faces or key not in b.faces:
+                return False
+            start, end = a.faces[key], b.faces[key]
+            axis = 2 if k <= 2 else 3
+            n, color = b.ticks.get(key, (0, p["color"]))
+            if color != p["color"] or start[axis] - end[axis] != n:
+                return False
+            x, y, w, h = section(start, k, n)
+            expected.update((i, j, start[-1], color) for i in range(x, x+w) for j in range(y, y+h))
+        observed = {(x, y, old, new) for y, pair in enumerate(zip(a.pixels, b.pixels, strict=True))
+                    for x, (old, new) in enumerate(zip(*pair, strict=True)) if old != new}
+        return expected == observed
     covered = 0
     for p in clocks:
         k = p["edge"]
@@ -139,7 +156,7 @@ def phase_prediction(history, screen, command, *, spatial=False):
 
 
 def extend(parts, history, screen, command, *, spatial=False, integral=False, rank_duration=False,
-           legacy_scope=True):
+           legacy_scope=True, exact=True):
     if not 1 <= command[0] <= 6:
         return dict(scope=[], phase=None)
     for _, _, a, b in history:
@@ -155,7 +172,7 @@ def extend(parts, history, screen, command, *, spatial=False, integral=False, ra
         scope = phase["sources"]
     if legacy_scope and not parts and clocks and command[0] == 6:
         clicks = [r for r in history if r[1][0] == 6]
-        if len({r[1] for r in clicks}) >= 2 and all(only_clocks(r, clocks) for r in clicks):
+        if len({r[1] for r in clicks}) >= 2 and all(only_clocks(r, clocks, exact=exact) for r in clicks):
             scope = [r[0] for r in clicks]
     parts.extend(clocks)
     return dict(scope=scope, phase=phase)

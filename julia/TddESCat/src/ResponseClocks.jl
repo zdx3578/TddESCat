@@ -130,14 +130,24 @@ function forecast_clocks(rows,frame,screen;rank_duration=true)
 end
 
 function clock_only(row,clocks)
-    covered=0
+    covered=Set{ResponseWrite}()
     for p in clocks
         face=response_face(p.box,p.edge)
+        prior=get(row.left.faces,face,nothing)
+        current=get(row.right.faces,face,nothing)
+        (isnothing(prior) || isnothing(current)) && return false
         n,c=get(row.ticks,face,(0,p.color))
-        c==p.color || return false
-        covered+=n*p.box[p.edge<=2 ? 4 : 3]
+        axis=p.edge<=2 ? 3 : 4
+        c==p.color && prior[axis]-current[axis]==n || return false
+        n==0 && continue
+        x,y,w,h=strip_box(prior,p.edge,n)
+        for u in x:x+w-1, v in y:y+h-1
+            push!(covered,(u,v,prior[5],c))
+        end
     end
-    return row.changes==covered
+    # Overlapping strips can describe one physical write. Counting their
+    # areas would also hide an unrelated edit of exactly the overlap area.
+    return row.changes==length(covered) && all(in(covered),row.edits)
 end
 
 # Bind a transient response to the *entire* unchanged input, including

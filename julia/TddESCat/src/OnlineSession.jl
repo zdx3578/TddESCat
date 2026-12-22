@@ -584,10 +584,15 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
     click_domain=get(decision_record,"click_binding_domain",nothing)
     click_trace=isnothing(click_domain) || item.action["id"]!=6 ? nothing :
         settle_click_binding(click_domain,entry,resulting,boundary;before_regions,after_regions)
-    if !frozen && resulting.observation.action["id"]==6
-        roles=clicked_partition_roles(entry.observation,resulting.observation,after_regions,entry.event["event_id"])
-        admit_partition_roles!(knowledge,roles,store_path(store,"publication"))
+    partitioned=!frozen && get(decision_record,"phase_partition_version",0)==1
+    partitions=if partitioned
+        partition_role_candidates(entry.observation,resulting.observation,after_regions,entry.event["event_id"];
+            previous_regions=before_regions,prior=entry,entry=resulting,
+            isolated=!isnothing(get(ticket,:cognitive_independence,nothing)))
+    elseif !frozen && resulting.observation.action["id"]==6
+        clicked_partition_roles(entry.observation,resulting.observation,after_regions,entry.event["event_id"])
     end
+    isnothing(partitions) || admit_partition_roles!(knowledge,partitions,store_path(store,"publication"))
     after_groups = last(after_regions.frames).groups
     effects = observed_effects(entry,resulting;meters=measurement,before_regions,after_regions)
     contracts=get(arbitration,:contracts,())
@@ -743,7 +748,7 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
             relation_proposal;groups=decision.groups,after_groups,after_regions,context_obligation,scientific,
             confirmation_group=isnothing(confirmation_feedback) ? nothing : confirmation_feedback.origin,
             role_binding_contracts=[c for c in arbitration.contracts if hasproperty(c,:role_binding_probe)],learning_changes,
-            click_trace,endpoint_view,progress_entry=ref->experiment_entry(store,experiment_event(store,ref)))
+            click_trace,endpoint_view,partitions,progress_entry=ref->experiment_entry(store,experiment_event(store,ref)))
         settlement_phase!("construction_consumers")
         construction_sources=register_construction_source!(knowledge,observation,entry,resulting,effects,contracts;endpoint_view)
         isempty(construction_sources) || (observation=merge(observation,(;construction_sources)))
@@ -1502,6 +1507,7 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
         construction_request=get(decision_record,"window_construction_request",nothing)
         check_record["window_comparisons"]=compare_window_requests(request,construction_request,check_record)
     end
+    partitioned && (check_record["phase_partitions"]=partition_role_receipt(partitions))
     if get(decision_record,"scoped_use_version",0)>=2
         check_record["scoped_settlement"]=settle_scoped_uses!(knowledge,decision_record,contracts,
             claims,query_checks,event,confirmations.seen,service_result,control_answers_by_question,
@@ -1849,7 +1855,7 @@ const DISPATCH_SELECTORS=(
     "source_capability_version","origin_derivations_version","count_expression_reads_version",
     "spatial_replication_version","control_object_proof_version","history_input_carrier_version",
     "history_projection_version","receipt_endpoint_reuse_version","dispatch_registration_version")
-const LEARNING_SELECTORS=("recursive_discovery_version","control_components_version",
+const LEARNING_SELECTORS=("phase_partition_version","recursive_discovery_version","control_components_version",
     "coverage_predecessor_version","action_domain_coverage_version","family_audit_version")
 
 function register_dispatch!(record,session,frozen;unfinished=nothing)
