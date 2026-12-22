@@ -254,7 +254,7 @@ class ObservationAudit:
         version = session.get("unclaimed_version", 0)
         offers = (decision.get("task_arbitration") or {}).get("candidates", ())
         contracts = decision.get("question_contracts", ())
-        if (type(version) is not int or version not in (0, 1, 2, 3, 4, 5)
+        if (type(version) is not int or version not in (0, 1, 2, 3, 4, 5, 6)
                 or type(decision.get("unclaimed_version", 0)) is not int
                 or decision.get("unclaimed_version", 0) != version):
             raise ValueError("Invalid observation protocol")
@@ -324,5 +324,6 @@ class ObservationAudit:
         if digest(expected_record) != digest(check.get("unclaimed")):
             raise ValueError("Changed or missing public observation or answer")
         if version >= 5:
+            self.members.revise = version >= 6
             self.members.verify(decision, prediction, check, event, prior, response)
         self.stats["offers"] += len(expected)

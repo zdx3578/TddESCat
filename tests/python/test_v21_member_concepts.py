@@ -5,7 +5,7 @@ import os
 from pathlib import Path
 import unittest
 
-from scripts.v21_member_concepts import MemberAudit
+from scripts.v21_member_concepts import MemberAudit, areas, revise_member
 from scripts.v21_scoped_claims import digest
 from tests.bench.v21_domain_matrix import confirmed
 
@@ -59,13 +59,51 @@ class Membership(unittest.TestCase):
         self.assertEqual(wrong["retired"][0]["definition"], lesson["definition"])
         self.assertIsNone(audit.prepare(after, "e3", dict(id=1), False)["forecast"])
 
+    def test_full_reopening_audit_with_single_column_and_source_removal(self):
+        audit = MemberAudit(revise=True)
+        audit.groups["e1"] = "g1"
+        screens = [frame(0), frame(1), frame(2), frame(2), frame(2, action=2), frame(3)]
+        for i, s in enumerate(screens):
+            s["frame"][-1][0][0] = 5 if i != 2 else 4
+        for i in range(2, 6):
+            e = step(i, 2 if i == 5 else 1)
+            ticket = audit.prepare(screens[i-2], e["before_ref"], e["action"], False)
+            audit.settle(ticket, e, screens[i-2], screens[i-1], f"g{i}", ())
+        original = deepcopy(audit)
+        ticket = audit.prepare(screens[4], "e5", dict(id=1), False)
+        reading = ticket["forecast"]
+        case, = reading["reopenings"]
+        self.assertEqual(case["columns"], [dict(ink=5, area=1, actual=1)])
+        key = case["definition"]
+        inputs = (audit.examples[key], audit.failures[key], audit.counts, audit.groups, areas(screens[4]["frame"][-1]))
+        self.assertEqual(revise_member(*inputs, omit=(5,))["status"], "inseparable")
+        self.assertEqual(revise_member(inputs[0][1:], *inputs[1:])["status"], "insufficient_groups")
+        self.assertEqual(revise_member(*inputs), case)
+        e = step(6)
+        paid = audit.settle(ticket, e, screens[4], screens[5], "g6", ())
+        self.assertEqual(paid["answers"][0]["groups"], ["outside_revision"])
+        check = dict(coverage=dict(confirmation_group="g6"), member_concepts=paid)
+        d = dict(member_forecast=reading)
+        prediction = dict(predicted_values=deepcopy(d), event_reads=["e1", "e2", "e3", "e4"])
+        for ref in prediction["event_reads"]:
+            short = deepcopy(prediction)
+            short["event_reads"].remove(ref)
+            with self.assertRaisesRegex(ValueError, "Missing member sources"):
+                deepcopy(original).verify(d, short, check, e, screens[4], screens[5])
+        forged = deepcopy(d)
+        forged["member_forecast"]["reopenings"][0]["columns"][0]["actual"] = 0
+        with self.assertRaisesRegex(ValueError, "pre-dispatch"):
+            deepcopy(original).verify(forged, dict(prediction, predicted_values=forged), check, e, screens[4], screens[5])
+        original.verify(d, prediction, check, e, screens[4], screens[5])
+        self.assertEqual(original.stats["member_revision_outside_supported"], 1)
+
     @unittest.skipUnless(os.getenv("TDDE_MEMBER_ORIGINALS"), "Julia projection on paid public prefixes")
     def test_every_original_projection_and_group(self):
         paths = os.environ["TDDE_MEMBER_ORIGINALS"].split(os.pathsep)
         original = json.loads(Path(os.environ["TDDE_MEMBER_REPORT"]).read_bytes())
         seen = set()
         for path, ledger in zip(paths, original, strict=True):
-            audit = MemberAudit()
+            audit = MemberAudit(revise=os.environ.get("TDDE_MEMBER_REVISE") == "1")
             rows = iter(ledger["rows"])
             for _, _, e, prior, response, d, check in confirmed(Path(path), 120):
                 if not d:

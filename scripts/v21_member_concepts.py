@@ -117,7 +117,8 @@ def evaluate(frame, supports, active, known, prior, action, domain):
         if set(part["members"]) & known:
             already.append(at)
             continue
-        proofs = [{k: r[k] for k in ("id", "definition", "before", "event", "groups")} for r, _ in candidates]
+        proofs = [{k: r[k] for k in ("id", "definition", "before", "event", "groups", "revision") if k in r}
+                  for r, _ in candidates]
         key = digest([prior, action, at, part, proofs])
         pending.append(dict(reader=key, parent=at, partition=part, proofs=proofs, model=head["model"]))
         comparable[key] = cells, selected
@@ -130,10 +131,53 @@ def rank(row):
     return None in row["groups"], len(set(row["groups"])) < 2, row["sequence"], row["id"]
 
 
+def areas(frame):
+    return Counter(pixel for line in frame for pixel in line)
+
+
+def revise_member(positive, negative, counts, groups, current, *, omit=()):
+    """Enumerate all measured one-column separators without using producer choices."""
+    def source(row):
+        return dict(id=row["id"], before=row["before"], event=row["event"],
+                    groups=[groups.get(row["before"]), groups[row["event"]]])
+
+    support = [r for r in positive if None not in source(r)["groups"]]
+    if not support:
+        return None
+    sources = [source(r) for r in sorted(support, key=lambda r: r["id"])]
+    failures = [source(r) for r in sorted(negative, key=lambda r: r["id"])]
+    complete = len({r["groups"][-1] for r in sources})
+    columns = []
+    model = support[0]["model"]
+    if complete > 1:
+        inks = set.intersection(*(set(counts[p["event"]]) for p in support))
+        for ink in sorted(inks - {model["ink"], model["target"], *omit}):
+            values = {counts[p["event"]][ink] for p in sources}
+            if len(values) == 1 and not any(counts[p["event"]][ink] in values for p in failures):
+                columns.append(dict(ink=ink, area=values.pop(), actual=current[ink]))
+    decisions = {r["area"] == r["actual"] for r in columns}
+    status = ("insufficient_groups" if complete < 2 else "inseparable" if not columns
+              else "reopened" if decisions == {True} else "excluded" if decisions == {False} else "ambiguous")
+    return dict(definition=positive[0]["definition"], sources=sources, failures=failures,
+                distinct=complete, columns=columns, status=status)
+
+
+def revision_group(forecast, proof, pair):
+    study, = [s for s in forecast["reopenings"] if s["definition"] == proof["definition"]]
+    require(study["status"] == "reopened" and digest(study) == proof["revision"], "Changed member study")
+    origins = {g for s in study["sources"] + study["failures"] for g in s["groups"]}
+    if None in origins or None in pair:
+        return "missing_group"
+    return "outside_revision" if len(set(pair)) == 2 and origins.isdisjoint(pair) else "shared_group"
+
+
 class MemberAudit:
     """Maintain the earliest complete live proof and independently account for each disproof."""
 
-    def __init__(self):
+    def __init__(self, *, revise=False):
+        self.revise = revise
+        self.examples, self.failures = defaultdict(list), defaultdict(list)
+        self.counts = {}
         self.known = set()
         self.catalog = defaultdict(dict)
         self.retired = set()
@@ -147,11 +191,24 @@ class MemberAudit:
         active = [p for k, p in self.catalog.get(domain, {}).items() if k not in self.retired]
         forecast, bound = None, {}
         supports = None
-        if (active and not isolated and action["id"] in range(1, 7) and prior["action_input"]["id"] != 7
+        if (not isolated and action["id"] in range(1, 7) and prior["action_input"]["id"] != 7
                 and prior["state"] == "NOT_FINISHED"):
             frame = prior["frame"][-1]
-            supports = components(frame)
-            forecast, bound = evaluate(frame, supports, active, self.known, before, action, domain)
+            studies = []
+            if self.revise and (names := self.retired.intersection(self.catalog.get(domain, {}))):
+                current = areas(frame)
+                for name in sorted(names):
+                    study = revise_member(self.examples[name], self.failures[name], self.counts, self.groups, current)
+                    if study is None:
+                        continue
+                    studies.append(study)
+                    if study["status"] == "reopened":
+                        active.append(dict(self.catalog[domain][name], revision=digest(study)))
+            if active or studies:
+                supports = components(frame)
+                forecast, bound = evaluate(frame, supports, active, self.known, before, action, domain)
+                if studies:
+                    forecast["reopenings"] = studies
         return dict(forecast=forecast, bound=bound, epoch=epoch, domain=domain,
                     supports=supports, isolated=isolated, action=action, before=before)
 
@@ -184,23 +241,38 @@ class MemberAudit:
             origins = []
             for p in row["proofs"]:
                 roots = [*p["groups"], self.groups.get(before), group]
-                origins.append("missing_group" if None in roots else
-                               "four_groups" if len(set(roots)) == 4 else "shared_group")
+                if "revision" in p:
+                    origins.append(revision_group(forecast, p, roots[-2:]))
+                else:
+                    origins.append("missing_group" if None in roots else
+                                   "four_groups" if len(set(roots)) == 4 else "shared_group")
                 if status == "refuted":
                     self.retired.add(p["definition"])
                     identifier = "member-retirement/" + digest([ref, key, p["definition"]])
                     retired.append(dict(id=identifier, definition=p["definition"], proof=p["id"],
                                         event=ref, before=before, reader=key))
-            independent = continuous and "four_groups" in origins
+            independent = continuous and ("four_groups" in origins or "outside_revision" in origins)
             answers.append(dict(reader=key, parent=row["parent"], result=status, losses=losses,
                                 groups=origins, independent=independent))
             self.stats["member_"+status] += 1
-            if independent:
+            if continuous and "four_groups" in origins:
                 self.stats["member_four_groups_"+status] += 1
+            if continuous and "outside_revision" in origins:
+                self.stats["member_revision_outside_"+status] += 1
+            if any("revision" in p for p in row["proofs"]):
+                self.stats["member_revision_read_"+status] += 1
         mixed, records = 0, []
         if continuous:
             supports = ticket["supports"] if ticket["supports"] is not None else components(frame)
             mixed, records = learn(prior, response, event, ticket["domain"], self.groups, supports)
+        if self.revise and (records or retired):
+            self.counts[ref] = areas(frame)
+            for row in retired:
+                self.failures[row["definition"]].append(row)
+            for row in records:
+                self.examples[row["definition"]].append(row)
+        for study in (forecast or {}).get("reopenings", ()):
+            self.stats["member_revision_"+study["status"]] += 1
         for row in records:
             name = row["definition"]
             active = self.catalog[ticket["domain"]]
@@ -225,6 +297,8 @@ class MemberAudit:
                     "Changed pre-dispatch member forecast")
         source_events = {p[k] for r in (expected or {}).get("readings", ())
                          for p in r["proofs"] for k in ("before", "event")}
+        source_events.update(p[k] for s in (expected or {}).get("reopenings", ())
+                             for p in s["sources"] + s["failures"] for k in ("before", "event"))
         require(source_events <= set((prediction or {}).get("event_reads", ())), "Missing member sources")
         result = self.settle(ticket, event, prior, after, check["coverage"]["confirmation_group"],
                              check.get("phase_partitions", ()))

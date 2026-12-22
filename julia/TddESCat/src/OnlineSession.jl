@@ -1542,7 +1542,8 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
         if get(decision_record,"unclaimed_version",0)>=5
             check_record["member_concepts"]=settle_members!(knowledge.dependencies,obs,resulting.observation,
                 event,confirmations.seen,get(decision_record,"member_forecast",nothing);
-                isolated=haskey(decision_record,"isolated_probe"),parts=last(before_regions.frames))
+                isolated=haskey(decision_record,"isolated_probe"),parts=last(before_regions.frames),
+                revise=get(decision_record,"unclaimed_version",0)>=6)
             mark_cognitive_write!(:knowledge)
             mark_cognitive_write!(:relations)
         end
@@ -2043,13 +2044,13 @@ end
 
 # The sealed arbitration is the sole contract owner in a compact ticket.
 # Both restored and ordinary dispatch must use the same checked objects.
-function check_dispatch_permissions(index,ticket,action,before)
+function check_dispatch_permissions(index,ticket,action,before;obs=nothing,known=())
     arbitration=ticket.arbitration
     check_served_contracts(arbitration.served,arbitration.contracts,action,before)
     record=ticket.decision_record
     get(record,"scoped_use_version",0)>=2 && check_scoped_permission(index,record,arbitration.contracts)
     get(record,"unclaimed_version",0)>=4 && check_role_permissions(index,arbitration.contracts)
-    check_member_permissions(index,record,action,before)
+    check_member_permissions(index,record,action,before;obs,known)
     return nothing
 end
 
@@ -2075,7 +2076,8 @@ function dispatch_cognitive_action!(rec,entry,state,ticket,prediction,config,res
             rebound_refinement_version=get(ticket,:rebound_refinement_version,0)) &&
             error("An isolated action would interrupt a continuation")
     end
-    check_dispatch_permissions(state.knowledge.dependencies,ticket,action,entry.event["event_id"])
+    check_dispatch_permissions(state.knowledge.dependencies,ticket,action,entry.event["event_id"];
+        obs=entry.observation,known=keys(state.knowledge.role_language))
     offer=get(ticket.decision_record,"goal_offer",nothing)
     if !isnothing(offer) && !isnothing(offer.offer) && get(ticket.decision_record,"scoped_use_version",0)>=3
         offer.link.event==rec.before_ref && isnothing(blocked_goal_reason(state.knowledge.dependencies,rec.before_ref)) ||

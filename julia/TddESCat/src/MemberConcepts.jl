@@ -116,12 +116,22 @@ function member_partition(frame,cells,mask,before)
     return (;members=names,grouping=semantic_hash(bound.grouping),size=length(cells),selected=count(mask))
 end
 
-function member_forecast(index,known,obs,before,action;isolated=false,parts=nothing)
+function member_forecast(index,known,obs,before,action;isolated=false,parts=nothing,revise=false,omit=())
     (isolated || action["id"] ∉ 1:6 || obs.action["id"]==7 || obs.state!="NOT_FINISHED") && return nothing
     scope=member_context(index,obs,before,action)
     active=member_candidates(index,scope.space,action["id"])
-    isempty(active) && return nothing
     frame=last(obs.frames)
+    studies=NamedTuple[]
+    if revise
+        function current_areas()
+            isnothing(parts) && (parts=color_components(frame))
+            return member_areas(parts)
+        end
+        changes=member_revisions(index,scope.space,action["id"],current_areas;omit)
+        studies=changes.studies
+        active=NamedTuple[active;changes.revised]
+    end
+    isempty(active) && isempty(studies) && return nothing
     isnothing(parts) && (parts=color_components(frame))
     wanted=Dict{Tuple,Vector{NamedTuple}}()
     directions=Dict{Int,Set{Int}}()
@@ -163,16 +173,23 @@ function member_forecast(index,known,obs,before,action;isolated=false,parts=noth
             push!(known_parents,parent)
             continue
         end
-        proofs=[(;r.id,r.definition,r.before,r.event,r.groups) for (;r) in candidates]
+        proofs=[member_proof(r) for (;r) in candidates]
         reader=semantic_hash([before,action,parent,partition,proofs])
         push!(readings,(;reader,parent,partition,proofs,model=head.r.model))
     end
     sort!(readings;by=r->r.parent)
-    return (;before,action,scope.domain,active=length(active),readings,unmatched,
+    result=(;before,action,scope.domain,active=length(active),readings,unmatched,
         conflicts=sort!(conflicts),known=sort!(known_parents))
+    return isempty(studies) ? result : merge(result,(;reopenings=studies))
 end
 
-member_reads(forecast)=sort!(unique!(String[ref for r in forecast.readings for p in r.proofs for ref in (p.before,p.event)]))
+function member_reads(forecast)
+    refs=String[ref for r in forecast.readings for p in r.proofs for ref in (p.before,p.event)]
+    for study in get(forecast,:reopenings,()), pair in (study.sources,study.failures), p in pair
+        push!(refs,p.before,p.event)
+    end
+    return sort!(unique!(refs))
+end
 
 function member_independence(proof,groups,before,event)
     roots=[proof.groups;get(groups,before,nothing);get(groups,event,nothing)]
@@ -209,14 +226,14 @@ function member_answers(forecast,before,after,event,groups,continuous;parts=noth
             losses=(;computed,held,whole)
             result=iszero(computed) ? "supported" : "refuted"
         end
-        groups_read=[member_independence(p,groups,forecast.before,event["event_id"]) for p in r.proofs]
+        groups_read=[member_revision_independence(forecast,p,groups,forecast.before,event["event_id"]) for p in r.proofs]
         push!(answers,(;r.reader,r.parent,result,losses,groups=groups_read,
-            independent=continuous && "four_groups" in groups_read))
+            independent=continuous && any(x->x in ("four_groups","outside_revision"),groups_read)))
     end
     return answers
 end
 
-function settle_members!(index,before,after,event,groups,forecast;isolated=false,parts=nothing)
+function settle_members!(index,before,after,event,groups,forecast;isolated=false,parts=nothing,revise=false)
     prior,ref=event["before_ref"],event["event_id"]
     action=event["action"]
     event["completion"]=="confirmed" && action==after.action && prior!=ref || error("Unpaid member reading")
@@ -225,7 +242,8 @@ function settle_members!(index,before,after,event,groups,forecast;isolated=false
         previous=cursor.origin
         if previous.event==ref
             previous.root==scoped_event_root(event) && previous.frozen==semantic_hash(forecast) &&
-                previous.isolated==isolated || error("Changed member receipt during replay")
+                previous.isolated==isolated && get(previous,:revise,false)==revise ||
+                error("Changed member receipt during replay")
             return previous.result
         end
         previous.sequence<event["sequence"] || error("Out of order member settlement")
@@ -238,6 +256,12 @@ function settle_members!(index,before,after,event,groups,forecast;isolated=false
         parts=color_components(last(before.frames))
     end
     if !isnothing(forecast)
+        !hasproperty(forecast,:reopenings) || revise || error("Unversioned member revision")
+        if hasproperty(forecast,:reopenings)
+            fresh=member_revisions(index,scope.space,action["id"],()->member_areas(
+                isnothing(parts) ? color_components(last(before.frames)) : parts))
+            fresh.studies==forecast.reopenings || error("Member revision lost its original evidence")
+        end
         forecast.domain==scope.domain || error("Member concept crossed an observation boundary")
         for r in forecast.readings, p in r.proofs
             owner=index.owners[p.id]
@@ -268,14 +292,26 @@ function settle_members!(index,before,after,event,groups,forecast;isolated=false
     for fact in learned.records
         register_consumer!(index,fact.id,(;kind=:member_example,fact);reads=[prior,ref],watches=[watch])
     end
+    if revise && (!isempty(learned.records) || !isempty(retired))
+        remember_member_areas!(index,parts,prior,ref,groups)
+    end
     epoch=continuous ? scope.epoch : ref
     result=(;answers,learned.mixed,learned.records,retired)
-    register_consumer!(index,MEMBER_CURSOR,(;kind=:member_cursor,event=ref,epoch,sequence=event["sequence"],
-        root=scoped_event_root(event),isolated,frozen=semantic_hash(forecast),result))
+    origin=(;kind=:member_cursor,event=ref,epoch,sequence=event["sequence"],
+        root=scoped_event_root(event),isolated,frozen=semantic_hash(forecast),result)
+    register_consumer!(index,MEMBER_CURSOR,revise ? merge(origin,(;revise)) : origin)
     return result
 end
 
-function check_member_permissions(index,record,action,before)
+function check_member_permissions(index,record,action,before;obs=nothing,known=(),parts=nothing)
+    if get(record,"unclaimed_version",0)>=6
+        isnothing(obs) && error("Missing live frame for member revision")
+        actual=member_forecast(index,known,obs,before,action;
+            isolated=haskey(record,"isolated_probe"),parts,revise=true)
+        haskey(record,"member_forecast")==!isnothing(actual) &&
+            actual==get(record,"member_forecast",nothing) || error("Changed member revision at dispatch")
+        return nothing
+    end
     haskey(record,"member_forecast") || return nothing
     forecast=record["member_forecast"]
     get(record,"unclaimed_version",0)>=5 && !haskey(record,"isolated_probe") &&
@@ -301,12 +337,13 @@ member_history()=(;index=DependencyIndex(),known=Set{String}(),groups=Dict{Strin
 
 function verify_member_record!(history,before,after,event,decision,recorded)
     isolated=haskey(decision,"isolated_probe")
-    forecast=member_forecast(history.index,history.known,before,event["before_ref"],event["action"];isolated)
+    revise=get(decision,"unclaimed_version",0)>=6
+    forecast=member_forecast(history.index,history.known,before,event["before_ref"],event["action"];isolated,revise)
     haskey(decision,"member_forecast")==!isnothing(forecast) &&
         semantic_hash(get(decision,"member_forecast",nothing))==semantic_hash(forecast) ||
         error("Member projection differs from its paid prefix")
     history.groups[event["event_id"]]=recorded["coverage"]["confirmation_group"]
-    result=settle_members!(history.index,before,after,event,history.groups,forecast;isolated)
+    result=settle_members!(history.index,before,after,event,history.groups,forecast;isolated,revise)
     semantic_hash(result)==semantic_hash(recorded["member_concepts"]) ||
         error("Changed original member effect or proof")
     for row in get(recorded,"phase_partitions",())
@@ -324,7 +361,7 @@ function verify_member_index(index,history)
             error("Missing member proof, reverse read or interest")
     end
     for (id,entry) in index.owners
-        get(entry.origin,:kind,nothing) in (:member_cursor,:member_example,:member_retirement) || continue
+        get(entry.origin,:kind,nothing) in (:member_cursor,:member_example,:member_retirement,:member_area) || continue
         id in required || error("Injected member evidence in restored knowledge")
     end
     return nothing

@@ -2,7 +2,7 @@
 # A projection on a prior build is never a dispatch or a control permission.
 include(joinpath(@__DIR__,"..","julia","audit_partial_public_queries.jl"))
 
-function member_prefix(public,limit)
+function member_prefix(public,limit;revise=false,challenge=nothing)
     game=pinned_source(public)
     prev=forecast=nothing
     index=T.DependencyIndex()
@@ -12,7 +12,10 @@ function member_prefix(public,limit)
     function prepare(q)
         forecast=nothing
         q.action["id"]==0 && return
-        forecast=T.member_forecast(index,known,prev,q.before,q.action)
+        forecast=T.member_forecast(index,known,prev,q.before,q.action;revise)
+        if !isnothing(challenge) && !isnothing(forecast) && hasproperty(forecast,:reopenings)
+            challenge(index,known,prev,q.before,q.action,forecast)
+        end
     end
     each_receipt(public,limit;before_action=prepare) do entry
         obs=entry.observation
@@ -22,7 +25,7 @@ function member_prefix(public,limit)
             check=T.read_json(joinpath(public,"checks",event["command_ref"]*".json"))
             check["event_ref"]==event["event_id"] || error("Not the paid check")
             groups[event["event_id"]]=check["coverage"]["confirmation_group"]
-            receipt=T.settle_members!(index,prev,obs,event,groups,forecast)
+            receipt=T.settle_members!(index,prev,obs,event,groups,forecast;revise)
             for row in get(check,"phase_partitions",())
                 union!(known,row["members"])
             end
@@ -36,7 +39,9 @@ end
 function replay_members(args)
     file,limit,paths=args[1],parse(Int,args[2]),args[3:end]
     isfile(file) && error("Preserve original report")
-    results=[member_prefix(path,limit) for path in paths]
+    revise=first(paths)=="--revise"
+    revise && popfirst!(paths)
+    results=[member_prefix(path,limit;revise) for path in paths]
     for r in results
         paid=[a for x in r.rows for a in x.receipt.answers]
         println((game=r.game,actions=length(r.rows),mixed=sum(x.receipt.mixed for x in r.rows),
