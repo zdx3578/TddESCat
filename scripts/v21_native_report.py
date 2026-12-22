@@ -202,11 +202,21 @@ def goal_settlements(trace, scoped, control):
                     "Settlement credited another purpose")
             resolved.add(old["id"])
             outcomes[payment["result"]] += 1
+    interruptions = scoped.get("goal_interruptions", ())
+    for boundary in interruptions:
+        require(requests[boundary["previous"]]["id"] == boundary["request"] and boundary["result"] == "interrupted",
+                "Reset interrupted a different goal")
+        for change in boundary["resolutions"]:
+            old = requests[change["event"]]
+            require(old["id"] == change["request"] and old["id"] not in resolved and old["edges"]
+                    and not change["independent"] and not change["stop"], "A reset awarded a control use")
+            resolved.add(old["id"])
+            outcomes["interrupted"] += 1
     waiting = [r["id"] for r in requests.values() if r["edges"] and r["id"] not in resolved]
     actual = [r for r in control["receipts"] if "goal_outcome" in r]
     require(len(actual) == len(waiting) + len(resolved), "Adopted services do not match the pending control ledger")
     return dict(requests=len(requests), validation=sum(r["purpose"] == "control_validation" for r in requests.values()),
-                outstanding=len(scoped["outstanding"]), payments=Counter(r["result"] for r in payments.values()),
+                outstanding=len(scoped["outstanding"]), interrupted=len(interruptions), payments=Counter(r["result"] for r in payments.values()),
                 control_outcomes=outcomes, waiting=waiting,
                 independently_supported=sum(r["independent_adoption"] for r in actual),
                 independently_refuted=sum(r["independent_refutation"] for r in actual))

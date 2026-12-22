@@ -4,7 +4,7 @@
 module OnlineDriver
 Base.Experimental.@compiler_options infer=false optimize=0
 
-using ..TddESCat: register_dispatch!, read_repaint_precedent, click_withdrawal, cognitive_run_protocol, cognitive_run_record
+using ..TddESCat: blocked_goal_reason, register_dispatch!, read_repaint_precedent, click_withdrawal, cognitive_run_protocol, cognitive_run_record
 using ..TddESCat: project_operator, projection_modifier, regulate_operator, ProjectionCache
 using ..TddESCat: OperatorMonitor, paired_operator_judgment, primitive_experiments, bind_operator_probes!, OPERATOR_MONITOR_VERSION
 using ..TddESCat: bind_slot_probes!, SLOT_PROBE_VERSION, bind_pulse_probes!, bind_guide_probes!, PERMUTATION_PLAN_VERSION
@@ -575,7 +575,9 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
                 capabilities=action_comparison_version==3 && !composing ? capabilities : nothing,
                 all_levels=effect_preparation_version>=5) : PublicPreparation[]
         public_goal_bindings=if bind_public_goals
-            bind_public_goal_commands!(decision,shared_goals,goal_pending,obs.available_actions,rec.before_ref)
+            pending_binding=hasproperty(goal_pending,:link) &&
+                !isnothing(blocked_goal_reason(knowledge.dependencies,rec.before_ref)) ? nothing : goal_pending
+            bind_public_goal_commands!(decision,shared_goals,pending_binding,obs.available_actions,rec.before_ref)
         end
         remaining = remaining_public_actions(rec)
         effect_routes=if effect_route_planning

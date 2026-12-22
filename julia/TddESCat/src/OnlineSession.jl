@@ -1712,6 +1712,7 @@ Base.@nospecializeinfer function settle_cognitive_reset!(store,entry,reset_entry
     event,obs = reset_entry.event,entry.observation
     ticket.before == entry.event["event_id"] == event["before_ref"] && event["action"]["id"] == 0 ||
         error("Reset settlement lost its public predecessor")
+    interruption=frozen ? nothing : interrupt_scoped_goal!(knowledge,event,goal_pending)
     frozen || close_history_protocols_at_boundary!(responses,store,event)
     (;failed,retry) = ticket
     limits = mechanism_limits(config)
@@ -1754,7 +1755,8 @@ Base.@nospecializeinfer function settle_cognitive_reset!(store,entry,reset_entry
     spatial_origin = reset_context
     begin_relation_attempt!(relations,retry;observation=reset_entry.observation)
     isnothing(exploration_frontier) || (exploration_frontier.route = nothing)
-    atomic_json(store_path(store,"attempts",event["command_ref"] * ".json"),(;
+    boundary=isnothing(interruption) ? (;) : (goal_interruption=interruption,)
+    atomic_json(store_path(store,"attempts",event["command_ref"] * ".json"),(;boundary...,
         event=event["event_id"],prior=event["before_ref"],attempt=relations.attempt,revision=relations.restart,
         previous_level=obs.levels_completed,level=reset_entry.observation.levels_completed,
         confirmed_step_recoveries=(;programs=program_recoveries,policies=policy_recoveries),
@@ -2041,8 +2043,8 @@ function dispatch_cognitive_action!(rec,entry,state,ticket,prediction,config,res
     get(ticket.decision_record,"scoped_use_version",0)>=2 &&
         check_scoped_permission(state.knowledge.dependencies,ticket.decision_record)
     offer=get(ticket.decision_record,"goal_offer",nothing)
-    if !isnothing(offer) && !isnothing(offer.offer) && get(ticket.decision_record,"scoped_use_version",0)==3
-        offer.link.event==rec.before_ref && current_goal_permission(state.knowledge.dependencies,rec.before_ref) ||
+    if !isnothing(offer) && !isnothing(offer.offer) && get(ticket.decision_record,"scoped_use_version",0)>=3
+        offer.link.event==rec.before_ref && isnothing(blocked_goal_reason(state.knowledge.dependencies,rec.before_ref)) ||
             error("Goal permission changed before dispatch")
     end
     execution_stage!("verify_ticket")

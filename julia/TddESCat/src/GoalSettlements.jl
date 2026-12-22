@@ -12,7 +12,7 @@ function scoped_receipt(index,event)
     return entry
 end
 
-function scoped_control_services!(work,contracts,answers,components,services,event,root,link)
+function scoped_control_services!(work,contracts,answers,components,services,event,root,link;boundaries=false)
     request=nothing
     for c in components
         c.participation==:dispatch || continue
@@ -55,12 +55,22 @@ function scoped_control_services!(work,contracts,answers,components,services,eve
         sort!(unique!(sources))
         edges=sort!([r.fact.id for r in work if r.fact.reader==reader && r.fact.purpose=="control" &&
             r.fact.outcome==:awaiting_successor])
+        status=boundaries && c.progress!=:unchanged && c.continuation_status==:pending ?
+            :boundary : c.continuation_status
         request=(;id,root,reader,purpose,link,target.goal_action,c.group,
-            grant=isnothing(grant) ? nothing : grant.id,command=event["command_ref"],
-            status=c.continuation_status,valid,sources,edges)
+            grant=isnothing(grant) ? nothing : grant.id,command=event["command_ref"],status,valid,sources,edges)
     end
     isnothing(request)==isnothing(link) || error("Goal plan has no matching paid service")
     return request
+end
+
+function blocked_goal_reason(index,event)
+    prior=scoped_receipt(index,event)
+    isnothing(prior) && return nothing
+    request=get(prior.result,:request,nothing)
+    isnothing(request) && return nothing
+    request.status in (:boundary,:suspended) && return "goal_boundary_or_unavailable"
+    return current_goal_permission(index,event) ? nothing : "goal_permission_withdrawn"
 end
 
 function current_goal_permission(index,event)
@@ -141,6 +151,14 @@ function scoped_goal_payment!(work,index,event,root,groups,contracts,controls,co
     settled=get(index.owners,scoped_payment_key(request.id),nothing)
     !isnothing(settled) && (settled.origin.event!=ref || settled.origin.id!=id) &&
         error("Goal already paid by a different successor")
+    resolutions=resolve_pending_goal!(work,index,prior,event,groups,group,result,independent)
+    return (;id,request=request.id,previous=link.event,event=ref,request.reader,link.scope,paid.question,
+        paid.disposition,paid.progress,result,independent,resolutions)
+end
+
+function resolve_pending_goal!(work,index,prior,event,groups,group,result,independent)
+    ref=event["event_id"]
+    link=prior.result.request.link
     resolutions=NamedTuple[]
     # Chase only the actual continued suffix. The earlier root is not
     # credited for a payment made by a replacement plan for the same goal.
@@ -150,7 +168,7 @@ function scoped_goal_payment!(work,index,event,root,groups,contracts,controls,co
     while result!=:continued
         push!(chain,source.event)
         pending=source.result.request
-        separate &= outside_confirmation_sources(groups,ref,pending.sources)
+        separate=separate && outside_confirmation_sources(groups,ref,pending.sources)
         if pending.purpose=="control" && !isempty(pending.edges)
             affected=String[]
             by_id=Dict(f.id=>f for f in source.result.facts)
@@ -180,8 +198,75 @@ function scoped_goal_payment!(work,index,event,root,groups,contracts,controls,co
             ancestor.result.request.link.root_command==link.root_command || error("Detached goal suffix")
         source=ancestor
     end
-    return (;id,request=request.id,previous=link.event,event=ref,request.reader,link.scope,paid.question,
-        paid.disposition,paid.progress,result,independent,resolutions)
+    return resolutions
+end
+
+# RESET can interrupt a specific pending obligation. It never supplies a
+# goal outcome or a confirmation group and never enters the service clock.
+function reset_goal_edges(index,event)
+    event["action"]==Dict("id"=>0) && event["completion"]=="confirmed" ||
+        error("A goal boundary requires a confirmed RESET")
+    isnothing(event["before_ref"]) && return nothing
+    prior=scoped_receipt(index,event["before_ref"])
+    request=isnothing(prior) ? nothing : get(prior.result,:request,nothing)
+    isnothing(request) && return nothing
+    previous=prior.event
+    previous==request.link.event && prior.sequence<event["sequence"] || error("Wrong RESET predecessor")
+    work=NamedTuple[]
+    resolutions=resolve_pending_goal!(work,index,prior,event,nothing,nothing,:interrupted,false)
+    ref=event["event_id"]
+    root=scoped_event_root(event)
+    id=semantic_hash([request.id,previous,request.link.scope,ref,root])
+    boundary=(;id,root,request=request.id,previous,event=ref,request.reader,scope=request.link.scope,
+        result=:interrupted,resolutions,facts=[r.fact for r in work])
+    return (;boundary,work)
+end
+
+function interrupt_scoped_goal!(knowledge,event,pending)
+    index=knowledge.dependencies
+    prepared=reset_goal_edges(index,event)
+    isnothing(prepared) && return nothing
+    (;boundary,work)=prepared
+    hasproperty(pending,:link) && pending.link==scoped_receipt(index,boundary.previous).result.request.link ||
+        error("Unbound pending goal on reset")
+    key=scoped_payment_key(boundary.request)
+    old=get(index.owners,key,nothing)
+    if !isnothing(old)
+        old.origin.kind==:scoped_boundary && old.origin.result.boundary==boundary ||
+            error("Double termination of an interrupted goal")
+        return old.origin.result
+    end
+    updates=publish_scoped_facts!(knowledge,work)
+    result=(;boundary,updates)
+    write_construction_owner!(knowledge,key,(;kind=:scoped_boundary,result,event=boundary.event,boundary.id);
+        reads=sort!([boundary.previous,boundary.event]))
+    return result
+end
+
+function verify_goal_boundary(store,index,event,expected,counts)
+    isnothing(event["before_ref"]) && return
+    prepared=reset_goal_edges(index,event)
+    path=store_path(store,"attempts",event["command_ref"]*".json")
+    recorded=isfile(path) ? get(read_json(path),"goal_interruption",nothing) : nothing
+    isnothing(prepared)==isnothing(recorded) || error("Missing or invented reset interruption")
+    isnothing(prepared) && return
+    (;boundary,work)=prepared
+    key=scoped_payment_key(boundary.request)
+    owner=index.owners[key]
+    owner.origin.kind==:scoped_boundary && owner.origin.result.boundary==boundary &&
+        parse_json(JSON.json(owner.origin.result))==recorded && owner.reads==sort!([boundary.previous,boundary.event]) &&
+        all(x->key in get(index.readers,x,()),owner.reads) || error("Reset broke the original goal")
+    push!(expected,key)
+    for w in work
+        fact=w.fact
+        stored=index.owners[fact.id]
+        stored.origin.fact==fact && stored.reads==w.reads &&
+            all(x->fact.id in get(index.readers,x,()),stored.reads) || error("Reset lost a dependent reader")
+        claim=scoped_claim_key(fact.scope)
+        fact.id ∉ expected && fact.id in index.owners[claim].origin.facts || error("Lost interrupted fact")
+        push!(expected,fact.id,claim)
+        counts[claim]=get(counts,claim,0)+1
+    end
 end
 
 function apply_scoped_stops!(knowledge,payment)

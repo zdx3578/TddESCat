@@ -1,7 +1,7 @@
 # Every ordinary declaration already owns its prediction. Only materialize
 # extra edges for served queries and for constructed expressions. This avoids
 # expanding all aliases in the scalar portfolio to attach an empty audience.
-const SCOPED_USE_VERSION=3
+const SCOPED_USE_VERSION=4
 
 include("GoalSettlements.jl")
 
@@ -230,9 +230,9 @@ function scoped_revision(scope,judgment,facts)
     wake=cause==:counterexample ? :new_before_attribute : :new_confirmation_group
     if hasproperty(first_fact,:resolves) && cause!=:counterexample
         state=first_fact.outcome
-        if state in (:suspended,:switched,:withdrawn,:unread,:conflict)
+        if state in (:suspended,:switched,:withdrawn,:unread,:conflict,:interrupted)
             cause=state
-            wake=state==:withdrawn ? :new_authorization : state==:switched ? :new_primary_selection :
+            wake=state==:interrupted ? :rebind_new_attempt : state==:withdrawn ? :new_authorization : state==:switched ? :new_primary_selection :
                 state==:suspended ? :new_eligible_offer : state==:unread ? :readable_successor : :distinct_binding
         end
     end
@@ -342,7 +342,7 @@ function settle_scoped_uses!(knowledge,decision,contracts,claims,checks,event,gr
             !isnothing(check) && check.event!=ref && error("Scoped query received another receipt")
             status=isnothing(check) ? :unread : check.status
             outcome=scoped_fact_outcome(edge,status,outcomes)
-            if get(decision,"scoped_use_version",0)==3 && edge.purpose in ("control","control_validation") &&
+            if get(decision,"scoped_use_version",0)>=3 && edge.purpose in ("control","control_validation") &&
                     outcome in (:awaiting_successor,:validated,:immediate_target_supported,:supported)
                 component=only(c for c in components if c.question==edge.reader)
                 measured=any(p->p.query==edge.query && p.status==:supported,component.ports)
@@ -365,8 +365,9 @@ function settle_scoped_uses!(knowledge,decision,contracts,claims,checks,event,gr
         end
     end
     extra=(;)
-    if get(decision,"scoped_use_version",0)==3 && learn
-        request=scoped_control_services!(work,contracts,controls,components,outcomes,event,root,continuation)
+    if get(decision,"scoped_use_version",0)>=3 && learn
+        request=scoped_control_services!(work,contracts,controls,components,outcomes,event,root,continuation;
+            boundaries=decision["scoped_use_version"]>=4)
         payment=scoped_goal_payment!(work,index,event,root,groups,contracts,controls,components,
             get(decision,"goal_offer",nothing),followup,request)
         isnothing(request) || (extra=merge(extra,(;request)))
@@ -457,7 +458,7 @@ function check_scoped_dispatch(record,ticket)
         parse_json(JSON.json(ticket[key]))==record[key] || error("Changed frozen field $key")
     end
     (version>0)==haskey(ticket,"scoped_uses") || error("Missing or unversioned scoped dispatch")
-    version==3 && check_goal_ticket(record,ticket)
+    version>=3 && check_goal_ticket(record,ticket)
     return version
 end
 
@@ -473,7 +474,10 @@ function verify_scoped_prefix(store,state,sources,through;frozen,version=nothing
         sequence=event["sequence"]
         sequence>through && break
         previous=row
-        event["action"]["id"]==0 && continue
+        if event["action"]["id"]==0
+            version==4 && !frozen && verify_goal_boundary(store,index,event,expected,counts)
+            continue
+        end
         ref=event["event_id"]
         ref ∉ events || error("Repeated service on recovery")
         push!(events,ref)
@@ -482,7 +486,7 @@ function verify_scoped_prefix(store,state,sources,through;frozen,version=nothing
         content_hash_file(path)==event["dispatch"]["decision_sha256"] || error("Recovered decision seal changed")
         decision=read_json(path)
         version=something(version,get(decision,"scoped_use_version",0))
-        version in (2,3) && get(decision,"scoped_use_version",0)===version || error("Different scoped decision protocol")
+        version in (2,3,4) && get(decision,"scoped_use_version",0)===version || error("Different scoped decision protocol")
         recorded=read_json(store_path(store,"checks",name))
         check=recorded["scoped_settlement"]
         closure=state.intervention_closure
@@ -514,7 +518,7 @@ function verify_scoped_prefix(store,state,sources,through;frozen,version=nothing
         r.sequence==sequence && r.event==ref && r.root==root && entry.reads==[ref] &&
             r.dispatch==response_digest(decision["scoped_uses"]) &&
             parse_json(JSON.json(r.result))==check || error("Restored scoped settlement disagrees with the original")
-        if version==3
+        if version>=3
             verify_goal_evidence(index,r,decision,recorded,event)
             hasproperty(r.result,:payment) && push!(expected,scoped_payment_key(r.result.payment.request))
         end
@@ -531,7 +535,7 @@ function verify_scoped_prefix(store,state,sources,through;frozen,version=nothing
             counts[key]=get(counts,key,0)+1
         end
     end
-    if version==3 && !frozen && hasproperty(state,:goal_pending)
+    if version>=3 && !frozen && hasproperty(state,:goal_pending)
         last=isnothing(previous) ? nothing : scoped_receipt(index,previous.event["event_id"])
         request=isnothing(last) ? nothing : get(last.result,:request,nothing)
         expected_link=isnothing(request) ? nothing : request.link
@@ -541,7 +545,7 @@ function verify_scoped_prefix(store,state,sources,through;frozen,version=nothing
     events==state.service.receipts || error("Service receipts differ from the restored prefix")
     for (id,owner) in index.owners
         kind=get(owner.origin,:kind,nothing)
-        kind in (:scoped_event,:scoped_receipt,:scoped_claim,:scoped_fact,:scoped_payment,:observation_question,:observation_fact) || continue
+        kind in (:scoped_event,:scoped_receipt,:scoped_claim,:scoped_fact,:scoped_payment,:scoped_boundary,:observation_question,:observation_fact) || continue
         id in expected || error("Foreign scoped receipt in checkpoint")
         if kind in (:scoped_claim,:observation_question)
             length(owner.origin.facts)==counts[id] && allunique(owner.origin.facts) ||

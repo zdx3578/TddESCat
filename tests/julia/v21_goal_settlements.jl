@@ -226,7 +226,45 @@ using TddESCat, Test
             @test_throws ErrorException verify()
         end
     end
+    reset=step("reset","head",8,Dict("id"=>0))
+    resetcase=deepcopy(base)
+    before_reset=start(resetcase)
+    interrupted=T.interrupt_scoped_goal!(resetcase,reset,(;link=original))
+    @test length(interrupted.boundary.facts)==2
+    @test all(f->!f.eligible && isnothing(f.group) && f.outcome==:interrupted,interrupted.boundary.facts)
+    @test all(u->u.revision.wake==:rebind_new_attempt && u.revision.since==8,interrupted.updates)
+    @test T.interrupt_scoped_goal!(resetcase,reset,(;link=original))==interrupted
+    @test T.active_control_grant(resetcase.dependencies,test.scope)==grant
+    @test_throws ErrorException T.interrupt_scoped_goal!(resetcase,reset,nothing)
+    @test_throws ErrorException T.interrupt_scoped_goal!(resetcase,merge(reset,Dict("completion"=>"uncertain")),(;link=original))
+    @test_throws ErrorException T.interrupt_scoped_goal!(resetcase,merge(reset,Dict("response_blob"=>"another")),(;link=original))
+    @test_throws ErrorException payment(resetcase,:supported)
+    @test isnothing(T.interrupt_scoped_goal!(resetcase,merge(reset,Dict("before_ref"=>nothing)),nothing))
+    mktempdir() do directory
+        T.with_run(joinpath(directory,"scope")) do store
+            name=reset["command_ref"]*".json"
+            file=T.store_path(store,"attempts",name)
+            restored=T.unpack_cognition(T.parse_json(T.JSON.json(T.pack_cognition(resetcase.dependencies))))
+            verify_reset()=T.verify_goal_boundary(store,restored,reset,Set{String}(),Dict{String,Int}())
+            @test_throws ErrorException verify_reset()
+            T.atomic_json(file,(goal_interruption=interrupted,))
+            verify_reset()
+            key=T.scoped_payment_key(interrupted.boundary.request)
+            delete!(restored.readers["reset"],key)
+            @test_throws ErrorException verify_reset()
+            push!(restored.readers["reset"],key)
+            T.atomic_json(file,(goal_interruption=merge(interrupted,(updates=[],)),))
+            @test_throws ErrorException verify_reset()
+        end
+    end
+    a,b=controls(first_contract,head;progress=:advanced,planned=click)
+    work=NamedTuple[]
+    services=Dict("one"=>(roles=[(purpose="control",outcome=:awaiting_successor)],))
+    boundary=T.scoped_control_services!(work,[first_contract],Dict("one"=>a),[b],services,head,
+        T.scoped_event_root(head),original;boundaries=true)
+    @test boundary.status==:boundary
+    @test_throws ErrorException T.measured_goal_payment(boundary,examples[1].next.check["control_followup"],(),Dict(),(),nothing)
     if haskey(ENV,"TDDE_GOAL_SETTLEMENTS")
-        T.atomic_json(ENV["TDDE_GOAL_SETTLEMENTS"],(;groups,examples,head_step,intermediate,final))
+        T.atomic_json(ENV["TDDE_GOAL_SETTLEMENTS"],(;groups,examples,head_step,intermediate,final,reset,before_reset,interrupted))
     end
 end

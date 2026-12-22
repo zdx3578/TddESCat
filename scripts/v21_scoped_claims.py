@@ -93,7 +93,7 @@ def dispatch_uses(decision, *, publication=None):
 
 def checked_dispatch_uses(session, decision, event, read_dispatch):
     version = session.get("scoped_use_version", 0)
-    if type(version) is not int or version not in (0, 1, 2, 3) or type(decision.get("scoped_use_version", 0)) is not int:
+    if type(version) is not int or version not in (0, 1, 2, 3, 4) or type(decision.get("scoped_use_version", 0)) is not int:
         raise ValueError("Unknown scoped use protocol")
     if decision.get("scoped_use_version", 0) != version:
         raise ValueError("Dispatch lost its scoped use protocol")
@@ -199,7 +199,7 @@ def adjudicate(rows):
                         cause="counterexample" if negative else "missing_independent_read",
                         wake="new_before_attribute" if negative else "new_confirmation_group")
         if "resolves" in first and not negative:
-            wakes = dict(withdrawn="new_authorization", switched="new_primary_selection",
+            wakes = dict(interrupted="rebind_new_attempt", withdrawn="new_authorization", switched="new_primary_selection",
                          suspended="new_eligible_offer", unread="readable_successor", conflict="distinct_binding")
             if first["outcome"] in wakes:
                 revision.update(cause=first["outcome"], wake=wakes[first["outcome"]])
@@ -223,6 +223,7 @@ class ScopedAudit:
         self.waiting_facts = {}
         self.paid_goals = set()
         self.goal_payments = {}
+        self.interruptions = {}
 
     def observe(self, session, dispatch, decision, check, event, groups, verified, questions, controls,
                 *, followup=None, registry=None):
@@ -261,7 +262,7 @@ class ScopedAudit:
                     raise ValueError("No matching scoped withdrawal")
                 removed = "scoped-fact/" + digest([ref, use])
         scopes = {e["scope"] for e in dispatch["constructed"]}
-        if version == 3:
+        if version >= 3:
             from scripts.v21_goal_settlements import reconstructed_goals, service_scope
 
             scopes.update(service_scope(s["reader"], s["target"]) for s in dispatch["services"]
@@ -299,7 +300,7 @@ class ScopedAudit:
                     outcome = by_role[edge["reader"], edge["purpose"]]
                     if outcome in {"validated", "immediate_target_supported"} and status == "supported":
                         outcome = "supported"
-                    if (version == 3 and edge["purpose"] != "experiment" and
+                    if (version >= 3 and edge["purpose"] != "experiment" and
                             outcome in {"awaiting_successor", "validated", "immediate_target_supported", "supported"}):
                         component, = [r for r in check["control_components"] if r["question"] == edge["reader"]]
                         if status != "supported" or not any(
@@ -315,7 +316,7 @@ class ScopedAudit:
                 facts.append(fact)
         extra = {}
         if not session["frozen"]:
-            if version == 3:
+            if version >= 3:
                 extra = reconstructed_goals(self, decision, check, event, root, groups, controls, by_role, facts, followup)
             pending = defaultdict(list)
             for fact in facts:
@@ -353,7 +354,7 @@ class ScopedAudit:
             self.pending_goals[ref] = extra["request"]
             self.goal_sequences[ref] = seq
             self.waiting_facts.update((f["id"], f) for f in facts if f["id"] in extra["request"]["edges"])
-        self.goal_protocol |= version == 3
+        self.goal_protocol |= version >= 3
         self.events.add(ref)
         self.unverified.update(unverified)
         self.receipts[seq] = root
@@ -377,11 +378,35 @@ class ScopedAudit:
         self.observations.append(dict(event=ref, root=root, services=len(services), facts=len(facts),
                                       revisions=sum(r["revision"] is not None for r in updates)))
 
+    def reset(self, event, recorded):
+        from scripts.v21_goal_settlements import reset_settlement
+
+        if event["action"] != {"id": 0}:
+            raise ValueError("A goal interruption requires RESET")
+        parent = event["before_ref"]
+        if parent not in self.pending_goals:
+            if recorded is not None:
+                raise ValueError("Invented RESET interruption")
+            return
+        expected = reset_settlement(self, event, receipt_root(event))
+        if digest(expected) != digest(recorded):
+            raise ValueError("RESET lost the original interrupted purpose")
+        self.paid_goals.add(parent)
+        self.interruptions[event["event_id"]] = expected["boundary"]
+        for fact in expected["boundary"]["facts"]:
+            if fact["resolves"] in self.removed:
+                self.removed.add(fact["id"])
+            self.history[fact["scope"]][fact["id"]] = fact
+
     def check_goal_permission(self, recheck, owners):
         if not recheck or not self.goal_protocol:
             return
         link = recheck["link"]
         event = link["event"]
+        suspended = self.pending_goals[event]["status"] in ("boundary", "suspended")
+        if (link["status"] == "supported" and link["feedback"] in ("supported", "achieved")
+                and suspended != (recheck["reason"] == "goal_boundary_or_unavailable")):
+            raise ValueError("Old attempt or menu changed a pending goal")
         withdrawn = False
         while True:
             request = self.pending_goals[event]
@@ -404,6 +429,8 @@ class ScopedAudit:
         summary = dict(interventions=len(self.receipts), rows=self.observations,
                        unverified=sorted(self.unverified), scopes=len(self.history),
                        withdrawals=sorted(self.removed), consumers=self.consumption)
+        if self.interruptions:
+            summary["goal_interruptions"] = list(self.interruptions.values())
         if self.goal_protocol:
             summary.update(goal_requests=list(self.pending_goals.values()), goal_payments=list(self.goal_payments.values()),
                            outstanding=[self.pending_goals[k] for k in self.pending_goals if k not in self.paid_goals])
@@ -437,7 +464,7 @@ def check_scoped_withdrawal(execution, session):
     budget = execution.get("max_ordinary_actions")
     if (not valid_withdrawal(value) or session.get(key) != value or session.get("frozen") is not False
             or "withdraw_click_sequence" in execution or "withdraw_click_sequence" in session
-            or type(budget) is not int or budget < 1 or session.get("scoped_use_version") not in (2, 3)):
+            or type(budget) is not int or budget < 1 or session.get("scoped_use_version") not in (2, 3, 4)):
         raise ValueError("Different, unbounded or combined scoped intervention")
 
 

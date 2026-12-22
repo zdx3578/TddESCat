@@ -13545,6 +13545,10 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
         if not action["id"] and frontier_coverage is not None:
             frontier_coverage.previous=None
         if not action["id"]:
+            if closure_session.get("scoped_use_version") == 4 and not closure_session["frozen"]:
+                attempt = public / "attempts" / (command + ".json")
+                interruption = json.loads(attempt.read_bytes()).get("goal_interruption") if attempt.exists() else None
+                scoped_audit.reset(event, interruption)
             response_operator.reset(previous[1] if previous else None, response)
             contact_history.reset()
             stationary.reset(previous[1] if previous else None, response)

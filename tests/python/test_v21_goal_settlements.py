@@ -89,6 +89,33 @@ class GoalSettlements(unittest.TestCase):
                     prior = audit.history[history["scope"]]
                     self.assertEqual(history["sources"], sorted(prior))
                     self.assertEqual(history["status"], adjudicate(prior.values())["judgment"]["status"])
+        if "reset" in rows:
+            audit = ScopedAudit()
+            session["scoped_use_version"] = 4
+            head = deepcopy(rows["before_reset"])
+            head["decision"]["scoped_use_version"] = 4
+            observe(audit, head, {})
+            reset = rows["reset"]
+            interruption = rows["interrupted"]
+            before = deepcopy(audit.report())
+            for changed in (None, dict(interruption, updates=[]), dict(interruption, boundary={})):
+                with self.assertRaises(ValueError):
+                    audit.reset(reset, changed)
+                self.assertEqual(audit.report(), before)
+            for changed in (dict(reset, before_ref="other"), dict(reset, action={"id": 1}),
+                            dict(reset, completion="unconfirmed"), dict(reset, response_blob="wrong")):
+                with self.assertRaises(ValueError):
+                    audit.reset(changed, interruption)
+            audit.reset(reset, interruption)
+            self.assertEqual(audit.report()["goal_interruptions"], [interruption["boundary"]])
+            self.assertEqual(audit.report()["outstanding"], [])
+            self.assertEqual(audit.report()["interventions"], 1)
+            self.assertEqual(audit.report()["goal_payments"], [])
+            with self.assertRaises(ValueError):
+                audit.reset(reset, interruption)
+            with self.assertRaises(ValueError):
+                observe(audit, rows["examples"][0]["next"], {})
+            session["scoped_use_version"] = 3
         audit = ScopedAudit()
         for k in ("head_step", "intermediate", "final"):
             observe(audit, rows[k], {})
