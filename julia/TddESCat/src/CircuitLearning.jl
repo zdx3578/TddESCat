@@ -760,7 +760,7 @@ function circuit_member_pending(member)
         get(member,"parameter_status","unfinished") in ("unfinished","continuation_required","readaptation_required")
 end
 
-function run_circuit_job!(memory,store,worker,id)
+function run_circuit_job!(memory,store,worker,id;launch=true)
     report = read_circuit_job(store,id)
     job = report["job"]
     if job["worker_pin"]!=worker.pin || job["config_digest"]!=worker.config_digest
@@ -776,6 +776,7 @@ function run_circuit_job!(memory,store,worker,id)
         return
     end
     memory.pending = (;id,snapshot=job["snapshot"])
+    launch || return nothing
     memory.job = @async begin
         members = report["members"]
         for s in job["structures"]
@@ -1100,11 +1101,11 @@ function unfitted_circuit_evidence(memory,agenda)
     return (;change,growth)
 end
 
-function request_response_model!(memory,worker,agenda,snapshot,batch;policy=nothing,store,resume=false)
+function request_response_model!(memory,worker,agenda,snapshot,batch;policy=nothing,store,resume=false,launch=true)
     isnothing(memory.job) && !isempty(agenda.samples) || return
     n = length(agenda.samples)
     if !isnothing(memory.pending)
-        run_circuit_job!(memory,store,worker,response_field(memory.pending,:id))
+        launch && run_circuit_job!(memory,store,worker,response_field(memory.pending,:id))
         return
     end
     last(agenda.samples).advanced && return
@@ -1116,7 +1117,7 @@ function request_response_model!(memory,worker,agenda,snapshot,batch;policy=noth
         if !isempty(memory.unfinished) && worker.available
             id=first(memory.unfinished)
             report=read_circuit_job(store,id)
-            any(circuit_member_pending,values(report["members"])) && run_circuit_job!(memory,store,worker,id)
+            any(circuit_member_pending,values(report["members"])) && run_circuit_job!(memory,store,worker,id;launch)
         end
         return
     end
@@ -1190,12 +1191,12 @@ function request_response_model!(memory,worker,agenda,snapshot,batch;policy=noth
     end
     id = response_digest(job)
     if !isfile(circuit_job_path(store,id))
-        checkpoint_circuit_job!(store,job,Dict();state="queued",worker)
+        checkpoint_circuit_job!(store,job,Dict();state="queued",worker=launch ? worker : nothing)
     end
     isnothing(directed) || (memory.revision_jobs[directed.request]=id)
     memory.worker = worker
     memory.submitted = n
-    run_circuit_job!(memory,store,worker,id)
+    run_circuit_job!(memory,store,worker,id;launch)
     return
 end
 
@@ -4747,8 +4748,9 @@ function settle_history_prediction!(memory,store,prediction,agenda;event)
     return feedback
 end
 
-function request_history_model!(memory,worker,agenda,snapshot,batch;priority=false,restore_measurement=false)
+function request_history_model!(memory,worker,agenda,snapshot,batch;priority=false,restore_measurement=false,launch=true)
     fit = memory.history
+    !launch && !isnothing(fit.pending) && return
     fit.needed && isnothing(fit.job) || return
     n = length(agenda.samples)
     n > fit.submitted || return
@@ -4761,6 +4763,7 @@ function request_history_model!(memory,worker,agenda,snapshot,batch;priority=fal
     scopes = history_corpus_scopes(agenda,corpus)
     fit.pending = (;snapshot,batch,submitted=n,corpus_digest=response_digest(corpus),
         scope_digest=response_digest(scopes),worker.pin,worker.config_digest)
+    launch || return nothing
     fit.job = Threads.@spawn begin
         response = compute_request!(worker,snapshot,"learn_history",corpus)
         return (;snapshot,level,corpus,scopes,response,worker_pin=worker.pin,config_digest=worker.config_digest)
@@ -5160,7 +5163,42 @@ function restore_history_protocols!(fit,store,agenda,refs)
     return nothing
 end
 
-function restore_response_artifacts!(memory,store,agenda,worker;refs=nothing,change_process=nothing)
+# A frozen action owns the busy slots seen at dispatch. An offline
+# receipt replay must neither finish a search ahead of that action nor
+# replace an occupied slot with a new fit. Validate the paid prefix here.
+# The online consumer below still rechecks current schema, backend and
+# numerical contract before any result can become active.
+function retain_response_work!(memory,store,agenda,pending,history_pending)
+    ids=copy(memory.unfinished)
+    if !isnothing(pending)
+        pushfirst!(ids,response_field(pending,:id))
+    end
+    for id in unique(ids)
+        job=read_circuit_job(store,id)["job"]
+        sources=job["construction_events"]
+        n=job["submitted"]
+        n isa Int && 0<n<=length(agenda.samples) && n==length(sources) &&
+            all(i->relation_ref(agenda.samples[i])==sources[i],1:n) ||
+            error("Uncollected circuit input is outside its paid prefix")
+        if !isnothing(pending) && id==response_field(pending,:id)
+            job["snapshot"]==response_field(pending,:snapshot) ||
+                error("Changed pending circuit origin")
+        end
+    end
+    if !isnothing(history_pending)
+        n=response_field(history_pending,:submitted)
+        n isa Int && 0<n<=length(agenda.samples) &&
+            relation_ref(agenda.samples[n])==response_field(history_pending,:snapshot) ||
+            error("Changed pending history origin")
+    end
+    memory.pending=pending
+    memory.history.pending=history_pending
+    return (;circuit=isnothing(pending) ? nothing : response_field(pending,:id),
+        history=isnothing(history_pending) ? nothing : response_field(history_pending,:snapshot),
+        unfinished=copy(memory.unfinished))
+end
+
+function restore_response_artifacts!(memory,store,agenda,worker;refs=nothing,change_process=nothing,resume_pending=true)
     recover_response_observations!(memory,store,agenda)
     isnothing(refs) && return (;circuit=:absent,history=:absent)
     response_field(refs,:format)=="response-refs/v3" || return (;circuit=:rebuild,history=:rebuild)
@@ -5303,6 +5341,10 @@ function restore_response_artifacts!(memory,store,agenda,worker;refs=nothing,cha
     pending = response_field(refs,:pending)
     history_pending = response_field(refs,:history_pending)
     resumed = String[]
+    if !resume_pending
+        retained=retain_response_work!(memory,store,agenda,pending,history_pending)
+        return (;circuit,history,resumed,retained)
+    end
     requests = unique([isnothing(pending) ? String[] : [response_field(pending,:id)];memory.unfinished])
     for id in requests
         original = read_circuit_job(store,id)

@@ -1658,6 +1658,8 @@ function verify_recovery_cursor(store,manifest,run)
     isnothing(cursor) || error("Lost committed revision cursor at recovery")
 end
 
+include("EffectJobRecovery.jl")
+
 """Continue ingested work and settle a confirmed tail against its original dispatch ticket."""
 function recover_cognitive_watermarks!(store,sources,config;frozen)
     isfile(store_path(store,"learning","cognitive-current.json")) || return nothing
@@ -1736,7 +1738,7 @@ function recover_session_watermarks!(store,sources,config,session,frozen)
     model_status = with_compute(config) do backends
         worker = get(backends,"circuit_python",nothing)
         status = restore_response_artifacts!(responses,store,state.relations,worker;
-            refs=saved.manifest["response_refs"],change_process=circuit_change_process(config))
+            refs=saved.manifest["response_refs"],change_process=circuit_change_process(config),resume_pending=false)
         if !isnothing(work)
             isnothing(ticket) && isempty(saved.remaining) &&
                 saved.manifest["changes"]["phase"] in ("source_semantics","event_fit","cognitive_failure","cognitive_timeout") ||
@@ -1765,7 +1767,7 @@ function recover_session_watermarks!(store,sources,config,session,frozen)
                 check_path = store_path(store,"checks",event["command_ref"]*".json")
                 elapsed = isfile(check_path) ? read_json(check_path)["round_trip_seconds"] : nothing
                 settled = settle_confirmed_intervention!(store,entry,resulting,state,ticket,config,responses,backends;
-                    frozen,remaining,elapsed,commit)
+                    frozen,remaining,elapsed,commit,replay=true)
             end
             # Replace only scalar/rebound owners. In-place mutations already
             # belong to the same restored graph, including shared program cursors.
@@ -1790,6 +1792,12 @@ function recover_session_watermarks!(store,sources,config,session,frozen)
     end
     response_refs=committed_refs
     unresolved_ticket = isempty(reprocessed) ? ticket : nothing
+    effect=if !frozen && isnothing(unresolved_ticket)
+        resume_effect_job!(store,config,entry,state,jobs;sources) do next_jobs
+            jobs=next_jobs
+            commit(entry,state,nothing)
+        end
+    end
     report = (;watermark=entry.event["event_id"],reprocessed,continued_interventions,model_status,
         source_completed=track_source_prefix ? entry.event["event_id"] : nothing,
         awaiting_receipt=!isnothing(unresolved_ticket),service_round=state.service.number,
@@ -1798,6 +1806,7 @@ function recover_session_watermarks!(store,sources,config,session,frozen)
         ordinary_actions=state.count,relation_events=length(state.relations.samples),
         transport="offline",online_resume="unverified_public_session",sent=0,
         original_checkpoint=saved.digest,checkpoint=saved.epoch.parent,commits)
+    isnothing(effect) || (report=merge(report,(;effect)))
     atomic_json(store_path(store,"learning","cognitive-recovery.json"),report)
     return (;state,jobs,report,response_refs,build,ticket=unresolved_ticket,epoch=saved.epoch,track_source_prefix)
 end

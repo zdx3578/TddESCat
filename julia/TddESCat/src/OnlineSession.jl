@@ -500,7 +500,7 @@ continue_numeric_construction!(knowledge,work,visual::Union{Nothing,VisualContro
 """Record the confirmed intervention and score the original frozen decision once."""
 Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,resulting,
                                         @nospecialize(state),@nospecialize(ticket),config,responses,backends;
-                                        frozen,remaining,elapsed)
+                                        frozen,remaining,elapsed,replay=false)
     (;knowledge,relations,attempts,history,pairs,experiments,service,intervention_memory,
         confirmations,effect_comparisons,exploration_frontier,count,continuation,goal_pending,
         contact_pending,program_cursor,program_attempts,program_frontier,program_refutations,sequence_events,
@@ -874,10 +874,12 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
         observe_response!(responses,relations;refinement,declarations=get(item,:forecasts,()),checks=query_checks)
         closed_test = !isnothing(history_feedback) && any(r->r.status!="continuation",get(history_feedback,:protocols,()))
         history_conflict=!isnothing(model_comparison) && "history_model" in model_comparison.revisions
+        # Preserve existing slots. For newly due work, freeze the same
+        # inputs without allowing a task to run ahead of offline recovery.
         request_history_model!(responses,worker,relations,event["event_id"],batch;
-            priority=!isnothing(refinement) || closed_test || history_conflict)
+            priority=!isnothing(refinement) || closed_test || history_conflict,launch=!replay)
         request_response_model!(responses,worker,relations,event["event_id"],batch;
-            policy=get(config.learning,"circuit_policy",nothing),store)
+            policy=get(config.learning,"circuit_policy",nothing),store,launch=!replay)
     end
     settlement_phase!("program_feedback")
     policy_experiment_after = nothing
@@ -1694,7 +1696,7 @@ end
 
 """Commit ingestion and the original ticket before evaluating source semantics."""
 Base.@nospecializeinfer function settle_confirmed_intervention!(store,before,resulting,
-        @nospecialize(state),@nospecialize(ticket),config,responses,backends;frozen,remaining,elapsed,commit)
+        @nospecialize(state),@nospecialize(ticket),config,responses,backends;frozen,remaining,elapsed,commit,replay=false)
     event = resulting.event
     settled,fit = try
         verify_cognitive_decision(store,ticket)
@@ -1702,7 +1704,7 @@ Base.@nospecializeinfer function settle_confirmed_intervention!(store,before,res
             Dict{Symbol,NamedTuple}() : nothing
         result=Base.ScopedValues.with(INGESTION_JOIN_REUSE=>Ref{Any}(nothing),DISCOVERY_TRACES=>traces) do
             ingest_confirmed_intervention!(store,before,resulting,state,ticket,config,responses,backends;
-                frozen,remaining,elapsed)
+                frozen,remaining,elapsed,replay)
         end
         fit = isnothing(result.fit) ?
             archived_intervention_fit(store,event,(;frozen);transitions=state.relations.transitions) : result.fit

@@ -31,10 +31,18 @@ function learning_jobs(store)
         by=path->parse(Int,split(basename(path),'-')[2]))
 end
 
-function learning_assessment!(job, batch, result; complete=false, fields...)
-    atomic_json(joinpath(job,"assessment.json"), merge(
-        Dict("result"=>result, "evidence_snapshot_id"=>batch["evidence_snapshot_id"], "complete"=>complete),
-        Dict(string(key)=>value for (key,value) in fields)))
+function learning_assessment!(job, batch, result; complete=false, verify_only=false, fields...)
+    path=joinpath(job,"assessment.json")
+    row=merge(Dict("result"=>result,"evidence_snapshot_id"=>batch["evidence_snapshot_id"],"complete"=>complete),
+        Dict(string(key)=>value for (key,value) in fields))
+    if verify_only
+        # An uncommitted assessment can constrain a replay, never supply
+        # the answer. Preserve the original, including failures.
+        compute_digest(read_json(path))==response_digest(row) ||
+            error("Replayed assessment differs from the worker receipt")
+        return nothing
+    end
+    return atomic_json(path,row)
 end
 
 function learning_dispositions(store)

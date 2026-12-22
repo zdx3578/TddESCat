@@ -76,6 +76,29 @@ function check_recovery_state(actual,expected,store,events,build)
     end
 end
 
+function check_recovered_effect(store,result,baseline)
+    original=baseline.owners["run"]
+    k=original.state.knowledge
+    k.learning_jobs>0 || return
+    name=T.effect_job_name(k.learning_jobs)
+    job=T.store_path(store,"learning",name)
+    isfile(joinpath(job,"batch.json")) || return
+    actual=result.state.knowledge
+    @test actual.learning_jobs==k.learning_jobs
+    @test result.jobs.publications==original.jobs.publications
+    @test result.jobs.inflight==original.jobs.inflight
+    @test result.jobs.last_job==original.jobs.last_job
+    @test T.learning_batch(result.state.pairs)==T.learning_batch(original.state.pairs)
+    @test [r.id for r in actual.rules]==[r.id for r in k.rules]
+    @test T.active_id.(actual.active)==T.active_id.(k.active)
+    @test actual.definition_depths==k.definition_depths
+    @test actual.dependencies.generation==k.dependencies.generation
+    root=T.parse_json(String(T.read_blob(store,result.report.checkpoint)))
+    @test root["knowledge_release"]==baseline.manifest["knowledge_release"]
+    @test isempty(get(result.report.model_status,:resumed,()))
+    return
+end
+
 function exercise_recovery(public,output)
     store = T.RunStore(public)
     events = T.recover_run(store;read_only=true)
@@ -108,6 +131,8 @@ function exercise_recovery(public,output)
     parked = resume(events[1:previous])
     @test isempty(parked.report.reprocessed) && parked.report.sent == 0 && parked.report.awaiting_receipt
     @test last_event["event_id"] ∉ parked.state.service.receipts
+    @test !hasproperty(parked.report,:effect)
+    @test isempty(get(parked.report.model_status,:resumed,()))
     @test isempty(parked.report.commits)
     @test parked.report.checkpoint==parked.report.original_checkpoint==ticket["manifest"]
     @test T.read_json(target)==ticket
@@ -135,6 +160,17 @@ function exercise_recovery(public,output)
     check_recovery_state(partial.state,reference,replica,events,build)
     resumed = resume(events)
     @test isempty(resumed.report.reprocessed) && isempty(resumed.report.commits)
+    @test !hasproperty(resumed.report,:effect)
+    @test get(first.report,:effect,nothing)==get(partial.report,:effect,nothing)
+    for trial in (first,partial,resumed)
+        check_recovered_effect(replica,trial,baseline)
+    end
+    prior=T.parse_json(String(T.read_blob(replica,ticket["manifest"])))["response_refs"]
+    for kind in ("pending","history_pending")
+        if !isnothing(prior) && !isnothing(get(prior,kind,nothing))
+            @test all(trial->trial.response_refs[kind]==prior[kind],(first,partial,resumed))
+        end
+    end
     @test resumed.report.checkpoint==resumed.report.original_checkpoint==partial.report.checkpoint
     @test resumed.state.generator==partial.state.generator==reference.generator
     @test resumed.state.knowledge.dependencies.invalid==reference.knowledge.dependencies.invalid

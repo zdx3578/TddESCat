@@ -1320,7 +1320,7 @@ function activate_constructed_schemas!(knowledge,corpus,pairs,limits;library=not
     return activated
 end
 
-function prepare_effect_learning!(knowledge, config, store, pairs, repo_root; existing_job=nothing)
+function prepare_effect_learning!(knowledge, config, store, pairs, repo_root; existing_job=nothing,verify_only=false)
     isempty(pairs) && return nothing
     for (pre,post) in pairs
         register_evidence_obligation!(store,pre)
@@ -1368,6 +1368,10 @@ function prepare_effect_learning!(knowledge, config, store, pairs, repo_root; ex
         saved=read_json(observation_path)
         recorded=parse_json(JSON.json(public_effect_record.(corpus.observed)))
         recorded==saved["events"] || error("Resumed effects differ from the frozen public evidence")
+        if verify_only
+            get(saved,"construction_head",nothing)==head.ref && get(saved,"activated",nothing)==activated ||
+                error("Replayed effect construction differs from the recorded owners")
+        end
         if get(saved,"role_resolution_version",0)==1
             saved["interface_failures"]==parse_json(JSON.json(corpus.interface_failures)) &&
                 saved["role_questions"]==parse_json(JSON.json(corpus.role_questions)) &&
@@ -1393,9 +1397,10 @@ function prepare_effect_learning!(knowledge, config, store, pairs, repo_root; ex
             "open_relations"=>open_relations,"scope"=>motion_guard_limits(config)))
     end
     if isempty(corpus.programs)
-        learning_assessment!(job,batch,"no_eligible_terms"; complete=true)
+        learning_assessment!(job,batch,"no_eligible_terms"; complete=true,verify_only)
         return nothing
     end
+    verify_only && !isfile(manifest_path) && error("Lost effect input during recovery")
     config_text = read(learning["policy_file"], String)
     supervision = read_json(store_path(store,"supervision.json"))
     content_hash(config_text) == supervision["policy_sha256"] || error("Session policy changed since launch")
@@ -1411,13 +1416,25 @@ function prepare_effect_learning!(knowledge, config, store, pairs, repo_root; ex
     return (; job,batch,evidence,input,manifest,corpus,pairs)
 end
 
-function collect_effect_learning!(knowledge,config,store,prepared,status)
+function live_effect_pair(invalid,pre,post)
+    return all(s->s.event["event_id"] ∉ invalid && s.event["response_blob"] ∉ invalid,(pre,post))
+end
+
+function collect_effect_learning!(knowledge,config,store,prepared,status;verify_only=false)
     (;job,batch,evidence,input,manifest,corpus,pairs) = prepared
+    # A verified search can finish after its source has been withdrawn.
+    # Keep its receipt without letting it publish or consume the old proof.
+    learning_batch(pairs)==batch && evidence==batch["evidence_snapshot_id"] ||
+        error("Effect consumer changed the verified batch")
+    if !all(pair->live_effect_pair(knowledge.dependencies.invalid,pair...),pairs)
+        learning_assessment!(job,batch,"withdrawn_effect_source";status,verify_only)
+        return nothing
+    end
     supervision = read_json(store_path(store,"supervision.json"))
     status["policy_sha256"] == manifest["config_file"]["sha256"] == supervision["policy_sha256"] ||
         error("Worker ran a different policy")
     if status["code"] ∉ (0,10) || !isdir(joinpath(job,"output"))
-        learning_assessment!(job,batch,"worker_incomplete"; status)
+        learning_assessment!(job,batch,"worker_incomplete"; status,verify_only)
         return nothing
     end
     publication_dir = store_path(store,"publication")
@@ -1432,7 +1449,7 @@ function collect_effect_learning!(knowledge,config,store,prepared,status)
     complete = termination_reason in ("verified_compression_fixed_point","input_scope_incomplete") &&
         !isempty(checked.verified) && last(checked.verified)["round_outcome"] == "no_positive_gain"
     if isempty(checked.verified) || isempty(last(checked.verified)["calls"])
-        learning_assessment!(job,batch,"no_proved_definition_call"; complete, status,
+        learning_assessment!(job,batch,"no_proved_definition_call"; complete, status,verify_only,
             termination_reason, fixed_point)
         return nothing
     end
@@ -1444,7 +1461,7 @@ function collect_effect_learning!(knowledge,config,store,prepared,status)
     end
     digest=publish_stitch!(publication_dir,checked;current_evidence=evidence,validate_consumer=qualify)
     if isnothing(digest)
-        learning_assessment!(job,batch,"unresolved_effect_consumer";complete=false,status,termination_reason,fixed_point)
+        learning_assessment!(job,batch,"unresolved_effect_consumer";complete=false,status,termination_reason,fixed_point,verify_only)
         return nothing
     end
     published=read_published_stitch(publication_dir;publication=digest)
@@ -1465,7 +1482,7 @@ function collect_effect_learning!(knowledge,config,store,prepared,status)
     knowledge.active = [get(() -> fit_joint_condition(rule,knowledge.trials,limits;knowledge,frame_components),current_models,rule.id)
         for rule in knowledge.rules]
     persist_relation_certificates!(store,knowledge.active;knowledge)
-    learning_assessment!(job,batch,"published"; complete, status, termination_reason, fixed_point,
+    learning_assessment!(job,batch,"published"; complete, status, termination_reason, fixed_point,verify_only,
         publication=digest, definitions=published.bundle["new_definition_ids"],
         current_mechanisms=active_id.(knowledge.active))
     return digest

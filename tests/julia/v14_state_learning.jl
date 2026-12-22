@@ -263,10 +263,26 @@ end
                 id=i%3==0 ? 2 : 1
                 record_state_sample!(agenda,m,id,id==2;attempt=i)
             end
+            waiting=deepcopy(m)
+            StateLearn.request_response_model!(waiting,worker,agenda,"event-30",4;store,launch=false)
+            original=StateLearn.response_artifact_refs(waiting)
+            @test isnothing(waiting.job) && original.pending.snapshot=="event-30"
+            queued_before=StateLearn.read_circuit_job(store,original.pending.id)
+            @test queued_before["state"]=="queued" && isempty(queued_before["members"])
+            @test isnothing(StateLearn.read_json(StateLearn.circuit_job_path(store,original.pending.id))["worker_pid"])
+            StateLearn.request_response_model!(waiting,worker,agenda,"event-31",4;store,launch=false)
+            @test isnothing(waiting.job) && StateLearn.response_artifact_refs(waiting)==original
+            waiting.history.needed=true
+            StateLearn.request_history_model!(waiting,worker,agenda,"event-30",1;launch=false)
+            frozen_history=waiting.history.pending
+            @test isnothing(waiting.history.job) && frozen_history.snapshot=="event-30"
+            StateLearn.request_history_model!(waiting,worker,agenda,"event-31",1;priority=true,launch=false)
+            @test isnothing(waiting.history.job) && waiting.history.pending===frozen_history
             StateLearn.request_response_model!(m,worker,agenda,"event-30",4;store)
             pending=StateLearn.response_artifact_refs(m)
             @test !isnothing(m.job) && pending.pending.snapshot=="event-30"
             jobid=pending.pending.id
+            @test pending==original
             queued=StateLearn.read_circuit_job(store,jobid)
             @test queued["job"]["construction_events"]==StateLearn.relation_ref.(agenda.samples)
             wait(m.job)
@@ -311,6 +327,20 @@ end
                                                       [x.forecast["probabilities"] for x in scored])
                 end
             end
+            # A second read of a checkpoint must not consume more posterior
+            # samples or promote a result that was still pending at dispatch.
+            path_before=StateLearn.circuit_job_path(store,jobid)
+            bytes=read(path_before)
+            for _ in 1:2
+                held=StateLearn.ResponseLearning()
+                parked=StateLearn.restore_response_artifacts!(held,store,agenda,worker;refs=pending,resume_pending=false)
+                @test parked.retained.circuit==jobid && isempty(parked.resumed)
+                @test held.pending==pending.pending && isnothing(held.job) && isnothing(held.ensemble)
+                @test read(path_before)==bytes
+            end
+            invalid=merge(pending,(;pending=merge(pending.pending,(;snapshot="other"))))
+            @test_throws ErrorException StateLearn.restore_response_artifacts!(StateLearn.ResponseLearning(),store,agenda,
+                worker;refs=invalid,resume_pending=false)
             restarted=StateLearn.ResponseLearning()
             status=StateLearn.restore_response_artifacts!(restarted,store,agenda,worker;refs=pending)
             @test status.circuit==:restored && "circuit_same_input" in status.resumed
@@ -342,6 +372,7 @@ end
 
             m.history.needed=true
             StateLearn.request_history_model!(m,worker,agenda,"event-30",1)
+            @test m.history.pending==frozen_history
             wait(m.history.job)
             StateLearn.collect_history_model!(m,store,agenda)
             @test !isnothing(m.history.model) && !isnothing(m.spectral)
