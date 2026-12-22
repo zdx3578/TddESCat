@@ -496,6 +496,64 @@ function region_probe_sites(model,frame,here,regions)
     return sites
 end
 
+# Translate the role together with its immediate contact boundary. Offscreen
+# cells cannot match visible cells, even when the visible colour is zero.
+function same_spatial_neighborhood(role,a,p,b,q)
+    size(a)==size(b) || return false
+    for (dx,dy,_) in role, u in dx-1:dx+1, v in dy-1:dy+1
+        x,y=p[1]+u+1,p[2]+v+1
+        i,j=q[1]+u+1,q[2]+v+1
+        visible=checkbounds(Bool,a,y,x)
+        visible==checkbounds(Bool,b,j,i) || return false
+        visible && a[y,x]!=b[j,i] && return false
+    end
+    return true
+end
+
+# An opportunity to inspect another frontier, never a prediction of no
+# effect. A moved role, an altered remote pixel or a transient change in the
+# same context defeats the comparison. All matches come from real receipts.
+function stationary_probe_basis(model,proposal,obs,observations)
+    (isnothing(proposal) || proposal.reason!="test_unbound_spatial_action" ||
+        isnothing(get(proposal,:probe_scope,nothing))) && return nothing
+    id,previous=proposal.id,obs.action["id"]
+    1<=id<=5 && 1<=previous<=5 && !haskey(model.offsets,id) && !haskey(model.unlocalized,id) || return nothing
+    frame=last(obs.frames)
+    binding=spatial_binding(frame,model)
+    binding isa NamedTuple && binding.point==proposal.role || return nothing
+    shape=binding.orientation==1 ? model.role : model.orientations[binding.orientation-1]
+    public_reads=receipt_public_reads(obs)
+    supports=NamedTuple[]
+    for ((origin,action),rows) in model.trials
+        action==id || continue
+        for row in rows
+            row.orientation_before==binding.orientation || continue
+            ctx=get(model.motion_contexts,row.event,nothing)
+            isnothing(ctx) && return nothing
+            ctx.previous_action==previous && same_spatial_neighborhood(shape,ctx.frame,origin,frame,binding.point) ||
+                continue
+            origin!=binding.point && row.continuable && row.first_landing==row.after==origin &&
+                row.orientation_after==binding.orientation || return nothing
+            effect=get(observations,row.event,nothing)
+            (isnothing(effect) || isnothing(effect.pattern)) && return nothing
+            r=effect.pattern
+            r.event==row.event && r.before==ctx.before && effect.action==Dict("id"=>id) &&
+                r.boundary==:continuous && r.public_before==r.public_after==public_reads &&
+                !isempty(r.windows) && all(w->w.alignment==:aligned && isempty(w.edits),r.windows) ||
+                return nothing
+            old=spatial_binding(ctx.frame,model)
+            old isa NamedTuple && old.point==origin && old.orientation==binding.orientation || return nothing
+            push!(supports,(;origin,before=ctx.before,event=row.event))
+        end
+    end
+    length(supports)>=2 || return nothing
+    sort!(supports;by=s->s.event)
+    unique!(s->s.origin,supports)
+    length(supports)>=2 || return nothing
+    return (;id,previous,binding,role=copy(model.role),orientations=deepcopy(model.orientations),
+        role_reads=copy(model.role_reads),witnesses=supports[1:2],scope=proposal.probe_scope)
+end
+
 function spatial_experiment(model::SpatialLearning, obs, decision;regions=nothing)
     frame = last(obs.frames)
     here = spatial_binding(frame,model)
@@ -503,7 +561,8 @@ function spatial_experiment(model::SpatialLearning, obs, decision;regions=nothin
     active = [row for row in decision.ranked if length(row.action) == 1]
     isempty(active) && return nothing
     action_ids = [row.action["id"] for row in active]
-    unbound = spatial_unbound(model,here.point,action_ids,obs;orientation=here.orientation)
+    unbound = spatial_unbound(model,here.point,action_ids,obs;orientation=here.orientation,
+                              deferred=get(decision,:defer_spatial,nothing))
     isnothing(unbound) || return unbound
     sites = region_probe_sites(model,frame,here.point,regions)
     distance(a,b) = sum(abs,a .- b)
@@ -588,13 +647,13 @@ function spatial_experiment(model::SpatialLearning, obs, decision;regions=nothin
     return best
 end
 
-function spatial_unbound(model, here, action_ids, obs;orientation=nothing)
+function spatial_unbound(model, here, action_ids, obs;orientation=nothing,deferred=nothing)
     if isnothing(orientation) && !isempty(model.orientations)
         binding = spatial_binding(last(obs.frames),model)
         binding isa NamedTuple && (orientation = binding.orientation)
     end
     tried(row) = isnothing(orientation) || row.orientation_before == orientation
-    candidates = [id for id in action_ids if !haskey(model.offsets,id) &&
+    candidates = [id for id in action_ids if id!=deferred && !haskey(model.offsets,id) &&
         !any(tried,get(model.trials,(here,id),()))]
     isempty(candidates) && return nothing
     scope = spatial_probe_scope(obs,here)

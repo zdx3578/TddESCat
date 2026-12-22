@@ -5739,6 +5739,73 @@ def spatial_question_identity(identity, contract, decision, *, scoped_control_ra
     return semantic_digest(["spatial", identity])
 
 
+def checked_stationary_probe_review(decision, event, prior, receipt, *, enabled):
+    """Verify a reason to vary exploration. A forecast or a control grant cannot be inferred."""
+    from tests.bench.v14_computation_process import action_key, frame_identity
+
+    if "spatial_probe_review" not in decision:
+        return
+    review = decision["spatial_probe_review"]
+    if (not enabled or not isinstance(review, dict) or set(review) != {"before", "basis", "changed", "proposed", "reason"}
+            or review["before"] != event["before_ref"] or type(review["changed"]) is not bool):
+        raise ValueError("Unbound spatial review")
+    basis = review["basis"]
+    if not isinstance(basis, dict) or set(basis) != {
+            "id", "previous", "binding", "role", "orientations", "role_reads", "witnesses", "scope"}:
+        raise ValueError("Changed spatial review basis")
+    offer = decision.get("spatial_baseline") or decision.get("spatial_experiment") or {}
+    first = basis["id"]
+    previous, current = receipt(review["before"])
+    if (current != prior or previous["sequence"] >= event["sequence"]
+            or any(type(i) is not int or not 1 <= i <= 5 for i in (first, basis["previous"]))
+            or previous["action"] != {"id": basis["previous"]} or first not in prior["available_actions"]
+            or review["proposed"] not in prior["available_actions"] or type(review["proposed"]) is not int
+            or review["changed"] != (review["proposed"] != first) or review["proposed"] != offer.get("id")
+            or review["reason"] != offer.get("reason") or not review["changed"] and
+            review["reason"] != "test_unbound_spatial_action"):
+        raise ValueError("Changed spatial proposal or predecessor")
+    templates = [basis["role"], *basis["orientations"]]
+    if any(not role or any(len(cell) != 3 or any(type(v) is not int for v in cell)
+                           or min(cell[:2]) < 0 or not 0 <= cell[2] <= 15 for cell in role)
+           or len({tuple(cell[:2]) for cell in role}) != len(role) for role in templates):
+        raise ValueError("Invalid stationary role")
+    sources = {ref: receipt(ref) for ref in basis["role_reads"]}
+    if len(sources) < 2 or any(e["sequence"] >= event["sequence"] for e, _ in sources.values()):
+        raise ValueError("Late spatial role evidence")
+    checked_spatial_templates(templates, sources)
+    frame = prior["frame"][-1]
+    start = spatial_role_binding(frame, templates)[1]
+    context = semantic_digest([prior["levels_completed"], *frame_identity(frame),
+                               sorted(prior["available_actions"]), action_key(previous["action"])])
+    if (not start or start != basis["binding"] or basis["scope"] != semantic_digest([context, templates[0], templates[1:]])
+            or len(basis["witnesses"]) != 2):
+        raise ValueError("Changed stationary role or experiment scope")
+    shape = templates[start["orientation"] - 1]
+    cells = {(x+i, y+j) for x, y, _ in shape for i in (-1, 0, 1) for j in (-1, 0, 1)}
+    domains = ("game_id", "guid", "state", "levels_completed", "win_levels", "available_actions", "full_reset")
+    seen = {tuple(start["point"])}
+    for row in basis["witnesses"]:
+        earlier, old = receipt(row["before"])
+        later, after = receipt(row["event"])
+        a = old["frame"][-1]
+        bound = spatial_role_binding(a, templates)[1]
+        if (set(row) != {"before", "event", "origin"} or not bound or bound["point"] != row["origin"]
+                or bound["orientation"] != start["orientation"] or tuple(row["origin"]) in seen
+                or later["event_id"] != row["event"] or earlier["event_id"] != row["before"]
+                or later["before_ref"] != row["before"] or earlier["action"] != previous["action"]
+                or not earlier["sequence"] < later["sequence"] < event["sequence"]
+                or later["action"] != {"id": first} or receipt_boundary(later, old, after) != "continuous"
+                or any(old[k] != prior[k] or after[k] != old[k] for k in domains)
+                or (len(a), len(a[0])) != (len(frame), len(frame[0])) or not after["frame"]
+                or any(phase != a for phase in after["frame"])):
+            raise ValueError("Stationary comparison lost a distinct unchanged receipt")
+        seen.add(tuple(row["origin"]))
+        x, y = start["point"]
+        u, v = row["origin"]
+        if any(support_color(a, u+i, v+j) != support_color(frame, x+i, y+j) for i, j in cells):
+            raise ValueError("Spatial comparison crossed a contact boundary")
+
+
 def checked_spatial_probe(contract,row,decision,prediction,event,prior,response,receipt,*,scoped_control_ranking=False):
     from tests.bench.v14_computation_process import action_key, frame_identity
 
@@ -13699,6 +13766,8 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
             if (type(joint_contract) is not int
                     or joint_contract != (joint_version if arbitration.get("action_comparison_version") else 0)):
                 raise ValueError("Action comparison changed its joint distinction protocol")
+            checked_stationary_probe_review(decision, event, prior, receipt,
+                enabled=spatial_start_version == 4 and not raw_dispatch and not closure_session["frozen"])
             checked_spatial_starts(decision,prior,set(transitions),
                                    0 if raw_dispatch or closure_session.get("frozen",False) else spatial_start_version,
                                    samples=contact_receipts, receipt=receipt)

@@ -362,6 +362,20 @@ function freeze_visual_preparation(proposal,continuation,field,spatial,obs,event
         frontier=proposal.frontier,next=step)
 end
 
+# Preserve the original ticket if no different proposal can be prepared.
+# The later arbiter retains all control, deadline and confirmation checks.
+function vary_spatial_probe(control,spatial,obs,decision,event,ticket,choice,observations;regions=nothing,kwargs...)
+    basis=stationary_probe_basis(spatial,choice,obs,observations)
+    isnothing(basis) && return (;ticket,choice,review=nothing)
+    alternate=merge(decision,(defer_spatial=basis.id,))
+    preview=peek_visual_plan(control,spatial,obs,alternate,event;kwargs...)
+    offer=isnothing(preview.proposal) ? spatial_experiment(spatial,obs,alternate;regions) : preview.proposal
+    changed=!isnothing(offer) && offer.id!=basis.id
+    proposal=changed ? offer : choice
+    review=(;before=event,basis,changed,proposed=proposal.id,reason=proposal.reason)
+    return (;ticket=changed ? preview : ticket,choice=proposal,review)
+end
+
 function peek_visual_plan(control,spatial,obs,decision,event;preparation_version=0,kwargs...)
     # Evidence collections are read-only during route search. Only the cursor is mutable.
     draft = VisualControl((getfield(control,f) for f in fieldnames(VisualControl))...)
@@ -893,7 +907,7 @@ function visual_plan(control, spatial, obs, decision, event;goal=nothing,relatio
     isnothing(here) && return nothing
     facts_ready || refresh_visual_facts!(control,spatial,obs,event)
     candidates = sort!([row.action["id"] for row in decision.ranked if length(row.action) == 1])
-    unbound = spatial_unbound(spatial,here,candidates,obs)
+    unbound = spatial_unbound(spatial,here,candidates,obs;deferred=get(decision,:defer_spatial,nothing))
     isnothing(unbound) || return unbound
     if !isnothing(refuted)
         control.continuation = nothing

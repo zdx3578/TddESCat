@@ -68,7 +68,7 @@ using ..TddESCat: ENDPOINT_HISTORY_VERSION, PREFIX_HISTORY_VERSION, register_cli
     residual_omission_probe, response_artifact_refs, response_digest, restore_online_job,
     restore_response_artifacts!, resume_closed_source_fits!, resume_public_goal,
     save_learning_input, scheduled_experiments, semantic_hash, service_response_fitting!,
-    settle_cognitive_reset!, scope_contact_probe, bind_contact_trial, spatial_control_use, spatial_control_services, spatial_experiment, spatial_probe_contract,
+    vary_spatial_probe, settle_cognitive_reset!, scope_contact_probe, bind_contact_trial, spatial_control_use, spatial_control_services, spatial_experiment, spatial_probe_contract,
     start_effect_confirmations!, start_policy_synthesis, store_path, summarize_learning!,
     sync_support_language!, take_site_surveys!, task_arbitration, terminal_residual_omission_route,
     timed_dispatch_exception, train_program_corpus!, transition_experiments,
@@ -535,9 +535,9 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
         haskey(policy_refutations,something(policy_scope,"")) && (selected_policy = nothing)
         visual_ticket = if !isnothing(spatial)
             refresh_visual_facts!(visual,spatial,obs,rec.before_ref)
-            peek_visual_plan(visual,spatial,obs,decision,rec.before_ref;goal=learned_goal,
-                preparation_version=visual_preparation_version,
+            plan_options=(;goal=learned_goal,preparation_version=visual_preparation_version,
                 relationship=isnothing(selected_policy) ? nothing : selected_policy.relation,refuted=policy_counterexample)
+            peek_visual_plan(visual,spatial,obs,decision,rec.before_ref;plan_options...)
         end
         if spatial_start_version==3 && !isnothing(visual_ticket)
             proposal=scope_contact_probe(spatial,visual_ticket.proposal,obs)
@@ -546,6 +546,12 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
         spatial_choice = if !isnothing(visual_ticket)
             isnothing(visual_ticket.proposal) ? spatial_experiment(spatial,obs,decision;regions=knowledge.receipt) :
                 visual_ticket.proposal
+        end
+        spatial_review=nothing
+        if spatial_start_version>=4 && !isnothing(visual_ticket)
+            comparison=vary_spatial_probe(visual,spatial,obs,decision,rec.before_ref,visual_ticket,spatial_choice,
+                knowledge.observations;regions=knowledge.receipt,plan_options...)
+            visual_ticket,spatial_choice,spatial_review=comparison.ticket,comparison.choice,comparison.review
         end
         spatial_baseline = spatial_choice
         baseline_action = isnothing(spatial_choice) ? item.action : Dict("id"=>spatial_choice.id)
@@ -1727,6 +1733,7 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
         isnothing(primitive_menu) || (decision_record["primitive_menu"]=primitive_menu)
         isnothing(intervention) || (decision_record["intervention"] = intervention_record(intervention,rec.before_ref))
         isnothing(spatial_choice) || (decision_record["spatial_experiment"] = spatial_choice)
+        isnothing(spatial_review) || (decision_record["spatial_probe_review"]=spatial_review)
         if spatial_start_version>=4 && !isnothing(spatial_offer) && !isnothing(get(spatial_offer,:contact,nothing))
             decision_record["contact_candidate"]=spatial_offer
         end
