@@ -753,6 +753,10 @@ function control_preflight(use,p,item,origin,prefix,preview;index=nothing)
                 return :interpretation_unbound
         end
     end
+    if !isnothing(index) && !isnothing(use.grant)
+        prior=current_scoped_claim(index,control_service_scope(p.question,use.scope))
+        !isnothing(prior) && prior.status in (:conflict,:refuted) && return :scoped_control_refuted
+    end
     isempty(d.ports) && !hasproperty(d.target,:successor) && return nothing
     isnothing(item) && return :missing_required_port
     endpoint=any(port->port.kind==:endpoint,d.ports) ? preview(p.action) : nothing

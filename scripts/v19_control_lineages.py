@@ -106,6 +106,7 @@ def control_report(steps):
     """Count dispatches once per receipt. Validation and passive observations never earn adoption."""
     seen, grants, retired = {}, {}, set()
     attempts, withdrawals, opportunities = [], [], []
+    pending = {}
     seen_events = set()
     for step in steps:
         evidence = step.get("control_evidence")
@@ -165,6 +166,15 @@ def control_report(steps):
             record["independent_adoption"] = (
                 independent and row["status"] == "supported" and all(k == "supported" for k in row["ports"]))
             record["independent_refutation"] = independent and row["status"] == "refuted"
+            request = evidence.get("goal_request")
+            if request and request["purpose"] == "control" and request["reader"] == row["question"]:
+                if (request["grant"] != grant or request["link"]["event"] != ref or not row["controlled"]
+                        or request["link"]["scope"] != row["scope"] or request["id"] in pending):
+                    raise ValueError("Goal payment changed the adopted authority")
+                if request["edges"]:
+                    pending[request["id"]] = (record, record["independent_adoption"] and request["valid"])
+                    record["independent_adoption"] = False
+                    record["goal_outcome"] = "awaiting_successor"
             if row["withdrawn"]:
                 if grant != row["withdrawn"] or row["status"] != "refuted":
                     raise ValueError("Wrong grant withdrawn on a control refutation")
@@ -185,6 +195,30 @@ def control_report(steps):
                 raise ValueError("Unlinked shared withdrawal")
             retired.add(grant)
             withdrawals.append(dict(event=ref, grant=grant, scope=w["scope"], shared=True))
+        payment = evidence.get("goal_payment")
+        if payment:
+            stopped = set()
+            for resolution in payment["resolutions"]:
+                key = resolution["request"]
+                if key not in pending or payment["event"] != ref:
+                    raise ValueError("Successor has no original paid adoption")
+                record, eligible = pending.pop(key)
+                grant = record["grant"]
+                if (record["event"] != resolution["event"] or record["event"] == ref
+                        or grant != resolution["grant"] or record["scope"] != resolution["scope"]
+                        or record["question"] != resolution["reader"]
+                        or resolution["stop"] != (payment["result"] == "refuted")):
+                    raise ValueError("Successor changed the control lineage")
+                record["goal_outcome"] = payment["result"]
+                record["goal_event"] = ref
+                independent = eligible and resolution["independent"] and grant not in retired
+                record["independent_adoption"] = independent and payment["result"] == "supported"
+                record["independent_refutation"] = independent and resolution["stop"]
+                if resolution["stop"] and grant not in retired and grant not in stopped:
+                    stopped.add(grant)
+                    withdrawals.append(dict(event=ref, grant=grant, scope=record["scope"], shared=False,
+                                            successor_of=record["event"]))
+            retired.update(stopped)
         for role in evidence["roles"]:
             seen[ref, role["binding"]] = role
     adopted = [r for r in attempts if r.get("independent_adoption")]

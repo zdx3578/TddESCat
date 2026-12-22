@@ -555,6 +555,8 @@ function resume_public_goal(pending,agenda,knowledge,obs,history,decision,coordi
     pending.link.event==before_ref || error("Public goal continuation lost its confirming receipt")
     pending.link.status==:supported || return (offer=nothing,reason=string(pending.link.status))
     pending.link.feedback in ("supported","achieved") || return (offer=nothing,reason=pending.link.feedback)
+    hasproperty(knowledge,:dependencies) && !current_goal_permission(knowledge.dependencies,before_ref) &&
+        return (offer=nothing,reason="goal_permission_withdrawn")
     goal=current_contact_boundary(pending,current_goals,obs,history,before_ref)
     if isnothing(goal)
         rejection=(offer=nothing,reason="goal_action_unavailable")

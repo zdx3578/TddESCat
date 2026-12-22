@@ -147,6 +147,9 @@ def attach_windows(summary, verified, discovery):
                    requests=totals(trace, "requests"), blockers=totals(trace, "blockers"),
                    changes=totals(trace, "changes"), control_offers=coverage["control_opportunities"])
     control = verified["scoped_control"]
+    scoped = verified.get("scoped_uses", {})
+    if "goal_payments" in scoped:
+        summary["goal_settlements"] = goal_settlements(trace, scoped, control)
     require(control["grants"] == summary["control"].get("admitted", 0)
             and control["scope_receipts"] == summary["control"].get("settled", 0),
             "Inconsistent control receipt counts")
@@ -167,6 +170,46 @@ def attach_windows(summary, verified, discovery):
                               selected_adoptions=control["selected_adoptions"],
                               independently_supported=control["independently_supported"],
                               total_withdrawals=len(control["withdrawals"]))
+
+
+def goal_settlements(trace, scoped, control):
+    """Keep the payment of a command distinct from later support for its purpose."""
+    requests = {r["link"]["event"]: r for r in scoped["goal_requests"]}
+    payments = {p["event"]: p for p in scoped["goal_payments"]}
+    expected = {r["event"] for r in trace if any(
+        q["participation"] == "dispatch" for q in r.get("goal_requests", ()))}
+    require(len(requests) == len(scoped["goal_requests"]) and set(requests) == expected
+            and len(payments) == len(scoped["goal_payments"])
+            and set(payments) == {r["event"] for r in trace if r.get("control_followup")},
+            "Unmatched scoped goal requests or payments")
+    resolved = set()
+    outcomes = Counter()
+    for row in trace:
+        payment = payments.get(row["event"])
+        if payment is None:
+            continue
+        request = requests[row["before"]]
+        paid = row["control_followup"]
+        require(payment["previous"] == row["before"] and payment["request"] == request["id"]
+                and payment["scope"] == request["link"]["scope"] and payment["disposition"] == paid["disposition"]
+                and payment["question"] == paid["question"] and payment["progress"] == paid["progress"],
+                "Scope payment disagrees with paid command")
+        for change in payment["resolutions"]:
+            old = requests[change["event"]]
+            require(change["request"] == old["id"] and old["purpose"] == "control"
+                    and change["request"] not in resolved and old["grant"] == change["grant"]
+                    and change["reader"] == old["reader"] and len(change["affected"]) == len(old["edges"]),
+                    "Settlement credited another purpose")
+            resolved.add(old["id"])
+            outcomes[payment["result"]] += 1
+    waiting = [r["id"] for r in requests.values() if r["edges"] and r["id"] not in resolved]
+    actual = [r for r in control["receipts"] if "goal_outcome" in r]
+    require(len(actual) == len(waiting) + len(resolved), "Adopted services do not match the pending control ledger")
+    return dict(requests=len(requests), validation=sum(r["purpose"] == "control_validation" for r in requests.values()),
+                outstanding=len(scoped["outstanding"]), payments=Counter(r["result"] for r in payments.values()),
+                control_outcomes=outcomes, waiting=waiting,
+                independently_supported=sum(r["independent_adoption"] for r in actual),
+                independently_refuted=sum(r["independent_refutation"] for r in actual))
 
 
 def continuation_ledger(rows):

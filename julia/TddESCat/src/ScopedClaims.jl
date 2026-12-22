@@ -1,7 +1,9 @@
 # Every ordinary declaration already owns its prediction. Only materialize
 # extra edges for served queries and for constructed expressions. This avoids
 # expanding all aliases in the scalar portfolio to attach an empty audience.
-const SCOPED_USE_VERSION=2
+const SCOPED_USE_VERSION=3
+
+include("GoalSettlements.jl")
 
 # Keep each question's exact query list on its existing owner. These rows
 # reference that list and the control ports instead of coupling every alias
@@ -166,6 +168,17 @@ function reduce_scoped_facts(rows)
     unread=Set{String}()
     for r in rows
         get!(by_fact,r.id,r)==r || error("One scoped fact has contradictory encodings")
+    end
+    replaced=Dict{String,String}()
+    for r in values(by_fact)
+        hasproperty(r,:resolves) || continue
+        original=by_fact[r.resolves]
+        original.scope==r.scope && original.proof==r.proof && original.purpose==r.purpose=="control" &&
+            original.reader==r.reader && original.sequence<r.sequence && original.outcome==:awaiting_successor &&
+            get!(replaced,r.resolves,r.id)==r.id || error("Invalid or duplicate successor edge")
+    end
+    for r in values(by_fact)
+        haskey(replaced,r.id) && continue
         if !r.eligible || !(r.outcome in (:supported,:refuted))
             push!(unread,r.id)
         elseif r.outcome==:refuted
@@ -211,10 +224,20 @@ function scoped_revision(scope,judgment,facts)
     judgment.status==:supported && return nothing
     isempty(facts) && return nothing
     cause=judgment.status in (:conflict,:refuted) ? :counterexample : :missing_independent_read
-    reasons=cause==:counterexample ? (r for r in facts if r.eligible && r.outcome==:refuted) : facts
+    reasons=cause==:counterexample ? (r for r in facts if r.eligible && r.outcome==:refuted) :
+        (r for r in facts if insorted(r.id,judgment.unread))
     first_fact=argmin(r->(r.sequence,r.id),reasons)
+    wake=cause==:counterexample ? :new_before_attribute : :new_confirmation_group
+    if hasproperty(first_fact,:resolves) && cause!=:counterexample
+        state=first_fact.outcome
+        if state in (:suspended,:switched,:withdrawn,:unread,:conflict)
+            cause=state
+            wake=state==:withdrawn ? :new_authorization : state==:switched ? :new_primary_selection :
+                state==:suspended ? :new_eligible_offer : state==:unread ? :readable_successor : :distinct_binding
+        end
+    end
     return (;scope,question=first_fact.question,purpose=first_fact.purpose,reader=first_fact.reader,
-        since=first_fact.sequence,cause,wake=cause==:counterexample ? :new_before_attribute : :new_confirmation_group)
+        since=first_fact.sequence,cause,wake)
 end
 
 function publish_scoped_facts!(knowledge,rows;withdraw=nothing)
@@ -273,7 +296,7 @@ function publish_scoped_facts!(knowledge,rows;withdraw=nothing)
 end
 
 function settle_scoped_uses!(knowledge,decision,contracts,claims,checks,event,groups,settlement,controls,components;
-                             learn=true,consumers=(),withdrawal=nothing)
+                             learn=true,consumers=(),withdrawal=nothing,continuation=nothing,followup=nothing)
     frozen=decision["scoped_uses"]
     expected=scoped_services(contracts,decision["adopted_proofs"])
     expected==frozen.services || error("Scoped receipt changed the original service list")
@@ -319,6 +342,14 @@ function settle_scoped_uses!(knowledge,decision,contracts,claims,checks,event,gr
             !isnothing(check) && check.event!=ref && error("Scoped query received another receipt")
             status=isnothing(check) ? :unread : check.status
             outcome=scoped_fact_outcome(edge,status,outcomes)
+            if get(decision,"scoped_use_version",0)==3 && edge.purpose in ("control","control_validation") &&
+                    outcome in (:awaiting_successor,:validated,:immediate_target_supported,:supported)
+                component=only(c for c in components if c.question==edge.reader)
+                measured=any(p->p.query==edge.query && p.status==:supported,component.ports)
+                # Even when the whole service succeeds, an alternative port
+                # outside the observed branch cannot inherit its payment.
+                status==:supported && measured || (outcome=status==:refuted ? :refuted : :unread)
+            end
             sources=filter(!=(event["before_ref"]),q.reads)
             lineage=(edge.query,edge.definition,edge.question,edge.proof)
             eligible=q.guard=="proven" && q.holds===true && !isempty(sources) &&
@@ -333,6 +364,14 @@ function settle_scoped_uses!(knowledge,decision,contracts,claims,checks,event,gr
             push!(work,(;fact,reads=sort!(unique!(reads))))
         end
     end
+    extra=(;)
+    if get(decision,"scoped_use_version",0)==3 && learn
+        request=scoped_control_services!(work,contracts,controls,components,outcomes,event,root,continuation)
+        payment=scoped_goal_payment!(work,index,event,root,groups,contracts,controls,components,
+            get(decision,"goal_offer",nothing),followup,request)
+        isnothing(request) || (extra=merge(extra,(;request)))
+        isnothing(payment) || (extra=merge(extra,(;payment)))
+    end
     facts=[w.fact for w in work]
     selector=scoped_withdrawal(withdrawal)
     withdraw=nothing
@@ -344,7 +383,9 @@ function settle_scoped_uses!(knowledge,decision,contracts,claims,checks,event,gr
     if !isnothing(prior)
         supplied=prior.origin.result
         get(supplied,:withdraw,nothing)==withdraw || error("Scoped withdrawal changed during recovery")
-        supplied.services==services && supplied.facts==facts || error("Changed result for a settled scoped intervention")
+        supplied.services==services && supplied.facts==facts &&
+            all(k->get(supplied,k,nothing)==get(extra,k,nothing),(:request,:payment)) ||
+            error("Changed result for a settled scoped intervention")
         for row in work
             source=index.owners[row.fact.id]
             source.origin.fact==row.fact && source.reads==row.reads || error("Changed dependencies on replay")
@@ -352,7 +393,13 @@ function settle_scoped_uses!(knowledge,decision,contracts,claims,checks,event,gr
         return supplied
     end
     updates=learn ? publish_scoped_facts!(knowledge,work;withdraw) : NamedTuple[]
-    result=(;root,services,facts,updates)
+    if hasproperty(extra,:payment)
+        p=extra.payment
+        write_construction_owner!(knowledge,scoped_payment_key(p.request),
+            (;kind=:scoped_payment,p.request,p.event,p.id);reads=sort!([p.previous,p.event]))
+        apply_scoped_stops!(knowledge,p)
+    end
+    result=(;root,services,facts,updates,extra...)
     isnothing(withdraw) || (result=merge(result,(;withdraw)))
     if learn
         origin=(;kind=:scoped_event,root,sequence,event=ref,dispatch=response_digest(frozen),result)
@@ -366,8 +413,12 @@ end
 # Opening an alternative or comparing a candidate does not count.
 function scoped_prior_reads(index,frozen)
     rows=NamedTuple[]
-    isempty(frozen.constructed) && return rows
-    for scope in sort!(unique([r.scope for r in frozen.constructed]))
+    scopes=Set{String}(r.scope for r in frozen.constructed)
+    for service in frozen.services
+        "control" in service.roles && !isnothing(service.target) || continue
+        push!(scopes,control_service_scope(service.reader,service.target))
+    end
+    for scope in sort!(collect(scopes))
         owner=get(index.owners,scoped_claim_key(scope),nothing)
         isnothing(owner) && continue
         sources=[id for id in owner.origin.facts if id ∉ index.invalid]
@@ -406,10 +457,11 @@ function check_scoped_dispatch(record,ticket)
         parse_json(JSON.json(ticket[key]))==record[key] || error("Changed frozen field $key")
     end
     (version>0)==haskey(ticket,"scoped_uses") || error("Missing or unversioned scoped dispatch")
+    version==3 && check_goal_ticket(record,ticket)
     return version
 end
 
-function verify_scoped_prefix(store,state,sources,through;frozen)
+function verify_scoped_prefix(store,state,sources,through;frozen,version=nothing)
     index=state.knowledge.dependencies
     events=Set{String}()
     expected=Set{String}()
@@ -417,10 +469,10 @@ function verify_scoped_prefix(store,state,sources,through;frozen)
     previous=nothing
     for row in sources
         prior=previous
-        previous=row
         event=row.event
         sequence=event["sequence"]
         sequence>through && break
+        previous=row
         event["action"]["id"]==0 && continue
         ref=event["event_id"]
         ref ∉ events || error("Repeated service on recovery")
@@ -429,7 +481,8 @@ function verify_scoped_prefix(store,state,sources,through;frozen)
         path=store_path(store,"decisions",name)
         content_hash_file(path)==event["dispatch"]["decision_sha256"] || error("Recovered decision seal changed")
         decision=read_json(path)
-        get(decision,"scoped_use_version",0)===SCOPED_USE_VERSION || error("Different scoped decision protocol")
+        version=something(version,get(decision,"scoped_use_version",0))
+        version in (2,3) && get(decision,"scoped_use_version",0)===version || error("Different scoped decision protocol")
         recorded=read_json(store_path(store,"checks",name))
         check=recorded["scoped_settlement"]
         closure=state.intervention_closure
@@ -461,6 +514,10 @@ function verify_scoped_prefix(store,state,sources,through;frozen)
         r.sequence==sequence && r.event==ref && r.root==root && entry.reads==[ref] &&
             r.dispatch==response_digest(decision["scoped_uses"]) &&
             parse_json(JSON.json(r.result))==check || error("Restored scoped settlement disagrees with the original")
+        if version==3
+            verify_goal_evidence(index,r,decision,recorded,event)
+            hasproperty(r.result,:payment) && push!(expected,scoped_payment_key(r.result.payment.request))
+        end
         for fact in r.result.facts
             fact.id ∉ expected || error("Duplicate restored scope")
             push!(expected,fact.id)
@@ -474,10 +531,17 @@ function verify_scoped_prefix(store,state,sources,through;frozen)
             counts[key]=get(counts,key,0)+1
         end
     end
+    if version==3 && !frozen && hasproperty(state,:goal_pending)
+        last=isnothing(previous) ? nothing : scoped_receipt(index,previous.event["event_id"])
+        request=isnothing(last) ? nothing : get(last.result,:request,nothing)
+        expected_link=isnothing(request) ? nothing : request.link
+        actual=hasproperty(state.goal_pending,:link) ? state.goal_pending.link : nothing
+        expected_link==actual || error("Recovered session changed the last pending goal")
+    end
     events==state.service.receipts || error("Service receipts differ from the restored prefix")
     for (id,owner) in index.owners
         kind=get(owner.origin,:kind,nothing)
-        kind in (:scoped_event,:scoped_receipt,:scoped_claim,:scoped_fact,:observation_question,:observation_fact) || continue
+        kind in (:scoped_event,:scoped_receipt,:scoped_claim,:scoped_fact,:scoped_payment,:observation_question,:observation_fact) || continue
         id in expected || error("Foreign scoped receipt in checkpoint")
         if kind in (:scoped_claim,:observation_question)
             length(owner.origin.facts)==counts[id] && allunique(owner.origin.facts) ||
@@ -500,7 +564,15 @@ function scoped_verdict(settlement,event)
     classification=isempty(facts) ? :no_constructed_use : isempty(updates) ? :frozen_read :
         !isdisjoint(statuses,("conflict","refuted")) ? :requires_revision :
         "supported" in statuses ? :published : :unresolved
-    return (;root,scopes,classification,settlement=semantic_hash(parse_json(JSON.json(settlement))))
+    verdict=(;root,scopes,classification,settlement=semantic_hash(parse_json(JSON.json(settlement))))
+    request=response_field(settlement,:request,nothing)
+    payment=response_field(settlement,:payment,nothing)
+    isnothing(request) && isnothing(payment) && return verdict
+    goal=(;pending=isnothing(request) ? nothing : response_field(request,:id),
+        settled=isnothing(payment) ? nothing : response_field(payment,:request),
+        result=isnothing(payment) ? nothing : response_field(payment,:result),
+        resolutions=isnothing(payment) ? 0 : length(response_field(payment,:resolutions)))
+    return merge(verdict,(;goal))
 end
 
 # Keep the evidence checks independent of the session's immutable learning
@@ -509,6 +581,11 @@ function check_scoped_permission(index,record)
     uses=record["scoped_uses"]
     get(record,"scoped_history",NamedTuple[])==scoped_prior_reads(index,uses) ||
         error("Scoped consumer changed before dispatch")
+    for c in uses.services
+        "control" in c.roles && !isnothing(c.target) || continue
+        result=current_scoped_claim(index,control_service_scope(c.reader,c.target))
+        !isnothing(result) && result.status in (:conflict,:refuted) && error("Control service lost its scope")
+    end
     for edge in uses.constructed
         edge.purpose=="control" || continue
         result=current_scoped_claim(index,edge.scope)

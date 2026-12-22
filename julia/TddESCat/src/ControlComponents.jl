@@ -74,7 +74,9 @@ function settle_goal_offer(frozen,pending,choice,event,progress)
     chosen=!isnothing(offer) && choice.question==offer.question
     chosen && !(eligible && choice.source==:public_goal && choice.action==link.next_action) &&
         error("Goal command does not serve the confirmed continuation")
-    disposition=link.status==:refuted ? :withdrawn : !eligible ? :suspended : chosen ? :issued : :switched
+    reason=="goal_permission_withdrawn" && !isnothing(offer) && error("Revoked continuation entered ranking")
+    disposition=link.status==:refuted || reason=="goal_permission_withdrawn" ? :withdrawn :
+        !eligible ? :suspended : chosen ? :issued : :switched
     return (;version=1,link.root_command,previous=link.event,link.scope,link.next_action,reason,offer,
         disposition,event=event["event_id"],choice.question,action=event["action"],
         progress=chosen ? progress : :unread)

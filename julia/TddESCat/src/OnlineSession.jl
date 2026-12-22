@@ -1526,6 +1526,8 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
             claims,query_checks,event,confirmations.seen,service_result,control_answers_by_question,
             get(check_record,"control_components",());learn=!frozen,
             consumers=get(something(relation_feedback,(;)),:construction_uses,()),
+            continuation=hasproperty(goal_pending,:link) ? goal_pending.link : nothing,
+            followup=get(check_record,"control_followup",nothing),
             withdrawal=get(config.execution,"withdraw_scoped_use",nothing))
     end
     if observe_omissions
@@ -2038,6 +2040,11 @@ function dispatch_cognitive_action!(rec,entry,state,ticket,prediction,config,res
     check_served_contracts(ticket.arbitration.served,ticket.arbitration.contracts,action,entry.event["event_id"])
     get(ticket.decision_record,"scoped_use_version",0)>=2 &&
         check_scoped_permission(state.knowledge.dependencies,ticket.decision_record)
+    offer=get(ticket.decision_record,"goal_offer",nothing)
+    if !isnothing(offer) && !isnothing(offer.offer) && get(ticket.decision_record,"scoped_use_version",0)==3
+        offer.link.event==rec.before_ref && current_goal_permission(state.knowledge.dependencies,rec.before_ref) ||
+            error("Goal permission changed before dispatch")
+    end
     execution_stage!("verify_ticket")
     (;command,resulting,elapsed)=dispatch_recorded_action!(rec,entry.event["event_id"],action;
         prediction,decision_sha256=ticket.decision_sha256)

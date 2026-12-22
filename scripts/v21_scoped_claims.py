@@ -93,7 +93,7 @@ def dispatch_uses(decision, *, publication=None):
 
 def checked_dispatch_uses(session, decision, event, read_dispatch):
     version = session.get("scoped_use_version", 0)
-    if type(version) is not int or version not in (0, 1, 2) or type(decision.get("scoped_use_version", 0)) is not int:
+    if type(version) is not int or version not in (0, 1, 2, 3) or type(decision.get("scoped_use_version", 0)) is not int:
         raise ValueError("Unknown scoped use protocol")
     if decision.get("scoped_use_version", 0) != version:
         raise ValueError("Dispatch lost its scoped use protocol")
@@ -171,10 +171,21 @@ def adjudicate(rows):
     for r in rows:
         if facts.setdefault(r["id"], r) != r:
             raise ValueError("Conflicting scoped receipt")
-    samples = list(facts.values())
+    replaced = set()
+    for f in facts.values():
+        if "resolves" not in f:
+            continue
+        ref = f["resolves"]
+        pending = facts.get(ref)
+        if (ref in replaced or not pending or pending["outcome"] != "awaiting_successor"
+                or pending["sequence"] >= f["sequence"] or f["purpose"] != "control"
+                or any(pending[k] != f[k] for k in ("reader", "scope", "purpose", "proof"))):
+            raise ValueError("Invalid or duplicate scoped successor")
+        replaced.add(ref)
+    samples = [r for r in facts.values() if r["id"] not in replaced]
     positive = [r for r in samples if r["eligible"] and r["outcome"] == "supported"]
     negative = [r for r in samples if r["eligible"] and r["outcome"] == "refuted"]
-    unavailable = set(facts).difference(r["id"] for r in positive + negative)
+    unavailable = set(facts).difference(replaced).difference(r["id"] for r in positive + negative)
     status = (("conflict" if positive else "refuted") if negative
               else ("supported" if positive else "unresolved"))
     judgment = dict(status=status, support=sorted({r["group"] for r in positive}),
@@ -187,6 +198,11 @@ def adjudicate(rows):
         revision.update(since=first["sequence"],
                         cause="counterexample" if negative else "missing_independent_read",
                         wake="new_before_attribute" if negative else "new_confirmation_group")
+        if "resolves" in first and not negative:
+            wakes = dict(withdrawn="new_authorization", switched="new_primary_selection",
+                         suspended="new_eligible_offer", unread="readable_successor", conflict="distinct_binding")
+            if first["outcome"] in wakes:
+                revision.update(cause=first["outcome"], wake=wakes[first["outcome"]])
     return dict(judgment=judgment, revision=revision)
 
 
@@ -200,8 +216,16 @@ class ScopedAudit:
         self.unverified = set()
         self.removed = set()
         self.consumption = []
+        self.events = set()
+        self.goal_protocol = False
+        self.pending_goals = {}
+        self.goal_sequences = {}
+        self.waiting_facts = {}
+        self.paid_goals = set()
+        self.goal_payments = {}
 
-    def observe(self, session, dispatch, decision, check, event, groups, verified, questions, controls):
+    def observe(self, session, dispatch, decision, check, event, groups, verified, questions, controls,
+                *, followup=None, registry=None):
         from scripts.v14_effect_alternatives import outside_confirmation_sources, source_group
 
         version = session.get("scoped_use_version", 0)
@@ -211,7 +235,7 @@ class ScopedAudit:
             return
         root = receipt_root(event)
         ref, seq = event["event_id"], event["sequence"]
-        if seq in self.receipts:
+        if seq in self.receipts or ref in self.events:
             raise ValueError("A single intervention was counted twice")
         unverified = set()
         answers = check["question_settlement"]["questions"]
@@ -236,13 +260,19 @@ class ScopedAudit:
                 if session["frozen"] or not any(r["id"] == use for r in dispatch["constructed"]):
                     raise ValueError("No matching scoped withdrawal")
                 removed = "scoped-fact/" + digest([ref, use])
+        scopes = {e["scope"] for e in dispatch["constructed"]}
+        if version == 3:
+            from scripts.v21_goal_settlements import reconstructed_goals, service_scope
+
+            scopes.update(service_scope(s["reader"], s["target"]) for s in dispatch["services"]
+                          if s["target"] is not None and "control" in s["roles"])
+        for scope in sorted(scopes):
+            if scope not in self.history:
+                continue
+            earlier = sorted(set(self.history[scope]) - self.removed)
+            judged = adjudicate([self.history[scope][i] for i in earlier])
+            readers.append(dict(scope=scope, sources=earlier, status=judged["judgment"]["status"]))
         if dispatch["constructed"]:
-            for scope in sorted({e["scope"] for e in dispatch["constructed"]}):
-                if scope not in self.history:
-                    continue
-                earlier = sorted(set(self.history[scope]) - self.removed)
-                judged = adjudicate([self.history[scope][i] for i in earlier])
-                readers.append(dict(scope=scope, sources=earlier, status=judged["judgment"]["status"]))
             published = {(r["query"], r["definition"], r["question"], r["proof"])
                          for r in decision.get("construction_use_lineage", ())}
             consumers = (check.get("public_relation_feedback") or {}).get("construction_uses", ())
@@ -269,6 +299,12 @@ class ScopedAudit:
                     outcome = by_role[edge["reader"], edge["purpose"]]
                     if outcome in {"validated", "immediate_target_supported"} and status == "supported":
                         outcome = "supported"
+                    if (version == 3 and edge["purpose"] != "experiment" and
+                            outcome in {"awaiting_successor", "validated", "immediate_target_supported", "supported"}):
+                        component, = [r for r in check["control_components"] if r["question"] == edge["reader"]]
+                        if status != "supported" or not any(
+                                p["query"] == key and p["status"] == "supported" for p in component["ports"]):
+                            outcome = "refuted" if status == "refuted" else "unread"
                 eligible = (q["guard"] == "proven" and q["holds"] is True and bool(sources)
                             and outside_confirmation_sources(groups, ref, sources))
                 if (key, edge["definition"], edge["question"], edge["proof"]) in published:
@@ -277,25 +313,55 @@ class ScopedAudit:
                 fact.update(id="scoped-fact/" + digest([ref, edge["id"]]), event=ref, sequence=seq,
                             group=source_group(groups, ref), eligible=eligible, outcome=outcome)
                 facts.append(fact)
-            if not session["frozen"]:
-                pending = defaultdict(list)
-                for fact in facts:
-                    pending[fact["scope"]].append(fact)
-                for scope in sorted(pending):
-                    rows = list(self.history.get(scope, {}).values()) + pending[scope]
-                    available = [r for r in rows if r["id"] != removed and r["id"] not in self.removed]
-                    updates.append(dict(scope=scope, **adjudicate(available)))
+        extra = {}
+        if not session["frozen"]:
+            if version == 3:
+                extra = reconstructed_goals(self, decision, check, event, root, groups, controls, by_role, facts, followup)
+            pending = defaultdict(list)
+            for fact in facts:
+                pending[fact["scope"]].append(fact)
+            for scope in sorted(pending):
+                rows = list(self.history.get(scope, {}).values()) + pending[scope]
+                available = [r for r in rows if r["id"] != removed and r["id"] not in self.removed
+                             and ("resolves" not in r or r["resolves"] not in self.removed)]
+                updates.append(dict(scope=scope, **adjudicate(available)))
         if decision.get("scoped_history", []) != readers:
             raise ValueError("Changed, missing or foreign scoped consumer history")
-        expected = dict(root=root, services=services, facts=facts, updates=updates)
+        expected = dict(root=root, services=services, facts=facts, updates=updates, **extra)
         if removed is not None:
             expected["withdraw"] = removed
-        if check.get("scoped_settlement") != expected:
+        if digest(check.get("scoped_settlement")) != digest(expected):
             raise ValueError("Scoped settlement changed the evidence, conclusion or revision")
+        payment = extra.get("payment")
+        if payment:
+            retired = {}
+            for r in payment["resolutions"]:
+                if r["stop"]:
+                    old = (registry or {}).get(r["scope"])
+                    if not old or (old.get("grant") or {}).get("id") != r["grant"]:
+                        raise ValueError("Successor tried to retire a different control authorization")
+                    if not old["withdrawn"]:
+                        from tests.bench.v14_computation_process import digest as control_digest
+
+                        proof = dict(grant=r["grant"], event=ref, evidence=control_digest(payment))
+                        retired[r["scope"]] = dict(old, withdrawn=True, refutation=proof, invalidated_by_successor=ref)
+            if retired:
+                registry.update(retired)
+            self.paid_goals.add(payment["previous"])
+            self.goal_payments[ref] = payment
+        if "request" in extra:
+            self.pending_goals[ref] = extra["request"]
+            self.goal_sequences[ref] = seq
+            self.waiting_facts.update((f["id"], f) for f in facts if f["id"] in extra["request"]["edges"])
+        self.goal_protocol |= version == 3
+        self.events.add(ref)
         self.unverified.update(unverified)
         self.receipts[seq] = root
         if removed is not None:
             self.removed.add(removed)
+        for row in facts:
+            if "resolves" in row and row["resolves"] in self.removed:
+                self.removed.add(row["id"])
         for reading in readers:
             scope = reading["scope"]
             prior = [self.history[scope][key] for key in reading["sources"]]
@@ -311,10 +377,37 @@ class ScopedAudit:
         self.observations.append(dict(event=ref, root=root, services=len(services), facts=len(facts),
                                       revisions=sum(r["revision"] is not None for r in updates)))
 
+    def check_goal_permission(self, recheck, owners):
+        if not recheck or not self.goal_protocol:
+            return
+        link = recheck["link"]
+        event = link["event"]
+        withdrawn = False
+        while True:
+            request = self.pending_goals[event]
+            if request["link"]["root_command"] != link["root_command"]:
+                raise ValueError("Goal suffix changed its originating plan")
+            if request["grant"]:
+                owner = owners.get(request["link"]["scope"])
+                if not owner or (owner.get("grant") or {}).get("id") != request["grant"] or owner["withdrawn"]:
+                    withdrawn = True
+            payment = self.goal_payments.get(event)
+            if not payment or payment["result"] != "continued":
+                break
+            event = payment["previous"]
+        if recheck["reason"] == "goal_permission_withdrawn" and not withdrawn:
+            raise ValueError("Suspended a public goal without an actual revocation")
+        if withdrawn and recheck["reason"] in ("offer_goal_action", "offer_next_step"):
+            raise ValueError("Reoffered a goal after withdrawal of its prerequisite")
+
     def report(self):
-        return dict(interventions=len(self.receipts), rows=self.observations,
-                    unverified=sorted(self.unverified), scopes=len(self.history),
-                    withdrawals=sorted(self.removed), consumers=self.consumption)
+        summary = dict(interventions=len(self.receipts), rows=self.observations,
+                       unverified=sorted(self.unverified), scopes=len(self.history),
+                       withdrawals=sorted(self.removed), consumers=self.consumption)
+        if self.goal_protocol:
+            summary.update(goal_requests=list(self.pending_goals.values()), goal_payments=list(self.goal_payments.values()),
+                           outstanding=[self.pending_goals[k] for k in self.pending_goals if k not in self.paid_goals])
+        return summary
 
 
 def parse_withdrawal(value):
@@ -344,7 +437,7 @@ def check_scoped_withdrawal(execution, session):
     budget = execution.get("max_ordinary_actions")
     if (not valid_withdrawal(value) or session.get(key) != value or session.get("frozen") is not False
             or "withdraw_click_sequence" in execution or "withdraw_click_sequence" in session
-            or type(budget) is not int or budget < 1 or session.get("scoped_use_version") != 2):
+            or type(budget) is not int or budget < 1 or session.get("scoped_use_version") not in (2, 3)):
         raise ValueError("Different, unbounded or combined scoped intervention")
 
 
@@ -357,4 +450,9 @@ def scoped_verdict(check, event):
     classification = ("no_constructed_use" if not scopes else "frozen_read" if not statuses else
                       "requires_revision" if statuses & {"refuted", "conflict"} else
                       "published" if "supported" in statuses else "unresolved")
-    return dict(root=receipt_root(event), scopes=scopes, classification=classification, settlement=digest(row))
+    verdict = dict(root=receipt_root(event), scopes=scopes, classification=classification, settlement=digest(row))
+    if "request" in row or "payment" in row:
+        paid = row.get("payment", {})
+        verdict["goal"] = dict(pending=row.get("request", {}).get("id"), settled=paid.get("request"),
+                               result=paid.get("result"), resolutions=len(paid.get("resolutions", ())))
+    return verdict

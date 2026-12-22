@@ -1593,11 +1593,11 @@ function recover_session_watermarks!(store,sources,config,session,frozen)
     track_source_prefix=protocol.track_source_prefix
     verify_cognitive_decision(store,ticket;verify_storage=true)
     entry = only(s for s in sources if s.event["event_id"] == saved.manifest["event"])
-    if get(protocol,:scoped_use_version,0)==SCOPED_USE_VERSION
-        verify_scoped_prefix(store,state,sources,entry.event["sequence"];frozen)
+    if get(protocol,:scoped_use_version,0)>=2
+        verify_scoped_prefix(store,state,sources,entry.event["sequence"];frozen,version=protocol.scoped_use_version)
         if !isnothing(ticket) && ticket.kind!=:reset
             record=ticket.decision_record
-            get(record,"scoped_use_version",0)==SCOPED_USE_VERSION || error("Missing scoped ticket")
+            get(record,"scoped_use_version",0)==protocol.scoped_use_version || error("Missing scoped ticket")
             scoped_prior_reads(state.knowledge.dependencies,record["scoped_uses"])==get(record,"scoped_history",NamedTuple[]) ||
                 error("Restored readers differ from the original dispatch")
         end

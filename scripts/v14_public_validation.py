@@ -13985,8 +13985,9 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
                                if (prior_decision.get("policy") or {}).get("goal_plan") else {})
                 goal_recheck=checked_goal_recheck(decision,prediction,event,prior_event,prior_decision,prior_check)
             from scripts.v21_control_components import checked_followup
-            checked_followup(decision, check, event, prior, response, goal_recheck,
-                             prior_check if goal_recheck else None)
+            checked_payment = checked_followup(decision, check, event, prior, response, goal_recheck,
+                                               prior_check if goal_recheck else None)
+            scoped_audit.check_goal_permission(goal_recheck, control_grants)
             verified_goal_bindings = ()
             if bind_public_goals and not raw_dispatch:
                 from scripts.v14_control_qualification import checked_public_goal_bindings
@@ -14301,7 +14302,8 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
                                             comparison=check["public_outcome_facts"]["context_comparison"])
             scoped_audit.observe(closure_session, scoped_dispatch, decision, check, event, control_groups,
                                  verified_effects, verified_questions, scoped_controls or
-                                 ({} if scoped_control is None else {scoped_control["receipt"]["question"]: scoped_control}))
+                                 ({} if scoped_control is None else {scoped_control["receipt"]["question"]: scoped_control}),
+                                 followup=checked_payment, registry=control_grants)
             from scripts.v19_discovery import checked_discovery_step
             categorizing = discovery_version >= 5 and action_object_version and not closure_session["frozen"]
             if bool(categorizing) != ("action_category" in check):
@@ -14357,10 +14359,16 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
                 settled_scopes = scoped_controls or ({} if scoped_control is None else
                                                       {scoped_control["receipt"]["question"]: scoped_control})
                 revisits = any((p.get("control_use") or {}).get("grant") for p in arbitration.get("candidates", ()))
-                if role_bindings or settled_scopes or role_control_withdrawals or object_retirements or revisits:
+                goal_request = scoped_audit.pending_goals.get(ref)
+                goal_payment = scoped_audit.goal_payments.get(ref)
+                if role_bindings or settled_scopes or role_control_withdrawals or object_retirements or revisits or goal_payment:
                     discovery_step["control_evidence"] = control_step(
                         event, decision, role_bindings, settled_scopes, role_control_withdrawals,
                         object_retirements=object_retirements, ranking=ranked_control)
+                    if goal_request:
+                        discovery_step["control_evidence"]["goal_request"] = goal_request
+                    if goal_payment:
+                        discovery_step["control_evidence"]["goal_payment"] = goal_payment
             preceding_control=scoped_control
             if ranked_control is not None and (ranked_control["retired"] or scoped_control or scoped_controls or role_control_withdrawals or goal_recheck):
                 evidence=dict(ranked_control,confirmation=scoped_control,shared_withdrawals=role_control_withdrawals)

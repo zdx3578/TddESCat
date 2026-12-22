@@ -724,6 +724,9 @@ def checked_public_goal_bindings(decision, prediction, event, prior, parent, row
                 raise ValueError("Non-confirmation incorrectly activated a public goal binding")
         elif not graph:
             raise ValueError("Confirmed public goal lost its original projection")
+        elif row["reason"] == "goal_permission_withdrawn":
+            if "change" in row or "live" in row or decision.get("scoped_use_version") != 3:
+                raise ValueError("Revoked goal carried a live binding")
         elif "contact_boundary" in (row.get("change") or {}):
             from scripts.v21_contact_boundary import canonical, checked_contact_input
             change = row["change"]

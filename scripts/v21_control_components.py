@@ -151,10 +151,14 @@ def checked_followup(decision, check, event, prior, response, recheck, previous)
     if chosen and boundary in ("continuous", "level_boundary"):
         progress = ("advanced" if response["state"] == "WIN"
                     or response["levels_completed"] > prior["levels_completed"] else "unchanged")
-    disposition = ("withdrawn" if link["status"] == "refuted" else "suspended" if not eligible else
+    revoked = recheck["reason"] == "goal_permission_withdrawn"
+    if revoked and (offer or decision.get("scoped_use_version") != 3):
+        raise ValueError("Revoked continuation entered arbitration")
+    disposition = ("withdrawn" if revoked or link["status"] == "refuted" else "suspended" if not eligible else
                    "issued" if chosen else "switched")
     expected = dict(version=1, root_command=link["root_command"], previous=link["event"], scope=link["scope"],
                     next_action=link["next_action"], reason=recheck["reason"], offer=offer, disposition=disposition,
                     event=event["event_id"], question=choice["question"], action=event["action"], progress=progress)
     if canonical(check.get("control_followup")) != canonical(expected):
         raise ValueError("Invalid goal disposition or outcome")
+    return expected
