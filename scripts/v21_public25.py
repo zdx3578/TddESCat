@@ -10,8 +10,7 @@ from scripts.v14_public_validation import diagnostic_report_path, read_diagnosti
 from scripts.v18_public_pair import remaining_budget, selected_public
 from scripts.v20_target_audit import load, require
 from scripts.v21_native_report import summarize, totals
-
-SUITE = Path(__file__).resolve().parents[1] / "config/acceptance/arc_public25.toml"
+from scripts.v21_capture_identity import SUITE, original_case, require_original, verifier_identity
 
 
 def check_census(row):
@@ -106,7 +105,17 @@ def batch(directory, output):
     require(len(games) == len(set(games)) == 25, "Invalid official Public25 suite")
     require(not output.resolve().is_relative_to(directory.resolve()), "Keep reports outside the captures")
     output.mkdir(parents=True, exist_ok=False)
+    reviewer = verifier_identity()
+    start, finish = directory / "collection-start.json", directory / "collection-end.json"
+    sealed = start.exists() or finish.exists()
+    if sealed:
+        require(start.is_file() and finish.is_file(), "Incomplete collection seal")
+        seal, closing = load(start), load(finish)
+        require(seal == closing["ending"] and seal["scope"] == "bounded_diagnostics" and seal["games"] == games
+                and [r["game"] for r in closing["rows"]] == games, "Different collection identities")
+        status = {r["game"]: r for r in closing["rows"]}
     reports, errors, missing, unsealed = {}, {}, [], []
+    originals = {}
     for game in games:
         case = directory / game
         if not case.exists():
@@ -116,6 +125,10 @@ def batch(directory, output):
             unsealed.append(game)
             continue
         try:
+            if sealed:
+                original = original_case(case, game, seal)
+                originals[game] = dict(original=original, stages=status[game]["stages"])
+                require_original(original, game, seal["budget"], status[game])
             report = inspect_case(case, game)
         except (AssertionError, KeyError, IndexError, TypeError, ValueError, RuntimeError, OSError,
                 EOFError, zlib.error) as exc:
@@ -126,6 +139,11 @@ def batch(directory, output):
         reports[game] = report
         print(game, report["actions"], report["patterns"], flush=True)
     result = aggregate(games, reports, missing, errors, unsealed)
+    result.update(verification=reviewer, collection_sealed=sealed, original_publications=originals)
+    if sealed:
+        result["launch_identity"] = seal
+        result["collection_rows"] = status
+    require(verifier_identity() == reviewer, "Verifier changed during audit")
     (output / "summary.json").write_text(json.dumps(result, indent=2) + "\n")
     return result["complete"]
 

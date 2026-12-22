@@ -1,22 +1,23 @@
 """Run all official bounded captures through the native diagnostic entry, then audit the selected attempts."""
 import argparse
 from concurrent.futures import ThreadPoolExecutor
-import hashlib
 import json
 from pathlib import Path
 import subprocess
 import sys
 from time import time_ns
 import tomllib
+import zlib
 
 from scripts.v14_public_validation import diagnostic_report_path, read_diagnostic_report
 from scripts.v18_public_pair import selected_public
-from scripts.v21_public25 import SUITE, batch
+from scripts.v21_capture_identity import (
+    AGENT, ROOT, STAGES, SUITE, attempt_ledger, budget, capture_identity, original_case, require_original,
+)
+from scripts.v21_public25 import batch
 from tddesc_tools.resource_watch import watch_resources
 
-ROOT = SUITE.parents[2]
-AGENT = ROOT / "config/v14_public25.toml"
-BUDGET = 300
+BUDGET = budget()
 
 
 def plan():
@@ -64,7 +65,7 @@ def invoke(stage, argv, report):
     return code
 
 
-def collect_one(game, directory, report, bundle, *, execute=invoke):
+def collect_one(game, directory, report, bundle, *, execute=invoke, seal=None):
     capture = directory / game
     out = report / game
     out.mkdir()
@@ -83,10 +84,12 @@ def collect_one(game, directory, report, bundle, *, execute=invoke):
 
     try:
         run("diagnostic")
+        data = read_diagnostic_report(capture) if diagnostic_report_path(capture).is_file() else None
+        row["original"] = original_case(capture, game, seal, report=data)
+        save(receipt, row)
         if not diagnostic_report_path(capture).is_file():
             row["status"] = "unsealed"
         else:
-            data = read_diagnostic_report(capture)
             env = data.get("environment_run")
             if not env:
                 row.update(status="failed", failure=data.get("v18_origin"))
@@ -97,11 +100,20 @@ def collect_one(game, directory, report, bundle, *, execute=invoke):
                     raise ValueError("Wrong game, altered profile or budget")
                 public = selected_public(capture, identity, env)
                 row.update(public=str(public), commit=identity["git_commit"])
-                for stage in ("verify-diagnostic", "windows", "action-categories"):
+                del data, env
+                for stage in STAGES[1:]:
                     run(stage, public)
                 row["status"] = "failed" if any(row["stages"].values()) else "audited"
-    except (OSError, ValueError, TypeError, KeyError, RuntimeError, AssertionError, subprocess.SubprocessError) as exc:
+                if row["status"] == "audited":
+                    require_original(original_case(capture, game, seal), game, BUDGET, row)
+    except (OSError, ValueError, TypeError, KeyError, RuntimeError, AssertionError, EOFError, zlib.error,
+            subprocess.SubprocessError) as exc:
         row.update(status="failed", failure=f"{type(exc).__name__}: {exc}")
+        if "original" not in row and "diagnostic" in row["stages"]:
+            try:
+                row["observed_attempts"] = attempt_ledger(capture, game)
+            except (ValueError, KeyError, TypeError, OSError) as error:
+                row["unread_attempts"] = str(error)
     save(receipt, row)
     print(game, row["status"], flush=True)
     return row
@@ -117,19 +129,21 @@ def collect(directory, report, bundle=None, jobs=1):
     source = (bundle or default_bundle).resolve()
     if not (source / "offline_public_games_manifest.json").is_file():
         raise FileNotFoundError(source)
-    commit = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
-    if subprocess.check_output(["git", "status", "--porcelain"], cwd=ROOT):
-        raise RuntimeError("Capture requires a pinned clean build")
+    seal = capture_identity(source, games)
+    if seal["budget"] != BUDGET:
+        raise ValueError("Budget changed during startup")
     report.mkdir(parents=True)
     directory.mkdir(parents=True)
-    seal = dict(commit=commit, games=games, budget=BUDGET, bundle=str(source), workers=jobs,
-                agent=hashlib.sha256(AGENT.read_bytes()).hexdigest(), build_root=str(ROOT))
-    save(report / "manifest.json", seal)
+    save(report / "manifest.json", dict(seal, workers=jobs))
+    save(directory / "collection-start.json", seal)
     with ThreadPoolExecutor(max_workers=jobs) as pool:
-        rows = list(pool.map(lambda game: collect_one(game, directory, report, source), games))
+        rows = list(pool.map(lambda game: collect_one(game, directory, report, source, seal=seal), games))
     save(report / "collection.json", rows)
-    complete = batch(directory, report / "batch")
-    return complete and all(r["status"] == "audited" and r["commit"] == commit for r in rows)
+    ending = capture_identity(source, games)
+    save(directory / "collection-end.json", dict(ending=ending, rows=rows))
+    if ending != seal:
+        raise ValueError("Native collection identity changed before aggregation")
+    return batch(directory, report / "batch")
 
 
 if __name__ == "__main__":

@@ -1,0 +1,4 @@
+# 只用于分批有界诊断。正式公开会话另由 v14_public25.toml 配置。
+schema_version = 1
+scope = "bounded_diagnostics"
+ordinary_actions = 300
