@@ -124,7 +124,7 @@ function goal_producer_needs(knowledge,goal,observation,history,coordinates,mete
 end
 
 function program_establishes_goal(knowledge,goal,obs,history,cursor,coordinates,meters,limit,needs;
-                                  state_history=nothing,history_agenda=nothing,effect_evidence=(;),guard_source=nothing)
+                                  state_history=nothing,history_agenda=nothing,effect_evidence=(;),guard_source=nothing,ranking_root=nothing)
     initial = projected_goal_relations(goal,(;frame=last(obs.frames),history,obs.available_actions,state_history))
     missing = [key for key in keys(initial) if getproperty(initial,key) != proven]
     width = goal_history_width(knowledge)
@@ -214,7 +214,7 @@ function program_establishes_goal(knowledge,goal,obs,history,cursor,coordinates,
         return true
     end
     path = forecast_program(knowledge,obs,history,cursor,coordinates,meters,
-        (_,_,_,_)->true,reaches,limit;state_history,history_agenda,effect_evidence,guard_source)
+        (_,_,_,_)->true,reaches,limit;state_history,history_agenda,effect_evidence,guard_source,ranking_root)
     isnothing(path) && return nothing
     return (contract="establishes_goal_relation",target=goal_target(goal),role=nothing,path,
         continuation=tail,regression=certificate)
@@ -350,7 +350,7 @@ function feasible_contact(domain,frame,previous,event;target=nothing,available_a
 end
 
 function program_prepares_contact(knowledge,domain,obs,history,cursor,coordinates,meters,limit,event,baseline;
-                                  state_history=nothing,history_agenda=nothing,effect_evidence=(;),guard_source=nothing)
+                                  state_history=nothing,history_agenda=nothing,effect_evidence=(;),guard_source=nothing,ranking_root=nothing)
     limit > 1 && !isempty(history) || return nothing
     isnothing(feasible_contact(domain,last(obs.frames),last(history),event)) || return nothing
     required = nothing
@@ -369,7 +369,7 @@ function program_prepares_contact(knowledge,domain,obs,history,cursor,coordinate
         return true
     end
     path = forecast_program(knowledge,obs,history,cursor,coordinates,meters,
-        preserves_domain,reaches,limit-1;state_history,history_agenda,effect_evidence,guard_source)
+        preserves_domain,reaches,limit-1;state_history,history_agenda,effect_evidence,guard_source,ranking_root)
     isnothing(path) && return nothing
     target = (point=required.point,action=required.action,scope=CONTACT_DOMAIN,origin=required.here)
     return (contract="establishes_contact_precondition",target=required.here,role=copy(domain.spatial.role),

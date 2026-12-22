@@ -29,3 +29,29 @@ using Test, TddESCat
     @test solve(item(50,3))!=initial && length(cache)==3
     @test isempty(cursor.substitution)
 end
+
+@testset "投影首步复用仅限本轮无点击菜单，后继与目标分开求值" begin
+    T=TddESCat
+    k=T.OnlineKnowledge()
+    history=Int[]
+    frame=zeros(UInt8,4,5)
+    frame[2,2]=3
+    view(ids)=T.PublicObservation("game","guid",[frame],"NOT_FINISHED",0,1,Dict("id"=>0),ids,false)
+    plain=view([1,2])
+    click=view([1,2,6])
+    cursor=(;next_step=1,program=(;steps=NamedTuple[]))
+    rank(r,obs,h=history)=T.program_ranking(r,k,obs,h,cursor,0,(),nothing,(;),nothing)
+    root=T.ProgramRankingRoot()
+    rank(root,click)
+    @test isnothing(root.decision) && root.reused==0
+    first=rank(root,plain)
+    @test root.decision===first && root.reused==0
+    @test rank(root,plain)===first && root.reused==1
+    @test getproperty.(first.ranked,:action)==getproperty.(rank(nothing,plain).ranked,:action)
+    @test rank(root,click).public_observation===click && root.reused==1
+    @test_throws ErrorException rank(root,plain,Int[1])
+    @test_throws ErrorException rank(root,view([1]))
+    close(root)
+    @test isnothing(root.decision) && isnothing(root.inputs)
+    @test_throws ErrorException rank(root,plain)
+end

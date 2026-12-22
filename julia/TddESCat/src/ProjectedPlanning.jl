@@ -176,20 +176,62 @@ planning_history_open(cell) = !isnothing(cell) && isnothing(qualified_history_re
 goal_reads_history(goal) = goal isa PublicPreparation && goal.condition.kind==:interface_query &&
     get(goal.condition.query,"kind",nothing)=="history_cell"
 
+# The only cursor-dependent part of the root ranking is program_click_actions.
+# Without a click menu all cursors use the same observations and scoring inputs.
+# Scope the shared ranking to one read-only offer loop, never a later receipt.
+mutable struct ProgramRankingRoot
+    owner::Union{Nothing,Task}
+    inputs::Union{Nothing,Tuple}
+    decision::Union{Nothing,NamedTuple}
+    reused::Int
+    ProgramRankingRoot()=new(current_task(),nothing,nothing,0)
+end
+
+function Base.close(root::ProgramRankingRoot)
+    root.owner=root.inputs=root.decision=nothing
+end
+
+function program_ranking(root,knowledge,observation,history,draft,coordinates,meters,state_history,
+                         effect_evidence,guard_source)
+    if !isnothing(root)
+        root.owner===current_task() || error("Expired program ranking scope")
+        # Do not substitute a different cursor's click candidates. Later
+        # projected states never get a root, even if the screen repeats.
+        if 6 in observation.available_actions
+            count_work!("program_root_cursor_dependent")
+            root=nothing
+        else
+            inputs=(knowledge,observation,history,coordinates,meters,state_history,effect_evidence,guard_source)
+            if !isnothing(root.decision)
+                root.inputs===inputs || error("Changed program ranking inputs")
+                root.reused+=1
+                count_work!("program_root_rankings_reused")
+                return root.decision
+            end
+            root.inputs=inputs
+            count_work!("program_root_rankings_computed")
+        end
+    end
+    decision=ranked_public_actions(knowledge,observation,history,Dict{ConcreteAction,Int}(),
+        coordinates;composing=true,programs_pending=true,program_cursor=draft,meters,state_history,
+        guard_source,effect_evidence...)
+    isnothing(root) || (root.decision=decision)
+    return decision
+end
+
 function forecast_program(knowledge,obs,history,cursor,coordinates,meters,accepts,reaches,steps_available;
-                          state_history=nothing,history_agenda=nothing,effect_evidence=(;),guard_source=nothing)
+                          state_history=nothing,history_agenda=nothing,effect_evidence=(;),guard_source=nothing,ranking_root=nothing)
     draft = ProgramCursor(cursor.program,cursor.next_step,copy(cursor.outputs))
     merge!(draft.substitution,cursor.substitution)
     observation = obs
     sequence = NamedTuple[]
     previous = last(obs.frames)
     width = goal_history_width(knowledge)
-    recent = copy(history)
+    recent = history
     for i in 1:min(steps_available,length(draft.program.steps)-draft.next_step+1)
         source = i==1 ? guard_source : nothing
-        decision = ranked_public_actions(knowledge,observation,recent,Dict{ConcreteAction,Int}(),
-            coordinates;composing=true,programs_pending=true,program_cursor=draft,meters,state_history,
-            guard_source=source,effect_evidence...)
+        decision = program_ranking(i==1 ? ranking_root : nothing,knowledge,observation,
+            recent,draft,coordinates,meters,state_history,effect_evidence,source)
         item = current_program_step(draft,decision)
         isnothing(item) && return nothing
         frame = item.projection
@@ -220,12 +262,12 @@ end
 
 function goal_program(knowledge,obs,history,cursor,coordinates,meters,goal,spatial,visual,
                       spatial_choice,primitive_limit,primitive;state_history=nothing,history_agenda=nothing,
-                      effect_evidence=(;),guard_source=nothing)
+                      effect_evidence=(;),guard_source=nothing,ranking_root=nothing)
     left = length(cursor.program.steps)-cursor.next_step+1
     if !isnothing(goal)
         path = forecast_program(knowledge,obs,history,cursor,coordinates,meters,
             (_,_,_,_)->true,(_,after)->all(==(proven),projected_goal_relations(goal,after)),min(left,primitive_limit);
-            state_history,history_agenda,effect_evidence,guard_source)
+            state_history,history_agenda,effect_evidence,guard_source,ranking_root)
         if !isnothing(path)
             return (contract=goal_query_record(goal)["relation"],target=goal_target(goal),role=nothing,path,continuation=nothing)
         end
@@ -248,7 +290,7 @@ function goal_program(knowledge,obs,history,cursor,coordinates,meters,goal,spati
             return true
         end
         path = forecast_program(knowledge,obs,history,cursor,coordinates,meters,(_,_,_,_)->true,
-            establishes_tail,min(left,primitive_limit);state_history,history_agenda,effect_evidence,guard_source)
+            establishes_tail,min(left,primitive_limit);state_history,history_agenda,effect_evidence,guard_source,ranking_root)
         isnothing(path) && return nothing
         return (contract="goal_predecessor",target=frame_key(last(path).frame),role=nothing,path,
             continuation=successor)
@@ -262,7 +304,7 @@ function goal_program(knowledge,obs,history,cursor,coordinates,meters,goal,spati
         path = forecast_program(knowledge,obs,history,cursor,coordinates,meters,
             (_,_,_,frame)->!isnothing(locate_role(frame,spatial.role)),
             (_,after)->locate_role(after.frame,spatial.role) in anchors,left;
-            state_history,history_agenda,effect_evidence,guard_source)
+            state_history,history_agenda,effect_evidence,guard_source,ranking_root)
         isnothing(path) && return nothing
         return (contract="observed_route_waypoint",target=locate_role(last(path).frame,spatial.role),role=copy(spatial.role),path,
             continuation=nothing)

@@ -513,8 +513,9 @@ function check_projected_effect_qualification(model,parent_source,prediction_tra
     step=Dict{String,Any}("action"=>action,"effects"=>[T.sequence_effect_record(repeat.example.effect)])
     program=T.LearnedProgram("publication","qualified-projected-program",1,[rule.training_event],[step],[],nothing)
     cursor=T.ProgramCursor(program,1,Any[])
-    preview(effect_evidence)=T.forecast_program(knowledge,observation,history,cursor,0,(),
-        (_,_,_,_)->true,(_,state)->state.frame==after,1;effect_evidence,guard_source=source)
+    preview(effect_evidence;ranking_root=nothing,program_cursor=cursor,accept=true)=
+        T.forecast_program(knowledge,observation,history,program_cursor,0,(),
+            (_,_,_,_)->accept,(_,state)->state.frame==after,1;effect_evidence,guard_source=source,ranking_root)
     @test !isnothing(plan((;)).cursor) && !isnothing(preview((;)))
     @test isnothing(only(rank(repeat,evidence).ranked).chosen)
     @test isnothing(plan(evidence).cursor) && isnothing(preview(evidence))
@@ -523,6 +524,22 @@ function check_projected_effect_qualification(model,parent_source,prediction_tra
     @test !isnothing(authorized.cursor)
     path=preview(evidence)
     @test length(path)==1
+    # Same root, different cursors and consumers. Rejecting the first path
+    # must not veto the second or authorize its action without a new check.
+    @test 6 ∉ observation.available_actions
+    ranking_root=T.ProgramRankingRoot()
+    @test isnothing(preview(evidence;ranking_root,accept=false))
+    @test !isnothing(ranking_root.decision) && ranking_root.reused==0
+    twin=preview(evidence;ranking_root,program_cursor=T.ProgramCursor(program,1,Any[]))
+    @test length(twin)==1 && ranking_root.reused==1
+    encode(p)=T.goal_program_record((;contract="reaches_goal",target=point,role=nothing,path=p,continuation=nothing))
+    @test encode(twin)==encode(path)
+    @test isnothing(preview(evidence;ranking_root,accept=false)) && ranking_root.reused==2
+    @test_throws ErrorException preview((;);ranking_root)
+    close(ranking_root)
+    @test isnothing(ranking_root.decision) && isnothing(ranking_root.inputs)
+    @test_throws ErrorException preview(evidence;ranking_root)
+    @test cursor.next_step==1 && isempty(cursor.outputs)
     proof=only(only(T.projected_trace(authorized.cursor))["control_proofs"])
     @test proof.control_validation.event==support.example.event
     @test only(T.goal_program_record((;contract="reaches_goal",target=point,role=nothing,path,continuation=nothing))["steps"])[
@@ -538,6 +555,10 @@ function check_projected_effect_qualification(model,parent_source,prediction_tra
     withdrawn=T.live_goal_step(recovered,knowledge,next,observation)
     @test withdrawn.reason=="projected_effect_qualification_changed"
     @test withdrawn.effect_change.withdrawal==refutation.example.event
+    fresh=T.ProgramRankingRoot()
+    @test isnothing(preview(evidence;ranking_root=fresh))
+    @test isnothing(preview(evidence;ranking_root=fresh)) && fresh.reused==1
+    close(fresh)
     @test isnothing(plan(evidence).cursor) && isnothing(preview(evidence))
 end
 

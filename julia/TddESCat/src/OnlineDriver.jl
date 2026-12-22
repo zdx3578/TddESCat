@@ -13,7 +13,7 @@ using ..TddESCat: ENDPOINT_HISTORY_VERSION, PREFIX_HISTORY_VERSION, register_cli
     joint_method_state, joint_method_offer!, freeze_joint_method, joint_method_reads,
     BindingMethodState, binding_probe_index!, CognitiveEpoch, ComputeWorker, EffectComparisons, ExperimentSchedule, FrontierBranchRoute, GoalCursor,
     GuardQueryFrame, InterventionClosure, InterventionMemory, JSON, MeterContext, OnlineKnowledge,
-    ProgramCursor, ProjectedState, PublicFrontier, PublicPreparation, RelationAgenda, RelationPredicate,
+    ProgramCursor, ProgramRankingRoot, ProjectedState, PublicFrontier, PublicPreparation, RelationAgenda, RelationPredicate,
     ResponseLearning, ServiceRound, SpatialLearning, Truth, VisualControl, abstraction_followup, action_key,
     activate_trial_domain!, active_control_grant, active_id, active_policy,
     active_window_construction_request, active_window_history_request, add_response_prediction,
@@ -664,6 +664,7 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
                 !isnothing(program_cursor) && p === program_cursor.program && continue
                 push!(cursors,ProgramCursor(p,1,Any[]))
             end
+            ranking_root=ProgramRankingRoot()
             for cursor in cursors
                 if !isnothing(cursor.binding_gap)
                     get(cursor.binding_gap,:reason,nothing) in
@@ -708,7 +709,7 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
                     all(==(proven),facts) && continue
                     result = program_establishes_goal(knowledge,target.goal,obs,history,cursor,
                         coordinates,meters,remaining,target.needs;state_history=live_history,history_agenda=relations,
-                        effect_evidence=projected_effect_evidence,guard_source=projected_guard_source)
+                        effect_evidence=projected_effect_evidence,guard_source=projected_guard_source,ranking_root)
                     if !isnothing(result)
                         if target.goal isa PublicPreparation
                             reads = unique([result.regression.reads;target.goal.reads])
@@ -721,7 +722,7 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
                     baseline = isnothing(spatial_choice) ? nothing : get(spatial_choice,:contact,nothing)
                     result = program_prepares_contact(knowledge,contact_domain,obs,history,cursor,coordinates,
                         meters,remaining,rec.before_ref,baseline;state_history=live_history,history_agenda=relations,
-                        effect_evidence=projected_effect_evidence,guard_source=projected_guard_source)
+                        effect_evidence=projected_effect_evidence,guard_source=projected_guard_source,ranking_root)
                     isnothing(result) || offer(cursor,result,next)
                 end
                 if length(program_offers) == previous_count
@@ -729,7 +730,7 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
                         preview = isnothing(visual_ticket) ? nothing : visual_ticket
                         result = goal_program(knowledge,obs,history,cursor,coordinates,meters,goal,spatial,
                             preview,spatial_choice,remaining,goal_cursor;state_history=live_history,history_agenda=relations,
-                            effect_evidence=projected_effect_evidence,guard_source=projected_guard_source)
+                            effect_evidence=projected_effect_evidence,guard_source=projected_guard_source,ranking_root)
                         if isnothing(result)
                             offer(cursor,nothing,next;experimental=true)
                         else
@@ -741,6 +742,7 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
                     end
                 end
             end
+            close(ranking_root)
             if !isnothing(program_cursor) && isnothing(program_cursor.repair) &&
                     !any(p->p.cursor === program_cursor,program_offers)
                 p = program_cursor.program
