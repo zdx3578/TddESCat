@@ -1,6 +1,6 @@
 """Check equal-cost landing comparisons with observed shifts in the issued trace."""
 from scripts.v21_form_probes import ordinary, position
-from scripts.v21_placement_effects import center, learn, placement
+from scripts.v21_placement_effects import center, learn, placement, point_status, read_status
 from scripts.v21_response_clocks import predict_clocks, trace
 
 
@@ -8,7 +8,8 @@ def placement_probes(history, current, offers):
     if len(history) < 3:
         return {}
     _, (aid, x, y), before, after = history[-1]
-    if aid != 6 or after.pixels != current.pixels:
+    if (aid != 6 or after.pixels != current.pixels
+            or read_status(before.pixels, after.pixels, x, y) != "readable"):
         return {}
     ink = before.pixels[y][x]
     pixels = current.pixels
@@ -16,7 +17,7 @@ def placement_probes(history, current, offers):
         return {}
     available = {position(p) for p in offers if ordinary(p)}
     available.difference_update(k[1:] for _, k, _, _ in history if k[0] == 6)
-    available = {(u, v) for u, v in available if pixels[v][u] == ink}
+    available = {(u, v) for u, v in available if point_status(pixels, u, v) == "readable" and pixels[v][u] == ink}
     if len(available) < 2 or not (model := learn(history, ink)):
         return {}
     box, _, sources, _ = model

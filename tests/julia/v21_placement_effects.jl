@@ -43,6 +43,24 @@ using Test,TddESCat
         T.bind_operator_probes!(opts,T.OperatorMonitor(),"e3";trials=h,frame=image,index=IdDict())
         return opts
     end
+    @test T.placement_point_status(frame(3),(23,8))==:readable
+    @test T.placement_point_status(frame(3),(63,1))==:outside_frame
+    @test T.placement_point_status(frame(3),(-1,1))==:invalid_screen_point
+    @test T.placement_point_status(frame(3),(false,1))==:invalid_screen_point
+    @test T.placement_read_status(frame(3),frame(6)[1:8,:],(6,4))==:frame_change
+    for i in eachindex(moves)
+        outside=copy(moves)
+        outside[i]=merge(moves[i],(;action=T.click_action((63,63))))
+        @test !active(predict(outside,18))
+        @test all(p->!hasproperty(p,:placement_probe),options(outside))
+    end
+    resize=copy(moves)
+    resize[end]=record(3,9,15;old=frame(9)[1:3,:])
+    @test all(p->!hasproperty(p,:placement_probe),options(resize))
+    timeline=T.response_timeline(moves,eachindex(moves),IdDict())
+    safe=T.placement_probes(timeline,frame(15),[(63,63),(12,4),(18,4),(21,4)],IdDict())
+    @test Set(keys(safe))==Set([(12,4),(18,4),(21,4)])
+    @test !active(predict(moves,63))
     probes=options()
     @test [o.placement_probe.span for o in probes]==[-3,3,6]
     @test all(o->o.placement_probe.sources==["e1","e2","e3"],probes)

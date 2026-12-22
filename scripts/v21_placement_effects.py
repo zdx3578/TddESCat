@@ -2,6 +2,18 @@
 from scripts.v21_response_clocks import face, section, trace
 
 
+def point_status(pixels, x, y):
+    if type(x) is not int or type(y) is not int or not (0 <= x < 64 and 0 <= y < 64):
+        return "invalid_screen_point"
+    return "readable" if y < len(pixels) and x < len(pixels[y]) else "outside_frame"
+
+
+def read_status(left, right, x, y):
+    if len(left) != len(right) or any(len(a) != len(b) for a, b in zip(left, right)):
+        return "frame_change"
+    return point_status(left, x, y)
+
+
 def center(box):
     x, y, w, h = box[:4]
     return x + (w-1)//2, y + (h-1)//2
@@ -21,6 +33,8 @@ def learn(history, marker):
     active = None
     moves, observations, evidence, prices = set(), {}, [], []
     for event, (aid, u, v), left, right in history:
+        if aid == 6 and read_status(left.pixels, right.pixels, u, v) != "readable":
+            return
         if aid != 6 or left.pixels[v][u] != marker:
             if active and active not in right.boxes:
                 return
@@ -56,7 +70,7 @@ def placement(parts, history, screen, command, *, model=None):
     if command[0] != 6 or len(history) < 3 or any(p["kind"] not in ("clock", "strip") for p in parts):
         return
     _, u, v = command
-    if not (0 <= v < len(screen.pixels) and 0 <= u < len(screen.pixels[v])):
+    if point_status(screen.pixels, u, v) != "readable":
         return
     if model is None:
         model = learn(history, screen.pixels[v][u])

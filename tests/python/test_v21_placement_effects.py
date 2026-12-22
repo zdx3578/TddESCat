@@ -20,6 +20,28 @@ class ClickPlacements(unittest.TestCase):
     def call(self, version=41, *, enabled=True, at=14):
         return forecast(self.rows, "3", self.rows[-1][-1], (6, at, 4), version=version, placement=enabled)
 
+    def test_small_screen_and_unreadable_historical_click(self):
+        from scripts.v21_placement_probes import placement_probes
+        from scripts.v21_placement_effects import learn, point_status, read_status
+
+        pixels = self.pixels(2)
+        self.assertEqual(point_status(pixels, 23, 7), "readable")
+        self.assertEqual(point_status(pixels, 63, 1), "outside_frame")
+        self.assertEqual(point_status(pixels, -1, 0), "invalid_screen_point")
+        self.assertEqual(point_status(pixels, True, 0), "invalid_screen_point")
+        self.assertEqual(read_status(pixels, pixels[:-1], 2, 4), "frame_change")
+        candidates = [dict(reason="probe_visible_object", source="intervention", control=False,
+                           action=dict(id=6, x=x, y=4)) for x in (10, 14, 18, 63)]
+        current = self.rows[-1][-1]
+        self.assertEqual(set(placement_probes(self.rows, current, candidates)), {(10, 4), (14, 4), (18, 4)})
+        for i, (event, _, old, new) in enumerate(self.rows):
+            for row in ((event, (6, 63, 63), old, new), (event, (6, 2, 4), Screen(pixels[:2]), new)):
+                history = self.rows.copy()
+                history[i] = row
+                self.assertIsNone(learn(history, 5))
+                self.assertFalse(placement_probes(history, current, candidates))
+        self.assertNotIn("placement", [part["kind"] for part in self.call(at=63)["parts"]])
+
     def test_rebind_and_overlap(self):
         for old in (self.call(40), self.call(enabled=False), self.call(at=15)):
             self.assertNotIn("placement", [p["kind"] for p in old["parts"]])

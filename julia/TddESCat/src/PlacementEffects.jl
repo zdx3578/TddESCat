@@ -3,6 +3,24 @@
 # established role can teach a transition and the pixels it uncovers.
 placement_covers(box,x,y)=box[1]<=x<box[1]+box[3] && box[2]<=y<box[2]+box[4]
 
+# Valid ACTION6 coordinates belong to the protocol square. They are
+# zero-based screen pixels, not a license to scale or clamp a short image.
+function placement_point_status(frame,point)
+    all(coord,point) || return :invalid_screen_point
+    x,y=point
+    return checkbounds(Bool,frame,y+1,x+1) ? :readable : :outside_frame
+end
+
+function placement_read_status(before,after,point)
+    size(before)==size(after) || return :frame_change
+    return placement_point_status(before,point)
+end
+
+function placement_missing!(status)
+    count_work!("placement_"*string(status))
+    return nothing
+end
+
 function placement_observe!(surface,frame,box,hidden)
     x,y,w,h,c=box
     for i in 0:w-1,j in 0:h-1
@@ -20,6 +38,10 @@ function placement_model(rows,marker)
     shifts=Set{Pixel}()
     for row in rows
         id,u,v=row.command
+        if id==6
+            status=placement_read_status(row.before,row.after,(u,v))
+            status==:readable || return placement_missing!(status)
+        end
         if id!=6 || row.before[v+1,u+1]!=marker
             isnothing(current) || current in row.right.boxes || return nothing
             continue
@@ -50,7 +72,7 @@ end
 function placement_trial(model,frame,point)
     (;current,surface,sources,tick)=model
     x,y=point
-    checkbounds(Bool,frame,y+1,x+1) && frame[y+1,x+1]==model.marker || return nothing
+    placement_point_status(frame,point)==:readable && frame[y+1,x+1]==model.marker || return nothing
     a,b,w,h,c=current
     u,v=x-(w-1)÷2,y-(h-1)÷2
     0<=u && 0<=v && u+w<=size(frame,2) && v+h<=size(frame,1) || return nothing
@@ -74,7 +96,8 @@ end
 function placement_response!(parts,rows,frame,command,index;model=nothing)
     command[1]==6 && length(rows)>=3 && all(p->p.kind in ("clock","strip"),parts) || return nothing
     x,y=command[2:3]
-    checkbounds(Bool,frame,y+1,x+1) || return nothing
+    status=placement_point_status(frame,(x,y))
+    status==:readable || return placement_missing!(status)
     isnothing(model) && (model=placement_model(rows,frame[y+1,x+1]))
     isnothing(model) && return nothing
     trial=placement_trial(model,frame,(x,y))
