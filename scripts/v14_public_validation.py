@@ -14507,12 +14507,10 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
                     window_rows[ref]["verified_grants"] = (ranked_control or {}).get("available", [])
                 if (closure_session.get("self_diagnosis_version") == 3 and not closure_session["frozen"]
                         and (decision.get("task_arbitration") or {}).get("action_comparison_version") == 3):
-                    from scripts.v14_control_qualification import control_context
+                    from scripts.v14_control_qualification import preservation_context
                     from tests.bench.v14_computation_process import digest as control_digest
 
-                    state = decision.get("state_definition")
-                    known = state if (state or {}).get("qualification") in ("observed_public_prefix", "witnessed_successor") else None
-                    ctx = control_context(dict(context=dict(history=known)), decision, event, previous[0], prior, receipt)
+                    ctx = preservation_context(decision, event, previous[0], prior, receipt)
                     window_rows[ref]["preservation_context"] = control_digest(ctx)
                 if history_transfers:
                     window_rows[ref]["history_projection_reads"] = history_projection_reads[-len(history_transfers):]

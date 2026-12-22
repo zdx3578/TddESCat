@@ -896,18 +896,32 @@ def checked_control_ports(use, choice, decision, check, facts, windows, event, *
     return results,positive
 
 
+def public_context_at(state, event, previous, prior, receipt):
+    history = history_evidence(state, prior, event["before_ref"], receipt)
+    return dict(game_id=prior["game_id"], guid=prior["guid"], scene=response_context(prior),
+                previous=action_key(previous["action"]), history=history)
+
+
+def preservation_context(decision, event, previous, prior, receipt):
+    """A diagnostic window reads the full scene. It owns no control target."""
+    state = decision.get("state_definition")
+    known = state if (state or {}).get("qualification") in ("observed_public_prefix", "witnessed_successor") else None
+    return public_context_at(known, event, previous, prior, receipt)
+
+
 def control_context(definition, decision, event, previous, prior, receipt):
+    target = definition.get("target")
+    if not isinstance(target, dict):
+        raise ValueError("Control definition lost its target")
     state = decision.get("state_definition") if definition["context"]["history"] is not None else None
-    history = history_evidence(state,prior,event["before_ref"],receipt)
-    scene = response_context(prior)
-    if "meter_motion" in definition["target"]:
+    context = public_context_at(state, event, previous, prior, receipt)
+    if "meter_motion" in target:
         from scripts.v21_metered_motion import motion_scene
         if (decision.get("metered_motion_version") != 1 or definition["owner"] != "spatial"
-                or definition["ports"] or history is not None or previous["action"]["id"] in (0, 7)):
+                or definition["ports"] or context["history"] is not None or previous["action"]["id"] in (0, 7)):
             raise ValueError("Metered control changed its protocol or input family")
-        scene = motion_scene(prior, definition["target"]["meter_motion"])
-    return dict(game_id=prior["game_id"],guid=prior["guid"],scene=scene,
-                previous=action_key(previous["action"]),history=history)
+        context["scene"] = motion_scene(prior, target["meter_motion"])
+    return context
 
 
 def checked_control_ranking(decision, check, prediction, event, prior, *, receipt, registry, before_typed=(),

@@ -5,7 +5,7 @@ import unittest
 from copy import deepcopy
 from pathlib import Path
 
-from scripts.v14_control_qualification import control_context, spatial_result
+from scripts.v14_control_qualification import control_context, preservation_context, spatial_result
 from scripts.v19_spatial_replication import spatial_replication
 from scripts.v21_metered_motion import check_metered_offer, motion_scene, transition
 from tests.bench.v14_computation_process import digest
@@ -24,6 +24,27 @@ class MotionTests(unittest.TestCase):
         self.role = [[0, 0, 1], [0, 1, 2]]
         face = dict(box=dict(x=1, y=5, width=12, height=1), fill=3, rim=0, source="r1")
         self.motion = dict(binding=dict(face=face, blank=4, from_end=True, calibrated_at="r2"), cost=1)
+
+    def test_preservation_requires_the_ordinary_context(self):
+        decision = dict(metered_motion_version=1, state_definition=dict(qualification="unread"))
+        event, previous = dict(before_ref="prior"), dict(action=dict(id=1))
+
+        def unexpected(ref):
+            self.fail(f"unqualified history read {ref}")
+
+        def context(n):
+            return preservation_context(decision, event, previous, sample(2, n), unexpected)
+
+        self.assertNotEqual(context(9)["scene"], context(6)["scene"])
+        self.assertIsNone(context(9)["history"])
+        for target in ({}, {"target": None}, {"target": []}):
+            with self.assertRaisesRegex(ValueError, "lost its target"):
+                control_context(dict(target, context=dict(history=None)), decision, event, previous,
+                                sample(2, 9), unexpected)
+        decision["state_definition"] = dict(qualification="observed_public_prefix", width=1, receipts=False)
+        with self.assertRaisesRegex(ValueError, "missing receipt"):
+            preservation_context(decision, event, previous, sample(2, 9),
+                                 lambda ref: (_ for _ in ()).throw(ValueError("missing receipt")))
 
     def test_invertible_scene(self):
         first = motion_scene(sample(2, 9), self.motion)
