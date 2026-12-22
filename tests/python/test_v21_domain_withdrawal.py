@@ -26,6 +26,15 @@ class MaskAudit(unittest.TestCase):
             with self.assertRaises(ValueError):
                 check(**patch)
 
+    def test_phase_and_position_proofs_use_the_original_release(self):
+        predicted = dict(self.pred, version=49, domain=dict(deletions=[1, 2]))
+        raw = dict(self.raw, predicted=predicted)
+        compare_arm(raw, "masked", {"a"}, predicted, self.f, self.v)
+        for prior in (dict(predicted, version=48), dict(predicted, version=46), self.pred,
+                      dict(predicted, domain=dict(deletions=[1]))):
+            with self.assertRaises(ValueError):
+                compare_arm(raw, "masked", {"a"}, prior, self.f, self.v)
+
     def test_costs_are_separate_but_answers_are_material(self):
         v = dict(price=dict(allocated=8, elapsed_ns=12), call=dict(reduction_ns=2, inner=[dict(elapsed_ns=8, rows=2)]))
         self.assertEqual(semantic(v), dict(call=dict(inner=[dict(rows=2)])))

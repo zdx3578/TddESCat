@@ -7,7 +7,7 @@ function audit(public,limit,targets)
     game=pinned_source(public)
     session=T.read_json(joinpath(public,"learning","session.json"))
     version=session["response_operator_version"]
-    42<=version<=46 || error("Release outside the shared click-domain contract")
+    (42<=version<=46 || version==T.RESPONSE_OPERATOR_VERSION==49) || error("Release outside the shared click-domain contract")
     !isempty(targets) && allunique(targets) || error("Missing or repeated intervention")
     modes=(:recorded,:masked,:restored)
     trials=NamedTuple[]
