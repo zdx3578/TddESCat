@@ -126,8 +126,15 @@ class ScalarColumns(TestCase):
         event = dict(before_ref="source", action=dict(id=2))
         extra = dict(elapsed_ns=4, work=stream(2))
         decision = dict(**event, scalar_work=stream(1), candidates=[dict(action=dict(id=i)) for i in (1, 2)],
-                        timing_seconds=dict(action_ranking=0, task_arbitration=1), scalar_supplement=extra)
+                        timing_seconds=dict(action_ranking=0, task_arbitration=0, action_binding_and_prediction=4e-9),
+                        scalar_supplement=extra)
         self.assertEqual(checked_scalar_work(decision, {}, event, 2, ledger=True)["supplement"]["elapsed_ns"], 4)
+        for duration in (None, 0, -1, True, "4", float("nan"), float("inf")):
+            timing = dict(action_ranking=0, task_arbitration=10)
+            if duration is not None:
+                timing["action_binding_and_prediction"] = duration
+            with self.subTest(duration=duration), self.assertRaises(ValueError):
+                checked_scalar_work(dict(decision, timing_seconds=timing), {}, event, 2, ledger=True)
         for bad in (None, dict(extra, work=stream(1)), dict(extra, elapsed_ns=10**10),
                     dict(extra, work=dict(stream(2), before="elsewhere"))):
             with self.assertRaises(ValueError):

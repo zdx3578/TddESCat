@@ -348,8 +348,12 @@ def checked_scalar_work(decision, prediction, event, version, *, prior=None, pre
     result["supplement"] = None
     if supplement is not None:
         work = supplement["work"]
-        require(set(supplement) == {"work", "elapsed_ns"} and natural(supplement["elapsed_ns"])
-                and supplement["elapsed_ns"] <= round(1e9 * decision["timing_seconds"]["task_arbitration"]) + 1
+        # OnlineDriver starts prediction before binding the arbitrated command.
+        # Only this phase contains selected_scalar_supplement!, including compilation.
+        binding = decision["timing_seconds"].get("action_binding_and_prediction")
+        require(type(binding) in (float, int) and isfinite(binding) and binding >= 0
+                and set(supplement) == {"work", "elapsed_ns"} and natural(supplement["elapsed_ns"])
+                and supplement["elapsed_ns"] <= round(1e9 * binding) + 1
                 and [tuple(v["action"]) for v in work["competition"]] == [selected],
                 "Supplement does not belong to the arbitrated choice")
         replacement = dict(decision, scalar_work=work, candidates=[dict(action=event["action"])],

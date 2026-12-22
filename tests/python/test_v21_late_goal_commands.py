@@ -23,7 +23,7 @@ class LateGoalCommands(unittest.TestCase):
         self.decision = dict(**self.event, scalar_work=stream([6, 1, 0]), scalar_supplement=None,
                              candidates=[dict(action=current), extra], public_goal_bindings=deepcopy(self.bindings),
                              coordinate_domain=dict(visible_candidates=1),
-                             timing_seconds=dict(action_ranking=0, task_arbitration=1))
+                             timing_seconds=dict(action_ranking=0, task_arbitration=1, action_binding_and_prediction=1))
 
     def replay(self, decision, **options):
         return checked_scalar_work(decision, {}, self.event, 2, prior=self.prior, ledger=True,
