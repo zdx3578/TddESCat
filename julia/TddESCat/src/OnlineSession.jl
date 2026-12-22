@@ -1854,7 +1854,11 @@ function interleaving_blocked(state,before,obs,remaining;rebound_preparation=fal
     any(values(state.knowledge.dependencies.owners)) do entry
         r=entry.origin
         get(r,:kind,nothing)==:control_qualification && !isnothing(r.grant) &&
-            isnothing(r.withdrawal) && get(r,:scene,context)==context
+            isnothing(r.withdrawal) || return false
+        get(r,:scene,context)==context && return true
+        saved=get(r,:spatial_use,nothing)
+        return !isnothing(saved) && hasproperty(saved.definition.target,:meter_motion) &&
+            saved.definition.context==control_input_context(saved.definition,obs)
     end && return true
     if remaining>1
         opportunities=NamedTuple[]
@@ -1879,7 +1883,7 @@ const DISPATCH_SELECTORS=(
     "count_guard_plan_version","count_partition_version","count_plan_version","count_pair_version",
     "source_capability_version","origin_derivations_version","count_expression_reads_version",
     "spatial_replication_version","control_object_proof_version","history_input_carrier_version",
-    "history_projection_version","receipt_endpoint_reuse_version","dispatch_registration_version","dispatch_inventory_version")
+    "history_projection_version","receipt_endpoint_reuse_version","dispatch_registration_version","dispatch_inventory_version","metered_motion_version")
 const LEARNING_SELECTORS=("unclaimed_version","phase_partition_version","recursive_discovery_version","control_components_version",
     "coverage_predecessor_version","action_domain_coverage_version","family_audit_version")
 

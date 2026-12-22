@@ -1,0 +1,91 @@
+"""Finite public frames and optional cross-language control evidence."""
+import json
+import os
+import unittest
+from copy import deepcopy
+from pathlib import Path
+
+from scripts.v14_control_qualification import control_context, spatial_result
+from scripts.v19_spatial_replication import spatial_replication
+from scripts.v21_metered_motion import check_metered_offer, motion_scene, transition
+from tests.bench.v14_computation_process import digest
+
+
+def sample(x, n):
+    frame = [[0]*16 for _ in range(8)]
+    frame[1][x], frame[2][x] = 1, 2
+    frame[5][1:13] = [4] * (12-n) + [3] * n
+    return dict(frame=[frame], game_id="g", guid="s", levels_completed=0,
+                available_actions=[1, 2], state="NOT_FINISHED", full_reset=False)
+
+
+class MotionTests(unittest.TestCase):
+    def setUp(self):
+        self.role = [[0, 0, 1], [0, 1, 2]]
+        face = dict(box=dict(x=1, y=5, width=12, height=1), fill=3, rim=0, source="r1")
+        self.motion = dict(binding=dict(face=face, blank=4, from_end=True, calibrated_at="r2"), cost=1)
+
+    def test_invertible_scene(self):
+        first = motion_scene(sample(2, 9), self.motion)
+        self.assertEqual(first, motion_scene(sample(2, 6), self.motion))
+        for x, y in ((0, 0), (1, 2), (12, 7)):
+            raw = sample(2, 6)
+            raw["frame"][0][y][x] = 8
+            self.assertNotEqual(first, motion_scene(raw, self.motion))
+        for value in (0, 1):
+            with self.assertRaises(ValueError):
+                motion_scene(sample(2, value), self.motion)
+        for x, y in ((0, 5), (2, 5), (9, 5)):
+            raw = sample(2, 6)
+            raw["frame"][0][y][x] = 8
+            with self.assertRaises(ValueError):
+                motion_scene(raw, self.motion)
+
+    def test_change_is_exact(self):
+        def verify(raw):
+            return transition(self.role, [2, 1], [4, 1], self.motion, sample(2, 6), raw)
+
+        self.assertEqual(verify(sample(4, 5)), dict(input=6, expected=5, observed=5, complete=True))
+        for raw in (sample(4, 4), sample(4, 6), sample(5, 5), dict(sample(4, 5), available_actions=[2]),
+                    dict(sample(4, 5), state="WIN"), dict(sample(4, 5), levels_completed=1)):
+            self.assertFalse(verify(raw)["complete"])
+        for y in range(8):
+            for x in range(16):
+                altered = sample(4, 5)
+                altered["frame"][0][y][x] = 8
+                self.assertFalse(verify(altered)["complete"])
+
+    @unittest.skipUnless(os.getenv("TDDE_METERED_MOTION"), "Julia metered-motion fixture")
+    def test_julia_complete_service(self):
+        data = json.loads(Path(os.environ["TDDE_METERED_MOTION"]).read_bytes())
+        use, chosen = data["paid"], data["choice"]
+        d = use["definition"]
+        self.assertEqual(digest(d), use["scope"])
+        refs = set(use["replication_basis"])
+
+        def receipt(ref):
+            return data["rows"][ref], data["raw"][ref]
+
+        previous, prior = receipt("r7")
+        event, after = receipt("r8")
+        ctx = control_context(d, {"metered_motion_version": 1}, event, previous, prior, receipt)
+        self.assertEqual(ctx, d["context"])
+        self.assertEqual(spatial_result(d["target"], event, prior, after), data["accurate"]["result"])
+        self.assertEqual(spatial_replication(dict(use, training=sorted(refs)), receipt), use["replication"])
+        check_metered_offer(chosen, previous, refs, ctx, receipt)
+        for ref in refs:
+            with self.assertRaises(ValueError):
+                check_metered_offer(chosen, previous, refs-{ref}, ctx, receipt)
+        for key in ("witnesses", "reads"):
+            fake = deepcopy(chosen)
+            fake["metered_offer"]["proof"][key].pop()
+            with self.assertRaises(ValueError):
+                check_metered_offer(fake, previous, refs, ctx, receipt)
+        for ref in ("r3", "r4", "r6"):
+            frame = data["raw"][ref]["frame"][0]
+            frame[7][12] = 6
+            with self.assertRaises(ValueError):
+                check_metered_offer(chosen, previous, refs, ctx, receipt)
+            frame[7][12] = 0
+        with self.assertRaises(ValueError):
+            control_context(d, {}, event, previous, prior, receipt)

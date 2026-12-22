@@ -39,7 +39,7 @@ function live_spatial_target(model,visual,obs,binding,action,destination,orienta
         for (scope,r) in zip(meters.scopes,values))
 end
 
-function rebind_spatial_grant(index,scope,model,visual,obs,binding,context,cutoff)
+function rebind_spatial_grant(index,scope,model,visual,obs,binding,context,cutoff,prefix=nothing)
     grant=active_control_grant(index,scope)
     (isnothing(grant) || grant.sequence>cutoff) && return nothing
     owner=index.owners[scope].origin
@@ -63,7 +63,16 @@ function rebind_spatial_grant(index,scope,model,visual,obs,binding,context,cutof
     end
     origin=(;id,reason=REVISIT_SPATIAL_CONTROL,role=binding.point,t.destination,frontier=t.destination,expected,reads=copy(reads))
     isnothing(t.orientation) || (origin=merge(origin,(pose=(before=binding.orientation,after=t.orientation),)))
-    use=spatial_control_use(index,model,origin,visual.field,obs)
+    use=if hasproperty(t,:meter_motion)
+        !isnothing(prefix) && d.context==control_input_context(d,obs) &&
+            supported_meter_motion(visual,obs,t,id)==t.meter_motion || return nothing
+        current=(;scope,definition=d,training=copy(reads),grant)
+        proof=prefix(current)
+        !isnothing(proof) && isdisjoint(proof.reads,index.invalid) || return nothing
+        merge(current,(metered_proof=proof,))
+    else
+        spatial_control_use(index,model,origin,visual.field,obs)
+    end
     !isnothing(use) && use.scope==scope && use.grant==grant && use.training==reads || return nothing
     return (;use,origin,witness=grant.event)
 end
@@ -111,23 +120,31 @@ function measured_motion_offer(index,model,visual,obs,binding,id,read_motion)
     return (;use,origin,witness)
 end
 
-function spatial_control_services(index,model,visual,obs,cutoff,existing,read_motion)
+function spatial_control_services(index,model,visual,obs,cutoff,existing,read_motion;prefix=nothing)
     rows=NamedTuple[]
     (isnothing(model) || isnothing(visual) || obs.action["id"] in (0,7) || obs.state!="NOT_FINISHED" ||
         length(unique(model.role_reads))<2+length(model.orientations)) && return rows
     binding=spatial_binding(last(obs.frames),model)
     binding isa NamedTuple || return rows
-    context=control_use_context(obs)
-    key=response_digest(context)
-    postings=get(index.watches,(:interest,EXACT_SPATIAL_CONTROL,1,key),())
     offered=Set{Int}()
     isnothing(existing) || push!(offered,existing.id)
-    for scope in sort!(collect(String,postings))
-        restored=rebind_spatial_grant(index,scope,model,visual,obs,binding,context,cutoff)
-        isnothing(restored) && continue
-        restored.origin.id in offered && continue
-        push!(rows,restored)
-        push!(offered,restored.origin.id)
+    function revisit(context)
+        isnothing(context) && return
+        key=response_digest(context)
+        postings=get(index.watches,(:interest,EXACT_SPATIAL_CONTROL,1,key),())
+        for scope in sort!(collect(String,postings))
+            restored=rebind_spatial_grant(index,scope,model,visual,obs,binding,context,cutoff,prefix)
+            isnothing(restored) && continue
+            restored.origin.id in offered && continue
+            push!(rows,restored)
+            push!(offered,restored.origin.id)
+        end
+    end
+    revisit(control_use_context(obs))
+    if !isnothing(prefix)
+        for key in sort!(collect(keys(visual.meters)))
+            revisit(metered_context(obs,visual.meters[key].binding))
+        end
     end
     for id in sort(obs.available_actions)
         (id in 1:5 && id ∉ offered) || continue

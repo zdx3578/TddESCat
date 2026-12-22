@@ -310,6 +310,11 @@ function control_spatial_result(target,before,after)
     signal=isnothing(target.signal) ? nothing : visual_control_value(visual_value(last(after.frames),target.signal.field))
     status= !spatial ? :refuted : isnothing(target.signal) ? :supported : isnothing(signal) ? :unread :
         signal==target.signal.expected ? :supported : :refuted
+    if hasproperty(target,:meter_motion)
+        r=metered_result(target.role,start.point,target.destination,target.meter_motion,before,after)
+        status=isnothing(r) || length(after.frames)!=1 ? :unread : !r.complete ? :refuted : status
+        return (;status,final,signal,meter_motion=r)
+    end
     return (;status,final,signal)
 end
 
@@ -440,7 +445,7 @@ function evaluate_control_use(use,before,after,event,prior_sequence,confirmation
     ref=event["event_id"]
     use.before_ref==event["before_ref"] && use.cutoff==prior_sequence<event["sequence"] &&
         d.action==event["action"]==after.action && use.scope==response_digest(d) && contact_control_current(use,use.before_ref) &&
-        d.context==control_use_context(before,isnothing(d.context.history) ? nothing : before_history) &&
+        d.context==control_input_context(d,before,isnothing(d.context.history) ? nothing : before_history) &&
         event["completion"]=="confirmed" || error("Control qualification requires the original confirmed dispatch")
     result=if d.owner==:spatial
         control_spatial_result(d.target,before,after)
@@ -616,6 +621,7 @@ function control_proof_paths(index,rows,event,groups,stability)
     replicas=[replicated_motion_sources(r.use) for r in rows]
     boundaries=[isnothing(replicas[i]) ? nothing : r.use.replication.boundary for (i,r) in enumerate(rows)]
     for (;mode,sources) in control_source_paths(groups,ref,ordinary,replicas,boundaries,bases)
+        mode==:replication || !hasproperty(use.definition.target,:meter_motion) || continue
         for (i,r) in enumerate(rows)
             u=r.use
             replication=mode==:replication ? response_digest(u.replication) : nothing
@@ -715,6 +721,7 @@ const SPATIAL_RECHECK_SPACE="spatial-control-recheck-v1"
 function spatial_recheck_key(d)
     get(d,:owner,nothing)==:spatial && d.action["id"] in 1:5 || return nothing
     t=d.target
+    hasproperty(t,:meter_motion) && return nothing
     # The output signal, if present, is itself an obligation. Do not treat
     # two different fields as translations of one another.
     return response_digest((;d.action,t.role,t.orientations,before=t.binding.orientation,
@@ -776,4 +783,5 @@ function control_preflight(use,p,item,origin,prefix,preview;index=nothing)
     return nothing
 end
 
+include("MeteredMotion.jl")
 include("SpatialControlService.jl")

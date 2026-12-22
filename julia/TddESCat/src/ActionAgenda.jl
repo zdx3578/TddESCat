@@ -886,6 +886,13 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
                 p=merge(p,(control_recheck=source,))
             end
         end
+        if hasproperty(use,:metered_proof)
+            proof=use.metered_proof
+            union!(control_rank_reads,proof.reads,[proof.boundary])
+            metered_offer=(;use.definition,use.training,proof)
+            p=merge(p,(;metered_offer))
+            use=Base.structdiff(use,(metered_proof=nothing,))
+        end
         control_tickets[ticket_key(p)]=(;use,item,origin)
         proposals[end]=merge(p,(control_use=control_use_summary(use),))
     end
@@ -1382,6 +1389,19 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
             root=get(p,:root_consequence,nothing)
             p.control && !isnothing(root) && !isnothing(root.guaranteed) && root.guaranteed<remaining_actions &&
                 push!(round_ready,p.question)
+        end
+    end
+    # Only the first unserved re-encounter has a time-limited check to make.
+    # A waiting visual preparation may compete with this direct check, but
+    # an issued plan, history observation or guarantee keeps its priority.
+    if isempty(history_continuations) && issubset(branch_continuations,visual_continuations) &&
+            !any(p->p.question in round_ready && (p.source==:repeat_confirmation ||
+                p.control && !hasproperty(p,:metered_offer)),available)
+        for p in available
+            p.control && hasproperty(p,:metered_offer) && p.reason==REVISIT_SPATIAL_CONTROL || continue
+            isnothing(current_scoped_claim(control_index,control_service_scope(p.question,p.control_use.scope))) || continue
+            push!(branch_continuations,p.question)
+            push!(round_ready,p.question)
         end
     end
     committed_control=any(p->p.question in round_ready && (p.control || p.source==:repeat_confirmation),available)

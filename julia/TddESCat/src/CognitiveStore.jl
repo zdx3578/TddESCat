@@ -1518,6 +1518,9 @@ function cognitive_run_protocol(session,frozen)
     inventory=get(session,"dispatch_inventory_version",0)
     inventory isa Int && inventory in (0,1) || error("Unknown inventory checkpoint protocol")
     inventory>0 && (fields=merge(fields,(dispatch_inventory_version=inventory,)))
+    motion=get(session,"metered_motion_version",0)
+    motion isa Int && (motion==0 || motion==1 && inventory==1) || error("Unknown metered motion protocol")
+    motion>0 && (fields=merge(fields,(metered_motion_version=motion,)))
     confirmation=get(session,"confirmation_source_version",0)
     confirmation isa Int && confirmation in 0:CONFIRMATION_SOURCE_VERSION || error("Unknown confirmation protocol")
     confirmation==0 || (fields=merge(fields,(confirmation_source_version=confirmation,)))
@@ -1604,6 +1607,8 @@ function recover_session_watermarks!(store,sources,config,session,frozen)
             get(record,"scoped_use_version",0)==protocol.scoped_use_version || error("Missing scoped ticket")
             get(record,"dispatch_inventory_version",0)===get(protocol,:dispatch_inventory_version,0) ||
                 error("Missing command inventory ticket")
+            get(record,"metered_motion_version",0)===get(protocol,:metered_motion_version,0) ||
+                error("Missing metered motion ticket")
             scoped_prior_reads(state.knowledge.dependencies,record["scoped_uses"])==get(record,"scoped_history",NamedTuple[]) ||
                 error("Restored readers differ from the original dispatch")
         end

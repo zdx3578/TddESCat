@@ -54,6 +54,15 @@ def spatial_result(target, event, prior, response):
     reading = None if port is None else visual_value(frames[-1],port["field"])
     status = ("refuted" if not matches else "supported" if port is None else
               "unread" if reading is None else "supported" if reading==port["expected"] else "refuted")
+    if "meter_motion" in target:
+        from scripts.v21_metered_motion import transition
+        outcome = transition(target["role"], target["binding"]["point"], target["destination"],
+                             target["meter_motion"], prior, response)
+        if outcome is None or len(frames) != 1:
+            status = "unread"
+        elif not outcome["complete"]:
+            status = "refuted"
+        return dict(status=status, final=final, signal=reading, meter_motion=outcome)
     return dict(status=status,final=final,signal=reading)
 
 
@@ -890,7 +899,14 @@ def checked_control_ports(use, choice, decision, check, facts, windows, event, *
 def control_context(definition, decision, event, previous, prior, receipt):
     state = decision.get("state_definition") if definition["context"]["history"] is not None else None
     history = history_evidence(state,prior,event["before_ref"],receipt)
-    return dict(game_id=prior["game_id"],guid=prior["guid"],scene=response_context(prior),
+    scene = response_context(prior)
+    if "meter_motion" in definition["target"]:
+        from scripts.v21_metered_motion import motion_scene
+        if (decision.get("metered_motion_version") != 1 or definition["owner"] != "spatial"
+                or definition["ports"] or history is not None or previous["action"]["id"] in (0, 7)):
+            raise ValueError("Metered control changed its protocol or input family")
+        scene = motion_scene(prior, definition["target"]["meter_motion"])
+    return dict(game_id=prior["game_id"],guid=prior["guid"],scene=scene,
                 previous=action_key(previous["action"]),history=history)
 
 
@@ -916,6 +932,8 @@ def checked_control_ranking(decision, check, prediction, event, prior, *, receip
                 or definition["context"] != context):
             raise ValueError("Control candidate changed its original public use")
         qualified = True
+        if ("meter_motion" in target) != ("metered_offer" in offer) and not offer.get("control_refutation"):
+            raise ValueError("A metered service lost its fresh prefix")
         if source == "public_goal":
             if subject != [target["goal"],target["operation"],action_key(definition["action"])]:
                 raise ValueError("Control candidate changed its original public goal")
@@ -973,6 +991,11 @@ def checked_control_ranking(decision, check, prediction, event, prior, *, receip
     from scripts.v21_control_service import MEASURE, REVISIT, checked_spatial_service
     services = set()
     for p in arb["candidates"]:
+        if "metered_offer" in p:
+            from scripts.v21_metered_motion import check_metered_offer
+            definition = p["metered_offer"]["definition"]
+            context = control_context(definition, decision, event, previous, prior, receipt)
+            check_metered_offer(p, previous, reads, context, receipt)
         if "spatial_service" in p or p.get("reason") in (MEASURE, REVISIT):
             service = p.get("spatial_service")
             if not service or p["action"]["id"] in services:
@@ -1101,6 +1124,10 @@ def checked_control_use(decision, check, prediction, event, prior, response, fac
                 or verb.get("executes_contact") or verb.get("survey") or verb.get("region_probe")
                 or (None if signal is None else dict(signal,mask=str(signal["mask"])))!=(t["signal"] or {}).get("expected")):
             raise ValueError("Spatial control changed its required outputs")
+        if "meter_motion" in t:
+            if (choice.get("metered_offer") != dict(definition=d, training=training, proof=use.get("replication"))
+                    or not use.get("replication")):
+                raise ValueError("Metered control lost its pre-action proof")
         result=spatial_result(t,event,prior,response)
     elif d["owner"]=="public_goal":
         note=use["origin"] if evaluation is not None else decision["policy"]

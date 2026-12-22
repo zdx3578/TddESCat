@@ -13162,6 +13162,10 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
     inventory_version = closure_session.get("dispatch_inventory_version", 0)
     if type(inventory_version) is not int or inventory_version not in (0, 1):
         raise ValueError("Unknown original command inventory")
+    motion_version = closure_session.get("metered_motion_version", 0)
+    if (type(motion_version) is not int or motion_version not in (0, 1)
+            or motion_version and (not inventory_version or closure_session.get("spatial_replication_version") != 1)):
+        raise ValueError("Unknown original motion protocol")
     inventory = DispatchLedger() if inventory_version else None
     from scripts.v21_open_programs import RoleProgramAudit
     role_programs = RoleProgramAudit(public, closure_session, window_snapshot is None)
@@ -13625,6 +13629,9 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
                     or decision.get("dispatch_inventory_version", 0) != inventory_version
                     or ("dispatch_inventory" in decision) != bool(inventory_version)):
                 raise ValueError("Dispatch lost its original candidate ledger")
+            if (type(decision.get("metered_motion_version", 0)) is not int
+                    or decision.get("metered_motion_version", 0) != motion_version):
+                raise ValueError("Dispatch changed its metered motion protocol")
             checked_action_object_contract_version(decision, action_object_version)
             check_stability_dispatch(decision, stability_version)
             source_review = closure_session.get("context_source_version", 0)

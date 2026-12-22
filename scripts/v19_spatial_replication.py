@@ -95,6 +95,10 @@ def spatial_replication(use, receipt):
         witnesses.append(event["event_id"])
     if not witnesses:
         return None
+    if "meter_motion" in target:
+        from scripts.v21_metered_motion import verify_motion
+        if not verify_motion(d, [receipt(events[0]["event_id"]), *rows], witnesses):
+            return None
     return dict(version=1, scope=use["scope"], boundary=events[0]["event_id"],
                 reads=[e["event_id"] for e, _ in rows], witnesses=witnesses, delta=delta)
 

@@ -3208,6 +3208,7 @@ class Fairness:
     def __init__(self):
         self.remaining={}
         self.service_receipts=set()
+        self.metered_dispatches=set()
         self.blocked=set()
         self.endpoint_pending={}
         self.history_pending=set()
@@ -3314,6 +3315,18 @@ class Fairness:
             expected.update(p["question"] for p in offers if p["control"] and
                             (p.get("root_consequence") or {}).get("guaranteed") is not None and
                             p["root_consequence"]["guaranteed"] < arb["remaining_actions"])
+        if decision.get("metered_motion_version") == 1:
+            from scripts.v21_control_service import REVISIT
+            visual = {p["question"] for p in offers if "visual_continuation" in p}
+            if (not arb.get("history_continuations") and continued <= visual and
+                    not any(p["question"] in (expected | continued) and (p["source"] == "repeat_confirmation"
+                            or (p["control"] and "metered_offer" not in p)) for p in offers)):
+                continued.update(p["question"] for p in offers if p["control"] and p["reason"] == REVISIT
+                                 and "metered_offer" in p and
+                                 (p["question"], p["control_use"]["scope"]) not in self.metered_dispatches)
+            chosen = arb["choice"]
+            if confirmed and chosen["control"] and "metered_offer" in chosen:
+                self.metered_dispatches.add((chosen["question"], chosen["control_use"]["scope"]))
         from scripts.v19_context import revision_continuations
         continued.update(revision_continuations(offers, expected | continued, arb.get("revision_service_version", 1)))
         verify(continued==set(arb.get("branch_continuations",())), "A verified branch continuation lost its service slot")

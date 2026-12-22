@@ -81,6 +81,8 @@ def control_proof_paths(uses, objects, event, groups, stability):
     # pairs. Its boundary is kept in the proof, excluded from the motion votes.
     paths = []
     for mode, inputs in source_paths(groups, ref, uses).items():
+        if mode != "replication" and "meter_motion" in first["definition"]["target"]:
+            continue
         for u, source, obj in zip(uses, inputs, objects, strict=True):
             replication = digest(u["replication"]) if mode == "replication" else None
             training = u["replication_basis"] if replication else u["training"]

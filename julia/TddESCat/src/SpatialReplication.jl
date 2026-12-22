@@ -80,7 +80,7 @@ function replicated_spatial_transition(use,read_event,read_obs)
     now=last(samples)
     all(i->receipt_query_boundary(samples[i-1],samples[i]).history==:continuous,2:length(samples)) &&
         now.state=="NOT_FINISHED" && all(o->o.full_reset!==true,samples) &&
-        d.context==control_use_context(now) || return nothing
+        d.context==control_input_context(d,now) || return nothing
     origin=t.binding.point
     delta=t.destination .- origin
     frame=last(now.frames)
@@ -111,6 +111,9 @@ function replicated_spatial_transition(use,read_event,read_obs)
         push!(witnesses,ordinary[i]["event_id"])
     end
     isempty(witnesses) && return nothing
+    if hasproperty(t,:meter_motion)
+        replicated_metered_motion(d,rows,[read_obs(boundary);samples],witnesses) || return nothing
+    end
     return (;version=1,scope=use.scope,boundary=boundary["event_id"],
         reads=String[r["event_id"] for r in ordinary],witnesses,delta)
 end
