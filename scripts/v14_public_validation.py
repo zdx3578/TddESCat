@@ -13953,6 +13953,7 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
             scalar_work = checked_scalar_work(decision, prediction, event, 0 if raw_dispatch else scalar_version,
                                               ledger=activation == 3 and not raw_dispatch and not closure_session.get("frozen", False),
                                               verified_goal_bindings=verified_goal_bindings,
+                                              confirmation_history=(receipt, decision_at, effect_check_at),
                                               prior=prior, previous_action=previous[0]["action"]["id"])
             if scalar_work is not None:
                 if any("meter_activation" in r and (not activation or closure_session.get("frozen", False)

@@ -89,3 +89,64 @@ class LateGoalCommands(unittest.TestCase):
         self.decision["scalar_work"]["competition"].extend(stream([3, -1, -1])["competition"])
         self.decision["candidates"].append(dict(action=dict(id=3)))
         self.assertEqual(len(self.replay(self.decision)["late_goal_commands"]), 1)
+
+    def test_repeat_before_goal_binding_requires_its_own_pending_public_history(self):
+        from tests.bench.v14_numeric_process import digest
+
+        prior = self.prior
+        prior.update(guid="game", game_id="example", state="NOT_FINISHED", win_levels=3)
+        initial = dict(prior, frame=[[[3, 3, 4]]])
+        action = dict(id=6, x=2, y=0)
+        history = {"old": (dict(event_id="old"), initial),
+                   "new": (dict(event_id="new", before_ref="old", action=action, completion="confirmed"), prior)}
+        original = dict(action=action, before_ref="old")
+        group = dict(schema_version=2, status="pending", origin="new", group="new", receipts=[], remaining=1,
+                     trigger="public_change", last_event="new", question="reproduce_response", before_ref="old",
+                     confirmed_repeats=0, action=action)
+        subject = ["new", "reproduce_response", "sequential"]
+        offer = dict(action=action, reason="confirm_changed_action", source="repeat_confirmation", subject=subject,
+                     question=digest(["repeat_confirmation", subject]), control=False, contrast=True)
+        proposal = self.decision
+        proposal["task_arbitration"] = dict(candidates=[offer])
+        proposal["candidates"].append(dict(action=action))
+        proposal["scalar_work"]["competition"] += stream([6, 2, 0])["competition"]
+
+        def validate(candidate=proposal, record=group, events=history, decision=original):
+            readers = (events.__getitem__, {"new": decision}.__getitem__,
+                       {"new": {"repeat_confirmation": record}}.__getitem__)
+            return checked_scalar_work(candidate, {}, self.event, 2, prior=prior, ledger=True,
+                                       verified_goal_bindings=self.bindings, confirmation_history=readers)
+
+        result = validate()
+        self.assertEqual([v["action"] for v in result["competition"]], [[6, 1, 0], [6, 2, 0]])
+        self.assertEqual([row["action"] for row in result["late_goal_commands"]], [dict(id=6, x=0, y=0)])
+        self.assertIsNone(result["supplement"])
+        with self.assertRaises(ValueError):
+            self.replay(proposal)
+        for patch in (dict(status="completed"), dict(last_event="old"), dict(question="other"),
+                      dict(action=dict(id=6, x=0, y=0)), dict(receipts=["new"]), dict(remaining=0)):
+            with self.subTest(patch=patch), self.assertRaises(ValueError):
+                validate(record=group | patch)
+        for patch in (dict(action=dict(id=6, x=1, y=0)), dict(control=True), dict(question="foreign"),
+                      dict(subject=["new", "reproduce_response", "revisit"])):
+            with self.subTest(patch=patch), self.assertRaises(ValueError):
+                validate(candidate=proposal | dict(task_arbitration=dict(candidates=[offer | patch])))
+        for patch in (dict(guid="foreign"), dict(frame=prior["frame"]), dict(levels_completed=0),
+                      dict(available_actions=[])):
+            with self.subTest(patch=patch), self.assertRaises(ValueError):
+                validate(events=history | {"old": (history["old"][0], initial | patch)})
+        with self.assertRaises(ValueError):
+            validate(decision=original | dict(repeat_confirmation=dict(origin="other")))
+        with self.assertRaises(ValueError):
+            validate(candidate=proposal | dict(task_arbitration=dict(candidates=[])))
+        removed = deepcopy(proposal)
+        removed["scalar_work"]["competition"].pop()
+        removed["candidates"].pop()
+        removed["task_arbitration"]["candidates"].clear()
+        with self.assertRaises(ValueError):
+            validate(candidate=removed)
+        for i in range(2):
+            missing = deepcopy(proposal)
+            missing["scalar_work"]["competition"].pop(i)
+            with self.assertRaises(ValueError):
+                validate(candidate=missing)

@@ -197,7 +197,63 @@ def action_key(action):
     return action["id"], action.get("x", -1), action.get("y", -1)
 
 
-def checked_late_goal_commands(decision, prior, ordinary, extra, verified_goal_bindings):
+def ranked_repeat_command(decision, prior, confirmation_history):
+    """Reconstruct a required repeat from the preceding prefix, even if it lost arbitration."""
+    from tests.bench.check_effect_confirmation import (
+        boundary, changed, dispatch_confirmation_window, independent_observation, legal, next_question,
+    )
+
+    offers = [c for c in (decision.get("task_arbitration") or {}).get("candidates", ())
+              if c["source"] == "repeat_confirmation"]
+    require(len(offers) == 1 and confirmation_history is not None,
+            "Incomplete ordinary scalar ranking before goal binding")
+    offer = offers[0]
+    receipt, decision_at, check_at = confirmation_history
+    last = decision["before_ref"]
+    group = check_at(last).get("repeat_confirmation") or {}
+    require(group.get("schema_version") == 2 and group["status"] == "pending"
+            and group["remaining"] == 1 and group["last_event"] == last and group["question"] is not None,
+            "No open sequential confirmation before scalar ranking")
+    origin, action = group["origin"], group["action"]
+    subject = [origin, group["question"], "sequential"]
+    require(group["group"] == origin and offer["reason"] == "confirm_changed_action"
+            and offer["control"] is False and offer["contrast"] is True and offer["action"] == action
+            and legal(offer["action"], prior)
+            and set(action) == {"id", "x", "y"} and action["id"] == 6 and legal(action, prior)
+            and offer["subject"] == subject and offer["question"] == digest(["repeat_confirmation", subject]),
+            "Changed repeat confirmation candidate")
+    refs = [origin, *group["receipts"]]
+    require(len(set(refs)) == len(refs) and refs[-1] == last and group["confirmed_repeats"] == len(refs)-1,
+            "Stale repeat confirmation chain")
+    observations = []
+    for i, ref in enumerate(refs):
+        event, after = receipt(ref)
+        before_ref = event["before_ref"]
+        _, before = receipt(before_ref)
+        issued = decision_at(ref)
+        require(event["event_id"] == ref and event["completion"] == "confirmed" and event["action"] == action
+                and before_ref == (refs[i-1] if i else group["before_ref"]) and issued["action"] == action
+                and issued["before_ref"] == before_ref and legal(action, before) and legal(action, after)
+                and boundary(before, after) is None, "Repeat confirmation crossed its public domain")
+        plan = issued.get("repeat_confirmation")
+        if not i:
+            visible = changed(before, after)
+            require(plan is None and group["trigger"] == ("public_change" if visible else "controlled_absence")
+                    and (visible or (issued.get("effect_comparison") or {}).get("stage") == "one_condition"),
+                    "Unlicensed repeat confirmation origin")
+            window = dispatch_confirmation_window(issued, before, after)
+        else:
+            require(plan and plan["origin"] == origin and plan["group"] == origin and plan["ordinal"] == i
+                    and plan["mode"] == "sequential" and plan["action"] == action and plan["before_ref"] == before_ref
+                    and plan["question"] == next_question(observations), "Repeat confirmation lost its previous question")
+        observations.append(independent_observation(before, after, window))
+        require(next_question(observations) is not None, "Repeat confirmation had already closed")
+    require(after == prior and group["question"] == next_question(observations),
+            "Wrong repeat confirmation response or question")
+    return action_key(action)
+
+
+def checked_late_goal_commands(decision, prior, ordinary, extra, verified_goal_bindings, *, confirmation_history=None):
     """Public goals are bound after scalar ranking. Only admit additional,
     unselected probes after independent source, menu and branch validation."""
     if not extra:
@@ -221,7 +277,20 @@ def checked_late_goal_commands(decision, prior, ordinary, extra, verified_goal_b
         visible.add((6, x, y))
     menu = {(i, -1, -1) for i in prior["available_actions"] if i != 6}
     count = decision["coordinate_domain"]["visible_candidates"]
-    require(natural(count) and count == len(visible) and ordinary == visible | menu,
+    # The ranking also includes the exact command of an open repeat.
+    # Its historical point need not be a center in the changed frame.
+    expected = visible | menu
+    pending = False
+    if confirmation_history is not None:
+        receipt, _, check_at = confirmation_history
+        last = decision["before_ref"]
+        previous = receipt(last)[0]["action"]
+        if previous["id"] == 6 and action_key(previous) not in expected:
+            group = check_at(last).get("repeat_confirmation") or {}
+            pending = group.get("schema_version") == 2 and group["status"] == "pending"
+    if pending or ordinary - expected:
+        expected.add(ranked_repeat_command(decision, prior, confirmation_history))
+    require(natural(count) and count == len(visible) and ordinary == expected,
             "Incomplete ordinary scalar ranking before goal binding")
     additions = []
     for candidate in decision["candidates"]:
@@ -249,7 +318,7 @@ def checked_late_goal_commands(decision, prior, ordinary, extra, verified_goal_b
 
 
 def checked_scalar_work(decision, prediction, event, version, *, prior=None, previous_action=None, ledger=False,
-                        verified_goal_bindings=()):
+                        verified_goal_bindings=(), confirmation_history=None):
     supplement = decision.get("scalar_supplement")
     require(("scalar_supplement" in decision) == ledger, "Unversioned or missing supplement outcome")
     if not ledger:
@@ -260,7 +329,8 @@ def checked_scalar_work(decision, prediction, event, version, *, prior=None, pre
     ordinary = {tuple(c["action"]) for c in ranking["competition"]}
     candidates = [action_key(c["action"]) for c in decision["candidates"]]
     extra = set(candidates) - ordinary - {selected}
-    additions = checked_late_goal_commands(decision, prior, ordinary, extra, verified_goal_bindings)
+    additions = checked_late_goal_commands(decision, prior, ordinary, extra, verified_goal_bindings,
+                                           confirmation_history=confirmation_history)
     require(len(candidates) == len(set(candidates)) and selected in candidates
             and (supplement is not None) == (selected not in ordinary)
             and set(candidates) == ordinary | {selected} | extra, "Missing or spurious scalar candidate")
