@@ -7740,7 +7740,7 @@ def checked_unbound_question(contract, decision, event, prediction, receipt):
 
 
 def checked_program_outputs(contract, decision, check, event, prior, response, prediction,
-                            declarations, facts, question_effects):
+                            declarations, facts, question_effects, *, earlier=None, receipt=None):
     """Verify the actual program step even if a different question won the same command."""
     from tests.bench.v14_policy_evidence import macro_port_witness
 
@@ -7785,6 +7785,10 @@ def checked_program_outputs(contract, decision, check, event, prior, response, p
             if key in votes and votes[key] != question_effects[key]:
                 raise ValueError("Conflicting independent program port readings")
             votes[key] = question_effects[key]
+    if missing := set(refs) - votes.keys():
+        from scripts.v21_question_readings import program_port_measurements
+        votes.update(program_port_measurements(missing, declarations, check, prediction, event, prior, response,
+                                               earlier, receipt))
     if set(votes) != set(refs) or any(v != "supported" for v in votes.values()):
         return pending
     domains = {d["port"]: d for d in params["domains"]}
@@ -7807,10 +7811,15 @@ def checked_program_outputs(contract, decision, check, event, prior, response, p
                        or q["value"] != value or q["holds"] is not True or q["window"] != "final"
                        for q in (declarations[r] for r in refs) if q["channel"] == channel)):
             raise ValueError("Program output lost its frozen command or expected value")
-        witness = macro_port_witness(domain, claim, prior["frame"][-1], response["frame"][-1],
-                                     prediction, event["action"])
-        if witness is None or witness != verified[str(port)]:
-            raise ValueError("Program output is not visible in the original public receipt")
+        # A display can occur under several numerical definitions. Bind the
+        # actual pre-action scopes, never the first same-named instance.
+        scopes = {declarations[r].get("numeric_scope") for r in refs if declarations[r]["channel"] == channel}
+        for key in scopes:
+            numeric = prediction["predicted_values"]["numeric-scope-" + key] if key else None
+            witness = macro_port_witness(domain, claim, prior["frame"][-1], response["frame"][-1],
+                                         prediction, event["action"], numeric_scope=numeric)
+            if witness is None or witness != verified[str(port)]:
+                raise ValueError("Program output is not visible in the original public receipt")
     return "resolved", "required_step_outputs_observed"
 
 
@@ -8031,7 +8040,7 @@ def checked_question_outcomes(decision, check, event, prior, response, endpoint_
         elif (source == "program" and c["queries"] and prediction is not None
               and (check.get("program") or {}).get("feedback") in ("advance", "completed")):
             expected = checked_program_outputs(c, decision, check, event, prior, response, prediction, declarations,
-                                               facts, question_effects or {})
+                                               facts, question_effects or {}, earlier=query_local, receipt=receipt)
         elif c.get("capability"):
             cap = c["capability"]
             if "rebound" in cap["goal"]["condition"]:

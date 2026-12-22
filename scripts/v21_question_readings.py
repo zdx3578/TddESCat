@@ -331,3 +331,47 @@ def established_joint_ports(trial, readings, before, frame):
     if aliases:
         raise ValueError("Joint result omitted a required pixel")
     return ports
+
+
+def program_port_measurements(missing, declarations, check, prediction, event, prior, response, earlier, receipt):
+    """Recompute only missing scalar votes for the already served program.
+
+    Keep these votes local. Resolving a step grants no control certificate,
+    no model-training evidence and no answer to any other question.
+    """
+    from scripts.v14_public_prefix import receipt_boundary
+    from tests.bench.v14_numeric_process import compare_numeric, components
+
+    requested = {r for r in missing if declarations[r].get("numeric_scope")
+                 and declarations[r].get("guard") == "proven" and declarations[r]["holds"] is True
+                 and isinstance(declarations[r].get("expression"), dict)
+                 and declarations[r]["expression"].get("code") is not None}
+    if not requested or earlier is None or receipt is None or receipt_boundary(event, prior, response) != "continuous":
+        return {}
+    previous, original = receipt(event["before_ref"])
+    if previous["event_id"] != event["before_ref"] or original != prior:
+        raise ValueError("Program measurement has another input frame")
+    frames, scalars, votes, seen = {}, {}, {}, set()
+
+    def groups(i):
+        if i not in frames:
+            frames[i] = components(prior["frame"][-1] if i == -1 else response["frame"][i])
+        return frames[i]
+
+    frozen = prediction["predicted_values"]
+    reads, scope = set(prediction["event_reads"]), set(prediction["query_scope"])
+    for row in check["effect_query_checks"]:
+        ref = row["query_ref"]
+        if ref not in requested:
+            continue
+        if ref in seen:
+            raise ValueError("Duplicate program measurement")
+        seen.add(ref)
+        if row.get("independent") is not True or row.get("observation_reason") != "observed":
+            continue
+        q = declarations[ref]
+        check_numeric_receipt(q, frozen["claim-" + ref], row, event, scope, reads)
+        compare_numeric(q, row, prediction, earlier, prior, response, event["action"],
+                        previous["action"]["id"], groups, scalars)
+        votes[ref] = measured_base(q, row, scalars[q["numeric_scope"]][2])
+    return votes

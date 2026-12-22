@@ -73,3 +73,65 @@ class ProgramStepEvidence(unittest.TestCase):
                        dict(contract=dict(self.contract, queries=["q", "q"]))):
             with self.assertRaises(ValueError):
                 self.answer(**change)
+
+    def test_bound_meter_is_recomputed_only_for_the_served_step(self):
+        from tests.bench.v14_numeric_process import binding_read, digest
+
+        frame = [[5]*6, [5, 1, 1, 1, 0, 5], [5]*6]
+        after = [[5]*6, [5, 1, 1, 0, 0, 5], [5]*6]
+        prior = dict(self.before, frame=[frame])
+        response = dict(self.after, frame=[after])
+        face = dict(box=dict(x=1, y=1, width=4, height=1), fill=1, rim=5, source="src")
+        binding = dict(face=face, blank=0, from_end=False, calibrated_at="calibrated")
+        key, _, value = binding_read(binding, frame)
+        self.assertEqual(value, 3)
+        channel = "measurement-" + key
+        operand = dict(instance=key, value=3)
+        observed = dict(instance=key, value=2)
+        scope = digest(["v", 1, channel])
+        features = {"command": 2, "value": 3, "role-members": 1,
+                    **{f"component-count/color/{c}": 1 for c in [0, 1, 5]}}
+        source = dict(family="measurement", source=dict(binding=binding), instance=key, before=3,
+                      unit="complete-cross-section", capacity=4, meters=[], state=dict(features=features, slots={}))
+        reads = ["src", "calibrated", "prior"]
+        q = self.decision["effect_declarations"][0]
+        q.update(value=2, channel=channel, guard="proven", phase=-1, operand=operand, semantics="sufficient",
+                 qualification="domain", context="input", reads=reads, definition_reads=reads,
+                 numeric_scope=scope, expression=dict(code="33", ports=[], guard=[]))
+        self.decision["task_arbitration"]["candidates"][0]["model_outputs"][0]["channel"] = channel
+        self.decision["program"]["parameter_binding"]["domains"] = [dict(port=1, effect=channel, role=operand)]
+        self.program["query_judgments"][0].update(query=channel, expected=2, raw_value=2)
+        self.program["confirmed_bindings"]["verified_outputs"] = {"1": observed}
+        row = dict(q, event="receipt", independent=True, observable=True, observation_reason="observed",
+                   raw_value=2, raw_effect=True, status="supported", actual=2, agreement="supported",
+                   applicability="applicable")
+        evidence = dict(program=self.program, effect_query_checks=[row])
+        # This other declaration uses the same physical meter. Its unrelated
+        # calibration must never stand in for the program's bound scope.
+        frozen = {"claim-q": deepcopy(q), channel: 2,
+                  "numeric-scope-other": dict(source, capacity=9), "numeric-scope-"+scope: source}
+        prediction = dict(predicted_values=frozen, query_scope=list(frozen), event_reads=reads)
+        previous = dict(event_id="prior", action=dict(id=1))
+        facts, questions = {}, {}
+
+        def read(**changes):
+            return self.answer(**dict(dict(facts=facts, question_effects=questions, earlier=set(reads),
+                                          receipt=lambda _: (previous, prior), check=evidence, prior=prior,
+                                          response=response, prediction=prediction), **changes))
+
+        self.assertEqual(read(), ("resolved", "required_step_outputs_observed"))
+        self.assertEqual((facts, questions), ({}, {}))
+        pending = ("pending", "requires_further_evidence")
+        self.assertEqual(read(earlier=None), pending)
+        self.assertEqual(read(check=dict(evidence, effect_query_checks=[dict(row, independent=False)])), pending)
+        for change in (dict(earlier={"prior"}), dict(response=prior),
+                       dict(prediction=dict(prediction, event_reads=["prior"])),
+                       dict(receipt=lambda _: (previous, response)),
+                       dict(check=dict(evidence, effect_query_checks=[row, row])),
+                       dict(check=dict(evidence, effect_query_checks=[dict(row, raw_value=3)])),
+                       dict(check=dict(evidence, effect_query_checks=[dict(row, status="refuted")]))):
+            with self.assertRaises(ValueError):
+                read(**change)
+        q["expression"]["code"] = "0"
+        with self.assertRaises(ValueError):
+            read()
