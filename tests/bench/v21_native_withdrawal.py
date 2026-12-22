@@ -26,8 +26,12 @@ SERVICE = ("service", "vote_domain", "scope", "question", "command")
 def invariant(build, session, config, role, target):
     """Strip only the authorized intervention and the digest it changes."""
     expected = target if role == "masked" else None
-    overrides = build["diagnostic_overrides"]
+    # Normal launches omit an empty overrides object. A masked launch
+    # must still carry its setting in all three independent records.
+    overrides = build.get("diagnostic_overrides", {})
+    require(isinstance(overrides, dict), "Malformed native overrides")
     for values in (overrides, session, config["execution"]):
+        require("withdraw_scoped_use" not in values, "Concurrent scoped intervention")
         require((MASK not in values if expected is None else
                  type(values.get(MASK)) is int and values[MASK] == expected), "Wrong native intervention")
     require(session["frozen"] is False and session["response_operator_version"] >= 44,
@@ -201,6 +205,7 @@ def joined(runs, replay):
                 for r in runs.values()), "Unaligned click")
     alternative = masked["events"]
     report, first = [], {}
+    restoration = []
     target = baseline["identity"]["target"]
     paid = False
     for row, expected in zip(baseline["events"], replay["events"], strict=True):
@@ -209,7 +214,7 @@ def joined(runs, replay):
                 == (expected["event"], expected["step"], expected["command"], expected["response"],
                     expected["dispatch"]), "Replay detached from reference payment")
         if step > len(restored["events"]):
-            first.setdefault("restoration", step)
+            mismatches = ["missing"]
         else:
             back = restored["events"][step-1]
             mismatches = paired_scope(row, back)
@@ -218,8 +223,9 @@ def joined(runs, replay):
                               if row["evidence"][k] != back["evidence"][k])
             if row["visible"] != back["visible"]:
                 mismatches.append("response")
-            if mismatches:
-                first.setdefault("restoration", step)
+        if mismatches:
+            first.setdefault("restoration", step)
+        restoration.append(dict(step=step, differences=mismatches))
         if "stop" in first:
             continue
         if step > len(alternative):
@@ -254,11 +260,13 @@ def joined(runs, replay):
                            prior_payment=paid, comparison=expected["comparison"]))
         paid |= row["event"] == target
     require(paid, "Lost original witness")
-    if len(restored["events"]) != len(baseline["events"]):
-        first.setdefault("restoration", len(baseline["events"]) + 1)
+    for i in range(len(baseline["events"]), len(restored["events"])):
+        first.setdefault("restoration", i + 1)
+        restoration.append(dict(step=i + 1, differences=["extra"]))
     if len(alternative) > len(baseline["events"]):
         first.setdefault("stop", len(baseline["events"]) + 1)
-    return dict(first=first, prefix=report, unissued_outcome=None, replay_stop=replay["stopped_at"],
+    return dict(first=first, prefix=report, restoration=restoration,
+                unissued_outcome=None, replay_stop=replay["stopped_at"],
                 replay_version=replay["replay_version"], contract=digest(baseline["contract"]),
                 runs={k: dict(identity=v["identity"], events=v["events"], windows=list(windows(v["events"])))
                       for k, v in runs.items()})

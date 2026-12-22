@@ -24,6 +24,18 @@ class NativeWithdrawal(unittest.TestCase):
         with self.assertRaises(ValueError):
             experiment("masked", 9, url="http://example.org:456")
 
+    def test_diagnostic_without_an_override_table(self):
+        def run(role="recorded", **values):
+            return invariant(values, dict(frozen=False, response_operator_version=49),
+                             dict(environment=dict(base_url="http://127.0.0.1:4689"), execution={}), role, 9)
+
+        self.assertEqual(run(), run("restored", diagnostic_overrides={}))
+        with self.assertRaises(ValueError):
+            run("masked")
+        for invalid in (None, [], {"withdraw_scoped_use": "x"}):
+            with self.assertRaises(ValueError):
+                run(diagnostic_overrides=invalid)
+
     def test_frame_attribution_and_vote_membership(self):
         before = dict(frame=[[[1]]])
         after = dict(frame=[[[2]], [[1]], [[0, 1]]], levels_completed=1, state="NOT_FINISHED")
@@ -77,6 +89,10 @@ class NativeWithdrawal(unittest.TestCase):
         self.assertEqual(result["first"], dict(command=2, judgment=2, response=2, stop=2, restoration=3))
         self.assertIsNone(result["unissued_outcome"])
         self.assertFalse(result["prefix"][-1]["replay_errors"])
+        self.assertEqual(result["restoration"][-1], dict(step=3, differences=["prediction"]))
+        self.assertEqual(result["restoration"][1], dict(step=2, differences=[]))
+        runs["restored"]["events"].pop()
+        self.assertEqual(joined(runs, replay)["restoration"][-1], dict(step=3, differences=["missing"]))
 
     def test_detached_inputs_missing_probe_and_extra_native_history(self):
         runs, replay = self.pair()
