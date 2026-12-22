@@ -1,3 +1,5 @@
+include("LiftSuccessors.jl")
+
 # A lifted command is admissible only on the intersection of the
 # per-state realizations of the abstract operation. A diagnostic command
 # instead belongs to the common *public* intervention scope.
@@ -73,7 +75,12 @@ function lift_probe_family(model,choices,token,interventions;limit=128,context=n
     common=reduce(intersect,(Set(x.commands) for x in domains))
     probes=[lift_probe(model,family,a) for a in sort!(collect(common);by=repr)]
     # Keep open and non-distinguishing actions in the audit census.
-    sort!(probes;by=p->(!p.usable,something(p.worst,typemax(Int)),length(p.reads),repr(p.action)))
+    if isnothing(context)
+        sort!(probes;by=p->(!p.usable,something(p.worst,typemax(Int)),length(p.reads),repr(p.action)))
+    else
+        probes=assess_lift_successors(model,family,probes,scope.proof,scope.prefix)
+        sort!(probes;by=lift_probe_order,alg=Base.Sort.MergeSort)
+    end
     inputs=[(;state,commands=sort!(collect(choices[state]);by=repr)) for state in family.states]
     result=(;version=1,token,inputs,domains,family.status,family.examined,family.cores,probes)
     isnothing(context) && return result
@@ -113,10 +120,16 @@ function lift_experiments(problem)
     members=[r.state for r in problem.inputs]
     length(members)>2 || error("Joint probe needs a group")
     cores=[r.core for r in problem.cores]
-    return [(;state=members[1],other=members[2],p.action,p.support,
-        lift_probe=Dict{String,Any}("version"=>1,"problem"=>digest,"members"=>members,
-            "cores"=>cores,"action"=>p.action,"worst"=>p.worst,"best"=>p.best,"unread"=>p.unread))
-        for p in problem.probes if p.usable]
+    function witness(p)
+        marker=Dict{String,Any}("version"=>problem.version,"problem"=>digest,"members"=>members,
+            "cores"=>cores,"action"=>p.action,"worst"=>p.worst,"best"=>p.best,"unread"=>p.unread)
+        if problem.version>=2
+            marker["after"]=parse_json(JSON.json(p.after))
+            marker["versions"]=copy(problem.scope.proof.versions)
+        end
+        return (;state=members[1],other=members[2],p.action,p.support,lift_probe=marker)
+    end
+    return [witness(p) for p in problem.probes if p.usable]
 end
 
 function matching_lift_outcomes(support,comparisons)
@@ -126,7 +139,7 @@ function matching_lift_outcomes(support,comparisons)
     end
 end
 
-function settle_lift_probe(probe,comparisons,verdicts,direct)
+function settle_lift_probe(probe,comparisons,verdicts,direct;successor=nothing)
     members=probe["members"]
     length(members)==length(comparisons)==length(verdicts)==length(direct) &&
         members==[r["state"] for r in comparisons] || error("Joint experiment changed its members")
@@ -138,8 +151,25 @@ function settle_lift_probe(probe,comparisons,verdicts,direct)
     # surviving does not prove that a common command now exists.
     remaining=unexplained ? collect(eachindex(probe["cores"])) : findall(c->issubset(c,survivors),probe["cores"])
     resolved=!unread && !unexplained && !isempty(rejected) && isempty(remaining)
-    return Dict{String,Any}("problem"=>probe["problem"],"direct"=>direct,"unexplained"=>unexplained,
+    result=Dict{String,Any}("problem"=>probe["problem"],"direct"=>direct,"unexplained"=>unexplained,
         "survivors"=>survivors,"remaining"=>remaining,"unread"=>unread,"resolved"=>resolved)
+    if get(probe,"version",1)>=2
+        after=probe["after"]
+        branch=if !unexplained && !unread && !isnothing(successor)
+            label=semantic_hash(successor)
+            only(b for b in after["branches"] if b["mask"]==7 && b["labels"]==[label])
+        end
+        if !isnothing(branch)
+            branch["survivors"]==survivors && branch["remaining"]==remaining ||
+                error("Different joint survivors after dispatch")
+        end
+        cell=isnothing(branch) ? nothing : after["cells"][branch["cell"]]
+        result["continuation"]=isnothing(cell) ? nothing : Dict("cell"=>branch["cell"],
+            "status"=>cell["status"],"rank"=>cell["rank"],"conflicts"=>cell["conflicts"],
+            "successors"=>cell["states"],"first"=>isempty(cell["tree"]) ? nothing : last(cell["tree"])["action"])
+        result["control_achieved"]=nothing
+    end
+    return result
 end
 
 # A pair-derived feature can leave another refuted interpretation in the

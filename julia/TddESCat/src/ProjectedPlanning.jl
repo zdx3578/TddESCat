@@ -929,6 +929,10 @@ function record_projection_abstraction_gap!(projection,role_maps,witness)
         source=first(family.inputs).state
         gap=(state=source,action=nothing,reason="joint_lift_conflict",
             history=projection.states[source].history,query=family)
+        if hasproperty(witness,:price)
+            any(g->g.reason=="joint_lift_conflict" && g.query==family,projection.gaps) && return nothing
+            gap=merge(gap,(;witness.price))
+        end
         gap in projection.gaps || push!(projection.gaps,gap)
         return nothing
     end
@@ -1857,6 +1861,23 @@ function abstraction_experiment(projection,decision,goal;knowledge=nothing,obs=n
         states=isnothing(joint) ? (witness.state,witness.other) : joint["members"]
         delayed=get(witness,:delayed,nothing)
         conflict=hasproperty(witness,:problem)
+        group=!isnothing(joint) && joint["version"]>=2
+        direct=group && Set(states)==projection.roots
+        function blocked(reason)
+            push!(reachability,(question=joint["problem"],target=witness.state,command=witness.action,status=reason))
+            return nothing
+        end
+        if group
+            all((get(projection.model.versions,k,nothing)==v for (k,v) in joint["versions"])) ||
+                return blocked("changed_source_version")
+            # Root aliases need no navigation. For a prepared question
+            # keep the complete joint belief right through the endpoint.
+            all(s->legal_projected_experiment(projection.states[s],witness.action),states) ||
+                return blocked("target_action_unavailable")
+            views=[experiment_state(projection,s) for s in states]
+            allequal([(v.frame,v.shape,v.actions,v.history,v.history_version) for v in views]) ||
+                return blocked("distinct_public_inputs")
+        end
         prepared=conflict && hasproperty(witness,:targets)
         if conflict && !prepared && (partition_probes || get(witness,:pending,false))
             original=projection.edges[(1,witness.action)]
@@ -1881,11 +1902,11 @@ function abstraction_experiment(projection,decision,goal;knowledge=nothing,obs=n
         end
         # Both factored roots represent the actual public input. Their ids
         # distinguish hypotheses, not locations to navigate to.
-        target=conflict && !prepared ? 1 : witness.state
+        target=direct || conflict && !prepared ? 1 : witness.state
         comparisons = [begin
             scope = transition_view(projection.model,s,witness.action)
             source=experiment_state(projection,s)
-            dependencies=scope.dependencies
+            dependencies=group ? Set(witness.support[i].reads) : scope.dependencies
             targets=prepared ? (witness.targets[i],) : scope.states
             if conflict
                 # Never attribute the union of all possible successors to a
@@ -1904,7 +1925,7 @@ function abstraction_experiment(projection,decision,goal;knowledge=nothing,obs=n
                 row["source_history_version"]=source.history_version
                 futures=[observable_successor(projection.states[t].frame,projection.states[t].actions) for t in targets]
                 row["successors"]=sort!(unique(futures);by=successor_key)
-                if partition_probes && conflict
+                if partition_probes && (conflict || group)
                     partition=get(projection.census[(s,witness.action)],:partition,nothing)
                     # All prior groups stay dependencies. Only the declared
                     # outcomes are predictions of the retained rules.
@@ -1941,6 +1962,7 @@ function abstraction_experiment(projection,decision,goal;knowledge=nothing,obs=n
         if !isnothing(knowledge) && !isnothing(obs) && any(r->r["question"]==question &&
                 r["game"]==obs.game_id && r["level"]==obs.levels_completed && r["status"]=="resolved",
                 values(knowledge.projections.abstraction_trials))
+            group && push!(reachability,(;question,target,command=witness.action,status="already_resolved"))
             return nothing
         end
         note=Dict{String,Any}("operation"=>"test_control_abstraction","status"=>"experimental","goal"=>obligation,
@@ -1959,14 +1981,49 @@ function abstraction_experiment(projection,decision,goal;knowledge=nothing,obs=n
         if conflict
             note["policy_conflict_probe"]=witness
         end
+        comparison=prepared ? witness : group && !direct ? (;belief=sort(collect(states)),witness.action) : nothing
         offer=abstraction_experiment_offer(projection,decision,target,note,reachability;remaining,receipt_census,game,
-            comparison=prepared ? witness : nothing,delayed)
+            comparison,delayed)
         isnothing(offer) || attach_scene_method!(offer.note,knowledge,decision,obs)
         return offer
     end
-    for witness in witnesses
-        offer=propose(witness)
-        isnothing(offer) || return offer
+    i=1
+    while i<=length(witnesses)
+        witness=witnesses[i]
+        marker=get(witness,:lift_probe,nothing)
+        if isnothing(marker) || marker["version"]<2
+            offer=propose(witness)
+            isnothing(offer) || return offer
+            i+=1
+            continue
+        end
+        # Probe order already compares the entire future family. Retain
+        # the remaining same-problem reachability decisions for replay.
+        alternatives=NamedTuple[]
+        first_ready=nothing
+        while i<=length(witnesses)
+            trial=witnesses[i]
+            other=get(trial,:lift_probe,nothing)
+            (isnothing(other) || other["problem"]!=marker["problem"]) && break
+            prior=length(reachability)
+            cost=@timed propose(trial)
+            length(reachability)==prior+1 || error("Missing joint reachability assessment")
+            offered=cost.value
+            if !isnothing(offered) && isnothing(first_ready)
+                first_ready=offered
+            end
+            proof=isnothing(offered) ? nothing : get(offered.note,"preparation",nothing)
+            rank=isnothing(proof) ? nothing : first(proof["nodes"])["rank"]
+            push!(alternatives,(;last(reachability)...,available=!isnothing(offered),preparation_rank=rank,
+                first=isnothing(offered) ? nothing : action_key(offered.item.action),reads=length(trial.support),
+                elapsed_ns=compression_ns(cost),allocated=cost.bytes))
+            i+=1
+        end
+        if hasproperty(decision,:lift_reviews)
+            push!(decision.lift_reviews,(problem=marker["problem"],alternatives,
+                selected=isnothing(first_ready) ? nothing : first_ready.note["command"]))
+        end
+        isnothing(first_ready) || return first_ready
     end
     for gap in retry_gaps
         offer=next_delayed_offer(propose,projection,gap,remaining,receipt_census,game,reachability)
@@ -2393,7 +2450,7 @@ function observe_abstraction_trial!(memory, note, command, event, before, after,
         assessment=if haskey(note,"lift_probe")
             direct=[comparison_source_matches(row,last(before.frames),before.available_actions,history,before_history)
                 for row in comparisons]
-            settle_lift_probe(note["lift_probe"],comparisons,verdicts,direct)
+            settle_lift_probe(note["lift_probe"],comparisons,verdicts,direct;successor)
         end
         resolved = isnothing(assessment) ? "counterexample" in verdicts && "unknown" ∉ verdicts : assessment["resolved"]
         separator = resolved && verdicts[1] == "compatible" ? common_abstraction_separator(comparisons,verdicts) : nothing

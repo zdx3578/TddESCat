@@ -306,6 +306,27 @@ function bound_literal_comparison(record,worker)
     return result
 end
 
+function possible_goal_states(model,goal,frontier=empty(model.states))
+    # A state is certainly lost only if there is no path even with perfect
+    # information. Open transitions seed the possible set, never a loss.
+    possible=union(Set(goal),frontier)
+    reverse_edges=Dict{eltype(model.states),Set{eltype(model.states)}}()
+    for state in model.states, action in get(model.enabled,state,())
+        step=transition_view(model,state,action)
+        (!step.complete || step.domain!=proven || step.failed) && push!(possible,state)
+        for target in step.states
+            push!(get!(Set{eltype(model.states)},reverse_edges,target),state)
+        end
+    end
+    pending=collect(possible)
+    for target in pending, state in get(reverse_edges,target,())
+        state in possible && continue
+        push!(possible,state)
+        push!(pending,state)
+    end
+    return possible
+end
+
 """Classify the original conflict cores under a jointly visible successor.
 
 A missing or out-of-model answer cannot pay off a distinction. The
@@ -317,23 +338,7 @@ function control_distinction_front(model,refinement,goal,probes,graph)
     roots=refinement.roots
     cores=[g.result.core for g in refinement.groups if g.result.status==:conflict]
     isempty(cores) && return NamedTuple[]
-    # A state is certainly lost only if there is no path even with perfect
-    # information. Open transitions seed the possible set, never a loss.
-    possible=Set(goal)
-    reverse_edges=Dict{eltype(roots),Set{eltype(roots)}}()
-    for state in model.states, action in get(model.enabled,state,())
-        step=transition_view(model,state,action)
-        (!step.complete || step.domain!=proven || step.failed) && push!(possible,state)
-        for target in step.states
-            push!(get!(Set{eltype(roots)},reverse_edges,target),state)
-        end
-    end
-    pending=collect(possible)
-    for target in pending, state in get(reverse_edges,target,())
-        state in possible && continue
-        push!(possible,state)
-        push!(pending,state)
-    end
+    possible=possible_goal_states(model,goal)
     read=policy_core_reader(model,goal)
     actions=Set(p.action for p in probes)
     front=NamedTuple[]

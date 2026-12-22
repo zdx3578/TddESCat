@@ -896,11 +896,19 @@ function lift_abstract_policy(model::PlanningModel{S,A,O},view,node,belief;on_re
                     mapping=[(;state,commands=sort!(collect(get(view.rho,(state,node.action),Set{A}()));by=repr))
                         for state in states]
                     allowed=[(;state,commands=sort!(collect(get(interventions,state,Set{A}()));by=repr)) for state in states]
-                    (;lift_context.target,prefix,mapping,allowed,proof=lift_context.proof())
+                    wire=lift_context.proof()
+                    proof=merge(wire,(versions=copy(wire.versions),))
+                    (;lift_context.target,prefix,mapping,allowed,proof)
                 end
                 (;lift_context.target,lift_context.cursors,scope)
             end
-            on_revision(lift_conflict(model,choices,node.action;interventions,context))
+            if isnothing(context)
+                on_revision(lift_conflict(model,choices,node.action;interventions))
+            else
+                measured=@timed lift_conflict(model,choices,node.action;interventions,context)
+                price=(elapsed_ns=compression_ns(measured),allocated=measured.bytes)
+                on_revision(merge(measured.value,(;price)))
+            end
         end
         return nothing
     end

@@ -718,7 +718,8 @@ def checked_abstraction_comparisons(note, event, prior, receipt, refutations=Non
             else:
                 observed.add(frame_digest(after["frame"][-1]))
         if "partition" in row:
-            if not modern or "policy_conflict_probe" not in note or not row["complete"]:
+            group = joint is not None and joint["version"] == 2
+            if not modern or ("policy_conflict_probe" not in note and not group) or not row["complete"]:
                 raise ValueError("Outcome partition outside a complete policy experiment")
             observed = checked_comparison_partition(row["partition"], pairs, declared)
         if not declared <= observed or modern and row["complete"] and declared != observed:
@@ -763,7 +764,7 @@ def checked_observable_distinction(note, found, event, prior, response, receipt,
     resolved = "counterexample" in verdicts and "unknown" not in verdicts
     if joint is not None:
         from scripts.v21_lift_conflicts import checked_lift_result
-        assessment = checked_lift_result(joint, comparisons, verdicts, direct)
+        assessment = checked_lift_result(joint, comparisons, verdicts, direct, successor=successor)
         resolved = assessment["resolved"]
     separator = None
     if resolved and verdicts[0] == "compatible":
@@ -828,7 +829,9 @@ def checked_experiment_policy(proof, note, event, prior, receipt, refutations=No
     if endpoint is not None:
         required_belief = set(endpoint["belief"])
         if (version != 3 or target not in required_belief or endpoint["action"] != note["command"]
-                or endpoint["belief"] != note["policy_conflict_probe"]["belief"]
+                or endpoint["belief"] != (sorted(note["lift_probe"]["members"])
+                                           if (note.get("lift_probe") or {}).get("version") == 2
+                                           else note["policy_conflict_probe"]["belief"])
                 or any(any(states[s][k] != states[target][k] for k in
                            ("frame","shape","actions","history","history_version")) for s in required_belief)):
             raise ValueError("Future comparison requires a single public input for both predictions")

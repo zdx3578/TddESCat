@@ -160,11 +160,14 @@ def checked_lift_family(problem):
             and list(scope) == members and all(legal[s] <= scope[s] for s in members)
             and not set.intersection(*legal.values()), "changed belief or intervention scope")
     if problem["version"] == 2:
-        checked_lift_scope(problem, legal, scope)
+        from scripts.v21_lift_successors import check_after, guarded_solver
+        successor = checked_lift_scope(problem, legal, scope)
+        guard = guarded_solver(problem["scope"]["proof"], successor)
     cores = verify_cores(problem, legal)
     remaining = set.intersection(*scope.values())
     ranking = []
     eligible = {}
+    digest = semantic_digest(problem)
     for p in problem["probes"]:
         action = tuple(p["action"])
         require(action in remaining, "undeclared or repeated experiment")
@@ -185,20 +188,62 @@ def checked_lift_family(problem):
         closed = problem["status"] == "closed" and all(r["complete"] for r in rows) and bool(n)
         worst, best = (max(n), min(n)) if closed else (None, None)
         usable = closed and best < len(cores) and all(len(c) > 1 for c in cores)
-        require(p["usable"] is usable and (p["worst"], p["best"]) == (worst, best), "wrong guarantee")
-        ranking.append((not usable, float("inf") if worst is None else worst, len(reads), repr(action)))
+        require((p["worst"], p["best"]) == (worst, best), "wrong guarantee")
+        if problem["version"] == 2:
+            usable, order = check_after(problem, p, action, cores, successor, guard, usable)
+        else:
+            require("after" not in p, "unversioned control forecast")
+            order = (not usable, float("inf") if worst is None else worst, len(reads), repr(action))
+        require(p["usable"] is usable, "unjustified experiment")
+        ranking.append(order)
         if usable:
-            marker = dict(version=1, problem=semantic_digest(problem), members=members, action=list(action),
+            marker = dict(version=problem["version"], problem=digest, members=members, action=list(action),
                           cores=[r["core"] for r in problem["cores"]], worst=worst, best=best, unread=len(cores))
+            if problem["version"] == 2:
+                marker.update(after=p["after"], versions=problem["scope"]["proof"]["versions"])
             eligible[action] = marker, rows
     require(not remaining and ranking == sorted(ranking), "missing scoped action or wrong ordering")
     return eligible
+
+
+def measured_work(row):
+    return all(type(row.get(k)) is int and row[k] >= 0 for k in ("elapsed_ns", "allocated"))
+
+
+def checked_lift_review(review, q, alternatives):
+    """Match the same-problem reachability census before comparing any ballot."""
+    rows = review["alternatives"]
+    require(review["problem"] == semantic_digest(q) and
+            [tuple(r["command"]) for r in rows] == list(alternatives), "incomplete reachability census")
+    direct = not q["scope"]["prefix"]
+    selected = None
+    for row in rows:
+        command = tuple(row["command"])
+        marker, support = alternatives[command]
+        require(measured_work(row) and row["reads"] == len(support)
+                and row["target"] in (1, marker["members"][0]), "unbound reachability price or probe")
+        available = row["status"] in ("achieved", "policy")
+        require(row["available"] is available, "inconsistent admitted comparison")
+        if available:
+            require(row["first"] is not None and (
+                (direct and row["target"] == 1 and row["status"] == "achieved" and row["preparation_rank"] is None
+                 and row["first"] == row["command"]) or
+                (not direct and row["status"] == "policy" and type(row["preparation_rank"]) is int
+                 and row["preparation_rank"] > 0)), "changed experiment preparation")
+            if selected is None:
+                selected = row["command"]
+        else:
+            require(row["first"] is None and row["preparation_rank"] is None,
+                    "unadmitted trial claimed a dispatch")
+    require(review["selected"] == selected, "inferior or ineligible reachable probe")
+    return selected
 
 
 def checked_lift_dispatch(decision, event, *, cursors=None):
     """An obligation is not a dispatch. Link any offer to that exact public obligation."""
     problems = {}
     updates = {}
+    origins = {}
     for o in decision.get("abstract_query_obligations") or ():
         gap = o["gap"]
         if gap["reason"] == "joint_lift_conflict":
@@ -207,6 +252,9 @@ def checked_lift_dispatch(decision, event, *, cursors=None):
                     and gap["state"] == q["inputs"][0]["state"], "different before or claimed dispatch")
             problems[o["goal"], semantic_digest(q)] = checked_lift_family(q)
             if q["version"] == 2:
+                if "price" in gap or "family_audit_version" in decision:
+                    require(measured_work(gap.get("price", {})), "missing scoped computation cost")
+                origins[semantic_digest(q)] = (o["goal"], q)
                 s = q["search"]
                 require(q["scope"]["target"] == o["goal"], "different goal for the committed search")
                 if cursors is not None:
@@ -220,6 +268,13 @@ def checked_lift_dispatch(decision, event, *, cursors=None):
                 cursors[slot] = dict(slices=s["slices"], identity=s["identity"])
             else:
                 cursors.pop(slot, None)
+    selected = {}
+    for review in decision.get("lift_reviews", ()):
+        ref = review["problem"]
+        require(ref in origins, "review unrelated to current goal")
+        goal, q = origins[ref]
+        action = checked_lift_review(review, q, problems[goal, ref])
+        require(selected.setdefault(ref, action) == action, "inconsistent reachability on one prefix")
     offered = {}
     for candidate in (decision.get("task_arbitration") or {}).get("candidates", ()):
         if "lift_probe" not in candidate:
@@ -240,6 +295,8 @@ def checked_lift_dispatch(decision, event, *, cursors=None):
                 "unbound question or issued command")
         if tag.get("previous") is None:
             origin = problems.get((candidate["subject"][0], marker["problem"]), {})
+            if marker["version"] == 2:
+                require(selected.get(marker["problem"]) == marker["action"], "missing authorized reachability review")
             require(tuple(marker["action"]) in origin and origin[tuple(marker["action"])][0] == marker,
                     "candidate outside its frozen problem")
         record = marker, tag, use, physical
@@ -269,17 +326,31 @@ def checked_lift_dispatch(decision, event, *, cursors=None):
     for support, comparison in zip(rows, note["comparisons"], strict=True):
         require(support["state"] == comparison["state"] and comparison["complete"] is True
                 and support["reads"] == comparison["reads"] == sorted(comparison["versions"])
+                and (marker["version"] == 1 or comparison["versions"].items() <= marker["versions"].items())
                 and support["labels"] == sorted(semantic_digest(s) for s in comparison["successors"]),
                 "changed the selected action's reply set")
 
 
-def checked_lift_result(marker, rows, verdicts, direct):
+def checked_lift_result(marker, rows, verdicts, direct, *, successor=None):
     members = [c["state"] for c in rows]
     require(len(members) > 2 and marker["members"] == members and len(set(members)) == len(members),
             "changed member order")
     survivors = [s for s, v in zip(members, verdicts, strict=True) if v != "counterexample"]
     remaining = [i for i, c in enumerate(marker["cores"], 1) if not survivors or set(c) <= set(survivors)]
     unread = "unknown" in verdicts
-    return dict(problem=marker["problem"], direct=direct, survivors=survivors, remaining=remaining, unread=unread,
-                unexplained=not survivors,
-                resolved=not unread and 0 < len(survivors) < len(members) and not remaining)
+    result = dict(problem=marker["problem"], direct=direct, survivors=survivors, remaining=remaining, unread=unread,
+                  unexplained=not survivors,
+                  resolved=not unread and 0 < len(survivors) < len(members) and not remaining)
+    if marker["version"] == 2:
+        continuation = None
+        if not unread and survivors and successor is not None:
+            branches = [b for b in marker["after"]["branches"] if b["mask"] == 7
+                        and b["labels"] == [semantic_digest(successor)]]
+            require(len(branches) == 1 and branches[0]["survivors"] == survivors
+                    and branches[0]["remaining"] == remaining, "measured branch changed its survivors")
+            index = branches[0]["cell"]
+            cell = marker["after"]["cells"][index-1]
+            continuation = dict(cell=index, status=cell["status"], rank=cell["rank"], conflicts=cell["conflicts"],
+                                successors=cell["states"], first=cell["tree"][-1]["action"] if cell["tree"] else None)
+        result.update(continuation=continuation, control_achieved=None)
+    return result

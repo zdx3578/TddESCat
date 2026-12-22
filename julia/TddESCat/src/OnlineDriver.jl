@@ -488,7 +488,7 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
         query_obligations=NamedTuple[]
         if recursive_discovery_version>=1 && !frozen
             decision=merge(decision,(discovery_obligations=NamedTuple[],role_binding_version=role_version,
-                scene_queries=query_obligations))
+                scene_queries=query_obligations,lift_reviews=NamedTuple[]))
             if get(session_contract,"family_audit_version",0)==1
                 decision=merge(decision,(family_searches=String[],family_proofs=Dict{String,NamedTuple}(),
                     family_before=rec.before_ref,contact_boundary_version=spatial_start_version==4 ? 1 : 0))
@@ -1392,6 +1392,7 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
         end
         isempty(obligations) || (decision_record["discovery_obligations"]=obligations)
         isempty(query_obligations) || (decision_record["abstract_query_obligations"]=unique(query_obligations))
+        isempty(get(decision,:lift_reviews,())) || (decision_record["lift_reviews"]=decision.lift_reviews)
         if relation_tasks
             lookup=get(decision,:binding_lookup,nothing)
             isnothing(lookup) || (decision_record["binding_method"]=lookup.audit)
