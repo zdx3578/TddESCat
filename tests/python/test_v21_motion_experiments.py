@@ -121,6 +121,49 @@ class PaidReversal(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.settle(audit, 3)
 
+    def test_join_checks_origin_terminal_application_and_selected_method(self):
+        from scripts.v21_scoped_claims import ScopedAudit
+        from tests.python.control_link_cases import reviewed
+
+        audit = ScopedAudit()
+        steps = []
+        for i, step in enumerate((0, 1, 3)):
+            self.settle(audit, step)
+            stage = self.data["stages"][i] if i < 2 else self.data["applied"]
+            steps.append(dict(stage, event=self.receipt(f"r{i+6}")[0]))
+            result = reviewed(audit, steps)
+            self.assertEqual(result["uses"], 1)
+            self.assertEqual(result["applications"], int(i == 2))
+            self.assertEqual(result["results"], {"pending" if i == 0 else "supported": 1})
+        row, = result["rows"]
+        applied, = row["applications"]
+        self.assertEqual((row["original"], row["edge_status"]), ("unresolved", "supported"))
+        self.assertEqual(applied["dispatch"]["ordinary"], 3)
+        self.assertEqual(result["verified_applications"], 1)
+        changed = deepcopy(steps)
+        changed[0]["decision"]["task_arbitration"]["choice"]["question"] = "other"
+        with self.assertRaises(ValueError):
+            reviewed(audit, changed)
+        payment = dict(audit.motion_applications["r8"])
+        with self.assertRaisesRegex(ValueError, "earlier control"):
+            reviewed(audit, steps, priority=[dict(
+                reader=payment["question"], event="r8", target=payment["scope"], primary=True,
+                scope=next(scope for scope, facts in audit.history.items() if payment["control"] in facts),
+                issued=[dict(id=payment["control"], sequence=8, event="r8")])])
+        self.assertEqual([q["selected"] for q in applied["predictions"]], [True, False])
+        for key in ("resolution", "grant", "request", "before_ref", "scope", "control", "selected"):
+            tampered = deepcopy(audit)
+            tampered.motion_applications["r8"][key] = "other"
+            with self.assertRaises(ValueError):
+                reviewed(tampered, steps)
+        self.assertEqual(reviewed(audit, steps), result)
+        revoked = deepcopy(audit)
+        revoked.removed.add(row["resolution"]["fact"])
+        withdrawn, = reviewed(revoked, steps)["rows"]
+        self.assertFalse(withdrawn["currently_retained"])
+        self.assertEqual(withdrawn["current_scope_status"], "unresolved")
+        self.assertEqual(withdrawn["applications"], row["applications"])
+
     def test_changed_or_repeated_successor_is_settled_per_forecast(self):
         from scripts.v21_scoped_claims import ScopedAudit
         from scripts.v21_motion_applications import method_read
@@ -220,5 +263,12 @@ class PaidReversal(unittest.TestCase):
         audit.reset(event, None, interruption)
         self.assertEqual(audit.motion_paid["r6"]["outcome"], "interrupted")
         self.assertIsNone(interruption["fact"]["group"])
+        from tests.python.control_link_cases import reviewed
+
+        head = dict(self.data["stages"][0], event=self.receipt("r6")[0])
+        links = reviewed(audit, [head], reset=event)
+        self.assertEqual(links["results"], {"interrupted": 1})
+        self.assertEqual(links["verified_applications"], 0)
+        self.assertTrue(links["rows"][0]["resolution"]["dispatch"]["reset"])
         with self.assertRaises(ValueError):
             self.settle(audit, 1)

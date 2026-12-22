@@ -13121,7 +13121,8 @@ def check_click_withdrawal(execution, session):
             raise ValueError("Changed or unbounded click-domain intervention")
 
 
-def audit_game(public, game, *, window_snapshot=None, measure_costs=False, replay_groups=None, window_summary=False):
+def audit_game(public, game, *, window_snapshot=None, measure_costs=False, replay_groups=None, window_summary=False,
+               control_links=None):
     from tests.bench.v14_computation_process import (
         circuit_question_verifier, frontier_information_observation, history_question_verifier, response_context,
     )
@@ -14743,6 +14744,9 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
             source_groups=control_group_outcomes(row["outcomes"]),
             source_outside_readable=counts["supported"]+counts["refuted"],source_outside_support=counts["supported"],
             unread_attempts=counts["unread"],distinct_groups=len(row["groups"]),distinct_backgrounds=len(row["backgrounds"]))
+    if control_links is not None and inventory is not None and closure_session.get("scoped_use_version", 0) >= 2:
+        from scripts.v21_control_lineage import control_lineage
+        control_links.update(control_lineage(scoped_audit, inventory, priority_reads, receipt_hashes))
     return {"game_id": game, "pending_open_revisions":[v["request"] for _,v in sorted(open_waiting.items())], "ordinary_actions": len(paths)-reset_count, "receipt_hashes":receipt_hashes,
         **({} if window_rows is None else {"window_actions": window_rows}),
         **pending_readers, **control_evidence,
@@ -15028,7 +15032,8 @@ def checked_capture(directory, *, reaudit_template=None):
     old = result
     original_hash = sha256_file(diagnostic_report_path(root)) if reaudit_template is not None else None
     origins = {}
-    audited = audit_game(public, identity["game"], measure_costs=True, replay_groups=origins)
+    control_links = {}
+    audited = audit_game(public, identity["game"], measure_costs=True, replay_groups=origins, control_links=control_links)
     if reaudit_template is not None:
         result = repeat_failed_audit(root, identity, old, public, audited, reaudit_template)
     capture = summarize_capture(root, identity, result, public, audited)
@@ -15047,6 +15052,8 @@ def checked_capture(directory, *, reaudit_template=None):
                 raise ValueError("Original action audit schema changed during recheck")
             capture["summary"]["independent_recheck"].update(
                 original_verifier_sha256=producer, additional_empty_fields=["level_handoffs"])
+    if control_links:
+        capture["summary"]["control_lineage"] = control_links
     capture["confirmed_origins"] = origins
     return capture
 

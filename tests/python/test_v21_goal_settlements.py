@@ -5,6 +5,7 @@ from pathlib import Path
 import unittest
 
 from scripts.v21_scoped_claims import ScopedAudit, adjudicate, dispatch_uses, scoped_verdict
+from tests.python.control_link_cases import reviewed
 
 
 class GoalSettlements(unittest.TestCase):
@@ -75,6 +76,18 @@ class GoalSettlements(unittest.TestCase):
                         observe(audit, nxt, registry, groups=dict(rows["groups"], tail="one"))
                 observe(audit, nxt, registry)
                 self.assertEqual(audit.report()["outstanding"], [])
+                links = reviewed(audit, [first, nxt])
+                self.assertEqual(links["distinct_requests"], 1)
+                self.assertEqual(links["uses"], 2)
+                self.assertEqual(links["results"], {example["mode"]: 2})
+                self.assertTrue(all(r["original"] == "unresolved" and r["resolution"]["dispatch"]["ordinary"] == 2
+                                    for r in links["rows"]))
+                self.assertEqual({r["reader"] for r in links["rows"]}, {first["result"]["request"]["reader"]})
+                self.assertEqual(len({r["scope"] for r in links["rows"]}), 2)
+                changed = deepcopy(audit)
+                next(iter(changed.goal_payments.values()))["resolutions"][0]["grant"] = "wrong"
+                with self.assertRaisesRegex(ValueError, "original goal"):
+                    reviewed(changed, [first, nxt])
                 self.assertEqual(registry[grant["scope"]]["withdrawn"], example["mode"] == "refuted")
                 self.assertEqual(audit.report()["goal_payments"][0]["result"], example["mode"])
                 verdict = scoped_verdict(nxt["check"], nxt["event"])["goal"]
@@ -108,6 +121,10 @@ class GoalSettlements(unittest.TestCase):
                     audit.reset(changed, interruption)
             audit.reset(reset, interruption)
             self.assertEqual(audit.report()["goal_interruptions"], [interruption["boundary"]])
+            stopped = reviewed(audit, [head], reset=reset)
+            self.assertEqual(stopped["resets"], 1)
+            self.assertEqual(stopped["results"], {"interrupted": 2})
+            self.assertTrue(all(r["resolution"]["dispatch"]["reset"] for r in stopped["rows"]))
             self.assertEqual(audit.report()["outstanding"], [])
             self.assertEqual(audit.report()["interventions"], 1)
             self.assertEqual(audit.report()["goal_payments"], [])
@@ -121,3 +138,6 @@ class GoalSettlements(unittest.TestCase):
             observe(audit, rows[k], {})
         self.assertEqual([p["result"] for p in audit.report()["goal_payments"]], ["continued", "supported"])
         self.assertEqual(audit.report()["goal_payments"][-1]["resolutions"][0]["event"], "head")
+        lineage = reviewed(audit, [rows[k] for k in ("head_step", "intermediate", "final")])
+        self.assertTrue(lineage["rows"])
+        self.assertTrue(all(r["resolution"]["dispatch"]["ordinary"] == 3 for r in lineage["rows"]))
