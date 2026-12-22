@@ -2,20 +2,12 @@ using Test, TddESCat
 const T = TddESCat
 
 function recovery_snapshot(f)
-    # The claim index is unordered. Re-insertion after a second decode can
-    # move colliding keys to different buckets. Verify the actual wire first.
-    raw = T.scalar_checkpoint(f)
+    # Production scalar serialization assigns references by logical index
+    # key. Compare it directly, including every ordered queue and proof.
+    raw=T.scalar_checkpoint(f)
     isnothing(raw.scoped) || T.semantic_hash(raw.scoped)==raw.scoped_digest ||
         error("Invalid scoped digest before comparison")
-    # Repack only this index in a common insertion order. Keep references
-    # to every program, answer map and proof. In particular never sort the
-    # search queue, observations, guards, or the answers within each row.
-    claims = empty(f.claims)
-    for k in sort!(collect(keys(f.claims)); by=k->(k[1].code,k[1].ports,k[2]))
-        claims[k] = f.claims[k]
-    end
-    normalized = merge((; (key=>getfield(f,key) for key in fieldnames(typeof(f)))...), (;claims))
-    return T.scalar_checkpoint(normalized)
+    return raw
 end
 
 function same_answer_storage(a,b)

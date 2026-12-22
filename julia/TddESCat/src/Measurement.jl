@@ -311,8 +311,9 @@ NumericSeedBatch()=NumericSeedBatch(Dict(),0,0,nothing)
 
 function seed_singletons!(f,term,claim,source,seeds)
     keyset=if !isnothing(seeds) && length(claim.answers)==length(f.order) && all(e->haskey(claim.answers,e),f.order)
-        # Preserve the order of positive witnesses and hence of scheduled work.
-        collect(claim.answers)
+        # The ordered observation prefix owns witness priority. Reopening a
+        # checkpoint can move a colliding answer to a different bucket.
+        [e=>claim.answers[e] for e in f.order]
     end
     if !isnothing(keyset)
         cached=get(seeds.patterns,keyset,nothing)
@@ -326,8 +327,8 @@ function seed_singletons!(f,term,claim,source,seeds)
         end
     end
     planned=isnothing(keyset) ? nothing : NumericSeed[]
-    positives = [f.rows[e] for (e,v) in claim.answers if v==:positive]
-    negatives = [f.rows[e] for (e,v) in claim.answers if v==:counterexample]
+    positives = [f.rows[e] for e in f.order if get(claim.answers,e,nothing)==:positive]
+    negatives = [f.rows[e] for e in f.order if get(claim.answers,e,nothing)==:counterexample]
     for row in positives
         for literal in sort!(collect(row.state.features);by=first)
             atom = (first(literal),last(literal))

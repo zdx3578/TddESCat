@@ -232,3 +232,55 @@ end
     @test !T.valid_scalar_suffix((;contrast_only=false))
     @test !T.valid_scalar_suffix((;contrast_only=0,cover_only=true))
 end
+
+@testset "数值问题按实收顺序入队，事件、回答与特征索引重排不改变恢复结果" begin
+    T=TddESCat
+    f=T.ScalarFrontier()
+    term=T.ScalarProgram(0)
+    # Each positive has a distinct single-literal solution. Visiting the
+    # answer hash table in either physical order would enqueue a different
+    # sequence and affect partial searches.
+    for i in 17:-1:1
+        e="row-$i"
+        push!(f.order,e)
+        features=Dict("q-$j"=>Int(i==j) for j in 2:17)
+        f.rows[e]=(;state=(;features,slots=Dict{String,Int}()),before=0,after=Int(i==1),
+            phase=:final,reads=[e,"r-$i"],guard_input=nothing)
+        i>1 && push!(f.literals,("q-$i",1))
+    end
+    T.remember_term!(f,term;immediate=true)
+    raw=T.scalar_checkpoint(f)
+    function rehash(d)
+        dst=sizehint!(empty(d),1024)
+        for (k,v) in reverse(collect(d))
+            dst[k]=v
+        end
+        return dst
+    end
+    prior=f.rows
+    f.rows=rehash(prior)
+    @test collect(keys(prior))!=collect(keys(f.rows))
+    for (e,r) in f.rows
+        f.rows[e]=merge(r,(;state=merge(r.state,(;features=rehash(r.state.features)))))
+    end
+    unconditional=(term,())
+    orig=f.claims[unconditional].answers
+    f.claims[unconditional]=(;answers=rehash(orig))
+    @test collect(keys(orig))!=collect(keys(f.claims[unconditional].answers))
+    @test T.scalar_checkpoint(f)==raw
+    restore=T.restore_scalar(T.parse_json(T.JSON.json(raw)))
+    @test T.scalar_checkpoint(restore)==raw
+    batch=T.NumericSeedBatch()
+    T.seed_singletons!(f,term,f.claims[unconditional],nothing,batch)
+    T.seed_singletons!(restore,only(restore.terms),restore.claims[unconditional],nothing,nothing)
+    @test f.work==restore.work
+    @test [only(k[2]) for k in f.work if !isempty(k[2])]==f.literals
+    @test first.(only(keys(batch.patterns)))==f.order
+    @test T.scalar_checkpoint(f)==T.scalar_checkpoint(restore)
+    reverse!(restore.rows[first(f.order)].reads)
+    @test T.scalar_checkpoint(f)!=T.scalar_checkpoint(restore)
+    reverse!(restore.rows[first(f.order)].reads)
+    @test T.scalar_checkpoint(f)==T.scalar_checkpoint(restore)
+    reverse!(restore.order)
+    @test T.scalar_checkpoint(f)!=T.scalar_checkpoint(restore)
+end
