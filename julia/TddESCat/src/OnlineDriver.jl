@@ -35,7 +35,7 @@ using ..TddESCat: ENDPOINT_HISTORY_VERSION, PREFIX_HISTORY_VERSION, register_cli
     experiment_entry, experiment_event, failure_retry!, family_control, finalize_learning!, finish_startup!,
     frame_key, freeze_circuit_prediction, freeze_construction_use_lineage, freeze_control_use,
     CONFIRMATION_SOURCE_VERSION, SCOPED_USE_VERSION, freeze_scoped_uses, attach_scoped_history!,
-    UNCLAIMED_VERSION, pending_observations,
+    UNCLAIMED_VERSION, pending_observations, member_forecast, member_reads,
     freeze_control_uses, freeze_spatial_replications!, freeze_effect_choice_adoptions, freeze_effect_values!, freeze_history_prediction,
     freeze_parent_predictions, freeze_policy_inputs, freeze_prefix_responses, freeze_program_probe,
     freeze_action_opportunities, freeze_question_contracts, freeze_residual_omissions, frontier_preparation, frontier_preparation_reads,
@@ -1544,6 +1544,11 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
         if observe_omissions
             passive=findfirst(p->p.mode!="repeat" && p.action==item.action,observation_readers)
             isnothing(passive) || (decision_record["observation_forecast"]=observation_readers[passive])
+            if get(session_contract,"unclaimed_version",0)>=5
+                members=member_forecast(knowledge.dependencies,keys(knowledge.role_language),obs,
+                    rec.before_ref,item.action;parts=last(knowledge.receipt.frames))
+                isnothing(members) || (decision_record["member_forecast"]=members)
+            end
         end
         if !isempty(contracts)
             if isnothing(prediction)
@@ -1581,6 +1586,11 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
             for row in get(decision_record,"effect_choice_rechecks",())
                 revisions=hasproperty(row,:use) ? get(row.use,:recomputations,()) : (get(row,:recomputation,nothing),)
                 union!(prediction.payload["event_reads"],(r.event for r in revisions if !isnothing(r)))
+            end
+            if haskey(decision_record,"member_forecast")
+                members=decision_record["member_forecast"]
+                prediction.payload["predicted_values"]["member_forecast"]=members
+                union!(prediction.payload["event_reads"],member_reads(members))
             end
             if haskey(decision_record,"observation_forecast")
                 outlook=decision_record["observation_forecast"]

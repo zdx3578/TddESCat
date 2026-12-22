@@ -14700,6 +14700,8 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
         **({"command_domains": command_domains.report(len(paths)-reset_count)} if command_domains is not None else {}),
         **({"phase_partitions": partitions} if closure_session.get("phase_partition_version", 0) else {}),
         **({"unclaimed": dict(observation_audit.stats)} if closure_session.get("unclaimed_version", 0) else {}),
+        **({"member_concepts": dict(observation_audit.members.stats)}
+           if closure_session.get("unclaimed_version", 0) >= 5 else {}),
         **({"regulation_research": dict(response_operator.monitor.research.counts)}
            if closure_session.get("regulation_experiment_version", 0) else {}),
         **({"open_programs": role_programs.report()} if closure_session.get("open_program_version", 0)
@@ -14976,6 +14978,8 @@ def summarize_capture(root, identity, result, public, audited):
         "dispatch_sources": audited["dispatch_sources"], "cross_level_revisions": audited["P45_confirmed_revisions"],
         "obligation_ledger": audited["P46_current_ledger"], "coverage": audited["action_parameter_reach"]}
 
+    if "member_concepts" in audited:
+        summary["member_concepts"] = audited["member_concepts"]
     if "command_domains" in audited:
         summary["command_domains"] = audited["command_domains"]
     if any(step.get("contexts") for step in audited.get("recursive_discovery", ())):

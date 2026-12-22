@@ -224,7 +224,7 @@ function receipt_dispatch_inputs(record, content, before, prediction, choice)
                  "history_prediction", "context_coverage", "click_binding_domain", "public_relation_task", "adopted_proofs",
                  "control_experiment_sources", "effect_choice_rechecks", "effect_control_alternatives",
                  "effect_control_primary", "window_preservation", "window_construction_request", "visual_preparation", "construction_use_lineage", "scoped_uses", "scoped_history",
-                 "abstract_query_obligations", "discovery_obligations", "discovery_offers", "query_batch", "receipt_dimensions", "response_operator", "operator_judgment", "regulation_research", "observation_forecast", "isolated_probe")
+                 "abstract_query_obligations", "discovery_obligations", "discovery_offers", "query_batch", "receipt_dimensions", "response_operator", "operator_judgment", "regulation_research", "observation_forecast", "member_forecast", "isolated_probe")
     compact = content isa AbstractString
     chosen=(;choice.action,choice.source,choice.question,choice.control)
     hasproperty(choice,:receipt_goal) && (chosen=merge(chosen,(;choice.receipt_goal)))
@@ -1539,6 +1539,13 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
     if observe_omissions
         check_record["unclaimed"]=close_observations!(knowledge,obs,resulting.observation,event,effects,
             observation_readings,decision_record,check_record)
+        if get(decision_record,"unclaimed_version",0)>=5
+            check_record["member_concepts"]=settle_members!(knowledge.dependencies,obs,resulting.observation,
+                event,confirmations.seen,get(decision_record,"member_forecast",nothing);
+                isolated=haskey(decision_record,"isolated_probe"),parts=last(before_regions.frames))
+            mark_cognitive_write!(:knowledge)
+            mark_cognitive_write!(:relations)
+        end
     end
     execution_stage!("persist_check")
     if source_groups isa ReceiptSources
@@ -2042,6 +2049,7 @@ function check_dispatch_permissions(index,ticket,action,before)
     record=ticket.decision_record
     get(record,"scoped_use_version",0)>=2 && check_scoped_permission(index,record,arbitration.contracts)
     get(record,"unclaimed_version",0)>=4 && check_role_permissions(index,arbitration.contracts)
+    check_member_permissions(index,record,action,before)
     return nothing
 end
 

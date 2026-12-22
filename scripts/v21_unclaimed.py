@@ -182,6 +182,8 @@ class ObservationAudit:
         self.facts = defaultdict(dict)
         self.index = defaultdict(set)
         self.stats = Counter()
+        from scripts.v21_member_concepts import MemberAudit
+        self.members = MemberAudit()
 
     def pending(self, prior, before, *, rebind=False):
         screen = Screen(prior["frame"][-1])
@@ -252,10 +254,13 @@ class ObservationAudit:
         version = session.get("unclaimed_version", 0)
         offers = (decision.get("task_arbitration") or {}).get("candidates", ())
         contracts = decision.get("question_contracts", ())
-        if (type(version) is not int or version not in (0, 1, 2, 3, 4)
+        if (type(version) is not int or version not in (0, 1, 2, 3, 4, 5)
                 or type(decision.get("unclaimed_version", 0)) is not int
                 or decision.get("unclaimed_version", 0) != version):
             raise ValueError("Invalid observation protocol")
+        if version < 5 and ("member_forecast" in decision or "member_concepts" in check
+                            or "member_forecast" in (prediction or {}).get("predicted_values", {})):
+            raise ValueError("Unversioned member forecast")
         if not version:
             if ("unclaimed" in check or "observation_forecast" in decision
                     or any("observation_probe" in c for c in [*offers, *contracts])):
@@ -318,4 +323,6 @@ class ObservationAudit:
         expected_record = self.settle(prior, response, event, decision, check, consumed)
         if digest(expected_record) != digest(check.get("unclaimed")):
             raise ValueError("Changed or missing public observation or answer")
+        if version >= 5:
+            self.members.verify(decision, prediction, check, event, prior, response)
         self.stats["offers"] += len(expected)

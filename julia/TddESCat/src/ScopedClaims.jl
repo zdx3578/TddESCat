@@ -462,7 +462,7 @@ function check_scoped_dispatch(record,ticket)
     version=get(record,"scoped_use_version",0)
     version isa Int && version in 0:SCOPED_USE_VERSION &&
         get(ticket,"scoped_use_version",0)===version || error("Scoped dispatch protocol changed")
-    for key in ("scoped_uses","scoped_history","construction_use_lineage","observation_forecast","unclaimed_version")
+    for key in ("scoped_uses","scoped_history","construction_use_lineage","observation_forecast","member_forecast","unclaimed_version")
         key=="construction_use_lineage" && version==0 && continue
         haskey(record,key)==haskey(ticket,key) || error("Lost frozen field $key")
         haskey(ticket,key) || continue
@@ -478,6 +478,7 @@ function verify_scoped_prefix(store,state,sources,through;frozen,version=nothing
     events=Set{String}()
     expected=Set{String}()
     counts=Dict{String,Int}()
+    members=nothing
     previous=nothing
     for row in sources
         prior=previous
@@ -523,6 +524,12 @@ function verify_scoped_prefix(store,state,sources,through;frozen,version=nothing
             !isnothing(prior) && prior.event["event_id"]==event["before_ref"] ||
                 error("Observation preceding receipt differs")
             check_observation_record!(index,prior.observation,event,decision,recorded,expected,counts)
+            if get(decision,"unclaimed_version",0)>=5
+                isnothing(members) && (members=member_history())
+                verify_member_record!(members,prior.observation,row.observation,event,decision,recorded)
+            elseif haskey(decision,"member_forecast") || haskey(recorded,"member_concepts")
+                error("Unversioned member claims in restored record")
+            end
         end
         root_id=scoped_root_key(sequence)
         receipt_id="scoped-receipt/"*ref
@@ -561,6 +568,7 @@ function verify_scoped_prefix(store,state,sources,through;frozen,version=nothing
         actual=hasproperty(state.goal_pending,:link) ? state.goal_pending.link : nothing
         expected_link==actual || error("Recovered session changed the last pending goal")
     end
+    verify_member_index(index,members)
     events==state.service.receipts || error("Service receipts differ from the restored prefix")
     for (id,owner) in index.owners
         kind=get(owner.origin,:kind,nothing)

@@ -1,6 +1,6 @@
 # Late settlement of omissions. Distinguish an exposed pixel from a joint
 # question about it, and a repeatable observation from a cause or a policy.
-const UNCLAIMED_VERSION=4
+const UNCLAIMED_VERSION=5
 
 # Every stored shape was a connected component in the source. A later
 # superset at the same cells must not silently rebind a merged object.
