@@ -1,5 +1,8 @@
+import json
+import os
 import unittest
 from itertools import product
+from pathlib import Path
 
 from scripts.v21_click_domains import minimal_keys
 from scripts.v21_operator_monitor import contact_residual
@@ -39,6 +42,20 @@ class TestClickDomains(unittest.TestCase):
             self.assertEqual(prev["status"], "unseen")
         conflict = self.paid + [("3", (6, 4, 4), screen(2), screen(3, altered=True))]
         self.assertEqual(predict(conflict, version=42)["domain"]["reason"], "inseparable")
+
+    def test_origin_bound_separations(self):
+        conflict = self.paid + [("3", (6, 4, 4), screen(2), screen(3, altered=True))]
+        sample = os.environ.get("TDDE_SEPARATION_CASE")
+        cases = json.loads(Path(sample).read_bytes()) if sample else {}
+        for name, rows, count in (("mixed", self.mixed, 4), ("ambiguous", conflict, 0)):
+            rows = [(f"e{i}", k, a, b) for i, k, a, b in rows]
+            domain = predict(rows, version=49)["domain"]
+            proof = domain["separation"]
+            self.assertEqual(proof["conflict"]["core"], [1, 3])
+            self.assertEqual(len(proof["deletions"]), count)
+            self.assertNotIn("separation", predict(rows, version=48)["domain"])
+            if sample:
+                self.assertEqual(domain, cases[name])
 
     def test_held_image_cannot_support_novel_form(self):
         held = self.paid + [("3", (6, 12, 4), screen(2), screen(2))]

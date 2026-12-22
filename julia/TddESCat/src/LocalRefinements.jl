@@ -1,6 +1,6 @@
 # A local diagram is scoped to one question and population. Its vertices
 # name different readers, its order compares their induced input partitions.
-function local_refinements(ids,columns;scope,reads,use=:predict)
+function local_refinements(ids,columns;scope,reads,use=:predict,origins=nothing)
     !isempty(ids) && allunique(ids) && !isempty(reads) && all(x->!isempty(x),reads) ||
         throw(ArgumentError("Unbound local refinement"))
     dependencies=sort!(unique(String[reads...]))
@@ -45,12 +45,36 @@ function local_refinements(ids,columns;scope,reads,use=:predict)
     end
     # Commit to the actual columns as well as their provenance. Forked
     # prefixes with equal event counts must not share stale proofs.
-    revision=semantic_hash((;domain,columns))
-    return (;domain,revision,dependencies,use,values,classes,comparisons,covers)
+    evaluation=semantic_hash((;domain,columns))
+    revision=evaluation
+    if !isnothing(origins)
+        keys(origins)==keys(columns) || throw(ArgumentError("Missing local column roots"))
+        allowed=Set(dependencies)
+        for (name,path) in origins
+            length(path)==length(ids) || throw(ArgumentError("Missing local position"))
+            for (i,refs) in pairs(path)
+                refs isa AbstractVector && !isempty(refs) && all(in(allowed),refs) ||
+                    throw(ArgumentError("Unbound local proof input"))
+            end
+        end
+        origins=deepcopy(origins)
+        revision=semantic_hash((;domain,columns,origins))
+    end
+    return (;domain,evaluation,revision,dependencies,origins,use,values,classes,comparisons,covers)
 end
 
-function local_order_proof(diagram,left,right;use=diagram.use)
+function local_order_proof(diagram,left,right;use=diagram.use,invalid=())
     a,b=diagram.values[left],diagram.values[right]
+    if !isempty(invalid)
+        if !isnothing(diagram.origins)
+            for key in (left,right), (at,refs) in pairs(diagram.origins[key])
+                pos=findfirst(in(invalid),refs)
+                isnothing(pos) || return order_proof(unknown_truth,:lost_position,(;key,at,source=refs[pos]))
+            end
+        elseif !isdisjoint(diagram.dependencies,invalid)
+            return order_proof(unknown_truth,:unbound_dependencies)
+        end
+    end
     # Identity refers to a single reading in this frozen diagram, including
     # its missing cells. It is never inferred just from matching bounds.
     if left==right && use==diagram.use && a.definition.comparison==:refines

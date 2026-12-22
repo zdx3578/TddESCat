@@ -41,7 +41,25 @@ def minimal_keys(rows, quiet):
     return sorted(result)
 
 
-def click_domain(history, current, command, clocks, *, excluded=()):
+def separation_proof(rows, flags, keys):
+    """Independent opposite-pair witnesses in the original row order."""
+    def clash(retained):
+        blocks = {}
+        for i, (row, target) in enumerate(zip(rows, flags, strict=True), 1):
+            projection = tuple(row[k] for k in retained)
+            blocks.setdefault(projection, {}).setdefault(int(target), i)
+        a, b = min(sorted(hit.values()) for hit in blocks.values() if len(hit) == 2)
+        return dict(core=[a, b], restored=[dict(row=a, answers=[int(flags[b-1])]),
+                                           dict(row=b, answers=[int(flags[a-1])])])
+
+    certificates = []
+    for key in keys:
+        remove = [dict(column=k+1, **clash([idx for idx in key if idx != k])) for k in key]
+        certificates.append(dict(key=[k+1 for k in key], remove=remove))
+    return dict(conflict=clash([] if keys else range(5)), deletions=certificates)
+
+
+def click_domain(history, current, command, clocks, *, excluded=(), proofs=False):
     # The excluded receipt still advances time. Never compact before indexing.
     samples = [(len(history)-i, *row) for i, row in enumerate(history)
                if row[1][0] == 6 and row[0] not in excluded]
@@ -67,6 +85,8 @@ def click_domain(history, current, command, clocks, *, excluded=()):
     matches = [[i for i, row in enumerate(rows, 1) if all(row[k] == query[k] for k in key)] for key in keys]
     reason = ("inseparable" if not keys else "unbound" if [] in matches else
               "consistent" if all(flags[i-1] for block in matches for i in block) else "contradicted")
+    if proofs:
+        base["separation"] = separation_proof(rows, flags, keys)
     return dict(base, reason=reason, minimal=[[k+1 for k in key] for key in keys], matches=matches)
 
 

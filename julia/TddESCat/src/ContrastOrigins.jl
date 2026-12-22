@@ -2,7 +2,8 @@
 # may predict its own port perfectly and disagree with the joint response.
 function remember_contrast!(bank,key,p,kind)
     push!(get!(Vector{NamedTuple},bank,key),(;kind,p.scope,p.ids,p.reads,p.counts,p.positive,
-        p.known,revision=p.diagram.revision,refines=p.proof.truth==proven))
+        p.known,revision=p.diagram.revision,evaluation=p.diagram.evaluation,positions=p.diagram.origins,
+        refines=p.proof.truth==proven))
 end
 
 contrast_revisions(g)=[o.version for o in g.origins]

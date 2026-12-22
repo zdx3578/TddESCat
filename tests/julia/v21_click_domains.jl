@@ -33,6 +33,12 @@ using Test,TddESCat
     @test predict(mixed,17).status=="unseen"
     ambiguous=predict([prefix;paid(3,4;new=screen(3;extra=true))],12)
     @test ambiguous.status=="unseen" && ambiguous.domain.reason=="inseparable"
+    @test p.domain.separation.conflict.core==[1,3]
+    @test all(x->length(x.key)==length(x.remove),p.domain.separation.deletions)
+    @test ambiguous.domain.separation.conflict.core==[1,3]
+    if haskey(ENV,"TDDE_SEPARATION_CASE")
+        T.atomic_json(ENV["TDDE_SEPARATION_CASE"],(;mixed=p.domain,ambiguous=ambiguous.domain))
+    end
     held=[prefix;paid(3,12;new=screen(2))]
     @test predict(held,18).domain.reason=="new_form"
     @test predict(held,18).status=="unseen" && predict(held,18;domains=false).status=="forecast"

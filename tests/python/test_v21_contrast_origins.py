@@ -25,6 +25,22 @@ class OriginTest(unittest.TestCase):
         check_origins(p["origins"], p["joint_atoms"], dict(kind="joint", rule="pair"),
                       self.condition["reads"], {k: k == "both" for k in p["ids"]})
 
+    def test_reordered_read_origins(self):
+        condition = deepcopy(self.condition)
+        row = condition["ports"][0]
+        origin = row["origins"][0]
+        source = origin["sources"][0]
+        if "positions" not in source:
+            self.assertNotIn("evaluation", source)
+            return
+        positions = source["positions"]["measure"]
+        self.assertNotEqual(positions[0], positions[-1])
+        positions[0], positions[-1] = positions[-1], positions[0]
+        origin["version"] = digest({k: v for k, v in origin.items() if k != "version"})
+        row["version"] = digest({k: v for k, v in row.items() if k not in ("version", "applicable")})
+        with self.assertRaisesRegex(ValueError, "Changed local column source or position"):
+            port_condition(condition, self.evidence, 1)
+
     def test_rehashed_counterfeit(self):
         for edit in ("count", "slot", "exception", "omit", "stale"):
             condition = deepcopy(self.condition)

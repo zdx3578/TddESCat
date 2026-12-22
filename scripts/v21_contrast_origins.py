@@ -27,7 +27,15 @@ def check_source(source, definition, owner, trials):
                             dependencies=requires, use="predict"))
     columns = dict(subject=[0]*len(known), measure=[source["counts"][i] for i in known],
                    cut=cut, outcome=outcome)
-    require(source["revision"] == canonical(dict(domain=domain, columns=columns))
+    inputs = [[before[i]] for i in known]
+    evaluation = dict(domain=domain, columns=columns)
+    proof = evaluation
+    if "positions" in source or "evaluation" in source:
+        positions = dict(subject=inputs, measure=inputs, cut=inputs, outcome=[[before[i], ids[i]] for i in known])
+        require(source.get("positions") == positions and source.get("evaluation") == canonical(evaluation),
+                "Changed local column source or position")
+        proof = dict(evaluation, origins=positions)
+    require(source["revision"] == canonical(proof)
             and source["refines"] is all(len(s) == 1 for s in classes.values()), "Wrong local partition")
     same = source["kind"] == owner["kind"] and (owner["kind"] == "joint" or owner["slot"] == slot)
     for i, name in enumerate(ids):

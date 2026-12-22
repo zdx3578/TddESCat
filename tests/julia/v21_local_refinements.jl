@@ -23,3 +23,22 @@ using Test,TddESCat
     @test T.local_order_proof(updated,"color","tone").truth==T.disproven
     @test_throws ArgumentError make(columns;reads=String[])
 end
+
+@testset "同值列交换来源仅共享计算，逐位置证明与失效相互独立" begin
+    T=TddESCat
+    ids=["one","two","three"]
+    columns=Dict("a"=>[1,1,2],"b"=>[1,1,2],"hidden"=>[nothing,2,2])
+    roots=Dict("a"=>[["p"],["q"],["r"]],"b"=>[["s"],["q"],["r"]],"hidden"=>[["q"],["r"],["s"]])
+    make(o)=T.local_refinements(ids,columns;scope="ctx",reads=["p","q","r","s"],origins=o)
+    a=make(roots)
+    reverse!(roots["a"],1,2)
+    b=make(roots)
+    @test a.evaluation==b.evaluation && a.classes==b.classes && a.revision!=b.revision
+    @test T.local_order_proof(a,"a","b").truth==T.proven
+    @test T.local_order_proof(a,"b","b";invalid=["p"]).truth==T.proven
+    @test T.local_order_proof(a,"a","b";invalid=["p"]).witness==(key="a",at=1,source="p")
+    @test T.local_order_proof(b,"a","b";invalid=["p"]).witness==(key="a",at=2,source="p")
+    @test_throws ArgumentError make(delete!(copy(roots),"b"))
+    @test_throws ArgumentError make(merge(roots,Dict("a"=>[["z"],["r"],["q"]])))
+    @test_throws ArgumentError make(merge(roots,Dict("a"=>[["p"],["q"]])))
+end

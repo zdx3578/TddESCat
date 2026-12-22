@@ -371,7 +371,7 @@ def forecast(history, before, screen, command, *, route=True, contacts=True, com
         companions.extend(parts, history, screen)
     if (version >= 42 and domains and command[0] == 6 and not rows and extra["phase"] is None
             and parts and all(p["kind"] == "clock" for p in parts)):
-        domain = click_domain(history, screen, command, parts, excluded=domain_excluded)
+        domain = click_domain(history, screen, command, parts, excluded=domain_excluded, proofs=version >= 49)
         extra["scope"] = domain_sources(domain)
         if domain is not None:
             extra["domain"] = domain
@@ -455,7 +455,7 @@ class OperatorAudit:
         key = "response_operator"
         version = session.get(key+"_version")
         if key+"_version" in session:
-            require(type(version) is int and 1 <= version <= 48, "Invalid response operator version")
+            require(type(version) is int and 1 <= version <= 49, "Invalid response operator version")
         required = version is not None and "query_batch" in decision and not decision["query_batch"]["transfer"]
         require((key in decision) == required and (key in check) == required, "Missing or unbound response operator")
         if version is None or self.history and self.history[-1][0] != event["before_ref"]:

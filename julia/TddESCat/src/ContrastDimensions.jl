@@ -184,7 +184,12 @@ function discover_contrasts!(emit,rule,rows,chosen,actions,slot,limits)
             signature=contrast_definition(p)
             # An absent cut cannot shrink the residual opening search.
             !isnothing(omitted) && String(signature.name) in omitted && return false
-            diagram=local_refinements(ids[known],columns;scope=(;scope...,definition=String(signature.name)),reads)
+            # Bind each equality class back to the input which supplied
+            # each value. The successor label is never a before feature.
+            inputs=[[samples[i].before_id] for i in known]
+            effects=[[samples[i].before_id,ids[i]] for i in known]
+            origins=Dict("subject"=>inputs,"measure"=>inputs,"cut"=>inputs,"outcome"=>effects)
+            diagram=local_refinements(ids[known],columns;scope=(;scope...,definition=String(signature.name)),reads,origins)
             local_order_proof(diagram,"measure","cut").truth==proven &&
                 local_order_proof(diagram,"subject","cut").truth==disproven || return false
             proof=local_order_proof(diagram,"cut","outcome")

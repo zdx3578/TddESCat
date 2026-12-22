@@ -53,12 +53,18 @@ function click_domain(rows,frame,command,clocks;excluded=())
     current=contact_readings(frame,command)
     (isnothing(current) || any(isnothing,past)) && return nothing
     columns=[Int[q[k] for q in past] for k in eachindex(current)]
-    search=joint_refinements(columns,[Set([Int(q)]) for q in quiet])
+    choices=[Set([Int(q)]) for q in quiet]
+    search=witnessed_joint_refinements(columns,choices;bindings=events)
     minimal=search.minimal
     matches=[findall(a->all(k->a[k]==current[k],key),past) for key in minimal]
     reason=search.status!="complete" ? search.status : any(isempty,matches) ? "unbound" :
         all(m->quiet[first(m)],matches) ? "consistent" : "contradicted"
-    return (;events,quiet,reason,minimal,matches)
+    # All five before readings were visible. Even if the domain remains
+    # unidentifiable, retain the actual conflicting pair and its sources.
+    conflict=search.status=="inseparable" ? compatible_obstruction(columns,choices,collect(eachindex(columns))) :
+        search.first.core
+    separation=(;conflict=obstruction_proof(choices,conflict),search.deletions)
+    return (;events,quiet,reason,minimal,matches,separation)
 end
 
 function domain_sources(domain)

@@ -58,3 +58,50 @@ end
         @test result.checked<32768
     end
 end
+
+@testset "联合证据逐删见证、缺读与源绑定的分批续算" begin
+    T=TddESCat
+    options=[Set([1,2]),Set([2,3]),Set([1,3])]
+    ids=["u","v","w"]
+    columns=[[1,1,2],[2,2,2],[1,2,2]]
+    search(cols=columns;kw...)=T.witnessed_joint_refinements(cols,options;bindings=ids,kw...)
+    full=search()
+    @test full.minimal==[[1],[3]] && full.status=="complete"
+    @test full.first.core==[1,2,3] && [r.answers for r in full.first.restored]==[[3],[1],[2]]
+    @test all(p->only(p.remove).core==[1,2,3],full.deletions)
+    cut=search(;limit=1)
+    @test cut.status=="limited" && cut.checked==1
+    cursor=T.unpack_cognition(T.parse_json(T.JSON.json(T.pack_cognition(cut.cursor))))
+    next=search(;resume=cursor,limit=1)
+    @test next.status=="limited" && next.checked==2
+    @test search(;resume=next.cursor,limit=1)==full
+    @test_throws ErrorException search(reverse(columns);resume=cursor)
+    bad=merge(cursor,(body=merge(cursor.body,(at=3,)),))
+    @test_throws ErrorException search(;resume=bad)
+    @test search([[1,nothing,1]]).status=="missing_read"
+    @test search([[1,1,1]]).status=="inseparable"
+    @test search([[1,nothing,2]]).minimal==[[1]]
+    @test search([[1,nothing,2]]).status=="missing_read"
+    @test T.witnessed_joint_refinements([],[[1],nothing];bindings=ids[1:2]).status=="missing_output"
+    @test T.witnessed_joint_refinements([],[Set{Int}()];bindings=["x"]).status=="inconsistent_row"
+    @test_throws ArgumentError T.witnessed_joint_refinements([],options;bindings=["x","x","y"])
+    ground=[Set([0]),Set([1]),Set([0,1])]
+    for answers in Iterators.product(ground,ground,ground)
+        for values in Iterators.product((1,2,nothing),(1,2,nothing),(1,2,nothing))
+            cols=[collect(values)]
+            a=collect(answers)
+            result=T.witnessed_joint_refinements(cols,a;bindings=ids)
+            legal=Vector{Int}[]
+            for subset in (Int[],[1])
+                all(assign->begin
+                    actual=[isnothing(values[i]) ? assign[i] : values[i] for i=1:3]
+                    blocks=isempty(subset) ? [[1,2,3]] : [findall(==(v),actual) for v in unique(actual)]
+                    all(block->!isempty(reduce(intersect,a[block])),blocks)
+                end,Iterators.product(1:3,1:3,1:3)) || continue
+                push!(legal,subset)
+                break
+            end
+            @test result.minimal==legal
+        end
+    end
+end
