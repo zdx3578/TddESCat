@@ -325,29 +325,58 @@ def has_public_component(frame, cells):
     return found == cells
 
 
+class PublicPortReads:
+    """One immutable before/after pair. Reuse only geometry, never a reader's judgment."""
+
+    def __init__(self, before, after):
+        self.before = before
+        self.after = after
+        self.supports = {}
+        self.requested = self.expanded = self.requested_cells = self.expanded_cells = 0
+
+    def read(self, q, row):
+        actual = row.get("raw_value")
+        if row.get("observable") is not True or actual is None or q["holds"] is None:
+            return None
+        family = q["channel"].split("-", 1)[0]
+        if family not in ("translation", "pigment") or not isinstance(q["operand"], list):
+            return None
+        shift = tuple(actual) if family == "translation" else (actual,)
+        if (len(shift) != (2 if family == "translation" else 1)
+                or any(type(n) is not int for n in shift)
+                or any(len(cell) != 3 or type(cell[0]) is not int or type(cell[1]) is not int
+                       or type(cell[2]) is not int for cell in q["operand"])):
+            raise ValueError("Invalid public component or transformation")
+        old = frozenset(map(tuple, q["operand"]))
+        self.requested += 1
+        self.requested_cells += len(old)
+        key = old, family, shift
+        result = self.supports.get(key)
+        if result is None:
+            self.expanded += 1
+            self.expanded_cells += len(old)
+            if not old or not has_public_component(self.before, old):
+                return None
+            if family == "translation":
+                dx, dy = shift
+                new = {(x+dx, y+dy, c) for x, y, c in old}
+            else:
+                new = {(x, y, actual) for x, y, c in old}
+            if not has_public_component(self.after, new) or (new != old and
+                    (has_public_component(self.before, new) or has_public_component(self.after, old))):
+                return None
+            x0, y0 = min(p[0] for p in old), min(p[1] for p in old)
+            support = tuple(sorted(old))
+            result = support, tuple((x-x0, y-y0, c) for x, y, c in support)
+            self.supports[key] = result
+        expected = "supported" if ((actual == q["value"]) == q["holds"]) else "refuted"
+        if row["status"] in ("supported", "refuted") and row["status"] != expected:
+            raise ValueError("Scoped model agreement contradicts the public pixels")
+        return {"support": list(result[0]), "template": list(result[1])}
+
+
 def independently_read_port(q, row, before, after):
-    actual = row.get("raw_value")
-    if row.get("observable") is not True or actual is None or q["holds"] is None:
-        return None
-    family = q["channel"].split("-", 1)[0]
-    if family not in ("translation", "pigment") or not isinstance(q["operand"], list):
-        return None
-    old = {tuple(c) for c in q["operand"]}
-    if not old or not has_public_component(before, old):
-        return None
-    if family == "translation":
-        dx, dy = actual
-        new = {(x+dx, y+dy, c) for x,y,c in old}
-    else:
-        new = {(x,y,actual) for x,y,c in old}
-    if not has_public_component(after, new) or (new != old and
-            (has_public_component(before, new) or has_public_component(after, old))):
-        return None
-    expected = "supported" if ((actual == q["value"]) == q["holds"]) else "refuted"
-    if row["status"] in ("supported", "refuted") and row["status"] != expected:
-        raise ValueError("Scoped model agreement contradicts the public pixels")
-    x0, y0 = min(p[0] for p in old), min(p[1] for p in old)
-    return {"support": sorted(old), "template": sorted((x-x0,y-y0,c) for x,y,c in old)}
+    return PublicPortReads(before, after).read(q, row)
 
 
 def scoped_visual_value(q, event, prior, response, groups, *, aligned=True):
@@ -2816,6 +2845,7 @@ def checked_query_contracts(decision, check, prediction, event, prior, response,
     typed_updates, joint_updates, joint_inputs = {}, {}, {}
     numeric_scopes = {}
     component_views = {}
+    port_reads = None
     from scripts.v21_question_readings import (
         check_numeric_receipt, checked_missing_count, count_residual, joint_count_owners, measured_base,
     )
@@ -2948,7 +2978,9 @@ def checked_query_contracts(decision, check, prediction, event, prior, response,
                             open_reads["previous_action"],numeric_groups,numeric_scopes)
             role = numeric_port_role(numeric_scope,prior["frame"][-1],numeric_groups(-1))
         else:
-            role = independently_read_port(q,row,prior["frame"][-1],response["frame"][-1])
+            if port_reads is None:
+                port_reads = PublicPortReads(prior["frame"][-1], response["frame"][-1])
+            role = port_reads.read(q, row)
         if parents and not (role or original_output or (q.get("joint_prediction") or {}).get("scope")):
             raise ValueError("Parent comparison lacks its independently measured output")
         distinctions = checked_parent_comparison(q,row,parents,row.get("raw_value"),control_groups,training)
@@ -12908,7 +12940,8 @@ class EffectPreparationAudit:
             omission = self.rebound_index.consume(event, prior, response, decision, check, scopes, route_evidence, check_at, raw=raw)
             if omission is not None and remaining > 1:
                 goal = rebound_goal(omission, event, prior, scopes, route_evidence, check_at, self.rebound_seen,
-                                    rebound_refinement_version=self.rebound_refinement_version, all_levels=self.version >= 5)
+                                    rebound_refinement_version=self.rebound_refinement_version, all_levels=self.version >= 5,
+                                    boundaries=self.rebound_index.boundaries)
                 if goal is not None:
                     eligible.append(goal)
         if raw and (eligible or any(

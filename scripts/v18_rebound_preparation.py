@@ -196,7 +196,8 @@ def rebound_click_matches(action, source, current):
         original["component"][k] == site["component"][k] for k in ("template", "relative", "pigment"))
 
 
-def rebound_goal(offer, event, prior, scopes, access, check_at, seen, *, rebound_refinement_version=0, all_levels=False):
+def rebound_goal(offer, event, prior, scopes, access, check_at, seen, *, rebound_refinement_version=0, all_levels=False,
+                 boundaries=None):
     """Return an eligible goal solely from an existing, pre-dispatch omission and past observations."""
     from scripts.v14_public_validation import semantic_digest, transition_condition_continuous
     if type(rebound_refinement_version) is not int or rebound_refinement_version not in (0, 1):
@@ -248,9 +249,13 @@ def rebound_goal(offer, event, prior, scopes, access, check_at, seen, *, rebound
                 or reply["levels_completed"] != prior["levels_completed"] or reply["state"] != "NOT_FINISHED"
                 or not transition_condition_continuous(step,receipt(step["before_ref"])[1],reply)):
             return None
-        original = check_at(ref)
-        if (original["public_relation_feedback"]["attempt"] != out["attempt"]
-                or "object_boundary" in original["evidence"]["public_delta"]):
+        if boundaries is None:
+            original = check_at(ref)
+            attempt = original["public_relation_feedback"]["attempt"]
+            crossed = "object_boundary" in original["evidence"]["public_delta"]
+        else:
+            attempt, crossed = boundaries[ref]
+        if attempt != out["attempt"] or crossed:
             return None
         if ref == source:
             break

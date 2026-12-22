@@ -98,6 +98,7 @@ class ReboundIndex:
         self.active = defaultdict(dict)
         self.roles = {}
         self.receipts = {}
+        self.boundaries = {}
         self.previous = 0
 
     def _suffix(self, pos, scope, receipt):
@@ -334,6 +335,9 @@ class ReboundIndex:
                 raise ValueError("Omission trial differs from the live public role writes")
             self._close(row,scopes,receipt)
             self._update_roles(relation,check["evidence"],prior,response,ended)
+        # The ancestry walk only reads these two fields. Keep its inputs from the
+        # original full audit without expanding unrelated verdicts a second time.
+        self.boundaries[row.event] = relation["attempt"], "object_boundary" in check["evidence"]["public_delta"]
         self.visits[origin,row.action].append(len(self.rows)-1)
         if ended:
             self.active.clear()
