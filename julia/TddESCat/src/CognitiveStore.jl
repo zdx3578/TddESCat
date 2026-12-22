@@ -1456,6 +1456,7 @@ function verify_cognitive_decision(store,ticket;verify_storage=false)
         if verify_storage
             record=read_json(path)
             check_scoped_dispatch(record,ticket.decision_record)
+            check_stationary_dispatch(record,ticket.decision_record)
             version=get(record,"context_source_version",0)
             version isa Int && version in (0,1) &&
                 get(ticket,:context_source_version,0)===version &&

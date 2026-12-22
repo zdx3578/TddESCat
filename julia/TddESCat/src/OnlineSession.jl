@@ -250,6 +250,8 @@ function receipt_dispatch_inputs(record, content, before, prediction, choice)
     if get(record,"control_components_version",0)==2 && haskey(record,"public_goal_recheck")
         retained["goal_offer"]=frozen_goal_offer(record["public_goal_recheck"],arbitration_record)
     end
+    obligation=stationary_obligation(record)
+    isnothing(obligation) || (retained["stationary_obligation"]=obligation)
     return (;decision_record=retained,
             decision_sha256=compact ? String(content) : content_hash(content),fit_format=compact ? 2 : 1,
             read_events=isnothing(prediction) ? [before] : prediction.payload["event_reads"],
@@ -1391,9 +1393,8 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
             "site_transitions"=>site_transitions,
             "site_surveys"=>isnothing(visual) ? [] : take_site_surveys!(visual),
             "visual_observation"=>visual_observation,"motion_revision"=>motion_revision)
-    if haskey(decision_record,"stationary_input")
-        result=stationary_response(decision_record,entry.observation,resulting.observation,effects.event_id)
-        isnothing(result) || (check_record["stationary_response"]=result)
+    if haskey(decision_record,"stationary_obligation")
+        check_record["stationary_response"]=stationary_response(decision_record,obs,resulting.observation,effects.event_id)
     end
     if !isnothing(query_feedback)
         check_record["query_results"]=query_feedback.results

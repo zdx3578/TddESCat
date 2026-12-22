@@ -567,14 +567,52 @@ function stationary_opportunity(model,proposal,obs,ref)
     return (;version=1,before=ref,original,domain)
 end
 
+# Bind the alternative to the chosen sponsor before sending the action.
+# The large templates, orientations and witnesses stay in the public decision.
+function stationary_obligation(record)
+    haskey(record,"stationary_input") && haskey(record,"spatial_probe_review") || return nothing
+    input,review=record["stationary_input"],record["spatial_probe_review"]
+    f=response_field
+    basis=f(review,:basis)
+    domain=f(input,:domain)
+    original=f(input,:original)
+    before=record["before_ref"]
+    id,proposed,changed=f(basis,:id),f(review,:proposed),f(review,:changed)
+    previous=f(basis,:previous)
+    f(input,:version)===1 && f(input,:before)==before==f(review,:before) &&
+        !isnothing(domain) && f(original,:reason)=="test_unbound_spatial_action" &&
+        id isa Int && 1<=id<=5 && id===f(original,:id) &&
+        previous isa Int && 1<=previous<=5 &&
+        proposed isa Int && 1<=proposed<=5 && changed===(id!=proposed) &&
+        f(basis,:scope)==f(domain,:probe_scope) && f(f(basis,:binding),:point)==f(domain,:role) &&
+        f(basis,:role)==f(domain,:template) && f(basis,:orientations)==f(domain,:orientations) &&
+        f(basis,:role_reads)==f(domain,:reads) || error("Stationary review lost its original input")
+    chosen=f(record["task_arbitration"],:choice)
+    source,reason,proposal=f(chosen,:source),f(chosen,:reason),f(review,:reason)
+    f(chosen,:action)==record["action"] && source isa Union{Symbol,AbstractString} &&
+        reason isa AbstractString && proposal isa AbstractString ||
+        error("Stationary review has no matching command and sponsor")
+    return (;before,original=id,previous,proposed,changed,proposal=String(proposal),
+        source=string(source),reason=String(reason))
+end
+
+function check_stationary_dispatch(record,retained)
+    frozen=stationary_obligation(record)
+    haskey(retained,"stationary_obligation")==!isnothing(frozen) &&
+        isequal(get(retained,"stationary_obligation",nothing),frozen) &&
+        (isnothing(frozen) || retained["action"]==record["action"]) ||
+        error("Restored stationary obligation differs from the public decision")
+end
+
 # An alternative can share a real command with a different reader. Never
 # give an unissued proposal an observation, or a quiet receipt a control use.
 function stationary_response(decision,prior,after,ref)
-    review=get(decision,"spatial_probe_review",nothing)
+    review=get(decision,"stationary_obligation",nothing)
     isnothing(review) && return nothing
+    prior.action["id"]==review.previous && after.action==decision["action"] &&
+        decision["before_ref"]==review.before || error("Stationary receipt lost its dispatch binding")
     issued=after.action==Dict("id"=>review.proposed)
-    chosen=get(get(decision,"task_arbitration",(;)),:choice,nothing)
-    sponsored=issued && !isnothing(chosen) && chosen.source==:spatial && chosen.reason==review.reason
+    sponsored=issued && review.source=="spatial" && review.reason==review.proposal
     receipt=if issued
         boundary=receipt_query_boundary(prior,after)
         status=if boundary.history!=:continuous
@@ -588,7 +626,7 @@ function stationary_response(decision,prior,after,ref)
         end
         (;event=ref,status)
     end
-    return (;before=review.before,original=review.basis.id,proposed=review.proposed,changed=review.changed,
+    return (;review.before,review.original,review.proposed,review.changed,
         issued,sponsored,receipt)
 end
 
