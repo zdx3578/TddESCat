@@ -15,8 +15,8 @@ from time import monotonic, sleep
 import tomllib
 from urllib.request import urlopen
 
-ROOT=Path(__file__).resolve().parents[2]
-sys.path[:0]=[str(ROOT),str(ROOT/"python/src")]
+sys.path.insert(0,str(Path(__file__).resolve().parents[2]/"python/src"))
+sys.path.insert(0,str(Path(__file__).resolve().parents[2]))
 
 from scripts.evaluate_public25 import prepare_cases
 from scripts.v14_public_prefix import choose_prefix, live_cognitive_progress, tracks_source_semantics
@@ -24,6 +24,9 @@ from scripts.v14_public_validation import audit_game, original_play_counts
 from tests.bench.check_public25 import source_manifest
 from tddesc_tools.isolation import environment_server, host_policy, native_access_evidence, validate_public_access
 from tddesc_tools.run import read_task, runtime_paths, write_json
+
+
+ROOT=Path(__file__).resolve().parents[2]
 
 
 def load(path):
@@ -125,10 +128,9 @@ def score(public, url, output, *, through=None, closed=False, recorded=False):
 @contextmanager
 def supervisor(case,service_pid,*,resume=False):
     public=case/"public"
-    # Invoke the production entry point from this checkout even when a second
-    # checkout is installed editable in the host interpreter.
-    code="import sys;sys.path.insert(0,sys.argv.pop(1));from tddesc_tools.public_run import main;raise SystemExit(main())"
-    cmd=[sys.executable,"-I","-c",code,str(ROOT/"python/src"),"--config",str(public/"agent.toml"),
+    # Use the regular checkout launcher. It pins both the public supervisor
+    # and its lazy window checks, even after Julia is interrupted.
+    cmd=[sys.executable,"-I",str(ROOT/"scripts/run.py"),"public-run","--config",str(public/"agent.toml"),
          "--public-dir",str(public),"--service-pid",str(service_pid)]
     if resume:
         cmd.append("--resume-online")
