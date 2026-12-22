@@ -70,7 +70,7 @@ using ..TddESCat: ENDPOINT_HISTORY_VERSION, PREFIX_HISTORY_VERSION, register_cli
     residual_omission_probe, response_artifact_refs, response_digest, restore_online_job,
     restore_response_artifacts!, resume_closed_source_fits!, resume_public_goal,
     save_learning_input, scheduled_experiments, semantic_hash, service_response_fitting!,
-    vary_spatial_probe, stationary_opportunity, settle_cognitive_reset!, scope_contact_probe, bind_contact_trial, spatial_control_use, spatial_control_services, metered_spatial_use, metered_prefix, spatial_experiment, spatial_probe_contract,
+    vary_spatial_probe, stationary_opportunity, settle_cognitive_reset!, scope_contact_probe, bind_contact_trial, spatial_control_use, spatial_control_services, metered_spatial_use, metered_prefix, eligible_metered_prefix!, spatial_experiment, spatial_probe_contract,
     start_effect_confirmations!, start_policy_synthesis, store_path, summarize_learning!,
     sync_support_language!, take_site_surveys!, task_arbitration, terminal_residual_omission_route,
     timed_dispatch_exception, train_program_corpus!, transition_experiments,
@@ -929,6 +929,7 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
         science_scope=(before_ref=rec.before_ref,cutoff=entry.event["sequence"],context)
         spatial_use=!relation_tasks || isnothing(spatial) || isnothing(visual) ? nothing :
             spatial_control_use(knowledge.dependencies,spatial,spatial_offer,visual.field,obs)
+        withheld_motions=NamedTuple[]
         spatial_services=if control_routing && scoped_control_ranking && spatial_start_version==4
             function read_motion(ref,seed)
                 trial=experiment_event(rec.store,ref)
@@ -939,7 +940,9 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
                 return (experiment_entry(rec.store,prior).observation,experiment_entry(rec.store,trial).observation)
             end
             prefix=if get(session_contract,"metered_motion_version",0)==1
-                u->metered_prefix(u,rec.store,rec.before_ref,entry.event["sequence"])
+                excluded=get(session_contract,"withhold_motion_grant_sequence",nothing)
+                u->eligible_metered_prefix!(withheld_motions,u,excluded,
+                    metered_prefix(u,rec.store,rec.before_ref,entry.event["sequence"]),knowledge.dependencies)
             end
             if !isnothing(prefix)
                 spatial_use=metered_spatial_use(knowledge.dependencies,spatial,visual,obs,spatial_use,prefix)
@@ -1551,6 +1554,12 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
                 union!(prediction.payload["event_reads"],arbitration.scientific_readers[id].reads)
             end
             union!(prediction.payload["event_reads"],arbitration.control_rank_reads)
+            if !isempty(withheld_motions)
+                decision_record["withheld_motions"]=copy(withheld_motions)
+                for cut in withheld_motions
+                    union!(prediction.payload["event_reads"],cut.proof.reads,[cut.proof.boundary,cut.grant.event])
+                end
+            end
             for row in get(decision_record,"effect_choice_rechecks",())
                 revisions=hasproperty(row,:use) ? get(row.use,:recomputations,()) : (get(row,:recomputation,nothing),)
                 union!(prediction.payload["event_reads"],(r.event for r in revisions if !isnothing(r)))

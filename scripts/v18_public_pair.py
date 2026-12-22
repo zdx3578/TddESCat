@@ -105,14 +105,16 @@ def bounded_origin(directory, identity, report, audited):
         raise ValueError("Invalid diagnostic overrides")
     if overrides:
         from scripts.v21_scoped_claims import valid_withdrawal
-        if {"withdraw_scoped_use", "withdraw_click_sequence"} <= overrides.keys():
+        from scripts.v21_metered_motion import EXCLUSIONS, MASK
+        if len(EXCLUSIONS.intersection(overrides)) > 1:
             raise ValueError("More than one intervention")
         actual = tomllib.loads(read_public_file(public, "agent.toml")[0].decode())["execution"]
         for key, value in overrides.items():
             if (not ((key == "julia_opt_level" and type(value) is int and value in range(4))
                      or (key == "julia_trace_compile" and value is True)
                      or (key == "measure_origin_prices" and value is True and not actual.get("frozen_evaluation"))
-                     or (key == "withdraw_click_sequence" and type(value) is int and 0 < value < 2**63)
+                     or (key in ("withdraw_click_sequence", MASK) and type(value) is int and 0 < value < 2**63
+                         and not actual.get("frozen_evaluation"))
                      or (key == "withdraw_scoped_use" and valid_withdrawal(value)))
                     or type(actual.get(key)) is not type(value) or actual[key] != value):
                 raise ValueError("Unexpected diagnostic override")

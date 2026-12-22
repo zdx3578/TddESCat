@@ -41,6 +41,18 @@ class MotionTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 motion_scene(raw, self.motion)
 
+    def test_single_bounded_exclusion(self):
+        from scripts.v21_metered_motion import MASK, check_motion_exclusion
+        active = {MASK: 6, "max_ordinary_actions": 7}
+        session = {MASK: 6, "metered_motion_version": 1, "frozen": False}
+        check_motion_exclusion(active, session)
+        for invalid in ({}, dict(active, withdraw_click_sequence=6), dict(active, max_ordinary_actions=0),
+                        dict(active, frozen_evaluation=True), {MASK: True}, {MASK: 7}):
+            with self.assertRaises(ValueError):
+                check_motion_exclusion(invalid, session)
+        with self.assertRaises(ValueError):
+            check_motion_exclusion(active, {**session, MASK: 5})
+
     def test_change_is_exact(self):
         def verify(raw):
             return transition(self.role, [2, 1], [4, 1], self.motion, sample(2, 6), raw)
@@ -70,6 +82,23 @@ class MotionTests(unittest.TestCase):
         event, after = receipt("r8")
         ctx = control_context(d, {"metered_motion_version": 1}, event, previous, prior, receipt)
         self.assertEqual(ctx, d["context"])
+        from scripts.v21_metered_motion import MASK, check_withheld_permissions
+        registry = {use["scope"]: dict(grant=use["grant"], definition=d,
+                                       withdrawn=False, control_training=use["training"])}
+        masked = dict(metered_motion_version=1, withheld_motions=data["excluded"])
+
+        def compare(decision, n, reads=refs):
+            check_withheld_permissions({MASK: n}, decision, event, dict(event_reads=reads), registry, receipt)
+
+        compare(masked, 6)
+        with self.assertRaises(ValueError):
+            compare(masked, 5)
+        with self.assertRaises(ValueError):
+            compare(masked, 6, refs-{"r6"})
+        with self.assertRaises(ValueError):
+            compare(dict(masked, withheld_motions=data["excluded"]*2), 6)
+        with self.assertRaises(ValueError):
+            compare(dict(masked, task_arbitration=dict(candidates=[chosen])), 6)
         self.assertEqual(spatial_result(d["target"], event, prior, after), data["accurate"]["result"])
         self.assertEqual(spatial_replication(dict(use, training=sorted(refs)), receipt), use["replication"])
         check_metered_offer(chosen, previous, refs, ctx, receipt)

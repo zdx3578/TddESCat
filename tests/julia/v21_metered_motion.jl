@@ -77,6 +77,12 @@ using Test,TddESCat
     replay=only(reoffer())
     @test replay.use.grant==grant && replay.use.scope==use.scope
     @test isempty(reoffer(;read=u->nothing))
+    excluded=NamedTuple[]
+    gate(sequence)=u->T.eligible_metered_prefix!(excluded,u,sequence,prefix(u,7),restored)
+    @test only(reoffer(;read=gate(5)))==replay && isempty(excluded)
+    @test isempty(reoffer(;read=gate(6))) && only(excluded).grant==grant
+    @test isempty(reoffer(;read=gate(6))) && length(excluded)==1
+    @test only(reoffer())==replay && T.active_control_grant(restored,use.scope)==grant
     other=deepcopy(samples["r7"]);last(other.frames)[8,12]=0x06
     @test isempty(reoffer(restored,other))
     state=(;goal_pending=nothing,contact_pending=nothing,continuation=nothing,program_cursor=nothing,
@@ -141,6 +147,6 @@ using Test,TddESCat
             "state"=>obs.state,"levels_completed"=>obs.levels_completed,"available_actions"=>obs.available_actions,
             "game_id"=>obs.game_id,"guid"=>obs.guid,"action_input"=>obs.action,"full_reset"=>false)
             for (ref,obs) in samples)
-        write(ENV["TDDE_METERED_MOTION"],T.JSON.json((;rows,raw,paid,accurate,choice=round.choice)))
+        write(ENV["TDDE_METERED_MOTION"],T.JSON.json((;rows,raw,paid,accurate,choice=round.choice,excluded)))
     end
 end

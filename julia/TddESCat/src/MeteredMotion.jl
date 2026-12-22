@@ -171,3 +171,14 @@ function metered_spatial_use(index,model,visual,obs,ordinary,prefix)
     (isnothing(proof) || !isdisjoint(proof.reads,index.invalid)) && return ordinary
     return merge(use,(metered_proof=proof,))
 end
+
+# Bounded diagnostic. Remove only an otherwise live permission before
+# constructing offers. Both the original grant and every observation survive.
+function eligible_metered_prefix!(excluded,use,sequence,proof,index)
+    (isnothing(sequence) || isnothing(proof) || isnothing(use.grant) || use.grant.sequence!=sequence) && return proof
+    isdisjoint(proof.reads,index.invalid) && proof.scope==use.scope &&
+        use.grant==active_control_grant(index,use.scope) || return nothing
+    row=(;use.scope,use.grant,proof)
+    row in excluded || push!(excluded,row)
+    return nothing
+end

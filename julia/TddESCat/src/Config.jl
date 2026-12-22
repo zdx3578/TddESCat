@@ -153,7 +153,7 @@ function load_run_config(path::AbstractString)
 
     exec = require_keys(data["execution"], ("max_public_commands", "one_inflight_per_guid",
         "post_retry", "redirect", "memory_enforcement");
-        optional=("solver_memory_bytes", "learning_memory_bytes", "solver_heap_hint_bytes", "julia_opt_level", "julia_trace_compile", "measure_origin_prices", "withdraw_click_sequence", "withdraw_scoped_use",
+        optional=("solver_memory_bytes", "learning_memory_bytes", "solver_heap_hint_bytes", "julia_opt_level", "julia_trace_compile", "measure_origin_prices", "withdraw_click_sequence", "withdraw_scoped_use", "withhold_motion_grant_sequence",
             "frozen_evaluation", "max_ordinary_actions","compute_shutdown_grace_seconds","required_cognition_seconds"), at="execution")
     seconds(get(exec,"compute_shutdown_grace_seconds",2)) || throw(ArgumentError("Invalid compute shutdown grace"))
     haskey(exec,"required_cognition_seconds") && !seconds(exec["required_cognition_seconds"]) &&
@@ -180,6 +180,13 @@ function load_run_config(path::AbstractString)
         exec["measure_origin_prices"]===true && haskey(exec,"max_ordinary_actions") &&
             !get(exec,"frozen_evaluation",false) && haskey(data,"learning") ||
             throw(ArgumentError("Origin cost comparison requires an active bounded session"))
+    end
+    if haskey(exec,"withhold_motion_grant_sequence")
+        sequence=exec["withhold_motion_grant_sequence"]
+        sequence isa Int && sequence>0 && haskey(exec,"max_ordinary_actions") &&
+            !haskey(exec,"withdraw_click_sequence") && !haskey(exec,"withdraw_scoped_use") &&
+            !get(exec,"frozen_evaluation",false) && haskey(data,"learning") ||
+            throw(ArgumentError("Motion grant exclusion requires one bounded active diagnostic"))
     end
     if haskey(exec,"withdraw_scoped_use")
         scoped_withdrawal(exec["withdraw_scoped_use"])

@@ -67,6 +67,8 @@ function resume_session(config,public_dir)
             error("Cannot resume a different operator monitor")
         get(session,"relation_receipt_version",nothing)===(session["frozen"] ? 0 : 1) ||
             error("Cannot resume a different relation receipt protocol")
+        get(session,"withhold_motion_grant_sequence",nothing)===get(config.execution,"withhold_motion_grant_sequence",nothing) ||
+            error("Cannot change a motion grant exclusion on resume")
         get(session,"withdraw_click_sequence",nothing)===get(config.execution,"withdraw_click_sequence",nothing) ||
             error("Cannot change the click-domain intervention on resume")
         get(session,"response_operator_version",nothing)===TddESCat.RESPONSE_OPERATOR_VERSION ||
@@ -153,6 +155,8 @@ function capture(config, public_dir; supervised=false, collect_only=false)
         price_origins=get(config.execution,"measure_origin_prices",false)
         frozen && price_origins && error("Cannot price sources during frozen evaluation")
         frozen && !isnothing(scoped_withdrawal) && error("Cannot withdraw scoped evidence during frozen evaluation")
+        withheld=get(config.execution,"withhold_motion_grant_sequence",nothing)
+        frozen && !isnothing(withheld) && error("Cannot withhold motion grants during frozen evaluation")
         withdrawal=get(config.execution,"withdraw_click_sequence",nothing)
         frozen && !isnothing(withdrawal) && error("Cannot withdraw click evidence during frozen evaluation")
         fitted_counts=frozen ? 0 : 1
@@ -163,6 +167,7 @@ function capture(config, public_dir; supervised=false, collect_only=false)
             slot_sources=(!frozen || transfer) && !only_policies && get(config.learning,"association",false) ?
                 TddESCat.seal_slot_sources!(store,config,prior) : []
             TddESCat.atomic_json(TddESCat.store_path(store,"learning","session.json"),Dict(
+                (isnothing(withheld) ? () : ("withhold_motion_grant_sequence"=>withheld,))...,
                 (isnothing(withdrawal) ? () : ("withdraw_click_sequence"=>withdrawal,))...,
                 (isnothing(scoped_withdrawal) ? () : ("withdraw_scoped_use"=>scoped_withdrawal,))...,
                 "slot_progress_sources"=>slot_sources,

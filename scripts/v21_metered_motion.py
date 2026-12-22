@@ -136,3 +136,59 @@ def check_metered_offer(offer, previous, reads, context, receipt):
     if (not basis or not set(basis) <= reads or digest(spatial_replication(dict(use, training=basis), receipt))
             != digest(proof)):
         raise ValueError("A metered offer lost a required prefix or motion")
+
+
+MASK = "withhold_motion_grant_sequence"
+EXCLUSIONS = frozenset((MASK, "withdraw_scoped_use", "withdraw_click_sequence"))
+
+
+def check_motion_exclusion(execution, session):
+    if MASK not in session and MASK not in execution:
+        return
+    target = execution.get(MASK)
+    budget = execution.get("max_ordinary_actions")
+    if (EXCLUSIONS.intersection(execution.keys() | session.keys()) != {MASK}
+            or type(target) is not int or not 0 < target < 2**63 or type(session.get(MASK)) is not int
+            or target != session[MASK] or type(budget) is not int or budget <= 0
+            or session.get("frozen") is not False or execution.get("frozen_evaluation")
+            or session.get("metered_motion_version") != 1):
+        raise ValueError("Changed or unbounded motion grant exclusion")
+
+
+def check_withheld_permissions(session, decision, event, prediction, registry, receipt):
+    from scripts.v14_control_qualification import control_context
+    from scripts.v19_spatial_replication import spatial_replication
+    from scripts.v21_control_paths import spatial_replication_basis
+    from tests.bench.v14_computation_process import digest
+
+    omitted = decision.get("withheld_motions", [])
+    sequence = session.get(MASK)
+    if "withheld_motions" in decision and (not omitted or sequence is None):
+        raise ValueError("Unexpected motion exclusion")
+    candidates = (decision.get("task_arbitration") or {}).get("candidates", [])
+    for candidate in candidates:
+        use = candidate.get("control_use")
+        if not use or use["mode"] != "adopt":
+            continue
+        old = registry[use["scope"]]
+        if old["grant"]["sequence"] == sequence and "meter_motion" in old["definition"]["target"]:
+            raise ValueError("A withheld motion grant entered the candidate inventory")
+    seen = set()
+    for row in omitted:
+        scope, grant = row["scope"], row["grant"]
+        old = registry.get(scope)
+        if (scope in seen or not old or old["withdrawn"] or not grant or old["grant"] != grant
+                or grant["sequence"] != sequence or "meter_motion" not in old["definition"]["target"]
+                or scope != digest(old["definition"])):
+            raise ValueError("A claimed exclusion has no corresponding metered permission")
+        seen.add(scope)
+        prev, prior = receipt(event["before_ref"])
+        d = old["definition"]
+        ctx = control_context(d, decision, event, prev, prior, receipt)
+        use = dict(scope=scope, definition=d, training=old["control_training"],
+                   before_ref=prev["event_id"], cutoff=prev["sequence"])
+        basis = spatial_replication_basis(use, receipt)
+        if (not basis or ctx != d["context"] or not (set(basis) | {grant["event"]}) <= set(prediction["event_reads"])
+                or grant["event"] not in basis or not row["proof"]
+                or digest(row["proof"]) != digest(spatial_replication(dict(use, training=basis), receipt))):
+            raise ValueError("Excluded permission has no independent re-encounter")

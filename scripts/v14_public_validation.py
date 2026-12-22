@@ -167,6 +167,15 @@ def run_diagnostic(root, args, suite, out):
     overrides = {}
     scoped = getattr(args, "withdraw_scoped_use", None)
     withdrawal = getattr(args, "withdraw_click_sequence", None)
+    motion = getattr(args, "withhold_motion_grant_sequence", None)
+    if motion is not None:
+        from scripts.v21_metered_motion import EXCLUSIONS, MASK
+        execution = tomllib.loads(cfg.read_text())["execution"]
+        if (scoped is not None or withdrawal is not None or EXCLUSIONS.intersection(execution)
+                or execution.get("frozen_evaluation") or type(motion) is not int or not 0 < motion < 2**63):
+            raise ValueError("Motion grant exclusion needs one bounded active intervention")
+        overrides[MASK] = motion
+        lines.insert(lines.index("[execution]") + 1, f"{MASK} = {motion}")
     if scoped is not None:
         from scripts.v21_scoped_claims import parse_withdrawal
         parse_withdrawal(scoped)
@@ -13190,6 +13199,8 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
                     or type(seen_level) is not int or seen_level != configured):
                 raise ValueError("Julia optimization level changed at solver launch")
         check_origin_pricing(runtime_options, closure_session)
+        from scripts.v21_metered_motion import check_motion_exclusion
+        check_motion_exclusion(runtime_options, closure_session)
         check_click_withdrawal(runtime_options, closure_session)
         from scripts.v21_scoped_claims import check_scoped_withdrawal
         check_scoped_withdrawal(runtime_options, closure_session)
@@ -14211,6 +14222,9 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
             scoped_control = None
             scoped_controls = None
             ranked_control = None
+            if "withheld_motions" in decision or "withhold_motion_grant_sequence" in closure_session:
+                from scripts.v21_metered_motion import check_withheld_permissions
+                check_withheld_permissions(closure_session, decision, event, prediction, control_grants, receipt)
             if scoped_control_ranking:
                 from scripts.v14_control_qualification import checked_control_ranking
                 ranked_control=checked_control_ranking(decision,check,prediction,event,prior,
@@ -14665,7 +14679,8 @@ def same_public_projection(template, public, game, *, ordinary_cap=None, diagnos
     live = tomllib.loads((public / "agent.toml").read_text())
     if diagnostic_overrides:
         from scripts.v21_scoped_claims import valid_withdrawal
-        if {"withdraw_scoped_use", "withdraw_click_sequence"} <= diagnostic_overrides.keys():
+        from scripts.v21_metered_motion import EXCLUSIONS, MASK
+        if len(EXCLUSIONS.intersection(diagnostic_overrides.keys() | expected["execution"].keys())) > 1:
             return False
         if type(ordinary_cap) is not int or ordinary_cap <= 0:
             return False
@@ -14674,7 +14689,7 @@ def same_public_projection(template, public, game, *, ordinary_cap=None, diagnos
                 return False
             if key == "julia_opt_level" and type(value) is int and value in range(4):
                 expected["execution"][key] = value
-            elif (key == "withdraw_click_sequence" and type(value) is int and 0 < value < 2**63
+            elif (key in ("withdraw_click_sequence", MASK) and type(value) is int and 0 < value < 2**63
                   and not expected["execution"].get("frozen_evaluation")):
                 expected["execution"][key] = value
             elif (key == "withdraw_scoped_use" and valid_withdrawal(value)
@@ -14964,6 +14979,8 @@ def main():
     small.add_argument("--measure-origin-prices", action="store_true",
                        help="Compare independently verified origin readers across closed windows")
     small.add_argument("--withdraw-scoped-use", help="After confirmation, isolate only SEQUENCE/USE_ID from its later readers")
+    small.add_argument("--withhold-motion-grant-sequence", type=int,
+                       help="Exclude the metered permission earned by one confirmed sequence before offer generation")
     small.add_argument("--withdraw-click-sequence", type=int,
                        help="Exclude one public command sequence (including resets) from click-domain learning only")
     small.add_argument("--julia-trace-compile", action="store_true",

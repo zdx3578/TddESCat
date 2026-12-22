@@ -1521,6 +1521,13 @@ function cognitive_run_protocol(session,frozen)
     motion=get(session,"metered_motion_version",0)
     motion isa Int && (motion==0 || motion==1 && inventory==1) || error("Unknown metered motion protocol")
     motion>0 && (fields=merge(fields,(metered_motion_version=motion,)))
+    if haskey(session,"withhold_motion_grant_sequence")
+        sequence=session["withhold_motion_grant_sequence"]
+        !frozen && motion==1 && sequence isa Int && sequence>0 &&
+            !haskey(session,"withdraw_click_sequence") && !haskey(session,"withdraw_scoped_use") ||
+            error("Invalid motion grant exclusion protocol")
+        fields=merge(fields,(withhold_motion_grant_sequence=sequence,))
+    end
     confirmation=get(session,"confirmation_source_version",0)
     confirmation isa Int && confirmation in 0:CONFIRMATION_SOURCE_VERSION || error("Unknown confirmation protocol")
     confirmation==0 || (fields=merge(fields,(confirmation_source_version=confirmation,)))
