@@ -60,6 +60,53 @@ using Test,TddESCat
     @test !only(T.review_order_study!(item,trial,second,"second").results).fresh
     @test sum(length,values(item.local_rows))==1
     @test isempty(item.pending)
+    @testset "缺确认的干预占时间，不能作为机制或撤回依据" begin
+        for alias in (nothing,"original-group")
+            h=T.RebindingHistory("two-99","first")
+            study=T.order_study(h.game,[origin])
+            @test_throws ErrorException T.propose_order_study(study,request,2)
+            offer=T.propose_order_study(study,request,1)
+            actual=paid(h,request,first,8,"other")
+            fake=deepcopy(actual)
+            push!(only(fake).role.axes.attribute.known,"late")
+            @test_throws ErrorException T.review_order_study!(study,offer,fake,alias)
+            @test isempty(study.library.revoked) && isempty(study.witnesses)
+            result=T.review_order_study!(study,offer,actual,alias)
+            @test !result.confirmation && only(result.results).value==:retained
+            @test only(result.reviews).result==:unread && isempty(only(result.reviews).withdraw)
+            @test isempty(study.library.revoked) && isempty(study.witnesses)
+            q=T.preaction_orders(h,before,click,h.before)
+            @test only(q.roles).reads==["other"]
+            future=T.propose_order_study(study,q,2)
+            @test "other" in future.call.receipt.reads
+            @test only(future.claims).external==:replaced && isnothing(only(future.claims).baseline.value)
+            corrected=T.confirmed_role(study.witnesses,h.game,click,h.before,only(q.roles))
+            @test isnothing(corrected.axes.mechanism.possible) && isempty(corrected.reads)
+            @test corrected.axes.time.known==only(q.roles).axes.time.known
+            newer=paid(h,q,before,8,"fresh")
+            @test_throws ErrorException T.review_order_study!(study,future,[merge(only(newer),(event="other",))],"other")
+            checked=T.review_order_study!(study,future,newer,"fresh")
+            @test checked.confirmation && only(checked.reviews).result==:conflict
+            @test !isempty(study.library.revoked) && !isempty(study.witnesses)
+            full=merge(only(newer),(group="fresh",))
+            a=merge(only(actual),(group=alias,))
+            src=T.order_prior("three",[a,full])
+            @test length(src.records)==1 && isempty(only(src.records).role.reads)
+            @test !T.order_finite(only(src.records).role.axes.mechanism)
+            good=merge(a,(group=a.event,))
+            catalog=T.order_prior("three",[good,full])
+            @test only(filter(r->r.event=="fresh",catalog.records)).role.reads==["other"]
+            @test isempty(T.order_prior("three",[good,full];invalid=Set([(good.game,good.root)])).records)
+            @test_throws ErrorException T.order_prior("three",[a,good])
+        end
+        gone=T.order_study("two-99",[origin])
+        candidate=T.propose_order_study(gone,request,1)
+        T.invalidate_dependents!(gone.book.index,[gone.manifest.prior.id])
+        blocked=T.review_order_study!(gone,candidate,rows,"second")
+        @test !blocked.active_prior && blocked.confirmation
+        @test isempty(gone.library.revoked) && only(blocked.reviews).result==:unread
+        @test !isempty(gone.witnesses)
+    end
     T.invalidate_dependents!(item.book.index,[item.manifest.program.id])
     @test all(r->r.id in item.book.index.invalid,[staged.call.receipt,claim.test.receipt,claim.question.receipt])
     @test item.manifest.prior.id ∉ item.book.index.invalid

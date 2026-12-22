@@ -21,11 +21,16 @@ def _axes(role):
 
 def _group(public, sample):
     event = json.loads((public / "events" / (sample.event + ".json")).read_bytes())
+    require(event["event_id"] == sample.event, "renamed event")
+    return _confirmation(public, event)
+
+
+def _confirmation(public, event):
     file = public / "checks" / (event["command_ref"] + ".json")
     if not file.is_file():
         return None
     check = json.loads(file.read_bytes())
-    require(check["event_ref"] == sample.event, "unrelated confirmation source")
+    require(check["event_ref"] == event["event_id"], "unrelated confirmation source")
     row = check.get("coverage")
     if row is None:
         return None
@@ -35,7 +40,13 @@ def _group(public, sample):
     return group
 
 
-def _dataset(paths, limit):
+def _prefix(path, limit, version):
+    if version == 1:
+        return order_prefix(path, limit)
+    return order_prefix(path, limit, confirmed=lambda p, e: _confirmation(p, e) == e["event_id"])
+
+
+def _dataset(paths, limit, version=2):
     # No labels are made available for the evaluated family. In the other
     # folds the same source is only a library of already-paid observations.
     sources, missing, repeated = defaultdict(dict), Counter(), Counter()
@@ -44,8 +55,9 @@ def _dataset(paths, limit):
         name = family(game)
         require(name not in sources, "repeated target family")
         stored = sources[name]
-        for before, rows in order_prefix(path, limit):
+        for before, rows in _prefix(path, limit, version):
             if before is not None:
+                binding = before
                 continue
             group = _group(path, next(iter(rows.values())))
             if group is None:
@@ -58,6 +70,9 @@ def _dataset(paths, limit):
                 key = sample.root, site
                 row = dict(game=game, root=sample.root, event=sample.event, group=group, key=sample.role.key,
                            site=site, axes=_axes(sample.role), value=sample.value)
+                if version == 2:
+                    row.update(before=binding["before"], action=binding["action"], history=sample.role.history,
+                               reads=sample.role.reads)
                 require(stored.setdefault(key, (row, sample)) == (row, sample), "repeated role changed")
     return sources, missing, repeated
 
@@ -75,14 +90,14 @@ def _use(source, query, answer, reader, at, refs):
     return dict(status="read", value=answer, receipt=dict(body, id="knowledge-use/" + digest(body)))
 
 
-def _manifest(target, sources, missing, repeated):
+def _manifest(target, sources, missing, repeated, version=2):
     foreign = sorted((k, v) for g in sources if g != family(target) for k, v in sources[g].items())
     records = [row for _, (row, _) in foreign]
     families = sorted({family(r["game"]) for r in records})
     catalog = defaultdict(list)
     for _, (_, sample) in foreign:
         catalog[sample.role.key].append(sample)
-    data = dict(version=1, domain=DOMAIN, catalog=digest(records), rows=len(records), families=families)
+    data = dict(version=version, domain=DOMAIN, catalog=digest(records), rows=len(records), families=families)
     source = Path(__file__).parents[1] / "julia/TddESCat/src/OrderTransfer.jl"
     program = _declare("program", "TddESCat/OrderTransfer.jl#transfer_proposal",
                        dict(version=1, inputs=["roles", "prior"], output="hypotheses",
@@ -103,7 +118,7 @@ def _manifest(target, sources, missing, repeated):
                          ["family/" + g for g in families])
         receipt = _use(prior, dict(target=target), data["catalog"], "order_transfer_library",
                        0, ["family/" + family(target)])
-    return dict(version=1, target=target, data=data, missing=sum(n for g, n in missing.items() if g != family(target)),
+    return dict(version=version, target=target, data=data, missing=sum(n for g, n in missing.items() if g != family(target)),
                 repeated=sum(n for g, n in repeated.items() if g != family(target)),
                 program=program, theorem=theorem, advice=advice, prior=prior, receipt=receipt), catalog
 
@@ -151,8 +166,12 @@ def _offer(original, roles, sites, manifest, catalog, plans, revoked, memory, n)
         frozen = dict(original, proposals=proposals)
         query = dict(original, catalog=manifest["data"]["catalog"],
                      bindings=[dict(key=r.key, site=r.site, axes=_axes(r)) for r in ordered])
-        call = _use(manifest["program"], query, digest(frozen), "order_transfer", n,
-                    [manifest["receipt"]["receipt"]["id"], original["before"]])
+        reads = [manifest["receipt"]["receipt"]["id"], original["before"]]
+        if manifest["version"] == 2:
+            for binding, r in zip(query["bindings"], ordered, strict=True):
+                binding.update(history=r.history, reads=r.reads)
+                reads.extend(r.history)
+        call = _use(manifest["program"], query, digest(frozen), "order_transfer", n, reads)
     else:
         call = dict(status="missing_premise", value=None, receipt=None)
     claims = [_binding(manifest, original["root"], original["before"], code, n, memory, r,
@@ -183,7 +202,7 @@ def score_role(score, value, prediction):
     score["false_change"] += not changed and prediction != "retained"
 
 
-def _pay(public, offer, rows, memory, revoked, scores, stats):
+def _pay(public, offer, rows, memory, revoked, scores, stats, version=2):
     first = next(iter(rows.values()))
     group = _group(public, first)
     proposals = (offer["frozen"] or {}).get("proposals", ())
@@ -200,11 +219,12 @@ def _pay(public, offer, rows, memory, revoked, scores, stats):
         value = sample.value
         if proposals:
             p = proposals[i]
-            result = ("unread" if value is None else "abstain" if p["expected"] is None else
-                      "agreement" if value == p["expected"] else "conflict")
+            certified = value if version == 1 or group == sample.event else None
+            result = ("unread" if certified is None else "abstain" if p["expected"] is None else
+                      "agreement" if certified == p["expected"] else "conflict")
             withdraw = [h["address"] for h in p["hypotheses"] if not h["withdrawn"]
-                        and value is not None and h["value"] != value]
-            reviews.append(dict(event=sample.event, value=value, result=result, withdraw=withdraw))
+                        and certified is not None and h["value"] != certified]
+            reviews.append(dict(event=sample.event, value=certified, result=result, withdraw=withdraw))
             stats["source_" + p["status"]] += 1
             stats["withdraw"] += len(withdraw)
         question = (claim["question"] or {}).get("status") == "read"
@@ -242,7 +262,10 @@ def _pay(public, offer, rows, memory, revoked, scores, stats):
     for r in reviews or ():
         for address in r["withdraw"]:
             revoked[address].add(r["event"])
-    return dict(root=offer["root"], event=first.event, group=group, reviews=reviews, results=reports)
+    result = dict(root=offer["root"], event=first.event, group=group, reviews=reviews, results=reports)
+    if version == 2:
+        result.update(confirmation=group == first.event, active_prior=offer["frozen"] is not None)
+    return result
 
 
 def _next(stream, kind, payload, cost):
@@ -257,24 +280,27 @@ def _next(stream, kind, payload, cost):
 
 def verify_study(paths, limit, stream):
     start = next_record(stream, "training")
-    require(set(start) == {"inputs", "limit", "kind", "elapsed_ns", "allocated"}
+    version = start.get("version", 1)
+    fields = {"inputs", "limit", "kind", "elapsed_ns", "allocated"}
+    require(type(version) is int and version in (1, 2)
+            and set(start) == (fields if version == 1 else fields | {"version"})
             and type(start["inputs"]) is int and start["inputs"] == len(paths) and len(paths) > 1
             and type(start["limit"]) is int and start["limit"] == limit
             and all(type(start[k]) is int and start[k] >= 0 for k in ("elapsed_ns", "allocated")),
             "changed training scope")
-    sources, missing, repeated = _dataset(paths, limit)
+    sources, missing, repeated = _dataset(paths, limit, version)
     folds = []
     totals, counts, total_cost = defaultdict(Counter), Counter(), Counter()
     for path in paths:
         game = json.loads((path / "arc-source.json").read_bytes())["game_id"]
-        manifest, catalog = _manifest(game, sources, missing, repeated)
+        manifest, catalog = _manifest(game, sources, missing, repeated, version)
         cost = Counter()
         require(canonical(_next(stream, "library", "manifest", cost)) == canonical(manifest),
                 "changed prior, assumptions or source identity")
         revoked, memory, scores = defaultdict(set), defaultdict(list), defaultdict(Counter)
         stats, plans = Counter(), {}
         offer = None
-        for before, rows in order_prefix(path, limit):
+        for before, rows in _prefix(path, limit, version):
             if before is not None:
                 require(offer is None, "unpaid action overwritten")
                 frozen = _next(stream, "before", "trial", cost)
@@ -287,7 +313,7 @@ def verify_study(paths, limit, stream):
             else:
                 require(offer is not None, "response without a prior")
                 receipt = _next(stream, "after", "settlement", cost)
-                result = _pay(path, offer, rows, memory, revoked, scores, stats)
+                result = _pay(path, offer, rows, memory, revoked, scores, stats, version)
                 require(canonical(receipt) == canonical(result), "changed prior withdrawal or measurement")
                 offer = None
         require(offer is None, "unsettled final forecast")
@@ -297,7 +323,7 @@ def verify_study(paths, limit, stream):
         counts.update(stats)
         total_cost.update(cost)
     require(next(stream, None) is None, "extra trial")
-    return dict(training=start, folds=folds, scores=totals, counts=counts, cost=total_cost)
+    return dict(training=start, folds=folds, scores=totals, counts=counts, cost=total_cost, version=version)
 
 
 if __name__ == "__main__":

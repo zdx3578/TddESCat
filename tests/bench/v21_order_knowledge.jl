@@ -60,7 +60,7 @@ function measured_order_study(file,limit,paths)
     allunique(T.order_game.(pinned_source.(paths))) || error("Repeated target family")
     training=@timed [prior_orders(p,limit) for p in paths]
     open(file,"w") do io
-        println(io,T.JSON.json((;kind=:training,limit,inputs=length(paths),
+        println(io,T.JSON.json((;kind=:training,version=2,limit,inputs=length(paths),
             elapsed_ns=T.compression_ns(training),allocated=training.bytes)))
         for path in paths
             measured_order_fold(io,path,limit,training.value)

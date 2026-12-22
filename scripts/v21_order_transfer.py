@@ -1,6 +1,6 @@
 """Reconstruct pre-action role orders, held-out comparisons and use-specific refutations."""
 from collections import Counter, defaultdict
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from itertools import combinations
 import json
 from pathlib import Path
@@ -31,6 +31,8 @@ class Role:
     key: str
     axes: tuple
     cells: frozenset
+    history: tuple = ()
+    reads: tuple = ()
 
 
 @dataclass(frozen=True)
@@ -91,7 +93,7 @@ def role_inputs(prior, action, history, readings):
     return result
 
 
-def order_prefix(public, limit):
+def order_prefix(public, limit, *, confirmed=None):
     """Yield each pre-action input before reading this receipt's response."""
     source = json.loads((public / "arc-source.json").read_bytes())
     game = source["game_id"]
@@ -103,6 +105,8 @@ def order_prefix(public, limit):
     previous = None
     prefix = ""
     readings = defaultdict(set)
+    supports = defaultdict(set)
+    events = []
     history = []
     for path in ordered_event_paths(public):
         event = json.loads(path.read_bytes())
@@ -118,6 +122,10 @@ def order_prefix(public, limit):
                                           available_actions=prior["available_actions"], action=action))
             if pending:
                 roles = role_inputs(prior, action, history, readings)
+                if confirmed:
+                    clock = tuple(events)
+                    roles = {site: replace(r, history=clock, reads=tuple(sorted(supports.get((r.key, code), ()))))
+                             for site, r in roles.items()}
                 yield dict(game=game, before=previous[0]["event_id"], action=action, root=prefix), roles
         else:
             require(code == 0, "missing initialization")
@@ -129,17 +137,25 @@ def order_prefix(public, limit):
             valid = (receipt_boundary(event, prior, current) == "continuous" and current["state"] == "NOT_FINISHED"
                      and all(len(f) == len(first) and all(len(r) == len(first[0]) for r in f) for f in current["frame"]))
             samples = {}
+            accepted = valid and (confirmed is None or confirmed(public, event))
             for site, role in roles.items():
                 outcome = None
                 if valid:
                     changed = sum(first[y][x] != current["frame"][-1][y][x] for x, y in role.cells)
                     outcome = "retained" if not changed else "replaced" if changed == len(role.cells) else "partial"
-                    readings[role.key, code].add(outcome)
+                    if accepted:
+                        readings[role.key, code].add(outcome)
+                        if confirmed:
+                            supports[role.key, code].add(event["event_id"])
                 samples[site] = Sample(game, prefix, event["event_id"], role, outcome)
             yield None, samples
         if pending and valid:
             history.append(code)
+            if confirmed:
+                events.append(event["event_id"])
         else:
+            supports.clear()
+            events.clear()
             history.clear()
             readings.clear()
         previous = event, current

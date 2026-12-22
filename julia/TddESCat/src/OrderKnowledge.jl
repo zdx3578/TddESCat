@@ -7,31 +7,78 @@ const ORDER_LEMMA=(;property=:projection_single_valued_on_matches,version=1,
     premises=(:same_binding,:all_hits,:one_value))
 const ORDER_QUESTION=(;problem=:find_disagreement_with_retention,version=1)
 
+# A public action can occur without earning an independent confirmation.
+# Its position in time is still real. Rebuild the mechanism axis from the
+# confirmed rows only, never from the labels cached by the raw prefix reader.
+const OrderWitnesses=Dict{Tuple{String,String,Int,String},Set{Symbol}}
+
+function remember_order!(witnesses,r)
+    isnothing(r.value) && return
+    address=(r.game,r.role.key,r.action["id"],r.event)
+    push!(get!(Set{Symbol},witnesses,address),r.value)
+end
+
+function confirmed_role(witnesses,game,action,before,role;invalid=nothing)
+    history=role.history
+    allunique(history) && (isempty(history) || last(history)==before) ||
+        error("Unrelated temporal prefix at a role binding")
+    code=action["id"]
+    answers=Set{Symbol}()
+    reads=String[]
+    for event in history
+        !isnothing(invalid) && event in invalid && continue
+        evidence=get(witnesses,(game,role.key,code,event),nothing)
+        isnothing(evidence) && continue
+        union!(answers,evidence)
+        push!(reads,event)
+    end
+    witnesses_only=[(role.kind,"focus",String(v)) for v in answers]
+    mechanism=order_value(REBINDING_VIEWS.mechanism,REBINDING_SCHEMA*"mechanism",
+        witnesses_only;possible=isempty(reads) ? nothing : witnesses_only)
+    return merge(role,(;axes=merge(role.axes,(;mechanism)),reads=sort!(reads)))
+end
+
 function order_evidence_row(r)
     axes=map(v->order_finite(v) ? v.known : nothing,values(r.role.axes))
-    return (;r.game,r.root,r.event,r.group,r.role.key,r.role.site,axes,r.value)
+    return (;r.game,r.root,r.event,r.group,r.role.key,r.role.site,axes,r.value,
+        r.before,r.action,r.role.history,r.role.reads)
 end
 
 function order_prior(target,training;invalid=Set{Tuple{String,String}}())
-    foreign=NamedTuple[]
+    candidates=NamedTuple[]
     missing=repeated=0
+    rejected=copy(invalid)
+    events=Dict{Tuple{String,String},Tuple}()
     for r in training
         order_game(r.game)!=order_game(target) || throw(ArgumentError("Target family cannot train a prior"))
+        key=(r.game,r.event)
+        identity=(r.root,r.before,r.action,get(r,:group,nothing))
+        get!(events,key,identity)==identity || error("One source event described two different interventions")
+        r.event!=r.before && r.event ∉ r.role.history || error("Role forecast includes its own label")
+        (r.game,r.root) in invalid && push!(rejected,key)
         if !(get(r,:group,nothing) isa String) || isempty(r.group)
             missing+=1
-            continue
-        end
-        if r.group!=r.event
+        elseif r.group!=r.event
             repeated+=1
-            continue
+        else
+            push!(candidates,r)
         end
-        ((r.game,r.group) in invalid || (r.game,r.root) in invalid) && continue
-        push!(foreign,r)
     end
-    library=order_transfer_library(target,foreign;invalid)
+    # Withdrawing the root of an action also removes its use in a later
+    # temporal prefix. Do this before deriving classes or applying a vote.
+    usable=filter(candidates) do r
+        (r.game,r.event) ∉ rejected && (r.game,r.before) ∉ rejected &&
+            all(id->(r.game,id) ∉ rejected,r.role.history)
+    end
+    witnesses=OrderWitnesses()
+    for row in usable
+        remember_order!(witnesses,row)
+    end
+    foreign=[merge(r,(role=confirmed_role(witnesses,r.game,r.action,r.before,r.role),)) for r in usable]
+    library=order_transfer_library(target,foreign;invalid=rejected)
     records=sort!([r for rs in values(library.rows) for r in rs];by=r->(r.root,r.role.site))
     identities=sort!(unique([order_game(r.game) for r in records]))
-    material=(;version=1,domain=REBINDING_SCHEMA,
+    material=(;version=2,domain=REBINDING_SCHEMA,
         catalog=response_digest(order_evidence_row.(records)),rows=length(records),families=identities)
     return (;library,material,missing,repeated,records)
 end
@@ -67,8 +114,9 @@ function order_study(target,training;invalid=Set{Tuple{String,String}}(),book=Kn
     end
     approved=!isnothing(receipt) && receipt.status==:read
     library=approved ? imported.library : order_transfer_library(target,())
-    manifest=(;version=1,target,data,imported.missing,imported.repeated,program,theorem,advice,prior,receipt)
-    return (;library,book,manifest,local_rows=Dict{Tuple,Vector{NamedTuple}}(),pending=Dict{String,String}(),
+    manifest=(;version=2,target,data,imported.missing,imported.repeated,program,theorem,advice,prior,receipt)
+    return (;library,book,manifest,witnesses=OrderWitnesses(),local_rows=Dict{Tuple,Vector{NamedTuple}}(),
+        pending=Dict{String,NamedTuple}(),events=Dict{String,String}(),
         payments=Dict{String,NamedTuple}())
 end
 
@@ -136,22 +184,37 @@ function order_claim(study,role,proposal,source,code,root,before,sequence)
     return (;role.key,role.site,baseline,external,combined,conflict,test,question)
 end
 
+# The paid role must be the role frozen before intervention. Use the raw
+# binding here, before the confirmed mechanism is derived from that input.
+order_seal(roles)=response_digest([(;r.key,r.site,r.origin,r.shape,r.point,r.kind,r.reads,r.history,
+    axes=map(v->(;v.domain,v.known,v.possible),values(r.axes))) for r in roles])
+
 function propose_order_study(study,request,sequence)
     (;manifest,library,book)=study
     request.game==library.target && sequence isa Int && sequence>0 ||
         throw(ArgumentError("Foreign order trial or missing cutoff"))
     haskey(study.payments,request.root) && error("Repeated paid role study")
+    sequence==length(study.payments)+1 && (isempty(study.pending) || haskey(study.pending,request.root)) ||
+        error("Order trial skipped its predecessor")
+    seal=order_seal(request.roles)
+    roles=[confirmed_role(study.witnesses,request.game,request.action,request.before,r;invalid=book.index.invalid)
+        for r in request.roles]
+    request=merge(request,(;roles))
     prior=manifest.receipt
     usable=!isnothing(prior) && prior.status==:read
     argument=(;request.root,request.before,request.action,request.game,
-        bindings=[(;r.key,r.site,axes=map(v->order_finite(v) ? v.known : nothing,values(r.axes)))
+        bindings=[(;r.key,r.site,r.history,r.reads,axes=map(v->order_finite(v) ? v.known : nothing,values(r.axes)))
             for r in request.roles],catalog=manifest.data.catalog)
     verify(x)=(pinned=usable && prior.value==x.catalog,bound=x.game==manifest.target && !isempty(x.bindings))
     # Only invoke the selected solver after checking the premise and version.
+    dependencies=usable ? [prior.receipt.id,request.before] : [request.before]
+    for r in request.roles
+        append!(dependencies,r.history)
+    end
     observed=Ref{Any}(nothing)
     call=read_knowledge!(book,manifest.program,ORDER_PROGRAM,argument;
             purpose=:computation,reader="order_transfer",at=sequence,inputs=(:roles,:prior),output=:hypotheses,
-            verify,reads=usable ? [prior.receipt.id,request.before] : [request.before]) do x
+            verify,reads=unique!(dependencies)) do x
         forecast=propose_order_transfer(library,request)
         observed[]=forecast
         return response_digest(forecast)
@@ -161,7 +224,8 @@ function propose_order_study(study,request,sequence)
         call.receipt,request.action["id"],request.root,request.before,sequence) for (i,r) in pairs(request.roles)]
     payload=(;request.root,request.before,request.game,request.action,sequence,call,frozen,claims)
     stamp=response_digest(payload)
-    get!(study.pending,request.root,stamp)==stamp || error("Changed pending order study")
+    ticket=(;seal,stamp)
+    get!(study.pending,request.root,ticket)==ticket || error("Changed pending order study")
     return payload
 end
 
@@ -175,28 +239,38 @@ function review_order_study!(study,trial,rows,group)
         r.role.site==c.site && r.role.key==c.key || error("Changed binding after dispatch")
     end
     event=first(rows).event
-    paid=response_digest((;event,group,values=[r.value for r in rows]))
+    seal=order_seal((r.role for r in rows))
+    paid=response_digest((;event,group,seal,values=[r.value for r in rows]))
     if haskey(study.payments,root)
         p=study.payments[root]
         stamp==p.stamp && paid==p.paid || error("Conflicting role settlement")
         return deepcopy(p.report)
     end
-    get(study.pending,root,nothing)==stamp || error("Unregistered role forecast")
-    reviews=isnothing(trial.frozen) ? nothing : review_order_transfer!(study.library,trial.frozen,rows)
-    # No sibling update is visible until every role of the command is read.
+    get(study.pending,root,nothing)==(;seal,stamp) || error("Unregistered role forecast")
+    !haskey(study.events,event) && event!=trial.before &&
+        all(r->r.value===nothing || r.value in REBINDING_OUTCOMES,rows) ||
+        error("Repeated role event or invalid role value")
+    # An unconfirmed counterexample stays in the raw results. It cannot
+    # invalidate a projection or teach any later role, including a sibling.
     bound=group isa String && !isempty(group) && group==event
+    live=!isnothing(trial.frozen) && trial.call.receipt.id ∉ study.book.index.invalid
+    observations=bound && live ? rows : [merge(r,(value=nothing,)) for r in rows]
+    reviews=isnothing(trial.frozen) ? nothing : review_order_transfer!(study.library,trial.frozen,observations)
+    # No sibling update is visible until every role of the command is read.
     results=[(;r.value,fresh=bound && group ∉ c.baseline.groups,
         question=!isnothing(c.question) && c.question.status==:read) for (r,c) in zip(rows,trial.claims)]
     if bound
         for r in rows
             isnothing(r.value) && continue
+            remember_order!(study.witnesses,r)
             key=order_local_key(r.role,r.action["id"])
             entry=(;r.event,group,r.value)
             push!(get!(Vector{NamedTuple},study.local_rows,key),entry)
         end
     end
-    report=(;root,event,group,reviews,results)
+    report=(;root,event,group,reviews,results,confirmation=bound,active_prior=live)
     study.payments[root]=(;stamp,paid,report=deepcopy(report))
+    study.events[event]=root
     delete!(study.pending,root)
     return report
 end
