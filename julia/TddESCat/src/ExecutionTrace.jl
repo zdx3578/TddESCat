@@ -57,9 +57,10 @@ mutable struct ExecutionTrace
     counters::Dict{String,Int}
     calls::Dict{Tuple{String,String,String},Dict{String,Int}}
     settlement::Union{Nothing,SettlementClock}
+    reuse::Dict{Symbol,ReuseAnalysis}
 end
 ExecutionTrace(path,generation,gate,command,before,sequence,previous,counters,calls)=
-    ExecutionTrace(path,generation,gate,command,before,sequence,previous,counters,calls,nothing)
+    ExecutionTrace(path,generation,gate,command,before,sequence,previous,counters,calls,nothing,Dict())
 
 function ExecutionTrace(store)
     path = store_path(store,"learning","execution.jsonl")
@@ -67,6 +68,15 @@ function ExecutionTrace(store)
     return ExecutionTrace(path,string(getpid(),"-",time_ns()),ReentrantLock(),"","",0,0,Dict(),Dict())
 end
 const ACTIVE_EXECUTION=Base.ScopedValues.ScopedValue{Union{Nothing,ExecutionTrace}}(nothing)
+
+function record_reuse!(operation,work)
+    trace=ACTIVE_EXECUTION[]
+    isnothing(trace) && return
+    lock(trace.gate) do
+        operation==:numeric_term && numeric_requests!(work.requests)
+        accumulate_reuse!(get!(ReuseAnalysis,trace.reuse,operation),work)
+    end
+end
 
 function settlement_phase!(name)
     trace=ACTIVE_EXECUTION[]
@@ -148,7 +158,8 @@ function execution_stage!(stage,rec=nothing)
         t.previous=now
         calls=[(;worker,operation,status,counts) for ((worker,operation,status),counts) in t.calls]
         row=(;t.generation,t.command,t.before,t.sequence,stage,monotonic_ns=now,previous_ns,t.counters,calls,
-            settlement_version=1)
+            settlement_version=1,reuse_version=1,
+            reuse=Dict(name=>reuse_summary(work) for (name,work) in t.reuse))
         if !isnothing(t.settlement)
             clock=t.settlement
             try
@@ -165,5 +176,6 @@ function execution_stage!(stage,rec=nothing)
         end
         empty!(t.calls)
         empty!(t.counters)
+        empty!(t.reuse)
     end
 end

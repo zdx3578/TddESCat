@@ -7,6 +7,7 @@ import stat
 from .decision_pressure import DecisionMonitor
 
 DECISION_PRESSURE_VERSION = 1
+REUSE_ANALYSIS_VERSION = 1
 
 # Version 1 treated every counter as a construction. Retain it for replay of
 # the original unversioned investigation records only.
@@ -122,6 +123,7 @@ class PhaseReader:
         self.commands = {}
         self.attempts = defaultdict(list)
         self.decisions = DecisionMonitor()
+        self.observe_reuse = None
 
     def refresh(self):
         try:
@@ -155,6 +157,8 @@ class PhaseReader:
                       or r["previous_ns"] < 0):
                     raise ValueError("Broken stage accounting")
                 else:
+                    if self.observe_reuse:
+                        self.observe_reuse(old, r)
                     self.decisions.observe(old, r)
                     request = (old["generation"], old["command"])
                     if settlement is not None:

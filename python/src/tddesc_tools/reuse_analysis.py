@@ -1,0 +1,66 @@
+"""Analyze completed, scope-local substitutions. No access to actions or solver state."""
+
+from collections import Counter
+
+
+# The vocabulary describes precisely the body covered by each key. Logical
+# outputs, their individual permissions and later eligibility checks survive.
+BODIES = {
+    "program_root": "rank_without_click_cursor",
+    "numeric_term": "term_within_one_operand_binding",
+    "method_cover": "cover_result_within_one_generator_call",
+}
+
+
+def analyze_reuse(work):
+    """Return outstanding evidence or verified local reuse, never extrapolated elapsed time."""
+    counts = ("scopes", "requests", "first", "same", "eligible", "reused", "compared", "declined",
+              "unlicensed", "unbound", "invalidations", "executions")
+    if set(work) != {*counts, "largest"} or any(type(work[k]) is not int or work[k] < 0 for k in counts):
+        raise ValueError("Invalid reuse counters")
+    n = Counter(work)
+    if not (n["requests"] > 0 and n["scopes"] > n["invalidations"]
+            and n["same"] == n["eligible"] + n["unlicensed"]
+            and n["eligible"] == n["reused"] + n["compared"] + n["declined"]
+            and n["requests"] == n["first"] + n["same"] + n["unbound"]
+            and n["executions"] == n["requests"] - n["reused"]):
+        raise ValueError("Inconsistent reuse accounting")
+    witness = work["largest"]
+    if n["same"]:
+        if not (n["first"] and isinstance(witness, dict) and set(witness) == {"scope", "source", "last_use", "uses"}
+                and all(type(i) is int and i > 0 for i in witness.values())
+                and witness["scope"] <= n["scopes"] and witness["last_use"] <= n["requests"]
+                and 1 < witness["uses"] <= min(n["same"]+1, witness["last_use"]-witness["source"]+1)
+                and witness["uses"] * n["first"] >= n["same"] + n["first"]):
+            raise ValueError("Invalid repeated input group")
+    elif witness is not None:
+        raise ValueError("Invented repeated input group")
+    # Multiple conditions can coexist. A mandatory control contributes work
+    # without becoming a substitution opportunity.
+    return dict(avoidable=n["declined"], executed=n["executions"], saved_calls=n["reused"],
+                controls=n["compared"], protected=n["unlicensed"], unknown=n["unbound"],
+                gap="eligible_repeated_execution" if n["declined"] else
+                    "unresolved_binding" if n["unbound"] else "no_witness_in_scope",
+                saved_ns=None)
+
+
+def inspect_reuse(previous, current):
+    """Observe the stage just completed, even at a command boundary."""
+    if "reuse_version" not in current and "reuse_version" not in previous:
+        return ()
+    if (current.get("reuse_version") != 1 or previous.get("reuse_version") != 1
+            or not isinstance(current.get("reuse"), dict) or current["generation"] != previous["generation"]):
+        raise ValueError("Missing or changed reuse protocol")
+    counters = Counter(current["counters"])
+    work = current["reuse"]
+    if (work.get("numeric_term", {}).get("requests", 0) != counters["numeric_read_requests"]
+            or work.get("program_root", {}).get("first", 0) != counters["program_root_rankings_computed"]
+            or work.get("program_root", {}).get("reused", 0) != counters["program_root_rankings_reused"]
+            or work.get("program_root", {}).get("unbound", 0) != counters["program_root_cursor_dependent"]):
+        raise ValueError("Reuse scope does not match producer costs")
+    evidence = []
+    for op, item in sorted(work.items()):
+        evidence.append(dict(generation=previous["generation"], command=previous["command"], before=previous["before"],
+                             sequence=previous["sequence"], stage=previous["stage"], operation=op, body=BODIES[op],
+                             accounting=item, diagnosis=analyze_reuse(item)))
+    return evidence

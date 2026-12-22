@@ -18,7 +18,10 @@ if __name__ == "__main__":
     sys.path[:0] = [str(repository / "python/src"), str(repository)]
 
 from tddesc_tools.deep_review import coverage, inspect
-from tddesc_tools.execution_pressure import DECISION_PRESSURE_VERSION, INVESTIGATIONS_VERSION, PhaseReader
+from tddesc_tools.execution_pressure import (
+    DECISION_PRESSURE_VERSION, INVESTIGATIONS_VERSION, REUSE_ANALYSIS_VERSION, PhaseReader,
+)
+from tddesc_tools.reuse_analysis import inspect_reuse
 from tddesc_tools.review_catalog import ReviewCatalog
 from tddesc_tools.resource_watch import checkpoint_reviews
 from tddesc_tools.window_observer import WINDOW_SIZE, receipt_paths
@@ -96,6 +99,7 @@ class ReviewService:
         self.failures = set()
         self.high = 0
         self.phases = PhaseReader(public)
+        self.phases.observe_reuse = self.inspect_reuse
         self.catalog = ReviewCatalog()
         self.review_ns = {}
         self.previous_focus = {}
@@ -203,6 +207,12 @@ class ReviewService:
                             end=end, events=self.actions[start-1:end]))
                 self.diagnosis = current
             self.head = ref
+
+    def inspect_reuse(self, old, new):
+        # Julia closes scopes at the producer. No frame or result from
+        # another generation is imported into a live solver.
+        for report in inspect_reuse(old, new):
+            self.log("reuse_analysis", **report)
 
     def inspect_decision(self, event):
         # The completed decision intervals precede the receipt. Do not wait
@@ -399,6 +409,7 @@ class ReviewService:
         now = monotonic()
         try:
             self.discover(final=final)
+            self.phases.refresh()
             self.last_error = None
         except (OSError, ValueError, KeyError, TypeError, ImportError) as exc:
             detail = f"{type(exc).__name__}: {exc}"
@@ -466,7 +477,7 @@ def review_service(public, cfg, sampler, state):
     with path.open("x", encoding="utf-8", buffering=1) as stream:
         review = ReviewService(public, cfg, stream, sampler)
         review.log("start", version=1, investigation_version=INVESTIGATIONS_VERSION,
-                   decision_pressure_version=DECISION_PRESSURE_VERSION,
+                   decision_pressure_version=DECISION_PRESSURE_VERSION, reuse_version=REUSE_ANALYSIS_VERSION,
                    settings=cfg, build=state["solver_source_sha256"],
                    implementation=state["implementation_commit"], config=state["config_sha256"],
                    checker=sha256(Path(sys.modules[inspect.__module__].__file__).read_bytes()).hexdigest(),

@@ -14,6 +14,7 @@ from scripts.v14_public_prefix import live_cognitive_progress, public_blob, read
 from scripts.v14_public_windows import original_run_status
 from scripts.v19_execution import read_execution
 from scripts.v21_decision_pressure import audit_pressure
+from scripts.v21_reuse_analysis import audit_reuse
 from tddesc_tools import deep_review
 from tddesc_tools.deep_review import coverage, inspect
 from tddesc_tools.execution_pressure import PhaseReader, investigations, settlement_profile
@@ -646,6 +647,7 @@ def reflection_report(public, terminal=None):
         settlement_version=1 if b"SETTLEMENT_PROFILE_VERSION = 1\n" in pressure else None) if reader else None
     decision_pressure = audit_pressure(public, rows, actions, tasks,
                                        reader and b"DECISION_PRESSURE_VERSION = 1\n" in pressure)
+    reuse = audit_reuse(public, rows, reader and b"REUSE_ANALYSIS_VERSION = 1\n" in pressure)
     calls = worker_coverage(public,snap["confirmed_actions"],windows,trace)
     closed = {e for e in actions if "dispatch/"+e in results and "settlement/"+e in results}
     progress = dict(delivered=len(actions),executed=continuous_prefix(actions,closed),
@@ -674,6 +676,8 @@ def reflection_report(public, terminal=None):
                   live_bridge_version=bridge_version, worker_timing=calls,
                   investigation_version=version, computation_windows=computational,
                   owner_checks=owners, detector_calibration="not_established")
+    if reuse is not None:
+        report["reuse"] = reuse
     if decision_pressure is not None:
         report["decision_pressure"] = decision_pressure
     if terminal:

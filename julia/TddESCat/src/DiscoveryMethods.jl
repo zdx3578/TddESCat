@@ -303,11 +303,15 @@ function generate_cover_program(check,learned,columns,rows,sources;max_work=1000
     right=common_generator_ports(rows,plan.rows;collection=true)
     memo=CoverSolves()
     paths=NamedTuple[]
-    evaluated=Dict{Tuple,NamedTuple}()
+    # Only reuse the solved matrix. Each candidate still executes check,
+    # even if a different reduction produced the identical loss rows.
+    evaluated=ScopedReuse{Tuple,NamedTuple}(:method_cover)
     work=DiscoveryWork(max_work)
-    finish(status;solution=nothing,interrupted=nothing)=(;status,solution,paths,
-        execution=cover_execution(memo,generator,interrupted),
-        executions=count(r->isnothing(r.source),values(evaluated)),work=work.used)
+    function finish(status;solution=nothing,interrupted=nothing)
+        executions=count(e->isnothing(e.value.source),values(evaluated.values))
+        close(evaluated)
+        return (;status,solution,paths,execution=cover_execution(memo,generator,interrupted),executions,work=work.used)
+    end
     for base in plan.programs, a in left, b in right, quantifier in plan.folds
         losses=Vector{Int}[]
         for (j,row) in enumerate(rows)
@@ -326,11 +330,11 @@ function generate_cover_program(check,learned,columns,rows,sources;max_work=1000
         key=Tuple(Tuple(row) for row in losses)
         for recovery in plan.recoveries
             program=(;base...,left=string.(a),right=string.(b),quantifier,recovery)
-            reused=haskey(evaluated,key)
-            result=get!(evaluated,key) do
+            result=reuse_value!(evaluated,key) do
                 rebound=reuse_cover_template(lower,losses,sources)
                 isnothing(rebound) ? (;source=nothing,cover=modified_cover_solve!(memo,losses,sources,plan,modifier)) : rebound
             end
+            reused=evaluated.last_reused
             candidate=(;program,result.cover)
             accepted=check(candidate)===true
             path=(;program,reused,result.source,accepted)

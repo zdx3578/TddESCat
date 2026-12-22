@@ -1,0 +1,86 @@
+"""Cross-check Julia's frozen scope counters and independent supervisor routing."""
+from io import StringIO
+import json
+import os
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest import TestCase
+
+from scripts.v21_reuse_analysis import audit_reuse, check_group
+from tddesc_tools.review_service import ReviewService
+from tddesc_tools.reuse_analysis import analyze_reuse, inspect_reuse
+
+
+def example():
+    return dict(scopes=2, requests=10, first=3, same=6, eligible=5, reused=3, compared=1, declined=1,
+                unlicensed=1, unbound=1, invalidations=1, executions=7,
+                largest=dict(scope=1, source=2, last_use=5, uses=4))
+
+
+class ReuseTests(TestCase):
+    def setUp(self):
+        tmp = TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.path = Path(tmp.name)
+        (self.path / "learning").mkdir()
+        self.trace = self.path / "learning" / "execution.jsonl"
+
+    def test_conservation_and_unknowns(self):
+        group = example()
+        expected = dict(avoidable=1, executed=7, saved_calls=3, controls=1, protected=1, unknown=1,
+                        gap="eligible_repeated_execution", saved_ns=None)
+        self.assertEqual(analyze_reuse(group), expected)
+        self.assertEqual(check_group(group)[1], expected)
+        for changes in (dict(requests=11), dict(first=True), dict(unlicensed=-1), dict(compared=0),
+                        dict(scopes=1), dict(largest=None), dict(largest=dict(group["largest"], source=4)),
+                        dict(largest=dict(group["largest"], scope=3)), dict(reused=4), dict(executions=6)):
+            for fn in (analyze_reuse, check_group):
+                with self.assertRaises(ValueError, msg=str(changes)):
+                    fn(dict(group, **changes))
+        control = dict(group, compared=2, declined=0)
+        self.assertEqual(analyze_reuse(control)["gap"], "unresolved_binding")
+        self.assertEqual(analyze_reuse(dict(control, unbound=0, first=4))["gap"], "no_witness_in_scope")
+
+    def test_supervisor_rebinds_completed_stage_and_rejects_counter_drift(self):
+        base = dict(generation="j", command="c1", before="e", reuse_version=1, calls=[], reuse={}, counters={})
+        a = dict(base, sequence=1, stage="startup", monotonic_ns=0, previous_ns=None)
+        b = dict(base, sequence=2, stage="ranking", monotonic_ns=5, previous_ns=5)
+        c = dict(base, sequence=3, command="c2", before="e2", stage="closed", monotonic_ns=21, previous_ns=16,
+                 counters=dict(numeric_read_requests=10), reuse=dict(numeric_term=example()))
+        self.trace.write_text("".join(json.dumps(i)+"\n" for i in (a,b,c)))
+        log = self.review()
+        self.assertEqual((log[1]["command"], log[1]["stage"], log[1]["sequence"]), ("c1", "ranking", 2))
+        self.assertEqual(audit_reuse(self.path, log, True)["by_operation"]["numeric_term"]["reused"], 3)
+        with self.assertRaisesRegex(ValueError, "Missing reuse review"):
+            audit_reuse(self.path, log[:1], True)
+        with self.assertRaisesRegex(ValueError, "Spurious"):
+            audit_reuse(self.path, log+log[1:], True)
+        log[1]["diagnosis"]["saved_ns"] = 16
+        with self.assertRaisesRegex(ValueError, "Changed"):
+            audit_reuse(self.path, log, True)
+        with self.assertRaisesRegex(ValueError, "Unversioned"):
+            audit_reuse(self.path, log, False)
+        with self.assertRaisesRegex(ValueError, "producer costs"):
+            inspect_reuse(b, dict(c, counters=dict(numeric_read_requests=7)))
+        self.assertIsNone(audit_reuse(self.path, [dict(kind="start")], False))
+
+    def review(self):
+        stream = StringIO()
+        service = ReviewService(self.path, dict(max_workers=1), stream, None)
+        service.log("start", reuse_version=1)
+        service.phases.refresh()
+        service.phases.refresh()
+        return list(map(json.loads, stream.getvalue().splitlines()))
+
+    def test_three_producers_from_native_julia(self):
+        case = os.environ.get("TDDE_REUSE_CASES")
+        if not case:
+            self.skipTest("Set TDDE_REUSE_CASES to the optional Julia interval trace")
+        self.trace.write_bytes(Path(case).read_bytes())
+        log = self.review()
+        result = audit_reuse(self.path, log, True)
+        self.assertEqual(result["reviews"], 3)
+        ops = result["by_operation"]
+        self.assertEqual((ops["program_root"]["reused"], ops["numeric_term"]["reused"]), (1, 4))
+        self.assertGreater(ops["method_cover"]["reused"], 0)
+        self.assertTrue(all(r["diagnosis"]["saved_ns"] is None for r in log[1:]))

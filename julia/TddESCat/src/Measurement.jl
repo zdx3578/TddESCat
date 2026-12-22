@@ -713,15 +713,20 @@ function scalar_work_snapshot(work)
     return merge(base,(;physical,projection,route,work.competition))
 end
 
-function numeric_successors(f,state,input;lower=0,upper=nothing,scalar_binding=nothing,instance=nothing)
+function numeric_successors(f,state,input;kwargs...)
+    return bound_numeric_successors(f,state,input,nothing;kwargs...)
+end
+
+function bound_numeric_successors(f,state,input,evaluations;lower=0,upper=nothing,scalar_binding=nothing,instance=nothing)
     # A guard changes applicability and its reads. The program itself gets
     # exactly the same input and slots for every guard in this binding.
-    evaluated = Dict{ScalarProgram,Union{Nothing,BigInt}}()
+    # Only a fully consumed image batch publishes counts. A lazy consensus
+    # iterator can stop after any claim, so it retains its own private map.
+    evaluated = isnothing(evaluations) ? Dict{ScalarProgram,Union{Nothing,BigInt}}() : evaluations
     function successor(term,guard,claim,applicable)
-        value = get!(evaluated,term) do
-            isnothing(scalar_binding) ? scalar_value(term,input,state.slots) :
-                shared_scalar_value(scalar_binding,term,input,state.slots)
-        end
+        run()=isnothing(scalar_binding) ? scalar_value(term,input,state.slots) :
+            shared_scalar_value(scalar_binding,term,input,state.slots)
+        value = isnothing(evaluations) ? get!(run,evaluated,term) : reuse_value!(run,evaluated,term)
         legal = !isnothing(value) && (isnothing(lower) || value>=lower) && (isnothing(upper) || value<=upper)
         result = legal ? (typemin(Int)<=value<=typemax(Int) ? Int(value) : value) : nothing
         return (;term,guard,claim,applicable,value=result)
@@ -818,7 +823,8 @@ end
 function numeric_images(f,state,input;lower=0,upper=nothing,scalar_binding=nothing,instance=nothing)
     images = NamedTuple[]
     blocks=NumericReadBlocks()
-    for (;term,guard,claim,applicable,value) in numeric_successors(f,state,input;lower,upper,scalar_binding,instance)
+    evaluations=ScopedReuse{ScalarProgram,Union{Nothing,BigInt}}(:numeric_term)
+    for (;term,guard,claim,applicable,value) in bound_numeric_successors(f,state,input,evaluations;lower,upper,scalar_binding,instance)
         syntax = (;code=string(term.code),ports=term.ports,guard)
         proof=get(claim,:numeric_cover,nothing)
         covered=!isnothing(proof) && f.rows[first(f.order)].guard_input.instance==instance
@@ -838,8 +844,9 @@ function numeric_images(f,state,input;lower=0,upper=nothing,scalar_binding=nothi
         end
         push!(images,(;expression=syntax,value,applicable,reads=refs,definitions))
     end
+    close(evaluations)
     if !isnothing(ACTIVE_EXECUTION[]) && !isempty(images)
-        numeric_requests!(length(images))
+        evaluations.work.requests==length(images) || error("Lost a numeric image")
         count_work!("numeric_read_prefixes",length(blocks.prefixes))
         count_work!("numeric_read_calibrations",Int(!isnothing(blocks.calibration)))
         count_work!("numeric_read_roles",length(blocks.roles))

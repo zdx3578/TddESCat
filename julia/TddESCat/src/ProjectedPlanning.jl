@@ -185,43 +185,44 @@ mutable struct ProgramRankingRoot
     decision::Union{Nothing,NamedTuple}
     reused::Int
     numeric_requests::Int
-    ProgramRankingRoot()=new(current_task(),nothing,nothing,0,0)
+    cache::ScopedReuse{Nothing,NamedTuple}
+    ProgramRankingRoot()=new(current_task(),nothing,nothing,0,0,ScopedReuse{Nothing,NamedTuple}(:program_root))
 end
 
 function Base.close(root::ProgramRankingRoot)
+    close(root.cache)
     root.owner=root.inputs=root.decision=nothing
 end
 
 function program_ranking(root,knowledge,observation,history,draft,coordinates,meters,state_history,
                          effect_evidence,guard_source)
-    if !isnothing(root)
-        root.owner===current_task() || error("Expired program ranking scope")
-        # Do not substitute a different cursor's click candidates. Later
-        # projected states never get a root, even if the screen repeats.
-        if 6 in observation.available_actions
-            count_work!("program_root_cursor_dependent")
-            root=nothing
-        else
-            inputs=(knowledge,observation,history,coordinates,meters,state_history,effect_evidence,guard_source)
-            if !isnothing(root.decision)
-                root.inputs===inputs || error("Changed program ranking inputs")
-                root.reused+=1
-                count_work!("program_root_rankings_reused")
-                count_work!("program_root_numeric_requests_skipped",root.numeric_requests)
-                return root.decision
-            end
-            root.inputs=inputs
-            count_work!("program_root_rankings_computed")
-        end
-    end
     rank()=ranked_public_actions(knowledge,observation,history,Dict{ConcreteAction,Int}(),
         coordinates;composing=true,programs_pending=true,program_cursor=draft,meters,state_history,
         guard_source,effect_evidence...)
     isnothing(root) && return rank()
-    reads=Ref(0)
-    root.decision=Base.ScopedValues.with(rank,PROGRAM_ROOT_READS=>(current_task(),reads))
-    root.numeric_requests=reads[]
-    count_work!("program_root_numeric_requests",reads[])
+    root.owner===current_task() || error("Expired program ranking scope")
+    # Click candidates depend on the cursor. They are outside the equivalence
+    # contract, including when two screens happen to look alike.
+    if 6 in observation.available_actions
+        count_work!("program_root_cursor_dependent")
+        return reuse_value!(rank,root.cache,nothing;bound=false)
+    end
+    inputs=(knowledge,observation,history,coordinates,meters,state_history,effect_evidence,guard_source)
+    isnothing(root.inputs) || root.inputs===inputs || error("Changed program ranking inputs")
+    root.inputs=inputs
+    root.decision=reuse_value!(root.cache,nothing) do
+        reads=Ref(0)
+        decision=Base.ScopedValues.with(rank,PROGRAM_ROOT_READS=>(current_task(),reads))
+        root.numeric_requests=reads[]
+        count_work!("program_root_numeric_requests",reads[])
+        count_work!("program_root_rankings_computed")
+        decision
+    end
+    if root.cache.last_reused
+        root.reused+=1
+        count_work!("program_root_rankings_reused")
+        count_work!("program_root_numeric_requests_skipped",root.numeric_requests)
+    end
     return root.decision
 end
 

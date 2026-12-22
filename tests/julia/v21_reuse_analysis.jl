@@ -1,0 +1,100 @@
+using Test, TddESCat
+
+@testset "相同键、范围、复查义务和撤证区分，未知结果安全复用" begin
+    T=TddESCat
+    c=T.ScopedReuse{Int,Union{Nothing,Int}}(:probe,:old)
+    attempts=Int[]
+    run(k,v;kw...)=T.reuse_value!(() -> (push!(attempts,k);v),c,k;kw...)
+    @test isnothing(run(1,nothing)) && isnothing(run(1,0))
+    @test run(2,7)==run(2,7;mode=:verify)==run(2,7;mode=:observe)==7
+    @test run(2,8;licensed=false)==8
+    @test run(2,9;bound=false)==9
+    @test run(2,12;binding=:new)==12 && run(2,13;binding=:old)==13
+    @test attempts==[1,2,2,2,2,2,2,2]
+    summary=T.reuse_summary(c.work)
+    @test (summary.requests,summary.first,summary.same,summary.eligible)==(9,4,4,3)
+    @test (summary.reused,summary.compared,summary.declined,summary.unlicensed,summary.unbound)==(1,1,1,1,1)
+    @test summary.executions==length(attempts) && summary.invalidations==2
+    @test summary.largest==(scope=1,source=3,last_use=6,uses=4)
+    @test_throws ErrorException run(2,11;mode=:verify)
+    @test isempty(c.values) && run(2,11)==11
+    @test_throws ArgumentError run(2,11;mode=:bogus)
+    @test fetch(@async try run(1,1) catch e; e isa ErrorException end)
+    close(c)
+    @test_throws ErrorException run(2,11)
+end
+
+@testset "数值算式与方法损失矩阵各自共享，守卫和候选仍逐个检查" begin
+    T=TddESCat
+    trace=T.ExecutionTrace("","a",ReentrantLock(),"","",0,0,Dict(),Dict())
+    Base.ScopedValues.with(T.ACTIVE_EXECUTION=>trace) do
+        f=T.ScalarFrontier()
+        push!(f.order,"training")
+        f.rows["training"]=(;reads=["training"])
+        term=T.ScalarProgram(0)
+        for guard in ((),(("feature",1),),(("missing",1),))
+            f.claims[term,guard]=(;answers=Dict("training"=>:positive))
+        end
+        state=(slots=Dict{String,Int}(),features=Dict("feature"=>1))
+        for x in (3,5)
+            images=T.numeric_images(f,state,x)
+            @test length(images)==3 && all(i->i.value==x,images)
+            @test count(i->i.applicable==T.unknown_truth,images)==1
+            @test images[1].reads!==images[2].reads
+        end
+        numeric=T.reuse_summary(trace.reuse[:numeric_term])
+        @test numeric.requests==trace.counters["numeric_read_requests"]==6
+        @test (numeric.scopes,numeric.first,numeric.reused,numeric.largest.uses)==(2,2,4,3)
+        checks=Ref(0)
+        proof=T.generate_cover_program(T.base_cover_search(),[(;key=2)],[(;options=[1])],["a"]) do _
+            checks[]+=1
+            false
+        end
+        method=T.reuse_summary(trace.reuse[:method_cover])
+        @test proof.status==:unresolved && checks[]==length(proof.paths)==method.requests
+        @test method.reused==count(p->p.reused,proof.paths)>0
+        @test method.first==proof.executions && method.scopes==1
+    end
+end
+
+@testset "复用记录由实际完成阶段消费，下一段无残留" begin
+    T=TddESCat
+    mktempdir() do dir
+        trace=T.ExecutionTrace(T.RunStore(dir))
+        Base.ScopedValues.with(T.ACTIVE_EXECUTION=>trace) do
+            T.execution_stage!("startup")
+            trace.command="c000000021"
+            trace.before="e-demo-c000000020"
+            T.execution_stage!("programs")
+            k=T.OnlineKnowledge()
+            frame=zeros(UInt8,4,5)
+            frame[2,2]=3
+            history=Int[]
+            obs=T.PublicObservation("game","guid",[frame],"NOT_FINISHED",0,1,Dict("id"=>0),[1,2],false)
+            cursor=(;next_step=1,program=(;steps=NamedTuple[]))
+            root=T.ProgramRankingRoot()
+            rank()=T.program_ranking(root,k,obs,history,cursor,0,(),nothing,(;),nothing)
+            @test rank()===rank()
+            close(root)
+            for n in (1,4,2)
+                table=T.ScopedReuse{Int,Int}(:numeric_term)
+                for _ in 1:n
+                    @test T.reuse_value!(() -> n,table,1)==n
+                end
+                close(table)
+            end
+            T.generate_cover_program(_->false,T.base_cover_search(),[(;x=2)],[(;xs=[1])],["a"])
+            T.execution_stage!("arbitration")
+            T.execution_stage!("closed")
+        end
+        rows=T.parse_json.(readlines(trace.path))
+        @test all(r->isempty(r["reuse"]),rows[[1,2,4]])
+        @test rows[3]["counters"]["numeric_read_requests"]==7
+        @test rows[3]["reuse"]["numeric_term"]["largest"]==Dict("source"=>1,"scope"=>2,"uses"=>4,"last_use"=>4)
+        @test rows[3]["reuse"]["program_root"]["reused"]==1
+        @test rows[3]["reuse"]["method_cover"]["reused"]>0
+        if haskey(ENV,"TDDE_REUSE_CASES")
+            cp(trace.path,ENV["TDDE_REUSE_CASES"])
+        end
+    end
+end
