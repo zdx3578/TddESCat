@@ -90,15 +90,85 @@ class PaidReversal(unittest.TestCase):
 
     def settle(self, audit, step):
         from scripts.v21_scoped_claims import dispatch_uses
-        stage = self.data["stages"][step]
+        stage = self.data["stages"][step] if step < 3 else self.data["applied"]
         block, check = stage["decision"], stage["check"]
-        event, after = self.receipt("r"+str(step+6))
+        event, after = self.receipt("r"+str(min(step, 2)+6))
         _, prior = self.receipt(event["before_ref"])
         rows = {a["question"]: dict(receipt=a, verified=True) for a in check["control_qualifications"]}
         questions = {q["question"]: (q["status"], q["reason"]) for q in check["question_settlement"]["questions"]}
         session = dict(frozen=False, scoped_use_version=4, motion_experiment_version=2)
+        if step == 3:
+            session.update(motion_application_version=1)
         audit.observe(session, dispatch_uses(block), block, check, event, self.data["groups"],
-                      {}, questions, rows, registry=self.registry, frames=(prior, after))
+                      {}, questions, rows, registry=self.registry, frames=(prior, after), receipt=self.receipt)
+
+    def test_primary_application_preserves_two_readers_and_one_command(self):
+        from scripts.v21_scoped_claims import ScopedAudit, scoped_verdict
+        audit = ScopedAudit()
+        for step in (0, 1, 3):
+            self.settle(audit, step)
+        paid, = audit.report()["motion_applications"]
+        self.assertEqual(audit.report()["interventions"], 3)
+        self.assertTrue(paid["control_eligible"] and paid["separate"])
+        self.assertEqual(paid["control_outcome"], "supported")
+        self.assertEqual(paid["resolution"], audit.motion_paid["r6"]["id"])
+        self.assertEqual([r["method"] for r in paid["results"]], ["same_site", "displacement"])
+        for row in paid["results"]:
+            self.assertEqual(row["status"], "supported")
+            self.assertTrue(row["eligible"])
+        verdict = scoped_verdict(self.data["applied"]["check"], self.receipt("r8")[0])
+        self.assertEqual(verdict["application"]["selected"], paid["selected"])
+        with self.assertRaises(ValueError):
+            self.settle(audit, 3)
+
+    def test_changed_or_repeated_successor_is_settled_per_forecast(self):
+        from scripts.v21_scoped_claims import ScopedAudit
+        from scripts.v21_motion_applications import method_read
+
+        for case in ("rejected", "shared"):
+            with self.subTest(case=case):
+                self.setUp()
+                audit = ScopedAudit()
+                for step in (0, 1):
+                    self.settle(audit, step)
+                self.data["applied"] = self.data[case]
+                if case == "rejected":
+                    self.data["raw"]["r8"]["frame"][0][7][11] = 6
+                else:
+                    self.data["groups"]["r8"] = self.data["groups"]["r3"]
+                self.settle(audit, 3)
+                row, = audit.report()["motion_applications"]
+                expected = ["refuted", "refuted"] if case == "rejected" else ["supported", "unresolved"]
+                self.assertEqual(row["control_outcome"], "refuted" if case == "rejected" else "dependent")
+                for forecast, status in zip(row["results"], expected, strict=True):
+                    self.assertEqual(method_read(audit, forecast["scope"], 7)["status"], "new")
+                    self.assertEqual(method_read(audit, forecast["scope"], 8)["status"], status)
+
+    def test_application_rejects_substitution_and_post_selection(self):
+        from scripts.v21_scoped_claims import ScopedAudit
+        mutations = [
+            lambda u, a, p: u.update(participation="shared"),
+            lambda u, a, p: u.pop("application"),
+            lambda u, a, p: a.update(preferred="displacement"),
+            lambda u, a, p: a["rows"][0].update(prediction="0"*64),
+            lambda u, a, p: a["rows"][1].update(sources=["r3", "r4"]),
+            lambda u, a, p: a["rows"][1]["prior"].update(groups=7),
+            lambda u, a, p: p.update(resolution=p["request"]),
+            lambda u, a, p: p["results"][0].update(eligible=False),
+            lambda u, a, p: self.data["raw"]["r8"]["frame"][0][1].__setitem__(11, 7),
+        ]
+        for i, change in enumerate(mutations):
+            with self.subTest(change=i):
+                self.setUp()
+                audit = ScopedAudit()
+                self.settle(audit, 0)
+                self.settle(audit, 1)
+                stage = self.data["applied"]
+                use = stage["decision"]["question_contracts"][0]["control_use"]
+                change(use, use["application"], stage["check"]["scoped_settlement"]["motion_application"])
+                with self.assertRaises(ValueError):
+                    self.settle(audit, 3)
+                self.assertFalse(audit.motion_applications)
 
     def test_external_restoration_is_required_for_an_adoption(self):
         from scripts.v21_motion_settlements import check_activation

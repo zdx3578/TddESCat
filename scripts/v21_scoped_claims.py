@@ -221,6 +221,7 @@ class ScopedAudit:
         self.pending_goals = {}
         self.motion_requests = {}
         self.motion_paid = {}
+        self.motion_applications = {}
         self.goal_sequences = {}
         self.waiting_facts = {}
         self.paid_goals = set()
@@ -228,7 +229,7 @@ class ScopedAudit:
         self.interruptions = {}
 
     def observe(self, session, dispatch, decision, check, event, groups, verified, questions, controls,
-                *, followup=None, registry=None, frames=None):
+                *, followup=None, registry=None, frames=None, receipt=None):
         from scripts.v14_effect_alternatives import outside_confirmation_sources, source_group
 
         version = session.get("scoped_use_version", 0)
@@ -236,6 +237,12 @@ class ScopedAudit:
             if "scoped_settlement" in check:
                 raise ValueError("Unversioned scoped use settlement")
             return
+        application = session.get("motion_application_version", 0)
+        if (type(application) is not int or application not in (0, 1)
+                or type(decision.get("motion_application_version", 0)) is not int
+                or decision.get("motion_application_version", 0) != application
+                or application and (session["frozen"] or session.get("motion_experiment_version") != 2)):
+            raise ValueError("Wrong motion application protocol")
         root = receipt_root(event)
         ref, seq = event["event_id"], event["sequence"]
         if seq in self.receipts or ref in self.events:
@@ -323,6 +330,8 @@ class ScopedAudit:
             if session.get("motion_experiment_version", 0) >= 2:
                 from scripts.v21_motion_settlements import reconstruct
                 extra.update(reconstruct(self, decision, check, event, root, groups, controls, facts, registry, frames))
+                from scripts.v21_motion_applications import reconstruct as reconstruct_application
+                extra.update(reconstruct_application(self, decision, event, root, groups, facts, frames, receipt, application))
             pending = defaultdict(list)
             for fact in facts:
                 pending[fact["scope"]].append(fact)
@@ -338,6 +347,8 @@ class ScopedAudit:
             expected["withdraw"] = removed
         if digest(check.get("scoped_settlement")) != digest(expected):
             raise ValueError("Scoped settlement changed the evidence, conclusion or revision")
+        if "motion_application" in extra:
+            self.motion_applications[ref] = extra["motion_application"]
         if "motion_request" in extra:
             self.motion_requests[ref] = extra["motion_request"]
         if "motion_payment" in extra:
@@ -444,6 +455,8 @@ class ScopedAudit:
         summary = dict(interventions=len(self.receipts), rows=self.observations,
                        unverified=sorted(self.unverified), scopes=len(self.history),
                        withdrawals=sorted(self.removed), consumers=self.consumption)
+        if self.motion_applications:
+            summary["motion_applications"] = list(self.motion_applications.values())
         if self.motion_requests:
             summary.update(motion_requests=list(self.motion_requests.values()), motion_payments=list(self.motion_paid.values()),
                            pending_motions=[r for k, r in self.motion_requests.items() if k not in self.motion_paid])
@@ -496,6 +509,10 @@ def scoped_verdict(check, event):
                       "requires_revision" if statuses & {"refuted", "conflict"} else
                       "published" if "supported" in statuses else "unresolved")
     verdict = dict(root=receipt_root(event), scopes=scopes, classification=classification, settlement=digest(row))
+    if "motion_application" in row:
+        applied = row["motion_application"]
+        verdict["application"] = dict(control=applied["control"], resolution=applied["resolution"],
+                                      result=applied["control_outcome"], selected=applied["selected"])
     if "request" in row or "payment" in row:
         paid = row.get("payment", {})
         verdict["goal"] = dict(pending=row.get("request", {}).get("id"), settled=paid.get("request"),

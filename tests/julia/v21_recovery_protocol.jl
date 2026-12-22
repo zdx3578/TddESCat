@@ -12,6 +12,16 @@ using Test,TddESCat
             "window_effect_reference_version"=>1)
         p=T.cognitive_run_protocol(session,frozen)
         @test p.goal_probability_version===1
+        application=merge(session,Dict("motion_application_version"=>1))
+        if frozen
+            @test_throws ErrorException T.cognitive_run_protocol(application,true)
+        else
+            @test T.cognitive_run_protocol(application,false).motion_application_version===1
+        end
+        for (key,bad) in (("motion_application_version",true),("motion_application_version",2),
+                          ("motion_experiment_version",1))
+            @test_throws ErrorException T.cognitive_run_protocol(merge(application,Dict(key=>bad)),frozen)
+        end
         select=merge(session,Dict("count_capability_version"=>1,"count_pair_version"=>T.COUNT_PAIR_VERSION,
                                   "source_route_version"=>1,"unclaimed_version"=>T.UNCLAIMED_VERSION))
         if frozen

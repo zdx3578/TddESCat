@@ -5,6 +5,7 @@ const SCOPED_USE_VERSION=4
 
 include("GoalSettlements.jl")
 include("MotionSettlements.jl")
+include("MotionApplications.jl")
 
 # Keep each question's exact query list on its existing owner. These rows
 # reference that list and the control ports instead of coupling every alias
@@ -377,6 +378,9 @@ function settle_scoped_uses!(knowledge,decision,contracts,claims,checks,event,gr
         isnothing(payment) || (extra=merge(extra,(;payment)))
         if get(decision,"motion_experiment_version",0)>=2
             extra=merge(extra,scoped_motion!(work,index,event,root,groups,contracts,controls,components,before,after))
+            if get(decision,"motion_application_version",0)==1
+                extra=merge(extra,scoped_application!(work,contracts,event,root,groups,before,after))
+            end
         end
     end
     facts=[w.fact for w in work]
@@ -391,7 +395,7 @@ function settle_scoped_uses!(knowledge,decision,contracts,claims,checks,event,gr
         supplied=prior.origin.result
         get(supplied,:withdraw,nothing)==withdraw || error("Scoped withdrawal changed during recovery")
         supplied.services==services && supplied.facts==facts &&
-            all(k->get(supplied,k,nothing)==get(extra,k,nothing),(:request,:payment,:motion_request,:motion_payment)) ||
+            all(k->get(supplied,k,nothing)==get(extra,k,nothing),(:request,:payment,:motion_request,:motion_payment,:motion_application)) ||
             error("Changed result for a settled scoped intervention")
         for row in work
             source=index.owners[row.fact.id]
@@ -469,7 +473,7 @@ function check_scoped_dispatch(record,ticket)
     return version
 end
 
-function verify_scoped_prefix(store,state,sources,through;frozen,version=nothing)
+function verify_scoped_prefix(store,state,sources,through;frozen,version=nothing,application_version=0)
     index=state.knowledge.dependencies
     events=Set{String}()
     expected=Set{String}()
@@ -497,6 +501,8 @@ function verify_scoped_prefix(store,state,sources,through;frozen,version=nothing
         decision=read_json(path)
         version=something(version,get(decision,"scoped_use_version",0))
         version in (2,3,4) && get(decision,"scoped_use_version",0)===version || error("Different scoped decision protocol")
+        get(decision,"motion_application_version",0)===application_version ||
+            error("Recovered another applied motion protocol")
         recorded=read_json(store_path(store,"checks",name))
         check=recorded["scoped_settlement"]
         closure=state.intervention_closure
@@ -532,6 +538,7 @@ function verify_scoped_prefix(store,state,sources,through;frozen,version=nothing
             verify_goal_evidence(index,r,decision,recorded,event)
             get(decision,"motion_experiment_version",0)>=2 &&
                 verify_motion_evidence(index,r,decision,recorded,event,expected)
+            application_version==1 && verify_application_evidence(index,r,decision,event,prior,row)
             hasproperty(r.result,:payment) && push!(expected,scoped_payment_key(r.result.payment.request))
         end
         for fact in r.result.facts
@@ -581,6 +588,12 @@ function scoped_verdict(settlement,event)
         !isdisjoint(statuses,("conflict","refuted")) ? :requires_revision :
         "supported" in statuses ? :published : :unresolved
     verdict=(;root,scopes,classification,settlement=semantic_hash(parse_json(JSON.json(settlement))))
+    application=response_field(settlement,:motion_application,nothing)
+    if !isnothing(application)
+        paid=(;control=response_field(application,:control),resolution=response_field(application,:resolution),
+            result=response_field(application,:control_outcome),selected=response_field(application,:selected))
+        verdict=merge(verdict,(;application=paid))
+    end
     request=response_field(settlement,:request,nothing)
     payment=response_field(settlement,:payment,nothing)
     isnothing(request) && isnothing(payment) && return verdict
@@ -595,6 +608,11 @@ end
 # mode. A proof set is not a value for the frozen-evaluation switch.
 function check_scoped_permission(index,record,contracts=get(record,"question_contracts",()))
     uses=record["scoped_uses"]
+    active=get(record,"motion_application_version",0)===1
+    for row in contracts
+        use=get(row,:control_use,nothing)
+        isnothing(use) || check_motion_application(index,use,active)
+    end
     get(record,"scoped_history",NamedTuple[])==scoped_prior_reads(index,uses) ||
         error("Scoped consumer changed before dispatch")
     for c in uses.services

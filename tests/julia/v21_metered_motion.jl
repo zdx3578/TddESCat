@@ -212,7 +212,7 @@ using Test,TddESCat
     @test !isnothing(shadowed.admitted) && isempty(filter(o->!isnothing(phase(o)),extra(6;idx=shadow)))
     admitted=pay(graph,first_paid,samples["r6"])
     @test !isnothing(admitted.admitted)
-    function settle_pair(idx,ticket,response,k;data=samples,observations=groups)
+    function settle_pair(idx,ticket,response,k;data=samples,observations=groups,dispatch=idx)
         knowledge=(dependencies=idx,)
         question=ticket.question
         event=rows["r$k"]
@@ -223,12 +223,13 @@ using Test,TddESCat
             "adopted_proofs"=>[],"action"=>event["action"],"before_ref"=>event["before_ref"],
             "question_contracts"=>[contract],"task_arbitration"=>(choice=(;question),),"effect_declarations"=>[],
             "command_id"=>event["command_ref"])
-        T.check_scoped_permission(idx,block)
+        hasproperty(ticket,:application) && (block["motion_application_version"]=1)
+        T.check_scoped_permission(dispatch,block)
         choice=(;action=event["action"],source=:spatial,question,control=!isnothing(ticket.grant))
         sealed=T.receipt_dispatch_inputs(block,"digest",event["before_ref"],nothing,choice)
         @test !haskey(sealed.decision_record,"question_contracts")
         compact=(;sealed.decision_record,arbitration=(;served=[question],contracts=[contract]))
-        check(t)=T.check_dispatch_permissions(idx,t,event["action"],event["before_ref"])
+        check(t)=T.check_dispatch_permissions(dispatch,t,event["action"],event["before_ref"])
         @test isnothing(check(compact))
         original=T.parse_json(T.JSON.json(block))
         @test isnothing(T.check_motion_ticket(original,compact))
@@ -310,6 +311,88 @@ using Test,TddESCat
     rejected=extra(7;idx=resumed,reader=u->T.eligible_metered_prefix!(masked,u,6,prefix(u,7),resumed))
     @test length(masked)==1 && decide(7,rejected;idx=resumed).choice.action==action(1)
     issued=issue(7,revisit)
+    applying=deepcopy(resumed)
+    function apply_motion(index=applying;origins=groups)
+        T.freeze_motion_application(issued,index,origins,ref->rows[ref],r->samples[r["event_id"]])
+    end
+    application=apply_motion()
+    using_pair=merge(issued,(;application))
+    @test application.separate
+    @test application.preferred=="same_site"
+    @test first(application.rows).sources==["r5","r6"]
+    @test last(application.rows).sources==["r2","r3"]
+    @test !apply_motion(;origins=merge(groups,Dict("r2"=>"g5"))).separate
+    @test_throws ErrorException T.check_motion_application(applying,issued,true)
+    @test_throws ErrorException T.check_motion_application(applying,using_pair,false)
+    @test_throws ErrorException T.check_motion_application(applying,merge(using_pair,(participation=:shared,)),true)
+    @test_throws ErrorException T.check_motion_application(applying,merge(using_pair,
+        (application=merge(application,(preferred="displacement",)),)),true)
+    invalidated=deepcopy(applying)
+    disturbed=deepcopy(samples)
+    last(disturbed["r8"].frames)[8,12]=0x06
+    contrary=pay(invalidated,using_pair,disturbed["r8"])
+    @test contrary.status==:refuted && isnothing(T.active_control_grant(invalidated,issued.scope))
+    rejected=settle_pair(invalidated,using_pair,contrary,8;data=disturbed,dispatch=applying)
+    @test rejected.result.motion_application.control_outcome==:refuted
+    veto=only(f for f in rejected.result.facts if f.purpose=="control")
+    @test veto.id ∉ invalidated.invalid && application.grant in invalidated.invalid
+    @test T.current_scoped_claim(invalidated,veto.scope).status==:refuted
+    @test T.current_scoped_claim(invalidated,veto.scope).against==["g8"]
+    negative_owner=T.scoped_receipt(invalidated,"r8")
+    @test isnothing(T.verify_application_evidence(invalidated,negative_owner,T.parse_json(T.JSON.json(rejected.decision)),
+        rows["r8"],(event=rows["r7"],observation=samples["r7"]),(observation=disturbed["r8"],)))
+    @test all(r->r.eligible && r.status==:refuted,rejected.result.motion_application.results)
+    @test all(r->T.motion_method_read(invalidated,r.scope,8).status==:refuted,application.rows)
+    @test all(r->T.motion_method_read(invalidated,r.scope,7).status==:new,application.rows)
+    combined=merge(groups,Dict("r8"=>"g3"))
+    related=deepcopy(applying)
+    shared_answer=pay(related,using_pair,samples["r8"];g=combined)
+    shared=settle_pair(related,using_pair,shared_answer,8;observations=combined,dispatch=applying)
+    @test !shared.result.motion_application.control_eligible
+    @test map(r->r.eligible,shared.result.motion_application.results)==[true,false]
+    applied_response=pay(applying,using_pair,samples["r8"])
+    applied=settle_pair(applying,using_pair,applied_response,8)
+    paid_application=applied.result.motion_application
+    @test paid_application.control_outcome==:supported && paid_application.control_eligible
+    @test paid_application.resolution==closure.result.motion_payment.id
+    @test length(applied.result.facts)==3
+    @test all(r->r.eligible && r.status==:supported,paid_application.results)
+    @test paid_application.selected==first(paid_application.results).id
+    @test T.scoped_verdict(applied.result,rows["r8"]).application.control==paid_application.control
+    @test all(r->r.prediction==paid_application.actual,application.rows)
+    @test all(r->T.motion_method_read(applying,r.scope,8).groups==1,application.rows)
+    # A later result cannot change an earlier frozen recommendation.
+    @test apply_motion(applying)==application
+    @test isnothing(T.check_motion_application(applying,using_pair,true))
+    later(idx)=[merge(r,(prior=T.motion_method_read(idx,r.scope,8),)) for r in application.rows]
+    @test T.preferred_motion_method(later(applying))=="same_site"
+    applied_graph=T.unpack_cognition(T.parse_json(T.JSON.json(T.pack_cognition(applying))))
+    motion_owner=T.scoped_receipt(applied_graph,"r8")
+    reverify()=T.verify_application_evidence(applied_graph,motion_owner,T.parse_json(T.JSON.json(applied.decision)),
+        rows["r8"],(event=rows["r7"],observation=samples["r7"]),(observation=samples["r8"],))
+    @test isnothing(reverify())
+    for key in (application.grant,paid_application.resolution)
+        cut=deepcopy(applied_graph)
+        T.invalidate_dependents!(cut,[key])
+        @test paid_application.control in cut.invalid
+        @test all(r->r.id ∉ cut.invalid,paid_application.results)
+    end
+    for i in 1:2
+        without=deepcopy(applied_graph)
+        T.invalidate_dependents!(without,[paid_application.results[i].id])
+        @test (paid_application.control in without.invalid)==(i==1)
+        @test paid_application.results[3-i].id ∉ without.invalid
+    end
+    first_source=first(application.rows[1].sources)
+    cut=deepcopy(applied_graph)
+    T.invalidate_dependents!(cut,[first_source])
+    @test paid_application.results[1].id in cut.invalid
+    @test paid_application.results[2].id ∉ cut.invalid
+    @test T.motion_method_read(cut,application.rows[1].scope,8).groups==0
+    @test T.motion_method_read(cut,application.rows[2].scope,8).groups==1
+    @test T.preferred_motion_method(later(cut))=="displacement"
+    T.invalidate_dependents!(applied_graph,[issued.definition.target.meter_motion.binding.calibrated_at])
+    @test all(r->r.id in applied_graph.invalid,paid_application.results)
     effect=pay(resumed,issued,samples["r8"])
     @test effect.status==:supported && effect.grant==admitted.admitted
     consumed=settle_pair(resumed,issued,effect,8)
@@ -347,7 +430,7 @@ using Test,TddESCat
         raw=Dict(ref=>(;obs.game_id,obs.guid,obs.levels_completed,obs.state,obs.available_actions,obs.full_reset,
             action_input=obs.action,frame=[[collect(row) for row in eachrow(f)] for f in obs.frames]) for (ref,obs) in samples)
         T.atomic_json(ENV["TDDE_MOTION_EXPERIMENT"],(;rows,raw,admitted,returned,effect,masked,groups,reset_event,interrupted,
-            stages=[waiting,closure,consumed],
+            stages=[waiting,closure,consumed],applied,using_pair,rejected,shared,
             choices=[outbound.choice,back.choice,revisit.choice],payments=[first_paid,return_paid,issued]))
     end
 end

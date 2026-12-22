@@ -19,6 +19,31 @@ class TestRoleWithdrawal(unittest.TestCase):
         cls.paths = roles[cls.case["name"]]
         cls.motion = data["motion"]
 
+    @unittest.skipUnless(os.environ.get("TDDE_APPLICATION_REPORT"), "Needs the unissued motion replay")
+    def test_original_unissued_forecasts_are_reconstructed_without_later_receipts(self):
+        from scripts.v21_motion_applications import forecasts
+        from scripts.v21_scoped_claims import ScopedAudit
+
+        source = json.loads(Path(os.environ["TDDE_WITHDRAWAL_REPORT"]).read_bytes())
+        report = json.loads(Path(os.environ["TDDE_APPLICATION_REPORT"]).read_bytes())
+        use, = [c["control_use"] for c in self.decision["question_contracts"]
+                if (c.get("control_use") or {}).get("return_receipt")]
+        actual = forecasts(ScopedAudit(), use, self.groups, self.receipts.__getitem__)
+        for key in ("head", "seal", "before"):
+            self.assertEqual(source[key], report[key])
+        self.assertEqual(report["issued"], 0)
+        self.assertEqual(actual, report["application"])
+        self.assertTrue(actual["separate"])
+        self.assertEqual(len({g for row in actual["rows"] for g in row["origins"]}), 4)
+        self.assertTrue(all(r["prediction"] == self.motion["baseline"]["prediction"]["frame"]
+                            for r in actual["rows"]))
+        changed = self.groups.copy()
+        for ref in use["replication"]["witnesses"]:
+            if ref != use["grant"]["event"]:
+                changed[ref] = changed[use["grant"]["event"]]
+        shared = forecasts(ScopedAudit(), use, changed, self.receipts.__getitem__)
+        self.assertFalse(shared["separate"])
+
     def test_role_sources_must_be_disjoint(self):
         a, b = check_role(self.case, self.paths, self.groups, self.receipts)
         self.assertTrue(a and b and set(a).isdisjoint(b))

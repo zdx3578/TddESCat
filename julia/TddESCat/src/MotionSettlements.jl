@@ -156,6 +156,8 @@ function check_motion_ticket(record,ticket)
     version=get(record,"motion_experiment_version",0)
     version===get(ticket.decision_record,"motion_experiment_version",0) ||
         error("Return experiment protocol changed in storage")
+    get(record,"motion_application_version",0)===get(ticket.decision_record,"motion_application_version",0) ||
+        error("Motion application protocol changed in storage")
     version>=2 || return
     # Compare the original command's exact reader and payment to its one
     # contract owner. Do not copy all contracts into the compact decision.
@@ -167,7 +169,7 @@ function check_motion_ticket(record,ticket)
             receipt=response_field(use,:return_receipt,nothing)
             isnothing(receipt) && continue
             push!(result,(question=response_field(row,:question),scope=response_field(use,:scope),
-                grant=response_field(use,:grant),receipt))
+                grant=response_field(use,:grant),receipt,application=response_field(use,:application,nothing)))
         end
         return result
     end

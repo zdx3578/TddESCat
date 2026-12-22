@@ -1536,6 +1536,9 @@ function cognitive_run_protocol(session,frozen)
     experiment=get(session,"motion_experiment_version",0)
     experiment isa Int && (experiment==0 || experiment in (1,2) && motion==1) || error("Unknown return experiment protocol")
     experiment>0 && (fields=merge(fields,(motion_experiment_version=experiment,)))
+    application=get(session,"motion_application_version",0)
+    application===0 || (application===1 && !frozen && experiment==2) || error("Unknown applied motion protocol")
+    application>0 && (fields=merge(fields,(motion_application_version=application,)))
     routes=get(session,"source_route_version",0)
     routes===0 || (routes===1 && !frozen && experiment==2) || error("Unknown proposal comparison protocol")
     routes>0 && (fields=merge(fields,(source_route_version=routes,)))
@@ -1600,6 +1603,8 @@ function checked_recovery_protocol(session,run,frozen)
         get(session,"unified_cognition_version",nothing)===1 || error("Missing unified cognition session")
     end
     expected=cognitive_run_protocol(session,frozen)
+    get(run,:motion_application_version,0)===get(expected,:motion_application_version,0) ||
+        error("Missing or changed applied motion protocol")
     for (field,value) in pairs(expected)
         get(run,field,nothing)===value || error("Missing or changed checkpoint protocol: $field")
     end
@@ -1650,7 +1655,8 @@ function recover_session_watermarks!(store,sources,config,session,frozen)
     verify_cognitive_decision(store,ticket;verify_storage=true)
     entry = only(s for s in sources if s.event["event_id"] == saved.manifest["event"])
     if get(protocol,:scoped_use_version,0)>=2
-        verify_scoped_prefix(store,state,sources,entry.event["sequence"];frozen,version=protocol.scoped_use_version)
+        verify_scoped_prefix(store,state,sources,entry.event["sequence"];frozen,version=protocol.scoped_use_version,
+            application_version=get(protocol,:motion_application_version,0))
         if !isnothing(ticket) && ticket.kind!=:reset
             record=ticket.decision_record
             get(record,"scoped_use_version",0)==protocol.scoped_use_version || error("Missing scoped ticket")
@@ -1660,6 +1666,8 @@ function recover_session_watermarks!(store,sources,config,session,frozen)
                 error("Missing probability ticket")
             get(record,"motion_experiment_version",0)===get(protocol,:motion_experiment_version,0) ||
                 error("Missing return experiment ticket")
+            get(record,"motion_application_version",0)===get(protocol,:motion_application_version,0) ||
+                error("Missing applied motion ticket")
             get(record,"source_route_version",0)===get(protocol,:source_route_version,0) ||
                 error("Missing proposal comparison ticket")
             get(record,"regulation_experiment_version",0)===get(protocol,:regulation_experiment_version,0) ||

@@ -118,7 +118,7 @@ function replicated_spatial_transition(use,read_event,read_obs)
         reads=String[r["event_id"] for r in ordinary],witnesses,delta)
 end
 
-function freeze_spatial_replications!(uses,store)
+function freeze_spatial_replications!(uses,store;application=nothing)
     events=Dict{String,Any}()
     observations=Dict{String,PublicObservation}()
     read_event(ref)=get!(()->experiment_event(store,ref),events,ref)
@@ -128,7 +128,12 @@ function freeze_spatial_replications!(uses,store)
         basis=spatial_replication_basis(use,read_event,read_obs)
         extended=merge(use,(;replication_basis=basis))
         replication=replicated_spatial_transition(extended,read_event,read_obs)
-        uses[key]=merge(extended,(;replication))
+        frozen=merge(extended,(;replication))
+        if !isnothing(application) && motion_application_use(frozen)
+            binding=freeze_motion_application(frozen,application.index,application.groups,read_event,read_obs)
+            frozen=merge(frozen,(application=binding,))
+        end
+        uses[key]=frozen
     end
 end
 

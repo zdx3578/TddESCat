@@ -1,0 +1,288 @@
+# Two public readings of a paid, reversible displacement. The authorization
+# still requires the entire contiguous prefix (including negative cases).
+# Neither prediction is an alternative way to acquire control.
+motion_forecast_scope(scope,method)=semantic_hash(["metered-frame",method,scope])
+
+function motion_method_read(index,scope,cutoff)
+    entry=get(index.owners,scoped_claim_key(scope),nothing)
+    fresh=(;status=:new,groups=0,history=nothing)
+    isnothing(entry) && return fresh
+    previous=NamedTuple[]
+    for id in entry.origin.facts
+        fact=index.owners[id].origin.fact
+        fact.sequence<=cutoff || continue
+        fact.scope==scope && fact.purpose=="motion_prediction" || error("Foreign motion method reading")
+        id in index.invalid || push!(previous,fact)
+    end
+    isempty(previous) && return fresh
+    result=reduce_scoped_facts(previous)
+    return (;result.status,groups=length(result.support),history=semantic_hash(merge(result,(status=string(result.status),))))
+end
+
+function preferred_motion_method(rows)
+    ready=filter(r->r.prior.status in (:new,:supported),rows)
+    return isempty(ready) ? nothing : argmax(r->r.prior.groups,ready).method
+end
+
+function motion_pair(ref,read_event,read_obs,groups)
+    event=read_event(ref)
+    previous=event["before_ref"]
+    sources=[previous,ref]
+    origins=[confirmation_group(groups,r) for r in sources]
+    before,after=read_obs(read_event(previous)),read_obs(event)
+    return (;before,after,sources,origins)
+end
+
+function freeze_motion_application(use,index,groups,read_event,read_obs)
+    payment=use.return_receipt
+    grant=use.grant
+    d=use.definition
+    t=d.target
+    m=t.meter_motion
+    p=use.replication
+    # A stale detached grant, an unpaid inverse, and a second service of
+    # the same command are never primary applications.
+    use.participation==:dispatch && grant==active_control_grant(index,use.scope) &&
+        !isnothing(grant) && payment==motion_return_read(index,grant) &&
+        !isnothing(p) && !isnothing(replicated_motion_sources(use)) &&
+        grant.event in p.witnesses && isdisjoint(use.replication_basis,index.invalid) ||
+        error("Cannot issue an unbacked motion application")
+    now=read_obs(read_event(use.before_ref))
+    frame=last(now.frames)
+    value=read_meter(frame,m.binding)
+    same=motion_pair(grant.event,read_event,read_obs,groups)
+    start,finish=t.binding.point,t.destination
+    has_site=locate_role(last(same.before.frames),t.role)==start &&
+        locate_role(last(same.after.frames),t.role)==finish &&
+        metered_scene(same.before,m.binding)==d.context.scene==metered_scene(now,m.binding)
+    has_site && !isnothing(value) && value>m.cost>0 || error("Changed original motion input")
+    # Prefer a displaced trial whose endpoints belong to different
+    # confirmation groups, both outside the original two groups if
+    # available. A shared example is retained with an explicit weaker label.
+    away=nothing
+    separate=false
+    for ref in Iterators.reverse(p.witnesses)
+        ref==grant.event && continue
+        pair=motion_pair(ref,read_event,read_obs,groups)
+        locate_role(last(pair.before.frames),t.role)==start && continue
+        isnothing(away) && (away=pair)
+        if nothing ∉ same.origins && nothing ∉ pair.origins && allunique(same.origins) &&
+                allunique(pair.origins) && isdisjoint(same.origins,pair.origins)
+            separate=true
+            away=pair
+            break
+        end
+    end
+    isnothing(away) && error("Lost the displaced motion example")
+    common=sort!(unique!([m.binding.face.source,m.binding.calibrated_at,use.before_ref]))
+    rows=NamedTuple[]
+    for (method,pair) in (("same_site",same),("displacement",away))
+        a=last(pair.before.frames)
+        b=only(pair.after.frames)
+        x,y=locate_role(a,t.role),locate_role(b,t.role)
+        debit=read_meter(a,m.binding)-read_meter(b,m.binding)
+        delta=y .- x
+        debit==m.cost && delta==finish .- start && pair.after.action==d.action ||
+            error("Witness disagrees with the frozen motion")
+        candidate=if method=="same_site"
+            # Repaint the full strip in a previously observed successor.
+            image=copy(b)
+            render_meter!(image,m.binding,value-debit) || error("Unrenderable successor")
+            image
+        else
+            # Only the displaced example supplies the offset. Read the
+            # destination background and write the mover in the current scene.
+            projected=projected_motion_frame(frame,t.role,start,start .+ delta,(;m.binding,cost=debit))
+            isnothing(projected) && error("Unbound destination")
+            projected.frame
+        end
+        scope=motion_forecast_scope(use.scope,method)
+        prior=motion_method_read(index,scope,use.cutoff)
+        prediction=content_hash(vec(candidate))
+        evidence=(;method,scope,pair.sources,pair.origins,from=x,to=y,debit,prediction)
+        proof=semantic_hash([common,evidence,value])
+        push!(rows,(;evidence...,proof,prior))
+    end
+    rows[1].prediction==rows[2].prediction || error("Motion forecasts disagree")
+    # Do not suppress a conflicting result. It remains available to audit
+    # the method but cannot act as a positive recommendation.
+    preferred=preferred_motion_method(rows)
+    return (;version=1,use.question,use.scope,use.before_ref,grant=grant.id,payment,common,input=value,
+        expected=value-m.cost,separate,rows,preferred)
+end
+
+function motion_application_use(use)
+    !isnothing(use) && hasproperty(use,:return_receipt) && use.participation==:dispatch
+end
+
+function check_motion_application(index,use,active)
+    hasproperty(use,:application)==(active && motion_application_use(use)) ||
+        error("Missing or unissued motion application")
+    hasproperty(use,:application) || return
+    a=use.application
+    t=use.definition.target
+    p=use.replication
+    !isnothing(use.grant) && a.version===1 && a.question==use.question && a.scope==use.scope &&
+        a.before_ref==use.before_ref && a.grant==use.grant.id &&
+        a.payment==use.return_receipt && a.expected==a.input-t.meter_motion.cost>0 &&
+        a.common==sort!(unique!([t.meter_motion.binding.face.source,t.meter_motion.binding.calibrated_at,use.before_ref])) &&
+        length(a.rows)==2 && a.rows[1].method=="same_site" && a.rows[2].method=="displacement" &&
+        last(a.rows[1].sources)==use.grant.event && a.rows[1].prediction==a.rows[2].prediction &&
+        !isnothing(p) && isdisjoint(use.replication_basis,index.invalid) ||
+        error("Substituted applied motion or invalidated source")
+    origins=[a.rows[1].origins;a.rows[2].origins]
+    a.separate==(nothing ∉ origins && length(origins)==4 && allunique(origins)) ||
+        error("Changed confirmation groups of the competing predictions")
+    for row in a.rows
+        pos=findfirst(==(last(row.sources)),p.reads)
+        scope=motion_forecast_scope(use.scope,row.method)
+        !isnothing(pos) && pos>1 && p.reads[pos-1:pos]==row.sources &&
+            last(row.sources) in p.witnesses && row.scope==scope &&
+            row.debit==t.meter_motion.cost && row.to .- row.from==p.delta &&
+            (row.method=="same_site")== (row.from==t.binding.point) &&
+            row.proof==semantic_hash([a.common,Base.structdiff(row,(proof=nothing,prior=nothing)),a.input]) &&
+            row.proof ∉ index.invalid && row.prior==motion_method_read(index,scope,use.cutoff) ||
+            error("Changed motion forecast proof or reader")
+    end
+    a.preferred==preferred_motion_method(a.rows) ||
+        error("Changed motion method preference")
+    return
+end
+
+# Bind the paid control service to the actual permission and its payment.
+# Forecast facts instead depend on the calibration, input and one raw pair.
+# A later withdrawal must not erase a correctly predicted public screen.
+function scoped_application!(work,contracts,event,root,groups,before,after)
+    candidates=[u for c in contracts for u in (get(c,:control_use,nothing),) if motion_application_use(u)]
+    isempty(candidates) && return (;)
+    u=only(candidates)
+    a=u.application
+    payment=u.return_receipt
+    ref=event["event_id"]
+    scope=control_service_scope(u.question,u.scope)
+    reader=findonly_motion_control(work,ref,scope,u.question)
+    control=work[reader].fact
+    proof=semantic_hash([u.grant.id,root,u.question])
+    control.proof==proof && control.id==scoped_fact_key(ref,semantic_hash([proof,scope])) &&
+        a.question==u.question && a.payment==payment && a.grant==payment.grant==u.grant.id &&
+        a.before_ref==event["before_ref"]==u.before_ref && a.scope==u.scope &&
+        event["action"]==u.definition.action ||
+        error("Applied reader lost the original control or predecessor")
+    t=u.definition.target
+    m=t.meter_motion
+    raw=last(before.frames)
+    read_meter(raw,m.binding)==a.input && control_input_context(u.definition,before)==u.definition.context ||
+        error("Motion application used another input")
+    frame=last(after.frames)
+    observed=read_meter(frame,m.binding)
+    actual=content_hash(vec(frame))
+    interrupted=receipt_query_boundary(before,after).history!=:continuous || after.state!="NOT_FINISHED"
+    unread=length(after.frames)!=1 || isnothing(observed)
+    stable=sort(before.available_actions)==sort(after.available_actions) && size(frame)==size(raw)
+    results=NamedTuple[]
+    for r in a.rows
+        status=interrupted ? :interrupted : unread ? :unread :
+            stable && r.prediction==actual && observed==a.expected ? :supported : :refuted
+        sources=sort!(unique!([a.common;r.sources]))
+        # The initial full meter face may come from RESET. It is required
+        # by the proof, but is not itself an intervention or a vote.
+        ordinary=filter(!=(u.replication.boundary),sources)
+        group=confirmation_group(groups,ref)
+        eligible=status in (:supported,:refuted) && outside_confirmation_sources(groups,ref,ordinary)
+        id=scoped_fact_key(ref,semantic_hash([root,u.question,r.scope,r.proof]))
+        fact=(;id,event=ref,sequence=event["sequence"],r.scope,r.proof,question=u.question,
+            purpose="motion_prediction",reader=r.method,group,eligible,outcome=status)
+        reads=sort!(unique!([sources;ref;r.proof]))
+        push!(work,(;fact,reads))
+        push!(results,(;id,r.method,r.scope,status,eligible))
+    end
+    selected=nothing
+    # A negative result can retire the grant before the receipt is written.
+    # Bind the veto to the paid inputs and the sealed promise. Retiring that
+    # permission must never destroy the evidence that caused its retirement.
+    links=application_reads(control.outcome,a.before_ref,a.grant,payment)
+    if !isnothing(a.preferred)
+        consumed=only(r for r in results if r.method==a.preferred)
+        control.outcome==:supported && consumed.status!=:supported &&
+            error("A supported control disagrees with its pre-action forecast")
+        selected=consumed.id
+        control.outcome==:supported && push!(links,selected)
+    end
+    union!(work[reader].reads,links)
+    sort!(work[reader].reads)
+    application=(;a.question,a.scope,a.grant,payment.request,payment.resolution,a.before_ref,event=ref,
+        control=control.id,control_outcome=control.outcome,control_eligible=control.eligible,
+        a.input,a.expected,observed,actual,a.separate,results,selected)
+    return (;motion_application=application)
+end
+
+function application_reads(outcome,before,grant,paid)
+    outcome==:supported && return [before,grant,paid.request,paid.resolution,motion_return_key(grant)]
+    return [before,paid.previous,paid.event]
+end
+
+function findonly_motion_control(work,ref,scope,reader)
+    return only(i for (i,w) in pairs(work) if w.fact.purpose=="control" && w.fact.scope==scope &&
+        w.fact.reader==reader && w.fact.event==ref)
+end
+
+# Recovery reads the paid facts, even for an authority retired by a later
+# result. Requiring a currently active grant would lose the counterexample.
+function verify_application_evidence(index,entry,decision,event,previous,current)
+    expected=Any[]
+    for c in get(decision,"question_contracts",())
+        u=get(c,"control_use",nothing)
+        isnothing(u) && continue
+        primary=haskey(u,"return_receipt") && u["participation"]=="dispatch"
+        haskey(u,"application")==primary || error("Motion application changed owner")
+        primary && push!(expected,u)
+    end
+    a=get(entry.result,:motion_application,nothing)
+    forecasts=[f for f in entry.result.facts if f.purpose=="motion_prediction"]
+    if isempty(expected)
+        isnothing(a) && isempty(forecasts) || error("Unissued motion application")
+        return
+    end
+    u=only(expected)
+    frozen=u["application"]
+    paid=u["return_receipt"]
+    !isnothing(a) && !isnothing(previous) && length(forecasts)==length(a.results)==length(frozen["rows"])==2 &&
+        u["question"]==a.question==frozen["question"] && u["scope"]==a.scope==frozen["scope"] &&
+        u["grant"]["id"]==a.grant==frozen["grant"]==paid["grant"] && paid==frozen["payment"] &&
+        a.resolution==paid["resolution"] && a.request==paid["request"] &&
+        a.before_ref==event["before_ref"]==previous.event["event_id"]==u["before_ref"]==frozen["before_ref"] &&
+        a.event==event["event_id"] && a.actual==content_hash(vec(last(current.observation.frames))) &&
+        a.input==frozen["input"] && a.expected==frozen["expected"] && a.separate==frozen["separate"] ||
+        error("Motion application lost its original result or reader")
+    receipt=index.owners[motion_return_key(a.grant)].origin.payment
+    receipt.id==a.resolution && receipt.request==a.request && receipt.grant==a.grant &&
+        receipt.event==paid["event"] && receipt.previous==paid["previous"] && receipt.scope==paid["scope"] &&
+        receipt.outcome==:supported || error("Changed restoration proof")
+    control=only(f for f in entry.result.facts if f.id==a.control)
+    scope=control_service_scope(a.question,a.scope)
+    proof=semantic_hash([a.grant,entry.root,a.question])
+    links=[a.event,receipt.previous,proof]
+    if a.control_outcome==:supported
+        append!(links,[a.before_ref,a.grant,a.request,a.resolution,motion_return_key(a.grant)])
+        isnothing(a.selected) || push!(links,a.selected)
+    else
+        append!(links,[a.before_ref,receipt.event])
+    end
+    control.purpose=="control" && control.reader==a.question && control.proof==proof && control.scope==scope &&
+        control.event==a.event && control.outcome==a.control_outcome && control.eligible==a.control_eligible &&
+        control.id==scoped_fact_key(a.event,semantic_hash([proof,scope])) &&
+        index.owners[a.control].reads==sort!(unique!(links)) || error("Control lost its applied permission")
+    for (f,r,p) in zip(forecasts,a.results,frozen["rows"])
+        reads=sort!(unique!([String.(frozen["common"]);String.(p["sources"]);a.event;f.proof]))
+        f.reader==r.method==p["method"] && f.scope==r.scope==p["scope"] &&
+            f.proof==p["proof"] && f.event==a.event && f.question==a.question &&
+            f.id==r.id==scoped_fact_key(a.event,semantic_hash([entry.root,a.question,f.scope,f.proof])) &&
+            f.outcome==r.status && f.eligible==r.eligible &&
+            f.proof==semantic_hash([frozen["common"],filter(kv->first(kv) ∉ ("proof","prior"),p),a.input]) &&
+            index.owners[r.id].reads==reads || error("Restored forecast has another witness")
+    end
+    preferred=frozen["preferred"]
+    a.selected==(isnothing(preferred) ? nothing : only(r.id for r in a.results if r.method==preferred)) ||
+        error("Changed the method selected before dispatch")
+    return
+end
