@@ -61,3 +61,54 @@ class RecheckBoundary(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "configuration"):
             self.read()
         self.assertEqual(origin.call_count, 3)
+
+    def test_exact_option_domain_at_both_ends_of_a_launch(self):
+        from scripts.v18_public_pair import check_diagnostic_overrides
+
+        for key in ("withhold_motion_priority_sequence", "withhold_regulation_sequence",
+                    "withhold_motion_grant_sequence", "withdraw_click_sequence"):
+            selected = {key: 23}
+            live = dict(selected, max_ordinary_actions=24)
+            check_diagnostic_overrides(selected, live)
+            for bad in ({}, {key: True}, {key: -1}, {key: 0}, {key: 2**63}, {key: 22}):
+                with self.assertRaises(ValueError):
+                    check_diagnostic_overrides(bad, live)
+            for changed in (dict(live, frozen_evaluation=True), dict(live, withdraw_scoped_use="other")):
+                with self.assertRaises(ValueError):
+                    check_diagnostic_overrides(selected, changed)
+            with self.assertRaises(ValueError):
+                check_diagnostic_overrides({key: 1}, {key: True})
+        with self.assertRaises(ValueError):
+            check_diagnostic_overrides({"unknown": 23}, {"unknown": 23})
+
+    @patch("scripts.v18_public_pair.bounded_origin")
+    @patch("scripts.v14_public_validation.same_public_projection", return_value=True)
+    def test_refused_option_requires_exact_original_verdict_and_all_audit_values(self, match, origin):
+        audit = dict(game_id="unit", receipt_hashes=[dict(ref="original")], ordinary_actions=5,
+                     confirmations=dict(paid=[1, 2]))
+        original = dict(self.original, v18_origin=dict(status="unverified", error="ValueError",
+                                                     detail="Unexpected diagnostic override"),
+                        effective_template_match=True, independent_verification=audit)
+        recomputed = dict(audit, confirmations=dict(paid=(1, 2)))
+        origin.return_value = self.origin
+
+        def read(prior=original, current=recomputed):
+            return repeat_failed_audit(self.root, self.identity, prior, self.root, current, self.template)
+
+        for key in ("withhold_motion_priority_sequence", "withhold_regulation_sequence"):
+            self.identity["diagnostic_overrides"] = {key: 4}
+            self.assertTrue(read()["budget_completed_or_won"])
+            self.assertFalse(original["budget_completed_or_won"])
+            for prior in (dict(original, budget_completed_or_won=True), dict(original, effective_template_match=False),
+                          dict(original, v18_origin=dict(original["v18_origin"], detail="another error"))):
+                with self.assertRaisesRegex(ValueError, "original audit_game"):
+                    read(prior)
+            for forged in (dict(audit, receipt_hashes=[]), dict(audit, confirmations=dict(paid=[True, 2])),
+                           dict(audit, extra=1), dict(audit, game_id="new")):
+                with self.assertRaisesRegex(ValueError, "original action audit"):
+                    read(current=forged)
+        self.identity["diagnostic_overrides"] = {"withdraw_click_sequence": 4}
+        with self.assertRaisesRegex(ValueError, "original audit_game"):
+            read()
+        self.assertEqual(match.call_count, 2)
+        self.assertEqual(origin.call_count, 2)

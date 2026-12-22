@@ -85,6 +85,28 @@ def remaining_budget(total, earlier, selected):
     return total - earlier
 
 
+def check_diagnostic_overrides(overrides, actual):
+    """Use the same closed set of options at template projection and launch verification."""
+    from scripts.v21_metered_motion import EXCLUSIONS, MASK, PRIORITY_MASK
+    from scripts.v21_scoped_claims import valid_withdrawal
+
+    if type(overrides) is not dict:
+        raise ValueError("Invalid diagnostic overrides")
+    selected = EXCLUSIONS.intersection(overrides)
+    if len(selected) > 1 or EXCLUSIONS.intersection(actual) != selected:
+        raise ValueError("Mixed or unrecorded diagnostic intervention")
+    active = not actual.get("frozen_evaluation")
+    numbered = ("withdraw_click_sequence", "withhold_regulation_sequence", MASK, PRIORITY_MASK)
+    for key, value in overrides.items():
+        if (not ((key == "julia_opt_level" and type(value) is int and value in range(4))
+                 or (key == "julia_trace_compile" and value is True)
+                 or (key == "measure_origin_prices" and active and value is True)
+                 or (key in numbered and active and type(value) is int and 0 < value < 2**63)
+                 or (key == "withdraw_scoped_use" and active and valid_withdrawal(value)))
+                or type(actual.get(key)) is not type(value) or actual[key] != value):
+            raise ValueError("Unexpected diagnostic override")
+
+
 def bounded_origin(directory, identity, report, audited):
     """Use each launch's own source pins and private seal, never the current solver build."""
     run = report["environment_run"]
@@ -101,23 +123,8 @@ def bounded_origin(directory, identity, report, audited):
     official = installed_source(dict(pin, toolkit=source["toolkit"], engine=source["engine"]), game)
     profile = attempt_profile(case, public, game, budget, remaining)
     overrides = identity.get("diagnostic_overrides", {})
-    if type(overrides) is not dict:
-        raise ValueError("Invalid diagnostic overrides")
-    if overrides:
-        from scripts.v21_scoped_claims import valid_withdrawal
-        from scripts.v21_metered_motion import EXCLUSIONS, MASK
-        if len(EXCLUSIONS.intersection(overrides)) > 1:
-            raise ValueError("More than one intervention")
-        actual = tomllib.loads(read_public_file(public, "agent.toml")[0].decode())["execution"]
-        for key, value in overrides.items():
-            if (not ((key == "julia_opt_level" and type(value) is int and value in range(4))
-                     or (key == "julia_trace_compile" and value is True)
-                     or (key == "measure_origin_prices" and value is True and not actual.get("frozen_evaluation"))
-                     or (key in ("withdraw_click_sequence", MASK) and type(value) is int and 0 < value < 2**63
-                         and not actual.get("frozen_evaluation"))
-                     or (key == "withdraw_scoped_use" and valid_withdrawal(value)))
-                    or type(actual.get(key)) is not type(value) or actual[key] != value):
-                raise ValueError("Unexpected diagnostic override")
+    actual = tomllib.loads(read_public_file(public, "agent.toml")[0].decode())["execution"]
+    check_diagnostic_overrides(overrides, actual)
     original_run = json.loads(read_public_file(public, "generalization.json")[0])
     if (any(run.get(k) != v for k, v in original_run.items())
             or run.get("budget_ordinary_actions") != remaining

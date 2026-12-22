@@ -14815,30 +14815,16 @@ def same_public_projection(template, public, game, *, ordinary_cap=None, diagnos
     expected = tomllib.loads(template.read_text())
     live = tomllib.loads((public / "agent.toml").read_text())
     if diagnostic_overrides:
-        from scripts.v21_scoped_claims import valid_withdrawal
-        from scripts.v21_metered_motion import EXCLUSIONS, MASK, PRIORITY_MASK
-        if len(EXCLUSIONS.intersection(diagnostic_overrides.keys() | expected["execution"].keys())) > 1:
-            return False
+        from scripts.v18_public_pair import check_diagnostic_overrides
         if type(ordinary_cap) is not int or ordinary_cap <= 0:
             return False
-        for key, value in diagnostic_overrides.items():
-            if key in expected["execution"] or type(live["execution"].get(key)) is not type(value):
-                return False
-            if key == "julia_opt_level" and type(value) is int and value in range(4):
-                expected["execution"][key] = value
-            elif (key in ("withdraw_click_sequence", "withhold_regulation_sequence", MASK, PRIORITY_MASK) and type(value) is int and 0 < value < 2**63
-                  and not expected["execution"].get("frozen_evaluation")):
-                expected["execution"][key] = value
-            elif (key == "withdraw_scoped_use" and valid_withdrawal(value)
-                  and not expected["execution"].get("frozen_evaluation")):
-                expected["execution"][key] = value
-            elif (key == "measure_origin_prices" and value is True
-                  and not expected["execution"].get("frozen_evaluation")):
-                expected["execution"][key] = value
-            elif key == "julia_trace_compile" and value is True:
-                expected["execution"][key] = value
-            else:
-                return False
+        try:
+            check_diagnostic_overrides(diagnostic_overrides, live["execution"])
+        except ValueError:
+            return False
+        if diagnostic_overrides.keys() & expected["execution"].keys():
+            return False
+        expected["execution"].update(diagnostic_overrides)
     if ordinary_cap is not None:
         expected["execution"]["max_ordinary_actions"] = ordinary_cap
     # The supervisor allocates a new local port, game ID and absolute binary paths for each cold session.
@@ -14964,12 +14950,32 @@ def repeat_failed_audit(root, identity, result, public, audited, template):
     """
     from scripts.v18_public_pair import bounded_origin
 
+    from scripts.v21_metered_motion import PRIORITY_MASK
+
     prior = result.get("independent_verification")
-    if (not isinstance(prior, dict) or set(prior) != {"error", "detail"}
-            or result.get("v18_origin") != dict(status="unverified", stage="audit_game", **prior)
-            or result.get("budget_completed_or_won") is not False or "effective_template_match" in result
+    overrides = identity.get("diagnostic_overrides")
+    failed_reader = (isinstance(prior, dict) and set(prior) == {"error", "detail"}
+                     and result.get("v18_origin") == dict(status="unverified", stage="audit_game", **prior)
+                     and "effective_template_match" not in result)
+    # The original finalizer omitted these two options despite validating the
+    # template. Only this precise failure can be re-read after a full audit.
+    failed_option = (type(overrides) is dict and (PRIORITY_MASK in overrides or "withhold_regulation_sequence" in overrides)
+                     and result.get("effective_template_match") is True
+                     and result.get("v18_origin") == dict(status="unverified", error="ValueError",
+                                                        detail="Unexpected diagnostic override"))
+    if (not (failed_reader or failed_option) or result.get("budget_completed_or_won") is not False
             or "error" in audited):
-        raise ValueError("Expected an original audit_game exception, with no prior certification")
+        raise ValueError("Expected an original audit_game or diagnostic option exception, with no prior certification")
+    if failed_option:
+        if (not isinstance(prior, dict) or not {"game_id", "ordinary_actions", "receipt_hashes"} <= prior.keys()
+                or prior.keys() != audited.keys()):
+            raise ValueError("Missing original action audit")
+        # Compare the JSON wire values one top-level field at a time. Python
+        # tuple/list differences disappear on the wire, booleans and integers do not.
+        for key, value in prior.items():
+            observed = json.loads(json.dumps(audited[key], allow_nan=False))
+            if json.dumps(value, sort_keys=True, allow_nan=False) != json.dumps(observed, sort_keys=True):
+                raise ValueError("Changed original action audit field " + key)
     if (sha256_file(template) != identity["agent_template"]
             or not same_public_projection(template, public, identity["game"],
                                           ordinary_cap=result["environment_run"]["budget_ordinary_actions"],
@@ -15005,7 +15011,8 @@ def checked_capture(directory, *, reaudit_template=None):
             raise ValueError("Original report changed during recheck")
         capture["summary"]["independent_recheck"] = dict(original_report_sha256=original_hash,
             original_origin=old["v18_origin"], original_completed=old["budget_completed_or_won"],
-            verifier_sha256=sha256_file(Path(__file__)), reader_sha256=sha256_file(
+            verifier_sha256=sha256_file(Path(__file__)), origin_verifier_sha256=sha256_file(
+                Path(__file__).with_name("v18_public_pair.py")), reader_sha256=sha256_file(
                 Path(__file__).resolve().parents[1] / "tests/bench/v14_computation_process.py"))
     capture["confirmed_origins"] = origins
     return capture
@@ -15192,7 +15199,7 @@ def main():
     verify.add_argument("--v19-report", type=Path,
                         help="Also produce the compact V19 report from the same independent window read")
     verify.add_argument("--reaudit-template", type=Path,
-                        help="Recheck an audit_game exception against the exact original agent template")
+                        help="Recheck an audit or diagnostic option exception against the exact original agent template")
     verify.add_argument("--recheck-context", action="store_true",
                         help="Recompute refuted context predictions and their repairs on the original public rows")
     verify.add_argument("--recheck-categories", action="store_true",

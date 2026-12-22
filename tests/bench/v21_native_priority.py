@@ -224,8 +224,12 @@ def main():
     for role in ROLES:
         parser.add_argument("--" + role, type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--reaudit-masked-template", type=Path,
+                        help="Reopen the masked launch with the exact original template and record both verdicts")
     args = parser.parse_args()
-    runs = {role: capture(getattr(args, role), role, args.grant, priority=Trial(args.service)) for role in ROLES}
+    runs = {role: capture(getattr(args, role), role, args.grant, priority=Trial(args.service),
+                          reaudit_template=args.reaudit_masked_template if role == "masked" else None)
+            for role in ROLES}
     result = compare(runs, args.service)
     with args.output.open("x", encoding="utf-8") as handle:
         json.dump(dict(grant=args.grant, service=args.service, result=result, runs=runs), handle,

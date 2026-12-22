@@ -128,8 +128,8 @@ def encounter(decision, check, target, keys, sessions):
                 withdrawal=answer["withdrawal"])
 
 
-def capture(directory, role, sequence, *, priority=None):
-    verified = checked_capture(directory)
+def capture(directory, role, sequence, *, priority=None, reaudit_template=None):
+    verified = checked_capture(directory, reaudit_template=reaudit_template)
     summary, public = verified["summary"], verified["public"]
     build, origin = summary["build"], summary["origin"]
     session = load(public / "learning/session.json")
@@ -208,6 +208,7 @@ def capture(directory, role, sequence, *, priority=None):
             "Incomplete native command chain")
     cost = summary["cost"]
     return dict(contract=digest(policy), chain=origin["receipt_chain_sha256"], target=target,
+                **({"independent_recheck": summary["independent_recheck"]} if reaudit_template is not None else {}),
                 build=build["git_commit"], case=build["case_sha256"], directory=str(directory.resolve()),
                 budget=build["ordinary_action_budget"], game=summary["game_id"], actions=summary["actual_actions"],
                 win=summary["WIN"], events=events,
