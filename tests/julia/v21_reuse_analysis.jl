@@ -94,6 +94,7 @@ end
         @test rows[3]["counters"]["numeric_read_requests"]==7
         @test rows[3]["reuse"]["numeric_term"]["largest"]==Dict("source"=>1,"scope"=>2,"uses"=>4,"last_use"=>4)
         @test rows[3]["reuse"]["program_root"]["reused"]==1
+        @test rows[3]["reuse"]["guard_components"]["first"]==1
         @test rows[3]["reuse"]["method_cover"]["reused"]>0
         if haskey(ENV,"TDDE_REUSE_CASES")
             cp(trace.path,ENV["TDDE_REUSE_CASES"])
@@ -133,4 +134,39 @@ end
         @test sum(get(row["counters"],"numeric_read_requests",0) for row in rows)==2
         @test sum(get(get(row["reuse"],"numeric_term",Dict()),"requests",0) for row in rows)==2
     end
+end
+
+@testset "同一画面由候选和守卫共享分量，排序不改像素归属，补算不能借用关闭的作用域" begin
+    T=TddESCat
+    f=UInt8[1 1 1 1 1;1 4 1 4 1;1 1 1 1 1;1 2 2 2 1]
+    obs=T.PublicObservation("game","guid",[f],"NOT_FINISHED",0,1,Dict("id"=>0),[2,6,1],false)
+    scope=T.GuardPartition(:guard_components,f)
+    ref=T.public_action_candidates(obs,10;object_probes=true)
+    ranked=T.public_action_candidates(obs,10;object_probes=true,partition=scope)
+    @test ref==ranked
+    parts=T.guard_partition(f,scope)
+    @test parts==T.color_components(f)
+    @test parts.groups!=ranked.groups
+    for group in parts.groups
+        at=T.anchor(group)
+        shape=T.position_offsets(group)
+        for pigment in UInt8[1,2,4]
+            for p in (T.ComponentColor(at,shape,pigment),T.RelativeComponentColor((0,0),shape,pigment))
+                eval_with(c)=T.evaluate_predicate(p,f,(;anchor=at),(1,0),Int[],c,())
+                @test eval_with(scope)==eval_with(nothing)==eval_with(parts)
+            end
+        end
+    end
+    @test_throws ErrorException T.guard_partition(copy(f),scope)
+    close(scope)
+    stats=T.reuse_summary(scope.work)
+    @test (stats.first,stats.reused,stats.executions)==(1,1+6*length(parts.groups),1)
+    @test_throws ErrorException T.guard_partition(f,scope)
+    f[2,2]=1
+    other=T.GuardPartition(:guard_components,f)
+    @test T.guard_partition(f,other)!=parts
+    close(other)
+    # The returned callable may outlive the shared partition.
+    view=T.ranked_public_actions(T.OnlineKnowledge(),obs,Int[],Dict{T.ConcreteAction,Int}(),10)
+    @test [view.evaluate_action(x.action).rank for x in view.ranked]==[x.rank for x in view.ranked]
 end

@@ -64,6 +64,29 @@ class ReuseTests(TestCase):
             inspect_reuse(b, dict(c, counters=dict(numeric_read_requests=7)))
         self.assertIsNone(audit_reuse(self.path, [dict(kind="start")], False))
 
+    def test_component_work_follows_the_original_program_frame(self):
+        entry = dict(scopes=2, requests=31, first=2, same=29, eligible=29, reused=29, compared=0, declined=0,
+                     unlicensed=0, unbound=0, invalidations=0, executions=2,
+                     largest=dict(scope=1, source=1, last_use=23, uses=23))
+        base = dict(generation="j", command="c1", before="e", reuse_version=1, calls=[], reuse={}, counters={})
+        a = dict(base, sequence=1, stage="startup", monotonic_ns=0, previous_ns=None)
+        b = dict(base, sequence=2, stage="programs", monotonic_ns=5, previous_ns=5)
+        c = dict(base, sequence=3, stage="closed", monotonic_ns=21, previous_ns=16,
+                 reuse=dict(guard_components=entry))
+        self.trace.write_text("".join(json.dumps(i)+"\n" for i in (a,b,c)))
+        log = self.review()
+        self.assertEqual(log[1]["body"], "owner_and_groups_within_one_ranked_frame")
+        self.assertEqual(audit_reuse(self.path, log, True)["by_operation"]["guard_components"]["executions"], 2)
+        changed = dict(entry, scopes=1, largest=dict(scope=1, source=1, last_use=23, uses=23))
+        altered = dict(c, reuse=dict(guard_components=changed))
+        self.trace.write_text("".join(json.dumps(i)+"\n" for i in (a,b,altered)))
+        with self.assertRaisesRegex(ValueError, "candidate frame"):
+            audit_reuse(self.path, log, True)
+        self.trace.write_text("".join(json.dumps(i)+"\n" for i in (a,b,c)))
+        log[1]["stage"] = "closed"
+        with self.assertRaisesRegex(ValueError, "Changed"):
+            audit_reuse(self.path, log, True)
+
     def review(self):
         stream = StringIO()
         service = ReviewService(self.path, dict(max_workers=1), stream, None)
@@ -72,15 +95,19 @@ class ReuseTests(TestCase):
         service.phases.refresh()
         return list(map(json.loads, stream.getvalue().splitlines()))
 
-    def test_three_producers_from_native_julia(self):
+    def test_producers_from_native_julia(self):
         case = os.environ.get("TDDE_REUSE_CASES")
         if not case:
             self.skipTest("Set TDDE_REUSE_CASES to the optional Julia interval trace")
         self.trace.write_bytes(Path(case).read_bytes())
         log = self.review()
         result = audit_reuse(self.path, log, True)
-        self.assertEqual(result["reviews"], 3)
         ops = result["by_operation"]
+        if "guard_components" in ops:
+            self.assertEqual(result["reviews"], 4)
+            self.assertEqual(ops["guard_components"]["first"], 1)
+        else:
+            self.assertEqual(result["reviews"], 3)
         self.assertEqual((ops["program_root"]["reused"], ops["numeric_term"]["reused"]), (1, 4))
         self.assertGreater(ops["method_cover"]["reused"], 0)
         self.assertTrue(all(r["diagnosis"]["saved_ns"] is None for r in log[1:]))

@@ -64,9 +64,19 @@ end
 
 position_offsets(shape) = [(x, y) for (x, y, _) in shape_template(shape)]
 
-function component_color_at(frame,parts,at,offsets,pigment)
+# Bound only inside one ranking of an immutable public frame. Keep the original
+# component order for owner lookups, even when the candidate view sorts groups.
+const GuardPartition = ScopedReuse{Nothing,@NamedTuple{groups::Vector{Vector{ColorCell}},owner::Matrix{Int}}}
+guard_partition(frame,parts) = parts
+function guard_partition(frame,parts::GuardPartition)
+    frame===parts.binding || error("Guard component scope crossed a frame boundary")
+    return reuse_value!(() -> color_components(frame),parts,nothing)
+end
+
+function component_color_at(frame,partition,at,offsets,pigment)
     x, y = at
     checkbounds(Bool, frame, y + 1, x + 1) || return unknown_truth
+    parts = guard_partition(frame,partition)
     shape = parts.groups[parts.owner[y + 1, x + 1]]
     anchor(shape) == at && position_offsets(shape) == offsets || return unknown_truth
     return frame[y + 1, x + 1] == pigment ? proven : disproven

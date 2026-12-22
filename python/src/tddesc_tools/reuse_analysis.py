@@ -9,6 +9,7 @@ BODIES = {
     "program_root": "rank_without_click_cursor",
     "numeric_term": "term_within_one_operand_binding",
     "method_cover": "cover_result_within_one_generator_call",
+    "guard_components": "owner_and_groups_within_one_ranked_frame",
 }
 
 

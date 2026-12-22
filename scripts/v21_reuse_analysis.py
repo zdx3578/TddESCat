@@ -48,7 +48,8 @@ def audit_reuse(public, ledger, enabled):
     require(type(ledger[0].get("reuse_version")) is int and ledger[0]["reuse_version"] == 1,
             "Missing reuse monitor")
     operations = dict(program_root="rank_without_click_cursor", numeric_term="term_within_one_operand_binding",
-                      method_cover="cover_result_within_one_generator_call")
+                      method_cover="cover_result_within_one_generator_call",
+                      guard_components="owner_and_groups_within_one_ranked_frame")
     trace = read_public_file(public, "learning/execution.jsonl")[0]
     earlier, summaries, index = {}, {}, 0
     for line in trace.splitlines():
@@ -74,6 +75,12 @@ def audit_reuse(public, ledger, enabled):
                 "Inconsistent physical request binding")
         for operation, group in sorted(work.items()):
             counts, diagnosis = check_group(group)
+            if operation == "guard_components":
+                largest = group["largest"]
+                require(counts["scopes"] == counts["first"] == counts["executions"]
+                        and counts["invalidations"] == 0 and (not largest or
+                        largest["source"] == 1 and largest["last_use"] == largest["uses"]),
+                        "Component lookup left the candidate frame")
             require(index < len(rows), "Missing reuse review")
             item = rows[index]
             index += 1

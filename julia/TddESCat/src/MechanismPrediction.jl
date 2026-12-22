@@ -1178,10 +1178,11 @@ function ranking_disagreement(forecasts;work=nothing,action=nothing,activation=n
     return isempty(channels) ? 0 : worst_disagreement(domains)
 end
 
-function public_action_candidates(observation, max_action_coordinates;object_probes=false,regions=nothing)
+function public_action_candidates(observation, max_action_coordinates;object_probes=false,regions=nothing,
+                                  partition=isnothing(regions) ? nothing : last(regions.frames))
     frame = last(observation.frames)
-    groups = isnothing(regions) ? public_components(frame) :
-        sort(last(regions.frames).groups; by=shape->(length(shape),anchor(shape)))
+    groups = isnothing(partition) ? public_components(frame) :
+        sort(guard_partition(frame,partition).groups;by=public_component_order)
     enclosure = enclosure_pairs(groups)
     actions = Dict{String,Int}[]
     click_count = 0
@@ -1360,9 +1361,9 @@ function ranked_public_actions(knowledge, observation, history, attempts, max_ac
         receipt_successors=nothing,review_successors=false,scalar_work_version=0,meter_activation=false)
     isnothing(NUMERIC_TRIAL_PROJECTIONS[]) || empty!(NUMERIC_TRIAL_PROJECTIONS[])
     qualified_state_history=qualified_history_read(state_history)
-    values = public_action_candidates(observation,max_action_coordinates;object_probes,regions)
+    partition = isnothing(regions) ? GuardPartition(:guard_components,last(observation.frames)) : last(regions.frames)
+    values = public_action_candidates(observation,max_action_coordinates;object_probes,partition)
     transients = isnothing(regions) ? receipt_transient_colors(observation.frames) : regions.transients
-    guard_components = isnothing(regions) ? nothing : last(regions.frames)
     if programs_pending
         for action in program_click_actions(knowledge,program_cursor,values.groups,observation.available_actions;
                 continuations=program_continuations,include_starts=include_program_starts)
@@ -1415,7 +1416,8 @@ function ranked_public_actions(knowledge, observation, history, attempts, max_ac
         return get(source_frames[],rule.training_event,nothing)
     end
     feedback_digests=meter_activation>=2 ? covered_feedback_digests(knowledge.query_feedback,effect_definition_memo()) : nothing
-    function evaluate_action(action,numeric_cache=nothing,shared_work=nothing,required=false)
+    function evaluate_action(action,numeric_cache=nothing,shared_work=nothing,required=false,
+                             guard_components=frame_regions)
         action["id"] in observation.available_actions || error("Unavailable public action")
         supports = []
         forecasts = NamedTuple[]
@@ -1660,7 +1662,11 @@ function ranked_public_actions(knowledge, observation, history, attempts, max_ac
         return (;item,record=(;elapsed_ns=Int(time_ns()-started),work=snapshot))
     end
     work=proposal_work()
-    judged = [evaluate_action(action,numeric_cache,work) for action in values.actions]
+    judged = try
+        [evaluate_action(action,numeric_cache,work,false,partition) for action in values.actions]
+    finally
+        partition isa GuardPartition && close(partition)
+    end
     sort!(judged;by=row->row.rank,alg=Base.Sort.MergeSort)
     decision=(;ranked=judged,values.click_count,values.groups,values.enclosure,evaluate_action,supplement,
         public_observation=observation,public_history=history,state_history,effect_choice_context)
