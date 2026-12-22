@@ -67,7 +67,7 @@ def expected_record(record, current, ledger, invalid):
     return dict(request, status="no_independent_target")
 
 
-def verify_record(record, lineage, ledger, invalid):
+def verify_record(record, lineage, ledger, invalid, *, totals=None):
     report = dict(record["discovery"]["modifier"])
     require(type(report["version"]) is int and report["version"] in (1, 2), "Unsupported modifier protocol")
     current = state(lineage, ledger, invalid, version=report["version"])
@@ -75,6 +75,13 @@ def verify_record(record, lineage, ledger, invalid):
     require(set(price) == {"lookup"} and not verify_cost(price["lookup"]), "Incomplete modifier costs")
     expected = expected_record(record, current, ledger, invalid)
     require(canonical(report) == canonical(expected), "Unverified modifier, source or opportunity")
+    discovery = record["discovery"]
+    if "factors" in discovery:
+        from scripts.v21_method_factors import check_factors
+        pending = pending_modifier(current, ledger, invalid) if "claim" in expected else None
+        measured = check_factors(discovery["menu"], current["active"], pending, invalid, discovery["factors"])
+        if totals is not None:
+            totals.update({"factor_" + k: v for k, v in measured.items()})
     return expected
 
 

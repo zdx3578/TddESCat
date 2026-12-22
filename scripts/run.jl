@@ -174,6 +174,7 @@ function capture(config, public_dir; supervised=false, collect_only=false)
                 "slot_probe_version"=>TddESCat.SLOT_PROBE_VERSION,
                 "permutation_plan_version"=>TddESCat.PERMUTATION_PLAN_VERSION,"permutation_route_version"=>1,
                 "method_pair_version"=>TddESCat.METHOD_PAIR_VERSION,
+                "method_factor_version"=>TddESCat.METHOD_FACTOR_VERSION,
                 "generator_lineage_version"=>TddESCat.GENERATOR_LINEAGE_VERSION,
                 "query_role_version"=>TddESCat.QUERY_ROLE_VERSION,
                 "cover_modifier_version"=>TddESCat.COVER_MODIFIER_VERSION,

@@ -68,3 +68,5 @@ function compare_method_pairs(problem,proof,reads,needs,strategies)
     end
     return (;version=METHOD_PAIR_VERSION,seal,reads,alternatives,elapsed_ns=Int(time_ns()-start))
 end
+
+include("MethodFactors.jl")

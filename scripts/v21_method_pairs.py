@@ -83,6 +83,11 @@ def checked_pair_window(session, body):
     if (type(version) is not int or version not in (0, 1) or type(marker) is not int or marker != version
             or version and session.get("recursive_discovery_version") != 7):
         raise ValueError("Changed method-pair protocol")
+    factors = session.get("method_factor_version", 0)
+    required = factors == 1 and "modifier" in discovery
+    if (type(factors) is not int or factors not in (0, 1) or factors and version != 1
+            or required != ("factors" in discovery)):
+        raise ValueError("Unbound search attribution or missing comparison")
     menu = discovery.get("menu", {})
     for tasks, results in ((body["preservation_problems"], discovery["methods"]),
                            (menu.get("problems", ()), menu.get("methods", ()))):
@@ -90,5 +95,9 @@ def checked_pair_window(session, body):
             audit = result["audit"]
             if ("pairs" in audit) != (version == 1 and "execution" in audit):
                 raise ValueError("Missing or unbound method comparison")
+            attributed = required and results is menu.get("methods") and "execution" in audit
+            if ("price" in audit) != attributed or ("order_reference" in audit) != (
+                    attributed and audit.get("primary") == "learned_order"):
+                raise ValueError("Missing or misplaced original search order")
             if "pairs" in audit:
                 checked_pairs(task, audit)

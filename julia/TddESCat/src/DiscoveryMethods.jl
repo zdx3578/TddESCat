@@ -409,11 +409,19 @@ function check_preservation_program(candidate,needs,strategies)
 end
 
 function run_preservation(learned,needs,strategies;kwargs...)
-    start=time_ns()
-    proof=generate_cover_program(learned,needs,strategies,[s.event for s in strategies];kwargs...) do candidate
+    cost=@timed generate_cover_program(learned,needs,strategies,[s.event for s in strategies];kwargs...) do candidate
         check_preservation_program(candidate,needs,strategies)
     end
-    return (;proof,elapsed_ns=Int(time_ns()-start))
+    return (;proof=cost.value,elapsed_ns=compression_ns(cost),
+        price=(;allocated=cost.bytes,compile_ns=round(Int,cost.compile_time*1e9),gc_ns=round(Int,cost.gctime*1e9)))
+end
+
+# One trace for one actual invocation. Lower answers remain bound to their
+# original calls. The supplying arm must never be rerun to estimate itself.
+function preservation_trace(measured,reads)
+    (;proof,elapsed_ns,price)=measured
+    answer=isnothing(proof.solution) ? nothing : response_digest(proof.solution.cover)
+    return (;proof.status,proof.paths,proof.executions,proof.work,proof.execution,reads,elapsed_ns,price,answer)
 end
 
 function base_cover_search()
@@ -423,16 +431,21 @@ end
 
 """Run controls only after freezing the primary result. Reuse the exact
 measurement if the default-order arm was already the primary computation."""
-function compare_discovery_transfer(learned,needs,strategies;max_work=10000,reference=nothing,generator=cover_generator())
+function compare_discovery_transfer(learned,needs,strategies;max_work=10000,reference=nothing,
+                                    generator=cover_generator(),modifier=nothing,trace_order=false)
     cold=base_cover_search()
     results=NamedTuple[]
     baseline=nothing
+    original=nothing
     for (method,lower,reverse_order) in ((false,false,false),(false,true,false),(true,false,false),
                                          (true,true,false),(true,false,true))
         standard=method && !lower && !reverse_order
+        collect_reference=trace_order && standard && isnothing(reference)
+        fold_reads=collect_reference ? Int[] : nothing
         measured=standard && !isnothing(reference) ? reference :
             run_preservation(method ? learned : cold,needs,strategies;
-                max_work,generator,lower=lower ? learned.lower : (),reverse_order)
+                max_work,generator,lower=lower ? learned.lower : (),reverse_order,modifier,fold_reads)
+        collect_reference && (original=preservation_trace(measured,fold_reads))
         run=measured.proof
         standard && (baseline=run)
         chosen=isnothing(run.solution) ? nothing : run.solution.program
@@ -440,11 +453,12 @@ function compare_discovery_transfer(learned,needs,strategies;max_work=10000,refe
         push!(results,(;method,lower,reverse_order,run.status,run.work,run.executions,
             attempts=length(run.paths),transfer,chosen,measured.elapsed_ns))
     end
-    return (;baseline,results)
+    return (;baseline,results,original)
 end
 
 function discover_preservation(learned,needs,strategies;previous=nothing,cohort=nothing,max_work=10000,
-                               generator=cover_generator(),method_pairs=false,modifier=nothing)
+                               generator=cover_generator(),method_pairs=false,modifier=nothing,trace_order=false)
+    trace_order && !method_pairs && error("Attribution requires measured incidence reads")
     blocked=isempty(strategies) ? "no_success" : isempty(needs) ? "no_other_use" :
         any(s->isnothing(s.menu),strategies) ? "await_readable_menu" : nothing
     if !isnothing(blocked)
@@ -482,8 +496,11 @@ function discover_preservation(learned,needs,strategies;previous=nothing,cohort=
         pairs=compare_method_pairs(problem,proof,fold_reads,needs,strategies)
         audit=merge(audit,(;pairs))
     end
+    trace_order && (audit=merge(audit,(;measured.price)))
     if !base
-        comparison=compare_discovery_transfer(search,needs,strategies;max_work,generator,reference=use_order ? nothing : measured)
+        comparison=compare_discovery_transfer(search,needs,strategies;max_work,generator,
+            reference=use_order ? nothing : measured,modifier,trace_order)
+        isnothing(comparison.original) || (audit=merge(audit,(order_reference=comparison.original,)))
         audit=merge(audit,(comparison=comparison.results,))
         if !isnothing(previous)
             rewrite=order_comparison(order,measured,comparison.baseline)

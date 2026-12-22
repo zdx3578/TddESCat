@@ -265,7 +265,7 @@ def check_publications(public, order, ordinary, groups, game, frozen, *, project
                 parent = active_lineage(prior, invalid, load)
                 verify_transfer(record, parent, prior, groups, invalid, load)
                 if "modifier" in discovery:
-                    verify_record(record, parent, prior, invalid)
+                    verify_record(record, parent, prior, invalid, totals=modifiers)
                     account_execution(modifiers, discovery)
                 transfers += int(certificate["transfer"]["status"] == "fewer_rows")
                 if parent["claims"]:

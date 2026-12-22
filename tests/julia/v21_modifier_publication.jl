@@ -21,7 +21,7 @@ function modifier_publication_fixture(version)
             strategies=[(;event,before,group=event,prior_group=before,menu=[1,2,3,4])]
             cohort=T.response_digest(["menu",before,event])
             found=T.discover_preservation((;status=:insufficient_sources),needs,strategies;
-                cohort,method_pairs=true,modifier)
+                cohort,method_pairs=true,modifier,trace_order=version==2)
             push!(problems,(;cohort,needs,strategies,found.result...))
             push!(methods,(;cohort,found.audit))
         end
@@ -30,10 +30,12 @@ function modifier_publication_fixture(version)
         generator=(;version=3,parent=lineage.generator.definition,active=T.lineage_material(lineage),
             proposal=(;status=:insufficient_roots),transfer=(;status=:no_independent_target))
         report=T.modifier_diagnosis(menu,lineage,activated,l,Set(),scope,[],(;elapsed_ns=0,allocated=0))
+        extra=version==2 ? (factors=T.method_factors(menu,(;status=:insufficient_sources),
+            lineage.generator,report,l,Set()),) : (;)
         records[scope.window]=wire((;id=scope.window,game=scope.game,phase="settled",frozen=false,
             raw_cutoff=scope.cutoff,revision=false,cognition=(;open=Dict()),source_sequence=5n,
             previous_record=get(l,"cursor",nothing),interventions=[],
-            discovery=(;version=5,menu,generator,modifier=report,sources=[],methods=[],learning="insufficient_sources")))
+            discovery=(;version=5,menu,generator,modifier=report,sources=[],methods=[],learning="insufficient_sources",extra...)))
         return (;menu,report,scope)
     end
     function stage(l,n;invalid=Set(),sequence=5n+1,save=true)

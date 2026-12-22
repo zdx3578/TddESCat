@@ -10,11 +10,15 @@ using Test,TddESCat
             "cover_modifier_version"=>T.COVER_MODIFIER_VERSION,"recursive_discovery_version"=>7,
             "window_effect_reference_version"=>1)
         p=T.cognitive_run_protocol(session,frozen)
+        newer=merge(session,Dict("method_factor_version"=>T.METHOD_FACTOR_VERSION))
+        @test T.cognitive_run_protocol(newer,frozen).method_factor_version==1
+        @test_throws ErrorException T.cognitive_run_protocol(merge(session,Dict("method_factor_version"=>2)),frozen)
         state=(;unified_cognition_version=1,generator=Dict{String,String}(),pending=["q"])
         jobs=(;inflight="source")
         original=T.cognitive_run_record(p,state,jobs,nothing,nothing;diagnosis_final=true)
         @test p.enforce_ordinary_closure===!frozen
         @test T.checked_recovery_protocol(session,original,frozen)===p
+        @test_throws ErrorException T.checked_recovery_protocol(newer,original,frozen)
         @test_throws ErrorException T.checked_recovery_protocol(session,original,!frozen)
         for key in keys(session)
             @test_throws ErrorException T.checked_recovery_protocol(delete!(copy(session),key),original,frozen)

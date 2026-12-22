@@ -53,7 +53,7 @@ class ModifierPublicationTests(unittest.TestCase):
                           before=digest(before), after=digest(after))
             if before.get("cursor") != ref:
                 record = self.case["records"][ref]
-                report = verify_record(record, original(), logical_ledger(before), invalid)
+                report = verify_record(record, original(), logical_ledger(before), invalid, totals=counts)
                 menu = record["discovery"]["menu"]
                 checked_transfers(menu["problems"], menu["methods"], [], 5, generator=original()["generator"]["body"],
                                   modifier=report["active"]["program"])
@@ -117,6 +117,10 @@ class ModifierPublicationTests(unittest.TestCase):
         self.case = json.loads(Path(os.environ["TDDE_MODIFIER_CASE_V2"]).read_bytes())
         counts = self.replay()
         self.assertEqual((counts["windows"], counts["comparisons"], counts["descendants"]), (7, 3, 2))
+        if "factors" in self.case["records"]["w1"]["discovery"]:
+            self.assertEqual(counts["factor_tasks"], 14)
+            self.assertEqual((counts["factor_partial"], counts["factor_complete"]), (6, 0))
+            self.assertGreater(counts["factor_paid_ns"], counts["factor_primary_ns"])
         self.assertEqual((counts["prior_solves"], counts["revised_solves"], counts["restored_solves"]), (3, 1, 3))
         self.assertEqual((counts["primary_calls"], counts["direct_returns"], counts["accepted_calls"]), (16, 12, 10))
         self.assertEqual((counts["accepted_unseparated"], counts["accepted_direct"]), (10, 10))
