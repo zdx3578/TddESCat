@@ -179,8 +179,12 @@ include("online_effect_confirmation_dispatch.jl")
 end
 
 @testset "Cognitive owners and frozen decisions recover from the raw public ledger" begin
-    public,output,report = ARGS
-    audit_confirmation_dispatch(abspath(public))
+    # Co-service and interruption are separate game-dependent opportunities.
+    # The original combined fixture continues to require both. A checkpoint
+    # test can also run on a prefix without any repeated confirmation.
+    checkpoint_only=length(ARGS)==4 && first(ARGS)=="--checkpoint-only"
+    public,output,report = checkpoint_only ? ARGS[2:end] : ARGS
+    checkpoint_only || audit_confirmation_dispatch(abspath(public))
     result = exercise_recovery(abspath(public),abspath(output))
     T.atomic_json(report,result)
 end

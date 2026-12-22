@@ -1503,7 +1503,10 @@ function cognitive_run_protocol(session,frozen)
                 error("Missing or changed cognitive session protocol: $name")
         end
     end
+    context_version=get(session,"session_execution_version",0)
+    context_version===0 || context_version===1 || error("Unknown execution context protocol")
     return (;track_source_prefix=true,enforce_ordinary_closure=!frozen,
+        session_digest=response_digest(session),
         diagnosis_version=get(session,"self_diagnosis_version",0),
         preservation_feedback_version=get(session,"preservation_feedback_version",0),
         method_pair_version=get(session,"method_pair_version",0),
@@ -1555,15 +1558,20 @@ end
 
 """Continue ingested work and settle a confirmed tail against its original dispatch ticket."""
 function recover_cognitive_watermarks!(store,sources,config;frozen)
-    path = store_path(store,"learning","cognitive-current.json")
-    isfile(path) || return nothing
+    isfile(store_path(store,"learning","cognitive-current.json")) || return nothing
+    session_path=store_path(store,"learning","session.json")
+    session=isfile(session_path) ? read_json(session_path) : Dict{String,Any}()
+    return with_session_learning(session,frozen) do
+        recover_session_watermarks!(store,sources,config,session,frozen)
+    end
+end
+
+function recover_session_watermarks!(store,sources,config,session,frozen)
     build = cognitive_build(store,config)
     saved = recover_cognition(store,sources;build,reuse_epoch=true)
     run = saved.owners["run"]
     state,jobs,ticket = run.state,run.jobs,run.ticket
     work = get(run,:intervention,nothing)
-    session_path=store_path(store,"learning","session.json")
-    session=isfile(session_path) ? read_json(session_path) : Dict{String,Any}()
     protocol=checked_recovery_protocol(session,run,frozen)
     verify_recovery_cursor(store,saved.manifest,run)
     track_source_prefix=protocol.track_source_prefix

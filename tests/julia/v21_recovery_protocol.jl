@@ -44,3 +44,43 @@ using Test,TddESCat
         end
     end
 end
+
+@testset "用原会话重建数值搜索的读者、工作和缓存边界" begin
+    T=TddESCat
+    session=Dict{String,Any}("numeric_guard_cover_version"=>1,"count_expression_reads_version"=>1,
+        "numeric_relevance_version"=>1,"numeric_role_demand_version"=>1,"count_branch_demand_version"=>1,
+        "meter_activation_version"=>3,"count_guard_plan_version"=>1,"count_partition_version"=>1,
+        "count_plan_version"=>1,"count_pair_version"=>T.COUNT_PAIR_VERSION,"typed_output_revalidation_version"=>2,
+        "joint_count_reads_version"=>1,"count_dependency_version"=>2,"session_execution_version"=>1,
+        "guard_attribution_version"=>1,"guard_repair_cover_version"=>1)
+    function sample()
+        f=T.ScalarFrontier()
+        T.observe_numeric!(f,"e",7,6,(;slots=Dict("r"=>0),features=Dict("width"=>1,"length"=>59,"value"=>-18)))
+        return f
+    end
+    @test length(sample().literals)==3
+    function use_context()
+        @test isnothing(T.OPERATION_RECEIPTS[])
+        @test T.NUMERIC_RELEVANCE[] && T.COUNT_EXPRESSION_READS[] && T.NUMERIC_ROLE_DEMAND[]
+        @test T.COUNT_BRANCH_DEMAND[] && T.COUNT_GUARD_PLAN[] && T.COUNT_PARTITION[]
+        @test T.NUMERIC_GUARD_COVER[] && T.GUARD_ATTRIBUTION[] && T.GUARD_REPAIR_COVER[]
+        @test T.JOINT_COUNT_READS_VERSION[]==1 && T.REVALIDATE_TYPED_OUTPUT_HEAD[]
+        @test isempty(T.NUMERIC_TRIAL_PROJECTIONS[])
+        T.NUMERIC_TRIAL_PROJECTIONS[]["sample"]=1
+        return sample(),T.EFFECT_DEFINITION_MEMO[]
+    end
+    a,m=T.with_session_learning(use_context,session,false)
+    b,n=T.with_session_learning(use_context,session,false)
+    @test isempty(a.literals) && isempty(b.literals)
+    @test T.numeric_meaning(T.advanced_numeric_frontier(a,40))==T.numeric_meaning(T.advanced_numeric_frontier(b,40))
+    @test m!==n
+    @test !T.NUMERIC_RELEVANCE[] && isnothing(T.NUMERIC_TRIAL_PROJECTIONS[])
+    @test_throws ErrorException T.with_session_learning(()->error("halt"),session,false)
+    @test !T.NUMERIC_GUARD_COVER[] && isnothing(T.EFFECT_DEFINITION_MEMO[])
+    @test_throws ErrorException T.with_session_learning(sample,merge(session,Dict("numeric_relevance_version"=>0)),false)
+    p=T.cognitive_run_protocol(session,false)
+    state=(;generator=Dict{String,String}())
+    run=T.cognitive_run_record(p,state,nothing,nothing,nothing)
+    @test T.checked_recovery_protocol(session,run,false)==p
+    @test_throws ErrorException T.checked_recovery_protocol(merge(session,Dict("guard_attribution_version"=>0)),run,false)
+end

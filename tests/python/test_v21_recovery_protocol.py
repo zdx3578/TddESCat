@@ -16,6 +16,15 @@ class RecoveryProtocol(TestCase):
             bad.pop(field)
             with self.subTest(field=field), self.assertRaises(ValueError):
                 checkpoint_protocol(bad, session, {})
+        from tests.bench.v14_computation_process import digest
+        current = dict(session, session_execution_version=1, numeric_relevance_version=1)
+        bound = dict(run, session_digest=digest(current))
+        checkpoint_protocol(bound, current, {})
+        for record, cfg in ((run, current), (bound, session), (bound, dict(current, numeric_relevance_version=0)),
+                            (bound, dict(current, session_execution_version=True))):
+            with self.assertRaises(ValueError):
+                checkpoint_protocol(record, cfg, {})
+
         repair = dict(run, recovery="maintenance")
         manifest = dict(recovery="maintenance", changes=dict(phase="settled"))
         checkpoint_protocol(repair, session, manifest)

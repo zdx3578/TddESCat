@@ -114,6 +114,10 @@ def checkpoint_protocol(run, session, manifest):
     expected = {k: session[k] for k in required}
     expected.update(track_source_prefix=True, enforce_ordinary_closure=not session["frozen"],
                     diagnosis_version=session["self_diagnosis_version"])
+    if "session_execution_version" in session or "session_digest" in run:
+        version = session.get("session_execution_version")
+        require(type(version) is int and version == 1, "Missing execution context protocol")
+        expected["session_digest"] = digest(session)
     if "cover_modifier_version" in session:
         expected["cover_modifier_version"] = session["cover_modifier_version"]
     if session.get("response_operator_version", 0) >= 44:

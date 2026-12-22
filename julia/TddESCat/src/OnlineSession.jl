@@ -1970,12 +1970,10 @@ function dispatch_cognitive_action!(rec,entry,state,ticket,prediction,config,res
         frozen,remaining=remaining_public_actions(rec),elapsed,commit)
 end
 
-function run_online!(rec, entry, config, repo_root; knowledge=OnlineKnowledge(), frozen=false,
-                     visual_state=nothing, backends=Dict{String,ComputeWorker}(),restored=nothing)
-    record_startup_point!()
-    capture = OperationReceipts(rec,ReentrantLock(),Dict(),Set())
-    session_path=store_path(rec.store,"learning","session.json")
-    session_contract=isfile(session_path) ? read_json(session_path) : Dict{String,Any}()
+# Replay must use the same relevance filters, proofs, demand settings and
+# output validation as online ingestion. Caches always belong to this
+# invocation. Offline replay never inherits a live transport recorder.
+function with_session_learning(f,session_contract,frozen;capture=nothing)
     revalidate_output_head=get(session_contract,"typed_output_revalidation_version",0)>=2
     relevance=get(session_contract,"numeric_relevance_version",0)
     relevance===0 || relevance===1 || error("Unsupported numeric relevance version")
@@ -2013,7 +2011,7 @@ function run_online!(rec, entry, config, repo_root; knowledge=OnlineKnowledge(),
         error("Unsupported count comparison protocol")
     definition_memo=EffectDefinitionMemo(;plan_version,compare_definitions=pair_version===COUNT_PAIR_VERSION)
     role_memo=!frozen && get(session_contract,"recursive_discovery_version",0)>=6 ? RoleCoverMemory() : nothing
-    return Base.ScopedValues.with(OPERATION_RECEIPTS=>capture,REVALIDATE_TYPED_OUTPUT_HEAD=>revalidate_output_head,
+    return Base.ScopedValues.with(f,OPERATION_RECEIPTS=>capture,REVALIDATE_TYPED_OUTPUT_HEAD=>revalidate_output_head,
                                   NUMERIC_GUARD_COVER=>(numeric_guard_version==1),
                                   COUNT_EXPRESSION_READS=>(count_version==1),
                                   COUNT_SINGLETON_SOURCES=>(source_version==1),
@@ -2027,7 +2025,16 @@ function run_online!(rec, entry, config, repo_root; knowledge=OnlineKnowledge(),
                                   GUARD_ATTRIBUTION=>(guard_attribution_version==1),
                                   JOINT_COUNT_READS_VERSION=>joint_count_reads_version,
                                   ROLE_COVER_MEMORY=>role_memo,
-                                  EFFECT_DEFINITION_MEMO=>definition_memo) do
+                                  EFFECT_DEFINITION_MEMO=>definition_memo)
+end
+
+function run_online!(rec, entry, config, repo_root; knowledge=OnlineKnowledge(), frozen=false,
+                     visual_state=nothing, backends=Dict{String,ComputeWorker}(),restored=nothing)
+    record_startup_point!()
+    capture = OperationReceipts(rec,ReentrantLock(),Dict(),Set())
+    session_path=store_path(rec.store,"learning","session.json")
+    session_contract=isfile(session_path) ? read_json(session_path) : Dict{String,Any}()
+    return with_session_learning(session_contract,frozen;capture) do
         with_library_writer(rec.store) do
             run_online_recorded!(rec,entry,config,repo_root;session_contract,knowledge,frozen,visual_state,backends,restored)
         end
