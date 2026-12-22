@@ -99,6 +99,30 @@ class FirstObservationTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "Window changed"):
                 checked_observation_window(dict(observations=changed), dict(unclaimed=result))
 
+    def test_actual_window_projection_preserves_confirmed_reviews(self):
+        from scripts.v14_public_windows import audited_action
+
+        event = received(2)
+        result = self.audit.settle(self.prior, self.after, event, self.decision, self.check, [])
+        gap, = result["missed"]["rows"]
+        settlement = dict(updates=[dict(fact=gap["scope"], purpose="test")])
+        report = dict(observations=dict(open=[dict(scope=gap["scope"], cause=gap["cause"])],
+                                        unknown=[], read=[], reused=1), scoped_settlement=settlement)
+
+        def project(check):
+            return audited_action(event, self.prior, dict(before_ref=event["before_ref"]), {}, check,
+                                  [], {}, [], [], [], {}, None, {}, None, [])
+
+        checked = project(dict(unclaimed=result, scoped_settlement=settlement))
+        checked_observation_window(report, checked)
+        for changed in (dict(report, scoped_settlement={}), dict(report, observations={}),
+                        dict(scoped_settlement=settlement), dict(observations=report["observations"])):
+            with self.assertRaises(ValueError):
+                checked_observation_window(changed, checked)
+        checked_observation_window({}, project({}))
+        with self.assertRaises(ValueError):
+            checked_observation_window(report, project({}))
+
     def test_incompatible_same_colour_roles_are_not_combined(self):
         rows = [dict(readings=[0, 1, 0, 0, 0], answer=1), dict(readings=[0, 0, 0, 0, 0], answer=0)]
         self.assertEqual(partition_read(rows, rows[0]["readings"]), ([[1]], 1))

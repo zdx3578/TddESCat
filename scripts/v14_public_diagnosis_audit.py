@@ -796,6 +796,9 @@ def native_window_feedback(public, notice, ledger, *, build, consumer):
 
 
 def checked_observation_window(row, checked):
+    if (("scoped_settlement" in row) != ("scoped_settlement" in checked)
+            or canonical(row.get("scoped_settlement")) != canonical(checked.get("scoped_settlement"))):
+        raise ValueError("Window changed the original per-use settlement")
     if "unclaimed" not in checked:
         if "observations" in row:
             raise ValueError("Unexpected first observation review")
@@ -810,7 +813,6 @@ def checked_observation_window(row, checked):
 
 
 def checked_effect_query_table(row, checked, *, action=None, reference_version=0):
-    checked_observation_window(row, checked)
     expected = checked["effect_query_checks"]
     if not isinstance(expected, list):
         raise ValueError("Missing checked effect answers")
@@ -1087,7 +1089,11 @@ def compare_runtime_diagnosis(public, snapshot, report):
                         raise ValueError("Runtime diagnosis changed the recorded waiting decision")
                     if action["event"] not in adjudicated and "operator_judgment" in row:
                         raise ValueError("Used a later operator judgment before adjudication")
+                    if (action["event"] not in adjudicated or checked is None) and (
+                            "observations" in row or "scoped_settlement" in row):
+                        raise ValueError("Premature observation or per-use settlement")
                     if action["event"] in adjudicated and checked is not None:
+                        checked_observation_window(row, checked)
                         if canonical(row.get("operator_judgment")) != canonical(checked.get("operator_judgment")):
                             raise ValueError("Window operator feedback differs from the original receipt")
                         if session.get("recursive_discovery_version", 0) >= 5:
