@@ -75,7 +75,7 @@ end
         source_set="training",uses=NamedTuple[],status=:awaiting_independent_receipt)
     T.register_consumer!(index,"problem",owner;reads=["definition"])
     q=(query_ref="query",output_reads=[(definition="definition",)],qualification_origin=(question="question",evidence="proof"),
-        before_ref="before",action=Dict("id"=>1),reads=["before"],definition_version="version",holds=true,guard="proven")
+        before_ref="before",action=Dict("id"=>1),reads=["before",sample.event],definition_version="version",holds=true,guard="proven")
     event=Dict("event_id"=>"new","before_ref"=>"before","action"=>q.action,"response_blob"=>"response","sequence"=>5)
     lineage,=T.freeze_construction_use_lineage(knowledge,[q,q])
     @test lineage==(problem="problem",query="query",definition="definition",question="question",proof="proof")
@@ -84,11 +84,24 @@ end
     choice=(;q.action,source=:base,question="question",control=false)
     ticket=T.receipt_dispatch_inputs(decision,"digest","before",nothing,choice)
     compact=Base.structdiff(q,(;output_reads=nothing,qualification_origin=nothing))
-    rows=T.settle_construction_consumers!(knowledge,[(claims=[compact],)],[(query_ref="query",status=:supported)],
-        event,"new-group",ticket.decision_record,();groups=Dict("old"=>"old-group","new"=>"new-group"))
+    groups=Dict("old"=>"old-group","new"=>"new-group","shared"=>"new-group")
+    settle(k,claim)=T.settle_construction_consumers!(k,[(claims=[claim],)],[(query_ref="query",status=:supported)],
+        event,"new-group",ticket.decision_record,();groups)
+    # A frozen publication identifies the reader but does not supply a missing
+    # training root, repair a missing group or remove shared calibration.
+    for reads in (["before"],["before","absent"],["before","old","shared"])
+        probe=deepcopy(knowledge)
+        use=only(settle(probe,merge(compact,(;reads))))
+        @test !use.independent && use.status==:supported
+        pending=probe.dependencies.owners["problem"].origin
+        @test pending.status==:awaiting_independent_receipt && isempty(pending.qualified_uses)
+    end
+    rows=settle(knowledge,compact)
+    @test only(rows).independent && only(rows).training==[sample]
     @test only(rows).problem==lineage.problem && only(rows).proof==lineage.proof
     @test only(rows).purpose==:prediction && only(rows).status==:supported
     @test index.owners["problem"].origin.status==:adopted
+    @test isempty(settle(knowledge,compact)) && length(index.owners["problem"].origin.uses)==1
 end
 
 @testset "Complete coverage advances only on a confirmed command" begin
