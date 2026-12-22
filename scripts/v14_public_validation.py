@@ -13005,6 +13005,8 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
                     or type(seen_level) is not int or seen_level != configured):
                 raise ValueError("Julia optimization level changed at solver launch")
         check_click_withdrawal(runtime_options, closure_session)
+        from scripts.v21_operator_monitor import check_primitive_contract
+        check_primitive_contract(closure_session, agent_config)
         if "julia_trace_compile" in runtime_options:
             trace = runtime_options["julia_trace_compile"]
             if type(trace) is not bool or closure_session.get("julia_trace_compile") is not trace:

@@ -140,6 +140,19 @@ function primitive_outcome(earlier,prev,next)
     return :new_observation
 end
 
+function primitive_alternatives(memory,obs,ranked,attempts,confirmed_count;ordinary_only=false)
+    level=obs.levels_completed
+    primitive = filter(ranked) do row
+        id = row.action["id"]
+        ordinary_only && !(1<=id<=5 && id in obs.available_actions) && return false
+        _,eligible_at = get(memory.primitive_schedule,(level,id),(0,0))
+        return id != 6 && confirmed_count >= eligible_at
+    end
+    sort!(primitive;by=row->(get(attempts,action_key(row.action),0),row.rank))
+    return NamedTuple[(action=row.action,probe=:primitive,candidate=nothing,goal=nothing,fallback=nothing,
+        reason="sample_action_alternative") for row in primitive]
+end
+
 function intervention_offers(memory,scene,obs,ranked,attempts;
                              explore,goal_learning,confirmed_count,agenda=nothing,
                              groups=nothing,meters=(),condition_view=nothing)
@@ -157,14 +170,7 @@ function intervention_offers(memory,scene,obs,ranked,attempts;
     if !isnothing(agenda)
         append!(offers,changed_context_probes(agenda,obs,scene))
     end
-    primitive = filter(ranked) do row
-        id = row.action["id"]
-        _,eligible_at = get(memory.primitive_schedule,(level,id),(0,0))
-        return id != 6 && confirmed_count >= eligible_at
-    end
-    sort!(primitive;by=row->(get(attempts,action_key(row.action),0),row.rank))
-    alternatives = [(action=row.action,probe=:primitive,candidate=nothing,goal=nothing,fallback=nothing,
-        reason="sample_action_alternative") for row in primitive]
+    alternatives = primitive_alternatives(memory,obs,ranked,attempts,confirmed_count)
     iseven(confirmed_count) && append!(offers,alternatives)
     context = isnothing(agenda) ? nothing : relation_context(obs)
     roles = [c for c in scene if get(memory.probes,(level,c.instance),0) == 0 ||

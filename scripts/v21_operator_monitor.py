@@ -294,6 +294,38 @@ def check_release(offer, wanted, deadlines, prior, ordinal):
     return dict(wanted, version=4, release=dict(repeats=repeats, due=due, ordinal=ordinal))
 
 
+def check_primitive_contract(session, config):
+    """Bind permission to the original plan, including resumes and frozen collection."""
+    key = "primitive_probe_version"
+    if session.get("response_operator_version", 0) < 47:
+        require(key not in session, "Primitive experiment on a legacy session")
+        return
+    plan = config.get("planning", {})
+    allowed = not session["frozen"] and plan.get("autonomous") is True and "goal" not in plan
+    require(type(session.get(key)) is int and session[key] == int(allowed), "Primitive experiment plan changed")
+
+
+def verify_primitive_menu(decision, prior, trace, deadlines, ordinal):
+    """Rebuild all permitted proposals, even if the producer dropped the whole comparison."""
+    ids = sorted(set(prior["available_actions"]).intersection(range(1, 6)))
+    level = prior["levels_completed"]
+    scheduled = [aid for aid in ids if ordinal >= deadlines.get((level, aid), (0, 0))[1]]
+    potential = {aid: dict(source="intervention", control=False, reason="sample_action_alternative",
+                           action=dict(id=aid)) for aid in ids}
+    sweeps = sweep_probes(*trace, potential.values(), forks=True, contacts=True)
+    released = {aid for aid, paths in sweeps.items() if paths and all("contact" in p for p in paths)}
+    eligible = set(scheduled) | released
+    motions = motion_probes(*trace, [potential[aid] for aid in eligible])
+    presented = sorted(set(motions) | eligible.intersection(sweeps))
+    proof = dict(version=1, ordinal=ordinal, menu=ids, scheduled=scheduled, presented=presented)
+    require(encoded(proof) == encoded(decision.get("primitive_menu")), "Primitive opportunity or schedule missing")
+    offers = [p for p in decision["task_arbitration"]["candidates"] if p["source"] == "intervention"]
+    require(all(motion_offer(p) and p["action"] == {"id": p["action"]["id"]} for p in offers)
+            and sorted(p["action"]["id"] for p in offers) == presented,
+            "Primitive comparison removed a witness or used an ineligible action")
+    return motions, sweeps
+
+
 class OperatorMonitorAudit:
     def __init__(self):
         self.rows = []
@@ -321,10 +353,17 @@ class OperatorMonitorAudit:
         matches = form_probes(*trace, candidates) if forms else {}
         placed = active and session["response_operator_version"] >= 43
         landings = placement_probes(*trace, candidates) if placed else {}
-        probes = motion_probes(*trace, candidates) if explore else {}
-        sweeps = (sweep_probes(*trace, candidates, forks=session["response_operator_version"] >= 30,
-                               contacts=session["response_operator_version"] >= 37)
-                  if active and session["response_operator_version"] >= 24 else {})
+        primitive = (active and session.get("primitive_probe_version") == 1
+                     and 6 not in prior["available_actions"]
+                     and any(a in range(1, 6) for a in prior["available_actions"]))
+        require(("primitive_menu" in decision) == primitive, "Unbound or missing primitive menu")
+        if primitive:
+            probes, sweeps = verify_primitive_menu(decision, prior, trace, self.deadlines, arb["service_index"])
+        else:
+            probes = motion_probes(*trace, candidates) if explore else {}
+            sweeps = (sweep_probes(*trace, candidates, forks=session["response_operator_version"] >= 30,
+                                   contacts=session["response_operator_version"] >= 37)
+                      if active and session["response_operator_version"] >= 24 else {})
         for p in candidates:
             match = matches.get(position(p)) if matches and ordinary(p) else None
             require(("form_probe" in p) == bool(match) and encoded(match) == encoded(p.get("form_probe")),

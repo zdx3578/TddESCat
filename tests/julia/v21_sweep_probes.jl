@@ -43,7 +43,18 @@ using Test,TddESCat
             trials=history,frame=last(history).sample.after,index=IdDict(),delays)
         return offers
     end
+    function no_click(menu)
+        memory=T.InterventionMemory()
+        memory.primitive_schedule[(2,3)]=(1,9)
+        obs=(;levels_completed=2,available_actions=menu,frames=[last(repeated).sample.after])
+        ranked=[(;action=Dict("id"=>id),rank=id) for id in menu]
+        T.primitive_experiments(memory,T.OperatorMonitor(),obs,ranked,Dict(),4,repeated,"q4",IdDict())
+    end
+    released=no_click([3,7])
+    @test released.evidence==(;version=1,ordinal=4,menu=[3],scheduled=Int[],presented=[3])
+    @test isempty(no_click([1,4,7]).options)
     first_contact=only(release(repeated,3))
+    @test only(released.options).operator_probe==first_contact.operator_probe
     proposed=first_contact.operator_probe
     @test proposed.version==4 && proposed.release==(;repeats=1,due=9,ordinal=4)
     @test only(proposed.sweeps).contact==(exposure="q4",arrival=nothing)

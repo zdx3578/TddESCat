@@ -3,6 +3,7 @@ import unittest
 
 from scripts.v21_motion_frontier import motion_probes, frontier_choice
 from scripts.v21_response_operator import Screen
+from scripts.v21_operator_monitor import check_primitive_contract, verify_primitive_menu
 
 
 def scene(x, wall=False):
@@ -22,6 +23,35 @@ def example():
 
 
 class FrontierTests(unittest.TestCase):
+    def test_no_click_menu_and_missing_witness(self):
+        history, offers, screen = example()
+        prior = dict(levels_completed=3, available_actions=[2, 7, 1, 4])
+        left = dict(version=1, ordinal=2, menu=[1, 2, 4], scheduled=[1, 2, 4], presented=[1, 2])
+
+        def verify(p, candidates, schedule=None):
+            decision = dict(primitive_menu=p, task_arbitration=dict(candidates=candidates))
+            return verify_primitive_menu(decision, prior, (history, screen), schedule or {}, 2)
+
+        self.assertEqual(set(verify(left, offers)[0]), {1, 2})
+        waiting = {(3, 2): (1, 4)}
+        self.assertFalse(verify(dict(left, scheduled=[1, 4], presented=[]), [], waiting)[0])
+        for changed, selected in ((left, offers[1:]), (dict(left, presented=[]), []),
+                                  (dict(left, scheduled=[1]), offers), (left, offers*2),
+                                  (left, [dict(offers[0], control=True), offers[1]])):
+            with self.assertRaises(ValueError):
+                verify(changed, selected)
+
+    def test_learning_only_with_autonomous_plan(self):
+        enabled = dict(response_operator_version=47, primitive_probe_version=1, frozen=False)
+        auto = dict(planning=dict(autonomous=True))
+        check_primitive_contract(enabled, auto)
+        for wrong, config in ((dict(enabled, frozen=True), auto), (enabled, {}),
+                              (enabled, dict(planning=dict(autonomous=True, goal={}))),
+                              (dict(enabled, response_operator_version=46), auto),
+                              (dict(enabled, primitive_probe_version=True), auto)):
+            with self.assertRaises(ValueError):
+                check_primitive_contract(wrong, config)
+
     def test_observed_inverse_and_retraction(self):
         history, offers, a = example()
         probe = motion_probes(history, a, offers)

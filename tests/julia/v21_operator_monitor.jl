@@ -215,6 +215,22 @@ end
     inputs=(;protect=true,compatible=true,enabled=true,remaining=12,experiment_deadline_version=1,
         branches=Set{String}(),history=Set{String}(),coverage_start=false,scientific_domains=Dict())
     rank(offers)=T.select_action_group(offers,ready,ready,0,inputs)
+    function without_click(menu,history)
+        obs=(;levels_completed=0,available_actions=menu,frames=[last(history).sample.after])
+        ranked=[(;action=Dict("id"=>id),rank=id) for id in [1,2,3,4,5,7]]
+        T.primitive_experiments(T.InterventionMemory(),T.OperatorMonitor(),obs,ranked,Dict(),
+            length(history),history,last(history).sample.event_id,IdDict())
+    end
+    measured=without_click([2,1,7,3],rows)
+    @test measured.evidence==(;version=1,ordinal=2,menu=[1,2,3],scheduled=[1,2,3],presented=[1,2])
+    @test all(p->hasproperty(p,:motion_probe) && isnothing(p.goal),measured.options)
+    @test isempty(without_click([2,7],rows).options)
+    @test isempty(without_click([1,2,7],rows[1:1]).options)
+    config=(;planning=Dict("autonomous"=>true))
+    @test T.primitive_probe_version(config,false)==1
+    @test T.primitive_probe_version(config,true)==0
+    @test T.primitive_probe_version((;planning=nothing),false)==0
+    @test T.primitive_probe_version((;planning=Dict("autonomous"=>true,"goal"=>true)),false)==0
     offers=bind(rows)
     @test only(offers[1].motion_probe).visited && !only(offers[2].motion_probe).visited
     @test only(offers[2].motion_probe).inverse=="m1"

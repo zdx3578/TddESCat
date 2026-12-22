@@ -142,9 +142,28 @@ function operator_contrast(rows,clocks,id,history)
     return (;reviewed,witness,reason,eligible=reason in ("observed_contrast","untried"))
 end
 
-function bind_operator_probes!(offers,memory,before;trials=nothing,frame=nothing,index=nothing,delays=nothing)
+primitive_probe_version(config,frozen)=Int(!frozen && !isnothing(config.planning) &&
+    get(config.planning,"autonomous",false) && !haskey(config.planning,"goal"))
+
+# A menu without coordinates can still offer a measured landing or
+# intersection. Do not introduce extra votes for unmeasured primitives.
+function primitive_experiments(memory,monitor,obs,ranked,attempts,ordinal,trials,before,index)
+    ids=sort!(unique(id for id in obs.available_actions if 1<=id<=5))
+    ordinary=filter(r->r.action["id"] in ids,ranked)
+    options=primitive_alternatives(memory,obs,ordinary,attempts,ordinal;ordinary_only=true)
+    offered=sort!([p.action["id"] for p in options])
+    delays=(;ranked=ordinary,schedule=memory.primitive_schedule,level=obs.levels_completed,ordinal)
+    bind_operator_probes!(options,monitor,before;trials,frame=last(obs.frames),index,delays,clicks=false)
+    filter!(p->hasproperty(p,:motion_probe) || (hasproperty(p,:operator_probe) &&
+        hasproperty(p.operator_probe,:sweeps)),options)
+    evidence=(;version=1,ordinal,menu=ids,scheduled=offered,
+        presented=sort!([p.action["id"] for p in options]))
+    return (;options,evidence)
+end
+
+function bind_operator_probes!(offers,memory,before;trials=nothing,frame=nothing,index=nothing,delays=nothing,clicks=true)
     eligible(p)=p.reason=="sample_action_alternative" && isnothing(p.goal) && 1<=p.action["id"]<=5
-    if !isnothing(trials)
+    if clicks && !isnothing(trials)
         bind_form_probes!(offers,trials,before,frame)
         bind_placement_probes!(offers,trials,before,frame,index)
     end

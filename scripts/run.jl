@@ -49,6 +49,8 @@ function resume_session(config,public_dir)
             error("Cannot resume a different endpoint history protocol")
         get(session,"receipt_dimensions_version",nothing)===TddESCat.RECEIPT_DIMENSIONS_VERSION ||
             error("Cannot resume a different receipt dimension protocol")
+        get(session,"primitive_probe_version",nothing)===TddESCat.primitive_probe_version(config,session["frozen"]) ||
+            error("Cannot resume a different primitive experiment protocol")
         get(session,"operator_monitor_version",nothing)===TddESCat.OPERATOR_MONITOR_VERSION ||
             error("Cannot resume a different operator monitor")
         get(session,"relation_receipt_version",nothing)===(session["frozen"] ? 0 : 1) ||
@@ -155,6 +157,7 @@ function capture(config, public_dir; supervised=false, collect_only=false)
                 "relation_receipt_version"=>(frozen ? 0 : 1),
                 "response_operator_version"=>TddESCat.RESPONSE_OPERATOR_VERSION,
                 "operator_monitor_version"=>TddESCat.OPERATOR_MONITOR_VERSION,
+                "primitive_probe_version"=>TddESCat.primitive_probe_version(config,frozen),
                 "slot_probe_version"=>TddESCat.SLOT_PROBE_VERSION,
                 "permutation_plan_version"=>TddESCat.PERMUTATION_PLAN_VERSION,
                 "method_pair_version"=>TddESCat.METHOD_PAIR_VERSION,

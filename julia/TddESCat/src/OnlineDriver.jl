@@ -6,7 +6,7 @@ Base.Experimental.@compiler_options infer=false optimize=0
 
 using ..TddESCat: read_repaint_precedent, click_withdrawal, cognitive_run_protocol, cognitive_run_record
 using ..TddESCat: project_operator, projection_modifier, regulate_operator, ProjectionCache
-using ..TddESCat: OperatorMonitor, paired_operator_judgment, bind_operator_probes!, OPERATOR_MONITOR_VERSION
+using ..TddESCat: OperatorMonitor, paired_operator_judgment, primitive_experiments, bind_operator_probes!, OPERATOR_MONITOR_VERSION
 using ..TddESCat: bind_slot_probes!, SLOT_PROBE_VERSION, bind_pulse_probes!, bind_guide_probes!, PERMUTATION_PLAN_VERSION
 using ..TddESCat: TEMPORAL_INPUT_VERSION, NUMERIC_HISTORY_VERSION, METER_GOAL_VERSION
 using ..TddESCat: ENDPOINT_HISTORY_VERSION, PREFIX_HISTORY_VERSION, register_click_query!, freeze_receipt_dimensions, measured_response_operator, RESPONSE_OPERATOR_VERSION, slot_source_seal, slot_route_sources, QUERY_ROLE_VERSION, query_batch, query_experiments!, query_requires_endpoint, freeze_query_batch, ACTIVE_EXECUTION, ExecutionTrace, execution_stage!,
@@ -760,11 +760,21 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
         end
         execution_stage!("arbitration")
         tasks_started = time_ns()
+        primitive_menu=nothing
         interventions = if object_probes
             intervention_offers(intervention_memory,click_scene,obs,decision.ranked,attempts;
                 explore=!frozen,goal_learning=relation_goals,confirmed_count=count,
                 agenda=relation_tasks ? relations : nothing,groups=decision.groups,
                 meters,condition_view)
+        elseif !frozen && !composing && !isnothing(visual) && 6 ∉ obs.available_actions &&
+                any(id->1<=id<=5,obs.available_actions) &&
+                get(session_contract,"primitive_probe_version",0)===1 &&
+                get(session_contract,"response_operator_version",0)===RESPONSE_OPERATOR_VERSION &&
+                get(session_contract,"operator_monitor_version",0)===OPERATOR_MONITOR_VERSION
+            measured=primitive_experiments(intervention_memory,operator_monitor,obs,decision.ranked,
+                attempts,count,knowledge.trials,rec.before_ref,operator_index)
+            primitive_menu=measured.evidence
+            measured.options
         end
         if object_probes && !frozen && relation_tasks &&
                 get(session_contract,"slot_probe_version",0)===SLOT_PROBE_VERSION
@@ -1721,6 +1731,7 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
                 baseline_action=arbitration.baseline.action,changed_action=item.action != arbitration.baseline.action)
         end
         isnothing(policy_task) || (decision_record["learned_policy"] = policy_task)
+        isnothing(primitive_menu) || (decision_record["primitive_menu"]=primitive_menu)
         isnothing(intervention) || (decision_record["intervention"] = intervention_record(intervention,rec.before_ref))
         isnothing(spatial_choice) || (decision_record["spatial_experiment"] = spatial_choice)
         if spatial_start_version>=4 && !isnothing(spatial_offer) && !isnothing(get(spatial_offer,:contact,nothing))
