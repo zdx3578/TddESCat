@@ -13262,6 +13262,8 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
             if (type(configured) is not int or configured not in range(4)
                     or type(seen_level) is not int or seen_level != configured):
                 raise ValueError("Julia optimization level changed at solver launch")
+        from scripts.v21_guard_readers import check_guard_budget
+        check_guard_budget(runtime_options, closure_session)
         check_origin_pricing(runtime_options, closure_session)
         from scripts.v21_metered_motion import check_motion_exclusion
         check_motion_exclusion(runtime_options, closure_session)
@@ -13518,6 +13520,8 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
     check_priority_session(runtime_options if closure_tracked and (public / "agent.toml").is_file() else {},
                            closure_session)
     priority_reads = MotionPriorities(closure_session, scoped_audit)
+    from scripts.v21_guard_readers import request as guard_request, audit as audit_receipt_guards
+    guard_requests = []
     source_history = Fairness() if source_route_version else None
     source_evidence = Evidence() if source_route_version else None
     prepared_experiments={}
@@ -14460,6 +14464,9 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
             discovery_step = checked_discovery_step(decision, check, event, verified_questions, discovery_version,
                                                     context_bindings, receipt, context_registry, samples=contact_receipts,
                                                     site_domain=site_domain)
+            guard_query = guard_request(closure_session, decision, check, event, prior, response)
+            if guard_query:
+                guard_requests.append(guard_query)
             if "role_cover" in check or any("role_cover" in r["material"].get("receipt", {})
                                             for r in check.get("discovery_sources", ())):
                 from scripts.v21_role_cover_audit import checked_paid_role
@@ -14748,6 +14755,8 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
         "construction_uses":construction_uses,
         **({"scoped_uses": scoped_audit.report()} if closure_session.get("scoped_use_version", 0) >= 2 else {}),
         **({"motion_priority": priority_reads.report()} if priority_reads.receipts or priority_reads.version else {}),
+        **({"receipt_guards": audit_receipt_guards(public, head["manifest"], guard_requests, control_groups)}
+           if closure_session.get("receipt_guard_version") else {}),
         **({"dispatch_inventory": inventory.report(closure_verdicts)} if inventory is not None else {}),
         **({"command_domains": command_domains.report(len(paths)-reset_count)} if command_domains is not None else {}),
         **({"phase_partitions": partitions} if closure_session.get("phase_partition_version", 0) else {}),
@@ -15030,6 +15039,8 @@ def summarize_capture(root, identity, result, public, audited):
         "dispatch_sources": audited["dispatch_sources"], "cross_level_revisions": audited["P45_confirmed_revisions"],
         "obligation_ledger": audited["P46_current_ledger"], "coverage": audited["action_parameter_reach"]}
 
+    if "receipt_guards" in audited:
+        summary["receipt_guards"] = audited["receipt_guards"]
     if "motion_priority" in audited:
         summary["motion_priority"] = audited["motion_priority"]
     if "member_concepts" in audited:

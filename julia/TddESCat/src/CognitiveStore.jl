@@ -1459,6 +1459,8 @@ function verify_cognitive_decision(store,ticket;verify_storage=false)
             record=read_json(path)
             check_scoped_dispatch(record,ticket.decision_record)
             check_motion_ticket(record,ticket)
+            get(record,"receipt_guard_version",0)===get(ticket.decision_record,"receipt_guard_version",0) ||
+                error("Receipt guard protocol changed after dispatch")
             check_inventory_ticket(record,ticket.decision_record)
             check_stationary_dispatch(record,ticket.decision_record)
             get(record,"source_route_version",0)===get(ticket.decision_record,"source_route_version",0) ||
@@ -1591,6 +1593,9 @@ function cognitive_run_protocol(session,frozen)
     reader===0 || (reader===COVER_READER_VERSION && get(session,"generator_lineage_version",0)===GENERATOR_LINEAGE_VERSION &&
         get(session,"recursive_discovery_version",0)===7) || error("Unknown cover reader protocol")
     reader>0 && (fields=merge(fields,(cover_reader_version=reader,)))
+    guard=get(session,"receipt_guard_version",0)
+    guard===0 || (guard===RECEIPT_GUARD_VERSION && reader==1 && !frozen) || error("Unknown receipt guard solver")
+    guard>0 && (fields=merge(fields,(receipt_guard_version=guard,)))
     return (;fields...,track_source_prefix=true,enforce_ordinary_closure=!frozen,
         session_digest=response_digest(session),
         diagnosis_version=get(session,"self_diagnosis_version",0),
@@ -1664,6 +1669,9 @@ function recover_session_watermarks!(store,sources,config,session,frozen)
     state,jobs,ticket = run.state,run.jobs,run.ticket
     work = get(run,:intervention,nothing)
     protocol=checked_recovery_protocol(session,run,frozen)
+    !haskey(session,"receipt_guard_version") ||
+        session["receipt_guard_version"]===receipt_guard_version(config,frozen) ||
+        error("Changed receipt guard budget")
     verify_recovery_cursor(store,saved.manifest,run)
     track_source_prefix=protocol.track_source_prefix
     verify_cognitive_decision(store,ticket;verify_storage=true)
@@ -1674,6 +1682,8 @@ function recover_session_watermarks!(store,sources,config,session,frozen)
         if !isnothing(ticket) && ticket.kind!=:reset
             record=ticket.decision_record
             get(record,"scoped_use_version",0)==protocol.scoped_use_version || error("Missing scoped ticket")
+            get(record,"receipt_guard_version",0)===get(protocol,:receipt_guard_version,0) ||
+                error("Missing adopted reader protocol")
             get(record,"dispatch_inventory_version",0)===get(protocol,:dispatch_inventory_version,0) ||
                 error("Missing command inventory ticket")
             get(record,"goal_probability_version",0)===get(protocol,:goal_probability_version,0) ||

@@ -1434,8 +1434,13 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
         check_record["generation_withdrawals"]=path_changes
     end
     if !isnothing(DISCOVERY_TRACES[])
+        guard=if get(decision_record,"receipt_guard_version",0)===1 && !haskey(decision_record,"isolated_probe") &&
+                any(k->startswith(k,"fold/"),keys(state.generator))
+            (;load=ref->parse_json(String(read_blob(store,ref))),ledger=state.generator,
+                game=event["version_refs"]["game"],sequence=event["sequence"],deliveries=NamedTuple[])
+        end
         ingest_discovery_receipt!(check_record,DISCOVERY_TRACES[],after_regions.pattern,knowledge.dependencies,
-            confirmations.seen,event["event_id"],event["before_ref"],get(decision_record,"recursive_discovery_version",0))
+            confirmations.seen,event["event_id"],event["before_ref"],get(decision_record,"recursive_discovery_version",0);guard)
     end
     reuse_capture=INGESTION_JOIN_REUSE[]
     if !isnothing(reuse_capture)
@@ -1900,7 +1905,7 @@ const DISPATCH_SELECTORS=(
     "spatial_replication_version","control_object_proof_version","history_input_carrier_version",
     "history_projection_version","receipt_endpoint_reuse_version","dispatch_registration_version","dispatch_inventory_version","metered_motion_version",
     "goal_probability_version","motion_experiment_version","source_route_version","regulation_experiment_version")
-const LEARNING_SELECTORS=("motion_application_version","motion_priority_version","unclaimed_version","phase_partition_version","recursive_discovery_version","control_components_version",
+const LEARNING_SELECTORS=("receipt_guard_version","motion_application_version","motion_priority_version","unclaimed_version","phase_partition_version","recursive_discovery_version","control_components_version",
     "coverage_predecessor_version","action_domain_coverage_version","family_audit_version")
 
 function register_dispatch!(record,session,frozen;unfinished=nothing)

@@ -2,6 +2,10 @@ using Test,TddESCat
 
 @testset "在线及恢复检查点保留同一诊断、方法和发布合同" begin
     T=TddESCat
+    for amount in (nothing,0,true,-1,32), frozen in (true,false)
+        options=isnothing(amount) ? Dict() : Dict("max_ordinary_actions"=>amount)
+        @test T.receipt_guard_version((;execution=options),frozen)==Int(!frozen && amount===32)
+    end
     for frozen in (false,true)
         session=Dict{String,Any}("frozen"=>frozen,"unified_cognition_version"=>1,
             "scoped_use_version"=>T.SCOPED_USE_VERSION,"dispatch_inventory_version"=>1,
@@ -62,6 +66,14 @@ using Test,TddESCat
         @test_throws ErrorException T.cognitive_run_protocol(merge(session,Dict("goal_probability_version"=>2)),frozen)
         reader=merge(session,Dict("cover_reader_version"=>T.COVER_READER_VERSION))
         @test T.cognitive_run_protocol(reader,frozen).cover_reader_version===1
+        receipt=merge(reader,Dict("receipt_guard_version"=>1))
+        if frozen
+            @test_throws ErrorException T.cognitive_run_protocol(receipt,frozen)
+        else
+            @test T.cognitive_run_protocol(receipt,false).receipt_guard_version===1
+        end
+        @test_throws ErrorException T.cognitive_run_protocol(merge(receipt,Dict("receipt_guard_version"=>true)),frozen)
+        @test_throws ErrorException T.cognitive_run_protocol(merge(receipt,Dict("cover_reader_version"=>0)),frozen)
         for (k,v) in (("cover_reader_version",true),("cover_reader_version",2),
                       ("generator_lineage_version",0),("recursive_discovery_version",6))
             @test_throws ErrorException T.cognitive_run_protocol(merge(reader,Dict(k=>v)),frozen)

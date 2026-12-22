@@ -105,8 +105,8 @@ function receipt_count_plan!(request,phase,rows)
     return count_key_cover(rows,(2,3),(0,1),(0,1))
 end
 
-function ingest_discovery_receipt!(check,traces,pattern,index,groups,event,before,version)
-    request=version>=6 ? (;index,groups,event,before,producer=Ref{Any}(),deliveries=NamedTuple[]) : nothing
+function ingest_discovery_receipt!(check,traces,pattern,index,groups,event,before,version;guard=nothing)
+    request=version>=6 ? (;index,groups,event,before,guard,producer=Ref{Any}(),deliveries=NamedTuple[]) : nothing
     version>=4 && receipt_cover_traces!(traces,pattern;request)
     parent=nothing
     if !isnothing(request) && !isempty(request.deliveries)
@@ -118,6 +118,7 @@ function ingest_discovery_receipt!(check,traces,pattern,index,groups,event,befor
         end
     end
     sources=publish_discovery_traces!(index,traces,event;before,role_parent=parent)
+    publish_receipt_guard!(check,guard,sources)
     isempty(sources) || (check["discovery_sources"]=sources)
     return nothing
 end

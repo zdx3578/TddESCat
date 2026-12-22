@@ -88,6 +88,57 @@ using Test, TddESCat
     for removed in ("pre-d","f",p.id,p.program.definition,only(active.lineage.claims))
         @test isnothing(T.reader_context(load,active.lineage,restored,Set([removed])).proof)
     end
+    # A new real consumer issues its own negative rows. The role count
+    # request and the original relation are unchanged when the fold retires.
+    guards=merge(groups,Dict(r=>r for r in ("now21","u","v")))
+    function guard_step(rows;ledger=restored,basis=guards,invalid=String[],seq=23,loader=load)
+        graph=T.DependencyIndex()
+        union!(graph.invalid,invalid)
+        check=Dict{String,Any}()
+        paid_window=(;alignment=:aligned,before_size=(8,8),after_size=(8,8),edits=rows)
+        pattern=(;boundary=:continuous,before="u",windows=[paid_window])
+        guard=(;load=loader,ledger,game="game",sequence=seq,deliveries=NamedTuple[])
+        T.ingest_discovery_receipt!(check,Dict{Symbol,NamedTuple}(),pattern,graph,basis,"v","u",7;guard)
+        return check
+    end
+    raw=[0,0,5,1, 0,1,5,2, 0,2,5,2, 1,3,5,3]
+    original=guard_step(raw;ledger=pending)
+    @test !haskey(original,"receipt_guard")
+    compiled=T.receipt_guard_context(load,restored,guards,Set{String}(),"game")
+    @test compiled.program.body.reader==p.program.definition
+    @test isnothing(T.execute_receipt_guard(compiled.program,("x",1),[T.ReceiptPoint(1,0),T.ReceiptPoint(2,3)],[2,3]))
+    for n in 2:64
+        values=[T.ReceiptPoint(0,j) for j in 1:n]
+        ids=collect(n+1:-1:2)
+        @test T.execute_receipt_guard(compiled.program,("y",0),values,ids)==
+            T.minimal_distinction_cover(fill([1],n);sources=ids)
+    end
+    memory=T.RoleCoverMemory()
+    window=Base.ScopedValues.with(T.ROLE_COVER_MEMORY=>memory) do
+        solved=guard_step(raw)
+        @test solved["discovery_sources"]==original["discovery_sources"]
+        result=solved["receipt_guard"]
+        @test result.claim==p.id && result.method==compiled.program.definition
+        @test result.rows==3 && result.supplied==1 && result.witness==2
+        @test result.target==only(s for s in solved["discovery_sources"] if s.material.family=="numeric_guard").definition
+        @test guard_step(raw;loader=_ -> error("cached source reread"))["receipt_guard"].method==result.method
+        @test !haskey(guard_step(raw;seq=21),"receipt_guard")
+        for r in ("pre-d","f",p.id,p.program.definition,only(active.lineage.claims),"now21",result.method)
+            @test guard_step(raw;invalid=[r])==original
+            @test guard_step(raw)["receipt_guard"].target==result.target
+        end
+        for group in ("a","now21","v","f")
+            @test guard_step(raw;basis=merge(guards,Dict("u"=>group)))==original
+        end
+        @test guard_step(raw;ledger=parent)==original
+        @test !haskey(guard_step([0,0,5,1, 0,1,5,2, 1,0,5,2]),"receipt_guard")
+        @test !haskey(guard_step(raw[1:8]),"receipt_guard")
+        return solved
+    end
+    @test guard_step(raw;ledger=Dict{String,String}(wire(restored)))["discovery_sources"]==original["discovery_sources"]
+    if haskey(ENV,"TDDE_RECEIPT_GUARD")
+        T.atomic_json(ENV["TDDE_RECEIPT_GUARD"],(;records,groups=guards,ledger=restored,original,window))
+    end
     final=commit(adopted,5)
     retired=commit(final,5;invalid=Set(["pre-d"]),sequence=27)
     @test length(last(receipts).results)==2

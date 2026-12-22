@@ -130,6 +130,12 @@ def checkpoint_protocol(run, session, manifest):
         require(type(reader) is int and reader == 1 and session["generator_lineage_version"] == 1
                 and session["recursive_discovery_version"] == 7, "Missing learned row reader protocol")
         expected["cover_reader_version"] = reader
+    guard = session.get("receipt_guard_version", 0)
+    require(type(guard) is int and guard in (0, 1) and
+            (not guard or not session["frozen"] and expected.get("cover_reader_version") == 1)
+            and ("receipt_guard_version" in run) == bool(guard), "Changed numerical receipt guard protocol")
+    if guard:
+        expected["receipt_guard_version"] = guard
     if "cover_modifier_version" in session:
         expected["cover_modifier_version"] = session["cover_modifier_version"]
     if session.get("response_operator_version", 0) >= 44:

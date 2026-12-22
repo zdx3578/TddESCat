@@ -35,6 +35,13 @@ function receipt_cover_traces!(traces,pattern;request=nothing)
             for (anchor,r) in pairs(rows)
                 negative=findall(p->p[3]==r[3] && p[4]!=r[4],rows)
                 isempty(negative) && continue
+                if !isnothing(request) && !isnothing(get(request,:guard,nothing))
+                    solved=receipt_singleton!(request,r,rows,negative)
+                    if !isnothing(solved)
+                        receipt_guard_trace!(traces,rows,anchor,r,negative,solved,reads,phase)
+                        break
+                    end
+                end
                 guards=Base.ScopedValues.with(DISCOVERY_TRACES=>nothing) do
                     numeric_guard_distinctions(Dict("x"=>r[1],"y"=>r[2]),
                         [features(rows[j]) for j in negative],negative)

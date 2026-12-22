@@ -20,8 +20,9 @@ mutable struct RoleCoverMemory
     templates::Dict{NTuple{3,UInt8},RoleCountTemplate}
     covers::Dict{UInt128,RoleCountTemplate}
     rebound::Int
+    guard::Union{Nothing,NamedTuple}
 end
-RoleCoverMemory()=RoleCoverMemory(current_task(),nothing,nothing,nothing,Dict(),Dict(),0)
+RoleCoverMemory()=RoleCoverMemory(current_task(),nothing,nothing,nothing,Dict(),Dict(),0,nothing)
 const ROLE_COVER_MEMORY=Base.ScopedValues.ScopedValue{Union{Nothing,RoleCoverMemory}}(nothing)
 function role_memory()
     memo=ROLE_COVER_MEMORY[]

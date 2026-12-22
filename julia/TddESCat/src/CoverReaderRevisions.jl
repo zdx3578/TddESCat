@@ -262,7 +262,7 @@ function reader_evidence(report)
     return response_digest(data)
 end
 
-function publish_reader!(next,results,load,ledger,lineage,record,ref,event,groups,invalid)
+function publish_reader!(next,results,load,ledger,lineage,record,ref,event,groups,invalid;guard_memo=nothing)
     stored=get(record["discovery"],"reader_revision",nothing)
     (isnothing(stored) || stored["status"] ∉ ("proposed","verified")) && return
     record["phase"]=="settled" && !record["frozen"] && isempty(record["cognition"]["open"]) &&
@@ -294,5 +294,8 @@ function publish_reader!(next,results,load,ledger,lineage,record,ref,event,group
     (haskey(next,key) || !isdisjoint(reads,invalid)) && return
     receipt=(;id,record=ref,status)
     next[key]=JSON.json((;receipt...,actual.basis,definition,groups=blocked,reads,claimed=now,sequence))
+    if kind==:reader_adoption && !isnothing(guard_memo)
+        admit_receipt_guard!(guard_memo,ctx,parse_json(next[key]),ledger,next,groups,invalid,record["game"])
+    end
     push!(results,(;receipt...,kind))
 end
