@@ -38,7 +38,7 @@ def expansions(arb, offers, independent, active, *, early):
                 eligible=sorted(ready), coverage_start=coverage), operator
 
 
-def replay(arb, offers, independent, active, name):
+def replay(arb, offers, independent, active, name, *, observed=None):
     # Rebuild both domains even when the solver could share the two disabled routes.
     row, operator = expansions(arb, offers, independent, active, early=name != "withdrawn")
     priority = set(row["priority"])
@@ -72,7 +72,7 @@ def replay(arb, offers, independent, active, name):
                 alternate, cost, preferred = probe, change, ready - starts
         if alternate["source"] == "intervention" and alternate["action"] != choice["action"]:
             # The prefix reader checks the visit against original public frames.
-            visit = arb["permutation_route"][name].get("visit")
+            visit = (arb["permutation_route"][name] if observed is None else observed).get("visit")
             if not visit or visit["action"] != alternate["action"] or type(visit["confirmed"]) is not bool:
                 raise ValueError("Permutation alternative lost its opportunity in this history")
             if not visit["confirmed"]:

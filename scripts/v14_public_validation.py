@@ -13444,6 +13444,13 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
         raise ValueError("Unsupported ordinary comparison or control collection version")
     deadline_enabled = (deadline_version == service_vote_version == coverage_service_version == 1
                         and new_comparison_version == 3 and not closure_session.get("frozen", False))
+    from tests.bench.v14_program_process import Fairness
+    source_route_version = closure_session.get("source_route_version", 0)
+    if (type(source_route_version) is not int or source_route_version not in (0, 1)
+            or source_route_version and (not deadline_enabled or closure_session.get("motion_experiment_version") != 2)):
+        raise ValueError("Unsupported source comparison contract")
+    source_history = Fairness() if source_route_version else None
+    source_evidence = Evidence() if source_route_version else None
     prepared_experiments={}
     projected_continuations=[]
     projected_refutations={} if review_projected_successors else None
@@ -13641,6 +13648,12 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
             raw_dispatch = raw_measurement(closure_session, decision, prediction)
             producer_audit.consume(decision, event, prior, response, raw_dispatch)
             registered_probe = raw_dispatch and "isolated_probe" in decision
+            source_continuations = set()
+            if (type(decision.get("source_route_version", 0)) is not int
+                    or decision.get("source_route_version", 0) != source_route_version
+                    or ("source_replay" in (decision.get("task_arbitration") or {}) and
+                        (registered_probe or not source_route_version))):
+                raise ValueError("Unregistered experiment source comparison")
             if (type(decision.get("dispatch_inventory_version", 0)) is not int
                     or decision.get("dispatch_inventory_version", 0) != inventory_version
                     or ("dispatch_inventory" in decision) != bool(inventory_version)):
@@ -13955,6 +13968,7 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
                 frontier_experiments=visual_preparation_version>=2
                 continued=checked_visual_continuations(decision,event,previous[0],prior,previous_visual_preparation,
                                                        required=not raw_dispatch,frontier_experiments=frontier_experiments)
+                source_continuations.update(continued)
                 visual_continuation_events.extend(dict(event=event["event_id"],question=q) for q in continued)
                 terminal_visual_offers.extend(checked_terminal_visual_offers(decision,event,prior,previous_visual_preparation))
                 previous_visual_preparation=checked_visual_preparation(decision,check,prediction,event,prior,response,receipt,
@@ -14238,8 +14252,13 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
                 ranked_control=checked_control_ranking(decision,check,prediction,event,prior,
                     receipt=receipt,registry=control_grants,before_typed=before_control_outputs,contact_evidence=contact_evidence)
             if resume_projected_distinctions:
-                projected_continuations.extend(checked_projected_continuations(decision,event,prior,receipt,
-                    prepared_experiments,preparation_before,receipt_census=preparation_census))
+                observed_continuations = checked_projected_continuations(decision,event,prior,receipt,
+                    prepared_experiments,preparation_before,receipt_census=preparation_census)
+                for row in observed_continuations:
+                    projected_continuations.append(row)
+                    source_continuations.add(row["question"])
+            if source_history is not None:
+                source_history.consume(event, decision, check, source_evidence, source_continuations)
             from scripts.v21_goal_probability import check_offers as check_goal_probability_offers
             check_goal_probability_offers(closure_session, decision, prediction, event, prior, receipt, frontier_visits,
                                            control_groups, projected_refutations, preparation_before)

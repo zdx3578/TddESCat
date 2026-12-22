@@ -676,6 +676,9 @@ def verify_batch(decision, check, event, prior, response, heads=None, local=None
         winner, _, _ = frozen_offer_ranking(
             eligible, in_round, arbitration["service_index"], priority=priority & questions,
             compatible=arbitration.get("service_vote_version") == 1, arbitration=arbitration)
+        if remove:
+            from scripts.v21_source_routes import alternative
+            winner = alternative(arbitration, "query", winner)
         claimed = batch["without"] if remove else arbitration["choice"]
         require(all(winner[k] == claimed[k] for k in ("question", "action")),
                 "Cannot reproduce action with and without blocked queries")

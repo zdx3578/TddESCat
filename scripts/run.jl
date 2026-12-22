@@ -57,6 +57,8 @@ function resume_session(config,public_dir)
             error("Cannot resume a different endpoint history protocol")
         get(session,"receipt_dimensions_version",nothing)===TddESCat.RECEIPT_DIMENSIONS_VERSION ||
             error("Cannot resume a different receipt dimension protocol")
+        get(session,"source_route_version",nothing)===(session["frozen"] ? 0 : 1) ||
+            error("Cannot resume another proposal comparison protocol")
         get(session,"count_capability_version",nothing)===(session["frozen"] ? 0 : 1) ||
             error("Cannot resume another count producer protocol")
         get(session,"dispatch_inventory_version",nothing)===1 || error("Cannot resume another command inventory")
@@ -185,7 +187,7 @@ function capture(config, public_dir; supervised=false, collect_only=false)
                 "operator_monitor_version"=>TddESCat.OPERATOR_MONITOR_VERSION,
                 "primitive_probe_version"=>TddESCat.primitive_probe_version(config,frozen),
                 "slot_probe_version"=>TddESCat.SLOT_PROBE_VERSION,
-                "permutation_plan_version"=>TddESCat.PERMUTATION_PLAN_VERSION,"permutation_route_version"=>1,
+                "permutation_plan_version"=>TddESCat.PERMUTATION_PLAN_VERSION,"permutation_route_version"=>1,"source_route_version"=>fitted_counts,
                 "method_pair_version"=>TddESCat.METHOD_PAIR_VERSION,
                 "method_factor_version"=>TddESCat.METHOD_FACTOR_VERSION,
                 "generator_lineage_version"=>TddESCat.GENERATOR_LINEAGE_VERSION,

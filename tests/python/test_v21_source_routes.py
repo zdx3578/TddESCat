@@ -1,0 +1,73 @@
+"""Read the causal comparisons from a separate Julia arbitration run."""
+
+from copy import deepcopy
+import json
+import os
+from pathlib import Path
+import unittest
+
+from scripts.v21_source_routes import alternative, check_readers, check_source_routes, domain
+from tests.bench.v14_program_process import Fairness
+
+
+class SourceRoutes(unittest.TestCase):
+    def test_real_consumer_has_to_use_the_rebuilt_decision(self):
+        paid = dict(question="paid", action={"id": 1})
+        removed = dict(question="other", action={"id": 2})
+        row = dict(source="circuit", late=paid, replay=dict(choice=removed))
+        decision = dict(task_arbitration=dict(choice=paid, source_replay=dict(contrasts=[row])),
+                        circuit_experiment=dict(without_circuit=removed["action"]))
+        check_readers(decision)
+        decision["circuit_experiment"]["without_circuit"] = paid["action"]
+        with self.assertRaisesRegex(ValueError, "downstream"):
+            check_readers(decision)
+
+    def test_eligibility_from_paid_remainder(self):
+        prior = Fairness()
+        prior.remaining = {"outstanding": {}}
+        prior.blocked.add("revived")
+
+        def proposal(key):
+            return dict(question=key, control=False, source="base", reason="uncovered")
+
+        arb = dict(revision_service_version=4)
+        offers = [proposal(q) for q in ("outstanding", "waiting", "revived")]
+        ready, active, _ = domain(arb, offers, prior, set())
+        self.assertEqual(ready, {"outstanding", "revived"})
+        self.assertEqual(active, {"outstanding"})
+        ready, active, _ = domain(arb, offers[1:], prior, set())
+        self.assertEqual(ready, {"waiting", "revived"})
+        self.assertFalse(active)
+        self.assertEqual(prior.remaining, {"outstanding": {}})
+        self.assertEqual(prior.blocked, {"revived"})
+
+    @unittest.skipUnless(os.getenv("TDDE_SOURCE_ROUTES"), "requires Julia source comparison cases")
+    def test_original_and_removed(self):
+        cases = json.loads(Path(os.environ["TDDE_SOURCE_ROUTES"]).read_text())
+        self.assertEqual(len(cases), 10)
+        different = 0
+        for case in cases:
+            previous = Fairness()
+            previous.remaining = dict.fromkeys(case["previous"])
+            previous.round_number = case["number"]
+            arb = case["arb"]
+            result = check_source_routes(arb, previous, set(), enabled=True)
+            for row in result["contrasts"]:
+                different += row["late"] != row["replay"]["choice"]
+                self.assertEqual(alternative(arb, row["source"], row["late"]), row["replay"]["choice"])
+            with self.assertRaises(ValueError):
+                check_source_routes(arb, previous, set(), enabled=False)
+            for edit in (lambda a: a.pop("source_replay"),
+                         lambda a: a["source_replay"]["contrasts"].pop(),
+                         lambda a: a["source_replay"]["contrasts"][0].update(removed=[]),
+                         lambda a: a["source_replay"]["contrasts"][0].update(round=-1),
+                         lambda a: a["source_replay"]["contrasts"][0].update(changed_command=0),
+                         lambda a: a["source_replay"]["contrasts"][1]["replay"].update(eligible=[]),
+                         lambda a: a["source_replay"]["contrasts"][2]["replay"].update(priority=["x"]),
+                         lambda a: a["source_replay"]["contrasts"][3]["late"].update(question="x"),
+                         lambda a: a["source_replay"]["actual"]["choice"].update(action={"id": 9})):
+                invalid = deepcopy(arb)
+                edit(invalid)
+                with self.assertRaises(ValueError):
+                    check_source_routes(invalid, previous, set(), enabled=True)
+        self.assertGreater(different, 0)

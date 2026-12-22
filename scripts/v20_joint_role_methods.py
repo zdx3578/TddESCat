@@ -110,6 +110,8 @@ def check_influence(arb, frozen, prior, offers, body):
     alternative, _, _ = frozen_offer_ranking(
         others, ready, arb["service_index"], priority=frozen_history_priority(arb) & questions,
         compatible=arb.get("service_vote_version") == 1, arbitration=arb)
+    from scripts.v21_source_routes import alternative as replay_alternative
+    alternative = replay_alternative(arb, "joint_method", alternative)
     question = offer["question"]
     expected = dict(question=question, action=offer["action"], participating=question in arb["served"],
                     primary=question == arb["choice"]["question"], without=alternative["action"],

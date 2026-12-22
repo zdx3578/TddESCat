@@ -1460,6 +1460,8 @@ function verify_cognitive_decision(store,ticket;verify_storage=false)
             check_scoped_dispatch(record,ticket.decision_record)
             check_inventory_ticket(record,ticket.decision_record)
             check_stationary_dispatch(record,ticket.decision_record)
+            get(record,"source_route_version",0)===get(ticket.decision_record,"source_route_version",0) ||
+                error("Proposal counterfactual protocol changed after dispatch")
             version=get(record,"context_source_version",0)
             version isa Int && version in (0,1) &&
                 get(ticket,:context_source_version,0)===version &&
@@ -1528,6 +1530,13 @@ function cognitive_run_protocol(session,frozen)
     experiment=get(session,"motion_experiment_version",0)
     experiment isa Int && (experiment==0 || experiment in (1,2) && motion==1) || error("Unknown return experiment protocol")
     experiment>0 && (fields=merge(fields,(motion_experiment_version=experiment,)))
+    routes=get(session,"source_route_version",0)
+    routes===0 || (routes===1 && !frozen && experiment==2) || error("Unknown proposal comparison protocol")
+    routes>0 && (fields=merge(fields,(source_route_version=routes,)))
+    counts=get(session,"count_capability_version",0)
+    counts===0 || (counts===1 && !frozen && get(session,"count_pair_version",0)===COUNT_PAIR_VERSION) ||
+        error("Unknown count proof protocol")
+    counts>0 && (fields=merge(fields,(count_capability_version=counts,)))
     if haskey(session,"withhold_motion_grant_sequence")
         sequence=session["withhold_motion_grant_sequence"]
         !frozen && motion==1 && sequence isa Int && sequence>0 &&
@@ -1625,6 +1634,10 @@ function recover_session_watermarks!(store,sources,config,session,frozen)
                 error("Missing probability ticket")
             get(record,"motion_experiment_version",0)===get(protocol,:motion_experiment_version,0) ||
                 error("Missing return experiment ticket")
+            get(record,"source_route_version",0)===get(protocol,:source_route_version,0) ||
+                error("Missing proposal comparison ticket")
+            get(record,"count_capability_version",0)===get(protocol,:count_capability_version,0) ||
+                error("Missing count proof ticket")
             get(record,"metered_motion_version",0)===get(protocol,:metered_motion_version,0) ||
                 error("Missing metered motion ticket")
             scoped_prior_reads(state.knowledge.dependencies,record["scoped_uses"])==get(record,"scoped_history",NamedTuple[]) ||

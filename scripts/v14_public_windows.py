@@ -101,6 +101,10 @@ def audited_action(event, prior, decision, prediction, check, facts, questions, 
         **({"permutation_visits": [r["visit"] for r in
                 (arbitration["permutation_route"][k] for k in ("actual", "rank_only", "withdrawn")) if r["visit"]]}
            if "permutation_route" in arbitration else {}),
+        **({"source_visits": [row["visit"] for row in
+                [arbitration["source_replay"]["actual"],
+                 *(r["replay"] for r in arbitration["source_replay"]["contrasts"])] if row["visit"]]}
+           if "source_replay" in arbitration else {}),
         window_history_review=arbitration.get("window_history_review"),
         window_history_wait=history_wait,
         window_history_feedback=check.get("window_history_feedback"),

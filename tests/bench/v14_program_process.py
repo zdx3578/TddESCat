@@ -3199,6 +3199,8 @@ def circuit_dispatch_changed(decision):
     questions = {p["question"] for p in remaining}
     alternate = select_frozen_offer(remaining, (frozen & questions) or questions, arb["service_index"],
                                     priority=priority,compatible=compatible,arbitration=arb)
+    from scripts.v21_source_routes import alternative
+    alternate = alternative(arb, "circuit", alternate)
     if "without_circuit" in trial:
         verify(alternate["action"] == trial["without_circuit"], "Removing the circuit reproduces a different recorded alternative")
     return alternate["action"] != choice["action"]
@@ -3206,6 +3208,7 @@ def circuit_dispatch_changed(decision):
 
 class Fairness:
     def __init__(self):
+        self.round_number=0
         self.remaining={}
         self.service_receipts=set()
         self.metered_dispatches=set()
@@ -3315,6 +3318,10 @@ class Fairness:
             expected.update(p["question"] for p in offers if p["control"] and
                             (p.get("root_consequence") or {}).get("guaranteed") is not None and
                             p["root_consequence"]["guaranteed"] < arb["remaining_actions"])
+        if decision.get("source_route_version") or "source_replay" in arb:
+            from scripts.v21_source_routes import check_readers, check_source_routes
+            check_source_routes(arb, self, continued, enabled=decision.get("source_route_version") == 1)
+            check_readers(decision)
         if decision.get("metered_motion_version") == 1:
             from scripts.v21_control_service import REVISIT
             visual = {p["question"] for p in offers if "visual_continuation" in p}
@@ -3464,6 +3471,7 @@ class Fairness:
                     self.history_pending.add(row["question"])
                 else:
                     self.history_pending.discard(row["question"])
+        self.round_number += int(not active)
         self.remaining={q:current[q] for q in frozen-serve}
 
 

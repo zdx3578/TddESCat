@@ -691,6 +691,121 @@ function experiment_reopenings(available,ready,index;compatible,comparison,prior
     return (;slot_reopened=slot,pulse_reopened=pulse,operator_reopened=operator,release)
 end
 
+# Reconstruct eligibility from the prior receipt. No priority, service
+# exception, deadline or branch of the paid round may carry across.
+function service_domain(available,service,endpoint_pending,protect_opportunities,remaining_actions,
+                        projected_predecessor,control_index)
+    questions=Set(p.question for p in available)
+    active=intersect(questions,service.remaining)
+    fresh = isempty(active)
+    # Previously blocked questions rejoin a finite round when their producer
+    # can supply a public command again. New questions wait for its boundary.
+    resumed = intersect(questions,union(keys(service.blocked),endpoint_pending))
+    function history_offer(p)
+        p.source==:relation && p.reason=="test_history_response" || return nothing
+        return get(something(p.subject[5],(;)),:history,nothing)
+    end
+    function continues_history(p)
+        history=history_offer(p)
+        !isnothing(history) && response_field(history,:continuation,false) || return false
+        prior=get(service.pending,p.question,nothing)
+        return !isnothing(prior) && prior.source==:relation && prior.reason==:awaiting_next_input
+    end
+    function starts_history(p)
+        history=history_offer(p)
+        isnothing(prospective_history_ticket(history)) && return false
+        return !response_field(history,:continuation,false) && (response_field(history,:window,0)>1 ||
+            !isnothing(response_field(history,:controlled_requirement)))
+    end
+    history_continuations=Set(p.question for p in available if continues_history(p))
+    visual_continuations=Set(p.question for p in available if hasproperty(p,:visual_continuation))
+    function continues_branch(p)
+        if p.source==:relation && p.reason=="test_conditional_history"
+            o=last(p.subject)
+            return paid_history_continuation(o,o.before)
+        end
+        protect_opportunities && hasproperty(p,:receipt_goal) && return true
+        p.question in visual_continuations && return true
+        p.source==:relation && p.reason in ("complete_preparation","complete_reversed_preparation") &&
+            hasproperty(p.subject[5],:trial) && return true
+        hasproperty(p,:capability) && !isnothing(p.capability.previous) && return true
+        hasproperty(p,:goal_continuation) && return true
+        projected=get(p,:projected_distinction,nothing)
+        if !isnothing(projected_predecessor) && !isnothing(projected) &&
+                projected.previous==projected_predecessor && !isnothing(projected.origin) && !isnothing(projected.digest)
+            return true
+        end
+        for proof in (get(p,:frontier_preparation,nothing),get(p,:prepared_residual_omission,nothing))
+            hasproperty(proof,:policy_sha256) && !isempty(proof.executed) && return true
+        end
+        return false
+    end
+    branch_continuations=Set(p.question for p in available if continues_branch(p))
+    round_ready = fresh ? questions : union(active,resumed,history_continuations,branch_continuations)
+    if protect_opportunities
+        for p in available
+            root=get(p,:root_consequence,nothing)
+            p.control && !isnothing(root) && !isnothing(root.guaranteed) && root.guaranteed<remaining_actions &&
+                push!(round_ready,p.question)
+        end
+    end
+    # Only the first unserved re-encounter has a time-limited check to make.
+    # A waiting visual preparation may compete with this direct check, but
+    # an issued plan, history observation or guarantee keeps its priority.
+    if isempty(history_continuations) && issubset(branch_continuations,visual_continuations) &&
+            !any(p->p.question in round_ready && (p.source==:repeat_confirmation ||
+                p.control && !hasproperty(p,:metered_offer)),available)
+        for p in available
+            p.control && hasproperty(p,:metered_offer) && p.reason==REVISIT_SPATIAL_CONTROL || continue
+            isnothing(current_scoped_claim(control_index,control_service_scope(p.question,p.control_use.scope))) || continue
+            push!(branch_continuations,p.question)
+            push!(round_ready,p.question)
+        end
+    end
+    # Use at most one immediately reversible experiment. It competes with
+    # visual preparation, never with a live plan, grant or confirmation.
+    if any(p->!isnothing(motion_phase(p)),available) &&
+            isempty(history_continuations) && issubset(branch_continuations,visual_continuations) &&
+            !any(p->p.question in round_ready && (p.control || p.source==:repeat_confirmation),available)
+        for phase in (:restore_input,:validate_return)
+            options=[p for p in available if motion_phase(p)==phase]
+            isempty(options) && continue
+            if length(options)==1
+                q=only(options).question
+                push!(branch_continuations,q)
+                push!(round_ready,q)
+            end
+            break
+        end
+    end
+    committed_control=any(p->p.question in round_ready && (p.control || p.source==:repeat_confirmation),available)
+    # The first binding after a counterexample may expire with this input.
+    # A control or confirmation waiting for the next round has no vote yet.
+    if !committed_control
+        for p in available
+            p.source==:relation && p.reason=="test_context_transfer" || continue
+            get(last(p.subject),:revision_review,false) || continue
+            push!(branch_continuations,p.question)
+            push!(round_ready,p.question)
+        end
+    end
+    if !committed_control && isempty(history_continuations) && isempty(branch_continuations)
+        union!(round_ready,(p.question for p in available if hasproperty(p,:endpoint_repetition)))
+    end
+    history_starts=isempty(history_continuations) && !committed_control ?
+        Set(p.question for p in available if starts_history(p)) : Set{String}()
+    return (;round_ready,fresh,committed_control,history_starts,history_continuations,history_offer,
+        visual_continuations,branch_continuations)
+end
+
+function proposal_source(p)
+    p.source==:circuit && return :circuit
+    p.source==:effect_comparison && return :comparison
+    p.source==:relation && p.reason=="probe_blocked_query" && return :query
+    p.source==:relation && p.reason=="test_joint_role_method" && return :joint_method
+    return nothing
+end
+
 function task_arbitration(item,spatial,intervention,relation,experiment;
                           program,continuing_contact,conditional,object_probes,policy=nothing,
                           continuing_policy=false,policy_yield=false,frontier=nothing,confirmation=nothing,
@@ -704,7 +819,7 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
                           action_comparison=false,action_tradeoffs=false,control_collection=false,compact_distinction=false,finite_route=false,
                           protect_opportunities=false,joint_service=false,remaining_actions=typemax(Int),experiment_deadline_version=0,
                           control_routing=false,endpoint_preview=_->nothing,
-                          construction_offers=(),window_history=nothing,permutation_routes=false,scope_rotation_version=0,coverage_service=false,spatial_start_version=0,preservation=(),preservation_feedback_version=1)
+                          construction_offers=(),window_history=nothing,permutation_routes=false,source_routes=false,scope_rotation_version=0,coverage_service=false,spatial_start_version=0,preservation=(),preservation_feedback_version=1)
     experiment_deadline_version===0 || (experiment_deadline_version===1 && protect_opportunities &&
         action_comparison && compatible_service_votes && coverage_service) ||
         error("Experimental deadlines require protected, compatible coverage arbitration")
@@ -1332,7 +1447,6 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
     available = filter(p->p.ready,proposals)
     questions = Set(p.question for p in available)
     retired_controls=Set(p.question for p in proposals if hasproperty(p,:control_refutation) && p.question ∉ questions)
-    active = intersect(questions,service.remaining)
     endpoint_pending=Set(id for (id,row) in service.pending if row.source==:endpoint && hasproperty(row,:observation))
     for id in setdiff(endpoint_pending,questions)
         get!(endpoint_blocked,id,:endpoint_binding_or_models_unavailable)
@@ -1343,112 +1457,22 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
     end
     blocked=sort!(collect(union(setdiff(service.remaining,questions,retired_controls),keys(endpoint_blocked),
         keys(control_blocked),keys(repair_blocked))))
-    fresh = isempty(active)
-    # Previously blocked questions rejoin a finite round when their producer
-    # can supply a public command again. New questions wait for its boundary.
-    resumed = intersect(questions,union(keys(service.blocked),endpoint_pending))
-    function history_offer(p)
-        p.source==:relation && p.reason=="test_history_response" || return nothing
-        return get(something(p.subject[5],(;)),:history,nothing)
-    end
-    function continues_history(p)
-        history=history_offer(p)
-        !isnothing(history) && response_field(history,:continuation,false) || return false
-        prior=get(service.pending,p.question,nothing)
-        return !isnothing(prior) && prior.source==:relation && prior.reason==:awaiting_next_input
-    end
-    function starts_history(p)
-        history=history_offer(p)
-        isnothing(prospective_history_ticket(history)) && return false
-        return !response_field(history,:continuation,false) && (response_field(history,:window,0)>1 ||
-            !isnothing(response_field(history,:controlled_requirement)))
-    end
-    history_continuations=Set(p.question for p in available if continues_history(p))
-    visual_continuations=Set(p.question for p in available if hasproperty(p,:visual_continuation))
-    function continues_branch(p)
-        if p.source==:relation && p.reason=="test_conditional_history"
-            o=last(p.subject)
-            return paid_history_continuation(o,o.before)
-        end
-        protect_opportunities && hasproperty(p,:receipt_goal) && return true
-        p.question in visual_continuations && return true
-        p.source==:relation && p.reason in ("complete_preparation","complete_reversed_preparation") &&
-            hasproperty(p.subject[5],:trial) && return true
-        hasproperty(p,:capability) && !isnothing(p.capability.previous) && return true
-        hasproperty(p,:goal_continuation) && return true
-        projected=get(p,:projected_distinction,nothing)
-        if !isnothing(projected_predecessor) && !isnothing(projected) &&
-                projected.previous==projected_predecessor && !isnothing(projected.origin) && !isnothing(projected.digest)
-            return true
-        end
-        for proof in (get(p,:frontier_preparation,nothing),get(p,:prepared_residual_omission,nothing))
-            hasproperty(proof,:policy_sha256) && !isempty(proof.executed) && return true
-        end
-        return false
-    end
-    branch_continuations=Set(p.question for p in available if continues_branch(p))
-    round_ready = fresh ? questions : union(active,resumed,history_continuations,branch_continuations)
-    if protect_opportunities
-        for p in available
-            root=get(p,:root_consequence,nothing)
-            p.control && !isnothing(root) && !isnothing(root.guaranteed) && root.guaranteed<remaining_actions &&
-                push!(round_ready,p.question)
-        end
-    end
-    # Only the first unserved re-encounter has a time-limited check to make.
-    # A waiting visual preparation may compete with this direct check, but
-    # an issued plan, history observation or guarantee keeps its priority.
-    if isempty(history_continuations) && issubset(branch_continuations,visual_continuations) &&
-            !any(p->p.question in round_ready && (p.source==:repeat_confirmation ||
-                p.control && !hasproperty(p,:metered_offer)),available)
-        for p in available
-            p.control && hasproperty(p,:metered_offer) && p.reason==REVISIT_SPATIAL_CONTROL || continue
-            isnothing(current_scoped_claim(control_index,control_service_scope(p.question,p.control_use.scope))) || continue
-            push!(branch_continuations,p.question)
-            push!(round_ready,p.question)
-        end
-    end
-    # Use at most one immediately reversible experiment. It competes with
-    # visual preparation, never with a live plan, grant or confirmation.
-    if any(r->hasproperty(r.origin,:motion_experiment),spatial_services) &&
-            isempty(history_continuations) && issubset(branch_continuations,visual_continuations) &&
-            !any(p->p.question in round_ready && (p.control || p.source==:repeat_confirmation),available)
-        for phase in (:restore_input,:validate_return)
-            options=[p for p in available if motion_phase(p)==phase]
-            isempty(options) && continue
-            if length(options)==1
-                q=only(options).question
-                push!(branch_continuations,q)
-                push!(round_ready,q)
-            end
-            break
-        end
-    end
-    committed_control=any(p->p.question in round_ready && (p.control || p.source==:repeat_confirmation),available)
-    # The first binding after a counterexample may expire with this input.
-    # A control or confirmation waiting for the next round has no vote yet.
-    if !committed_control
-        for p in available
-            p.source==:relation && p.reason=="test_context_transfer" || continue
-            get(last(p.subject),:revision_review,false) || continue
-            push!(branch_continuations,p.question)
-            push!(round_ready,p.question)
-        end
-    end
-    if !committed_control && isempty(history_continuations) && isempty(branch_continuations)
-        union!(round_ready,(p.question for p in available if hasproperty(p,:endpoint_repetition)))
-    end
-    history_starts=isempty(history_continuations) && !committed_control ?
-        Set(p.question for p in available if starts_history(p)) : Set{String}()
+    domain(offers)=service_domain(offers,service,endpoint_pending,protect_opportunities,remaining_actions,
+                                  projected_predecessor,control_index)
+    primary=domain(available)
+    (;fresh,round_ready,history_starts,history_continuations,visual_continuations,branch_continuations)=primary
     service_index=length(service.receipts)
     settings=(;preservation,preservation_feedback_version,scope_rotation_version,planning_proofs,enabled=action_comparison,tradeoffs=action_tradeoffs,compatible=compatible_service_votes,
         before_ref=get(something(science_scope,(;)),:before_ref,nothing),records=scientific_questions,scientific_domains,
-        compact=compact_distinction,finite_route,protect=protect_opportunities,branches=branch_continuations,history=history_continuations,
+        compact=compact_distinction,finite_route,protect=protect_opportunities,
         remaining=remaining_actions,experiment_deadline_version,joint_service,control_routing)
-    context_round=(;history_starts,visual_continuations,committed_control,spatial_start_version,
-        fresh,coverage_service,window_history,service_index,history_offer,settings)
+    context_for(d)=(;d.history_starts,d.visual_continuations,d.committed_control,spatial_start_version,
+        d.fresh,coverage_service,window_history,service_index,d.history_offer,
+        settings=merge(settings,(branches=d.branch_continuations,history=d.history_continuations)))
+    context_round=context_for(primary)
     compare_routes=permutation_routes && any(p->hasproperty(p,:permutation_probe),available)
-    original=decide_experiment_round(available,round_ready,context_round;record=compare_routes)
+    replay_sources=source_routes && any(p->!isnothing(proposal_source(p)),available)
+    original=decide_experiment_round(available,round_ready,context_round;record=compare_routes || replay_sources)
     permutation_route=compare_routes ?
         compare_permutation_routes(available,round_ready,context_round,original.trace) : nothing
     (;priority,spatial_starts,round_ready,history_review,history_wait,release,
@@ -1489,16 +1513,47 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
     ready = union(round_ready,shared_context_questions,keys(program_bindings),repair_questions)
     # These references describe every proposal served by the one public command.
     served = sort!(collect(union(intersect(ready,Set(p.question for p in group)),shared_role_controls)))
-    function without_source(source;matches=p->p.source==source)
-        any(matches,available) || return choice
-        remaining = filter(!matches,available)
-        questions = Set(p.question for p in remaining)
-        eligible = intersect(round_ready,questions)
-        preferred = intersect(priority,questions)
-        # If the removed source owned every ready question, open the next round.
-        isempty(eligible) && (eligible=questions)
-        return select_action_group(remaining,isempty(preferred) ? eligible : preferred,eligible,service_index,comparison_inputs).choice
+    contrasts=NamedTuple[]
+    function without_source(source)
+        any(p->proposal_source(p)===source,available) || return choice
+        remaining=filter(p->proposal_source(p)!==source,available)
+        kept=Set(p.question for p in remaining)
+        eligible=intersect(round_ready,kept)
+        preferred=intersect(priority,kept)
+        isempty(eligible) && (eligible=kept)
+        # Late deletion is retained as a separate, narrower comparison.
+        late=select_action_group(remaining,isempty(preferred) ? eligible : preferred,eligible,
+            service_index,comparison_inputs).choice
+        replay_sources || return late
+        # These four suppliers generate independent, non-controlling offers.
+        # Drop their inputs before admitting candidates. Other suppliers can
+        # share their already frozen inputs, never the resulting service round.
+        removed=Int[]
+        candidates=NamedTuple[]
+        for (i,p) in pairs(proposals)
+            if proposal_source(p)===source
+                !p.control && !hasproperty(p,:scientific_question) && !hasproperty(p,:planning_service) ||
+                    error("Source affects other proposal generators")
+                push!(removed,i)
+            elseif p.ready
+                push!(candidates,p)
+            end
+        end
+        rebuilt=domain(candidates)
+        next=decide_experiment_round(candidates,rebuilt.round_ready,context_for(rebuilt);record=true)
+        other=next.ranked_group.choice
+        push!(contrasts,(;source,removed,late=(;late.question,late.action),
+            round=service.number+rebuilt.fresh,independent=sort!(collect(rebuilt.round_ready)),
+            history=sort!(collect(rebuilt.history_starts)),branches=sort!(collect(rebuilt.branch_continuations)),
+            replay=next.trace,changed_candidates=next.trace.eligible!=original.trace.eligible,
+            changed_question=other.question!=choice.question,changed_command=other.action!=choice.action))
+        return other
     end
+    without_comparison=without_source(:comparison)
+    without_query=without_source(:query)
+    without_joint_method=without_source(:joint_method)
+    without_circuit=without_source(:circuit)
+    source_replay=replay_sources ? (;version=1,actual=original.trace,contrasts) : nothing
     plan=planning_service(group,choice,round_ready)
     program_ticket,goal_ticket=plan.program,plan.goal
     if !isnothing(program_ticket) && program_ticket.question ∉ ready
@@ -1578,10 +1633,7 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
         literal_routes,literal_comparisons=Dict(k=>v for (k,v) in literal_evaluations if !isnothing(v)),action_comparison_report,planning_proofs,
         control_use=get(get(control_tickets,ticket_key(choice),(;)),:use,nothing),control_offers,
         goal_ticket_question=isnothing(goal_ticket) ? nothing : goal_ticket.question,
-        coverage_start,without_comparison=without_source(:effect_comparison),
-        without_query=without_source(:relation;matches=p->p.source==:relation && p.reason=="probe_blocked_query"),
-        without_joint_method=without_source(:relation;matches=p->p.source==:relation && p.reason=="test_joint_role_method"),
-        without_circuit=without_source(:circuit))
+        coverage_start,source_replay,without_comparison,without_query,without_joint_method,without_circuit)
 end
 
 function open_repair_offers(knowledge,decision,obs,history,meters,before)
