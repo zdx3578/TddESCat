@@ -15,6 +15,7 @@ from tests.python import test_v14_public_evidence as evidence
 from tddesc_tools.deep_review import coverage, inspect, residual_coverage, review_ledger
 from tddesc_tools.resource_watch import ResourceWatch, checkpoint_reviews, execution_tail, watch_resources
 from tddesc_tools.review_service import continuous_prefix, review_service, settings, target_capacity
+from scripts.v21_review_delivery import audit_delivery
 
 CONFIG = dict(resident_workers=1, max_workers=1, review_seconds=1, max_gap_seconds=3, catchup_seconds=6)
 
@@ -120,6 +121,9 @@ class ReviewTests(unittest.TestCase):
             rows = [json.loads(line) for line in (root/"grade"/state["introspection_log"]).read_text().splitlines()]
             self.assertGreaterEqual(sum(r["kind"]=="worker_start" for r in rows), 2)
             self.assertTrue(any(r["kind"]=="checked" and r["repeat"] for r in rows))
+            delivery = audit_delivery(rows, True)
+            self.assertEqual(delivery["attempts"], review.attempts)
+            self.assertGreaterEqual(delivery["dispositions"]["duplicate"], 1)
             self.assertEqual(review.workers, {})
             self.assertEqual(review.summary["pending"], ["window/1/1"])
             self.assertEqual(review.summary["checker"], "inconclusive")

@@ -15,6 +15,7 @@ from scripts.v14_public_windows import original_run_status
 from scripts.v19_execution import read_execution
 from scripts.v21_decision_pressure import audit_pressure
 from scripts.v21_reuse_analysis import audit_reuse
+from scripts.v21_review_delivery import audit_delivery
 from tddesc_tools import deep_review
 from tddesc_tools.deep_review import coverage, inspect
 from tddesc_tools.execution_pressure import PhaseReader, investigations, settlement_profile
@@ -665,6 +666,7 @@ def reflection_report(public, terminal=None):
     windows = check_windows(rows,actions,results,repeated,reader=reader)
     version = bridge_version = None
     trace = PhaseReader(public)
+    pressure = b""
     if reader:
         pressure = subprocess.check_output(
             ["git","cat-file","blob",commit+":python/src/tddesc_tools/execution_pressure.py"],
@@ -675,6 +677,17 @@ def reflection_report(public, terminal=None):
         bridge_version = bridge_contract(pressure)
     computational = computation_windows(public,rows,tasks,results,version,bridge_version,trace,
         settlement_version=1 if b"SETTLEMENT_PROFILE_VERSION = 1\n" in pressure else None) if reader else None
+    delivery = audit_delivery(rows, reader and b"REVIEW_DELIVERY_VERSION = 1\n" in pressure)
+    if delivery is not None:
+        by_window = {item["window"]: item for item in computational}
+        for item in computational:
+            if item["selected"] is not None:
+                item["subsequent_recheck"] = False
+        by_manifest = {t["manifest"]: k for k, t in tasks.items() if t and t["kind"] == "window"}
+        for hit in delivery["triggered"]:
+            key = by_manifest[hit["manifest"]]
+            require(by_window[key]["selected"] == hit["obligation"], "Review changed the selected task")
+            by_window[key]["subsequent_recheck"] = True
     decision_pressure = audit_pressure(public, rows, actions, tasks,
                                        reader and b"DECISION_PRESSURE_VERSION = 1\n" in pressure,
                                        samples=reader and b"PROGRAM_SAMPLES_VERSION = 1\n" in pressure,
@@ -708,6 +721,8 @@ def reflection_report(public, terminal=None):
                   live_bridge_version=bridge_version, worker_timing=calls,
                   investigation_version=version, computation_windows=computational,
                   owner_checks=owners, detector_calibration="not_established")
+    if delivery is not None:
+        report["review_delivery"] = delivery
     if reuse is not None:
         report["reuse"] = reuse
     if decision_pressure is not None:

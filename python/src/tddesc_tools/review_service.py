@@ -20,7 +20,7 @@ if __name__ == "__main__":
 from tddesc_tools.deep_review import coverage, inspect
 from tddesc_tools.execution_pressure import (
     COMPRESSION_REVIEW_VERSION, DECISION_PRESSURE_VERSION, INVESTIGATIONS_VERSION, PROGRAM_SAMPLES_VERSION,
-    REUSE_ANALYSIS_VERSION, REVIEW_CADENCE_VERSION, PhaseReader,
+    REUSE_ANALYSIS_VERSION, REVIEW_CADENCE_VERSION, REVIEW_DELIVERY_VERSION, PhaseReader,
 )
 from tddesc_tools.reuse_analysis import inspect_reuse
 from tddesc_tools.review_catalog import ReviewCatalog
@@ -131,6 +131,13 @@ class ReviewService:
         self.pressure_due = set()
         self.promoted_stages = set()
         self.cadence = ReviewCadence()
+        # Keep one effective physical reply per logical obligation. A
+        # duplicate still costs CPU but cannot reset the first-read clock.
+        self.generation = Counter()
+        self.effective = {}
+        self.first_read = set()
+        self.deferred_windows = {}
+        self.scheduled = set()
 
     def log(self, kind, **details):
         elapsed = monotonic() - self.start
@@ -173,6 +180,14 @@ class ReviewService:
                 return
             self.log("revision", obligation=key, previous=self.tasks[key], incoming=task)
             self.results.pop(key, None)
+            self.effective.pop(key, None)
+            self.review_ns.pop(key, None)
+            self.scheduled.discard(key)
+            if key in self.rotation:
+                self.rotation.remove(key)
+            for dependency in self.window_keys(self.tasks[key]):
+                self.deferred_windows.pop(dependency, None)
+        self.generation[key] += 1
         self.tasks[key] = task
         self.queue.append((key, task, False))
         self.arrivals[task["kind"]] += 1
@@ -285,9 +300,34 @@ class ReviewService:
             investigate = "inspect_walk_exceeding_decision" in targets and key not in self.reviewed_owners
             self.log("route", event=event, targets=targets, inspect_owners=investigate,
                      decision_seconds=result["decision_seconds"], **source)
+            self.consume("route", ["settlement/"+event])
             if investigate:
                 self.reviewed_owners.add(key)
                 self.submit("owners/"+event, dict(kind="owners", event=event, manifest=source["manifest"]))
+
+    def consume(self, reader, keys):
+        inputs = sorted(self.effective[k] for k in keys if k in self.effective)
+        first = [attempt for attempt in inputs if attempt not in self.first_read]
+        self.first_read.update(first)
+        self.log("review_read", reader=reader, inputs=inputs, first=first)
+
+    @staticmethod
+    def window_keys(task):
+        return [prefix+"/"+event for event in task["events"] for prefix in ("dispatch", "settlement")]
+
+    def close_review(self, key):
+        if key in self.scheduled or self.results.get(key, {}).get("status") != "verified":
+            return
+        task = self.tasks[key]
+        # A fast window check must not silently omit slower paid inputs.
+        # Keep the original watermark. Wake only on its missing inputs.
+        pending = [k for k in self.window_keys(task) if k not in self.results]
+        if pending:
+            for k in pending:
+                self.deferred_windows[k] = key
+            return
+        self.scheduled.add(key)
+        self.schedule_review(task, self.window(task["start"], task["end"]))
 
     def result(self, child, receipt):
         state = self.workers[child]
@@ -298,7 +338,7 @@ class ReviewService:
             self.log("ready", pid=child.pid)
             return
         key, task, repeat = state["active"]
-        if receipt["attempt"] != state["attempt"]:
+        if type(receipt["attempt"]) is not int or receipt["attempt"] != state["attempt"]:
             raise ValueError("Reviewer returned the wrong attempt")
         result = receipt["result"]
         original = self.results.get(key)
@@ -307,6 +347,12 @@ class ReviewService:
                  latency_seconds=monotonic()-state["since"], **receipt)
         count, cpu, elapsed = self.service.get(task["kind"], (0, 0., 0.))
         self.service[task["kind"]] = (count+1, cpu+receipt["cpu"], elapsed+receipt["elapsed"])
+        disposition = "superseded" if stale else "duplicate" if original == result else "effective"
+        previous = self.effective.get(key)
+        if disposition == "effective":
+            self.effective[key] = receipt["attempt"]
+        self.log("review_admission", attempt=receipt["attempt"], disposition=disposition,
+                 previous=previous, current=self.effective.get(key))
         if not stale:
             if not repeat:
                 self.review_ns[key] = round(receipt["elapsed"]*1e9)
@@ -329,8 +375,10 @@ class ReviewService:
             if task["kind"] == "window":
                 snapshot = self.window(task["start"], task["end"])
                 self.log("window", **snapshot)
-                if not repeat and result["status"] == "verified":
-                    self.schedule_review(task, snapshot)
+                self.consume("window", [*self.window_keys(task), key])
+                self.close_review(key)
+            elif key in self.deferred_windows:
+                self.close_review(self.deferred_windows.pop(key))
 
         state["active"] = None
 
@@ -364,6 +412,7 @@ class ReviewService:
         self.log("computation_window", investigation_version=INVESTIGATIONS_VERSION,
                  manifest=task["manifest"], evidence=profile, due_recheck=selected,
                  targets=targets, previous=self.previous_focus, method=snapshot.get("reader"))
+        self.consume("computation_window", [*self.window_keys(task), f"window/{task['start']}/{task['end']}"])
         self.previous_focus = focus
 
     def window(self, start, end):
@@ -421,6 +470,8 @@ class ReviewService:
                         continue
                     self.attempts += 1
                     state.update(active=(key, task, repeat), since=monotonic(), attempt=self.attempts)
+                    self.log("review_request", pid=child.pid, attempt=self.attempts, obligation=key,
+                             generation=self.generation[key], repeat=repeat)
                     child.stdin.write((json.dumps(dict(attempt=self.attempts, task=task))+"\n").encode())
                     break
             elif monotonic()-state["since"] > self.cfg["catchup_seconds"]:
@@ -484,6 +535,7 @@ class ReviewService:
             self.rotation.append(key)
             if key in self.results:
                 self.queue.append((key, self.tasks[key], True))
+                self.log("review_rotation", obligation=key, generation=self.generation[key])
             self.last_rotation = now
         capacity = self.capacity(now)
         target = self.worker_target(capacity["target"])
@@ -540,7 +592,8 @@ def review_service(public, cfg, sampler, state):
         review.log("start", version=1, investigation_version=INVESTIGATIONS_VERSION,
                    decision_pressure_version=DECISION_PRESSURE_VERSION, reuse_version=REUSE_ANALYSIS_VERSION,
                    program_samples_version=PROGRAM_SAMPLES_VERSION, compression_review_version=COMPRESSION_REVIEW_VERSION,
-                   review_cadence_version=REVIEW_CADENCE_VERSION, settings=cfg, build=state["solver_source_sha256"],
+                   review_cadence_version=REVIEW_CADENCE_VERSION, review_delivery_version=REVIEW_DELIVERY_VERSION,
+                   settings=cfg, build=state["solver_source_sha256"],
                    implementation=state["implementation_commit"], config=state["config_sha256"],
                    checker=sha256(Path(sys.modules[inspect.__module__].__file__).read_bytes()).hexdigest(),
                    host_limit=review.limit, host=os.uname().nodename, sampler=Path(sampler.stream.name).name if sampler else None)
