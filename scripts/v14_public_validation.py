@@ -13117,6 +13117,8 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
     tracked = tracks_source_semantics(public)
     closure_tracked = tracks_cognitive_closure(public)
     closure_session=json.loads((public/"learning/session.json").read_bytes()) if closure_tracked else {}
+    from scripts.v21_open_programs import RoleProgramAudit
+    role_programs = RoleProgramAudit(public, closure_session, window_snapshot is None)
     from scripts.v21_slot_routes import observe_outcome, prior_routes
     from scripts.v21_slot_probes import verify_slot_probes
     from scripts.v21_permutation_plans import verify_plans
@@ -13603,6 +13605,7 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
             from scripts.v21_phase_partitions import checked_partitions
             partitions.extend(checked_partitions(closure_session, decision, event, prior, response, check))
             observation_audit.verify(closure_session, decision, prediction, check, event, prior, response)
+            role_programs.observe(event, check)
             if closure_session.get("cognitive_closure_version", 0) >= 29 or any(
                     k in check for k in ("control_qualification", "control_qualifications")):
                 record_confirmation_group(control_groups, event, decision, check, receipt)
@@ -14517,6 +14520,8 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
         **({"scoped_uses": scoped_audit.report()} if closure_session.get("scoped_use_version", 0) >= 2 else {}),
         **({"phase_partitions": partitions} if closure_session.get("phase_partition_version", 0) else {}),
         **({"unclaimed": dict(observation_audit.stats)} if closure_session.get("unclaimed_version", 0) else {}),
+        **({"open_programs": role_programs.report()} if closure_session.get("open_program_version", 0)
+           and window_snapshot is None else {}),
         **({"guard_method_uses":guard_method_uses} if guard_method_uses else {}),
         "projected_distinction_continuations":projected_continuations,
         **({"visual_continuations":visual_continuation_events,"terminal_visual_offers":terminal_visual_offers}

@@ -793,6 +793,10 @@ function relation_corpus(pairs; previous_signature=nothing, observations=Dict{St
             for (effect,(pre,post)) in zip(output.effects, joined.roles)]
         effect_terms = ConceptTerm[effect_program(effect,Slot(pre),Slot(post))
             for (effect,(pre,post)) in zip(output.effects,role_slots)]
+        diagram=bound_effect_program(output,interfaces,joined,role_slots,effect_terms)
+        # Only the terms returned across the typed interface reach definition
+        # discovery. No effect, call or proof is granted by graph shape alone.
+        effect_terms=diagram.terms
         slot_sorts = String[row["sort"] for row in slots]
         compiled_schema = String[]
         applications=NamedTuple[]
@@ -849,7 +853,8 @@ function relation_corpus(pairs; previous_signature=nothing, observations=Dict{St
         push!(compiled,(;output,roles=role_slots,applications,receipt_ports))
         reference = "effects-" * output.event_id
         bindings[reference] = merge(public_effect_record(output),
-            Dict("definition_applications"=>applications,"type_rejections"=>type_rejections,"qualified_queries"=>local_effect_key.(output.effects),
+            Dict("open_program"=>diagram.proof,
+                "definition_applications"=>applications,"type_rejections"=>type_rejections,"qualified_queries"=>local_effect_key.(output.effects),
                 "omitted_queries"=>[local_effect_key(e) for e in raw.effects if e ∉ output.effects],
                 "catlab_event"=>joined.event, "catlab_role_vertices"=>joined.roles, "role_slots"=>last(compiled).roles,
                 "variable_map"=>joined.vertices,"variable_types"=>joined.types,"binding_witnesses"=>joined.binding.rows,

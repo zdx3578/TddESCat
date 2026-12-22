@@ -430,13 +430,20 @@ function verified_residual_partition(sources,attributes,residuals,partition;rewr
         # graph vertex addresses. The i-th boundary vertex reads sample i.
         cases=Dict(c.values=>i for (i,c) in enumerate(measured.cases))
         memberships=Int[cases[Tuple(row[j] for j in columns)] for row in fine]
+        reader=partition_reader_proof(memberships,sources,residuals,measured.cases)
         if !isnothing(rewrite)
-            rewrite[]=(;version=1,graph=partition_interface_rewrite(memberships))
+            rewrite[]=(;version=2,graph=partition_interface_rewrite(memberships),reader)
         end
         if haskey(partition,"rewrite")
             proof=partition["rewrite"]
-            proof["version"]===1 || error("Unknown residual rewrite")
+            proof["version"] isa Int && proof["version"] in (1,2) || error("Unknown residual rewrite")
             verify_partition_interface(proof["graph"],memberships)
+            if proof["version"]==2
+                canonical_bytes(proof["reader"])==canonical_bytes(reader) ||
+                    error("Residual rewrite changed a source, output or withdrawal")
+            elseif haskey(proof,"reader")
+                error("Unversioned residual reader")
+            end
         end
     end
     return measured

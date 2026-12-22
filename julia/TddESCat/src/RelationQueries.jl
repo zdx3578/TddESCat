@@ -2319,6 +2319,10 @@ function evaluate_pure_scalar_wire(node,params,registry,definitions)
     args = Tuple(evaluate_pure_scalar_wire(child,params,registry,definitions) for child in node["args"])
     haskey(definitions,name) && return evaluate_pure_scalar_wire(definitions[name]["body"],args,registry,definitions)
     operation = registry[name]["descriptor"]["operation"]
+    return evaluate_pure_scalar_operation(operation,args)
+end
+
+function evaluate_pure_scalar_operation(operation,args)
     operation=="true" && return true
     operation=="false" && return false
     operation=="add" && return Base.Checked.checked_add(args...)

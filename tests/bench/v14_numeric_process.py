@@ -325,12 +325,29 @@ def residual_omission_witnesses(samples, rows, *, scope="observed_residual_parti
     return dict(scope=scope,omissions=omissions)
 
 
-def checked_partition_interface(rewrite, memberships):
+def partition_readers(samples, memberships, residuals):
+    from tests.bench.v14_computation_process import digest as canonical_wire
+    support = defaultdict(set)
+    corrections, rows = {}, []
+    for sample, member, residual in zip(samples, memberships, residuals, strict=True):
+        if corrections.setdefault(member, residual) != residual:
+            raise ValueError("Rewriting changed the observed correction")
+        source = {k: sample[k] for k in ("event", "command", "previous_action", "rows", "interface_rows")}
+        source["numeric_scope"] = sample.get("numeric_scope")
+        support[member].add(sample["event"])
+        rows.append(dict(member=member, event=sample["event"], input=canonical_wire(source),
+                         output=canonical_wire(dict(expected=sample["expected"], residual=residual))))
+    return dict(purpose="observed_correction", control=False, rows=rows,
+                classes=[dict(sources=sorted(support[m]), correction=corrections[m]) for m in sorted(support)],
+                after_withdrawal=[len(support[m])-1 for m in memberships])
+
+
+def checked_partition_interface(rewrite, memberships, *, samples=None, residuals=None):
     """Derive all incidences from measured rows, up to a renaming of vertices."""
     graph = rewrite["graph"]
     events, classes, output, reader = (graph[k] for k in ("events", "classes", "output", "reader"))
     vertices = [*events, *classes, output, reader]
-    if (type(rewrite["version"]) is not int or rewrite["version"] != 1 or len(classes) < 2
+    if (type(rewrite["version"]) is not int or rewrite["version"] not in (1, 2) or len(classes) < 2
             or len(events) != len(memberships) or set(memberships) != set(range(1, len(classes)+1))
             or any(type(v) is not int for v in vertices) or sorted(vertices) != list(range(1,len(vertices)+1))):
         raise ValueError("Residual rewrite changed its event, class or output interface")
@@ -339,6 +356,12 @@ def checked_partition_interface(rewrite, memberships):
     edges.append([output,reader])
     if digest(graph["edges"]) != digest(sorted(edges)):
         raise ValueError("Residual rewrite changed a reader or measured case")
+    if rewrite["version"] == 2:
+        if (samples is None or residuals is None or
+                digest(rewrite.get("reader")) != digest(partition_readers(samples, memberships, residuals))):
+            raise ValueError("Altered correction reader or withdrawal proof")
+    elif "reader" in rewrite:
+        raise ValueError("Unversioned correction reader")
 
 
 def verified_residual_partition(expression, samples, proof, *, parent=None, forecasts=None, joint=None):
@@ -488,7 +511,8 @@ def verified_residual_partition(expression, samples, proof, *, parent=None, fore
         raise ValueError("Residual classes do not follow from the original typed outputs")
     if "rewrite" in proof:
         classes = {values:i for i,values in enumerate(sorted(cases),1)}
-        checked_partition_interface(proof["rewrite"], [classes[r[2]] for r in rows])
+        checked_partition_interface(proof["rewrite"], [classes[r[2]] for r in rows],
+                                    samples=samples, residuals=[r[3] for r in rows])
     scope = proof.get("minimality",{}).get("scope","observed_residual_partition/v1")
     minimality = residual_omission_witnesses(samples,rows,scope=scope)
     if "minimality" in proof and digest(proof["minimality"]) != digest(minimality):

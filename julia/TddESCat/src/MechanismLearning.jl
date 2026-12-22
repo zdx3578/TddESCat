@@ -1368,11 +1368,18 @@ function prepare_effect_learning!(knowledge, config, store, pairs, repo_root; ex
         saved=read_json(observation_path)
         recorded=parse_json(JSON.json(public_effect_record.(corpus.observed)))
         recorded==saved["events"] || error("Resumed effects differ from the frozen public evidence")
+        if get(saved,"open_program_version",0)==1
+            keys(saved["bindings"])==keys(corpus.bindings) || error("Lost bound public effect")
+            for (key,binding) in corpus.bindings
+                parse_json(JSON.json(binding["open_program"]))==saved["bindings"][key]["open_program"] ||
+                    error("Resumed effect diagram differs from original program")
+            end
+        end
     else
         open_relations=[(;rule=rule.id,port,relation=m.output_relation)
             for rule in knowledge.rules if rule.id in activated for (port,m) in enumerate(rule.effects)
             if !isnothing(m.output_relation)]
-        atomic_json(observation_path,Dict("scope_complete"=>corpus.complete,
+        atomic_json(observation_path,Dict("open_program_version"=>1,"scope_complete"=>corpus.complete,
             "events"=>public_effect_record.(corpus.observed),"bindings"=>corpus.bindings,
             "dispositions"=>corpus.dispositions,"indexed_questions"=>corpus.indexed_questions,"construction_head"=>head.ref,"activated"=>activated,
             "open_relations"=>open_relations,"scope"=>motion_guard_limits(config)))

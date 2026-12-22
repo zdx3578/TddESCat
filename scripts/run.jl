@@ -207,6 +207,7 @@ function capture(config, public_dir; supervised=false, collect_only=false)
                 "self_diagnosis_version"=>3,"window_history_routing_version"=>2,"construction_use_audit_version"=>1,
                 "scoped_use_version"=>TddESCat.SCOPED_USE_VERSION,
                 "phase_partition_version"=>fitted_counts,"unclaimed_version"=>fitted_counts,
+                "open_program_version"=>fitted_counts,
                 "window_effect_reference_version"=>1,
                 "guard_method_generation_version"=>1,
                 "guard_method_search_version"=>3,"guard_repair_cover_version"=>1,"guard_attribution_version"=>1,

@@ -66,6 +66,10 @@ checked by the independent joint assignment after the structural colimit.
 """
 function join_effect_roles(contracts::AbstractVector;distinct=Tuple{String,String}[],max_work=typemax(Int))
     isempty(contracts) && throw(ArgumentError("An effect span must be nonempty"))
+    for c in contracts
+        c.event==first(contracts).event ||
+            return (;status=:conflict,conflict=(contract=c.ref,variable=c.event,reason=:different_event))
+    end
     graph = Catlab.Graph(0)
     vertices = Dict{String,Int}()
     types = Dict{String,Tuple{String,String}}()
@@ -210,4 +214,27 @@ function verify_partition_interface(graph,memberships)
     push!(expected,(output,reader))
     canonical_bytes(edges)==canonical_bytes(sort!(expected)) || error("Residual rewrite changed a port or binding")
     return true
+end
+
+# The graph square protects incidence. Protect the actual output reader
+# separately: a different source, command, binding or correction matters
+# even if the unlabelled partition is isomorphic.
+function partition_reader_proof(memberships,sources,residuals,cases)
+    length(memberships)==length(sources)==length(residuals) || error("Missing partition reader")
+    support=[Set{String}() for _ in cases]
+    rows=NamedTuple[]
+    for (member,s,residual) in zip(memberships,sources,residuals)
+        cases[member].residual==residual || error("Changed output at "*s.event)
+        input=response_digest((;s.event,s.command,s.previous_action,s.rows,s.interface_rows,s.numeric_scope))
+        output=response_digest((;s.expected,residual))
+        push!(support[member],s.event)
+        push!(rows,(;member,s.event,input,output))
+    end
+    all(!isempty,support) || error("Unwitnessed class")
+    # A deletion test needs the number of remaining *distinct* witnesses,
+    # not a copy of every other source for every member.
+    sizes=length.(support)
+    return (;purpose="observed_correction",control=false,rows,
+        classes=[(;sources=sort!(collect(ids)),correction=cases[i].residual) for (i,ids) in pairs(support)],
+        after_withdrawal=[sizes[i]-1 for i in memberships])
 end

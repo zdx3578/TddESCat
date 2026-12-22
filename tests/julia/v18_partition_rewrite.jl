@@ -39,3 +39,22 @@ end
     @test_throws ErrorException check(same,same,merged,merged)
     @test_throws ErrorException check(same,same,unused,unused)
 end
+
+@testset "保留实测输出、角色及撤去整份来源的不同影响" begin
+    T=TddESCat
+    samples=[(;event,command=Dict("id"=>1),previous_action=0,rows=[(2,3)],interface_rows=[(slot=1,role=i,)],
+        expected=(i%2,),numeric_scope=nothing) for (i,event) in enumerate(["a","b","a","d"])]
+    memberships=[1,2,1,2]
+    residuals=[(2,),(-1,),(2,),(-1,)]
+    cases=[(residual=(2,),),(residual=(-1,),)]
+    reader=T.partition_reader_proof(memberships,samples,residuals,cases)
+    @test reader.classes[1].sources==["a"] && reader.classes[2].sources==["b","d"]
+    @test reader.after_withdrawal==[0,1,0,1] && !reader.control
+    @test reader.rows[1].input!=reader.rows[3].input
+    @test_throws ErrorException T.partition_reader_proof(memberships,samples,reverse(residuals),cases)
+    @test_throws ErrorException T.partition_reader_proof(memberships,samples[1:2],residuals,cases)
+    if haskey(ENV,"TDDE_PARTITION_READERS")
+        rewrite=(;version=2,graph=T.partition_interface_rewrite(memberships),reader)
+        T.atomic_json(ENV["TDDE_PARTITION_READERS"],(;rewrite,samples,memberships,residuals))
+    end
+end
