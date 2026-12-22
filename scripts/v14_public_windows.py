@@ -44,8 +44,36 @@ def history_contract(decision, check, questions):
                 required_input=remaining[0][0] if remaining else None)
 
 
+def window_effects(decision, prediction, check, facts, *, summary):
+    """Project only *after* checking declarations, revisions and their physical deliveries.
+
+    Terminal and category readers consume one outcome per declaration
+    and the original contracts. Never retain expanded formula trees for
+    those readers. Full evidence and interactive feedback keep them.
+    """
+    recorded = {row["ref"]: row for row in facts}
+    declarations = decision.get("effect_declarations", ())
+    before = dict(event=decision["before_ref"], uses=decision.get("question_contracts", ()))
+    if summary:
+        queries = []
+        for item in declarations:
+            key = item["query_ref"]
+            result = recorded.get(key)
+            queries.append(dict(query=key, verification=None if result is None else
+                                dict(status=result.get("status", "unread"))))
+        return dict(before=before, queries=queries)
+    outputs = [{
+        "query": row["query_ref"], "definition": row.get("definition_version"),
+        "expected": row.get("value"), "guard": row.get("guard"), "reads": row.get("reads", ()),
+        "verification": recorded.get(row["query_ref"]),
+    } for row in declarations]
+    return dict(before=dict(event=before["event"], forecast=prediction.get("predicted_values"), uses=before["uses"]),
+                queries=outputs, revisions=check.get("revisions", ()))
+
+
 def audited_action(event, prior, decision, prediction, check, facts, questions, sources, uses,
-                   retired, controls, main_control, roles, goal_recheck, open_questions, construction_coverage=None):
+                   retired, controls, main_control, roles, goal_recheck, open_questions, construction_coverage=None,
+                   *, summary=False):
     from scripts.v14_public_diagnosis_audit import checked_witness_reuse
 
     arbitration = decision.get("task_arbitration") or {}
@@ -60,12 +88,7 @@ def audited_action(event, prior, decision, prediction, check, facts, questions, 
                 if item["receipt"].get("representative", item["receipt"]["question"]) == item["receipt"]["question"]]
     feedback = check.get("public_relation_feedback") or {}
     coverage = check.get("coverage") or {}
-    recorded_facts = {row["ref"]: row for row in facts}
-    outputs = [{
-        "query": row["query_ref"], "definition": row.get("definition_version"),
-        "expected": row.get("value"), "guard": row.get("guard"), "reads": row.get("reads", ()),
-        "verification": recorded_facts.get(row["query_ref"]),
-    } for row in decision.get("effect_declarations", ())]
+    results = window_effects(decision, prediction, check, facts, summary=summary)
     return dict(
         arbitration=dict(ranking_verified=checked_ranking is not None, choice=arbitration.get("choice"),
                          comparison=arbitration.get("comparison"), candidates=offered,
@@ -73,9 +96,8 @@ def audited_action(event, prior, decision, prediction, check, facts, questions, 
                          ranking_ready=arbitration.get("ranking_ready", arbitration.get("ready")),
                          preservation_requests=arbitration.get("preservation_requests", []),
                          served=arbitration.get("served"), retired=retired),
-        before=dict(event=decision["before_ref"], forecast=prediction.get("predicted_values"),
-                    uses=decision.get("question_contracts", ())),
-        queries=outputs, residuals=feedback.get("residual_questions", ()), sources=sources,
+        before=results["before"], queries=results["queries"],
+        residuals=feedback.get("residual_questions", ()), sources=sources,
         construction_uses=uses, construction_use_coverage=construction_coverage, controls=controls, roles=list(roles.values()),
         witness_reuse=checked_witness_reuse(event["event_id"], check.get("witness_reuse")),
         action_object_unit=check.get("action_object_unit"), abstract_query_obligations=check.get("abstract_query_obligations"),
@@ -84,7 +106,7 @@ def audited_action(event, prior, decision, prediction, check, facts, questions, 
         whole_effect=dict(complete=(check.get("evidence") or {}).get("complete"),
                           unexplained_pixels=coverage.get("unexplained_pixels")),
         confirmed_action_domain=(coverage.get("domain") or {}).get("confirmed_actions"),
-        revisions=check.get("revisions", ()),
+        **({} if summary else {"revisions": results["revisions"]}),
         questions=dict(before=settlement.get("before"), after=open_questions,
                        offered=settlement.get("questions", ()), independently_read=questions,
                        recovered=settlement.get("recovered", ())),
@@ -820,7 +842,8 @@ def group_action_windows(snapshot, audit, status, *, physical=(), termination=No
                 binary_forecasts=binary_group_scores(r for a in actions for r in (a.get("audit") or {}).get("binary_forecasts", ())))
 
 
-def public_action_window_report(public, audit_game):
+def public_action_window_report(public, audit_game, *, summary=False):
+    """Full report by default. Only internal summary consumers may request a projection."""
     root = public.resolve()
     status = original_run_status(root)
     snapshot = None
@@ -850,6 +873,8 @@ def public_action_window_report(public, audit_game):
     complete = sealed and head is not None and all(
         r["sequence"] <= head["sequence"] for r in (*snapshot["confirmed_actions"], *snapshot["confirmed_resets"]))
     options = dict(measure_costs=True) if complete else {}
+    if summary:
+        options["window_summary"] = True
     audit = None if game is None else audit_game(root, game, window_snapshot=snapshot, **options)
     measured = compressions(root).get("exact_join_workload", ()) if status.get("state") in {"FINISHED", "FAILED"} else ()
     termination = termination_state(snapshot, status)
@@ -1182,7 +1207,7 @@ def verify_capture_windows(capture, audit_game, *, compact=False, include_compac
     origin = summary["origin"]
     if origin["status"] != "verified_bounded_launch":
         raise ValueError("A window cannot seal an unverified bounded launch")
-    report = public_action_window_report(capture["public"], audit_game)
+    report = public_action_window_report(capture["public"], audit_game, summary=True)
     supervisor = report["supervision"]
     total = summary["actual_actions"]
     if (report["audit_status"] != "audited_prefix" or supervisor["state"] != "FINISHED"

@@ -13121,7 +13121,7 @@ def check_click_withdrawal(execution, session):
             raise ValueError("Changed or unbounded click-domain intervention")
 
 
-def audit_game(public, game, *, window_snapshot=None, measure_costs=False, replay_groups=None):
+def audit_game(public, game, *, window_snapshot=None, measure_costs=False, replay_groups=None, window_summary=False):
     from tests.bench.v14_computation_process import (
         circuit_question_verifier, frontier_information_observation, history_question_verifier, response_context,
     )
@@ -14612,7 +14612,8 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
                     event, prior, decision, prediction, check, facts, verified_questions,
                     construction_sources, construction_consumers, retired_controls,
                     scoped_controls, scoped_control, role_bindings, goal_recheck,
-                    None if preceding_pending is None else sorted(preceding_pending), construction_coverage)
+                    None if preceding_pending is None else sorted(preceding_pending), construction_coverage,
+                    summary=window_summary)
                 if closure_session.get("self_diagnosis_version") == 3:
                     window_rows[ref]["role_withdrawals"] = role_control_withdrawals
                     window_rows[ref]["verified_grants"] = (ranked_control or {}).get("available", [])
@@ -15155,7 +15156,7 @@ def main():
     categories.add_argument("--output", type=Path, required=True)
     windows = sub.add_parser("windows", help="Independently audit groups of five confirmed ordinary actions")
     windows.add_argument("--public", required=True, type=Path)
-    windows.add_argument("--output", type=Path, help="Write the machine-readable report to this file")
+    windows.add_argument("--output", type=Path, help="Stream the report atomically as JSON, or gzip with a .gz suffix")
     windows.add_argument("--v19-summary", action="store_true",
                          help="Publish only audited V19 actions, classes, experiment outcomes and method totals")
     windows.add_argument("--audit-dir", type=Path, help="Record independent findings for Codex")
@@ -15249,7 +15250,7 @@ def main():
 
         if args.output.resolve().is_relative_to(args.public.resolve()):
             parser.error("Write the category report outside the original public evidence directory")
-        report = public_action_window_report(args.public, audit_game)
+        report = public_action_window_report(args.public, audit_game, summary=True)
         write_json(args.output, public_action_categories(args.public.resolve(), report))
         return 0
     if args.operation == "windows":
@@ -15258,7 +15259,8 @@ def main():
 
         if args.output is not None and args.output.resolve().is_relative_to(args.public.resolve()):
             parser.error("Window output must be outside the original public evidence directory")
-        result = public_action_window_report(args.public, audit_game)
+        result = public_action_window_report(args.public, audit_game,
+                                             summary=args.v19_summary and args.audit_dir is None)
         output = result
         if args.v19_summary:
             from scripts.v19_action_category import compact_windows
@@ -15266,9 +15268,10 @@ def main():
         if args.audit_dir is not None:
             project_window_report(args.audit_dir, result, consumer=args.consumer)
         if args.output is None:
-            print(json.dumps(output, ensure_ascii=False, indent=2))
+            for block in diagnostic_chunks(output):
+                sys.stdout.write(block.decode("utf-8"))
         else:
-            write_json(args.output, output)
+            publish_diagnostic(args.output, diagnostic_chunks(output))
             print(public_window_summary(result))
         return 0
     if args.operation == "codex-feedback":
