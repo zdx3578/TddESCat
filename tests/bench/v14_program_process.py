@@ -247,6 +247,57 @@ def public_read_set(rows, cutoff, sequence):
     return bool(rows) and all(r in sequence and sequence[r]<=sequence[cutoff] for r in rows)
 
 
+def typed_join_input(table, scope):
+    """Preserve the declared type of a value even where Python would equate True and 1."""
+    def typed(sort, value):
+        if sort == "Integer":
+            return type(value) is int
+        if sort == "Color":
+            return type(value) is int and 0 <= value <= 15
+        if sort == "Boolean":
+            return type(value) is bool
+        return isinstance(value, str) and re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.-]*", value) is not None
+
+    columns = table["columns"]
+    verify(table["scope"] == scope and table["role"] in ("observation", "prediction", "input")
+           and all(type(table[flag]) is bool for flag in ("enumerated", "domain_complete", "closed", "witnesses_complete"))
+           and all(len(pair) == 2 and pair[0] and pair[1] in ("before", "after", "timeless") for pair in columns),
+           "Exact join changed its typed input or result")
+    rows = {}
+    for row in table["rows"]:
+        values = row["values"]
+        uid = key(values)
+        verify(uid not in rows and len(values) == len(columns)
+               and all(typed(c[0], v) for c, v in zip(columns, values))
+               and type(row["valid"]) is bool and row["witness"] and row["sources"] == sorted(set(row["sources"])),
+               "Exact join merged duplicate rows or changed the source type or proof")
+        rows[uid] = row
+    return rows
+
+
+def check_join_layout(join, tables, output, layout, scope):
+    verify(len(tables) == 2 and len(scope) == 5, "A binary join requires a scope and exactly two inputs")
+    left, right = [t["columns"] for t in tables]
+    header = left + right
+
+    def matches(pair, a, b):
+        return (isinstance(pair, (list, tuple)) and len(pair) == 2
+                and all(type(x) is int and 0 <= x < len(t) for x, t in zip(pair, (a, b)))
+                and a[pair[0]] == b[pair[1]])
+
+    shared = layout["shared"]
+    verify(all(matches(pair, left, right) for pair in shared) and len(set(map(tuple, shared))) == len(shared)
+           and all(matches(pair, header, header) and pair[0] != pair[1] for pair in layout["distinct"])
+           and all(type(k) is int and 0 <= k < len(header) for k in layout["output"])
+           and len(set(layout["output"])) == len(layout["output"])
+           and output["columns"] == [header[i] for i in layout["output"]],
+           "Exact join changed a typed match, distinction, or ordered projection")
+    context = join["context"]
+    types = dict(left=[left[i][0] for i, _ in shared], right=[right[j][0] for _, j in shared])
+    verify(context["types"] == types and key(context["layout"]) == key(layout) and context["before"] == scope[1]
+           and type(context["cutoff"]) is int, "Exact join changed its physical request context")
+
+
 def checked_join_operation(info):
     from tests.bench.v14_construction_process import verify_join_pair_material
 
@@ -259,15 +310,10 @@ def checked_join_operation(info):
             or any(t["scope"]!=info["scope"] for t in [*tables,output])):
         raise ValueError("Exact join route or evaluation scope differs from its input")
     ordered=[left,right]
-    input_rows=[{key(row["values"]):row for row in table["rows"]} for table in tables]
+    check_join_layout(join, tables, output, layout, info["scope"])
+    input_rows = [typed_join_input(t, info["scope"]) for t in tables]
     if any(len(values)!=len(rows) or set(map(key,values))!=rows.keys() for values,rows in zip(ordered,input_rows)):
         raise ValueError("Exact join certificate refers to different original input rows")
-    if any(a<0 or b<0 or tables[0]["columns"][a]!=tables[1]["columns"][b] for a,b in layout["shared"]):
-        raise ValueError("Exact join changed a shared column type or phase")
-    header=tables[0]["columns"]+tables[1]["columns"]
-    if (output["columns"]!=[header[i] for i in layout["output"]] or
-            any(k<0 or k>=len(header) for k in layout["output"]) or len(set(layout["output"]))!=len(layout["output"])):
-        raise ValueError("Exact join changed its ordered projection header")
     for flag in ("enumerated","domain_complete","witnesses_complete"):
         if output[flag] is not all(t[flag] for t in tables):
             raise ValueError("Exact join changed its source completeness")
@@ -304,8 +350,8 @@ def checked_join_operation(info):
         if input_rows[0][key(x)]["valid"] and input_rows[1][key(y)]["valid"]:
             group["valid"]=True
             group["sources"].update(sources)
-    actual={key(r["values"]):r for r in output["rows"]}
-    if len(actual) != len(output["rows"]) or actual.keys()!=projected.keys():
+    actual = typed_join_input(output, info["scope"])
+    if actual.keys() != projected.keys():
         raise ValueError("Exact join delivered a different projected row set")
     for value,row in actual.items():
         paths=projected[value]
@@ -314,7 +360,8 @@ def checked_join_operation(info):
             raise ValueError("Exact join lost a contributing witness or its complete support")
     if output["closed"] and witness("join_complete",[t["completion_ref"] for t in tables],layout)!=output["completion_ref"]:
         raise ValueError("Exact join changed its original completion witness")
-    if read_proofs!=info["proof"]:
+    sources = sorted({s for t in [*tables, output] for r in t["rows"] for s in r["sources"]})
+    if sources != info["sources"] or read_proofs != info["proof"]:
         raise ValueError("Exact join proof no longer preserves all distinct source combinations")
     return join.get("request")
 

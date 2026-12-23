@@ -36,7 +36,7 @@ struct RelationRead
 end
 RelationRead(name,scope,pattern,digest) = RelationRead(name,scope,pattern,digest,nothing)
 
-same_relation(a,b) = a.role == b.role && a.columns == b.columns && a.rows == b.rows &&
+same_relation(a,b) = a.role == b.role && a.scope == b.scope && a.columns == b.columns && a.rows == b.rows &&
         a.enumerated == b.enumerated && a.domain_complete == b.domain_complete &&
         a.witnesses_complete == b.witnesses_complete && a.completion_ref == b.completion_ref
 
@@ -430,18 +430,16 @@ function relation_atom!(signature, name, columns; phase="before", slot=0)
 end
 
 function joined_columns(left, right, shared, output, distinct)
-    for (l,r) in shared
-        checkbounds(Bool,left,l+1) && checkbounds(Bool,right,r+1) && left[l+1] == right[r+1] ||
-            error("Shared relation columns differ in sort or phase")
+    position(i,header)=strict_integer(i) && 0<=i<length(header)
+    function typed_pair(pair,a,b)
+        return pair isa Union{Tuple,AbstractVector} && length(pair)==2 &&
+            position(pair[1],a) && position(pair[2],b) && a[pair[1]+1]==b[pair[2]+1]
     end
-    length(shared) == length(unique(shared)) || error("Repeated join column pair")
+    all(p->typed_pair(p,left,right),shared) || error("Shared relation columns differ in sort or phase")
+    allunique(Tuple,shared) || error("Repeated join column pair")
     columns = [left;right]
-    all(i->checkbounds(Bool,columns,i+1),output) && allunique(output) ||
-        error("Invalid ordered join output")
-    for (a,b) in distinct
-        checkbounds(Bool,columns,a+1) && checkbounds(Bool,columns,b+1) && a != b &&
-            columns[a+1] == columns[b+1] || error("Invalid join distinction")
-    end
+    all(i->position(i,columns),output) && allunique(output) || error("Invalid ordered join output")
+    all(p->typed_pair(p,columns,columns) && p[1]!=p[2],distinct) || error("Invalid join distinction")
     return columns[output .+ 1]
 end
 
@@ -731,6 +729,15 @@ function maintain_join_proofs(evaluation,left,right,layout,header,left_rows,righ
     return (;table,state,delta)
 end
 
+# A cut may name the conjunction itself or the projection certificate.
+# Never attach a physical receipt claiming all pairs to a smaller answer.
+function current_join_result(evaluation,table,query,capture)
+    live=live_relation_table(evaluation,table)
+    live!==table && !isnothing(capture) && !isnothing(query) && hasproperty(query,:delivery) &&
+        error("Cannot publish a guard with a withdrawn join proof")
+    return live
+end
+
 function tracked_join_result(evaluation,left,right,layout,header,left_rows,right_rows,joined,context,query,work)
     (;request,term)=query
     headers=[Any[t.columns,string(t.role)] for t in (left,right)]
@@ -752,6 +759,8 @@ function tracked_join_result(evaluation,left,right,layout,header,left_rows,right
     end
     step=maintain_join_proofs(evaluation,left,right,layout,header,left_rows,right_rows,joined.pairs,
         isnothing(prior) ? nothing : prior.state)
+    live=current_join_result(evaluation,step.table,query,capture)
+    live===step.table || return live
     previous=isnothing(prior) ? nothing : prior.operation
     maintenance=(;version=1,instance,previous,request,term,step.delta...)
     join_ref=Ref{Union{Nothing,String}}(nothing)
@@ -772,6 +781,9 @@ end
 
 function exact_relation_join(evaluation,left,right,layout;reads=(),attribute_columns=(),route=nothing,
                              maintenance_request=nothing)
+    if !isnothing(maintenance_request) && hasproperty(maintenance_request,:delivery)
+        maintenance_request.delivery[]=nothing
+    end
     domains=(scope_identity(evaluation.scope),scope_identity(left.scope),scope_identity(right.scope))
     if !(domains[1]==domains[2]==domains[3])
         record_operation!("relation_contract","different_join_domains",length(left.rows)+length(right.rows)) do
@@ -781,6 +793,13 @@ function exact_relation_join(evaluation,left,right,layout;reads=(),attribute_col
     end
     shared, output, distinct = (layout[key] for key in ("shared","output","distinct"))
     header = joined_columns(left.columns,right.columns,shared,output,distinct)
+    # Direct and nested calls can hold unfiltered inputs from an earlier read.
+    # Rebind before estimating work or admitting a cached pair.
+    if !isempty(evaluation.withdrawn)
+        same=left===right
+        left=live_relation_table(evaluation,left)
+        right=same ? left : live_relation_table(evaluation,right)
+    end
     key(row,side) = Tuple(row[pair[side]+1] for pair in shared)
     left_rows, right_rows = collect(left.rows), collect(right.rows)
     types=(;left=Tuple(left.columns[a+1][1] for (a,_) in shared),right=Tuple(right.columns[b+1][1] for (_,b) in shared))
@@ -814,7 +833,8 @@ function exact_relation_join(evaluation,left,right,layout;reads=(),attribute_col
         push!(get!(Vector{String},result,values),witness)
     end
     table = finite_relation_result(evaluation,"join",header,result,[left,right];detail=layout)
-    isnothing(OPERATION_RECEIPTS[]) && return table
+    live=current_join_result(evaluation,table,maintenance_request,capture)
+    (live!==table || isnothing(capture)) && return live
     join=(;joined.request,joined.pairs,left=first.(left_rows),right=first.(right_rows),context)
     hasproperty(joined,:window_review) && (join=merge(join,(;joined.window_review)))
     return record_relation_operation!(evaluation,"Join",[left,right],layout,table,joined.backend;join)

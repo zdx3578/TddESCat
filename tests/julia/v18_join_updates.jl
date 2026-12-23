@@ -144,3 +144,74 @@ end
     T.withdraw_relation_premises!(evaluation,[third.rows[(4,6)]])
     @test isempty(read_join().rows)
 end
+
+@testset "直接与维护入口先剔除已撤行，相同空表仍按域隔离" begin
+    T=TddESCat
+    scene=T.RelationScope("public","now","components","binding","before")
+    prior=T.RelationScope("public","then","components","binding","before")
+    columns=fill(("Integer","before"),2)
+    layout=Dict("shared"=>[(1,0)],"distinct"=>Tuple{Int,Int}[],"output"=>[0,3])
+    unread(scope)=T.RelationTable(columns,scope,Dict(),false,false,false,nothing)
+    @test T.same_relation(unread(scene),unread(T.RelationScope(T.scope_identity(scene)...)))
+    @test !T.same_relation(unread(scene),unread(prior))
+    for (shared,output,distinct) in (([(true,0)],[0,3],[]), ([(1,false)],[0,3],[]),
+            ([(1,0,2)],[0,3],[]), (Any[(1,0),[1,0]],[0,3],[]), ([(1,0)],[true],[]),
+            ([(1,0)],[0,3],[(false,2)]), ([(1,0)],[0,3],[(0,2,3)]))
+        @test_throws ErrorException T.joined_columns(columns,columns,shared,output,distinct)
+    end
+    for mode in (:operand,:conjunction,:group,:completion,:observation)
+        env=T.RelationEvaluation(scene,Dict("now"=>0),1)
+        left=T.observe_relation!(env,"left",columns,[(1,2),(1,3),(7,8)];event_reads=["now"],domain_complete=true)
+        right=T.observe_relation!(env,"right",columns,[(2,4),(3,4),(8,9)];event_reads=["now"],domain_complete=true)
+        query=(;request=T.relation_request(env,["SceneBefore"],:observation,"binary",(nothing,nothing)),term="binary")
+        function read_both()
+            direct=T.exact_relation_join(env,left,right,layout)
+            tracked=T.exact_relation_join(env,left,right,layout;maintenance_request=query)
+            @test T.same_relation(direct,tracked)
+            @test T.live_relation_table(env,direct) === direct
+            @test all(T.relation_support(env,w).valid for w in values(direct.rows))
+            return direct
+        end
+        @test_throws ErrorException T.exact_relation_join(env,unread(prior),right,layout)
+        original=read_both()
+        @test original.domain_complete && length(original.rows)==2
+        id=original.rows[(1,4)]
+        paths=env.witnesses[id]["parents"]
+        @test length(paths)==2
+        before=copy(original.rows)
+        if mode in (:operand,:conjunction)
+            a,b=mode==:operand ? [left.rows[(1,2)],left.rows[(1,3)]] : paths
+            T.withdraw_relation_premises!(env,[a])
+            alternative=read_both()
+            @test alternative.rows[(1,4)]!=id && alternative.rows[(7,9)]==before[(7,9)]
+            @test !alternative.domain_complete || mode==:conjunction
+            @test T.relation_support(env,id).valid
+            @test T.relation_support(env,alternative.rows[(1,4)]).events==Set(["now"])
+            T.withdraw_relation_premises!(env,[b])
+            @test !T.relation_support(env,id).valid
+        elseif mode==:group
+            T.withdraw_relation_premises!(env,[id])
+            mktempdir() do directory
+                capture=T.OperationReceipts((;store=T.RunStore(directory),before_ref="now"),ReentrantLock(),Dict(),Set())
+                delivery=Ref{Union{Nothing,String}}("stale")
+                guard=merge(query,(;delivery))
+                Base.ScopedValues.with(T.OPERATION_RECEIPTS=>capture) do
+                    @test_throws ErrorException T.exact_relation_join(env,left,right,layout;maintenance_request=guard)
+                end
+                @test isnothing(delivery[])
+                folder=joinpath(directory,"learning","operations")
+                @test !isdir(folder) || isempty(readdir(folder))
+            end
+        elseif mode==:completion
+            T.withdraw_relation_premises!(env,[original.completion_ref])
+        else
+            T.withdraw_relation_premises!(env,["now"])
+        end
+        final=read_both()
+        @test isnothing(final.completion_ref) && !final.domain_complete
+        expected=mode==:observation ? Dict() : mode==:completion ? before : Dict((7,9)=>before[(7,9)])
+        @test final.rows==expected && original.rows==before
+        empty!(env.withdrawn)
+        @test T.same_relation(read_both(),original)
+    end
+end
