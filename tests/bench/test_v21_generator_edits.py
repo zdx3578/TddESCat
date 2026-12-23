@@ -1,8 +1,14 @@
+from copy import deepcopy
 from itertools import product
+import json
+import os
+from pathlib import Path
 import unittest
 
 from scripts.v21_effect_invention import digest
-from scripts.v21_generator_edits import compare, oracle, patch, priority, reconstruct, unpack, verify_example
+from scripts.v21_generator_edits import (
+    assessment, compare, oracle, patch, priority, reconstruct, unpack, verify_derivation, verify_example,
+)
 
 
 def graph(*nodes):
@@ -58,6 +64,40 @@ class ReadGeneratorEdits(unittest.TestCase):
                 self.assertEqual(oracle(q), list(expected[2]))
                 self.assertEqual(reconstruct(q, rules)["selected"], list(expected[2]))
                 self.assertEqual(reconstruct(q, rules, 1)["status"], "work_limit")
+                both = [(-6, (9,)), *rules, (-4, ()), (-1, (15,))]
+                self.assertEqual(reconstruct(q, both)["selected"], list(expected[2]))
+
+    def test_terminal_rewrites_need_global_bounds(self):
+        q = dict(rows=[[1, 2], [1, 3]], costs=[3, 0, 0], resources=[[], [1], [1]], prices=[2])
+        outcome = reconstruct(q, [(-6, (9,))])
+        self.assertEqual(outcome["selected"], [2, 3])
+        self.assertGreater(outcome["refused"], 0)
+        covered = {**q, "costs": [2, 0, 0]}
+        stopped = reconstruct(covered, [(-4, ())], 1)
+        self.assertEqual(stopped["selected"], [1])
+        self.assertEqual(stopped["forks"][0]["conclusion"],
+                         dict(port=1, rule=1, alternatives=2, covered=2, charge=2))
+
+    @unittest.skipUnless(os.environ.get("TDDE_CONCLUSION"), "Requires actual self-editing traces")
+    def test_learned_child_finds_its_own_return(self):
+        material = json.loads(Path(os.environ["TDDE_CONCLUSION"]).read_bytes())
+        parent = material["learned"]["child"]
+        result = material["second"]
+        verify_derivation(material["parent"], material["learned"], material["train"])
+        verify_derivation(parent, result, material["fresh"])
+        expected = assessment(unpack(result["child"]), material["held"])
+        self.assertEqual(material["grant"]["proof"], expected)
+        self.assertEqual(material["grant"]["grant"]["prior"], material["first"]["grant"]["definition"])
+        for mutate in (lambda v: v["work"]["selection"]["obligations"].clear(),
+                       lambda v: v["proposal"]["selection"]["attempt"].update(removed=0),
+                       lambda v: v["proposal"]["edit"]["history"][0].update(plan="forged"),
+                       lambda v: v["child"]["nodes"][-2].update(op="rewrite"),
+                       lambda v: v["comparison"]["changes"][0]["challenger"]["forks"][0]["conclusion"].update(charge=7)):
+            bad = deepcopy(result)
+            mutate(bad)
+            bad["proposal"]["definition"] = digest({k: v for k, v in bad["proposal"].items() if k != "definition"})
+            with self.assertRaises(ValueError):
+                verify_derivation(parent, bad, material["fresh"])
 
     def test_forged_obligations(self):
         q = dict(rows=[[1]], resources=[[]], costs=[1], prices=[])

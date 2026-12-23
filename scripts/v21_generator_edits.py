@@ -71,10 +71,15 @@ def unpack(generator):
         tests = []
         while cursor < len(nodes) and nodes[cursor]["op"] == "test":
             k = expect("test", "bits", [start + 1])
-            require(0 < abs(k) <= 14 and (not tests or abs(tests[-1]) < abs(k)), "Wrong test carrier")
+            require(0 < abs(k) <= 16 and (not tests or abs(tests[-1]) < abs(k)), "Wrong test carrier")
             tests.append(k)
-        require(expect("rewrite", "ports", list(range(start, cursor + 1))) == 0, "Detached rewrite")
-        rules.append((selector, tuple(tests)))
+        require(cursor < len(nodes), "Unattached child")
+        op = nodes[cursor]["op"]
+        require(op in ("rewrite", "close") and (op == "close" or all(abs(t) <= 14 for t in tests))
+                and expect(op, "ports", list(range(start, cursor + 1))) == 0, "Detached rewrite")
+        # Negative binder numbers are private to the checker: they mark
+        # a proposed direct answer, never an instruction in the learner.
+        rules.append((-selector if op == "close" else selector, tuple(tests)))
     require(expect("expand", "children", [cursor]) == 0 and cursor == len(nodes) and len(set(rules)) == len(rules),
             "Lost exit, unused node or repeated edit")
     return rules
@@ -123,6 +128,17 @@ def evaluation(q, selected, residual):
     return order, comparison
 
 
+def conclusion(active, y, order, compare_pair, residual):
+    # Compare the actual marginal bill of each surviving singleton. This
+    # bound holds for arbitrary continuations since all inputs cost >= 0.
+    flags, _ = compare_pair(active[0], y)
+    cheaper = min(active, key=lambda i: (order(i)[3], i))
+    complete = all(y in row for row in residual)
+    success = complete and y == cheaper
+    cert = dict(port=y, charge=order(y)[3], covered=len(residual), alternatives=len(active))
+    return (*flags, len(active) == 1, cheaper == y), cert if success else None
+
+
 def reconstruct(q, rules, limit=100000):
     """Reconstruct actual expansions, including unsuccessful binding probes."""
     check_question(q)
@@ -152,11 +168,31 @@ def reconstruct(q, rules, limit=100000):
         created += len(pivot)
         active = list(pivot)
         testimony = []
-        if len(active) > 1 and rules:
+        accepted = None
+        if rules:
             order, compare = evaluation(q, chosen, residual)
             for number, (selector, tests) in enumerate(rules, 1):
+                if selector < 0:
+                    y = min(active, key=lambda i: order(i)[-selector-1])
+                    flags, direct = conclusion(active, y, order, compare, residual)
+                    for t in tests:
+                        reads += 1
+                        if flags[abs(t)-1] != (t > 0):
+                            break
+                    else:
+                        probes += 1
+                        if direct is None:
+                            refused += 1
+                        else:
+                            accepted = dict(rule=number, **direct)
+                            removed += len(active)
+                            key = priority(q, chosen | {y})
+                            if best is None or key < best:
+                                best = key
+                            break
+                    continue
                 if len(active) <= 1:
-                    break
+                    continue
                 y = min(active, key=lambda i: order(i)[selector-1])
                 for x in active[:]:
                     if x == y:
@@ -175,6 +211,9 @@ def reconstruct(q, rules, limit=100000):
                             active.remove(x)
                             removed += 1
         require(active, "All branches were erased")
+        if accepted:
+            forks.append(dict(selected=sorted(chosen), pivot=pivot, remaining=[], proof=testimony, conclusion=accepted))
+            continue
         forks.append(dict(selected=sorted(chosen), pivot=pivot, remaining=active, proof=testimony))
         stack.extend(chosen | {i} for i in reversed(active))
     selected = list(best[-1]) if status == "solved" else None
@@ -204,6 +243,8 @@ def compare(before, after):
 def feature_equations(point, cases):
     rows = [[i for i, (x, y) in enumerate(zip(point, other, strict=True), 1) if x != y] for other in cases]
     prices = [1, 1, 1, 1, 1, 2, 1, 2, 1, 4, 2, 1, 3, 3]
+    if len(point) == 16:
+        prices += [1, 3]
     return dict(rows=rows, costs=prices, resources=[[] for _ in prices], prices=[])
 
 
@@ -235,10 +276,49 @@ def evidence(examples):
     return tables, probes, avoided
 
 
-def rankings(examples, prior):
+def closure_evidence(examples, base):
+    tables = {-i: defaultdict(list) for i in range(1, 8)}
+    obligations = {}
+    probes = avoided = 0
+    for e in examples:
+        if e["trace"]["status"] != "solved":
+            continue
+        for j, fork in enumerate(e["trace"]["forks"], 1):
+            available = fork["remaining"]
+            if not available:
+                continue
+            chosen = set(fork["selected"])
+            residual = [r for r in e["q"]["rows"] if chosen.isdisjoint(r)]
+            order, evaluator = evaluation(e["q"], chosen, residual)
+            names = defaultdict(list)
+            for s in range(1, 8):
+                names[min(available, key=lambda i: order(i)[s-1])].append(s)
+            avoided += 7 - len(names)
+            for y in sorted(names):
+                probes += 1
+                flags, proof = conclusion(available, y, order, evaluator, residual)
+                if proof is not None:
+                    obligations[tuple(names[y])] = True
+                for s in names[y]:
+                    tables[-s][flags].append((e["root"], dict(id=e["id"], fork=j, proof=proof)))
+    q = dict(rows=list(map(list, obligations)), costs=[1]*7, resources=[[] for _ in range(7)], prices=[])
+    attempt = reconstruct(q, unpack(base)) if obligations else None
+    if attempt:
+        require(attempt["selected"] == oracle(q), "Lost minimal selector set")
+    selection = dict(plan=base["definition"], obligations=q["rows"], attempt=attempt)
+    return {-s: tables[-s] for s in attempt["selected"]} if attempt else {}, probes, avoided, selection
+
+
+def rankings(examples, prior, *, closure=None):
     tables, probes, avoided = evidence(examples)
     result = {}
     work = 0
+    if closure is not None:
+        extra, count, saved, selected = closure
+        tables.update(extra)
+        probes += count
+        avoided += saved
+        work += (selected["attempt"] or {}).get("states", 0)
     for selector, table in tables.items():
         require(all(len({item["proof"] is None for _, item in items}) == 1 for items in table.values()),
                 "Ambiguous repair pattern")
@@ -271,13 +351,19 @@ def rankings(examples, prior):
     def rank(key):
         selector, tests = key
         _, _, origins, hits = result[key]
-        return -len(origins), -hits, len(tests), selector, tests
+        return -len(origins), -hits, len(tests), abs(selector), tests, selector < 0
 
     return [(rule, result[rule]) for rule in sorted(result, key=rank)], probes, avoided, work
 
 
+def rule_value(rule):
+    sel, tests = rule
+    obj = dict(selector=abs(sel), tests=list(tests))
+    return dict(obj, op="close") if sel < 0 else obj
+
+
 def verify_fit(base, edit, rule, point, failures):
-    require(edit["point"] == list(point) and rule == (edit["rule"]["selector"], tuple(edit["rule"]["tests"])),
+    require(edit["point"] == list(point) and edit["rule"] == rule_value(rule),
             "Changed condition or initial binding")
     selected = []
     prior = unpack(base)
@@ -322,24 +408,38 @@ def verify_derivation(base, observed, examples):
     if not examples:
         require(observed["status"] == "no_examples", "Invented generation opportunities")
         return
-    options, probes, avoided, states = rankings(examples, prior)
     work = observed["work"]
-    require((work["probes"], work["avoided"]) == (probes, avoided), "Wrong actual binding count")
+    require(work.get("language", "exchange") in ("exchange", "open"), "Unrecognized edit language")
+    closure = closure_evidence(examples, base) if work.get("language") == "open" else None
     if observed["status"] == "work_limit":
-        require("child" not in observed, "Unfinished edit published")
+        _, attempted, merged = evidence(examples)
+        if closure:
+            attempted += closure[1]
+            merged += closure[2]
+        require((work["probes"], work["avoided"]) == (attempted, merged)
+                and "child" not in observed and "proposal" not in observed, "Unfinished edit or wrong probe count")
         return
+    if closure:
+        require(work["selection"] == closure[-1], "Changed parent call for selector synthesis")
+    options, probes, avoided, states = rankings(examples, prior, closure=closure)
+    require((work["probes"], work["avoided"]) == (probes, avoided), "Wrong actual binding count")
     require(work["candidates"] == len(options) and work["states"] == states,
             "Omitted generator candidates or self-editing work")
     rejected = []
     for rule, (point, failures, witnesses, hits) in options:
         stats = assessment([*prior, rule], examples)
         if not stats["safe"] or not stats["support"]:
-            rejected.append(dict(rule=dict(selector=rule[0], tests=list(rule[1])), summary=stats["summary"]))
+            rejected.append(dict(rule=rule_value(rule), summary=stats["summary"]))
             continue
         require(observed["status"] == "candidate" and observed["comparison"] == stats
                 and observed["rejected"] == rejected, "Wrong first improving edit or difference")
         proposal = observed["proposal"].copy()
         uid = proposal.pop("definition")
+        if closure is not None:
+            require(proposal["language"] == "open" and proposal["selection"] == closure[-1],
+                    "Unbound selector evidence")
+        else:
+            require("language" not in proposal and "selection" not in proposal, "Changed proposal language")
         require(uid == digest(proposal) and proposal["sources"] == [e["id"] for e in examples]
                 and proposal["through"] == max(e["order"] for e in examples)
                 and proposal["roots"] == sorted({e["root"] for e in examples})

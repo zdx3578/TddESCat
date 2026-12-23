@@ -75,11 +75,12 @@ function check_generation_graph(nodes)
         elseif n.op=="bind"
             sorts==["residual","ports"] && n.sort=="pair" && n.value in eachindex(GENERATOR_SELECTORS)
         elseif n.op=="test"
-            sorts==["pair"] && n.sort=="bits" && abs(n.value) in eachindex(GENERATOR_SIGNALS)
-        elseif n.op=="rewrite"
+            sorts==["pair"] && n.sort=="bits" && 1<=abs(n.value)<=length(GENERATOR_SIGNALS)+2
+        elseif n.op in ("rewrite","close")
             length(sorts)>=2 && sorts[1:2]==["ports","pair"] && all(==("bits"),sorts[3:end]) &&
                 n.sort=="ports" && n.value==0 && nodes[n.args[2]].args==[1,n.args[1]] &&
-                all(j->nodes[j].args==[n.args[2]],n.args[3:end])
+                all(j->nodes[j].args==[n.args[2]] &&
+                    (n.op=="close" || abs(nodes[j].value)<=length(GENERATOR_SIGNALS)),n.args[3:end])
         elseif n.op=="expand"
             i==length(nodes) && sorts==["ports"] && n.sort=="children" && n.value==0
         else
@@ -97,17 +98,27 @@ function generator_rule(selector,tests)
     return (;selector,tests=Int[tests...])
 end
 
+function conclusion_rule(selector,tests)
+    selector isa Int && selector in eachindex(GENERATOR_SELECTORS) &&
+        all(i->i isa Int && 1<=abs(i)<=length(GENERATOR_SIGNALS)+2,tests) &&
+        issorted(abs.(tests)) && allunique(abs.(tests)) || throw(ArgumentError("Unknown residual predicate"))
+    return (;selector,tests=Int[tests...],op="close")
+end
+
+closes_residual(rule)=get(rule,:op,nothing)=="close"
+canonical_generator_rule(rule)=(closes_residual(rule) ? conclusion_rule : generator_rule)(rule.selector,rule.tests)
+
 function build_generator(rules=())
     nodes=NamedTuple[generation_node("input","residual"),generation_node("pivot","ports",[1])]
     for rule in rules
-        generator_rule(rule.selector,rule.tests)==rule || error("Unbound generator rule")
+        canonical_generator_rule(rule)==rule || error("Unbound generator rule")
         base=length(nodes)
         push!(nodes,generation_node("bind","pair",[1,base],rule.selector))
         pair=length(nodes)
         for t in rule.tests
             push!(nodes,generation_node("test","bits",[pair],t))
         end
-        push!(nodes,generation_node("rewrite","ports",base:length(nodes)))
+        push!(nodes,generation_node(get(rule,:op,"rewrite"),"ports",base:length(nodes)))
     end
     push!(nodes,generation_node("expand","children",[length(nodes)]))
     check_generation_graph(nodes)
@@ -119,9 +130,10 @@ function generation_rules(generator)
     check_generation_graph(generator.nodes)
     rules=NamedTuple[]
     for node in generator.nodes
-        node.op=="rewrite" || continue
+        node.op in ("rewrite","close") || continue
         bind=generator.nodes[node.args[2]]
-        push!(rules,generator_rule(bind.value,[generator.nodes[i].value for i in node.args[3:end]]))
+        constructor=node.op=="close" ? conclusion_rule : generator_rule
+        push!(rules,constructor(bind.value,[generator.nodes[i].value for i in node.args[3:end]]))
     end
     allunique(rules) && generator==build_generator(rules) || error("Irreproducible generator")
     return rules
@@ -130,7 +142,7 @@ end
 function splice_generator(parent,rule)
     old=generation_rules(parent)
     rule in old && error("Repeated generator edit")
-    generator_rule(rule.selector,rule.tests)==rule || error("Unexpected edit payload")
+    canonical_generator_rule(rule)==rule || error("Unexpected edit payload")
     child=build_generator([old;NamedTuple[rule]])
     cut=length(parent.nodes)
     parent.nodes[1:cut-1]==child.nodes[1:cut-1] || error("Altered shared generator prefix")
@@ -226,6 +238,32 @@ function checked_exchange(ctx,x,y)
     return (;from=x,to=y,cover=ctx.degree[x],bound=extra,private=q.costs[x])
 end
 
+# A solved child can replace recursion only with a lower bound for the
+# entire residual. Every extension must hit this pivot or be replaceable
+# by an earlier exchange proof. Its first pivot member costs at least
+# the cheapest standalone increment, even with shared resources. More
+# ports lose a tie on cardinality. The final tie is the original ordinal.
+struct ClosedReadExtension
+    port::Int
+    charge::Int
+end
+
+function cheapest_extension(ctx,active,y)
+    bill=(ctx.quote_cost[y],y)
+    return all(i->bill<=(ctx.quote_cost[i],i),active)
+end
+
+function conclusion_signal(ctx,active,y,k)
+    k==15 && return length(active)==1
+    k==16 && return cheapest_extension(ctx,active,y)
+    return generation_signal(ctx,first(active),y,k)
+end
+
+function checked_conclusion(ctx,active,y)
+    y in active && ctx.degree[y]==length(ctx.missing) && cheapest_extension(ctx,active,y) || return nothing
+    return (;port=y,charge=ctx.quote_cost[y],covered=length(ctx.missing),alternatives=length(active))
+end
+
 mutable struct ReadGenerationRun
     question::NamedTuple
     input::NamedTuple
@@ -250,15 +288,39 @@ end
 function generate_read_extensions!(run::ReadGenerationRun,selected,missing,branches)
     run.calls+=1
     run.created+=length(branches)
-    if !run.trace && (isempty(run.rules) || length(branches)==1)
+    singleton=length(branches)==1
+    may_close=singleton && any(closes_residual,run.rules)
+    if !run.trace && (isempty(run.rules) || singleton && !may_close)
         return branches
     end
     active=branches
     proof=NamedTuple[]
-    if !isempty(run.rules) && length(branches)>1
+    if !isempty(run.rules) && (!singleton || may_close)
         ctx=generation_context(run.question,selected,missing,branches)
         for (k,rule) in pairs(run.rules)
-            length(active)>1 || break
+            if closes_residual(rule)
+                y=generation_target(ctx,active,rule.selector)
+                matched=true
+                for test in rule.tests
+                    run.reads+=1
+                    if conclusion_signal(ctx,active,y,abs(test))!=(test>0)
+                        matched=false
+                        break
+                    end
+                end
+                matched || continue
+                run.probes+=1
+                solved=checked_conclusion(ctx,active,y)
+                if isnothing(solved)
+                    run.refused+=1
+                    continue
+                end
+                run.removed+=length(active)
+                run.trace && push!(run.forks,(;selected=collect(selected),pivot=collect(branches),
+                    remaining=Int[],proof,conclusion=(;rule=k,solved...)))
+                return ClosedReadExtension(y,solved.charge)
+            end
+            length(active)>1 || continue
             target=generation_target(ctx,active,rule.selector)
             original=active
             for x in original
@@ -381,11 +443,64 @@ function collect_generation_repairs(parent,examples)
     return (;tables,probes,avoided)
 end
 
+# Infer both the child selector and the guard from actual parent forks.
+# One positive obligation says which selectors recover that concrete
+# proof. No successor program, local answer or game label is a feature.
+function collect_conclusions(parent,examples;limit)
+    tables=[Dict{Tuple,NamedTuple}() for _ in GENERATOR_SELECTORS]
+    obligations=Vector{Int}[]
+    seen=Set{Tuple}()
+    probes=avoided=0
+    for (i,example) in pairs(examples)
+        # The exchange pass has already authenticated these same traces.
+        example.parent==parent.definition || error("Foreign edit evidence")
+        example.trace.status=="solved" || continue
+        for (j,fork) in pairs(example.trace.forks)
+            active=fork.remaining
+            isempty(active) && continue
+            ctx=edit_context(example,fork)
+            bindings=Dict{Int,Vector{Int}}()
+            for s in eachindex(GENERATOR_SELECTORS)
+                y=generation_target(ctx,active,s)
+                push!(get!(Vector{Int},bindings,y),s)
+            end
+            avoided+=length(GENERATOR_SELECTORS)-length(bindings)
+            for y in sort!(collect(keys(bindings)))
+                probes+=1
+                answer=!isnothing(checked_conclusion(ctx,active,y))
+                if answer && Tuple(bindings[y]) ∉ seen
+                    push!(obligations,bindings[y])
+                    push!(seen,Tuple(bindings[y]))
+                end
+                fields=ntuple(k->conclusion_signal(ctx,active,y,k),length(GENERATOR_SIGNALS)+2)
+                for selector in bindings[y]
+                    row=get!(tables[selector],fields) do
+                        (;answer,fields,examples=NamedTuple[])
+                    end
+                    row.answer==answer || error("Missing distinction in closure observations")
+                    push!(row.examples,(;i,j,x=first(active),y))
+                end
+            end
+        end
+    end
+    # Even if every observed child is positive there is an actual
+    # meta-level search. Equal-cost selector ports have no family priors.
+    attempt=if !isempty(obligations) && limit>0
+        q=generation_question(obligations,ones(Int,length(GENERATOR_SELECTORS)))
+        execute_generator(parent,q;limit)
+    end
+    selection=(;plan=parent.definition,obligations,attempt)
+    ok=isempty(obligations) || !isnothing(attempt) && attempt.status=="solved"
+    enabled=ok && !isempty(obligations) ? attempt.selected : Int[]
+    states=isnothing(attempt) ? 0 : attempt.states
+    return (;tables,probes,avoided,selection,ok,enabled,states)
+end
+
 # Start with one concrete successful substitution. Keep adding a constraint
 # only when a demonstrated failure is still indistinguishable. Solving this
 # smaller learning problem is itself a real invocation of the PARENT.
 const EDIT_READ_COSTS=(1,1,1,1,1,2,1,2,1,4,2,1,3,3)
-function abstract_generation_repair(parent,selector,point,negatives;limit=100000)
+function abstract_generation_repair(parent,selector,point,negatives;limit=100000,conclude=false)
     work=DiscoveryWork(limit)
     clauses=Vector{Int}[]
     history=NamedTuple[]
@@ -396,7 +511,7 @@ function abstract_generation_repair(parent,selector,point,negatives;limit=100000
         other=negatives[bad]
         push!(clauses,[k for k in eachindex(point) if point[k]!=other[k]])
         work.remaining>0 || return (;status=:work_limit,history,work=work.used)
-        q=generation_question(clauses,EDIT_READ_COSTS)
+        q=generation_question(clauses,conclude ? (EDIT_READ_COSTS...,1,3) : EDIT_READ_COSTS)
         attempt=execute_generator(parent,q;limit=work.remaining)
         work.remaining-=attempt.states
         work.used+=attempt.states
@@ -406,7 +521,8 @@ function abstract_generation_repair(parent,selector,point,negatives;limit=100000
     end
     # With no counterexample there is no learned predicate. The uneditable
     # exchange proof is still mandatory on every actual substitution.
-    rule=generator_rule(selector,[point[k] ? k : -k for k in tests])
+    constructor=conclude ? conclusion_rule : generator_rule
+    rule=constructor(selector,[point[k] ? k : -k for k in tests])
     deletions=NamedTuple[]
     for k in tests
         witness=findfirst(v->all(j->k==j || v[j]==point[j],tests),negatives)
@@ -420,30 +536,41 @@ function concrete_generator_repair(example,binding,rule)
     fork=example.trace.forks[binding.j]
     ctx=edit_context(example,fork)
     x,y=binding.x,binding.y
+    signal(k)=closes_residual(rule) ? conclusion_signal(ctx,fork.remaining,y,k) : generation_signal(ctx,x,y,k)
     x in fork.remaining && generation_target(ctx,fork.remaining,rule.selector)==y &&
-        all(t->generation_signal(ctx,x,y,abs(t))==(t>0),rule.tests) ||
+        all(t->signal(abs(t))==(t>0),rule.tests) ||
         error("The abstraction does not reconstruct its original bindings")
-    proof=checked_exchange(ctx,x,y)
+    proof=closes_residual(rule) ? checked_conclusion(ctx,fork.remaining,y) : checked_exchange(ctx,x,y)
     isnothing(proof) && error("No preservation proof for the proposed rewrite")
     return (;example.id,fork=binding.j,proof)
 end
 
-function propose_generator_rules(parent,examples;limit=100000)
+function propose_generator_rules(parent,examples;limit=100000,language=:exchange)
+    language in (:exchange,:open) || error("Unknown edit language")
     old=generation_rules(parent)
     evidence=collect_generation_repairs(parent,examples)
     candidates=NamedTuple[]
     attempted=Set{Tuple}()
-    states=0
-    for (selector,table) in pairs(evidence.tables)
+    tail=language===:open ? collect_conclusions(parent,examples;limit) : nothing
+    states=isnothing(tail) ? 0 : tail.states
+    probes=evidence.probes+(isnothing(tail) ? 0 : tail.probes)
+    avoided=evidence.avoided+(isnothing(tail) ? 0 : tail.avoided)
+    selection=isnothing(tail) ? nothing : tail.selection
+    output(status)=(;status,states,candidates,probes,avoided,selection)
+    !isnothing(tail) && !tail.ok && return output(:work_limit)
+    choices=[(false,i) for i in eachindex(evidence.tables)]
+    isnothing(tail) || append!(choices,[(true,i) for i in tail.enabled])
+    for (conclude,selector) in choices
+        table=(conclude ? tail : evidence).tables[selector]
         positives=sort!([k for (k,r) in table if r.answer])
         negatives=sort!([k for (k,r) in table if !r.answer])
         for point in positives
-            states>=limit && return (;status=:work_limit,states,candidates,evidence.probes,evidence.avoided)
-            edit=abstract_generation_repair(parent,selector,point,negatives;limit=limit-states)
+            states>=limit && return output(:work_limit)
+            edit=abstract_generation_repair(parent,selector,point,negatives;limit=limit-states,conclude)
             states+=edit.work
-            edit.status===:proposal || return (;status=edit.status,states,candidates,evidence.probes,evidence.avoided)
+            edit.status===:proposal || return output(edit.status)
             rule=edit.rule
-            key=(rule.selector,Tuple(rule.tests))
+            key=(conclude,rule.selector,Tuple(rule.tests))
             (rule in old || key in attempted) && continue
             push!(attempted,key)
             roots=Set{String}()
@@ -462,12 +589,12 @@ function propose_generator_rules(parent,examples;limit=100000)
             isempty(witnesses) && error("No positive reconstruction")
             # Prefer agreement across roots to repeated rewrites of one
             # branch. No observation of the later evaluation enters this order.
-            rank=(-length(roots),-hits,length(rule.tests),selector,Tuple(rule.tests))
+            rank=(-length(roots),-hits,length(rule.tests),selector,Tuple(rule.tests),conclude)
             push!(candidates,(;edit,witnesses,hits,rank))
         end
     end
     sort!(candidates;by=r->r.rank)
-    return (;status=:enumerated,states,candidates,evidence.probes,evidence.avoided)
+    return output(:enumerated)
 end
 
 function audit_generator_edit(parent,child,examples)
@@ -487,13 +614,14 @@ function audit_generator_edit(parent,child,examples)
     return (;changes,summary,support,safe)
 end
 
-function derive_generator_edit(parent,examples;limit=100000)
+function derive_generator_edit(parent,examples;limit=100000,language=:exchange)
     isempty(examples) && return (;status=:no_examples)
     allunique(e.id for e in examples) || error("Repeated generation episode")
     issorted([e.order for e in examples]) || error("Reordered generation history")
-    proposals=propose_generator_rules(parent,examples;limit)
+    proposals=propose_generator_rules(parent,examples;limit,language)
     (;states,probes,avoided)=proposals
     work=(;states,probes,avoided,candidates=length(proposals.candidates))
+    language===:open && (work=merge(work,(;language="open",proposals.selection)))
     proposals.status===:enumerated || return (;proposals.status,work)
     rejected=NamedTuple[]
     for choice in proposals.candidates
@@ -508,6 +636,7 @@ function derive_generator_edit(parent,examples;limit=100000)
         data=(;next.patch,edit,choice.witnesses,choice.hits,comparison.support,
             through=maximum(e.order for e in examples),roots=sort!(unique([e.root for e in examples])),
             sources=[e.id for e in examples])
+        language===:open && (data=merge(data,(;language="open",proposals.selection)))
         return (;status=:candidate,next.child,proposal=(;data...,definition=semantic_hash(data)),
             comparison,work,rejected)
     end
@@ -531,7 +660,8 @@ function validate_generation_edit(parent,proposal,training,validation;previous=n
         all(e->e.order>previous.through && e.root ∉ ancestors,training) ||
             return (;status=:dependent_training)
     end
-    replay=derive_generator_edit(parent,training;limit)
+    language=get(proposal,:language,nothing)=="open" ? :open : :exchange
+    replay=derive_generator_edit(parent,training;limit,language)
     replay.status===:candidate && replay.proposal==proposal || error("Unreproducible generator proposal")
     length(proposal.support)>=2 || return (;status=:isolated)
     isempty(validation) && return (;status=:no_validation)

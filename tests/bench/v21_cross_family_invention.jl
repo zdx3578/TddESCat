@@ -138,15 +138,17 @@ function test_carrier(program,features,answers)
     return (;program.key,tests=length(features),known,right)
 end
 
-function compare_programs(book,root,order)
+function compare_programs(book,root,order;extended=false)
     old=T.build_generator()
     current=T.eligible_generator(book,root,order)
     mask=T.eligible_generator(book,root,order;masked=[current.program.definition])
     restored=T.eligible_generator(book,root,order)
     restored==current || error("Unstable generator eligibility")
     selectors=collect(eachindex(T.GENERATOR_SELECTORS))
-    firsts=getproperty.(T.generation_rules(current.program),:selector)
-    all_rules(ids)=T.build_generator([T.generator_rule(i,Int[]) for i in unique(ids)])
+    extended && append!(selectors,-selectors)
+    firsts=Int[T.closes_residual(r) ? -r.selector : r.selector for r in T.generation_rules(current.program)]
+    all_rules(ids)=T.build_generator([i<0 ? T.conclusion_rule(-i,Int[]) :
+        T.generator_rule(i,Int[]) for i in unique(ids)])
     return (;old,library=old,expanded=all_rules(selectors),ordered=all_rules([firsts;selectors]),
         learned=current.program,masked=mask.program,restored=restored.program)
 end
@@ -235,7 +237,7 @@ function compare_family!(state,dir,entry,stage,examples,new_library,seen)
     check_family_source(dir,entry)
     root=entry["source"]
     first_order=state.order[]+1
-    programs=compare_programs(state.book,root,first_order)
+    programs=compare_programs(state.book,root,first_order;extended=state.extended)
     d=T.derive_effect_decompositions()
     history=NamedTuple[]
     opportunities=NamedTuple[]
@@ -373,7 +375,8 @@ function compare_family!(state,dir,entry,stage,examples,new_library,seen)
     return (;entry,first_order,programs,opportunities)
 end
 
-function family_run(base,manifest,dest;development=false)
+function family_run(base,manifest,dest;development=false,reanalysis=nothing)
+    isnothing(reanalysis) || !development && reanalysis in ("extend","open") || error("Unknown language comparison")
     digest=T.content_hash_file(manifest)
     development || (digest==FAMILY_SEAL && basename(base)=="82-matchedforms-10") || error("Unsealed sources")
     groups=T.read_json(manifest)["groups"]
@@ -383,12 +386,14 @@ function family_run(base,manifest,dest;development=false)
     mkdir(dest)
     book=T.VerifiedGenerationLineage()
     library=Dict{String,Vector{Vector{Int}}}()
-    state=(;book,order=Ref(0),library,owners=Dict{String,String}())
+    ledger=(;book,order=Ref(0),library,owners=Dict{String,String}())
     parent=T.build_generator()
     previous=nothing
     training=NamedTuple[]
     edit=nothing
     for (stage,name) in pairs(FAMILY_STAGES)
+        extended=reanalysis=="open" || reanalysis=="extend" && stage>=3
+        state=(;ledger...,extended)
         examples=NamedTuple[]
         seen=Set{Tuple{String,String}}()
         batches=NamedTuple[]
@@ -408,7 +413,8 @@ function family_run(base,manifest,dest;development=false)
         if stage in (1,3)
             stage==1 && merge!(library,added)
             training=examples
-            trial=@timed T.derive_generator_edit(parent,training;limit=FAMILY_LIMIT)
+            language=extended ? :open : :exchange
+            trial=@timed T.derive_generator_edit(parent,training;limit=FAMILY_LIMIT,language)
             edit=decision=trial.value
             cost=(;ns=T.compression_ns(trial),trial.bytes)
         elseif stage in (2,4)
@@ -427,12 +433,20 @@ function family_run(base,manifest,dest;development=false)
         end
         println((;stage,name,decision=isnothing(decision) ? nothing : decision.status,cost,epoch=length(book.grants)))
         flush(stdout)
-        T.atomic_json(joinpath(dest,"$stage.json"),(;digest,development,stage,batches,examples,decision,cost))
+        output=(;digest,development,stage,batches,examples,decision,cost)
+        if !isnothing(reanalysis)
+            output=merge(output,(;reanalysis,extended))
+        end
+        T.atomic_json(joinpath(dest,"$stage.json"),output)
     end
 end
 
 if abspath(PROGRAM_FILE)==abspath(@__FILE__)
     length(ARGS)==2 && family_run(ARGS[1],joinpath(@__DIR__,"v21_cross_family_sources.json"),ARGS[2])
     length(ARGS)==4 && first(ARGS)=="--development" && family_run(ARGS[2:4]...;development=true)
-    length(ARGS)==2 || (length(ARGS)==4 && first(ARGS)=="--development") || error("Unexpected arguments")
+    if length(ARGS)==4 && first(ARGS)=="--reanalysis"
+        family_run(ARGS[3],joinpath(@__DIR__,"v21_cross_family_sources.json"),ARGS[4];reanalysis=ARGS[2])
+    end
+    length(ARGS)==2 || (length(ARGS)==4 && first(ARGS) in ("--development","--reanalysis")) ||
+        error("Unexpected arguments")
 end

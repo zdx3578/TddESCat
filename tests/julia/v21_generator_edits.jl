@@ -204,3 +204,86 @@ end
     @test !isempty(old.images) && getproperty.(old.images,:program)==getproperty.(new.images,:program)
     @test all(r->r.result==T.execute_generator(generator,r.q;limit=r.limit),current.records)
 end
+
+@testset "从已解子答学习直接合成父答，逐个剩余条件证明下界" begin
+    T=TddESCat
+    parent=T.build_generator()
+    close=T.conclusion_rule(4,Int[])
+    alternative=T.conclusion_rule(6,Int[])
+    inline=T.build_generator([close])
+    @test T.apply_generator_patch(parent,T.splice_generator(parent,close).patch)==inline
+    @test_throws ArgumentError T.conclusion_rule(0,[9])
+    @test_throws ArgumentError T.conclusion_rule(4,[17])
+    @test_throws ArgumentError T.conclusion_rule(4,[3,3])
+    @test_throws ArgumentError T.generator_rule(4,[16])
+    q=T.generation_question([[1,2],[1,3]],[1,1,2])
+    @test T.execute_generator(parent,q;limit=1).status=="work_limit"
+    a=T.execute_generator(inline,q;limit=1)
+    @test a.selected==[1] && a.states==1 && a.removed==2
+    @test only(a.forks).conclusion==(;rule=1,port=1,charge=1,covered=2,alternatives=2)
+    @test only(a.forks).remaining==Int[]
+    @test T.execute_generator(inline,q;limit=1,trace=false).selected==[1]
+    # A one-step solution that covers everything can cost more than two
+    # cheap children using a common table. Never accept it on degree alone.
+    reads=[(;inputs=()),(;inputs=(("x",2),)),(;inputs=(("x",2),))]
+    bad=T.generation_question([[1,2],[1,3]],[3,0,0];reads)
+    r=T.execute_generator(T.build_generator([alternative]),bad)
+    @test r.refused>0 && r.selected==[2,3] && r.selected==cheapest_independent(bad)
+    # The cheapest remaining port alone might miss another obligation.
+    @test T.execute_generator(inline,bad).selected==[2,3]
+    @test T.execute_generator(inline,bad;limit=1).status=="work_limit"
+    programs=[inline,T.build_generator([alternative,T.generator_rule(1,Int[]),close]),
+              T.build_generator([T.generator_rule(2,Int[]),T.conclusion_rule(1,[15]),T.conclusion_rule(6,[9,16])])]
+    choices=[[i for i in 1:3 if !iszero(mask & (1<<(i-1)))] for mask in 1:7]
+    done=0
+    for subset in 1:127
+        rows=[choices[i] for i in 1:7 if !iszero(subset & (1<<(i-1)))]
+        for costs in ([0,0,0],[1,1,2],[2,1,1],[3,1,0]), binding in ((),reads)
+            task=T.generation_question(rows,costs;reads=binding)
+            result=cheapest_independent(task)
+            for p in programs
+                trial=T.execute_generator(p,task)
+                @test trial.selected==result && T.execute_generator(p,task;trace=false).selected==result
+                @test all(f->isempty(f.remaining)==hasproperty(f,:conclusion),trial.forks)
+                done+=1
+            end
+        end
+    end
+    @test done==3048
+    # The approved first edit changes the actual binder search for its successor.
+    train=edit_training(parent)
+    learned=T.derive_generator_edit(parent,train)
+    verified=edit_training(parent;offset=4,tag="v")
+    book=T.VerifiedGenerationLineage()
+    first=T.admit_generator_edit!(book,parent,learned.proposal,train,verified)
+    @test first.status===:verified
+    current=T.eligible_generator(book,"next",8)
+    @test current.program==learned.child && current.epoch==1
+    function observations(order,tag)
+        cases=([[1]],[[1,2,3]],[[1],[2]],[[1,2],[1,2,3]])
+        [T.generation_example(current.program,T.generation_question(r,ones(Int,3)),"$tag$i",order+i)
+            for (i,r) in pairs(cases)]
+    end
+    fresh=observations(8,"n")
+    held=observations(12,"h")
+    @test T.derive_generator_edit(current.program,fresh).status===:no_improvement
+    second=T.derive_generator_edit(current.program,fresh;language=:open)
+    @test second.status===:candidate && last(second.child.nodes[1:end-1]).op=="close"
+    @test second.proposal.selection.plan==current.program.definition
+    @test second.proposal.selection.attempt.removed>0
+    @test second.proposal.edit.history[1].plan==current.program.definition
+    @test all(e->e.delta.complete,second.comparison.changes)
+    grant=T.admit_generator_edit!(book,current.program,second.proposal,fresh,held;prior=current.proof)
+    @test grant.status===:verified
+    @test T.eligible_generator(book,"later",17).program==second.child
+    @test T.eligible_generator(book,"later",17;masked=[current.program.definition]).epoch==0
+    @test T.eligible_generator(book,"later",17;invalid=["h1"]).epoch==1
+    @test T.derive_generator_edit(current.program,fresh;limit=1,language=:open).status===:work_limit
+    @test_throws ErrorException T.derive_generator_edit(parent,train;language=:other)
+    broken=deepcopy(second.proposal)
+    empty!(broken.selection.obligations)
+    @test_throws ErrorException T.validate_generation_edit(current.program,broken,fresh,held;previous=first.grant)
+    if haskey(ENV,"TDDE_CONCLUSION")
+        T.atomic_json(ENV["TDDE_CONCLUSION"],(;parent,train,verified,learned,first,fresh,held,second,grant))
+    end
+end

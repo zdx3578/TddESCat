@@ -153,13 +153,15 @@ def first_change(masked, learned):
     return None
 
 
-def check_programs(programs, parent, prior):
+def check_programs(programs, parent, prior, extended=False):
     require(set(programs) == set(ARMS), "Missing or additional study arms")
     rules = {label: unpack(program) for label, program in programs.items()}
     require(programs["old"] == programs["library"] and not rules["old"]
             and programs["learned"] == programs["restored"] == parent
             and programs["masked"] == prior, "Misapplied grant or mask")
     all_operators = list(range(1, 8))
+    if extended:
+        all_operators += list(range(-1, -8, -1))
     order = dict.fromkeys([s for s, _ in rules["learned"]] + all_operators)
     require(rules["expanded"] == [(s, ()) for s in all_operators]
             and rules["ordered"] == [(s, ()) for s in order], "Changed grammar")
@@ -256,7 +258,7 @@ def audit_batch(base, batch, stage, state, examples, seen, stats, added):
     entry = batch["entry"]
     source = entry["source"]
     programs = batch["programs"]
-    rules = check_programs(programs, state["program"], state["prior"])
+    rules = check_programs(programs, state["program"], state["prior"], state.get("extended", False))
     require(batch["first_order"] == state["order"]+1 and source not in state["roots"], "Repeated or reordered root")
     state["roots"].add(source)
     directory, files = check_source(base, entry)
@@ -393,7 +395,9 @@ def verify_admission(state, decision, examples):
     state.update(prior=parent, program=grant["program"], grant=grant)
 
 
-def verify(base, directory, development=None):
+def verify(base, directory, development=None, reanalysis=None):
+    require(reanalysis is None or not development and reanalysis in ("extend", "open"),
+            "Changed language comparison")
     manifest = development or MANIFEST
     raw = load(manifest)
     groups = raw["groups"]
@@ -406,6 +410,9 @@ def verify(base, directory, development=None):
         if development and not expected:
             continue
         data = load(directory / f"{stage}.json")
+        state["extended"] = reanalysis == "open" or reanalysis == "extend" and stage >= 3
+        require(data.get("reanalysis") == reanalysis and data.get("extended", False) is state["extended"],
+                "Read material cannot be relabelled as a fresh holdout")
         require(data["stage"] == stage and data["development"] is bool(development)
                 and data["digest"] == checksum(manifest) and (development or len(expected) == 4)
                 and [g["entry"] for g in data["batches"]] == expected, "Changed registered group")
@@ -419,13 +426,15 @@ def verify(base, directory, development=None):
         require(data["examples"] == examples, "Different learning subset")
         decision = data["decision"]
         if stage in (1, 3):
+            require(((decision.get("work") or {}).get("language") == "open") is (state["extended"] and bool(examples)),
+                    "Wrong generator edit language")
             verify_derivation(state["program"], decision, examples)
             state.update(edit=decision, training=examples)
         elif stage in (2, 4):
             verify_admission(state, decision, examples)
         else:
             require(decision is None and data["cost"] is None, "Last audit was used for fitting")
-        print(json.dumps(dict(stage=stage, status=decision and decision["status"], examples=len(examples),
+        print(json.dumps(dict(stage=stage, reanalysis=reanalysis, status=decision and decision["status"], examples=len(examples),
                               roots=len({e["root"] for e in examples}), graph=unpack(state["program"]), stats=stats,
                               cost=data["cost"]), sort_keys=True), flush=True)
     require(len(state["roots"]) == len(groups), "Missing sealed material")
@@ -436,5 +445,6 @@ if __name__ == "__main__":
     parser.add_argument("base", type=Path)
     parser.add_argument("directory", type=Path)
     parser.add_argument("--development", type=Path)
+    parser.add_argument("--reanalysis", choices=("extend", "open"))
     args = parser.parse_args()
-    verify(args.base, args.directory, args.development)
+    verify(args.base, args.directory, args.development, args.reanalysis)

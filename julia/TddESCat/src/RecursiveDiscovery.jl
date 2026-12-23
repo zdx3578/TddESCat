@@ -109,6 +109,13 @@ function minimum_read_cover(cuts,costs,work;reads=(),prices=section_dependencies
         branches=argmin(length,missing)
         if !isnothing(execution)
             branches=generate_read_extensions!(execution,selected,missing,branches)
+            if branches isa ClosedReadExtension
+                # This key is exact. No child state or recursive call is
+                # created, including in a slice with one unit left.
+                solved=(cost+branches.charge,length(selected)+1,Tuple(union(selected,BitSet([branches.port]))))
+                (isnothing(best) || solved<best) && (best=solved)
+                return true
+            end
         end
         return all(i->extend(union(selected,BitSet([i]))),branches)
     end
