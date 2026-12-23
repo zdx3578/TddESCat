@@ -3095,7 +3095,7 @@ function circuit_weight_learning(memory,ticket,feedback;changes=nothing,read=con
     return gain
 end
 
-function evaluate_circuit_designs(memory,agenda,context,decision,worker;before_ref,declarations=(),public_output_contract=1)
+function evaluate_circuit_designs(memory,agenda,context,decision,worker;before_ref,declarations=(),public_output_contract=1,information_routing=false)
     results = Dict{PublicActionKey,Any}()
     ensemble = memory.ensemble
     isnothing(ensemble) && return results
@@ -3178,8 +3178,10 @@ function evaluate_circuit_designs(memory,agenda,context,decision,worker;before_r
         qualification=isnothing(info) ? "unresolved" : isempty(unresolved) ? "model_domain_estimate" : "supported_subset_with_unresolved_members"
         weight_version=read.version
         covered_members=[(;m.id,m.posterior_ref,weight=m.weight) for m in available]
-        comparison_domain=isnothing(total) ? nothing :
-            response_digest((;scope=ensemble.read_scope,metric,targets,covered_members))
+        comparison_domain=if !isnothing(total)
+            axes=(;scope=ensemble.read_scope,metric,targets,covered_members)
+            information_routing ? response_digest((;axes...,weight_version,model_ref=memory.circuit_ref)) : response_digest(axes)
+        end
         prior_live=[memory.evaluations[event] for event in prior_events if
             memory.evaluations[event]["qualification"]=="frozen_forecast_on_confirmed_intervention"]
         same_weights=[r for r in prior_live if r["weight_version"]==weight_version]
@@ -3197,6 +3199,7 @@ function evaluate_circuit_designs(memory,agenda,context,decision,worker;before_r
             target="declared-structure-ensemble",parameter="qualified-joint-receipt-HMC",
             conditioning=isempty(inpt.random) ? "fixed_covariates_in_conditional_likelihood" : "additional_random_evidence_reweighted",
             intervention_control="unqualified")
+        information_routing && (results[key]=merge(results[key],(information_route_version=INFORMATION_ROUTE_VERSION,)))
         if !isnothing(public_outcome_loss)
             abstraction=published_output_projection(memory,prior_events,target_definitions,relative,forecasts;
                 contract=public_output_contract,action=inpt.action)

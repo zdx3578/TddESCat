@@ -1478,6 +1478,8 @@ function verify_cognitive_decision(store,ticket;verify_storage=false)
                 error("Receipt guard protocol changed after dispatch")
             check_inventory_ticket(record,ticket.decision_record)
             check_stationary_dispatch(record,ticket.decision_record)
+            get(record,"information_route_version",0)===get(ticket.decision_record,"information_route_version",0) ||
+                error("Information comparison contract changed")
             get(record,"source_route_version",0)===get(ticket.decision_record,"source_route_version",0) ||
                 error("Proposal counterfactual protocol changed after dispatch")
             get(record,"unclaimed_version",0)===get(ticket.decision_record,"unclaimed_version",0) ||
@@ -1566,6 +1568,9 @@ function cognitive_run_protocol(session,frozen)
     routes=get(session,"source_route_version",0)
     routes===0 || (routes===1 && !frozen && experiment==2) || error("Unknown proposal comparison protocol")
     routes>0 && (fields=merge(fields,(source_route_version=routes,)))
+    info=get(session,"information_route_version",0)
+    info===0 || (info===INFORMATION_ROUTE_VERSION && routes==1) || error("Unknown information comparison protocol")
+    info>0 && (fields=merge(fields,(information_route_version=info,)))
     priority=get(session,"motion_priority_version",0)
     priority===0 || (priority===1 && application==1 && routes==1) || error("Unknown motion priority protocol")
     priority>0 && (fields=merge(fields,(motion_priority_version=priority,)))
@@ -1766,6 +1771,8 @@ function recover_session_watermarks!(store,sources,config,session,frozen)
                 error("Missing motion priority ticket")
             get(record,"motion_application_version",0)===get(protocol,:motion_application_version,0) ||
                 error("Missing applied motion ticket")
+            get(record,"information_route_version",0)===get(protocol,:information_route_version,0) ||
+                error("Missing information comparison protocol")
             get(record,"source_route_version",0)===get(protocol,:source_route_version,0) ||
                 error("Missing proposal comparison ticket")
             get(record,"regulation_experiment_version",0)===get(protocol,:regulation_experiment_version,0) ||

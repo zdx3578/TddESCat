@@ -24,6 +24,7 @@ using ..TddESCat: ENDPOINT_HISTORY_VERSION, PREFIX_HISTORY_VERSION, register_cli
     parent_checkpoint_timing, certified_condition_change, checkpoint_cognition!, choose_observed_goal_step, circuit_change_process,
     has_pending_count, restore_count_identities!, claim_definitions, forecast_claims, route_role_readouts!, freeze_family_searches!,
     circuit_comparison_receipt, circuit_design_scores, circuit_information_proposals, click_binding_view,
+    information_design, comparable_information_scores,
     close_confirmation_boundary!, close_scorecard!, cognitive_build, collect_history_model!,
     collect_online_job!, command_id, compact_effect_prediction, comparable_circuit_design_scores,
     comparison_record, compile_sequence_corpus, confirmation_distinction_reader, confirmed_history_read,
@@ -825,21 +826,24 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
         interpretation_index=action_object_contract_version>=3 ? knowledge.dependencies : nothing
         phase_reader = phase_version>=2 ? phase_response_reader(relations,obs,context;
             interpretation_index,dynamic_interpretations=action_object_contract_version>=5) : nothing
+        information_routing=relation_tasks && get(session_contract,"information_route_version",0)==1
         circuit_designs = relation_tasks && haskey(backends,"circuit_query") ?
             evaluate_circuit_designs(responses,relations,context,decision,backends["circuit_query"];
-                before_ref=rec.before_ref,public_output_contract) : Dict()
+                before_ref=rec.before_ref,public_output_contract,information_routing) : Dict()
         circuit_scores = circuit_design_scores(circuit_designs)
         circuit_offers = relation_tasks ? circuit_information_proposals(decision,circuit_scores,responses.scope;designs=circuit_designs) : NamedTuple[]
         distinguish_outputs = if !isempty(circuit_scores)
             controls->output_distinction_proposals(responses,decision,circuit_designs,backends["circuit_query"];controls)
         end
-        relation_scores = comparable_circuit_design_scores(circuit_designs,circuit_scores)
+        relation_scores = information_routing ? comparable_information_scores(circuit_designs,circuit_scores) :
+            comparable_circuit_design_scores(circuit_designs,circuit_scores)
         relation_comparison = isempty(relation_scores) ? nothing : Ref{Any}(nothing)
+        information_order=information_routing ? Ref{Any}(nothing) : nothing
         relation_offers = if relation_tasks
             proposed = relation_experiments(relations,obs,decision,interventions,context;meters,
                 uncertainty=relation_scores,
                 circuit_ref=isnothing(relation_comparison) ? nothing : responses.scope,
-                circuit_comparison=relation_comparison,
+                circuit_comparison=relation_comparison,information_order,
                 history_model=history_experiment(responses,relations,context,obs.levels_completed;before_ref=rec.before_ref),
                 frontier=exploration_frontier,role_control_index=scoped_role_controls ? knowledge.dependencies : nothing,
                 click_sites,joint_roles=role_version>=3,phase_responses=phase_version>=1,phase_reader,
@@ -999,6 +1003,7 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
         end
         arbitration = task_arbitration(item,spatial_choice,interventions,relation_offers,experiment_offers;
             contrast=contrast_rows,circuit=circuit_offers,distinguish_outputs,
+            information_routing,information_order=information_routing ? information_order[] : nothing,
             qualify=p->declared_proofs(p).admitted,assess_use=declared_proofs,evidence_frame=last(obs.frames),
             program=false,program_offers,goal_offers,continuing_contact,open_questions,repair_offers,
             conditional=!isnothing(goal_cursor) || !isnothing(item.follow) ||
@@ -1758,6 +1763,13 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
             if observe_omissions && get(session_contract,"unclaimed_version",0)>=3
                 decision_record["task_arbitration"]=merge(decision_record["task_arbitration"],
                     (;arbitration.observation_companions))
+            end
+            if !isnothing(arbitration.circuit_routes)
+                if !isempty(circuit_offers)
+                    decision_record["information_designs"]=[information_design(circuit_designs[action_key(c.action)])
+                        for c in circuit_offers]
+                end
+                decision_record["task_arbitration"]=merge(decision_record["task_arbitration"],(;arbitration.circuit_routes))
             end
             if !isnothing(arbitration.source_replay)
                 decision_record["task_arbitration"]=merge(decision_record["task_arbitration"],(;arbitration.source_replay))

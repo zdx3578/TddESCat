@@ -13551,6 +13551,10 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
     priority_reads = MotionPriorities(closure_session, scoped_audit)
     from scripts.v21_guard_readers import request as guard_request, audit as audit_receipt_guards
     guard_requests = []
+    information_version = closure_session.get("information_route_version", 0)
+    if (type(information_version) is not int or information_version not in (0, 1)
+            or information_version and not source_route_version):
+        raise ValueError("Unsupported information comparison protocol")
     source_history = Fairness() if source_route_version else None
     source_evidence = Evidence() if source_route_version else None
     prepared_experiments={}
@@ -13650,6 +13654,8 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
         if scores:
             forecasts[event["event_id"]] = scores
 
+    from scripts.v21_information_routes import InformationAudit
+    information_audit = InformationAudit(public, receipt, information_version)
     circuits=circuit_question_verifier(public,receipt,include_learning=circuit_learning,forecast_audit=forecast_audit)
     circuit_answer,check_circuit_learning=circuits if circuit_learning else (circuits,None)
     history_answer=history_question_verifier(public,receipt)
@@ -14379,6 +14385,7 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
                 for row in observed_continuations:
                     projected_continuations.append(row)
                     source_continuations.add(row["question"])
+            information_audit.observe(decision, event, registered_probe)
             if source_history is not None:
                 source_history.consume(event, decision, check, source_evidence, source_continuations,
                                        motion_priority=priority_reads, prediction=prediction)
@@ -14823,6 +14830,7 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
         **({"command_domains": command_domains.report(len(paths)-reset_count)} if command_domains is not None else {}),
         **({"phase_partitions": partitions} if closure_session.get("phase_partition_version", 0) else {}),
         **({"unclaimed": dict(observation_audit.stats)} if closure_session.get("unclaimed_version", 0) else {}),
+        **({"information_routes": dict(information_audit.stats)} if information_version else {}),
         **({"exact_responses": exact_audit.summary()} if closure_session.get("exact_response_version") else {}),
         **({"role_frontiers": dict(observation_audit.frontiers.stats)}
            if closure_session.get("unclaimed_version", 0) >= 9 else {}),
@@ -15158,6 +15166,8 @@ def summarize_capture(root, identity, result, public, audited):
         summary["receipt_guards"] = audited["receipt_guards"]
     if "motion_priority" in audited:
         summary["motion_priority"] = audited["motion_priority"]
+    if "information_routes" in audited:
+        summary["information_routes"] = audited["information_routes"]
     if "exact_responses" in audited:
         summary["exact_responses"] = audited["exact_responses"]
     if "role_frontiers" in audited:

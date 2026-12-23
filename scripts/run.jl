@@ -61,6 +61,8 @@ function resume_session(config,public_dir)
             error("Cannot resume with different observation readers")
         get(session,"regulation_experiment_version",nothing)===(session["frozen"] ? 0 : 1) ||
             error("Unknown regulation experiment contract")
+        get(session,"information_route_version",nothing)===(session["frozen"] ? 0 : 1) ||
+            error("Cannot resume another information comparison protocol")
         get(session,"source_route_version",nothing)===(session["frozen"] ? 0 : 1) ||
             error("Cannot resume another proposal comparison protocol")
         get(session,"count_capability_version",nothing)===(session["frozen"] ? 0 : 1) ||
@@ -222,6 +224,7 @@ function capture(config, public_dir; supervised=false, collect_only=false)
                 "primitive_probe_version"=>TddESCat.primitive_probe_version(config,frozen),
                 "slot_probe_version"=>TddESCat.SLOT_PROBE_VERSION,
                 "permutation_plan_version"=>TddESCat.PERMUTATION_PLAN_VERSION,"permutation_route_version"=>1,"source_route_version"=>fitted_counts,
+                "information_route_version"=>fitted_counts,
                 "method_pair_version"=>TddESCat.METHOD_PAIR_VERSION,
                 "method_factor_version"=>TddESCat.METHOD_FACTOR_VERSION,
                 "cover_reader_version"=>TddESCat.COVER_READER_VERSION,

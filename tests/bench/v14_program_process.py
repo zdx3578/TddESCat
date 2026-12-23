@@ -3327,6 +3327,9 @@ class Fairness:
             from scripts.v21_source_routes import check_readers, check_source_routes
             check_source_routes(arb, scheduling, continued, enabled=decision.get("source_route_version") == 1)
             check_readers(decision)
+        if decision.get("information_route_version") or "circuit_routes" in arb:
+            from scripts.v21_information_routes import check_routes as check_information_routes
+            check_information_routes(arb, scheduling, continued, enabled=decision.get("information_route_version") == 1)
         if decision.get("metered_motion_version") == 1:
             from scripts.v21_control_service import REVISIT
             visual = {p["question"] for p in offers if "visual_continuation" in p}

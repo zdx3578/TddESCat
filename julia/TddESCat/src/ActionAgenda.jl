@@ -812,6 +812,7 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
                           continuing_policy=false,policy_yield=false,frontier=nothing,confirmation=nothing,
                           program_offers=(),goal_offers=(),motion_priority=false,withhold_priority=nothing,
                           comparison=nothing,endpoint=nothing,contrast=nothing,circuit=nothing,open_questions=(),repair_offers=(),
+                          information_routing=false,information_order=nothing,
                           distinguish_outputs=nothing,
                           service=ServiceRound(),qualify=_->true,assess_use=qualify,evidence_frame=nothing,
                           science_scope=nothing,qualify_control_uses=false,spatial_use=nothing,control_index=nothing,spatial_services=(),
@@ -1480,7 +1481,10 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
     context_round=context_for(primary)
     compare_routes=permutation_routes && any(p->hasproperty(p,:permutation_probe),available)
     replay_sources=source_routes && any(p->!isnothing(proposal_source(p)),available)
-    original=decide_experiment_round(available,round_ready,context_round;record=compare_routes || replay_sources)
+    trace_information=information_routing && (!isnothing(information_order) || any(p->p.source==:circuit,proposals))
+    original=decide_experiment_round(available,round_ready,context_round;record=compare_routes || replay_sources || trace_information)
+    circuit_routes=trace_information ?
+        information_routes(proposals,information_order,service,domain,context_for,original,primary) : nothing
     permutation_route=compare_routes ?
         compare_permutation_routes(available,round_ready,context_round,original.trace) : nothing
     (;priority,spatial_starts,round_ready,history_review,history_wait,release,
@@ -1663,7 +1667,7 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
         literal_routes,literal_comparisons=Dict(k=>v for (k,v) in literal_evaluations if !isnothing(v)),action_comparison_report,planning_proofs,
         control_use=get(get(control_tickets,ticket_key(choice),(;)),:use,nothing),control_offers,
         goal_ticket_question=isnothing(goal_ticket) ? nothing : goal_ticket.question,
-        coverage_start,source_replay,without_comparison,without_query,without_joint_method,without_circuit)
+        coverage_start,source_replay,circuit_routes,without_comparison,without_query,without_joint_method,without_circuit)
 end
 
 function open_repair_offers(knowledge,decision,obs,history,meters,before)

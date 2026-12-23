@@ -1391,7 +1391,7 @@ function ordered_preparation_followup!(offers,agenda,obs,decision,plan,context,b
 end
 
 function relation_experiments(agenda,obs,decision,interventions,context;meters=(),uncertainty=Dict{Int,Float64}(),
-                             circuit_ref=nothing,history_model=nothing,frontier=nothing,circuit_comparison=nothing,
+                             circuit_ref=nothing,history_model=nothing,frontier=nothing,circuit_comparison=nothing,information_order=nothing,
                              role_control_index=nothing,click_sites=nothing,joint_roles=false,phase_responses=true,
                              phase_reader=nothing,role_interpretation_index=nothing,before_ref=nothing,
                              position_bank=nothing,position_method=:spectral,position_trace=nothing)
@@ -1562,11 +1562,19 @@ function relation_experiments(agenda,obs,decision,interventions,context;meters=(
             !isnothing(intervention) && row.action != intervention.action,
             length(get(agenda.visits,(context,action_key(row.action)),Int[])))
         baseline = argmin(row->(priority(row),row.rank),rows)
-        information(row) = isnothing(circuit_ref) ? 0.0 : experimental_response_score(uncertainty,row.action,decision.groups)
-        circuit = isnothing(circuit_ref) ? baseline : argmin(row->(priority(row),-information(row),row.rank),rows)
+        scored=!isnothing(circuit_ref) && (isnothing(information_order) || comparable_information(rows,uncertainty))
+        information(row) = scored ? experimental_response_score(uncertainty,row.action,decision.groups) : 0.0
+        circuit = !scored ? baseline : argmin(row->(priority(row),-information(row),row.rank),rows)
         preferred = isnothing(history_model) ? circuit :
             argmin(row->(priority(row),!unseen(row),-information(row),row.rank),rows)
-        if !isnothing(circuit_ref) && !isnothing(circuit_comparison)
+        if !isnothing(information_order)
+            order=relation_order_record(rows,priority,unseen,uncertainty,relation_ref(prior),prior.unchanged,
+                !isnothing(history_model),scored)
+            (order.baseline,order.circuit,order.preferred)==(baseline.action,circuit.action,preferred.action) ||
+                error("Detached information order")
+            information_order[]=order
+        end
+        if scored && !isnothing(circuit_comparison)
             circuit_comparison[]=(;baseline=baseline.action,circuit=circuit.action,preferred=preferred.action,
                 history_active=!isnothing(history_model),rows=[(;row.action,row.rank,priority=priority(row),
                     unseen=unseen(row),information=information(row)) for row in rows])

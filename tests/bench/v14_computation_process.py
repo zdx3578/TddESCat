@@ -3603,8 +3603,11 @@ def design_information(design, blob, cache, *, ledger=None):
            and phase==job["posterior_contract"]==design["posterior_contract"]
            and len(design["conditions"])==len(phase["before"]) and set(design["random"])<=set(phase["before"])
            and set(targets)<=set(phase["receipt"]),"Arbitration compared an incomplete or different posterior domain")
-    expected=digest({"scope":design["scope"],"metric":design["metric"],"targets":job["targets"],
-                     "covered_members":design["covered_members"]})
+    axes={"scope":design["scope"],"metric":design["metric"],"targets":job["targets"],
+          "covered_members":design["covered_members"]}
+    if design.get("information_route_version")==1:
+        axes.update(weight_version=design["weight_version"],model_ref=design["model_ref"])
+    expected=digest(axes)
     insist(expected==design["comparison_domain"],"Comparison domain does not identify its frozen members")
     evidence=design["conditions"]+[None]*len(phase["receipt"])
     weights,rows,parameter=[],[],[]
@@ -3623,7 +3626,12 @@ def design_information(design, blob, cache, *, ledger=None):
         rows.append(probability)
         parameter.append(part)
     insist(weights and close(sum(weights),1),"Comparable designs must cover all posterior weight")
-    total=information(weights,rows)+sum(w*p for w,p in zip(weights,parameter,strict=True))
+    structure=information(weights,rows)
+    fitted=sum(w*p for w,p in zip(weights,parameter,strict=True))
+    total=structure+fitted
+    if design.get("information_route_version")==1:
+        insist(close(structure,design["structure_information"]) and close(fitted,design["parameter_information"]),
+               "Changed parameter or structure contribution")
     insist(close(total,design["declared_model_information"]) and close(total,design["value"]),
            "Comparative information did not follow the circuit draws")
     return total
