@@ -1489,6 +1489,8 @@ function verify_cognitive_decision(store,ticket;verify_storage=false)
                 error("Information comparison contract changed")
             get(record,"source_route_version",0)===get(ticket.decision_record,"source_route_version",0) ||
                 error("Proposal counterfactual protocol changed after dispatch")
+            get(record,"effect_transport_version",0)===get(ticket.decision_record,"effect_transport_version",0) ||
+                error("Effect transport changed after dispatch")
             get(record,"read_generation_version",0)===get(ticket.decision_record,"read_generation_version",0) ||
                 error("Read generation changed after dispatch")
             get(record,"phase_route_version",0)===get(ticket.decision_record,"phase_route_version",0) ||
@@ -1648,6 +1650,11 @@ function cognitive_run_protocol(session,frozen)
     reader===0 || (reader===COVER_READER_VERSION && get(session,"generator_lineage_version",0)===GENERATOR_LINEAGE_VERSION &&
         get(session,"recursive_discovery_version",0)===7) || error("Unknown cover reader protocol")
     reader>0 && (fields=merge(fields,(cover_reader_version=reader,)))
+    transport=get(session,"effect_transport_version",0)
+    transport===0 || (transport===EFFECT_TRANSPORT_VERSION && !frozen &&
+        confirmation===CONFIRMATION_SOURCE_VERSION && get(session,"effect_invention_version",0)===EFFECT_CONSTRUCTION_VERSION) ||
+        error("Unknown effect transport protocol")
+    transport===0 || (fields=merge(fields,(effect_transport_version=transport,)))
     read_version=get(session,"read_generation_version",0)
     read_version===0 || (read_version===READ_GENERATOR_VERSION && !frozen &&
         confirmation===CONFIRMATION_SOURCE_VERSION && get(session,"effect_invention_version",0)===EFFECT_CONSTRUCTION_VERSION) ||
@@ -1742,6 +1749,8 @@ function checked_recovery_protocol(session,run,frozen)
         get(run,:withhold_motion_priority_sequence,nothing)===get(expected,:withhold_motion_priority_sequence,nothing) ||
         error("Missing or changed motion priority protocol")
     journal=get(run.state,:read_generation,nothing)
+    get(run,:effect_transport_version,0)===get(expected,:effect_transport_version,0) ||
+        error("Changed effect transport checkpoint")
     get(run,:read_generation_version,0)===get(expected,:read_generation_version,0)===
         (isnothing(journal) ? 0 : journal.version) || error("Missing read generation checkpoint")
     isnothing(journal) || restore_read_generation(journal,run.state.confirmations.seen)
@@ -1879,6 +1888,8 @@ function recover_session_watermarks!(store,sources,config,session,frozen)
                 error("Missing information comparison protocol")
             get(record,"source_route_version",0)===get(protocol,:source_route_version,0) ||
                 error("Missing proposal comparison ticket")
+            get(record,"effect_transport_version",0)===get(protocol,:effect_transport_version,0) ||
+                error("Missing effect transport ticket")
             get(record,"read_generation_version",0)===get(protocol,:read_generation_version,0) ||
                 error("Missing read generation ticket")
             get(record,"phase_route_version",0)===get(protocol,:phase_route_version,0) ||

@@ -11,6 +11,7 @@ import heapq
 
 from tests.bench.v14_computation_process import digest as wire_hash
 from scripts.v14_public_prefix import continuous_history, receipt_boundary
+from scripts import v21_effect_transport as transport
 from scripts.v21_effect_tasks import canonical, grade, phase, points, project, readings, require
 
 
@@ -141,17 +142,28 @@ def validate_route(route, total, data):
 
 def check_image(image, rows, command, binding, route, guards):
     sources = [pair for _, pair, _, _ in rows]
-    readers = [PORTS[i - 1]["p"] for i in route["selected"]]
-    keys = {r["key"] for r in readers if r["kind"] == "fold"}
-    paths = [a for a in CATALOG["alternatives"] if a["key"] in keys]
-    p = dict(version=1, phase=route["phase"], old=route["old"], value=route["value"], paths=paths,
-             readers=readers, guards=guards, split="half", output="phase_position_color", coverage="explicit")
+    p = dict(version=1, phase=route["phase"], old=route["old"], value=route["value"], guards=guards,
+             output="phase_position_color", coverage="explicit")
+    if route.get("transport", {}).get("status") == "candidate":
+        proof = route["transport"]
+        costs, = proof["costs"]
+        direction, = proof["good"]
+        orientation = "pull" if costs["pull"] <= costs["scatter"] else "scatter"
+        p.update(paths=[CATALOG["alternatives"][0]], split="shifted_fibre", transport_version=1,
+                 readers=[dict(kind="transport", direction=direction, orientation=orientation)])
+        lowering = "transport_1"
+    else:
+        readers = [PORTS[i - 1]["p"] for i in route["selected"]]
+        keys = {r["key"] for r in readers if r["kind"] == "fold"}
+        paths = [a for a in CATALOG["alternatives"] if a["key"] in keys]
+        p.update(readers=readers, paths=paths, split="half")
+        lowering = "group_scatter_1"
     full = dict(question=digest(dict(binding=binding, sources=sources)), catalog=CATALOG_ID,
                 program=p, route=route, methods=[], applications=[],
                 sources=sorted({ref for pair in sources for ref in pair.values()}))
     path_id = wire_hash(full)
     del full["program"]
-    core = dict(binding=binding, program=p, interface="before_to_phase_writes", lowering="group_scatter_1")
+    core = dict(binding=binding, program=p, interface="before_to_phase_writes", lowering=lowering)
     expected = dict(**core, sources=sources, path=dict(definition=path_id, **full),
                     definition=digest(dict(**core, path=path_id)))
     require(canonical(image) == canonical(expected) and binding["command"] == list(command),
@@ -187,13 +199,23 @@ def interpret(images, admitted, command, previous):
     parts, by_phase = [], defaultdict(list)
     for definition, image in sorted(images.items()):
         p = image["program"]
-        sites, vectors = columns(frame, p["old"], p["readers"])
-        guards = {tuple(g["g"]): i for i, g in enumerate(p["guards"], 1)}
-        cells = [[x, y, guards[v]] for (x, y), v in zip(sites, vectors, strict=True) if v in guards]
+        if "transport_version" in p:
+            r, = p["readers"]
+            k = r["orientation"]
+            seen = transport.predict(frame, p["old"], p["value"], r["direction"])
+            sites = transport.colour(frame, p["old"] if k == "pull" else p["value"])
+            cells = [[x, y, 1] for x, y in sorted(seen)]
+            projected = transport.work(frame, p["old"], p["value"], r["direction"])[k]
+            updates = 0
+        else:
+            sites, vectors = columns(frame, p["old"], p["readers"])
+            guards = {tuple(g["g"]): i for i, g in enumerate(p["guards"], 1)}
+            cells = [[x, y, guards[v]] for (x, y), v in zip(sites, vectors, strict=True) if v in guards]
+            projected = len(sites) * len(p["readers"])
+            updates = len(sites) * sum(r["kind"] == "fold" for r in p["readers"])
         result = dict(definition=definition, admission=admitted.get(definition, {}).get("id"),
                       phase=p["phase"], old=p["old"], value=p["value"], cells=cells, filtered=len(sites),
-                      projected=len(sites) * len(p["readers"]),
-                      updates=len(sites) * sum(r["kind"] == "fold" for r in p["readers"]))
+                      projected=projected, updates=updates)
         parts.append(result)
         by_phase[p["phase"]["index"]].append(result)
     relations = [emitted_rows(frame, i, by_phase[i]) for i in sorted(by_phase)]
@@ -345,12 +367,14 @@ class InventionAudit:
                 else:
                     outcome = "not_independent"
             self.counts[outcome] += 1
-            if image["program"]["paths"]:
+            if "transport_version" in image["program"]:
+                self.counts["transport_" + outcome] += 1
+            elif image["program"]["paths"]:
                 self.counts["recursive_" + outcome] += 1
             decisions.append(dict(**decision, status=outcome))
         return decisions
 
-    def validate_generation(self, generation, command, *, read_version=0):
+    def validate_generation(self, generation, command, *, read_version=0, transport_version=0):
         rows = [t for t in self.history if t[0] == command]
         require(generation["missing"] == [], "Missing production grammar")
         require(("read_generation" in generation) == bool(read_version and len(rows) >= 2),
@@ -383,22 +407,38 @@ class InventionAudit:
                 final = frames[-1 if index is None else index]
                 frequency.update({(frame[y][x], final[y][x]) for x, y in points(frame)
                                   if frame[y][x] != final[y][x]})
-            by_old = {}
+            by_old, by_value, attempted = {}, {}, set()
             for (old, value), count in sorted(frequency.items()):
                 if count < 2 or (index, old, value) in held:
                     continue
                 path = next(paths, None)
                 require(path and (path["phase"], path["old"], path["value"]) == (phase(index), old, value),
                         "Missing repeated output path")
-                if old not in by_old:
-                    by_old[old] = examples(rows, index, old)
                 image = accepted.pop(path.get("definition"), None)
                 route = image["path"]["route"] if image else path
                 require((route["phase"], route["old"], route["value"]) == (phase(index), old, value)
                         and route["status"] == path["status"], "Different synthesis task")
-                guards = validate_route(route, *by_old[old])
-                if read_version:
-                    routes.append(route)
+                require(("transport" in route) == bool(transport_version), "Missing or unexpected transport study")
+                shifted = False
+                if transport_version:
+                    witness = transport.reconstruct(rows, index, old, value, by_value)
+                    require(canonical(witness) == canonical(route["transport"]), "Wrong transport reconstruction")
+                    shifted = witness["status"] == "candidate"
+                    self.counts["transport_trials"] += 1
+                    if value not in attempted:
+                        attempted.add(value)
+                        self.counts["transport_fibres"] += 1
+                        self.counts["transport_divisors"] += sum(t["tested"] for t in witness["samples"])
+                if shifted:
+                    require(set(route) == {"phase", "old", "value", "transport", "status"},
+                            "Undeclared transported input")
+                    guards = [dict(g=[value], origins=witness["origins"])]
+                else:
+                    if old not in by_old:
+                        by_old[old] = examples(rows, index, old)
+                    guards = validate_route(route, *by_old[old])
+                    if read_version:
+                        routes.append(route)
                 if not guards:
                     require(not image and path["status"] == "unconfirmed_guard", "Unsupported emitted guard")
                     continue
@@ -408,7 +448,10 @@ class InventionAudit:
                 require(definition not in self.generated, "Repeated training version")
                 self.generated[definition] = self.live[definition] = image
                 self.counts["versions"] += 1
-                self.counts["recursive_versions"] += bool(image["program"]["paths"])
+                if shifted:
+                    self.counts["transport_versions"] += 1
+                else:
+                    self.counts["recursive_versions"] += bool(image["program"]["paths"])
         require(next(paths, None) is None and not accepted, "Extra training or hidden rows")
         if read_version:
             self.reader.verify(generation["read_generation"], [r[1] for r in rows], self.groups, routes)
@@ -416,6 +459,13 @@ class InventionAudit:
     def verify(self, session, decision, check, event, previous, response):
         key = "effect_invention"
         version = session.get(key + "_version", 0)
+        transport_version = session.get("effect_transport_version", 0)
+        require(type(transport_version) is int and transport_version in (0, 1)
+                and (not transport_version or version and session["frozen"] is False
+                     and session.get("confirmation_source_version") == 2)
+                and type(decision.get("effect_transport_version", 0)) is int
+                and decision.get("effect_transport_version", 0) == transport_version,
+                "Changed transport protocol")
         read_version = session.get("read_generation_version", 0)
         require(type(read_version) is int and read_version in (0, 1)
                 and (not read_version or version and session["frozen"] is False
@@ -465,7 +515,7 @@ class InventionAudit:
         expected = self.graduate(event, observed["parts"])
         require(generation["decisions"] == expected, "Unpaid or overlapping admission")
         self.history.append((command, dict(before=event["before_ref"], event=event["event_id"]), frame, frames))
-        self.validate_generation(generation, command, read_version=read_version)
+        self.validate_generation(generation, command, read_version=read_version, transport_version=transport_version)
 
     def report(self):
         summary = dict(self.counts, outside=self.counts["changed"] - self.counts["correct"] - self.counts["wrong"])

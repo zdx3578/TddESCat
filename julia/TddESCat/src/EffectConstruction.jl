@@ -302,7 +302,8 @@ struct EffectConstructionFrontier
 end
 
 function construction_image(f::EffectConstructionFrontier,p,route)
-    core=(;f.binding,program=p,interface="before_to_phase_writes",lowering="group_scatter_1")
+    lowering=haskey(p,:transport_version) ? "transport_1" : "group_scatter_1"
+    core=(;f.binding,program=p,interface="before_to_phase_writes",lowering)
     path=generation_path(f,core,route)
     return (;core...,f.sources,path=Base.structdiff(path,(;program=nothing)),
         definition=semantic_hash((;core...,path=path.definition)))
@@ -316,7 +317,7 @@ function effect_frontier(rows,command,d)
     return EffectConstructionFrontier(question,catalog,sources,binding)
 end
 
-function effect_invention_images(rows,command;decomposition=derive_effect_decompositions(),skip=Set(),generator=nothing)
+function effect_invention_images(rows,command;decomposition=derive_effect_decompositions(),skip=Set(),generator=nothing,transport=EFFECT_TRANSPORT[])
     d=decomposition
     images=NamedTuple[]
     paths=NamedTuple[]
@@ -324,32 +325,46 @@ function effect_invention_images(rows,command;decomposition=derive_effect_decomp
     all(r->size(r.before)==size(first(rows).before),rows) && allunique(r.event_id for r in rows) ||
         error("Repeated or unaligned effect input")
     f=effect_frontier(rows,command,d)
+    transport=transport && any(a->a.key==0,d.alternatives)
     counts=unique(length(r.views) for r in rows)
     phases=length(counts)==1 ? effect_phase.(0:only(counts)-1) : [effect_phase()]
     for phase in phases
         observed=Dict{Tuple{Int,Int},BitSet}()
+        deltas=Dict{Pixel,Int}[]
         for (k,r) in pairs(rows)
             v=isnothing(phase.index) ? last(r.views) : r.views[phase.index+1]
-            for ((x,y),value) in effect_cell_changes(v.from_before)
+            delta=effect_cell_changes(v.from_before)
+            transport && push!(deltas,delta)
+            for ((x,y),value) in delta
                 old=Int(r.before[y+1,x+1])
                 push!(get!(BitSet,observed,(old,value)),k)
             end
         end
+        task=transport ? transport_phase(rows,phase,deltas) : nothing
         last_old=-1
         columns=nothing
         for ((old,value),events) in sort!(collect(observed);by=first)
             (phase.index,old,value) in skip && continue
             length(events)>=2 || continue
+            witness=transport ? infer_effect_transport(task,old,value) : nothing
+            if transport && witness.status=="candidate"
+                trace=(;phase,old,value,transport=witness,status="candidate")
+                image=construction_image(f,transport_program(trace,d),trace)
+                push!(images,image)
+                push!(paths,(;phase,old,value,status="candidate",image.definition))
+                continue
+            end
             if last_old!=old
                 columns=effect_column_rows(rows,phase,old,d.ports)
                 last_old=old
             end
             result=synthesize_effect_fold(rows,phase,old,value,columns,d;generator)
+            trace=transport ? (;result.trace...,transport=witness) : result.trace
             if isnothing(result.program)
-                push!(paths,result.trace)
+                push!(paths,trace)
                 continue
             end
-            image=construction_image(f,result.program,result.trace)
+            image=construction_image(f,result.program,trace)
             push!(images,image)
             push!(paths,(;phase,old,value,status="candidate",image.definition))
         end
@@ -363,11 +378,21 @@ function check_effect_image(image,d)
     f=EffectConstructionFrontier(semantic_hash((;image.binding,image.sources)),image.path.catalog,
         image.sources,image.binding)
     path=generation_path(f,core,image.path.route)
-    p.version===EFFECT_CONSTRUCTION_VERSION && p.split=="half" &&
-        image.interface=="before_to_phase_writes" && image.lowering=="group_scatter_1" &&
+    route=image.path.route
+    bound=if haskey(p,:transport_version)
+        h,w=image.binding.extent
+        x,y=only(p.readers).direction
+        image.lowering=="transport_1" && any(a->a.key==0,d.alternatives) && (x,y)!=(0,0) && abs(x)<w && abs(y)<h &&
+            p==transport_program(route,d) && length(route.transport.samples)==length(f.sources) &&
+            allunique(route.transport.origins) && all(i->1<=i<=length(f.sources),route.transport.origins) &&
+            all(s->s.status=="stationary" || (x,y) in s.choices,route.transport.samples)
+    else
+        p.split=="half" && image.lowering=="group_scatter_1" &&
+            p.readers==getproperty.(d.ports[route.selected],:p)
+    end
+    bound && p.version===EFFECT_CONSTRUCTION_VERSION && image.interface=="before_to_phase_writes" &&
         image.path.catalog==semantic_hash((;version=EFFECT_CONSTRUCTION_VERSION,d.ports,d.alternatives)) &&
         Base.structdiff(path,(;program=nothing))==image.path && image.definition==semantic_hash((;core...,path=path.definition)) &&
-        p.readers==getproperty.(d.ports[image.path.route.selected],:p) &&
         all(g->length(g.g)==length(p.readers) && length(unique(g.origins))>=2,p.guards) ||
         error("Unbound generated effect program")
     return true
@@ -381,6 +406,11 @@ function effect_output_table(input,image,columns)
         source=get(proofs,effect_guard(columns.columns,k),nothing)
         isnothing(source) || (rows[(x,y,p.value)]=source)
     end
+    return effect_write_table(input,image,rows)
+end
+
+function effect_write_table(input,image,rows)
+    p=image.program
     scope=RelationScope(input.scope.before,input.scope.frame,image.definition,input.scope.purpose,
         isnothing(p.phase.index) ? "final" : "indexed/$(p.phase.index)")
     header=[("X","before"),("Y","before"),("Color","predicted")]
@@ -395,6 +425,7 @@ function evaluate_effect_image(input,image;direct=false,chunk=length(input.pixel
         error("Effect binding changed")
     frame=reshape(codeunits(input.pixels),input.scope.extent)
     p=image.program
+    haskey(p,:transport_version) && return transport_table(input,image,frame,d;direct,chunk)
     columns=direct ? reference_effect_columns(frame,p.old,p.readers;decomposition=d) :
         compiled_effect_columns(frame,p.old,p.readers;chunk)
     table=effect_output_table(input,image,columns)

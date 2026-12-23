@@ -29,6 +29,17 @@ using Test,TddESCat
             state=(;generator=1,read_generation=T.read_generation_journal(),confirmations=(;seen=Dict()))
             grant=T.cognitive_run_record(version,state,nothing,nothing,nothing)
             @test T.checked_recovery_protocol(edit,grant,false)==version
+            motion=merge(edit,Dict("effect_transport_version"=>1))
+            live=T.cognitive_run_protocol(motion,false)
+            proof=T.cognitive_run_record(live,state,nothing,nothing,nothing)
+            @test live.effect_transport_version===1
+            @test T.checked_recovery_protocol(motion,proof,false)==live
+            @test_throws ErrorException T.checked_recovery_protocol(edit,proof,false)
+            @test_throws ErrorException T.checked_recovery_protocol(motion,grant,false)
+            for (k,v) in (("confirmation_source_version",0),("effect_transport_version",true),
+                    ("effect_transport_version",2),("effect_invention_version",0))
+                @test_throws ErrorException T.cognitive_run_protocol(merge(motion,Dict(k=>v)),false)
+            end
             @test_throws ErrorException T.checked_recovery_protocol(phase,grant,false)
             @test_throws ErrorException T.checked_recovery_protocol(edit,ticket,false)
             @test_throws ErrorException T.cognitive_run_protocol(merge(phase,Dict("read_generation_version"=>1)),false)
