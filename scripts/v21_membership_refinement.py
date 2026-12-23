@@ -252,3 +252,106 @@ def revision(state, activity, event):
             "Wrong minimum readings or projected saving")
     verify_witnesses(scope(rows), result["program"]["fields"], result["thresholds"], detail["witness"])
     state.update(program=result["program"], phase="validation", approval=None, discovery=rows, validation=[], audit=[])
+
+
+class RevisionOutcomes:
+    """Keep the order of publication, validation and *later* paired consumption.
+
+    Masks are refitted on the same discovery rows, then subjected to the
+    revision admission rule. The measured arm prices are held fixed. This
+    comparison cannot tell us the measurement cost of an unrun observer.
+    """
+
+    def __init__(self):
+        self.records = {}
+        self.masked = {}
+
+    def propose(self, event, row, program, active):
+        ref = program["definition"]
+        require(ref not in self.records and program["parent"] == row["entry"]["parent"],
+                "Reused or rebound observer revision")
+        if program["parent"] in self.records:
+            self.records[program["parent"]]["retired"] = event["sequence"]
+        self.records[ref] = dict(observer=ref, parent=program["parent"], generated=event["sequence"],
+                                 reason=row["entry"]["reason"], parent_was_approved=active,
+                                 fields=program["fields"], build_ns=row["ns"], build_bytes=row["bytes"],
+                                 admitted=None, retired=None, comparisons=[], sampled_uses=[])
+
+    def admit(self, event, state):
+        program = state["program"]
+        ref = program["definition"]
+        if ref not in self.records:
+            return
+        report = self.records[ref]
+        approval = state["approval"]
+        require(report["admitted"] is None and report["retired"] is None and
+                event["sequence"] > report["generated"] and approval["observer"] == ref,
+                "An observer cannot approve itself")
+        report.update(admitted=event["sequence"], approval=approval["definition"],
+                      validation_groups=sorted({r["group"] for r in state["validation"]}),
+                      approved=approval["approved"])
+        # Keep surviving thresholds fixed and pool the discovery cells.
+        # No post-admission measurement may change the masks.
+        fields = program["fields"]
+        edits = [("parent_fields", program["old"]["fields"])]
+        edits.extend(("without_" + f, [name for name in fields if name != f]) for f in fields)
+        alternatives = {}
+        for name, kept in edits:
+            alternative = dict(version=2, fields=kept, old=program["old"],
+                               cells=grouped(state["discovery"], kept))
+            alternatives[name] = policy(alternative, permitted(alternative, state["validation"]))
+        self.masked[ref] = alternatives
+        report["masked_policies"] = alternatives
+
+    def retire(self, event, state):
+        ref = state.get("program", {}).get("definition")
+        if ref in self.records:
+            self.records[ref]["retired"] = event["sequence"]
+
+    def active_record(self, ref, approval, sequence):
+        if ref not in self.records:
+            return None
+        report = self.records[ref]
+        require(report["admitted"] is not None and report["admitted"] < sequence
+                and report["approval"] == approval and report["retired"] is None, "Unlicensed revised method")
+        return report
+
+    def use(self, sequence, window, row):
+        report = self.active_record(row["observer"], row["approval"], sequence)
+        if report is not None:
+            report["sampled_uses"].append(dict(sequence=sequence, window=window, source=row["event"],
+                                               caller=row["consumer"], choice=row["choice"], values=row["values"],
+                                               observed=row["observed"], proof=row["proof"]))
+
+    def compare(self, sequence, window, state, reading, selected):
+        program = state["program"]
+        ref = program["definition"]
+        report = self.active_record(ref, state["approval"]["definition"], sequence)
+        if report is None:
+            return
+        licensed = policy(program, state["approval"]["approved"])
+        require(wants(licensed, reading) == selected, "Changed selection after observer revision")
+        prior = report["parent_was_approved"] and wants(program["old"], reading)
+        result = dict(sequence=sequence, window=window, source=reading["event"], group=reading["group"],
+                      key=list(project(reading, program["fields"])), rows=reading["input_size"],
+                      direct_ns=reading["direct_ns"], demand_ns=reading["demand_ns"],
+                      observe_ns=reading["observe_ns"], selected=selected, saving_ns=price(reading),
+                      parent_selected=prior, selected_without={name: wants(p, reading)
+                                                              for name, p in self.masked[ref].items()})
+        report["comparisons"].append(result)
+
+    def summary(self):
+        result = []
+        for record in self.records.values():
+            rows = record["comparisons"]
+            chosen = [r for r in rows if r["selected"]]
+            masks = {}
+            for key in record.get("masked_policies", {}):
+                changes = [(int(r["selected"]) - int(r["selected_without"][key]), r["saving_ns"]) for r in rows]
+                masks[key] = dict(changes=sum(abs(d) for d, _ in changes),
+                                  fixed_price_delta_ns=sum(d * amount for d, amount in changes))
+            delta = sum((int(r["selected"]) - int(r["parent_selected"])) * r["saving_ns"] for r in rows)
+            result.append(dict(record, paired_selections=len(chosen), priced_groups=len({r["group"] for r in rows}),
+                               paired_local_ns=sum(r["saving_ns"] for r in chosen), fixed_price_parent_delta_ns=delta,
+                               masks=masks))
+        return result

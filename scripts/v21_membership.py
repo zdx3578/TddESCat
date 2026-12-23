@@ -4,7 +4,9 @@ import json
 
 from scripts.v20_target_audit import require
 from scripts.v21_cardinality import CardinalityAudit
-from scripts.v21_membership_refinement import check_input_header, permitted, project, revision, revision_cause
+from scripts.v21_membership_refinement import (
+    RevisionOutcomes, check_input_header, permitted, project, revision, revision_cause,
+)
 from tests.bench.v21_handler_replay import CONDITIONS, decide, reference_reply
 from tests.bench.v21_join_replay import digest
 from tests.bench.v21_member_observer import FIELDS, average, cells, learn_fields, sources
@@ -200,6 +202,7 @@ class MembershipAudit:
                 self.revision == self.review == checkpoint == self.cost_version == 1), "Unknown observer revision")
         self.public = public
         self.profile = CardinalityAudit(session, public)
+        self.revisions = RevisionOutcomes()
         self.header_cache = {}
         self.sources = {}
         self.seed = self.uid = None
@@ -319,6 +322,8 @@ class MembershipAudit:
             self.comparisons[command].append(item)
             saving = item["saving_ns"]
             chosen = row["route"] == "demand"
+            if self.revision:
+                self.revisions.compare(self.last_order, view, state, r, chosen)
             point["mistaken"] += int(chosen and saving <= 0)
             point["missed"] += int(not chosen and saving > 0)
             point["uncovered"] += int(row["choice"] in ("unverified", "uncovered"))
@@ -350,13 +355,18 @@ class MembershipAudit:
             state["phase"] = "validation"
         elif k == "revision":
             require(self.revision and event["action"]["id"] in range(1, 7), "Revision outside observer contract")
+            active = state["phase"] == "ready"
             revision(state, row, event)
+            if row["status"] == "candidate":
+                self.revisions.propose(event, row, state["program"], active)
         elif k == "admission":
             require(state["phase"] == "validation" and row["event"] == event["event_id"], "Untimely admission")
             state["approval"] = admission(row, state["program"], state["validation"], self.seed)
+            self.revisions.admit(event, state)
             state["phase"] = "ready"
         elif k == "retired":
             require(state["phase"] != "retired" and row["order"] == self.last_order, "Unexplained retirement")
+            self.revisions.retire(event, state)
             state["phase"] = "retired"
         else:
             raise ValueError("Unexpected membership activity")
@@ -425,6 +435,8 @@ class MembershipAudit:
                 "Reading denominator or delivered route changed")
         for u in d["uses"]:
             self.verify_use(u, methods)
+            if self.revision:
+                self.revisions.use(seq, "dispatch" if u in decision["uses"] else "review", u)
         point = Counter()
         pairs = [r for r in activity if r["kind"] == "comparison"]
         require(len(pairs) == len(d["trials"]) == c["paid_pairs"] - c["unsupported_cut"],
@@ -520,6 +532,8 @@ class MembershipAudit:
         costs = sum(total[k] for k in ("screen_ns", "activation_ns", "comparison_ns", "settlement_ns",
                                        "profile_screen_ns"))
         profile = dict(cardinality_events=self.profile.events) if self.profile.enabled else {}
+        if self.revision:
+            profile["observer_revisions"] = self.revisions.summary()
         return dict(counts=total, first=self.first, commands=len(self.records), ordinary=len(actions),
                     entry_status=status, execution_counters=self.requests, windows=windows,
                     independent_prices={k: group_prices(v) for k, v in self.prices.items()},

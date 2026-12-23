@@ -5,7 +5,7 @@ import unittest
 
 from scripts.v21_membership import MembershipAudit
 from scripts.v21_membership_refinement import (
-    derive, first_collision, grouped, observe, permitted, revision, revision_cause, solve,
+    RevisionOutcomes, derive, first_collision, grouped, observe, permitted, revision, revision_cause, solve,
 )
 from tests.bench.v21_member_observer import FIELDS
 
@@ -55,6 +55,40 @@ class ObservationChange(unittest.TestCase):
             revision(state, row, event)
         with self.assertRaises(ValueError):
             observe(sample(1, 3, -1), "rows_at_most_003")
+
+    def test_revised_use_requires_a_later_grant_and_keeps_masks_frozen(self):
+        state, row = example()
+        event = dict(event_id="point", sequence=5)
+        revision(state, row, event)
+        outcomes = RevisionOutcomes()
+        program = state["program"]
+        outcomes.propose(event, row, program, False)
+        with self.assertRaises(ValueError):
+            outcomes.propose(event, row, program, False)
+        self.assertEqual(outcomes.summary()[0]["priced_groups"], 0)
+        state["validation"] = [sample(6, 9, 50), sample(7, 11, 5)]
+        state["approval"] = dict(definition="valid", observer=program["definition"],
+                                 approved=permitted(program, state["validation"]))
+        with self.assertRaises(ValueError):
+            outcomes.admit(event, state)
+        outcomes.admit(dict(sequence=8), state)
+        frozen = copy.deepcopy(outcomes.summary()[0]["masked_policies"])
+        with self.assertRaises(ValueError):
+            outcomes.compare(8, "review", state, sample(9, 5, 9), True)
+        with self.assertRaises(ValueError):
+            outcomes.compare(10, "review", state, sample(9, 5, 9), False)
+        outcomes.compare(10, "review", state, sample(9, 5, 9), True)
+        outcomes.compare(11, "dispatch", state, sample(10, 2, 31), False)
+        report, = outcomes.summary()
+        self.assertEqual(report["paired_selections"], 1)
+        self.assertEqual(report["priced_groups"], 2)
+        self.assertEqual(report["masked_policies"], frozen)
+        self.assertEqual(report["paired_local_ns"], 9)
+        self.assertEqual(report["fixed_price_parent_delta_ns"], 9)
+        self.assertEqual([r["window"] for r in report["comparisons"]], ["review", "dispatch"])
+        outcomes.retire(dict(sequence=11), state)
+        with self.assertRaises(ValueError):
+            outcomes.compare(12, "dispatch", state, sample(11, 6, 9), True)
 
     def test_guarded_stages(self):
         self.assertIsNone(revision_cause(dict(phase="discovery")))
