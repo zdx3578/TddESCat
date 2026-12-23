@@ -63,8 +63,9 @@ function replay_application(public_dir,output)
     choice["motion_priority_version"]=1
     choice["adopted_proofs"]=get(choice,"adopted_proofs",NamedTuple[])
     @assert wire(choice["scoped_uses"])==orig["scoped_uses"]
-    close_service()=T.settle_scoped_uses!((dependencies=idx,),choice,contracts,(),(),event,groups,
-        settle,controls,[component];before=before.observation,after=after.observation)
+    prepayment=deepcopy(idx)
+    close_service(g=idx,withdrawal=nothing)=T.settle_scoped_uses!((dependencies=g,),choice,contracts,(),(),event,groups,
+        settle,controls,[component];before=before.observation,after=after.observation,withdrawal)
     paid=close_service()
     @assert close_service()==paid
     m=paid.motion_application
@@ -115,6 +116,18 @@ function replay_application(public_dir,output)
         @assert (reason in (:preferred,:alternative))==(trial.state.status==:supported)
     end
     @assert cases[3].first_read==cases[4].first_read
+    for (label,c) in zip(("motion-selected","motion-alternate","motion-both"),cases[1:3])
+        key=string(event["sequence"],"/",label)
+        g=deepcopy(prepayment)
+        settled=close_service(g,key)
+        @assert settled.facts==paid.facts && settled.motion_application==m && settled.withdraw==c.ids
+        @assert close_service(g,key)==settled
+        @assert consult(g)==c.first_read
+        reconstructed=T.restore_dependency_index(g.readers,g.invalid,g.owners,g.generation,g.watches)
+        T.check_scoped_cut(reconstructed,T.scoped_withdrawal(key),T.scoped_receipt(reconstructed,m.event),())
+        @assert consult(reconstructed)==c.first_read
+        println(key," retained ",length(c.first_read.retained)," status ",c.first_read.state.status)
+    end
     @assert consult(idx)==baseline
     T.atomic_json(output,(;manifest=ref,seal=t.decision_sha256,original_version=orig["motion_application_version"],
         version=2,before=t.before,application=m,baseline,cases,dispatches=0))

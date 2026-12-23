@@ -54,6 +54,16 @@ using Test,TddESCat
             alternatives=merge(application,Dict("motion_application_version"=>2,"source_route_version"=>1,
                 "motion_priority_version"=>1))
             @test T.cognitive_run_protocol(alternatives,false).motion_application_version===2
+            cut="8/motion-selected"
+            edit=merge(alternatives,Dict("withdraw_scoped_use"=>cut))
+            sealed=T.cognitive_run_protocol(edit,false)
+            @test sealed.withdraw_scoped_use==cut
+            cursor=T.cognitive_run_record(sealed,(generator=1,),nothing,nothing,nothing)
+            @test T.checked_recovery_protocol(edit,cursor,false)==sealed
+            @test_throws ErrorException T.checked_recovery_protocol(alternatives,cursor,false)
+            @test_throws ErrorException T.checked_recovery_protocol(merge(edit,Dict("withdraw_scoped_use"=>"8/motion-both")),cursor,false)
+            @test_throws ErrorException T.cognitive_run_protocol(merge(edit,Dict("motion_application_version"=>1)),false)
+            @test_throws ErrorException T.cognitive_run_protocol(merge(edit,Dict("withdraw_click_sequence"=>5)),false)
             @test_throws ErrorException T.cognitive_run_protocol(merge(alternatives,Dict("motion_priority_version"=>0)),false)
             strategy=merge(session,Dict("policy_evidence_version"=>1,"source_route_version"=>1))
             @test T.cognitive_run_protocol(strategy,false).policy_evidence_version===1

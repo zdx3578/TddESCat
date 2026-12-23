@@ -198,8 +198,8 @@ def run_diagnostic(root, args, suite, out):
         from scripts.v21_scoped_claims import parse_withdrawal
         parse_withdrawal(scoped)
         execution = tomllib.loads(cfg.read_text())["execution"]
-        if (withdrawal is not None or "withdraw_scoped_use" in execution or
-                "withdraw_click_sequence" in execution or execution.get("frozen_evaluation")):
+        from scripts.v21_metered_motion import EXCLUSIONS
+        if withdrawal is not None or EXCLUSIONS.intersection(execution) or execution.get("frozen_evaluation"):
             raise ValueError("Require exactly one intervention in an active diagnostic")
         overrides["withdraw_scoped_use"] = scoped
         lines.insert(lines.index("[execution]") + 1, f"withdraw_scoped_use = {json.dumps(scoped)}")
@@ -15249,7 +15249,7 @@ def main():
     small.add_argument("--bundle", required=True, type=Path)
     small.add_argument("--measure-origin-prices", action="store_true",
                        help="Compare independently verified origin readers across closed windows")
-    small.add_argument("--withdraw-scoped-use", help="After confirmation, isolate only SEQUENCE/USE_ID from its later readers")
+    small.add_argument("--withdraw-scoped-use", help="After payment, isolate SEQUENCE/USE_ID, SEQUENCE/motion-selected, SEQUENCE/motion-alternate or SEQUENCE/motion-both")
     small.add_argument("--withhold-regulation-sequence", type=int,
                        help="Exclude the later regulatory proposal on one public command sequence including resets")
     small.add_argument("--withhold-motion-priority-sequence", type=int,

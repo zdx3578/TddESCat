@@ -270,6 +270,10 @@ function publish_scoped_facts!(knowledge,rows;withdraw=nothing)
     for row in rows
         get!(unique_rows,row.fact.id,row)==row || error("Conflicting scoped fact")
     end
+    cuts=isnothing(withdraw) ? String[] : withdraw isa String ? [withdraw] : withdraw
+    cuts isa AbstractVector{String} && (isnothing(withdraw) || !isempty(cuts)) &&
+        allunique(cuts) && all(id->haskey(unique_rows,id),cuts) ||
+        error("Cannot withdraw a duplicate or different scoped intervention")
     for id in sort!(collect(keys(unique_rows)))
         row=unique_rows[id]
         haskey(index.owners,id) && continue
@@ -277,10 +281,7 @@ function publish_scoped_facts!(knowledge,rows;withdraw=nothing)
         hasproperty(row,:proof_paths) && (origin=merge(origin,(;row.proof_paths)))
         write_construction_owner!(knowledge,id,origin;reads=row.reads)
     end
-    if !isnothing(withdraw)
-        haskey(unique_rows,withdraw) || error("Cannot withdraw a different scoped intervention")
-        invalidate_dependents!(index,[withdraw])
-    end
+    isempty(cuts) || invalidate_dependents!(index,cuts)
     updates=NamedTuple[]
     for scope in sort!(collect(keys(grouped)))
         key=scoped_claim_key(scope)
@@ -398,12 +399,7 @@ function settle_scoped_uses!(knowledge,decision,contracts,claims,checks,event,gr
     end
     facts=[w.fact for w in work]
     selector=scoped_withdrawal(withdrawal)
-    withdraw=nothing
-    if !isnothing(selector) && sequence==selector.sequence
-        learn || error("Frozen session cannot withdraw a use")
-        any(e->e.id==selector.use,frozen.constructed) || error("No matching scoped use on this receipt")
-        withdraw=scoped_fact_key(ref,selector.use)
-    end
+    withdraw=scoped_withdrawal_ids(selector,sequence,ref,extra,frozen.constructed,learn)
     if !isnothing(prior)
         supplied=prior.origin.result
         get(supplied,:withdraw,nothing)==withdraw || error("Scoped withdrawal changed during recovery")
@@ -459,10 +455,42 @@ function attach_scoped_history!(decision,index)
     return decision
 end
 
+# Resolve the diagnostic only after the application has been paid. It may
+# remove a prediction, never manufacture the alternative or erase the action.
+function scoped_withdrawal_ids(selector,sequence,ref,extra,constructed,learn)
+    (isnothing(selector) || sequence!=selector.sequence) && return nothing
+    learn || error("Frozen session cannot withdraw a use")
+    if startswith(selector.use,"motion-")
+        a=get(extra,:motion_application,nothing)
+        paths=isnothing(a) ? String[] : get(a,:supports,String[])
+        length(paths)==2 && a.selected==first(paths) && allunique(paths) && a.event==ref ||
+            error("Expected a paid motion application with two eligible proofs")
+        return selector.use=="motion-selected" ? paths[1:1] :
+            selector.use=="motion-alternate" ? paths[2:2] : copy(paths)
+    end
+    any(e->(e isa NamedTuple ? e.id : e["id"])==selector.use,constructed) ||
+        error("No matching scoped use on this receipt")
+    return scoped_fact_key(ref,selector.use)
+end
+
+function check_scoped_cut(index,selector,entry,constructed)
+    expected=scoped_withdrawal_ids(selector,entry.sequence,entry.event,entry.result,constructed,true)
+    get(entry.result,:withdraw,nothing)==expected || error("Changed scoped withdrawal on recovery")
+    isnothing(expected) && return
+    cuts=expected isa String ? [expected] : expected
+    all(id->id in index.invalid,cuts) || error("A withdrawn payment returned on recovery")
+    if expected isa Vector
+        a=entry.result.motion_application
+        issubset(a.supports,index.invalid) && a.control ∉ index.invalid &&
+            error("Control survived without a paid prediction")
+    end
+    return
+end
+
 function scoped_withdrawal(selector)
     isnothing(selector) && return nothing
     selector isa String || throw(ArgumentError("Expected scoped sequence and use ID"))
-    value=match(r"^([1-9][0-9]*)/([0-9a-f]{64})\z",selector)
+    value=match(r"^([1-9][0-9]*)/([0-9a-f]{64}|motion-selected|motion-alternate|motion-both)\z",selector)
     isnothing(value) && throw(ArgumentError("Invalid scoped withdrawal"))
     seq=tryparse(Int,value.captures[1])
     isnothing(seq) && throw(ArgumentError("Invalid scoped withdrawal sequence"))
@@ -486,7 +514,8 @@ function check_scoped_dispatch(record,ticket)
     return version
 end
 
-function verify_scoped_prefix(store,state,sources,through;frozen,version=nothing,application_version=0,paid_version=0,exact_version=0)
+function verify_scoped_prefix(store,state,sources,through;frozen,version=nothing,application_version=0,paid_version=0,exact_version=0,withdrawal=nothing)
+    selector=scoped_withdrawal(withdrawal)
     index=state.knowledge.dependencies
     events=Set{String}()
     expected=Set{String}()
@@ -575,6 +604,7 @@ function verify_scoped_prefix(store,state,sources,through;frozen,version=nothing
             get(decision,"motion_experiment_version",0)>=2 &&
                 verify_motion_evidence(index,r,decision,recorded,event,expected)
             application_version in (1,2) && verify_application_evidence(index,r,decision,event,prior,row)
+            application_version==2 && check_scoped_cut(index,selector,r,decision["scoped_uses"]["constructed"])
             hasproperty(r.result,:payment) && push!(expected,scoped_payment_key(r.result.payment.request))
         end
         for fact in r.result.facts

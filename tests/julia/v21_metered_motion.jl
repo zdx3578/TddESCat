@@ -213,7 +213,7 @@ using Test,TddESCat
     @test !isnothing(shadowed.admitted) && isempty(filter(o->!isnothing(phase(o)),extra(6;idx=shadow)))
     admitted=pay(graph,first_paid,samples["r6"])
     @test !isnothing(admitted.admitted)
-    function settle_pair(idx,ticket,response,k;data=samples,observations=groups,dispatch=idx,members=nothing,alternatives=false)
+    function settle_pair(idx,ticket,response,k;data=samples,observations=groups,dispatch=idx,members=nothing,alternatives=false,withdrawal=nothing)
         knowledge=(dependencies=idx,)
         question=ticket.question
         event=rows["r$k"]
@@ -255,7 +255,7 @@ using Test,TddESCat
         part=(;question,response.event,response.scope,response.group,participation=:dispatch,binding=:located,
             joint=:not_required,request=nothing,continuation_status=:not_requested)
         result=T.settle_scoped_uses!(knowledge,block,[contract],(),(),event,observations,questions,Dict(question=>response),
-            [part];before=data[ticket.before_ref],after=data[response.event])
+            [part];withdrawal,before=data[ticket.before_ref],after=data[response.event])
         check=(;question_settlement=questions,control_components=[part],scoped_settlement=result,control_qualifications=[response])
         return (;result,decision=block,check)
     end
@@ -445,6 +445,8 @@ using Test,TddESCat
             item=settle_pair(idx,using_pair,receipt,8;data,observations=g,dispatch=applying,alternatives=true)
             ar=item.result.motion_application
             @test isempty(ar.supports)
+            @test_throws ErrorException T.scoped_withdrawal_ids(T.scoped_withdrawal("8/motion-selected"),
+                8,"r8",item.result,(),true)
             @test ar.control_eligible==eligible && ar.control_outcome==outcome
             owner=T.scoped_receipt(idx,"r8")
             @test isnothing(T.verify_application_evidence(idx,owner,T.parse_json(T.JSON.json(item.decision)),
@@ -472,6 +474,38 @@ using Test,TddESCat
             rows["r8"],(event=rows["r7"],observation=samples["r7"]),(observation=samples["r8"],))
         @test isnothing(verify(idx))
         @test state(idx).support==["g8"] && only(reader(idx).issued).read==a
+        cuts=NamedTuple[]
+        for (label,removed,live) in (("motion-selected",[a],[b]),("motion-alternate",[b],[a]),
+                ("motion-both",[a,b],String[]))
+            key="8/"*label
+            graph=deepcopy(applying)
+            paid_again=pay(graph,using_pair,samples["r8"])
+            settled=settle_pair(graph,using_pair,paid_again,8;alternatives=true,withdrawal=key)
+            @test settled.result.motion_application==original
+            @test settled.result.facts==stage.result.facts
+            @test settled.result.withdraw==removed
+            @test settle_pair(graph,using_pair,paid_again,8;alternatives=true,withdrawal=key,dispatch=applying)==settled
+            @test_throws ErrorException settle_pair(graph,using_pair,paid_again,8;alternatives=true,dispatch=applying)
+            found=reader(graph)
+            @test only(found.issued).available==live && !found.first
+            @test only(found.issued).read==(isempty(live) ? nothing : first(live))
+            @test state(graph).status==found.status==(isempty(live) ? :unresolved : :supported)
+            @test T.active_control_grant(graph,issued.scope)==issued.grant
+            @test T.motion_return_read(graph,issued.grant)==issued.return_receipt
+            @test all(i->(i in graph.invalid)==(i in removed),[a,b])
+            @test (original.control in graph.invalid)==isempty(live)
+            recovered=revive(graph)
+            paid_entry=T.scoped_receipt(recovered,"r8")
+            selector=T.scoped_withdrawal(key)
+            @test isnothing(T.check_scoped_cut(recovered,selector,paid_entry,()))
+            @test_throws ErrorException T.check_scoped_cut(recovered,nothing,paid_entry,())
+            @test reader(recovered)==found && isnothing(verify(recovered))
+            push!(cuts,(;key,settled,priority=found))
+            delete!(recovered.invalid,first(removed))
+            @test_throws ErrorException T.check_scoped_cut(recovered,selector,paid_entry,())
+        end
+        @test_throws ErrorException T.publish_scoped_facts!((dependencies=idx,),NamedTuple[];withdraw=[a,b])
+        @test_throws ErrorException T.publish_scoped_facts!((dependencies=idx,),NamedTuple[];withdraw=String[])
         for (first_id,last_id) in ((a,b),(b,a))
             sliced=deepcopy(idx)
             T.invalidate_dependents!(sliced,[first_id])
@@ -515,7 +549,7 @@ using Test,TddESCat
         @test isempty(T.motion_supports(wrong,original.results,a,true,true,:supported))
         @test state(idx)==T.current_scoped_claim(revive(idx),ctrl.scope)
         if haskey(ENV,"TDDE_MOTION_SUPPORT")
-            T.atomic_json(ENV["TDDE_MOTION_SUPPORT"],(;stage,priority=reader(idx),offer=revisit.choice))
+            T.atomic_json(ENV["TDDE_MOTION_SUPPORT"],(;stage,priority=reader(idx),offer=revisit.choice,cuts))
         end
     end
     applied_response=pay(applying,using_pair,samples["r8"])

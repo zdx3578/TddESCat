@@ -263,14 +263,9 @@ class ScopedAudit:
         services = service_results(dispatch["services"], answers, evidence, check.get("control_components", ()), ref)
         by_role = {(r["reader"], item["purpose"]): item["outcome"] for r in services for item in r["roles"]}
         facts, updates, readers = [], [], []
-        withdrawal = session.get("withdraw_scoped_use")
-        removed = None
-        if withdrawal is not None:
-            sequence, use = parse_withdrawal(withdrawal)
-            if seq == sequence:
-                if session["frozen"] or not any(r["id"] == use for r in dispatch["constructed"]):
-                    raise ValueError("No matching scoped withdrawal")
-                removed = "scoped-fact/" + digest([ref, use])
+        if session["frozen"] and "withdraw_scoped_use" in session:
+            raise ValueError("Cannot withdraw a frozen proof")
+        removed, cuts = None, set()
         scopes = {e["scope"] for e in dispatch["constructed"]}
         if version >= 3:
             from scripts.v21_goal_settlements import reconstructed_goals, service_scope
@@ -333,12 +328,13 @@ class ScopedAudit:
                 extra.update(reconstruct(self, decision, check, event, root, groups, controls, facts, registry, frames))
                 from scripts.v21_motion_applications import reconstruct as reconstruct_application
                 extra.update(reconstruct_application(self, decision, event, root, groups, facts, frames, receipt, application))
+            removed, cuts = withdrawal_effect(session, seq, ref, dispatch["constructed"], extra)
             pending = defaultdict(list)
             for fact in facts:
                 pending[fact["scope"]].append(fact)
             for scope in sorted(pending):
                 rows = list(self.history.get(scope, {}).values()) + pending[scope]
-                available = [r for r in rows if r["id"] != removed and r["id"] not in self.removed
+                available = [r for r in rows if r["id"] not in cuts and r["id"] not in self.removed
                              and ("resolves" not in r or r["resolves"] not in self.removed)]
                 updates.append(dict(scope=scope, **adjudicate(available)))
         if decision.get("scoped_history", []) != readers:
@@ -382,8 +378,7 @@ class ScopedAudit:
         self.events.add(ref)
         self.unverified.update(unverified)
         self.receipts[seq] = root
-        if removed is not None:
-            self.removed.add(removed)
+        self.removed.update(cuts)
         for row in facts:
             if "resolves" in row and row["resolves"] in self.removed:
                 self.removed.add(row["id"])
@@ -392,7 +387,7 @@ class ScopedAudit:
             prior = [self.history[scope][key] for key in reading["sources"]]
             past = {r["group"] for r in prior if r["eligible"] and r["outcome"] == "supported"}
             external = [f["id"] for f in facts if f["scope"] == scope and f["eligible"]
-                        and f["id"] != removed and f["group"] not in past and f["outcome"] == "supported"]
+                        and f["id"] not in self.removed and f["group"] not in past and f["outcome"] == "supported"]
             confirmed = any(r["scope"] == scope and r["judgment"]["status"] == "supported" for r in updates)
             reuse = reading["status"] == "supported" and bool(external) and confirmed and not unverified
             self.consumption.append(dict(event=ref, **reading, independent_support=external, reuse=reuse))
@@ -469,10 +464,38 @@ class ScopedAudit:
         return summary
 
 
+def withdrawal_effect(session, seq, ref, constructed, extra):
+    """Resolve only independently reproduced payment facts. Keep derived invalidation separate."""
+    key = session.get("withdraw_scoped_use")
+    if key is None:
+        return None, set()
+    sequence, use = parse_withdrawal(key)
+    if session["frozen"]:
+        raise ValueError("Cannot withdraw a frozen proof")
+    if seq != sequence:
+        return None, set()
+    if not use.startswith("motion-"):
+        if not any(r["id"] == use for r in constructed):
+            raise ValueError("No matching scoped withdrawal")
+        uid = "scoped-fact/" + digest([ref, use])
+        return uid, {uid}
+    item = extra.get("motion_application") or {}
+    paths = item.get("supports", [])
+    if (session.get("motion_application_version") != 2 or session.get("scoped_use_version") != 4
+            or item.get("event") != ref or len(paths) != 2 or len(set(paths)) != 2
+            or item.get("selected") != paths[0]):
+        raise ValueError("Expected two confirmed motion proofs from this application")
+    removed = {"motion-selected": paths[:1], "motion-alternate": paths[1:], "motion-both": paths}[use]
+    cuts = set(removed)
+    if not set(paths) - cuts:
+        cuts.add(item["control"])
+    return removed, cuts
+
+
 def parse_withdrawal(value):
     import re
 
-    if not isinstance(value, str) or not re.fullmatch(r"[1-9][0-9]{0,18}/[0-9a-f]{64}", value):
+    if not isinstance(value, str) or not re.fullmatch(r"[1-9][0-9]{0,18}/(?:[0-9a-f]{64}|motion-(?:selected|alternate|both))", value):
         raise ValueError("Expected SEQUENCE/SCOPED_USE_ID")
     sequence, use = value.split("/")
     if int(sequence) >= 2 ** 63:
@@ -498,6 +521,12 @@ def check_scoped_withdrawal(execution, session):
             or "withdraw_click_sequence" in execution or "withdraw_click_sequence" in session
             or type(budget) is not int or budget < 1 or session.get("scoped_use_version") not in (2, 3, 4)):
         raise ValueError("Different, unbounded or combined scoped intervention")
+    if parse_withdrawal(value)[1].startswith("motion-") and (
+            session.get("motion_application_version") != 2 or session.get("motion_priority_version") != 1
+            or session["scoped_use_version"] != 4 or execution.get("frozen_evaluation")
+            or any(k in execution or k in session for k in ("withhold_motion_priority_sequence",
+                                                             "withhold_motion_grant_sequence", "withhold_regulation_sequence"))):
+        raise ValueError("Motion proof withdrawal requires a single verified paid application")
 
 
 def scoped_verdict(check, event):

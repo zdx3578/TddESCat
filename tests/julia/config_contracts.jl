@@ -73,6 +73,12 @@ root = normpath(joinpath(@__DIR__, "../.."))
         for (value,additional,valid) in ((selector,"max_ordinary_actions=10",true),
                 (selector,"",false),(selector,"max_ordinary_actions=10\nwithdraw_click_sequence=9",false),
                 (selector,"max_ordinary_actions=10\nfrozen_evaluation=true",false),
+                ("9/motion-both","max_ordinary_actions=10",true),
+                ("9/motion-selected","max_ordinary_actions=10",true),
+                ("9/motion-alternate","max_ordinary_actions=10",true),
+                ("9/motion","max_ordinary_actions=10",false),
+                ("9/motion-selected","",false),
+                ("9/motion-both","max_ordinary_actions=10\nwithhold_motion_priority_sequence=5",false),
                 ("9/abc","max_ordinary_actions=10",false))
             write(path,replace(active,"[execution]"=>"[execution]\nwithdraw_scoped_use=\"$value\"\n$additional"))
             if valid

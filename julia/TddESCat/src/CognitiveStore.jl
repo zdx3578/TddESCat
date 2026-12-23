@@ -1580,6 +1580,14 @@ function cognitive_run_protocol(session,frozen)
     priority=get(session,"motion_priority_version",0)
     priority===0 || (priority===1 && application in (1,2) && routes==1) || error("Unknown motion priority protocol")
     priority>0 && (fields=merge(fields,(motion_priority_version=priority,)))
+    if haskey(session,"withdraw_scoped_use")
+        value=session["withdraw_scoped_use"]
+        selector=scoped_withdrawal(value)
+        !frozen && scoped>=2 && !haskey(session,"withdraw_click_sequence") &&
+            (!startswith(selector.use,"motion-") || (application==2 && scoped==4)) ||
+            error("Invalid scoped withdrawal protocol")
+        application==2 && (fields=merge(fields,(withdraw_scoped_use=value,)))
+    end
     if haskey(session,"withhold_motion_priority_sequence")
         sequence=session["withhold_motion_priority_sequence"]
         priority==1 && sequence isa Int && sequence>0 &&
@@ -1689,6 +1697,8 @@ function checked_recovery_protocol(session,run,frozen)
         error("Missing or changed policy confirmation protocol")
     get(run,:motion_application_version,0)===get(expected,:motion_application_version,0) ||
         error("Missing or changed applied motion protocol")
+    get(run,:withdraw_scoped_use,nothing)==get(expected,:withdraw_scoped_use,nothing) ||
+        error("Missing or changed scoped withdrawal")
     for (field,value) in pairs(expected)
         get(run,field,nothing)===value || error("Missing or changed checkpoint protocol: $field")
     end
@@ -1752,7 +1762,7 @@ function recover_session_watermarks!(store,sources,config,session,frozen)
     if get(protocol,:scoped_use_version,0)>=2
         verify_scoped_prefix(store,state,sources,entry.event["sequence"];frozen,version=protocol.scoped_use_version,
             application_version=get(protocol,:motion_application_version,0),paid_version=get(protocol,:paid_check_version,0),
-            exact_version=get(protocol,:exact_response_version,0))
+            exact_version=get(protocol,:exact_response_version,0),withdrawal=get(protocol,:withdraw_scoped_use,nothing))
         if !isnothing(ticket) && ticket.kind!=:reset
             record=ticket.decision_record
             get(record,"exact_response_version",0)===get(protocol,:exact_response_version,0) ||

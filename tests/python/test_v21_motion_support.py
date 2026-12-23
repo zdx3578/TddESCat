@@ -11,6 +11,30 @@ from tests.bench.v21_motion_support import expected_motion_proof, verify_motion_
 
 
 class AlternativeMotionProofs(unittest.TestCase):
+    def test_session_selects_only_a_confirmed_pair(self):
+        from scripts.v21_scoped_claims import check_scoped_withdrawal, parse_withdrawal, withdrawal_effect
+        key = "23/motion-selected"
+        fields = dict(withdraw_scoped_use=key)
+        active = dict(fields, max_ordinary_actions=32)
+        session = dict(fields, frozen=False, motion_application_version=2, motion_priority_version=1,
+                       scoped_use_version=4)
+        check_scoped_withdrawal(active, session)
+        for breakage in (dict(withhold_motion_priority_sequence=5), dict(withdraw_click_sequence=5),
+                         dict(withhold_motion_grant_sequence=2), dict(withhold_regulation_sequence=3),
+                         dict(max_ordinary_actions=True), dict(frozen_evaluation=True)):
+            with self.assertRaises(ValueError):
+                check_scoped_withdrawal(dict(active, **breakage), session)
+        for fail in (dict(motion_application_version=1), dict(motion_priority_version=0),
+                     dict(scoped_use_version=3), dict(frozen=True)):
+            with self.assertRaises(ValueError):
+                check_scoped_withdrawal(active, dict(session, **fail))
+        for wrong in ("0/motion-both", "23/motion-all", "23/motion-selected ", "23/motion-selected/2"):
+            with self.assertRaises(ValueError):
+                parse_withdrawal(wrong)
+        self.assertEqual(withdrawal_effect(session, 22, "e", [], {}), (None, set()))
+        with self.assertRaises(ValueError):
+            withdrawal_effect(session, 23, "e", [], {})
+
     def test_both_forecasts_need_complete_independent_support(self):
         rows = [dict(prior=dict(status=s)) for s in ("new", "supported")]
         application = dict(separate=True, rows=rows)
@@ -50,7 +74,7 @@ class AlternativeMotionProofs(unittest.TestCase):
         trial.setUp()
         stage = source["stage"]
 
-        def replay(item):
+        def replay(item, key=None):
             audit = ScopedAudit()
             for n in (0, 1):
                 trial.settle(audit, n)
@@ -61,6 +85,8 @@ class AlternativeMotionProofs(unittest.TestCase):
             questions = {q["question"]: (q["status"], q["reason"]) for q in c["question_settlement"]["questions"]}
             session = dict(frozen=False, scoped_use_version=4, motion_experiment_version=2,
                            motion_application_version=2, motion_priority_version=1)
+            if key is not None:
+                session["withdraw_scoped_use"] = key
             audit.observe(session, dispatch_uses(d), d, c, e, trial.data["groups"], {}, questions, rows,
                           registry=trial.registry, frames=(before, after), receipt=trial.receipt)
             return audit
@@ -74,6 +100,26 @@ class AlternativeMotionProofs(unittest.TestCase):
             return priority_read(source["offer"], ledger, None)
 
         self.assertEqual(read(), source["priority"])
+        for intervention in source["cuts"]:
+            key = intervention["key"]
+            original = intervention["settled"]
+            cut = replay(original, key)
+            scope = cut.motion_applications["r8"]
+            self.assertEqual(scope, app)
+            expected = {"8/motion-selected": {a}, "8/motion-alternate": {b},
+                        "8/motion-both": {a, b, app["control"]}}
+            self.assertEqual(cut.removed, expected[key])
+            actual = priority_read(source["offer"], cut, None)
+            self.assertEqual(actual, intervention["priority"])
+            self.assertFalse(actual["first"])
+            for swapped in [None, "7/motion-both", *set(expected) - {key}]:
+                with self.assertRaises(ValueError):
+                    replay(original, swapped)
+            forged = deepcopy(original)
+            forged["check"]["scoped_settlement"]["withdraw"] = [app["control"]]
+            with self.assertRaises(ValueError):
+                replay(forged, key)
+        self.assertEqual(len(source["cuts"]), 3)
         ledger.removed.add(a)
         self.assertEqual(read()["issued"][0]["read"], b)
         self.assertEqual(read()["issued"][0]["available"], [b])
