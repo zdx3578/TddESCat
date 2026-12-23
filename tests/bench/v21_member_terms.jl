@@ -88,6 +88,10 @@ function measure_member_terms(public)
     seed,pairs=member_terms(public)
     handler=MT.restore_row_handler(seed["program"])
     dict=member_lexicon(public,pairs)
+    return measure_member_inputs(store,pairs,handler,dict)
+end
+
+function measure_member_inputs(store,pairs,handler,dict)
     compiled=Dict{String,NamedTuple}()
     frames=Dict{Tuple,MT.RelationEvaluation}()
     terms=Dict{String,NamedTuple}()

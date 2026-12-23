@@ -53,6 +53,61 @@ function count_key_source(run,i,columns;upper)
     return (;i,columns)
 end
 
+# A host fact about two tables produced by one component construction.
+# It is not inferred from atom names, coincident values or an old answer.
+# Record only these two immutable table identities and their mutation ages.
+const COMPONENT_KEY_PROOFS=Base.ScopedValues.ScopedValue(false)
+struct ComponentKeyProof
+    edges::RelationTable
+    colors::RelationTable
+    before_edges::UInt
+    before_colors::UInt
+end
+
+function remember_component_keys!(e,edges,colors)
+    ages=pull_epoch(edges.rows),pull_epoch(colors.rows)
+    any(isnothing,ages) && return
+    store=get!(e.count_workspace,:component_keys) do
+        (;facts=ComponentKeyProof[])
+    end
+    push!(store.facts,ComponentKeyProof(edges,colors,ages...))
+    return nothing
+end
+
+function project_component_keys!(probe,e)
+    registry=get(e.count_workspace,:component_keys,nothing)
+    isnothing(registry) && return
+    for fact in registry.facts
+        all(table->any(t->t===table,values(probe.atoms)),(fact.edges,fact.colors)) || continue
+        # Never reissue a stamp from mutable rows during a trial.
+        store=get!(probe.count_workspace,:component_keys) do
+            (;facts=ComponentKeyProof[])
+        end
+        push!(store.facts,fact)
+    end
+    return nothing
+end
+
+function component_keys_cover(job,upper,domain)
+    registry=get(job.evaluation.count_workspace,:component_keys,nothing)
+    isnothing(registry) && return false
+    isempty(job.run.withdrawn) && isempty(job.evaluation.withdrawn) || return false
+    upper.columns in ((0,),(1,)) && domain.columns==(0,) || return false
+    a,b=job.run.nodes[upper.i],job.run.nodes[domain.i]
+    a.kind==b.kind=="Atom" || return false
+    first=job.stamps[a.layout["name"]]
+    second=job.stamps[b.layout["name"]]
+    for fact in registry.facts
+        first.table===fact.edges && second.table===fact.colors || continue
+        fact.edges.scope==fact.colors.scope==job.evaluation.scope || continue
+        first.epoch==fact.before_edges && second.epoch==fact.before_colors || continue
+        first.header==(BEFORE_ROLE_COLUMN,BEFORE_ROLE_COLUMN) &&
+            second.header==(BEFORE_ROLE_COLUMN,BEFORE_COLOR_COLUMN) || continue
+        return true
+    end
+    return false
+end
+
 mutable struct PullCountDomain
     upper::NamedTuple
     keys::Set{Tuple}
@@ -76,6 +131,12 @@ function pull_count_domain(job,node,group)
     a,b=job.run.nodes[upper.i],job.run.nodes[keys.i]
     if upper.columns==keys.columns && (upper.i==keys.i ||
             a.kind==b.kind=="Atom" && a.layout["name"]==b.layout["name"] && a.header==b.header)
+        return PullCountDomain(upper,Set{Tuple}(),nothing,nothing,nothing,nothing,:included)
+    end
+    if COMPONENT_KEY_PROOFS[] && component_keys_cover(job,upper,keys)
+        # Only inclusion is discharged. The requested group must still
+        # be witnessed (or refuted) by its own authorized domain producer.
+        job.work.counts.inclusions+=1
         return PullCountDomain(upper,Set{Tuple}(),nothing,nothing,nothing,nothing,:included)
     end
     target=all(!isnothing,group) ? group : nothing
@@ -145,11 +206,13 @@ mutable struct PullCountWork
     exceeded::Int
     outputs::Int
     open::Int
+    inclusions::Int
     certificates::Vector{String}
 end
-PullCountWork()=PullCountWork(0,0,0,0,0,0,0,0,0,0,String[])
+PullCountWork()=PullCountWork(0,0,0,0,0,0,0,0,0,0,0,String[])
 function pull_count_cost(c)
-    return (;c.domain_rows,c.key_rows,c.rechecks,c.domains,c.duplicates,c.inputs,c.distinct,c.exceeded,c.outputs,c.open)
+    counts=(;c.domain_rows,c.key_rows,c.rechecks,c.domains,c.duplicates,c.inputs,c.distinct,c.exceeded,c.outputs,c.open)
+    return c.inclusions==0 ? counts : (;counts...,c.inclusions)
 end
 
 mutable struct PullCost

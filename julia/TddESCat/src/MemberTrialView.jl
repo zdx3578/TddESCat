@@ -61,6 +61,7 @@ function open_member_trial(e,request)
         end
         isnothing(t.completion_ref) || materialize_member_premise!(host,t.completion_ref)
     end
+    COMPONENT_KEY_PROOFS[] && project_component_keys!(probe,e)
     # A derived cut can disable the whole demand. This check must survive
     # projection even when the affected atom was not in the request.
     for id in e.withdrawn
@@ -76,6 +77,7 @@ function close_member_trial!(host)
     empty!(host.loaded)
     empty!(host.target.postings)
     empty!(host.target.atoms)
+    delete!(host.target.count_workspace,:component_keys)
     empty!(host.target.witnesses)
     return nothing
 end

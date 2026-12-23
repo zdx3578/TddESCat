@@ -1243,10 +1243,17 @@ function observed_relation_context(frame,binding,event; slot=0,episode="visible-
     subjects = Dict{Int,Union{String,Nothing}}()
     for (connectivity,support) in views
         subjects[connectivity] = support.subject
-        observe_relation!(context,"adjacent-" * string(connectivity),[BEFORE_ROLE_COLUMN,BEFORE_ROLE_COLUMN],
+        edges=observe_relation!(context,"adjacent-" * string(connectivity),[BEFORE_ROLE_COLUMN,BEFORE_ROLE_COLUMN],
             support.neighbor;event_reads=[event],domain_complete=true)
-        observe_relation!(context,"color-" * string(connectivity),[BEFORE_ROLE_COLUMN,BEFORE_COLOR_COLUMN],
+        colors=observe_relation!(context,"color-" * string(connectivity),[BEFORE_ROLE_COLUMN,BEFORE_COLOR_COLUMN],
             support.colors;event_reads=[event],domain_complete=true)
+        # support_features emits a color for every distinct region_roles
+        # entry. Both endpoints of every adjacency are images of this same
+        # map. Extra domain/group subjects do not share this construction.
+        if COMPONENT_KEY_PROOFS[] && binding isa MotionBinding && isnothing(binding.grouping) &&
+                episode=="visible-frame" && slot==0
+            remember_component_keys!(context,edges,colors)
+        end
         observe_relation!(context,"member-" * string(connectivity),[BEFORE_ROLE_COLUMN,BEFORE_ROLE_COLUMN],
             get(support,:membership,Tuple{String,String}[]);event_reads=[event],domain_complete=!isnothing(support.subject))
         if binding isa CountRelationBinding && !isnothing(support.subject)
