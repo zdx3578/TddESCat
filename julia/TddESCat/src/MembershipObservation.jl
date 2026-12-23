@@ -56,7 +56,7 @@ function member_observation(field,request,e,compiled)
 end
 
 member_fields(request,e,compiled,fields=MEMBER_OBSERVATIONS)=
-    Tuple(member_observation(name,request,e,compiled) for name in fields)
+    member_read_fields(request,e,compiled,fields)
 
 function member_proposition(job,e)
     step=advance_relation_demand!(job,e,typemax(Int))

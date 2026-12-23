@@ -21,13 +21,23 @@ function member_limit(field)
     return n
 end
 
-function member_read_fields(request,e,compiled,fields)
-    # The common use has no quantitative test. A conjunction of interval
-    # comparisons shares one read of the same licensed, deduplicated headers.
-    any(s->startswith(s,MEMBER_LIMIT_PREFIX),fields) || return member_fields(request,e,compiled,fields)
-    n=member_input_size(request,e)
-    return Tuple(startswith(f,MEMBER_LIMIT_PREFIX) ? n<=member_limit(f) :
-        member_observation(f,request,e,compiled) for f in fields)
+# A learned field list is data, not a new method specialization. The
+# initial sample and each later deployment use this same interpreter.
+# Inspect the licensed headers only at the first quantitative operand.
+Base.@nospecializeinfer function member_read_fields(request,e,compiled,@nospecialize(fields))
+    amount=nothing
+    values=Vector{Bool}(undef,length(fields))
+    for i in eachindex(values)
+        field=fields[i]::String
+        if startswith(field,MEMBER_LIMIT_PREFIX)
+            limit=member_limit(field)
+            isnothing(amount) && (amount=member_input_size(request,e))
+            values[i]=amount<=limit
+        else
+            values[i]=member_observation(field,request,e,compiled)
+        end
+    end
+    return Tuple(values)
 end
 
 function member_price_key(row,fields)
