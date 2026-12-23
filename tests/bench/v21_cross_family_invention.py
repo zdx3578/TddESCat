@@ -226,7 +226,7 @@ def reapply(p, task):
     return dict(key=p["key"], tests=len(table), known=known, right=right)
 
 
-def check_source(base, entry):
+def check_source(base, entry, *, fixed_receipts=True):
     game = entry["game"]
     directory = base / game / game / "public"
     files = sorted((directory / "events").glob("*.json"))
@@ -238,7 +238,7 @@ def check_source(base, entry):
             and source["catalog_sha256"] == pins["catalog_sha256"]
             and source["metadata_sha256"] == pins["games"][game]["metadata_sha256"]
             and source["environment"] == "official_offline_http", "Different public game")
-    require(len(files) == entry["receipts"] == 11
+    require(len(files) == entry["receipts"] and (not fixed_receipts or len(files) == 11)
             and sha256("".join(map(checksum, files)).encode()).hexdigest() == entry["events"], "Altered responses")
     return directory, files
 
@@ -250,7 +250,11 @@ def audit_batch(base, batch, stage, state, examples, seen, stats, added):
     rules = check_programs(programs, state["program"], state["prior"], state.get("extended", False))
     require(batch["first_order"] == state["order"]+1 and source not in state["roots"], "Repeated or reordered root")
     state["roots"].add(source)
-    directory, files = check_source(base, entry)
+    policy = state.get("policy")
+    if policy:
+        from tests.bench.v21_fresh_family import classify_endpoint, incoming_stage
+    directory, files = check_source(base, entry, fixed_receipts=not policy)
+    ordinary = 0
     previous = before = prior = None
     history = []
     carriers = {}
@@ -274,7 +278,10 @@ def audit_batch(base, batch, stage, state, examples, seen, stats, added):
             if key:
                 require(state["owners"].setdefault(key, source) == source, "Shared raw material across games")
         if not command[0]:
-            require(previous is None, "Unexpected reset")
+            require(policy or previous is None, "Unexpected reset")
+            history.clear()
+            carriers.clear()
+            stats["uses"]["reset"] += 1
         else:
             record = next(opportunities)
             score = None
@@ -282,18 +289,30 @@ def audit_batch(base, batch, stage, state, examples, seen, stats, added):
             sources = []
             consumed = []
             stats["uses"].update(opportunities=1)
-            if command[0] == 7:
-                status = "isolated"
+            if 1 <= command[0] <= 6:
+                ordinary += 1
+            gate = "isolated" if command[0] == 7 else None
+            boundary = None
+            if policy:
+                gate = incoming_stage(ordinary, command[0], history, policy["exclude"])
+                boundary = classify_endpoint(event, response, ordinary, policy["old"], policy["owners"],
+                                             source, policy["exclude"])
+                stats["uses"]["endpoint_" + boundary["endpoint"]] += 1
+            if gate is not None:
+                status = gate
                 carriers.clear()
                 history.clear()
             elif stage < 3:
-                sources = [current]
+                sources = [prior, current] if policy else [current]
                 score = reapply_writes(carriers.get((command, shape(before)), []), before, frame)
                 if score is None:
                     status = "unaligned"
                 else:
-                    queries = list(write_table(before, frame))
-                    status = "writes" if queries else "unchanged"
+                    if policy and boundary["endpoint"] != "fresh":
+                        status = "excluded_response"
+                    else:
+                        queries = list(write_table(before, frame))
+                        status = "writes" if queries else "unchanged"
                     stats["uses"].update({k: v for k, v in score.items() if k != "seal"})
             elif stage < 5:
                 sources = [prior]
@@ -333,41 +352,60 @@ def audit_batch(base, batch, stage, state, examples, seen, stats, added):
                             if candidate["selected"] not in programs_for_type:
                                 programs_for_type.append(candidate["selected"])
                 require(packet["evidence"] == evidence, "Omitted or duplicated generation evidence")
-            if command[0] != 7:
+            if (boundary["endpoint"] == "fresh" if policy else command[0] != 7):
                 if stage < 3:
                     carriers[command, shape(before)] = active
                 else:
                     for item in active:
                         carriers[item["interface"], shape(before)] = [item]
                 history = [*history[-3:], (current, frame)]
+            else:
+                history.clear()
+                carriers.clear()
             expected = dict(sequence=event["sequence"], before=event["before_ref"], action=list(command),
                             current=current, status=status, sources=sources, consumed=consumed, score=score)
+            if policy:
+                expected["boundary"] = boundary
             require(expected == {k: v for k, v in record.items() if k != "packets"},
                     f"Changed source, cutoff or actual use for {event['event_id']}")
         previous, prior, before = (event, response), current, frame
     require(next(opportunities, None) is None, "Orphaned opportunities")
+    if policy:
+        require(ordinary <= entry["budget"], "Extra ordinary commands")
+        stats["uses"]["unissued"] += entry["budget"] - ordinary
 
 
-def verify(base, directory, development=None, reanalysis=None):
+def verify(base, directory, development=None, reanalysis=None, *, fresh=False):
+    policy = registration = None
+    if fresh:
+        from tests.bench.v21_fresh_family import verify_seal
+        from tests.bench.v21_fresh_sources import FRESH_SEAL, preregistration
+        require(development is None and reanalysis is None, "Mixed source contracts")
+        registration = FRESH_SEAL
+        specs = preregistration()
+        policy = dict(old=set(specs["old_phases"]), exclude=specs["exclude_through"], owners={})
     require(reanalysis is None or not development and reanalysis in ("extend", "open"),
             "Changed language comparison")
-    manifest = development or MANIFEST
-    raw = load(manifest)
+    manifest = (base / "sources.json") if fresh else development or MANIFEST
+    raw = verify_seal(base) if fresh else load(manifest)
+    if fresh:
+        base = base / "cases"
     groups = raw["groups"]
-    require(development or (checksum(manifest) == SEAL and raw["batch"] == base.name), "Wrong holdout")
+    require(fresh or development or (checksum(manifest) == SEAL and raw["batch"] == base.name), "Wrong holdout")
     require(len({e["game"] for e in groups}) == len({e["events"] for e in groups}) == len(groups),
             "Repeated game or receipt")
-    state = dict(roots=set(), owners={}, order=0, library={}, grant=None)
+    state = dict(roots=set(), owners={}, order=0, library={}, grant=None, policy=policy)
     for stage, name in enumerate(STAGES, 1):
         expected = [e for e in groups if e["stage"] == name]
         if development and not expected:
             continue
         data = load(directory / f"{stage}.json")
-        state["extended"] = reanalysis == "open" or reanalysis == "extend" and stage >= 3
+        state["extended"] = fresh or reanalysis == "open" or reanalysis == "extend" and stage >= 3
         require(data.get("reanalysis") == reanalysis and data.get("extended", False) is state["extended"],
                 "Read material cannot be relabelled as a fresh holdout")
-        require(data["stage"] == stage and data["development"] is bool(development)
-                and data["digest"] == checksum(manifest) and (development or len(expected) == 4)
+        require(data.get("registration") == registration and data["stage"] == stage
+                and data["development"] is bool(development) and data["digest"] == checksum(manifest)
+                and (development or len(expected) == (3 if fresh else 4))
                 and [g["entry"] for g in data["batches"]] == expected, "Changed registered group")
         if stage == 1:
             state["prior"] = state["program"] = data["batches"][0]["programs"]["old"]
@@ -378,7 +416,10 @@ def verify(base, directory, development=None, reanalysis=None):
             state["library"] = added
         require(data["examples"] == examples, "Different learning subset")
         decision = data["decision"]
-        if stage in (1, 3):
+        if fresh and stage == 3 and state["grant"] is None:
+            require(decision == {"status": "no_parent"} and data["cost"] is None, "Absent first generation")
+            state.update(edit=decision, training=[])
+        elif stage in (1, 3):
             require(((decision.get("work") or {}).get("language") == "open") is (state["extended"] and bool(examples)),
                     "Wrong generator edit language")
             verify_derivation(state["program"], decision, examples)
@@ -398,6 +439,7 @@ if __name__ == "__main__":
     parser.add_argument("base", type=Path)
     parser.add_argument("directory", type=Path)
     parser.add_argument("--development", type=Path)
+    parser.add_argument("--fresh", action="store_true")
     parser.add_argument("--reanalysis", choices=("extend", "open"))
     args = parser.parse_args()
-    verify(args.base, args.directory, args.development, args.reanalysis)
+    verify(args.base, args.directory, args.development, args.reanalysis, fresh=args.fresh)

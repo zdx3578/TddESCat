@@ -6,6 +6,7 @@ const FAMILY_STAGES=("discover","admit","next-discover","next-audit","third-audi
 const FAMILY_SEAL="75523a338c3962ea3b66a4a959f98af5151c3d50e9a0eaffaa90c76f11ccff78"
 const FAMILY_ARMS=("old","library","expanded","ordered","learned","masked","restored")
 const FAMILY_LIMIT=100000
+include("v21_fresh_family.jl")
 
 function typed_obligations(kind,key,ports,features,observations;binary=false)
     !isempty(features) && length(features)==length(observations) || error("Incomplete input")
@@ -245,6 +246,10 @@ function compare_family!(state,dir,entry,stage,examples,new_library,seen)
     frame=nothing
     pending=nothing
     previous=nothing
+    ordinary=0
+    resets=0
+    policy=get(state,:policy,nothing)
+    fresh=!isnothing(policy)
     function issue(input)
         action=T.action_key(input.action)
         first(action)==0 && return
@@ -254,8 +259,11 @@ function compare_family!(state,dir,entry,stage,examples,new_library,seen)
         consumed=NamedTuple[]
         writes=nothing
         sources=NamedTuple[]
-        if first(action)==7
-            status="isolated"
+        first(action) in 1:6 && (ordinary+=1)
+        gate=fresh ? fresh_issue(first(action),ordinary,history,policy.exclude) :
+            first(action)==7 ? "isolated" : nothing
+        if !isnothing(gate)
+            status=gate
         elseif stage<=2
             status="receipt_required"
             push!(sources,previous)
@@ -326,7 +334,9 @@ function compare_family!(state,dir,entry,stage,examples,new_library,seen)
             isnothing(id) && continue
             get!(state.owners,id,root)==root || error("Shared source across sealed groups")
         end
+        boundary=fresh ? fresh_endpoint(row.observation.frames,ordinary,first(action),policy,root) : nothing
         if first(action)==0
+            resets+=1
             isnothing(pending) || error("Reset during pending computation")
             empty!(learned)
             empty!(history)
@@ -334,7 +344,7 @@ function compare_family!(state,dir,entry,stage,examples,new_library,seen)
             pending.action==action && pending.input.id==event["command_ref"] || error("Command mismatch")
             status=pending.status
             score=nothing
-            if first(action)==7
+            if status in ("isolated","prefix","needs_start")
                 empty!(learned)
                 empty!(history)
             else
@@ -344,14 +354,18 @@ function compare_family!(state,dir,entry,stage,examples,new_library,seen)
                         right=count(w->after[w[2]+1,w[1]+1]==w[3],issued.writes)
                         score=(;offered=length(issued.writes),issued.conflicts,seal=T.semantic_hash(issued.writes),
                             right,changes=count(i->frame[i]!=after[i],eachindex(frame)))
-                        append!(pending.rows,write_obligations(frame,after,d.ports))
-                        status=isempty(pending.rows) ? "unchanged" : "writes"
+                        if fresh && boundary.endpoint!="fresh"
+                            status="excluded_response"
+                        else
+                            append!(pending.rows,write_obligations(frame,after,d.ports))
+                            status=isempty(pending.rows) ? "unchanged" : "writes"
+                        end
                     else
                         status="unaligned"
                     end
-                    # For writes the reset/previous endpoint is a bound
-                    # input. The confirmation belongs to this transition.
-                    empty!(pending.sources)
+                    # The fresh contract also requires independent support
+                    # for the preceding end point. A reset never qualifies.
+                    fresh || empty!(pending.sources)
                     push!(pending.sources,current)
                     solve_pending!()
                     learned[(action,size(frame))]=pending.program_set
@@ -360,25 +374,38 @@ function compare_family!(state,dir,entry,stage,examples,new_library,seen)
                         learned[(p.interface,size(frame))]=NamedTuple[p]
                     end
                 end
+            end
+            if fresh ? boundary.endpoint=="fresh" : first(action)!=7
                 push!(history,(;source=current,frame=after))
                 length(history)>4 && popfirst!(history)
+            else
+                empty!(learned)
+                empty!(history)
             end
-            push!(opportunities,(;pending.input.sequence,pending.input.before,action,current,status,
-                pending.sources,pending.consumed,score,pending.packets))
+            record=(;pending.input.sequence,pending.input.before,action,current,status,
+                pending.sources,pending.consumed,score,pending.packets)
+            push!(opportunities,fresh ? merge(record,(;boundary)) : record)
             pending=nothing
         end
         previous=current
         frame=after
     end
-    isnothing(pending) && length(opportunities)+1==entry["receipts"] || error("Missing opportunities")
+    isnothing(pending) && length(opportunities)+resets==entry["receipts"] &&
+        (fresh ? ordinary<=entry["budget"] : resets==1) || error("Missing opportunities")
+    if fresh
+        resets==entry["resets"] && ordinary==entry["ordinary"] && length(opportunities)==ordinary+entry["isolated"] ||
+            error("Changed registered action counts")
+    end
     check_family_source(dir,entry)
     return (;entry,first_order,programs,opportunities)
 end
 
-function family_run(base,manifest,dest;development=false,reanalysis=nothing)
+function family_run(base,manifest,dest;development=false,reanalysis=nothing,fresh=false)
+    fresh && (development || !isnothing(reanalysis)) && error("Cannot pool evaluation protocols")
+    policy=fresh ? fresh_experiment(base,manifest) : nothing
     isnothing(reanalysis) || !development && reanalysis in ("extend","open") || error("Unknown language comparison")
     digest=T.content_hash_file(manifest)
-    development || (digest==FAMILY_SEAL && basename(base)=="82-matchedforms-10") || error("Unsealed sources")
+    fresh || development || (digest==FAMILY_SEAL && basename(base)=="82-matchedforms-10") || error("Unsealed sources")
     groups=T.read_json(manifest)["groups"]
     allunique(e["source"] for e in groups) && allunique(e["events"] for e in groups) &&
         allunique(e["game"] for e in groups) || error("Overlapping archives")
@@ -392,8 +419,8 @@ function family_run(base,manifest,dest;development=false,reanalysis=nothing)
     training=NamedTuple[]
     edit=nothing
     for (stage,name) in pairs(FAMILY_STAGES)
-        extended=reanalysis=="open" || reanalysis=="extend" && stage>=3
-        state=(;ledger...,extended)
+        extended=fresh || reanalysis=="open" || reanalysis=="extend" && stage>=3
+        state=(;ledger...,extended,policy)
         examples=NamedTuple[]
         seen=Set{Tuple{String,String}}()
         batches=NamedTuple[]
@@ -403,20 +430,23 @@ function family_run(base,manifest,dest;development=false,reanalysis=nothing)
             game=e["game"]
             dir=joinpath(base,game,game,"public")
             trial=@timed compare_family!(state,dir,e,stage,examples,added,seen)
-            push!(batches,(;trial.value...,ns=T.compression_ns(trial),trial.bytes))
+            charge=family_charge(trial,fresh)
+            push!(batches,(;trial.value...,charge...))
             println((;stage,game,order=state.order[],examples=length(examples),ns=T.compression_ns(trial)))
             flush(stdout)
         end
         isempty(batches) && development && continue
-        (development || length(batches)==4) || error("Incomplete sealed batch")
+        (development || length(batches)==(fresh ? 3 : 4)) || error("Incomplete sealed batch")
         decision=cost=nothing
-        if stage in (1,3)
+        if fresh && stage==3 && isnothing(previous)
+            decision=edit=(;status=:no_parent)
+        elseif stage in (1,3)
             stage==1 && merge!(library,added)
             training=examples
             language=extended ? :open : :exchange
             trial=@timed T.derive_generator_edit(parent,training;limit=FAMILY_LIMIT,language)
             edit=decision=trial.value
-            cost=(;ns=T.compression_ns(trial),trial.bytes)
+            cost=family_charge(trial,fresh)
         elseif stage in (2,4)
             if isnothing(edit) || edit.status!==:candidate
                 decision=(;status=:no_proposal)
@@ -424,7 +454,7 @@ function family_run(base,manifest,dest;development=false,reanalysis=nothing)
                 trial=@timed T.admit_generator_edit!(book,parent,edit.proposal,training,examples;
                     prior=previous,limit=FAMILY_LIMIT)
                 decision=trial.value
-                cost=(;ns=T.compression_ns(trial),trial.bytes)
+                cost=family_charge(trial,fresh)
                 if decision.status===:verified
                     parent=decision.grant.program
                     previous=decision.grant.definition
@@ -434,7 +464,9 @@ function family_run(base,manifest,dest;development=false,reanalysis=nothing)
         println((;stage,name,decision=isnothing(decision) ? nothing : decision.status,cost,epoch=length(book.grants)))
         flush(stdout)
         output=(;digest,development,stage,batches,examples,decision,cost)
-        if !isnothing(reanalysis)
+        if fresh
+            output=merge(output,(;registration=FRESH_REGISTRATION,extended))
+        elseif !isnothing(reanalysis)
             output=merge(output,(;reanalysis,extended))
         end
         T.atomic_json(joinpath(dest,"$stage.json"),output)
@@ -442,11 +474,20 @@ function family_run(base,manifest,dest;development=false,reanalysis=nothing)
 end
 
 if abspath(PROGRAM_FILE)==abspath(@__FILE__)
+    if length(ARGS)==4 && first(ARGS)=="--fresh"
+        Base.cumulative_compile_timing(true)
+        for out in ARGS[3:4]
+            # Only the process stays warm. The generator, authority table,
+            # prior programs, carriers and source indices all start empty.
+            family_run(joinpath(ARGS[2],"cases"),joinpath(ARGS[2],"sources.json"),out;fresh=true)
+        end
+        Base.cumulative_compile_timing(false)
+    end
     length(ARGS)==2 && family_run(ARGS[1],joinpath(@__DIR__,"v21_cross_family_sources.json"),ARGS[2])
     length(ARGS)==4 && first(ARGS)=="--development" && family_run(ARGS[2:4]...;development=true)
     if length(ARGS)==4 && first(ARGS)=="--reanalysis"
         family_run(ARGS[3],joinpath(@__DIR__,"v21_cross_family_sources.json"),ARGS[4];reanalysis=ARGS[2])
     end
-    length(ARGS)==2 || (length(ARGS)==4 && first(ARGS) in ("--development","--reanalysis")) ||
+    length(ARGS)==2 || (length(ARGS)==4 && first(ARGS) in ("--development","--reanalysis","--fresh")) ||
         error("Unexpected arguments")
 end
