@@ -243,8 +243,23 @@ def reconstruct(audit, decision, event, root, groups, facts, frames, receipt, en
             require(service["outcome"] != "supported" or status == "supported",
                     "control credited an incorrect pre-dispatch prediction")
             selected = identifier
+    extra = {}
+    if enabled == 2:
+        extra["supports"] = motion_supports(a, results, selected, service)
     return dict(motion_application=dict(question=q, scope=use["scope"], grant=a["grant"], request=payment["request"],
                 resolution=payment["resolution"], before_ref=event["before_ref"], event=ref, control=key,
                 control_outcome=service["outcome"], control_eligible=service["eligible"], input=a["input"],
                 expected=a["expected"], observed=observed, actual=actual, separate=a["separate"],
-                results=results, selected=selected))
+                results=results, selected=selected, **extra))
+
+
+def motion_supports(application, results, selected, service):
+    """An additional proof does not create another adoption or shared permission."""
+    if not (application["separate"] and service["eligible"] and service["outcome"] == "supported" and selected):
+        return []
+    if (len(results) != 2 or any(r["status"] != "supported" or not r["eligible"] for r in results)
+            or any(row["prior"]["status"] not in ("new", "supported") for row in application["rows"])):
+        return []
+    ids = {row["id"] for row in results}
+    require(len(ids) == 2 and selected in ids, "An unbound or duplicated motion route")
+    return [selected, (ids - {selected}).pop()]

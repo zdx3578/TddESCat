@@ -116,7 +116,7 @@ def encounter(decision, check, target, keys, sessions):
     fact, = [f for f in r["facts"] if f["scope"] == paid and f["reader"] == use["question"]]
     revised, = [u for u in r["updates"] if u["scope"] == paid]
     measurement = answer["result"].get("meter_motion")
-    if decision.get("motion_application_version") == 1 and payment:
+    if decision.get("motion_application_version") in (1, 2) and payment:
         require("application" in use and "motion_application" in r, "Missing paid application")
         evidence["forecasts"] = paid_forecasts(use, r["motion_application"], fact, keys)
     complete = (fact["eligible"] and fact["outcome"] == "supported" and revised["judgment"]["status"] == "supported"

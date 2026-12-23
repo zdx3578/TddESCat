@@ -1555,7 +1555,7 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
         end
         replication_version=get(session_contract,"spatial_replication_version",0)
         if replication_version==1 && control_collection
-            application=get(session_contract,"motion_application_version",0)==1 && !frozen ?
+            application=get(session_contract,"motion_application_version",0) in (1,2) && !frozen ?
                 (index=knowledge.dependencies,groups=confirmations.seen,members=member_version>=8 ? members : nothing) : nothing
             freeze_spatial_replications!(frozen_controls.uses,rec.store;application)
         end

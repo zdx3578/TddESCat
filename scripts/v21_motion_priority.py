@@ -12,7 +12,7 @@ def check_session(execution, session):
     version = session.get("motion_priority_version", 0)
     require(type(version) is int and version in (0, 1) and
             (not version or (session.get("source_route_version") == 1
-                             and session.get("motion_application_version") == 1 and not session["frozen"])),
+                             and session.get("motion_application_version") in (1, 2) and not session["frozen"])),
             "Changed motion priority protocol")
     if PRIORITY_MASK not in session and PRIORITY_MASK not in execution:
         return
@@ -38,7 +38,18 @@ def priority_read(offer, scoped, excluded):
         require(uid == fact["id"] and fact["question"] == fact["reader"] == reader and fact["scope"] == scope
                 and fact["purpose"] == "control", "Foreign motion priority source")
         retained = uid not in scoped.removed
-        issued.append(dict(id=uid, sequence=fact["sequence"], event=fact["event"], retained=retained))
+        record = dict(id=uid, sequence=fact["sequence"], event=fact["event"], retained=retained)
+        applied = scoped.motion_applications.get(fact["event"])
+        if applied and applied["control"] == uid and applied.get("supports"):
+            supports = applied["supports"]
+            require(applied["separate"] and applied["control_eligible"] and applied["control_outcome"] == "supported"
+                    and set(supports) == {x["id"] for x in applied["results"] if x["status"] == "supported" and x["eligible"]}
+                    and applied["selected"] == supports[0] and len(set(supports)) == len(supports) == 2,
+                    "Unverified motion priority alternatives")
+            available = [i for i in supports if i not in scoped.removed] if retained else []
+            require(not retained or available, "Control service has no complete proof")
+            record.update(available=available, read=available[0] if available else None)
+        issued.append(record)
         if retained:
             live.append(fact)
     issued.sort(key=lambda row: (row["sequence"], row["id"]))
@@ -140,6 +151,12 @@ class MotionPriorities:
         totals = Counter()
         for r in self.receipts:
             totals[r["status"]] += 1
+            for original in r["issued"]:
+                if "read" in original:
+                    app = self.scoped.motion_applications[original["event"]]
+                    totals["checked_supports"] += 1
+                    totals["read_replacements"] += int(original["read"] is not None
+                                                       and original["read"] != app["selected"])
             if r["withheld"]:
                 totals["withheld"] += 1
             if comparison := r.get("comparison"):

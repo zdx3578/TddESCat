@@ -103,9 +103,22 @@ def control_lineage(audit, inventory, priority, receipts):
                         and original["resolution"] == r["payment"]["resolution"]
                         and original["request"] == r["payment"]["request"])
             require(not r["withheld"] or same, "Priority mask applied to another payment")
+            use = {}
+            if original and original["control"] == source["id"] and original.get("supports"):
+                paths = original["supports"]
+                active = source["available"]
+                require(paths[0] == original["selected"] and len(paths) == len(set(paths)) == 2
+                        and set(paths) == {x["id"] for x in original["results"] if x["status"] == "supported" and x["eligible"]}
+                        and active == [key for key in paths if key in active]
+                        and bool(active) == source["retained"] and source["read"] == (active[0] if active else None),
+                        "Detached replacement control proof")
+                use = dict(available=active, read=source["read"],
+                           replaced=bool(active and active[0] != paths[0]))
+            else:
+                require("available" not in source and "read" not in source, "Unissued control proof")
             repriced[source["id"]].append(dict(dispatch=paid(ref), same_payment=same, retained=source["retained"],
                 withheld=r["withheld"], primary=r["primary"], changed_candidates=change.get("changed_candidates"),
-                changed_reader=change.get("changed_reader"), changed_command=change.get("changed_command")))
+                changed_reader=change.get("changed_reader"), changed_command=change.get("changed_command"), **use))
 
     for ref, a in audit.motion_applications.items():
         uid = a["request"]

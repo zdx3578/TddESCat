@@ -243,6 +243,15 @@ function scoped_revision(scope,judgment,facts)
         since=first_fact.sequence,cause,wake)
 end
 
+function scoped_fact_inputs(owner,row)
+    owner.origin.fact==row.fact || return false
+    paths=get(row,:proof_paths,())
+    isempty(paths) && return !hasproperty(owner.origin,:proof_paths) && owner.reads==row.reads
+    return get(owner.origin,:proof_paths,nothing)==paths &&
+        get(owner.origin,:required_reads,nothing)==row.reads &&
+        owner.reads==sort!(union(row.reads,Iterators.flatten(paths)))
+end
+
 function publish_scoped_facts!(knowledge,rows;withdraw=nothing)
     index=knowledge.dependencies
     grouped=Dict{String,Vector{NamedTuple}}()
@@ -251,7 +260,7 @@ function publish_scoped_facts!(knowledge,rows;withdraw=nothing)
         id=fact.id
         previous=get(index.owners,id,nothing)
         if !isnothing(previous)
-            previous.origin.fact==fact && previous.reads==row.reads || error("Scoped replay changed a fact or proof")
+            scoped_fact_inputs(previous,row) || error("Scoped replay changed a fact or proof")
         end
         push!(get!(Vector{NamedTuple},grouped,fact.scope),row)
     end
@@ -264,7 +273,9 @@ function publish_scoped_facts!(knowledge,rows;withdraw=nothing)
     for id in sort!(collect(keys(unique_rows)))
         row=unique_rows[id]
         haskey(index.owners,id) && continue
-        write_construction_owner!(knowledge,id,(;kind=:scoped_fact,row.fact);reads=row.reads)
+        origin=(;kind=:scoped_fact,row.fact)
+        hasproperty(row,:proof_paths) && (origin=merge(origin,(;row.proof_paths)))
+        write_construction_owner!(knowledge,id,origin;reads=row.reads)
     end
     if !isnothing(withdraw)
         haskey(unique_rows,withdraw) || error("Cannot withdraw a different scoped intervention")
@@ -378,8 +389,10 @@ function settle_scoped_uses!(knowledge,decision,contracts,claims,checks,event,gr
         isnothing(payment) || (extra=merge(extra,(;payment)))
         if get(decision,"motion_experiment_version",0)>=2
             extra=merge(extra,scoped_motion!(work,index,event,root,groups,contracts,controls,components,before,after))
-            if get(decision,"motion_application_version",0)==1
-                extra=merge(extra,scoped_application!(work,contracts,event,root,groups,before,after))
+            application=get(decision,"motion_application_version",0)
+            if application in (1,2)
+                extra=merge(extra,scoped_application!(work,contracts,event,root,groups,before,after;
+                    alternatives=application===2))
             end
         end
     end
@@ -399,7 +412,7 @@ function settle_scoped_uses!(knowledge,decision,contracts,claims,checks,event,gr
             error("Changed result for a settled scoped intervention")
         for row in work
             source=index.owners[row.fact.id]
-            source.origin.fact==row.fact && source.reads==row.reads || error("Changed dependencies on replay")
+            scoped_fact_inputs(source,row) || error("Changed dependencies on replay")
         end
         return supplied
     end
@@ -561,7 +574,7 @@ function verify_scoped_prefix(store,state,sources,through;frozen,version=nothing
             verify_goal_evidence(index,r,decision,recorded,event)
             get(decision,"motion_experiment_version",0)>=2 &&
                 verify_motion_evidence(index,r,decision,recorded,event,expected)
-            application_version==1 && verify_application_evidence(index,r,decision,event,prior,row)
+            application_version in (1,2) && verify_application_evidence(index,r,decision,event,prior,row)
             hasproperty(r.result,:payment) && push!(expected,scoped_payment_key(r.result.payment.request))
         end
         for fact in r.result.facts
@@ -632,7 +645,7 @@ end
 # mode. A proof set is not a value for the frozen-evaluation switch.
 function check_scoped_permission(index,record,contracts=get(record,"question_contracts",());obs=nothing)
     uses=record["scoped_uses"]
-    active=get(record,"motion_application_version",0)===1
+    active=get(record,"motion_application_version",0) in (1,2)
     members=get(record,"unclaimed_version",0)>=8 ? get(record,"member_forecast",nothing) : nothing
     for row in contracts
         use=get(row,:control_use,nothing)

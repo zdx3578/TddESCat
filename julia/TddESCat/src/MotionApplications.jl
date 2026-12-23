@@ -173,7 +173,26 @@ end
 # Bind the paid control service to the actual permission and its payment.
 # Forecast facts instead depend on the calibration, input and one raw pair.
 # A later withdrawal must not erase a correctly predicted public screen.
-function scoped_application!(work,contracts,event,root,groups,before,after)
+function motion_supports(rows,results,selected,separate,eligible,outcome)
+    separate && eligible && outcome==:supported && !isnothing(selected) &&
+        length(rows)==length(results)==2 && allunique(r.id for r in results) &&
+        all(r->r.eligible && r.status==:supported,results) &&
+        all(r->string(response_field(response_field(r,:prior),:status)) in ("new","supported"),rows) ||
+        return String[]
+    other=only(r.id for r in results if r.id!=selected)
+    return [selected,other]
+end
+
+function motion_origin_dependencies!(reads,row,group)
+    for source in (row,response_field(row,:member))
+        isnothing(source) && continue
+        append!(reads,(ref for ref in response_field(source,:origins) if !isnothing(ref)))
+    end
+    isnothing(group) || push!(reads,group)
+    return sort!(unique!(reads))
+end
+
+function scoped_application!(work,contracts,event,root,groups,before,after;alternatives=false)
     candidates=[u for c in contracts for u in (get(c,:control_use,nothing),) if motion_application_use(u)]
     isempty(candidates) && return (;)
     u=only(candidates)
@@ -221,6 +240,7 @@ function scoped_application!(work,contracts,event,root,groups,before,after)
             purpose="motion_prediction",reader=r.method,group,eligible,outcome=status)
         reads=sort!(unique!([sources;ref;r.proof]))
         isnothing(route) || sort!(union!(reads,route.evidence))
+        alternatives && motion_origin_dependencies!(reads,r,group)
         push!(work,(;fact,reads))
         push!(results,(;id,r.method,r.scope,status,eligible))
     end
@@ -234,13 +254,23 @@ function scoped_application!(work,contracts,event,root,groups,before,after)
         control.outcome==:supported && consumed.status!=:supported &&
             error("A supported control disagrees with its pre-action forecast")
         selected=consumed.id
-        control.outcome==:supported && push!(links,selected)
+    end
+    # The physical adoption stays bound to the original selected prediction.
+    # A second complete proof may support only the settled control service.
+    # Its authorization, return and actual payment remain mandatory.
+    supports=alternatives ? motion_supports(a.rows,results,selected,a.separate,control.eligible,control.outcome) : String[]
+    if !isempty(supports)
+        work[reader]=merge(work[reader],(proof_paths=[[ref] for ref in supports],))
+        append!(links,[a.scope,control.group])
+    elseif !isnothing(selected) && control.outcome==:supported
+        push!(links,selected)
     end
     union!(work[reader].reads,links)
     sort!(work[reader].reads)
     application=(;a.question,a.scope,a.grant,payment.request,payment.resolution,a.before_ref,event=ref,
         control=control.id,control_outcome=control.outcome,control_eligible=control.eligible,
         a.input,a.expected,observed,actual,a.separate,results,selected)
+    alternatives && (application=merge(application,(;supports)))
     return (;motion_application=application)
 end
 
@@ -290,16 +320,26 @@ function verify_application_evidence(index,entry,decision,event,previous,current
     scope=control_service_scope(a.question,a.scope)
     proof=semantic_hash([a.grant,entry.root,a.question])
     links=[a.event,receipt.previous,proof]
+    alternatives=get(decision,"motion_application_version",0)===2
+    supports=alternatives ? motion_supports(frozen["rows"],a.results,a.selected,a.separate,
+        a.control_eligible,a.control_outcome) : String[]
+    hasproperty(a,:supports)==alternatives && get(a,:supports,String[])==supports ||
+        error("Unregistered or changed control proof paths")
     if a.control_outcome==:supported
         append!(links,[a.before_ref,a.grant,a.request,a.resolution,motion_return_key(a.grant)])
-        isnothing(a.selected) || push!(links,a.selected)
+        if !isempty(supports)
+            append!(links,[a.scope,control.group])
+        elseif !isnothing(a.selected)
+            push!(links,a.selected)
+        end
     else
         append!(links,[a.before_ref,receipt.event])
     end
     control.purpose=="control" && control.reader==a.question && control.proof==proof && control.scope==scope &&
         control.event==a.event && control.outcome==a.control_outcome && control.eligible==a.control_eligible &&
         control.id==scoped_fact_key(a.event,semantic_hash([proof,scope])) &&
-        index.owners[a.control].reads==sort!(unique!(links)) || error("Control lost its applied permission")
+        scoped_fact_inputs(index.owners[a.control],(;fact=control,reads=sort!(unique!(links)),
+            proof_paths=[[id] for id in supports])) || error("Control lost its applied permission")
     for (f,r,p) in zip(forecasts,a.results,frozen["rows"])
         reads=sort!(unique!([String.(frozen["common"]);String.(p["sources"]);a.event;f.proof]))
         if haskey(p,"member")
@@ -312,6 +352,7 @@ function verify_application_evidence(index,entry,decision,event,previous,current
                 error("Restored motion lost the paid member source")
             sort!(union!(reads,String.(route["sources"]),String.(route["evidence"])))
         end
+        alternatives && motion_origin_dependencies!(reads,p,f.group)
         f.reader==r.method==p["method"] && f.scope==r.scope==p["scope"] &&
             f.proof==p["proof"] && f.event==a.event && f.question==a.question &&
             f.id==r.id==scoped_fact_key(a.event,semantic_hash([entry.root,a.question,f.scope,f.proof])) &&

@@ -238,7 +238,8 @@ class ScopedAudit:
                 raise ValueError("Unversioned scoped use settlement")
             return
         application = session.get("motion_application_version", 0)
-        if (type(application) is not int or application not in (0, 1)
+        if (type(application) is not int or application not in (0, 1, 2)
+                or application == 2 and session.get("motion_priority_version") != 1
                 or type(decision.get("motion_application_version", 0)) is not int
                 or decision.get("motion_application_version", 0) != application
                 or application and (session["frozen"] or session.get("motion_experiment_version") != 2)):

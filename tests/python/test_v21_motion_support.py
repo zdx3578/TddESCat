@@ -1,0 +1,114 @@
+from copy import deepcopy
+import json
+import os
+from pathlib import Path
+import unittest
+
+from scripts.v21_motion_applications import motion_supports
+from scripts.v21_motion_priority import priority_read
+from scripts.v21_scoped_claims import ScopedAudit, dispatch_uses
+from tests.bench.v21_motion_support import expected_motion_proof, verify_motion_proof
+
+
+class AlternativeMotionProofs(unittest.TestCase):
+    def test_both_forecasts_need_complete_independent_support(self):
+        rows = [dict(prior=dict(status=s)) for s in ("new", "supported")]
+        application = dict(separate=True, rows=rows)
+        service = dict(eligible=True, outcome="supported")
+        results = [dict(id=x, status="supported", eligible=True) for x in ("a", "b")]
+
+        def read(a=application, r=results, selected="a", s=service):
+            return motion_supports(a, r, selected, s)
+
+        self.assertEqual(read(), ["a", "b"])
+        self.assertEqual(read(selected="b"), ["b", "a"])
+        self.assertFalse(read(selected=None))
+        self.assertFalse(read(a=dict(application, separate=False)))
+        for broken in (dict(eligible=False), dict(outcome="refuted"), dict(outcome="unread")):
+            self.assertFalse(read(s=dict(service, **broken)))
+        for i in range(2):
+            for delta in (dict(eligible=False), dict(status="refuted"), dict(status="unread")):
+                changed = deepcopy(results)
+                changed[i].update(delta)
+                self.assertFalse(read(r=changed))
+            for verdict in ("unresolved", "refuted", "conflict"):
+                changed = deepcopy(application)
+                changed["rows"][i]["prior"]["status"] = verdict
+                self.assertFalse(read(a=changed))
+        with self.assertRaises(ValueError):
+            read(r=results[:1] * 2)
+        with self.assertRaises(ValueError):
+            read(selected="other")
+
+    @unittest.skipUnless(os.getenv("TDDE_MOTION_SUPPORT") and os.getenv("TDDE_MOTION_EXPERIMENT"),
+                         "Requires real solver serialization of the grant, return, and new scoped reading")
+    def test_payment_and_replacement_are_different_readers(self):
+        from tests.python.test_v21_motion_experiments import PaidReversal
+
+        source = json.loads(Path(os.environ["TDDE_MOTION_SUPPORT"]).read_bytes())
+        trial = PaidReversal()
+        trial.setUp()
+        stage = source["stage"]
+
+        def replay(item):
+            audit = ScopedAudit()
+            for n in (0, 1):
+                trial.settle(audit, n)
+            d, c = item["decision"], item["check"]
+            e, after = trial.receipt("r8")
+            _, before = trial.receipt("r7")
+            rows = {a["question"]: dict(receipt=a, verified=True) for a in c["control_qualifications"]}
+            questions = {q["question"]: (q["status"], q["reason"]) for q in c["question_settlement"]["questions"]}
+            session = dict(frozen=False, scoped_use_version=4, motion_experiment_version=2,
+                           motion_application_version=2, motion_priority_version=1)
+            audit.observe(session, dispatch_uses(d), d, c, e, trial.data["groups"], {}, questions, rows,
+                          registry=trial.registry, frames=(before, after), receipt=trial.receipt)
+            return audit
+
+        ledger = replay(stage)
+        app = ledger.motion_applications["r8"]
+        a, b = app["supports"]
+        self.assertEqual(app["selected"], a)
+
+        def read():
+            return priority_read(source["offer"], ledger, None)
+
+        self.assertEqual(read(), source["priority"])
+        ledger.removed.add(a)
+        self.assertEqual(read()["issued"][0]["read"], b)
+        self.assertEqual(read()["issued"][0]["available"], [b])
+        self.assertEqual(read()["status"], "supported")
+        self.assertEqual(app["selected"], a)
+        ledger.removed.add(b)
+        with self.assertRaises(ValueError):
+            read()
+        ledger.removed.add(app["control"])
+        self.assertFalse(read()["first"])
+        self.assertIsNone(read()["issued"][0]["read"])
+        self.assertEqual(read()["status"], "unresolved")
+        for wrong in ([a, a], [], [b, a], [a, "unknown"]):
+            data = deepcopy(stage)
+            data["check"]["scoped_settlement"]["motion_application"]["supports"] = wrong
+            with self.assertRaises(ValueError):
+                replay(data)
+
+    @unittest.skipUnless(os.getenv("TDDE_REAL_MOTION_SUPPORT"), "Requires the original settled public prefix")
+    def test_real_first_priority_and_all_retractions(self):
+        public, result = map(Path, os.environ["TDDE_REAL_MOTION_SUPPORT"].split(os.pathsep))
+        expected, later = expected_motion_proof(public)
+        original = json.loads(result.read_bytes())
+        verify_motion_proof(expected, original)
+        self.assertGreater(later, original["baseline"]["priority"]["issued"][0]["sequence"])
+        self.assertEqual(original["dispatches"], 0)
+        for key in ("manifest", "seal", "original_version", "dispatches", "before"):
+            with self.assertRaises(ValueError):
+                verify_motion_proof(expected, dict(original, **{key: "different"}))
+        for i in range(len(original["cases"])):
+            changed = deepcopy(original)
+            changed["cases"][i]["first_read"]["state"]["support"].append("unpaid")
+            with self.assertRaises(ValueError):
+                verify_motion_proof(expected, changed)
+        changed = deepcopy(original)
+        changed["cases"][0]["first_read"]["priority"]["issued"][0]["read"] = original["application"]["selected"]
+        with self.assertRaises(ValueError):
+            verify_motion_proof(expected, changed)

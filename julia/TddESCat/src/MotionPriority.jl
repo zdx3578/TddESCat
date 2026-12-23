@@ -1,5 +1,43 @@
 # A confirmed dispatch consumes the special priority of the first encounter.
 # Its control authority, return payment and underlying observation stay intact.
+function motion_priority_source(index,fact,retained)
+    row=(;fact.id,fact.event,fact.sequence,retained)
+    owner=index.owners[fact.id]
+    source=scoped_receipt(index,fact.event)
+    applied=isnothing(source) ? nothing : get(source.result,:motion_application,nothing)
+    supports=isnothing(applied) || applied.control!=fact.id ? String[] : get(applied,:supports,String[])
+    if isempty(supports)
+        !hasproperty(owner.origin,:proof_paths) || error("Unpaid control substitution")
+        return row
+    end
+    paid=index.owners[motion_return_key(applied.grant)].origin.payment
+    common=sort!(unique!([fact.event,paid.previous,fact.proof,applied.before_ref,applied.grant,
+        applied.request,applied.resolution,motion_return_key(applied.grant),applied.scope,fact.group]))
+    applied.selected==first(supports) && length(supports)==2 && allunique(supports) &&
+        applied.control_eligible && applied.control_outcome==:supported && applied.separate &&
+        applied.question==fact.reader && applied.scope==paid.authority && paid.id==applied.resolution &&
+        paid.request==applied.request && paid.grant==applied.grant &&
+        Set(supports)==Set(r.id for r in applied.results if r.status==:supported && r.eligible) &&
+        scoped_fact_inputs(owner,(;fact,reads=common,proof_paths=[[id] for id in supports])) ||
+        error("Detached motion service proofs")
+    available=String[]
+    for id in supports
+        witness=index.owners[id]
+        r=witness.origin.fact
+        r.id==id && r.purpose=="motion_prediction" && r.eligible && r.outcome==:supported &&
+            r.event==fact.event && r.question==fact.reader && r.group==fact.group &&
+            r.proof in witness.reads && r.event in witness.reads && r.group in witness.reads &&
+            fact.id in get(index.readers,id,()) || error("Motion support lost its bound prediction")
+        id in index.invalid && continue
+        all(k->id in get(index.readers,k,()) && k ∉ index.invalid,witness.reads) ||
+            error("Prediction outlived a required source")
+        retained && push!(available,id)
+    end
+    retained && (isempty(available) || !all(k->fact.id in get(index.readers,k,()) &&
+        k ∉ index.invalid,owner.origin.required_reads)) && error("Unsupported motion priority")
+    return merge(row,(;available,read=isempty(available) ? nothing : first(available)))
+end
+
 function motion_priority_read(index,reader,target,payment,excluded)
     grant=active_control_grant(index,target)
     !isnothing(grant) && payment.grant==grant.id && motion_return_read(index,grant)==payment ||
@@ -15,7 +53,7 @@ function motion_priority_read(index,reader,target,payment,excluded)
                 error("Unrelated service inside a metered priority")
             retained=id ∉ index.invalid
             retained && push!(live,fact)
-            push!(issued,(;id,fact.event,fact.sequence,retained))
+            push!(issued,motion_priority_source(index,fact,retained))
         end
         sort!(issued;by=f->(f.sequence,f.id))
         isempty(issued) && error("Empty motion service owner")

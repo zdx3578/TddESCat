@@ -213,7 +213,7 @@ using Test,TddESCat
     @test !isnothing(shadowed.admitted) && isempty(filter(o->!isnothing(phase(o)),extra(6;idx=shadow)))
     admitted=pay(graph,first_paid,samples["r6"])
     @test !isnothing(admitted.admitted)
-    function settle_pair(idx,ticket,response,k;data=samples,observations=groups,dispatch=idx,members=nothing)
+    function settle_pair(idx,ticket,response,k;data=samples,observations=groups,dispatch=idx,members=nothing,alternatives=false)
         knowledge=(dependencies=idx,)
         question=ticket.question
         event=rows["r$k"]
@@ -224,7 +224,8 @@ using Test,TddESCat
             "adopted_proofs"=>[],"action"=>event["action"],"before_ref"=>event["before_ref"],
             "question_contracts"=>[contract],"task_arbitration"=>(choice=(;question),),"effect_declarations"=>[],
             "command_id"=>event["command_ref"])
-        hasproperty(ticket,:application) && (block["motion_application_version"]=1)
+        hasproperty(ticket,:application) && (block["motion_application_version"]=alternatives ? 2 : 1)
+        alternatives && (block["motion_priority_version"]=1)
         obs=isnothing(members) ? nothing : data[ticket.before_ref]
         if !isnothing(members)
             block["unclaimed_version"]=8
@@ -437,6 +438,86 @@ using Test,TddESCat
     shared=settle_pair(related,using_pair,shared_answer,8;observations=combined,dispatch=applying)
     @test !shared.result.motion_application.control_eligible
     @test map(r->r.eligible,shared.result.motion_application.results)==[true,false]
+    @testset "同组和反证没有可替换的正向路径" begin
+        for (data,g,eligible,outcome) in ((disturbed,groups,true,:refuted),(samples,combined,false,:dependent))
+            idx=deepcopy(applying)
+            receipt=pay(idx,using_pair,data["r8"];g)
+            item=settle_pair(idx,using_pair,receipt,8;data,observations=g,dispatch=applying,alternatives=true)
+            ar=item.result.motion_application
+            @test isempty(ar.supports)
+            @test ar.control_eligible==eligible && ar.control_outcome==outcome
+            owner=T.scoped_receipt(idx,"r8")
+            @test isnothing(T.verify_application_evidence(idx,owner,T.parse_json(T.JSON.json(item.decision)),
+                rows["r8"],(event=rows["r7"],observation=data["r7"]),(observation=data["r8"],)))
+        end
+    end
+    @testset "结清一次控制，逐路撤掉两份独立的结果证明" begin
+        idx=deepcopy(applying)
+        answer=pay(idx,using_pair,samples["r8"])
+        stage=settle_pair(idx,using_pair,answer,8;alternatives=true)
+        @test settle_pair(idx,using_pair,answer,8;alternatives=true,dispatch=applying).result==stage.result
+        original=stage.result.motion_application
+        a,b=original.supports
+        @test original.selected==a && a!=b
+        @test original.supports==[x.id for x in original.results]
+        @test idx.owners[original.control].origin.proof_paths==[[a],[b]]
+        @test isdisjoint(idx.owners[original.control].origin.required_reads,[a,b])
+        @test issubset([original.scope,original.grant,original.request,original.resolution,"g8"],
+            idx.owners[original.control].origin.required_reads)
+        ctrl=idx.owners[original.control].origin.fact
+        state(g)=T.current_scoped_claim(g,ctrl.scope)
+        reader(g)=T.motion_priority_read(g,issued.question,issued.scope,issued.return_receipt,nothing)
+        revive(g)=T.unpack_cognition(T.parse_json(T.JSON.json(T.pack_cognition(g))))
+        verify(g)=T.verify_application_evidence(g,T.scoped_receipt(g,"r8"),T.parse_json(T.JSON.json(stage.decision)),
+            rows["r8"],(event=rows["r7"],observation=samples["r7"]),(observation=samples["r8"],))
+        @test isnothing(verify(idx))
+        @test state(idx).support==["g8"] && only(reader(idx).issued).read==a
+        for (first_id,last_id) in ((a,b),(b,a))
+            sliced=deepcopy(idx)
+            T.invalidate_dependents!(sliced,[first_id])
+            @test state(sliced)==state(idx)
+            @test original.control ∉ sliced.invalid
+            @test only(reader(sliced).issued).read==last_id
+            @test only(reader(sliced).issued).available==[last_id]
+            restored=revive(sliced)
+            @test isnothing(verify(restored))
+            @test reader(restored)==reader(sliced)
+            T.invalidate_dependents!(restored,[last_id])
+            @test state(restored).status==:unresolved && original.control in restored.invalid
+            @test !reader(restored).first && isnothing(only(reader(restored).issued).read)
+            @test state(revive(restored))==state(restored)
+            @test T.scoped_receipt(restored,"r8").result.motion_application==original
+        end
+        for root in (original.grant,original.resolution,original.request,original.scope,
+                original.control,issued.definition.target.meter_motion.binding.calibrated_at,"g8")
+            cut=deepcopy(idx)
+            T.invalidate_dependents!(cut,[root])
+            @test original.control in cut.invalid && state(cut).status==:unresolved
+            @test original.control in revive(cut).invalid
+        end
+        bad=deepcopy(idx)
+        reverse!(bad.owners[original.control].origin.proof_paths)
+        @test_throws ErrorException verify(bad)
+        @test_throws ErrorException reader(bad)
+        broken=deepcopy(idx)
+        delete!(broken.readers[a],original.control)
+        @test_throws ErrorException reader(broken)
+        @test original.control in revive(broken).invalid
+        stale=deepcopy(idx)
+        deleteat!(stale.owners[original.control].origin.required_reads,1)
+        @test_throws ErrorException verify(stale)
+        @test_throws ErrorException reader(stale)
+        for (sep,valid,verdict) in ((false,true,:supported),(true,false,:supported),(true,true,:refuted))
+            @test isempty(T.motion_supports(application.rows,original.results,a,sep,valid,verdict))
+        end
+        @test isempty(T.motion_supports(application.rows,shared.result.motion_application.results,a,true,true,:supported))
+        wrong=[merge(first(application.rows),(prior=(status=:conflict,),)),last(application.rows)]
+        @test isempty(T.motion_supports(wrong,original.results,a,true,true,:supported))
+        @test state(idx)==T.current_scoped_claim(revive(idx),ctrl.scope)
+        if haskey(ENV,"TDDE_MOTION_SUPPORT")
+            T.atomic_json(ENV["TDDE_MOTION_SUPPORT"],(;stage,priority=reader(idx),offer=revisit.choice))
+        end
+    end
     applied_response=pay(applying,using_pair,samples["r8"])
     applied=settle_pair(applying,using_pair,applied_response,8)
     paid_application=applied.result.motion_application
