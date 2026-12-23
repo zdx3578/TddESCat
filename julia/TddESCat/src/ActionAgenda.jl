@@ -821,7 +821,7 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
                           action_comparison=false,action_tradeoffs=false,control_collection=false,compact_distinction=false,finite_route=false,
                           protect_opportunities=false,joint_service=false,remaining_actions=typemax(Int),experiment_deadline_version=0,
                           control_routing=false,endpoint_preview=_->nothing,
-                          construction_offers=(),window_history=nothing,permutation_routes=false,source_routes=false,share_observations=false,scope_rotation_version=0,coverage_service=false,spatial_start_version=0,preservation=(),preservation_feedback_version=1)
+                          construction_offers=(),effect_offers=(),window_history=nothing,permutation_routes=false,source_routes=false,share_observations=false,scope_rotation_version=0,coverage_service=false,spatial_start_version=0,preservation=(),preservation_feedback_version=1)
     experiment_deadline_version===0 || (experiment_deadline_version===1 && protect_opportunities &&
         action_comparison && compatible_service_votes && coverage_service) ||
         error("Experimental deadlines require protected, compatible coverage arbitration")
@@ -928,6 +928,12 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
         hasproperty(q,:output_observation) && (proposals[end]=merge(last(proposals),(;q.output_observation)))
         isnothing(probe) || (proposals[end]=merge(last(proposals),(;q.residual_omission_probe)))
         hasproperty(q,:prepared_residual_omission) && (proposals[end]=merge(last(proposals),(;q.prepared_residual_omission)))
+    end
+    for offer in effect_offers
+        p=offer.probe
+        add(:effect_discrimination,offer.action,"test_generated_phase_relation",p.definitions;
+            identity=("phase_writes",p.command,p.definitions))
+        proposals[end]=merge(last(proposals),(effect_probe=p,))
     end
     for offer in construction_offers
         add(:effect_discrimination,offer.action,"observe_construction_source",offer.question_family;

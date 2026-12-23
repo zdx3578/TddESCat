@@ -224,7 +224,7 @@ function receipt_dispatch_inputs(record, content, before, prediction, choice)
                  "history_prediction", "context_coverage", "click_binding_domain", "public_relation_task", "adopted_proofs",
                  "control_experiment_sources", "effect_choice_rechecks", "effect_control_alternatives",
                  "effect_control_primary", "window_preservation", "window_construction_request", "visual_preparation", "construction_use_lineage", "scoped_uses", "scoped_history",
-                 "abstract_query_obligations", "discovery_obligations", "discovery_offers", "query_batch", "receipt_dimensions", "action_effect_task", "response_operator", "timing_effects", "timing_experiment", "operator_judgment", "regulation_research", "observation_forecast", "member_forecast", "frontier_forecast", "exact_response", "motion_priority", "isolated_probe")
+                 "abstract_query_obligations", "discovery_obligations", "discovery_offers", "query_batch", "receipt_dimensions", "action_effect_task", "effect_invention", "response_operator", "timing_effects", "timing_experiment", "operator_judgment", "regulation_research", "observation_forecast", "member_forecast", "frontier_forecast", "exact_response", "motion_priority", "isolated_probe")
     compact = content isa AbstractString
     chosen=(;choice.action,choice.source,choice.question,choice.control)
     hasproperty(choice,:receipt_goal) && (chosen=merge(chosen,(;choice.receipt_goal)))
@@ -1362,11 +1362,19 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
         effects.alternatives) : ()
     operator_verdict=haskey(decision_record,"response_operator") ?
         settle_response_operator(decision_record["response_operator"],entry,resulting,after_regions.pattern) : nothing
+    invention=if haskey(decision_record,"effect_invention")
+        if !frozen
+            mark_cognitive_write!(:knowledge)
+            mark_cognitive_write!(:relations)
+        end
+        settle_invented_response!(knowledge,decision_record["effect_invention"],entry,resulting,after_regions.pattern,
+            confirmations.seen;frozen,endpoint_view)
+    end
     regulation_test=get(decision_record,"regulation_experiment_version",0)==1 ?
         read_regulation_test(contracts,operator_verdict,event,confirmations.seen) : nothing
     service_result = settle_service!(service,arbitration,event;checks=Iterators.flatten((query_checks,endpoint_checks,reading_checks)),
         recovered_validations,recovered_refutations=getproperty.(required_recovered_programs,:refutation),
-        observations=(;observation_readings,regulation_test,query_feedback,public=public_results,goal_readings,confirmation=confirmation_feedback,circuit=circuit_feedback,history=history_feedback,spatial_probes,role_readings,repair_readings,output_observations,control_answers_by_question,
+        observations=(;observation_readings,regulation_test,invention,query_feedback,public=public_results,goal_readings,confirmation=confirmation_feedback,circuit=circuit_feedback,history=history_feedback,spatial_probes,role_readings,repair_readings,output_observations,control_answers_by_question,
             history_routes,frontier_preparations,scientific=scientific.responses,abstraction=abstraction_feedback,
             role_bindings,typed_control_validations,construction_answers,click_trace,visual_continuations=visual_continuation_answers,
             program_bindings=Dict(b.question=>b.result for b in program_binding_observations),
@@ -1417,6 +1425,7 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
         isempty(query_feedback.endpoint_evidence) ||
             (check_record["query_endpoint_evidence"]=query_feedback.endpoint_evidence)
     end
+    isnothing(invention) || (check_record["effect_invention"]=invention)
     if haskey(decision_record,"action_effect_task")
         check_record["action_effect_task"]=judge_effect_relation(decision_record["action_effect_task"],
             entry,resulting,after_regions.pattern;endpoint_view)
@@ -1990,6 +1999,8 @@ function raw_cognitive_experiment(rec,entry,state,coordinates,ready_at;session_c
     end
     independent=filter(independent_action,view.actions)
     isempty(independent) && return nothing
+    phase_methods=get(session_contract,"effect_invention_version",0)===EFFECT_CONSTRUCTION_VERSION ?
+        effect_menu(state.knowledge,entry,[(;action=a) for a in independent];frozen,experiment=false) : nothing
     action=argmin(a->(get(state.attempts,action_key(a),0),a==obs.action,action_key(a)),independent)
     item=(;action,chosen=nothing,reason="uncovered",forecasts=NamedTuple[],unvisited=true,experiment=nothing)
     offer=(;round=state.experiments.round,cursor=state.experiments.cursor,action,independent=true)
@@ -2012,6 +2023,7 @@ function raw_cognitive_experiment(rec,entry,state,coordinates,ready_at;session_c
         "question_contracts"=>contracts,"pending_before"=>sort!(collect(keys(state.service.pending))),
         "adopted_proofs"=>[],"grounding_read"=>(event=before,response_blob=entry.event["response_blob"]))
     record_effect_task!(record,session_contract,state.knowledge,entry,action;frozen)
+    isnothing(phase_methods) || (record["effect_invention"]=bind_effect_menu(phase_methods.menu,action))
     register_dispatch!(record,session_contract,frozen;unfinished=state.intervention_closure.unfinished)
     seal_dispatch_inventory!(record,ar)
     if get(session_contract,"scoped_use_version",0)==SCOPED_USE_VERSION
@@ -2094,6 +2106,7 @@ function check_dispatch_permissions(index,ticket,action,before;obs=nothing,known
     record=ticket.decision_record
     get(record,"scoped_use_version",0)>=2 && check_scoped_permission(index,record,arbitration.contracts;obs)
     get(record,"unclaimed_version",0)>=4 && check_role_permissions(index,arbitration.contracts)
+    check_effect_permissions(index,record,action,before)
     check_motion_priority(index,record,withhold_priority)
     check_member_permissions(index,record,action,before;obs,known)
     check_exact_permissions(index,obs,before,action,record)

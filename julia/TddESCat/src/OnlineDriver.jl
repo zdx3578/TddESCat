@@ -4,7 +4,7 @@
 module OnlineDriver
 Base.Experimental.@compiler_options infer=false optimize=0
 
-using ..TddESCat: record_effect_task!
+using ..TddESCat: record_effect_task!, effect_menu, bind_effect_menu, EFFECT_CONSTRUCTION_VERSION
 using ..TddESCat: blocked_goal_reason, register_dispatch!, seal_dispatch_inventory!, read_repaint_precedent, click_withdrawal, cognitive_run_protocol, cognitive_run_record
 using ..TddESCat: policy_confirmation_snapshot, check_policy_sources
 using ..TddESCat: project_operator, projection_modifier, regulate_operator, ProjectionCache
@@ -1007,6 +1007,9 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
         if !isnothing(joint_trial) && !isnothing(joint_trial.offer)
             push!(relation_offers,joint_trial.offer)
         end
+        phase_methods=get(session_contract,"effect_invention_version",0)===EFFECT_CONSTRUCTION_VERSION ?
+            effect_menu(knowledge,entry,decision.ranked;frozen) : nothing
+        effect_offers=isnothing(phase_methods) ? () : phase_methods.offers
         arbitration = task_arbitration(item,spatial_choice,interventions,relation_offers,experiment_offers;
             contrast=contrast_rows,circuit=circuit_offers,distinguish_outputs,
             information_routing,information_order=information_routing ? information_order[] : nothing,
@@ -1025,7 +1028,7 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
             finite_route=action_comparison && compact_version==2,action_tradeoffs=action_comparison_version>=2,
             protect_opportunities=action_comparison && action_comparison_version==3,remaining_actions=remaining,
             joint_service=!frozen && revision_service_version>=3,
-            control_collection,construction_offers,window_history,preservation,preservation_feedback_version,
+            control_collection,construction_offers,effect_offers,window_history,preservation,preservation_feedback_version,
             control_routing,endpoint_preview=action->bind_transition_trials(relations,nothing,obs,action,
                 decision.groups;context,before_ref=rec.before_ref,required_endpoint=true),
             share_observations=observe_omissions && get(session_contract,"unclaimed_version",0)>=3,
@@ -1673,6 +1676,7 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
                     isnothing(use.grant) || union!(prediction.payload["event_reads"],[use.grant.event])
                 end
                 hasproperty(c,:output_observation) && union!(prediction.payload["event_reads"],c.output_observation.reads)
+                hasproperty(c,:effect_probe) && union!(prediction.payload["event_reads"],c.effect_probe.reads)
                 hasproperty(c,:construction_probe) && union!(prediction.payload["event_reads"],c.construction_probe.training)
                 if hasproperty(c,:frontier_preparation)
                     union!(prediction.payload["event_reads"],frontier_preparation_reads(c.frontier_preparation))
@@ -2018,6 +2022,10 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
             settle_computation_plan!(decision_record)
         end
         record_effect_task!(decision_record,session_contract,knowledge,entry,item.action;frozen)
+        if !isnothing(phase_methods)
+            decision_record["effect_invention"]=bind_effect_menu(phase_methods.menu,item.action;
+                primary=hasproperty(selected,:effect_probe),served=any(c->hasproperty(c,:effect_probe),contracts))
+        end
         execution_stage!("persist_decision")
         frozen || freeze_relation_reads!(rec.store,knowledge,decision_record)
         decision_digest = write_public_decision(rec.store,id * ".json",decision_record)

@@ -1,0 +1,66 @@
+# Replay original public commands. Select and seal the entire menu before
+# loading the next response. Only the judge opens its confirmation record.
+include(joinpath(@__DIR__,"..","julia","audit_partial_public_queries.jl"))
+
+function replay_effect_invention(public,limit;verify=true)
+    game=pinned_source(public)
+    knowledge=(;trials=NamedTuple[],constructions=T.RelationConstructionBank(),dependencies=T.DependencyIndex())
+    origins=Dict{String,Union{String,Nothing}}()
+    before=nothing
+    rows=NamedTuple[]
+    pending=Ref{Any}(nothing)
+    function prepare(q)
+        q.action["id"]==0 && return
+        isnothing(pending[]) && before.event["event_id"]==q.before || error("Changed effect predecessor")
+        ranked=NamedTuple[(;action=Dict("id"=>i)) for i in before.observation.available_actions if 1<=i<=5]
+        q.action["id"]==6 && push!(ranked,(;q.action))
+        result=@timed T.effect_menu(knowledge,before,ranked;verify)
+        decision=T.bind_effect_menu(result.value.menu,q.action)
+        pending[]=(;decision,eval_ns=round(Int,1e9*result.time),eval_bytes=result.bytes)
+    end
+    each_receipt(public,limit;before_action=prepare) do entry
+        (;event,observation)=entry
+        game==observation.game_id || error("Changed game")
+        if event["action"]["id"]==0
+            empty!(knowledge.trials)
+            empty!(knowledge.constructions.effect_images)
+            empty!(origins)
+        else
+            p=T.receipt_pattern(before,entry)
+            if T.receipt_query_boundary(before.observation,observation).history==:continuous
+                sample=(;event_id=p.event,before_id=p.before,action=event["action"]["id"],
+                    before=last(before.observation.frames),after=last(observation.frames))
+                push!(knowledge.trials,(;sample,action=event["action"],effects=(pattern=p,)))
+            else
+                empty!(knowledge.trials)
+            end
+            check=T.read_json(joinpath(public,"checks",event["command_ref"]*".json"))
+            check["event_ref"]==p.event || error("Unbound original confirmation")
+            group=get(check,"repeat_confirmation",nothing)
+            origins[p.event]=isnothing(group) ? nothing : group["group"]
+            proposal=pending[]
+            outcome=@timed T.settle_invented_response!(knowledge,proposal.decision,before,entry,p,origins)
+            push!(rows,(;proposal...,judgment=outcome.value,learn_ns=round(Int,1e9*outcome.time),learn_bytes=outcome.bytes))
+            pending[]=nothing
+        end
+        before=entry
+    end
+    isnothing(pending[]) || error("Pending effect action")
+    return (;game,rows)
+end
+
+function export_effect_invention(args)
+    dest,limit,paths=args[1],parse(Int,args[2]),args[3:end]
+    !ispath(dest) && !isempty(paths) && limit>0 || error("Require new report, a positive bound and public paths")
+    results=map(paths) do public
+        report=replay_effect_invention(public,limit)
+        println((;report.game,actions=length(report.rows),
+            images=sum(r->length(r.judgment.generation.accepted),report.rows),
+            offers=sum(r->count(c->c.proposed,r.decision.menu.calls),report.rows)))
+        flush(stdout)
+        report
+    end
+    T.atomic_json(dest,results)
+end
+
+abspath(PROGRAM_FILE)==abspath(@__FILE__) && export_effect_invention(ARGS)

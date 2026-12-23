@@ -32,6 +32,10 @@ using Test,TddESCat
         end
         tasks=merge(timing,Dict("action_effect_task_version"=>1))
         @test T.cognitive_run_protocol(tasks,frozen).action_effect_task_version===1
+        invention=merge(tasks,Dict("effect_invention_version"=>1))
+        @test T.cognitive_run_protocol(invention,frozen).effect_invention_version===1
+        @test_throws ErrorException T.cognitive_run_protocol(merge(timing,Dict("effect_invention_version"=>1)),frozen)
+        @test_throws ErrorException T.cognitive_run_protocol(merge(tasks,Dict("effect_invention_version"=>true)),frozen)
         @test_throws ErrorException T.cognitive_run_protocol(merge(tasks,Dict("action_effect_task_version"=>true)),frozen)
         origin=merge(timing,Dict("timing_origin_version"=>1))
         @test T.cognitive_run_protocol(origin,frozen).timing_origin_version===1

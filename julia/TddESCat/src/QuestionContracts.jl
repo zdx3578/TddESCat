@@ -210,6 +210,12 @@ function freeze_question_contracts(arbitration,item,before_ref,proofs,relation_t
                 probe.answer!=probe.rival && !isempty(probe.facts) && p.subject==[probe.scope] ||
                 error("Observation probe has no competing before-bound reading")
             String[]
+        elseif hasproperty(p,:effect_probe)
+            probe=p.effect_probe
+            probe.before==before_ref && probe.command==action_key(item.action) && p.subject==probe.definitions &&
+                p.source==:effect_discrimination && !p.control && !isempty(probe.definitions) ||
+                error("Invented effect changed scope")
+            String[]
         elseif hasproperty(p,:construction_probe)
             probe=p.construction_probe
             probe.before_ref==before_ref && probe.action==item.action ||
@@ -294,6 +300,7 @@ function freeze_question_contracts(arbitration,item,before_ref,proofs,relation_t
         hasproperty(p,:output_observation) && (record=merge(record,(;p.output_observation)))
         hasproperty(p,:regulation_probe) && (record=merge(record,(;p.regulation_probe)))
         hasproperty(p,:observation_probe) && (record=merge(record,(;p.observation_probe)))
+        hasproperty(p,:effect_probe) && (record=merge(record,(;p.effect_probe)))
         hasproperty(p,:construction_probe) && (record=merge(record,(;p.construction_probe)))
         hasproperty(p,:residual_omission_probe) && (record=merge(record,(;p.residual_omission_probe)))
         hasproperty(p,:prepared_residual_omission) && (record=merge(record,(;p.prepared_residual_omission)))
@@ -531,6 +538,14 @@ end
 
 function question_result(contract,checks,observations;event=nothing)
     source = contract.source
+    if hasproperty(contract,:effect_probe)
+        probe=contract.effect_probe
+        result=observations.invention
+        result.seal==probe.seal && result.judgment.event==event || error("Effect observation not precommitted")
+        answered=Set(p.definition for p in result.parts if p.status in ("supported","refuted"))
+        return issubset(probe.definitions,answered) ? (:resolved,:phase_relation_observed) :
+            (:pending,:phase_relation_unreadable)
+    end
     if hasproperty(contract,:regulation_probe)
         return regulation_question(contract,observations.regulation_test,event)
     end

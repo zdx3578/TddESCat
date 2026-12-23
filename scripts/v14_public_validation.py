@@ -8056,6 +8056,9 @@ def checked_question_outcomes(decision, check, event, prior, response, endpoint_
                 raise ValueError("Motion-role question did not read its frozen sources and original response")
         if probe is not None and not c.get("control_use"):
             expected = role_outcome(probe, answer)
+        elif c.get("effect_probe"):
+            from scripts.v21_effect_invention import verify_service
+            expected = verify_service(decision, prediction, c, check)
         elif c.get("construction_probe"):
             if receipt is not None and check_at is not None and prediction is not None:
                 expected = checked_construction_probe(c,row,decision,prediction,event,prior,response,receipt,check_at,history_groups)
@@ -13181,6 +13184,8 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
     from scripts.v21_receipt_dimensions import ReceiptAudit
     from scripts.v21_response_operator import OperatorAudit
     from scripts.v21_effect_tasks import EffectAudit
+    from scripts.v21_effect_invention import InventionAudit
+    effect_invention = InventionAudit()
     action_effect_tasks = EffectAudit()
     response_operator = OperatorAudit()
     receipt_dimensions = ReceiptAudit()
@@ -13700,6 +13705,7 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
                 stopped = json.loads(attempt.read_bytes()) if attempt.exists() else {}
                 scoped_audit.reset(event, stopped.get("goal_interruption"), stopped.get("motion_interruption"))
             action_effect_tasks.reset()
+            effect_invention.reset()
             response_operator.reset(previous[1] if previous else None, response, event)
             contact_history.reset()
             stationary.reset(previous[1] if previous else None, response)
@@ -14069,6 +14075,7 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
             check_protocol(closure_session, decision, raw_dispatch)
             receipt_dimensions.verify(closure_session, decision, check, event, prior, response)
             action_effect_tasks.verify(closure_session, decision, check, event, previous, response)
+            effect_invention.verify(closure_session, decision, check, event, previous, response)
             response_operator.verify(closure_session, decision, check, event, prior, response, groups=control_groups)
             if raw_dispatch:
                 from scripts.v21_queries import continuous
@@ -14832,6 +14839,7 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
         "construction_uses":construction_uses,
         **({"scoped_uses": scoped_audit.report()} if closure_session.get("scoped_use_version", 0) >= 2 else {}),
         **({"level_handoffs": handoffs.report()} if handoffs is not None else {}),
+        **({"effect_invention": effect_invention.report()} if closure_session.get("effect_invention_version") else {}),
         **({"action_effect_tasks": action_effect_tasks.report()} if closure_session.get("action_effect_task_version") else {}),
         **({"timing_effects": response_operator.timing.report()} if closure_session.get("timing_effect_version") else {}),
         **({"timing_probes": dict(response_operator.monitor.temporal)}

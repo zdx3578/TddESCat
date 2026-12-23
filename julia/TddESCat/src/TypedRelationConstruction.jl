@@ -400,8 +400,11 @@ mutable struct RelationConstructionBank
     joint_problems::Dict{String,NamedTuple}
     output_observations::Dict{String,Vector{NamedTuple}}
     residual_omission_observations::Dict{String,String}
+    # Keyed by the complete command, phase, old and proposed values.
+    effect_images::Dict{Tuple,NamedTuple}
+    effect_seeds::Dict{Tuple,NamedTuple}
 end
-RelationConstructionBank()=RelationConstructionBank(Dict(),String[],Dict(),Dict(),Dict(),Dict(),Dict(),Dict())
+RelationConstructionBank()=RelationConstructionBank(Dict(),String[],Dict(),Dict(),Dict(),Dict(),Dict(),Dict(),Dict(),Dict())
 
 
 """Freeze just the operators and definitions actually read by the given typed expressions."""
@@ -462,6 +465,11 @@ function construction_release(bank)
             derived=length(f.terms),tested=length(f.tested),accepted=sort!(collect(task.accepted)))
     end
     release=(;cursors,role_problems=sort!(collect(keys(bank.role_problems))))
+    if !isempty(bank.effect_images) || !isempty(bank.effect_seeds)
+        effects=sort!([(;id=r.image.definition,r.admission) for r in values(bank.effect_images)];by=r->r.id)
+        queued=sort!([r.definition for r in values(bank.effect_seeds)])
+        release=merge(release,(;effects,queued))
+    end
     return isempty(bank.joint_problems) ? release :
         merge(release,(;joint_problems=sort!(collect(keys(bank.joint_problems)))))
 end

@@ -796,7 +796,7 @@ function unpack_cognition(wire;store=nothing,epoch=nothing)
                 restore_dependency_index(unpack(fields[1]),unpack(fields[2]),Dict{String,NamedTuple}(),0)
             elseif T===KnowledgeAccess && length(fields) in (fieldcount(T)-2,fieldcount(T)-1)
                 KnowledgeAccess((unpack(v) for v in fields)...,(Dict() for _ in length(fields)+1:fieldcount(T))...)
-            elseif T===RelationConstructionBank && length(fields) in (3,5,6,7)
+            elseif T===RelationConstructionBank && length(fields) in (3,5,6,7,8)
                 RelationConstructionBank((unpack(v) for v in fields)...,(Dict() for _ in length(fields)+1:fieldcount(T))...)
             elseif T===VisualContinuation && length(fields)==fieldcount(T)-1
                 VisualContinuation((unpack(v) for v in fields)...)
@@ -1637,6 +1637,12 @@ function cognitive_run_protocol(session,frozen)
     reader===0 || (reader===COVER_READER_VERSION && get(session,"generator_lineage_version",0)===GENERATOR_LINEAGE_VERSION &&
         get(session,"recursive_discovery_version",0)===7) || error("Unknown cover reader protocol")
     reader>0 && (fields=merge(fields,(cover_reader_version=reader,)))
+    if haskey(session,"effect_invention_version")
+        version=session["effect_invention_version"]
+        version===EFFECT_CONSTRUCTION_VERSION && haskey(session,"action_effect_task_version") ||
+            error("Unknown phase relation contract")
+        fields=merge(fields,(effect_invention_version=version,))
+    end
     if haskey(session,"action_effect_task_version")
         version=session["action_effect_task_version"]
         version===ACTION_EFFECT_TASK_VERSION || error("Unknown action effect task contract")
@@ -1695,6 +1701,8 @@ function checked_recovery_protocol(session,run,frozen)
     get(run,:motion_priority_version,0)===get(expected,:motion_priority_version,0) &&
         get(run,:withhold_motion_priority_sequence,nothing)===get(expected,:withhold_motion_priority_sequence,nothing) ||
         error("Missing or changed motion priority protocol")
+    get(run,:effect_invention_version,0)===get(expected,:effect_invention_version,0) ||
+        error("Missing or changed phase relation contract")
     get(run,:action_effect_task_version,0)===get(expected,:action_effect_task_version,0) ||
         error("Missing or changed action effect task protocol")
     get(run,:timing_effect_version,0)===get(expected,:timing_effect_version,0) ||
@@ -1781,6 +1789,8 @@ function recover_session_watermarks!(store,sources,config,session,frozen)
                 error("Missing payment ticket")
             get(record,"scoped_use_version",0)==protocol.scoped_use_version || error("Missing scoped ticket")
             check_effect_task_ticket(record,protocol)
+            haskey(record,"effect_invention")==haskey(protocol,:effect_invention_version) ||
+                error("Lost generated effect binding")
             haskey(record,"timing_effects")==(
                 get(protocol,:timing_effect_version,0)===1 && haskey(record,"response_operator")) ||
                 error("Missing or unexpected timing ticket")

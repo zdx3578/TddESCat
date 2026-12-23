@@ -643,3 +643,158 @@ function measured_response_operator(trials,before,frame,action,index;previous_re
     count_work!("operator_parts",length(work.value.parts))
     return work.value
 end
+
+# A speculative consumer of an effect relation never sends actions. The
+# dispatcher issues one command even when several definitions agree.
+function freeze_invented_response(input,records;verify=false,d=derive_effect_decompositions())
+    parts=NamedTuple[]
+    grouped=Dict{Int,Vector{Tuple{Int,Int,Int,String}}}()
+    for row in sort!(collect(records);by=r->r.image.definition)
+        (;image,admission)=row
+        out=evaluate_effect_image(input,image;d)
+        if verify
+            reference=evaluate_effect_image(input,image;direct=true,d)
+            same_relation(reference.table,out.table) &&
+                output_verdict(out.table,EffectRelationTarget(keys(reference.table.rows)))==:supported ||
+                error("Generated relation changed during lowering")
+        end
+        p=image.program
+        cells=Tuple{Int,Int,Int}[]
+        contributions=get!(Vector{Tuple{Int,Int,Int,String}},grouped,something(p.phase.index,-1))
+        for ((x,y,value),proof) in sort!(collect(out.table.rows);by=first)
+            push!(cells,(x,y,parse(Int,proof)))
+            push!(contributions,(x,y,value,string(image.definition,"/",proof)))
+        end
+        push!(parts,(;image.definition,admission=isnothing(admission) ? nothing : admission.id,
+            p.phase,p.old,p.value,cells,out.filtered,out.projected,out.updates))
+    end
+    relations=[phase_write_relation(input,effect_phase(i==-1 ? nothing : i),grouped[i])
+        for i in sort!(collect(keys(grouped)))]
+    return freeze_effect_contract(input,relations;trace=(;parts))
+end
+
+function effect_menu(knowledge,prior,ranked;frozen=false,verify=false,experiment=true)
+    bank=knowledge.constructions
+    index=knowledge.dependencies
+    offers=NamedTuple[]
+    calls=NamedTuple[]
+    commands=sort!(unique([action_key(r.action) for r in ranked if r.action["id"] in 1:6]))
+    legal=sort!(unique(Int[i for i in prior.observation.available_actions if i in 1:6]))
+    excluded=NamedTuple[]
+    if !frozen && !isempty(bank.effect_images)
+        actions=Dict(action_key(r.action)=>r.action for r in ranked if r.action["id"] in 1:6)
+        for i in legal
+            i==6 || get!(actions,(i,-1,-1),Dict("id"=>i))
+        end
+        relevant=Dict{PublicActionKey,Vector{NamedTuple}}()
+        for record in sort!(collect(values(bank.effect_images));by=r->r.image.definition)
+            b=record.image.binding
+            # A full click with a previously learned method is comparable
+            # only on a currently bound legal menu. Never invent a grid map.
+            reason=if b.command[1] ∉ legal
+                "unavailable"
+            elseif !haskey(actions,b.command)
+                "unbound_menu_position"
+            elseif b.extent!=size(last(prior.observation.frames))
+                "extent"
+            elseif !effect_method_current(index,record)
+                "withdrawn"
+            end
+            if isnothing(reason)
+                push!(get!(Vector{NamedTuple},relevant,b.command),record)
+            else
+                push!(excluded,(;record.image.definition,reason))
+            end
+        end
+        d=derive_effect_decompositions()
+        for command in sort!(collect(keys(relevant)))
+            action=actions[command]
+            input=freeze_effect_input(prior,action)
+            response=freeze_invented_response(input,relevant[command];verify,d)
+            definitions=[p.definition for p in response.trace.parts if !isnothing(p.admission) && !isempty(p.cells)]
+            proposed=experiment && !isempty(definitions) && all(r->isempty(r.conflicts),response.relations) && command in commands
+            push!(calls,(;command,response,proposed))
+            proposed || continue
+            reads=String[]
+            for r in relevant[command]
+                r.image.definition in definitions || continue
+                union!(reads,r.image.path.sources,[r.admission.before,r.admission.event])
+            end
+            probe=(;before=input.scope.before,command,response.seal,definitions,reads=sort!(reads))
+            push!(offers,(;action,probe))
+        end
+    end
+    return (;offers,menu=(;legal,commands,calls,excluded,experiment))
+end
+
+function bind_effect_menu(menu,action;primary=false,served=false)
+    command=action_key(action)
+    ix=findfirst(c->c.command==command,menu.calls)
+    call=isnothing(ix) ? nothing : menu.calls[ix]
+    (!primary || served) && (!served || !isnothing(call) && call.proposed) ||
+        error("Unproposed generated relation cannot own a command")
+    participation=primary ? "primary_experiment" : served ? "shared_experiment" :
+        isnothing(call) ? "no_method" : "same_command"
+    return (;menu,command,participation)
+end
+
+function settle_invented_response!(knowledge,decision,prior,entry,pattern,groups;frozen=false,endpoint_view=nothing)
+    command=action_key(entry.event["action"])
+    decision.command==command || error("Changed invented response action")
+    call=findfirst(c->c.command==command,decision.menu.calls)
+    parts=NamedTuple[]
+    judgment=nothing
+    seal=nothing
+    if !isnothing(call)
+        contract=decision.menu.calls[call].response
+        judgment=judge_effect_relation(contract,prior,entry,pattern;endpoint_view)
+        seal=contract.seal
+        frame=last(prior.observation.frames)
+        for p in contract.trace.parts
+            phase=p.phase.index
+            i=isnothing(phase) ? length(pattern.windows) : phase+1
+            wrong=Pixel[]
+            status=if pattern.boundary!=:continuous || i<=length(pattern.windows) &&
+                    any(j->pattern.windows[j].alignment!=:aligned,1:i)
+                "unreadable"
+            elseif i>length(pattern.windows)
+                "refuted"
+            elseif isempty(p.cells)
+                "no_targets"
+            else
+                actual=entry.observation.frames[i]
+                for (x,y,_) in p.cells
+                    frame[y+1,x+1]==p.old || error("Incorrect generated preimage")
+                    actual[y+1,x+1]==p.value || push!(wrong,(x,y))
+                end
+                isempty(wrong) ? "supported" : "refuted"
+            end
+            push!(parts,(;p.definition,status,wrong))
+        end
+    end
+    generation=frozen ? nothing : advance_output_constructions!(knowledge,Val(:phase_writes),entry,pattern,parts,groups)
+    return (;seal,judgment,parts,generation)
+end
+
+function check_effect_permissions(index,record,action,before)
+    haskey(record,"effect_invention") || return
+    decision=record["effect_invention"]
+    decision.command==action_key(action) || error("Unbound invented effect")
+    for call in decision.menu.calls
+        contract=call.response
+        contract.scope.before==before && contract.scope.command==call.command &&
+            contract.seal==semantic_hash(Base.structdiff(contract,(;seal=nothing))) ||
+            error("Invalid generated relation seal")
+        for p in contract.trace.parts
+            for ref in (p.definition,p.admission)
+                isnothing(ref) && continue
+                ref ∉ index.invalid && haskey(index.owners,ref) || error("Withdrawn effect relation")
+            end
+            if !isnothing(p.admission)
+                a=index.owners[p.admission].origin
+                a.kind==:effect_admission && a.definition==p.definition ||
+                    error("Unrelated effect admission")
+            end
+        end
+    end
+end

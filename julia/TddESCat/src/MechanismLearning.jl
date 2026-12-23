@@ -2088,3 +2088,132 @@ function advance_output_constructions!(knowledge,work,directory,limits;query_wor
     advance_typed_joint_sources!(knowledge,directory,limits,work;published=!isempty(activated))
     return activated
 end
+
+# Phase relations share the construction bank and the ordinary dependency
+# graph. They are not scalar ExpectedRows seeds. They graduate only after a
+# later paid, separately confirmed, nonempty prediction at the same binding.
+function queue_output_seeds!(bank::RelationConstructionBank,images)
+    for image in images
+        p=image.program
+        key=(image.binding.command,p.phase.index,p.old,p.value)
+        haskey(bank.effect_images,key) && error("A live image cannot be replaced implicitly")
+        get!(bank.effect_seeds,key,image)==image || error("Conflicting effect seed")
+    end
+end
+
+function effect_method_current(index,row)
+    row.image.definition in index.invalid && return false
+    isdisjoint(row.image.path.sources,index.invalid) || return false
+    return isnothing(row.admission) || (row.admission.id ∉ index.invalid &&
+        row.admission.before ∉ index.invalid && row.admission.event ∉ index.invalid)
+end
+
+function stage_effect_images!(knowledge,command,rows,d)
+    bank=knowledge.constructions
+    index=knowledge.dependencies
+    held=Set{Tuple}()
+    fixed=all(r->length(r.views)==length(first(rows).views),rows)
+    for (key,row) in collect(bank.effect_images)
+        key[1]==command || continue
+        if effect_method_current(index,row) && (fixed != isnothing(key[2]))
+            push!(held,Base.tail(key))
+        else
+            delete!(bank.effect_images,key)
+        end
+    end
+    generated=effect_invention_images(rows,command;decomposition=d,skip=held)
+    queue_output_seeds!(bank,generated.images)
+    accepted=NamedTuple[]
+    for key in sort!(collect(keys(bank.effect_seeds));by=semantic_hash)
+        key[1]==command || continue
+        image=pop!(bank.effect_seeds,key)
+        check_effect_image(image,d)
+        if image.definition in index.invalid || !isdisjoint(index.invalid,image.path.sources)
+            continue
+        end
+        register_consumer!(index,image.definition,
+            (;kind=:effect_construction,question=image.path.question,generation=image.path.definition);
+            reads=image.path.sources)
+        image.definition in index.invalid && continue
+        bank.effect_images[key]=(;image,admission=nothing)
+        push!(accepted,image)
+    end
+    return (;generated.paths,generated.missing,accepted)
+end
+
+# A separate invocation for this output sort prevents scalar admission or
+# supersession from accidentally qualifying a relation. No held-out result
+# contributes to the generation that it assesses.
+function advance_output_constructions!(knowledge,::Val{:phase_writes},entry,pattern,results,groups)
+    bank,index=knowledge.constructions,knowledge.dependencies
+    event=entry.event["event_id"]
+    command=action_key(entry.event["action"])
+    decisions=NamedTuple[]
+    empty_batch=(;decisions,paths=NamedTuple[],accepted=NamedTuple[],missing=String[])
+    if pattern.boundary!=:continuous || !(1<=command[1]<=6) ||
+            any(w->w.alignment!=:aligned,pattern.windows)
+        for row in sort!(collect(values(bank.effect_images));by=r->r.image.definition)
+            push!(decisions,(;row.image.definition,status="boundary"))
+        end
+        empty!(bank.effect_images)
+        empty!(bank.effect_seeds)
+        return empty_batch
+    end
+    by_id=Dict(r.definition=>r for r in results)
+    length(by_id)==length(results) || error("Duplicate phase relation charge")
+    for (key,row) in sort!(collect(bank.effect_images);by=p->last(p).image.definition)
+        key[1]==command || continue
+        image=row.image
+        id=image.definition
+        if !effect_method_current(index,row)
+            push!(decisions,(;definition=id,status="withdrawn"))
+            delete!(bank.effect_images,key)
+            continue
+        end
+        result=get(by_id,id,nothing)
+        isnothing(result) && continue
+        !isnothing(row.admission) && row.admission.event==event && error("Reused holdout")
+        event in image.path.sources && error("Self-certified image")
+        status=result.status
+        if status=="refuted"
+            revalidate_consumers!(index;withdrawn=(id,))
+            delete!(bank.effect_images,key)
+        elseif status=="supported"
+            training=String[s.event for s in image.sources]
+            separation=assess_source_independence(groups,event,training)
+            if !isnothing(row.admission)
+                status="used"
+            elseif separation.status==:separate && length(separation.source_groups)>=2 &&
+                    pattern.before ∉ image.path.sources && separation.group ∉ index.invalid
+                proof=(;definition=id,event,before=pattern.before,separation.group,separation.source_groups)
+                admission=(;proof...,id=semantic_hash(proof))
+                register_consumer!(index,admission.id,(;kind=:effect_admission,proof...);
+                    reads=String[id,event,pattern.before,separation.group,separation.source_groups...])
+                if admission.id ∉ index.invalid
+                    bank.effect_images[key]=(;image,admission)
+                    push!(decisions,(;definition=id,status="admitted",admission))
+                    continue
+                end
+                status="withdrawn"
+            else
+                status="not_independent"
+                # A single origin group cannot promote itself by repetition.
+                # Re-open induction only when a distinct new origin arrived.
+                if length(separation.source_groups)<2 && separation.status==:separate
+                    delete!(bank.effect_images,key)
+                    status="additional_training"
+                end
+            end
+        elseif status=="no_targets" && isnothing(row.admission)
+            # Complete absence of coverage is a new obligation, not a
+            # counterexample to the guards which did not fire.
+            delete!(bank.effect_images,key)
+        end
+        push!(decisions,(;definition=id,status))
+    end
+    request=(;scope=(;before=event,command,extent=size(last(entry.observation.frames))))
+    rows=effect_training_prefix(knowledge.trials,request;invalid=index.invalid).rows
+    length(rows)>=2 || return empty_batch
+    next=stage_effect_images!(knowledge,command,rows,derive_effect_decompositions())
+    return (;decisions,next...)
+end

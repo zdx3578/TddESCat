@@ -1,0 +1,441 @@
+"""Independent finite interpreter and causal ledger for learned phase writes.
+
+No Julia masks, grouped columns, final observation or future closure is used
+to choose targets. Confirmation identities are read only after settlement.
+"""
+
+from collections import Counter, defaultdict
+from functools import lru_cache
+from hashlib import sha256
+import heapq
+
+from tests.bench.v14_computation_process import digest as wire_hash
+from scripts.v14_public_prefix import continuous_history, receipt_boundary
+from scripts.v21_effect_tasks import canonical, grade, phase, points, project, readings, require
+
+
+def digest(value):
+    return sha256(canonical(value)).hexdigest()
+
+
+def catalog():
+    fields = [dict(p=dict(kind="neighbor", port=i), cost=1, inputs=[]) for i in range(1, 5)]
+    alternatives = []
+    for key in range(3):
+        alternatives.append(dict(key=key, steps=[dict(producer=p, version=1)
+                                                 for p in ("before_filter", f"project_{key}")]))
+        for operation, axes in (("add", [0]), ("min", [1, 2]), ("max", [1, 2])):
+            for axis in axes:
+                if axis and key == axis:
+                    continue
+                alg = dict(leaf="project" if axis else "unit", summary="number",
+                           merge=operation, view="result", output="number")
+                reader = dict(kind="fold", key=key, axis=axis, algebra=alg,
+                              projection="gap" if axis else "quantity")
+                fields.append(dict(p=reader, cost=1, inputs=[[f"index-{key}", 1]]))
+    return dict(version=1, ports=fields, alternatives=alternatives)
+
+
+CATALOG = catalog()
+PORTS = CATALOG["ports"]
+CATALOG_ID = digest(CATALOG)
+
+
+def columns(frame, old, readers):
+    # All eligible sites, not just those for which Julia reported a write.
+    sites = [(x, y) for x, y in points(frame) if frame[y][x] == old]
+    result = []
+    for r in readers:
+        if r["kind"] == "neighbor":
+            result.append([readings(frame, *s)[r["port"] - 1] for s in sites])
+            continue
+        key, axis = r["key"], r["axis"]
+        groups = defaultdict(list)
+        keys = [s[key - 1] if key else None for s in sites]
+        for k, site in zip(keys, sites, strict=True):
+            groups[k].append(site[axis - 1] if axis else 1)
+        fold = {"add": sum, "min": min, "max": max}[r["algebra"]["merge"]]
+        bounds = {k: fold(v) for k, v in groups.items()}
+        result.append([abs(bounds[k] - site[axis - 1]) if axis else bounds[k]
+                       for k, site in zip(keys, sites, strict=True)])
+    return sites, (zip(*result, strict=True) if result else (() for _ in sites))
+
+
+@lru_cache(maxsize=8192)
+def least_cover(cuts):
+    # Independent uniform-cost search in increasing total paid inputs.
+    pending, seen = [(0, 0, ())], {()}
+    while pending:
+        _, _, choice = heapq.heappop(pending)
+        left = next((c for c in cuts if set(choice).isdisjoint(c)), None)
+        if left is None:
+            return list(choice)
+        for candidate in left:
+            new = tuple(sorted((*choice, candidate)))
+            if new in seen:
+                continue
+            shared = {p for i in new for p, _ in PORTS[i - 1]["inputs"]}
+            heapq.heappush(pending, (len(new) + len(shared), len(new), new))
+            seen.add(new)
+    raise ValueError("Unsatisfiable separation")
+
+
+def examples(rows, index, old):
+    data = {}
+    total = 0
+    for i, (_, _, frame, frames) in enumerate(rows, 1):
+        sites, values = columns(frame, old, [p["p"] for p in PORTS])
+        actual = frames[-1 if index is None else index]
+        for (x, y), v in zip(sites, values, strict=True):
+            data.setdefault(v, ((i, x, y), defaultdict(set)))[1][actual[y][x]].add(i)
+        total += len(sites)
+    return total, data
+
+
+def validate_route(route, total, data):
+    answer = route["value"]
+    indexed = {first: (v, set(sources) == {answer}) for v, (first, sources) in data.items()}
+    require(total == route["locations"] and len(data) == route["distinct"] and
+            sum(len(s) > 1 and answer in s for _, s in data.values()) == route["ambiguous"],
+            "Dropped an observation or counterexample")
+    cuts = []
+    for w in route["conflict"]:
+        a, b = (indexed[tuple(w[k])] for k in ("left", "right"))
+        diff = tuple(i for i, (x, y) in enumerate(zip(a[0], b[0], strict=True), 1) if x != y)
+        require(a[1] != b[1] and list(diff) == w["cut"] and set(diff).isdisjoint(w["selected"])
+                and least_cover(tuple(cuts)) == w["selected"]
+                and w["deletion"] == [dict(omitted=1, assignment=[a[1], b[1]])],
+                "Unfounded distinction in a phase program")
+        cuts.append(diff)
+    selected = least_cover(tuple(cuts))
+    require(selected == route["selected"], "Nonminimal shared read set")
+    groups = defaultdict(set)
+    negatives = set()
+    for v, (_, s) in data.items():
+        key = project(v, selected)
+        if set(s) == {answer}:
+            groups[key].update(s[answer])
+        else:
+            negatives.add(key)
+    require(negatives.isdisjoint(groups), "Selected inputs fail an earlier negative example")
+    guards = [dict(g=list(key), origins=sorted(s)) for key, s in sorted(groups.items()) if len(s) >= 2]
+    if guards:
+        require([w["removed"] for w in route["deletions"]] == selected, "Missing ablation")
+        for w in route["deletions"]:
+            a, b = (indexed[tuple(w[k])] for k in ("left", "right"))
+            kept = [i for i in selected if i != w["removed"]]
+            require(a[1] != b[1] and project(a[0], kept) == project(b[0], kept), "Redundant carrier")
+    return guards
+
+
+def check_image(image, rows, command, binding, route, guards):
+    sources = [pair for _, pair, _, _ in rows]
+    readers = [PORTS[i - 1]["p"] for i in route["selected"]]
+    keys = {r["key"] for r in readers if r["kind"] == "fold"}
+    paths = [a for a in CATALOG["alternatives"] if a["key"] in keys]
+    p = dict(version=1, phase=route["phase"], old=route["old"], value=route["value"], paths=paths,
+             readers=readers, guards=guards, split="half", output="phase_position_color", coverage="explicit")
+    full = dict(question=digest(dict(binding=binding, sources=sources)), catalog=CATALOG_ID,
+                program=p, route=route, methods=[], applications=[],
+                sources=sorted({ref for pair in sources for ref in pair.values()}))
+    path_id = wire_hash(full)
+    del full["program"]
+    core = dict(binding=binding, program=p, interface="before_to_phase_writes", lowering="group_scatter_1")
+    expected = dict(**core, sources=sources, path=dict(definition=path_id, **full),
+                    definition=digest(dict(**core, path=path_id)))
+    require(canonical(image) == canonical(expected) and binding["command"] == list(command),
+            "Changed program or training path")
+
+
+def emitted_rows(frame, phase_index, entries):
+    options = defaultdict(lambda: defaultdict(set))
+    for p in entries:
+        for x, y, proof in p["cells"]:
+            options[x, y][p["value"]].add(f"{p['definition']}/{proof}")
+    conflicts, writes, proofs = [], [], []
+    for (x, y), values in sorted(options.items()):
+        if len(values) != 1:
+            alternatives = [dict(value=v, proof=sorted(refs)) for v, refs in sorted(values.items())]
+            conflicts.append(dict(point=[x, y], options=alternatives))
+            continue
+        value, refs = next(iter(values.items()))
+        writes.append([x, y, frame[y][x], value])
+        if not proofs or proofs[-1]["proof"] != sorted(refs):
+            proofs.append(dict(first=[x, y], proof=sorted(refs)))
+    return dict(phase=phase(phase_index), closed=True, full=len(writes) == len(frame) * len(frame[0]),
+                writes=writes, holds=[], conflicts=conflicts, proofs=proofs)
+
+
+def interpret(images, admitted, command, previous):
+    event, prior = previous
+    frame = prior["frame"][-1]
+    pixels = bytes(frame[y][x] for x, y in points(frame))
+    scope = dict(before=event["event_id"], cutoff=event["sequence"], source=event["response_blob"],
+                 command=list(command), extent=[len(frame), len(frame[0])], frame=sha256(pixels).hexdigest(),
+                 purpose="public_phase", version=1)
+    parts, by_phase = [], defaultdict(list)
+    for definition, image in sorted(images.items()):
+        p = image["program"]
+        sites, vectors = columns(frame, p["old"], p["readers"])
+        guards = {tuple(g["g"]): i for i, g in enumerate(p["guards"], 1)}
+        cells = [[x, y, guards[v]] for (x, y), v in zip(sites, vectors, strict=True) if v in guards]
+        result = dict(definition=definition, admission=admitted.get(definition, {}).get("id"),
+                      phase=p["phase"], old=p["old"], value=p["value"], cells=cells, filtered=len(sites),
+                      projected=len(sites) * len(p["readers"]),
+                      updates=len(sites) * sum(r["kind"] == "fold" for r in p["readers"]))
+        parts.append(result)
+        by_phase[p["phase"]["index"]].append(result)
+    relations = [emitted_rows(frame, i, by_phase[i]) for i in sorted(by_phase)]
+    base = dict(scope=scope, end_count=None, relations=relations, trace=dict(parts=parts))
+    return dict(**base, seal=digest(base))
+
+
+def verify_service(decision, prediction, contract, check):
+    probe = contract["effect_probe"]
+    reading = check["effect_invention"]
+    candidate = next(c for c in decision["effect_invention"]["menu"]["calls"] if c["proposed"]
+                     and c["command"] == probe["command"])
+    require(candidate["response"]["seal"] == probe["seal"] == reading["seal"]
+            and contract["source"] == "effect_discrimination" and not contract["queries"]
+            and contract["reason"] == "test_generated_phase_relation"
+            and set(probe["reads"]) <= set(prediction["event_reads"])
+            and prediction["predicted_values"]["question-" + contract["question"]] == contract,
+            "Unbound generated relation service")
+    closed = {p["definition"] for p in reading["parts"] if p["status"] in ("supported", "refuted")}
+    return (("resolved", "phase_relation_observed") if set(probe["definitions"]) <= closed else
+            ("pending", "phase_relation_unreadable"))
+
+
+class InventionAudit:
+    def __init__(self):
+        self.counts = Counter()
+        self.generated = {}
+        self.reset()
+
+    def reset(self):
+        self.history = []
+        self.groups = {}
+        self.live = {}
+        self.admitted = {}
+
+    def prepare(self, decision, command, previous, frozen, arbitration=None):
+        menu = decision["menu"]
+        legal = sorted(set(previous[1]["available_actions"]) & set(range(1, 7)))
+        commands = list(map(tuple, menu["commands"]))
+        require(menu["legal"] == legal and commands == sorted(set(commands)) and
+                all(len(k) == 3 and k[0] in legal and
+                    ((k[0] == 6 and 0 <= k[1] < 64 and 0 <= k[2] < 64) or k[0] != 6 and k[1:] == (-1, -1))
+                    for k in commands), "Invalid prospective menu")
+        allowed = set(commands) | {(k, -1, -1) for k in legal if k != 6}
+        relevant, excluded = defaultdict(dict), []
+        frame = previous[1]["frame"][-1]
+        for definition, image in sorted(self.live.items()):
+            b = image["binding"]
+            key = tuple(b["command"])
+            if key[0] not in legal:
+                reason = "unavailable"
+            elif key not in allowed:
+                reason = "unbound_menu_position"
+            elif b["extent"] != [len(frame), len(frame[0])]:
+                reason = "extent"
+            else:
+                relevant[key][definition] = image
+                continue
+            excluded.append(dict(definition=definition, reason=reason))
+        calls, offers, selected = [], [], None
+        experiment = menu.get("experiment", True)
+        require(type(experiment) is bool, "Bad experiment authorization")
+        if not frozen:
+            for key, images in sorted(relevant.items()):
+                response = interpret(images, self.admitted, key, previous)
+                defs = [p["definition"] for p in response["trace"]["parts"] if p["admission"] and p["cells"]]
+                proposed = bool(experiment and defs and key in commands
+                                and all(not r["conflicts"] for r in response["relations"]))
+                calls.append(dict(command=list(key), response=response, proposed=proposed))
+                if proposed:
+                    refs = {s for d in defs for s in images[d]["path"]["sources"]}
+                    refs |= {self.admitted[d][s] for d in defs for s in ("before", "event")}
+                    offers.append(dict(before=previous[0]["event_id"], command=list(key), seal=response["seal"],
+                                       definitions=defs, reads=sorted(refs)))
+                if key == command:
+                    selected = response
+        require(canonical(calls) == canonical(menu["calls"]) and menu["excluded"] == excluded,
+                "Omitted or altered generated relation")
+        self.counts["proposed"] += len(offers)
+        participation = "same_command" if selected else "no_method"
+        if arbitration is not None:
+            actual = [c for c in arbitration["candidates"] if "effect_probe" in c]
+            require(all(c["control"] is False and c["reason"] == "test_generated_phase_relation" for c in actual)
+                    and sorted((c["effect_probe"] for c in actual), key=digest) == sorted(offers, key=digest),
+                    "Phase proposals did not enter arbitration")
+            if any(c["question"] in arbitration["served"] for c in actual):
+                participation = ("primary_experiment" if "effect_probe" in arbitration["choice"] else "shared_experiment")
+        require(decision["command"] == list(command) and decision["participation"] == participation,
+                "Wrong dispatch attribution")
+        self.counts[participation] += 1
+        return selected
+
+    def judge(self, selected, event, frame, frames, boundary):
+        if not selected:
+            return dict(parts=[], seal=None, judgment=None)
+        graded, changes = grade(frame, selected["relations"], frames, boundary, None, False)
+        graded.update(seal=selected["seal"], event=event["event_id"])
+        parts = []
+        for part in selected["trace"]["parts"]:
+            index = part["phase"]["index"]
+            i = len(frames) - 1 if index is None else index
+            wrong = []
+            if boundary != "continuous" or i < len(frames) and changes[i] is None:
+                status = "unreadable"
+            elif i >= len(frames):
+                status = "refuted"
+            elif not part["cells"]:
+                status = "no_targets"
+            else:
+                wrong = [[x, y] for x, y, _ in part["cells"] if frames[i][y][x] != part["value"]]
+                status = "refuted" if wrong else "supported"
+            parts.append(dict(definition=part["definition"], status=status, wrong=wrong))
+        for v in graded["verdicts"]:
+            if v["score"] is None:
+                continue
+            self.counts["predicted"] += v["score"]["predicted"]
+            self.counts["correct"] += v["score"]["correct"]
+            for k in ("extra", "wrong"):
+                self.counts[k] += len(v["score"][k])
+        return dict(parts=parts, seal=selected["seal"], judgment=graded)
+
+    def graduate(self, event, parts):
+        decisions = []
+        for result in parts:
+            definition = result["definition"]
+            image = self.live[definition]
+            outcome = result["status"]
+            decision = dict(definition=definition)
+            if outcome == "refuted" or (outcome == "no_targets" and definition not in self.admitted):
+                del self.live[definition]
+                self.admitted.pop(definition, None)
+            if outcome == "supported":
+                target = event["event_id"]
+                before = event["before_ref"]
+                group = self.groups[target]
+                origins = {self.groups[r["event"]] for r in image["sources"]}
+                separate = group is not None and None not in origins and group not in origins
+                if definition in self.admitted:
+                    outcome = "used"
+                elif separate and len(origins) >= 2 and before not in image["path"]["sources"]:
+                    proof = dict(definition=definition, event=target, before=before, group=group,
+                                 source_groups=sorted(origins))
+                    outcome = "admitted"
+                    decision["admission"] = self.admitted[definition] = dict(**proof, id=digest(proof))
+                elif separate and len(origins) < 2:
+                    outcome = "additional_training"
+                    del self.live[definition]
+                else:
+                    outcome = "not_independent"
+            self.counts[outcome] += 1
+            if image["program"]["paths"]:
+                self.counts["recursive_" + outcome] += 1
+            decisions.append(dict(**decision, status=outcome))
+        return decisions
+
+    def validate_generation(self, generation, command):
+        rows = [t for t in self.history if t[0] == command]
+        require(generation["missing"] == [], "Missing production grammar")
+        accepted = {i["definition"]: i for i in generation["accepted"]}
+        require(len(accepted) == len(generation["accepted"]), "Duplicate program version")
+        if len(rows) < 2:
+            require(not accepted and not generation["paths"], "No grounded training yet")
+            return
+        frame = rows[-1][2]
+        binding = dict(command=list(command), extent=[len(frame), len(frame[0])], purpose="public_phase")
+        lengths = {len(t[-1]) for t in rows}
+        fixed = len(lengths) == 1
+        held = set()
+        for d, i in list(self.live.items()):
+            if i["binding"] != binding:
+                continue
+            p = i["program"]
+            index = p["phase"]["index"]
+            if fixed == (index is None):
+                del self.live[d]
+                self.admitted.pop(d, None)
+            else:
+                held.add((index, p["old"], p["value"]))
+        paths = iter(generation["paths"])
+        for index in range(lengths.pop()) if fixed else [None]:
+            frequency = Counter()
+            for _, _, frame, frames in rows:
+                final = frames[-1 if index is None else index]
+                frequency.update({(frame[y][x], final[y][x]) for x, y in points(frame)
+                                  if frame[y][x] != final[y][x]})
+            by_old = {}
+            for (old, value), count in sorted(frequency.items()):
+                if count < 2 or (index, old, value) in held:
+                    continue
+                path = next(paths, None)
+                require(path and (path["phase"], path["old"], path["value"]) == (phase(index), old, value),
+                        "Missing repeated output path")
+                if old not in by_old:
+                    by_old[old] = examples(rows, index, old)
+                image = accepted.pop(path.get("definition"), None)
+                route = image["path"]["route"] if image else path
+                require((route["phase"], route["old"], route["value"]) == (phase(index), old, value)
+                        and route["status"] == path["status"], "Different synthesis task")
+                guards = validate_route(route, *by_old[old])
+                if not guards:
+                    require(not image and path["status"] == "unconfirmed_guard", "Unsupported emitted guard")
+                    continue
+                require(image and path["status"] == "candidate", "Skipped answer")
+                check_image(image, rows, command, binding, route, guards)
+                definition = image["definition"]
+                require(definition not in self.generated, "Repeated training version")
+                self.generated[definition] = self.live[definition] = image
+                self.counts["versions"] += 1
+                self.counts["recursive_versions"] += bool(image["program"]["paths"])
+        require(next(paths, None) is None and not accepted, "Extra training or hidden rows")
+
+    def verify(self, session, decision, check, event, previous, response):
+        key = "effect_invention"
+        version = session.get(key + "_version", 0)
+        require(type(version) is int and version in (0, 1) and (key in decision) == (key in check) == bool(version),
+                "Wrong phase invention protocol")
+        if not version:
+            return
+        a, prior, frozen = event["action"], previous[1], session["frozen"]
+        command = (a["id"], a.get("x", -1), a.get("y", -1))
+        selected = self.prepare(decision[key], command, previous, frozen, decision.get("task_arbitration"))
+        frame, frames = prior["frame"][-1], response["frame"]
+        boundary = receipt_boundary(event, prior, response)
+        observed = self.judge(selected, event, frame, frames, boundary)
+        row = check[key]
+        require(canonical({k: row[k] for k in observed}) == canonical(observed), "Wrong generated relation receipt")
+        self.counts["actions"] += 1
+        if command[0] != 7:
+            aligned = boundary == "continuous"
+            for actual in frames:
+                aligned = aligned and list(map(len, actual)) == list(map(len, frame))
+                if aligned:
+                    self.counts["eligible"] += len(frame) * len(frame[0])
+                    self.counts["changed"] += sum(frame[y][x] != actual[y][x] for x, y in points(frame))
+                else:
+                    self.counts["unaligned_phases"] += 1
+        else:
+            self.counts["isolated"] += 1
+        generation = row["generation"]
+        if frozen:
+            require(generation is None, "Frozen run trained a phase program")
+            return
+        if not continuous_history(event, prior, response):
+            expected = [dict(definition=d, status="boundary") for d in sorted(self.live)]
+            require(generation == dict(decisions=expected, paths=[], accepted=[], missing=[]),
+                    "Carried a generated phase program beyond its boundary")
+            self.reset()
+            return
+        self.groups[event["event_id"]] = (check.get("repeat_confirmation") or {}).get("group")
+        expected = self.graduate(event, observed["parts"])
+        require(generation["decisions"] == expected, "Unpaid or overlapping admission")
+        self.history.append((command, dict(before=event["before_ref"], event=event["event_id"]), frame, frames))
+        self.validate_generation(generation, command)
+
+    def report(self):
+        return dict(self.counts, outside=self.counts["changed"] - self.counts["correct"] - self.counts["wrong"])
