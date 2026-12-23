@@ -390,7 +390,7 @@ function verify_member_index(index,history)
     end
     for (id,entry) in index.owners
         get(entry.origin,:kind,nothing) in (:member_cursor,:member_example,:member_retirement,:member_area,:member_method,
-            :frontier_cursor,:frontier_example,:frontier_refutation) || continue
+            :frontier_cursor,:frontier_example,:frontier_refutation,:exact_response_sample,:exact_response_cursor) || continue
         id in required || error("Injected member evidence in restored knowledge")
     end
     return nothing

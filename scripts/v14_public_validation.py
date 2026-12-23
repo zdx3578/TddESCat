@@ -13228,6 +13228,8 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
     ledger_events = {}
     from scripts.v21_scoped_claims import ScopedAudit, checked_dispatch_uses
     from scripts.v21_unclaimed import ObservationAudit
+    from scripts.v21_exact_responses import ExactAudit, check_response_budget
+    exact_audit = ExactAudit()
     observation_audit = ObservationAudit()
     lift_cursors = {}
     scoped_audit = ScopedAudit()
@@ -13288,6 +13290,7 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
         from scripts.v21_member_concepts import check_method_budget
         check_guard_budget(runtime_options, closure_session)
         check_method_budget(runtime_options, closure_session)
+        check_response_budget(runtime_options, closure_session)
         check_origin_pricing(runtime_options, closure_session)
         from scripts.v21_metered_motion import check_motion_exclusion
         check_motion_exclusion(runtime_options, closure_session)
@@ -13833,6 +13836,7 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
             from scripts.v21_phase_partitions import checked_partitions
             partitions.extend(checked_partitions(closure_session, decision, event, prior, response, check))
             observation_audit.verify(closure_session, decision, prediction, check, event, prior, response)
+            exact_audit.verify(closure_session, decision, prediction, check, event, prior, response)
             role_programs.observe(event, check)
             if closure_session.get("cognitive_closure_version", 0) >= 29 or any(
                     k in check for k in ("control_qualification", "control_qualifications")):
@@ -14819,6 +14823,7 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
         **({"command_domains": command_domains.report(len(paths)-reset_count)} if command_domains is not None else {}),
         **({"phase_partitions": partitions} if closure_session.get("phase_partition_version", 0) else {}),
         **({"unclaimed": dict(observation_audit.stats)} if closure_session.get("unclaimed_version", 0) else {}),
+        **({"exact_responses": exact_audit.summary()} if closure_session.get("exact_response_version") else {}),
         **({"role_frontiers": dict(observation_audit.frontiers.stats)}
            if closure_session.get("unclaimed_version", 0) >= 9 else {}),
         **({"member_concepts": dict(observation_audit.members.stats)}
@@ -15153,6 +15158,8 @@ def summarize_capture(root, identity, result, public, audited):
         summary["receipt_guards"] = audited["receipt_guards"]
     if "motion_priority" in audited:
         summary["motion_priority"] = audited["motion_priority"]
+    if "exact_responses" in audited:
+        summary["exact_responses"] = audited["exact_responses"]
     if "role_frontiers" in audited:
         summary["role_frontiers"] = audited["role_frontiers"]
     if "member_concepts" in audited:

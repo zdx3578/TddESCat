@@ -35,7 +35,7 @@ using ..TddESCat: ENDPOINT_HISTORY_VERSION, PREFIX_HISTORY_VERSION, register_cli
     experiment_entry, experiment_event, failure_retry!, family_control, finalize_learning!, finish_startup!,
     frame_key, freeze_circuit_prediction, freeze_construction_use_lineage, freeze_control_use,
     CONFIRMATION_SOURCE_VERSION, SCOPED_USE_VERSION, freeze_scoped_uses, attach_scoped_history!,
-    UNCLAIMED_VERSION, pending_observations, member_forecast, member_reads, frontier_forecast, frontier_reads,
+    UNCLAIMED_VERSION, pending_observations, member_forecast, member_reads, frontier_forecast, frontier_reads, freeze_exact_response,
     freeze_control_uses, freeze_spatial_replications!, freeze_effect_choice_adoptions, freeze_effect_values!, freeze_history_prediction,
     freeze_parent_predictions, freeze_policy_inputs, freeze_prefix_responses, freeze_program_probe,
     freeze_action_opportunities, freeze_question_contracts, freeze_residual_omissions, frontier_preparation, frontier_preparation_reads,
@@ -1533,6 +1533,11 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
                 revise=member_version>=6,reuse=member_version>=7)
         end
         isnothing(members) || (decision_record["member_forecast"]=members)
+        response_circuit=if get(session_contract,"exact_response_version",0)==1
+            freeze_exact_response(knowledge.dependencies,obs,rec.before_ref,item.action;
+                parts=last(knowledge.receipt.frames))
+        end
+        isnothing(response_circuit) || (decision_record["exact_response"]=response_circuit.prediction)
         if observe_omissions && member_version>=9
             fronts=frontier_forecast(knowledge.dependencies,obs,rec.before_ref,item.action;
                 isolated=haskey(decision_record,"isolated_probe"))
@@ -1597,6 +1602,10 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
             for row in get(decision_record,"effect_choice_rechecks",())
                 revisions=hasproperty(row,:use) ? get(row.use,:recomputations,()) : (get(row,:recomputation,nothing),)
                 union!(prediction.payload["event_reads"],(r.event for r in revisions if !isnothing(r)))
+            end
+            if !isnothing(response_circuit)
+                prediction.payload["predicted_values"]["exact_response"]=response_circuit.prediction
+                union!(prediction.payload["event_reads"],response_circuit.reads)
             end
             if haskey(decision_record,"frontier_forecast")
                 fronts=decision_record["frontier_forecast"]

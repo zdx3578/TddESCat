@@ -1630,6 +1630,10 @@ function cognitive_run_protocol(session,frozen)
             probe===TIMING_PROBE_VERSION && timing===1 && !frozen) || error("Invalid timing probe protocol")
         fields=merge(fields,(timing_probe_version=probe,))
     end
+    exact=get(session,"exact_response_version",0)
+    exact===0 || (exact===EXACT_RESPONSE_VERSION && !frozen && paid===PAID_CHECK_VERSION &&
+        get(session,"unclaimed_version",0)>=9) || error("Invalid exact response protocol")
+    exact>0 && (fields=merge(fields,(exact_response_version=exact,)))
     guard=get(session,"receipt_guard_version",0)
     guard===0 || (guard===RECEIPT_GUARD_VERSION && reader==1 && !frozen) || error("Unknown receipt guard solver")
     guard>0 && (fields=merge(fields,(receipt_guard_version=guard,)))
@@ -1719,6 +1723,9 @@ function recover_session_watermarks!(store,sources,config,session,frozen)
     state,jobs,ticket = run.state,run.jobs,run.ticket
     work = get(run,:intervention,nothing)
     protocol=checked_recovery_protocol(session,run,frozen)
+    !haskey(session,"exact_response_version") ||
+        session["exact_response_version"]===exact_response_version(config,frozen) ||
+        error("Changed response circuit budget")
     !haskey(session,"receipt_guard_version") ||
         session["receipt_guard_version"]===receipt_guard_version(config,frozen) ||
         error("Changed receipt guard budget")
@@ -1731,9 +1738,12 @@ function recover_session_watermarks!(store,sources,config,session,frozen)
     entry = only(s for s in sources if s.event["event_id"] == saved.manifest["event"])
     if get(protocol,:scoped_use_version,0)>=2
         verify_scoped_prefix(store,state,sources,entry.event["sequence"];frozen,version=protocol.scoped_use_version,
-            application_version=get(protocol,:motion_application_version,0),paid_version=get(protocol,:paid_check_version,0))
+            application_version=get(protocol,:motion_application_version,0),paid_version=get(protocol,:paid_check_version,0),
+            exact_version=get(protocol,:exact_response_version,0))
         if !isnothing(ticket) && ticket.kind!=:reset
             record=ticket.decision_record
+            get(record,"exact_response_version",0)===get(protocol,:exact_response_version,0) ||
+                error("Missing response circuit ticket")
             get(record,"paid_check_version",0)===get(protocol,:paid_check_version,0) ||
                 error("Missing payment ticket")
             get(record,"scoped_use_version",0)==protocol.scoped_use_version || error("Missing scoped ticket")

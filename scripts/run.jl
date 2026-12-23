@@ -101,6 +101,8 @@ function resume_session(config,public_dir)
             error("Cannot resume a different permutation planner")
         get(session,"slot_probe_version",nothing)===TddESCat.SLOT_PROBE_VERSION ||
             error("Cannot resume a different slot probe protocol")
+        get(session,"exact_response_version",nothing)===TddESCat.exact_response_version(config,session["frozen"]) ||
+            error("Changed response circuit budget")
         get(session,"receipt_guard_version",nothing)===TddESCat.receipt_guard_version(config,session["frozen"]) ||
             error("Receipt guard solver changed")
         get(session,"reader_derivation_version",session["receipt_guard_version"])===session["receipt_guard_version"] ||
@@ -223,6 +225,7 @@ function capture(config, public_dir; supervised=false, collect_only=false)
                 "method_pair_version"=>TddESCat.METHOD_PAIR_VERSION,
                 "method_factor_version"=>TddESCat.METHOD_FACTOR_VERSION,
                 "cover_reader_version"=>TddESCat.COVER_READER_VERSION,
+                "exact_response_version"=>TddESCat.exact_response_version(config,frozen),
                 "receipt_guard_version"=>TddESCat.receipt_guard_version(config,frozen),
                 "reader_derivation_version"=>TddESCat.receipt_guard_version(config,frozen),
                 "generator_lineage_version"=>TddESCat.GENERATOR_LINEAGE_VERSION,

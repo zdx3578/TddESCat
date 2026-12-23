@@ -224,7 +224,7 @@ function receipt_dispatch_inputs(record, content, before, prediction, choice)
                  "history_prediction", "context_coverage", "click_binding_domain", "public_relation_task", "adopted_proofs",
                  "control_experiment_sources", "effect_choice_rechecks", "effect_control_alternatives",
                  "effect_control_primary", "window_preservation", "window_construction_request", "visual_preparation", "construction_use_lineage", "scoped_uses", "scoped_history",
-                 "abstract_query_obligations", "discovery_obligations", "discovery_offers", "query_batch", "receipt_dimensions", "response_operator", "timing_effects", "timing_experiment", "operator_judgment", "regulation_research", "observation_forecast", "member_forecast", "frontier_forecast", "motion_priority", "isolated_probe")
+                 "abstract_query_obligations", "discovery_obligations", "discovery_offers", "query_batch", "receipt_dimensions", "response_operator", "timing_effects", "timing_experiment", "operator_judgment", "regulation_research", "observation_forecast", "member_forecast", "frontier_forecast", "exact_response", "motion_priority", "isolated_probe")
     compact = content isa AbstractString
     chosen=(;choice.action,choice.source,choice.question,choice.control)
     hasproperty(choice,:receipt_goal) && (chosen=merge(chosen,(;choice.receipt_goal)))
@@ -1563,6 +1563,11 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
                 isolated=haskey(decision_record,"isolated_probe"),parts=last(before_regions.frames),
                 revise=get(decision_record,"unclaimed_version",0)>=6,
                 reuse=get(decision_record,"unclaimed_version",0)>=7)
+            if get(decision_record,"exact_response_version",0)==1
+                check_record["exact_response"]=settle_exact_response!(knowledge.dependencies,obs,resulting.observation,
+                    event,confirmations.seen,get(decision_record,"exact_response",nothing);
+                    isolated=haskey(decision_record,"isolated_probe"),parts=last(before_regions.frames))
+            end
             if decision_record["unclaimed_version"]>=9
                 check_record["role_frontiers"]=settle_frontiers!(knowledge.dependencies,obs,resulting.observation,
                     event,confirmations.seen,get(decision_record,"frontier_forecast",nothing);
@@ -1930,7 +1935,7 @@ const DISPATCH_SELECTORS=(
     "spatial_replication_version","control_object_proof_version","history_input_carrier_version",
     "history_projection_version","receipt_endpoint_reuse_version","dispatch_registration_version","dispatch_inventory_version","metered_motion_version",
     "goal_probability_version","motion_experiment_version","source_route_version","regulation_experiment_version")
-const LEARNING_SELECTORS=("receipt_guard_version","motion_application_version","motion_priority_version","unclaimed_version","phase_partition_version","recursive_discovery_version","control_components_version",
+const LEARNING_SELECTORS=("exact_response_version","receipt_guard_version","motion_application_version","motion_priority_version","unclaimed_version","phase_partition_version","recursive_discovery_version","control_components_version",
     "coverage_predecessor_version","action_domain_coverage_version","family_audit_version")
 
 function register_dispatch!(record,session,frozen;unfinished=nothing)
@@ -2082,6 +2087,7 @@ function check_dispatch_permissions(index,ticket,action,before;obs=nothing,known
     get(record,"unclaimed_version",0)>=4 && check_role_permissions(index,arbitration.contracts)
     check_motion_priority(index,record,withhold_priority)
     check_member_permissions(index,record,action,before;obs,known)
+    check_exact_permissions(index,obs,before,action,record)
     return nothing
 end
 

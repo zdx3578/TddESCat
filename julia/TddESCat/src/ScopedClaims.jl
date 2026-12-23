@@ -462,7 +462,7 @@ function check_scoped_dispatch(record,ticket)
     version=get(record,"scoped_use_version",0)
     version isa Int && version in 0:SCOPED_USE_VERSION &&
         get(ticket,"scoped_use_version",0)===version || error("Scoped dispatch protocol changed")
-    for key in ("scoped_uses","scoped_history","construction_use_lineage","observation_forecast","member_forecast","frontier_forecast","unclaimed_version")
+    for key in ("scoped_uses","scoped_history","construction_use_lineage","observation_forecast","member_forecast","frontier_forecast","unclaimed_version","exact_response","exact_response_version")
         key=="construction_use_lineage" && version==0 && continue
         haskey(record,key)==haskey(ticket,key) || error("Lost frozen field $key")
         haskey(ticket,key) || continue
@@ -473,7 +473,7 @@ function check_scoped_dispatch(record,ticket)
     return version
 end
 
-function verify_scoped_prefix(store,state,sources,through;frozen,version=nothing,application_version=0,paid_version=0)
+function verify_scoped_prefix(store,state,sources,through;frozen,version=nothing,application_version=0,paid_version=0,exact_version=0)
     index=state.knowledge.dependencies
     events=Set{String}()
     expected=Set{String}()
@@ -512,6 +512,14 @@ function verify_scoped_prefix(store,state,sources,through;frozen,version=nothing
             verify_payment(paths.seal,event,event["dispatch"]["decision_sha256"],content_hash_file(check_path))
         end
         recorded=read_json(check_path)
+        get(decision,"exact_response_version",0)===exact_version || error("Changed response circuit contract")
+        if exact_version==0
+            !haskey(decision,"exact_response") && !haskey(recorded,"exact_response") ||
+                error("Unversioned response circuit")
+        else
+            !frozen && exact_version===EXACT_RESPONSE_VERSION && get(decision,"unclaimed_version",0)>=9 ||
+                error("Missing response circuit ledger")
+        end
         check=recorded["scoped_settlement"]
         closure=state.intervention_closure
         final=get(closure.verdicts,ref,nothing)
@@ -534,6 +542,7 @@ function verify_scoped_prefix(store,state,sources,through;frozen,version=nothing
             if get(decision,"unclaimed_version",0)>=5
                 isnothing(members) && (members=member_history())
                 verify_member_record!(members,prior.observation,row.observation,event,decision,recorded)
+                exact_version==0 || verify_exact_record!(members,prior.observation,row.observation,event,decision,recorded)
             elseif haskey(decision,"member_forecast") || haskey(recorded,"member_concepts")
                 error("Unversioned member claims in restored record")
             end
