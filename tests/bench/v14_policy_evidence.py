@@ -67,7 +67,7 @@ def previous_command(observation):
 
 def policy_history_in_scope(proof,command):
     return (not proof or proof["version"]==1 or
-            proof["version"] in (2,3) and (proof["history"] is None or command in proof["history"]["domain"]))
+            proof["version"] in (2,3,4) and (proof["history"] is None or command in proof["history"]["domain"]))
 
 
 def guard_value(layout,observation,memberships,*,consumed=False):
@@ -114,6 +114,8 @@ def guard_value(layout,observation,memberships,*,consumed=False):
 def activation_refs(public,sequence):
     from tests.bench.v14_program_process import read, verify
     policies=defaultdict(list)
+    session=public/"learning/session.json"
+    grouped=session.is_file() and read(session).get("policy_evidence_version")==1
     for path in sorted((public/"learning").glob("job-*/policy-publication.json")):
         activated=read(path)
         if not activated.get("policies"):
@@ -143,7 +145,12 @@ def activation_refs(public,sequence):
             if episodes:
                 for node in nodes(body["tree"]):
                     layout=node.get("layout") or {}
-                    if "determinacy" in layout:
+                    if grouped and node["kind"]=="RelationTest" and "partition" not in layout.get("determinacy",layout):
+                        raise ValueError("A strategy omitted its confirmation partition")
+                    if "partition" in layout:
+                        from scripts.v21_policy_sources import check_policy_source_result
+                        check_policy_source_result(public,sequence,p["available_after"],layout,training=p["training"])
+                    elif "determinacy" in layout:
                         from tests.bench.v14_construction_process import checked_policy_determinacy
                         checked_policy_determinacy(public,sequence,p["available_after"],layout,training=p["training"])
                     elif any(a["kind"]=="previous_command" for a in layout.get("atoms",{}).values()):
@@ -202,7 +209,8 @@ def inspect_programs(public,sequence,state):
             contract=decision.get("public_relation_task") or {}
             if contract.get("action")==event["action"] and contract["action"]["id"] in before["available_actions"]:
                 state.record("P36","step_control",proof)
-            for context,branches in ((before,selected.get("branches",())),(observation,feedback.get("branches",()))):
+            for observed,context,branches in ((event["before_ref"],before,selected.get("branches",())),
+                                              (ref,observation,feedback.get("branches",()))):
                 for choice in branches:
                     kind={"branch":"RelationBranch","repeat":"RelationRepeat"}.get(choice["control"])
                     if not kind:
@@ -210,10 +218,18 @@ def inspect_programs(public,sequence,state):
                     candidates=[n for n in all_nodes if n["kind"]==kind and
                              (not choice.get("guard_ref") or semantic_digest(n["children"][0])==choice["guard_ref"])]
                     layouts={key(n["children"][0]["layout"]):n["children"][0]["layout"] for n in candidates}
+                    grouped=decision.get("policy_evidence_version")==1
+                    if grouped:
+                        verify(len(layouts)==1 and choice.get("guard_ref") and choice.get("source"),
+                               "Branch lacks a unique guard or new source")
                     if len(layouts)!=1:
                         continue
                     layout=next(iter(layouts.values()))
-                    truth=guard_value(layout,context,None,consumed=True)
+                    if grouped:
+                        from scripts.v21_policy_sources import check_policy_branch
+                        truth=check_policy_branch(public,sequence,observed,layout,choice,p["definition"])
+                    else:
+                        truth=guard_value(layout,context,None,consumed=True)
                     if truth is None:
                         continue
                     verify(truth==choice["outcome"],"Original public guard disagrees with actual branch selection")

@@ -89,10 +89,11 @@ function policy_atom_value(scene,atom)
 end
 
 include("PolicyProjections.jl")
+include("PolicyEvidence.jl")
 
 function policy_guard_value(layout,scene)
     proof = get(layout,"determinacy",nothing)
-    if !isnothing(proof) && proof["version"] in (2,3) && !isnothing(proof["history"])
+    if !isnothing(proof) && proof["version"] in (2,3,4) && !isnothing(proof["history"])
         # Otherwise a novel command aliases the all-false class of the
         # retained one-hot columns, which may carry a definite answer.
         command = policy_command(scene)
@@ -137,7 +138,10 @@ function typed_policy_guard(worker,positives,negatives,snapshot)
     if grounded
         held[1].event!=held[2].event && all(e->all(h->e.event!=h.event,held),examples) || return nothing
     end
-    positive_count = length(positives)-1
+    return fit_policy_guard(worker,examples,length(positives)-1,held,Bool[true,false],snapshot,grounded,nothing)
+end
+
+function fit_policy_guard(worker,examples,positive_count,held,expected,snapshot,grounded,partition)
     atoms = reduce(merge,policy_atom_definitions.(examples))
     # Full commands are read only after the original vocabulary is refuted.
     filter!(p->last(p).kind!="previous_command",atoms)
@@ -153,11 +157,19 @@ function typed_policy_guard(worker,positives,negatives,snapshot)
     proof = Dict{String,Any}("version"=>3,"domain"=>"observed_policy_rows","initial"=>initial,"history"=>nothing,
         "projection"=>nothing,
         "refined"=>nothing,"rewrite"=>nothing,"held_out"=>grounded ? source.(held) : nothing)
+    if !isnothing(partition)
+        proof["version"]=4
+        proof["partition"]=partition
+    end
     function reject(reason;guard=nothing,reads=nothing)
         if grounded && !isnothing(OPERATION_RECEIPTS[])
             body = (;incidence,determinacy=proof,guard,atoms=reads)
-            record_operation!("policy_determinacy",reason,()->bounded_wire_size(body)) do
-                body
+            if isnothing(partition)
+                record_operation!("policy_determinacy",reason,()->bounded_wire_size(body)) do
+                    body
+                end
+            else
+                policy_source_receipt("policy_determinacy",reason,body)
             end
         end
         return nothing
@@ -206,8 +218,15 @@ function typed_policy_guard(worker,positives,negatives,snapshot)
         "atoms"=>parse_json(JSON.json(reads)),"synthesis"=>"cvc5","validation"=>"held_out",
         "determinacy"=>parse_json(JSON.json(proof)))
     grounded && (layout["incidence"]=parse_json(JSON.json(incidence)))
-    policy_guard_value(layout,last(positives)) === true &&
-        policy_guard_value(layout,last(negatives)) === false || return reject("held_out_failed";guard,reads)
+    if isnothing(partition)
+        all(i->policy_guard_value(layout,held[i])===expected[i],eachindex(held)) ||
+            return reject("held_out_failed";guard,reads)
+    else
+        validation=policy_held_assessment(layout,held,expected)
+        proof["held_assessment"]=validation
+        layout["determinacy"]["held_assessment"]=parse_json(JSON.json(validation))
+        validation.status==:verified || return reject(string(validation.status);guard,reads)
+    end
     return layout
 end
 

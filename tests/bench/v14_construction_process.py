@@ -270,19 +270,29 @@ def checked_policy_determinacy(public,sequence,cutoff,layout,*,training=None,rej
     from tests.bench.v14_policy_evidence import checked_view_conflict,logic,previous_command
     rec,proof=layout["incidence"],layout["determinacy"]
     version=proof["version"]
-    if (type(version) is not int or version not in (1,2,3) or proof["domain"]!="observed_policy_rows"
-            or (version>=2)!=("history" in proof) or (version==3)!=("projection" in proof)):
+    if (type(version) is not int or version not in (1,2,3,4) or proof["domain"]!="observed_policy_rows"
+            or (version>=2)!=("history" in proof) or (version>=3)!=("projection" in proof)
+            or (version==4)!=("partition" in proof)):
         raise ValueError("Unsupported policy determination scope")
     train=[op["event"] for op in rec["operands"]]
     held=[op["event"] for op in proof["held_out"]]
     if rejected is None and not set(train+held)<=set(training):
         raise ValueError("A policy omitted dependencies of its training or held-out guard reads")
-    if (len(held)!=2 or len(set(held))!=2 or set(train)&set(held) or
+    expected=(True,False)
+    if version==4:
+        from scripts.v21_policy_sources import check_partition
+        fit,withheld=check_partition(public,sequence,cutoff,proof["partition"],training=training)
+        if (not fit or [r["event"] for r in fit]!=train or [r["event"] for r in withheld]!=held):
+            raise ValueError("A guard changed its training or held-out sources")
+        expected=tuple(r["positive"] for r in withheld)
+    if ((version<4 and len(held)!=2) or len(set(held[:2]))!=2 or set(train)&set(held) or
             any(e not in sequence or sequence[e]>sequence[cutoff] for e in train+held)):
         raise ValueError("Policy training and held-out sources overlap or lie outside the available prefix")
     events={e:load(public/"events"/(e+".json")) for e in set(train+held)}
     raw_policy_view(public,events,rec)
     rows,answers,defs=policy_training_columns(rec)
+    if version==4 and answers!=[r["positive"] for r in fit]:
+        raise ValueError("Policy labels differ from the source partition")
     first,refined,rewrite=proof["initial"],proof["refined"],proof["rewrite"]
     history=proof.get("history")
     if proof.get("projection") is not None and (
@@ -319,7 +329,7 @@ def checked_policy_determinacy(public,sequence,cutoff,layout,*,training=None,rej
             raise ValueError("A refined policy still has an observed counterexample")
     elif refined is not None:
         raise ValueError("Policy expanded its vocabulary without a counterexample")
-    if version==3:
+    if version>=3:
         from scripts.v21_policy_projection import checked_policy_projection
         grammar=checked_policy_projection(proof["projection"],rows,answers,defs,rec["operands"])
     if rejected in ("no_solution","synthesis_pending") and rewrite is None:
@@ -334,7 +344,7 @@ def checked_policy_determinacy(public,sequence,cutoff,layout,*,training=None,rej
     names=[f"atom_{i}" for i in range(1,len(defs)+1)]
     vocab=dict(zip(names,defs,strict=True))
     used=reads(layout["guard"])
-    if version==3 and not used<=grammar:
+    if version>=3 and not used<=grammar:
         raise ValueError("Guard used a deferred policy input")
     if layout["atoms"]!={k:vocab[k] for k in used}:
         raise ValueError("Published guard reads differ from the original policy vocabulary")
@@ -346,18 +356,22 @@ def checked_policy_determinacy(public,sequence,cutoff,layout,*,training=None,rej
         return
     if wrong or rewrite["status"]!="verified":
         raise ValueError("Guard rewrite differs on the frozen finite domain")
-    for op,y in zip(proof["held_out"],(True,False),strict=True):
-        if history is not None and previous_command(public_response(public,events[op["event"]])) not in history["domain"]:
-            if rejected=="held_out_failed":
-                return
-            raise ValueError("Held-out policy command is outside its training domain")
+    outcomes=[]
+    for op,y in zip(proof["held_out"],expected,strict=True):
+        if history is not None:
+            command=previous_command(public_response(public,events[op["event"]]))
+            if command not in history["domain"]:
+                outcomes.append("unreadable_command" if command is None else "unseen_command")
+                continue
         value=policy_atom_reader(public,events,op)
-        if logic(layout["guard"],{k:value(a) for k,a in layout["atoms"].items()}) is not y:
-            if rejected=="held_out_failed":
-                return
-            raise ValueError("Policy guard fails on original held-out operands")
-    if rejected is not None:
-        raise ValueError("Unexplained guard rejection")
+        actual=logic(layout["guard"],{k:value(a) for k,a in layout["atoms"].items()})
+        outcomes.append("unknown" if actual is None else "matched" if actual is y else "contradicted")
+    status=("verified" if set(outcomes)=={"matched"} else
+            "held_out_failed" if version<4 or "contradicted" in outcomes else "held_out_unreadable")
+    if version==4 and proof["held_assessment"]!=dict(status=status,outcomes=outcomes):
+        raise ValueError("Changed held-out branch assessment")
+    if rejected!=(None if status=="verified" else status):
+        raise ValueError("Unexplained held-out guard decision")
 
 
 def count_guard_pattern(counts, positive, negative):
@@ -723,7 +737,7 @@ def checked_guard_omissions(packet,candidate,omissions,receipt,*,cover=None,tran
 
 
 def guard_reader(public,events,*,source=None):
-    from scripts.v14_public_validation import (read_open_effect_value, transition_condition_effect, transition_condition_history,
+    from scripts.v14_public_validation import (transition_condition_history,
         transition_condition_scene, transition_condition_truth)
 
     from tests.bench.v21_contrast_dimensions import episode_commands, ground_contrast
@@ -932,7 +946,8 @@ def guard_evidence(public,events,*,source=None):
                     raise ValueError("Declared counterexample belongs to a different action")
                 raw_outputs[i+1]=raw(eid)["frame"][-1][y][x]!=raw(events[eid]["before_ref"])["frame"][-1][y][x]
             elif isinstance(role,dict) and role["before"]==events[eid]["before_ref"]:
-                now=raw(eid)["frame"][-1]
+                if not raw(eid)["frame"]:
+                    raise ValueError("Missing original frame for a guard output")
                 values=[]
                 for port in role["roles"]:
                     support=port["support"]

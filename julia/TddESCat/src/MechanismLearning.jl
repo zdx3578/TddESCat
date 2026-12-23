@@ -112,9 +112,13 @@ function prior_trials(config)
     pairs = Tuple[]
     trials = PublicTrial[]
     ids = Set{String}()
+    confirmation_groups=Dict{String,Union{String,Nothing}}()
     for name in readdir(directory;join=true)
         isdir(name) && realpath(name) == name && isdir(joinpath(name,"commands")) || continue
         sources = recover_run(RunStore(name);read_only=true)
+        if get(config.execution,"frozen_evaluation",false) && get(config.learning,"association",false)
+            merge!(confirmation_groups,recorded_policy_groups(RunStore(name),sources))
+        end
         replay_effects!(observations,[sources])
         history = Int[]
         previous = nothing
@@ -134,7 +138,7 @@ function prior_trials(config)
         end
     end
     isempty(trials) && error("Prior evidence contains no actionable events")
-    return (;events,pairs,trials,observations)
+    return (;events,pairs,trials,observations,confirmation_groups)
 end
 
 function initialize_trial_evidence!(knowledge,prior)

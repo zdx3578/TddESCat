@@ -2812,10 +2812,17 @@ def operation_evidence(public,state,sequence,*,original_sources=None,costs_only=
             generation[ordinal] = path.stem, op
         elif family=="compute":
             rows.append((identity,item))
-        elif family=="policy_determinacy":
+        elif family in ("policy_sources","policy_determinacy"):
             from tests.bench.v14_construction_process import checked_policy_determinacy
+            from scripts.v21_policy_sources import check_policy_source_result
             source=public if original_sources is None else original_sources[cutoff]
-            checked_policy_determinacy(source,sequence,cutoff,info,rejected=op)
+            session=source/"learning/session.json"
+            if family=="policy_sources":
+                check_policy_source_result(source,sequence,cutoff,info,rejected=op)
+            else:
+                if session.is_file() and read(session).get("policy_evidence_version")==1:
+                    verify(info["determinacy"]["version"]==4,"A rejected strategy omitted its confirmation partition")
+                checked_policy_determinacy(source,sequence,cutoff,info,rejected=op)
         elif family=="guard_generation" and (op=="search_cost" or "cost" in info):
             verify(op==("unpublished" if info["certificate"] is None else "search_cost"),
                    "Guard cost changed its completion state")

@@ -353,7 +353,7 @@ function joint_preparation_episodes(agenda,entries,trace,continuity)
     return episodes
 end
 
-function policy_episodes(agenda,entries;solver=nothing,snapshot="trajectory")
+function policy_episodes(agenda,entries;solver=nothing,snapshot="trajectory",confirmation_groups=nothing)
     trace = witnessed_relation_steps(agenda,entries)
     families = source_policy_episodes(agenda,trace)
     isempty(families) && isempty(trace.joint) && return NamedTuple[]
@@ -378,7 +378,6 @@ function policy_episodes(agenda,entries;solver=nothing,snapshot="trajectory")
             observed isa NamedTuple ? merge(observed,(;event=ref)) : (;atoms=observed,bindings=(),event=ref)
         end
     end
-    distinguish(a,b) = isnothing(solver) ? separating_feature(a,b) : typed_policy_guard(solver,a,b,snapshot)
     function include_guard_reads!(events,node)
         layout = node["layout"]
         if haskey(layout,"determinacy")
@@ -388,9 +387,14 @@ function policy_episodes(agenda,entries;solver=nothing,snapshot="trajectory")
                 union!(events,(row["event"] for row in rows))
             end
         end
+        partition=get(get(layout,"determinacy",layout),"partition",nothing)
+        if !isnothing(partition)
+            union!(events,sort!(collect(keys(partition["roots"]))))
+            union!(events,sort!(unique(collect(values(partition["roots"])))))
+        end
         foreach(child->include_guard_reads!(events,child),node["children"])
     end
-    function emit(body,members,structure)
+    function path_evidence(members)
         rows = agenda.samples[members]
         outcomes = get(trace.outcomes_after,last(members),NamedTuple[])
         evidence_only = Int[]
@@ -407,7 +411,40 @@ function policy_episodes(agenda,entries;solver=nothing,snapshot="trajectory")
         unique!(evidence_only)
         events = unique([reduce(vcat,relation_refs.(rows));reads;
             relation_ref.(agenda.samples[evidence_only]);[outcome.event for outcome in outcomes]])
-        isnothing(solver) || include_guard_reads!(events,body)
+        return (;events,evidence_only,outcomes)
+    end
+    function distinguish(positive,negative)
+        cases=[positive;negative]
+        if isnothing(confirmation_groups)
+            a,b=map(x->x.scene(),positive),map(x->x.scene(),negative)
+            return isnothing(solver) ? separating_feature(a,b) : typed_policy_guard(solver,a,b,snapshot)
+        end
+        rows=map(enumerate(cases)) do (i,c)
+            evidence=path_evidence(c.path)
+            steps=relation_ref.(agenda.samples[c.path])
+            event=c.at==0 ? agenda.samples[first(c.path)].effects.before_id : steps[c.at]
+            # Include both ends of intervening actions, controls and omission
+            # contrasts, even when a compacted program will not dispatch them.
+            reads=copy(evidence.events)
+            for index in evidence.evidence_only
+                push!(reads,agenda.samples[index].effects.before_id)
+            end
+            edges=[(;from=relation_ref(agenda.samples[a]),to=relation_ref(agenda.samples[b]),
+                    reads=sort!(unique(trace.links[(a,b)].reads)))
+                for (a,b) in zip(c.path,Iterators.drop(c.path,1)) if !isempty(trace.links[(a,b)].reads)]
+            controls=[relation_ref(agenda.samples[j]) for j in evidence.evidence_only
+                if !(first(c.path)<=j<=last(c.path))]
+            outcomes=[outcome.event for outcome in evidence.outcomes]
+            (;event,positive=i<=length(positive),steps,c.at,reads=sort!(unique!(reads)),edges,controls,outcomes)
+        end
+        split=policy_partition(rows,confirmation_groups,snapshot)
+        # Only materialize feature columns once the sources really separate.
+        scenes=split.status==:separate ? map(c->c.scene(),cases) : nothing
+        return policy_partition_guard(split,scenes,solver)
+    end
+    function emit(body,members,structure)
+        (;events,evidence_only,outcomes)=path_evidence(members)
+        (!isnothing(solver) || !isnothing(confirmation_groups)) && include_guard_reads!(events,body)
         episode = (;body,members,structure,events,evidence_only,public_outcomes=outcomes)
         # Omitting observed intervening commands makes a testable candidate.
         # Reject one whose control flow already disagrees at the earlier observation.
@@ -437,8 +474,9 @@ function policy_episodes(agenda,entries;solver=nothing,snapshot="trajectory")
             push!(get!(Vector{Vector{Int}},carries,semantic_hash(layout)),rows)
         end
         for paths in values(carries)
-            guard = distinguish([i == 1 ? before(first(rows)) : after(rows[i-1])
-                for rows in paths for i in 1:width:length(rows)], [after(last(rows)) for rows in paths])
+            guard = distinguish([(;path=rows,at=i-1,scene=()->i==1 ? before(first(rows)) : after(rows[i-1]))
+                for rows in paths for i in 1:width:length(rows)],
+                [(;path=rows,at=length(rows),scene=()->after(last(rows))) for rows in paths])
             isnothing(guard) && continue
             layout = Dict{String,Any}("observed_bound"=>maximum(length(rows) ÷ width for rows in paths))
             carried = carry(first(paths),width+1)
@@ -462,14 +500,15 @@ function policy_episodes(agenda,entries;solver=nothing,snapshot="trajectory")
         isnothing(offset) && continue
         position = offset + 1
         entry_guard = if position == 2
-            distinguish([before(first(rows)) for rows in left],[before(first(rows)) for rows in right])
+            initial(rows)=(;path=rows,at=0,scene=()->before(first(rows)))
+            distinguish(initial.(left),initial.(right))
         end
         branch = if !isnothing(entry_guard)
             policy_expr("RelationBranch",policy_expr("RelationTest";layout=entry_guard),
                 sequence_policy(trace,a),sequence_policy(trace,b))
         else
-            guard = distinguish([after_preparation(rows[position-1]) for rows in left],
-                [after_preparation(rows[position-1]) for rows in right])
+            prepared(rows)=(;path=rows,at=position-1,scene=()->after_preparation(rows[position-1]))
+            guard = distinguish(prepared.(left),prepared.(right))
             isnothing(guard) && continue
             prefix = sequence_policy(trace,a[1:position-1])
             layouts = [trace.links[(rows[position-1],rows[position])].layout for rows in (a,b)]
@@ -489,9 +528,10 @@ function policy_episodes(agenda,entries;solver=nothing,snapshot="trajectory")
     return episodes
 end
 
-function policy_corpus(agenda::RelationAgenda,entries;published=Set{String}(),solver=nothing,snapshot="trajectory")
+function policy_corpus(agenda::RelationAgenda,entries;published=Set{String}(),solver=nothing,snapshot="trajectory",
+                       confirmation_groups=nothing)
     episodes = with_policy_covers() do
-        policy_episodes(agenda,entries;solver,snapshot)
+        policy_episodes(agenda,entries;solver,snapshot,confirmation_groups)
     end
     filter!(episode->semantic_hash(episode.body) ∉ published,episodes)
     isempty(episodes) && return nothing
@@ -610,7 +650,7 @@ RelationPolicyCursor(policy) = RelationPolicyCursor(policy,
 copy_policy_cursor(cursor) = RelationPolicyCursor(cursor.policy,copy(cursor.pending),copy(cursor.observed),
     copy(cursor.outputs),copy(cursor.output_history),cursor.max_lookback,copy(cursor.loop_states),cursor.purpose,cursor.blocked)
 
-function peek_relation_instruction(cursor,scene)
+function peek_relation_instruction(cursor,scene;guard_context=nothing)
     candidate = copy_policy_cursor(cursor)
     if !isnothing(candidate.blocked)
         problem = candidate.blocked
@@ -621,11 +661,11 @@ function peek_relation_instruction(cursor,scene)
         end
         candidate.blocked = nothing
     end
-    result = next_relation_instruction!(candidate,scene)
+    result = next_relation_instruction!(candidate,scene;guard_context)
     return merge(result,(;cursor=candidate))
 end
 
-function next_relation_instruction!(cursor,scene)
+function next_relation_instruction!(cursor,scene;guard_context=nothing)
     branches = NamedTuple[]
     while !isempty(cursor.pending)
         instruction = pop!(cursor.pending)
@@ -638,18 +678,22 @@ function next_relation_instruction!(cursor,scene)
                 required_outputs=get(layout,"required_outputs",[]),preparations=get(layout,"preparations",[])))
             push!(cursor.pending,merge(instruction,(node=children[1],iteration=0)))
         elseif kind == "RelationBranch"
+            source=policy_guard_source(first(children)["layout"],cursor,guard_context)
+            isnothing(source) && return (;instruction=nothing,branches,status=:unknown_guard)
             yes = relation_predicate(first(children)["layout"],scene,cursor.outputs)
             isnothing(yes) && return (;instruction=nothing,branches,status=:unknown_guard)
-            push!(branches,(control=:branch,outcome=yes,guard_ref=semantic_hash(first(children))))
+            push!(branches,(;control=:branch,outcome=yes,guard_ref=semantic_hash(first(children)),source...))
             shared = haskey(layout,"shared_by_branch") ?
                 layout["shared_by_branch"][yes ? 1 : 2] : instruction.shared
             outputs = haskey(layout,"outputs_by_branch") ?
                 layout["outputs_by_branch"][yes ? 1 : 2] : get(instruction,:required_outputs,[])
             push!(cursor.pending,merge(instruction,(node=children[yes ? 2 : 3],iteration=0,shared,required_outputs=outputs)))
         elseif kind == "RelationRepeat"
+            source=policy_guard_source(first(children)["layout"],cursor,guard_context)
+            isnothing(source) && return (;instruction=nothing,branches,status=:unknown_guard)
             yes = relation_predicate(first(children)["layout"],scene,cursor.outputs)
             isnothing(yes) && return (;instruction=nothing,branches,status=:unknown_guard)
-            push!(branches,(control=:repeat,outcome=yes,iteration=instruction.iteration,guard_ref=semantic_hash(first(children))))
+            push!(branches,(;control=:repeat,outcome=yes,iteration=instruction.iteration,guard_ref=semantic_hash(first(children)),source...))
             yes || continue
             context = scene isa PublicObservation ? relation_context(scene) : content_hash(vec(scene))
             guard_scope = (semantic_hash(node),context)
@@ -1087,8 +1131,8 @@ function policy_port_conflict(cursor,instruction,agenda,groups)
     return nothing
 end
 
-function policy_interface_gap(cursor,obs,decision,agenda)
-    next = peek_relation_instruction(cursor,obs)
+function policy_interface_gap(cursor,obs,decision,agenda;guard_context=nothing)
+    next = peek_relation_instruction(cursor,obs;guard_context)
     gap = if !isnothing(next.cursor.blocked)
         merge(next.cursor.blocked,(;truth=:unknown))
     elseif next.status == :task
@@ -1458,7 +1502,7 @@ function assign_policy_purpose(candidate,purpose,reads=get(purpose,:reads,String
 end
 
 function relation_policy_choice(policies,cursor,attempted,agenda,obs,decision;meters=(),relation=nothing,
-                                revalidate=false,withdrawn=Set{String}())
+                                revalidate=false,withdrawn=Set{String}(),guard_context=nothing)
     isnothing(cursor) && isempty(policies) && return nothing
     context = relation_context(obs)
     local_refs=if revalidate
@@ -1487,7 +1531,7 @@ function relation_policy_choice(policies,cursor,attempted,agenda,obs,decision;me
                 index=agenda.samples[index].preceding
             end
         end
-        next = peek_relation_instruction(candidate,obs)
+        next = peek_relation_instruction(candidate,obs;guard_context)
         if next.status in (:unknown_guard,:unresolved_repeat_progress,:task,:stopped) &&
                 isempty(candidate.observed) && hasproperty(decision,:query_batch)
             register_first_guard!(agenda,decision.query_batch,policy,next.status)
@@ -1699,7 +1743,7 @@ function recover_relation_policy_steps!(agenda,store,before,after)
     return recovered
 end
 
-function confirm_relation_policy!(selection,agenda,feedback,after;dispatch=nothing)
+function confirm_relation_policy!(selection,agenda,feedback,after;dispatch=nothing,guard_context=nothing)
     # Settlement may be replayed against the same frozen selection.
     cursor = copy_policy_cursor(selection.cursor)
     row = last(agenda.samples)
@@ -1749,7 +1793,7 @@ function confirm_relation_policy!(selection,agenda,feedback,after;dispatch=nothi
         agenda.policy_obligations[(cursor.policy.definition,event)]=(;reason=cursor.blocked.reason,cursor,claim_scope)
         return answer(cursor,:waiting_for_preparation;preparation=cursor.blocked)
     end
-    next = peek_relation_instruction(cursor,after.observation)
+    next = peek_relation_instruction(cursor,after.observation;guard_context)
     if next.status == :task
         push!(next.cursor.pending,next.instruction)
         return answer(next.cursor,:continue;branches=next.branches,experiment=nothing)

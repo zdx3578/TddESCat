@@ -51,6 +51,11 @@ using Test,TddESCat
             @test_throws ErrorException T.cognitive_run_protocol(application,true)
         else
             @test T.cognitive_run_protocol(application,false).motion_application_version===1
+            strategy=merge(session,Dict("policy_evidence_version"=>1,"source_route_version"=>1))
+            @test T.cognitive_run_protocol(strategy,false).policy_evidence_version===1
+            for (key,value) in (("policy_evidence_version",true),("policy_evidence_version",2),("source_route_version",0))
+                @test_throws ErrorException T.cognitive_run_protocol(merge(strategy,Dict(key=>value)),false)
+            end
         end
         priority=merge(application,Dict("motion_priority_version"=>1,"source_route_version"=>1,
             "withhold_motion_priority_sequence"=>8))

@@ -1478,6 +1478,8 @@ function verify_cognitive_decision(store,ticket;verify_storage=false)
                 error("Receipt guard protocol changed after dispatch")
             check_inventory_ticket(record,ticket.decision_record)
             check_stationary_dispatch(record,ticket.decision_record)
+            get(record,"policy_evidence_version",0)===get(ticket.decision_record,"policy_evidence_version",0) ||
+                error("Policy evidence contract changed")
             get(record,"information_route_version",0)===get(ticket.decision_record,"information_route_version",0) ||
                 error("Information comparison contract changed")
             get(record,"source_route_version",0)===get(ticket.decision_record,"source_route_version",0) ||
@@ -1568,6 +1570,9 @@ function cognitive_run_protocol(session,frozen)
     routes=get(session,"source_route_version",0)
     routes===0 || (routes===1 && !frozen && experiment==2) || error("Unknown proposal comparison protocol")
     routes>0 && (fields=merge(fields,(source_route_version=routes,)))
+    policy_evidence=get(session,"policy_evidence_version",0)
+    policy_evidence===0 || (policy_evidence===1 && routes==1) || error("Unknown policy evidence protocol")
+    policy_evidence>0 && (fields=merge(fields,(policy_evidence_version=policy_evidence,)))
     info=get(session,"information_route_version",0)
     info===0 || (info===INFORMATION_ROUTE_VERSION && routes==1) || error("Unknown information comparison protocol")
     info>0 && (fields=merge(fields,(information_route_version=info,)))
@@ -1679,6 +1684,8 @@ function checked_recovery_protocol(session,run,frozen)
         error("Missing or changed timing probe protocol")
     get(run,:timing_origin_version,nothing)===get(expected,:timing_origin_version,nothing) ||
         error("Missing or changed timing origin protocol")
+    get(run,:policy_evidence_version,0)===get(expected,:policy_evidence_version,0) ||
+        error("Missing or changed policy confirmation protocol")
     get(run,:motion_application_version,0)===get(expected,:motion_application_version,0) ||
         error("Missing or changed applied motion protocol")
     for (field,value) in pairs(expected)
@@ -1771,6 +1778,8 @@ function recover_session_watermarks!(store,sources,config,session,frozen)
                 error("Missing motion priority ticket")
             get(record,"motion_application_version",0)===get(protocol,:motion_application_version,0) ||
                 error("Missing applied motion ticket")
+            get(record,"policy_evidence_version",0)===get(protocol,:policy_evidence_version,0) ||
+                error("Missing policy evidence protocol")
             get(record,"information_route_version",0)===get(protocol,:information_route_version,0) ||
                 error("Missing information comparison protocol")
             get(record,"source_route_version",0)===get(protocol,:source_route_version,0) ||

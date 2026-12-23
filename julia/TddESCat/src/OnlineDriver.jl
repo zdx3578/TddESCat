@@ -5,6 +5,7 @@ module OnlineDriver
 Base.Experimental.@compiler_options infer=false optimize=0
 
 using ..TddESCat: blocked_goal_reason, register_dispatch!, seal_dispatch_inventory!, read_repaint_precedent, click_withdrawal, cognitive_run_protocol, cognitive_run_record
+using ..TddESCat: policy_confirmation_snapshot, check_policy_sources
 using ..TddESCat: project_operator, projection_modifier, regulate_operator, ProjectionCache
 using ..TddESCat: regulation_research, regulation_offer, regulation_intervention
 using ..TddESCat: OperatorMonitor, paired_operator_judgment, primitive_experiments, bind_operator_probes!, timing_experiment, timing_initial, OPERATOR_MONITOR_VERSION
@@ -206,6 +207,7 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
     visual = isnothing(spatial) ? nothing : isnothing(visual_state) ? VisualControl() : visual_state
     relation_tasks = !frozen
     scoped_control_ranking=relation_tasks && get(session_contract,"scoped_control_ranking_version",0)==1
+    policy_evidence=relation_tasks && get(session_contract,"policy_evidence_version",0)==1
     typed_control_sources=relation_tasks && get(session_contract,"cognitive_closure_version",0)>=30
     control_validation_version=get(session_contract,"typed_control_validation_version",0)
     control_validation=typed_control_sources && control_validation_version in (1,2)
@@ -327,6 +329,8 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
         inflight = restore_online_job(rec.store,jobs.inflight)
         if !isnothing(jobs.synthesis_input)
             source = load_learning_input(rec.store,store_path(rec.store,"learning","policy-inputs",jobs.synthesis_input))
+            source.snapshot*".json"==jobs.synthesis_input || error("Changed policy synthesis job")
+            check_policy_sources(source,confirmations.seen,policy_evidence;prefix=sequence_events)
             !isnothing(get(backends,"policy_synthesis",nothing)) || error("Missing original policy backend")
             pending_synthesis = start_policy_synthesis(source,backends["policy_synthesis"])
         end
@@ -875,20 +879,21 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
         batch=query_batch(rec.before_ref,obs,context,transfer;goals=shared_goals,
             share_roles=get(session_contract,"query_role_version",0)===QUERY_ROLE_VERSION)
         decision=merge(decision,(query_batch=batch,))
+        guard_context=policy_evidence ? (;event=rec.before_ref,groups=confirmations.seen) : nothing
         relation_policy = if (relation_tasks || transfer) && isnothing(relations.restart)
             relation_policy_choice(knowledge.policies,relation_policy_cursor,attempted_relation_policies,
                 relations,obs,decision;meters,relation=relation_offers,
-                revalidate=transfer,withdrawn=target_withdrawals)
+                revalidate=transfer,withdrawn=target_withdrawals,guard_context)
         end
         policy_gap = if !isnothing(relation_policy_cursor) && isnothing(relation_policy)
             prior = relation_policy_cursor
-            policy_interface_gap(prior,obs,decision,relations)
+            policy_interface_gap(prior,obs,decision,relations;guard_context)
         end
         if !isnothing(policy_gap) && isnothing(relations.restart)
             alternatives = filter(p->p !== relation_policy_cursor.policy,knowledge.policies)
             relation_policy = relation_policy_choice(alternatives,nothing,attempted_relation_policies,
                 relations,obs,decision;meters,relation=relation_offers,
-                revalidate=transfer,withdrawn=target_withdrawals)
+                revalidate=transfer,withdrawn=target_withdrawals,guard_context)
         end
         endpoint = relation_tasks ? transition_experiments(relations,obs,decision,context;service,before_ref=rec.before_ref) : NamedTuple[]
         if (relation_tasks || transfer) && isnothing(relations.restart)
@@ -2078,12 +2083,14 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
                         if haskey(policy.body,"tree"))
                     inputs = freeze_policy_inputs(relations,sequence_events)
                     snapshot = rec.before_ref
-                    source = (;inputs...,known,snapshot)
+                    confirmation_groups=policy_evidence ? policy_confirmation_snapshot(inputs.entries,confirmations.seen) : nothing
+                    source = (;inputs...,known,snapshot,confirmation_groups)
                     save_learning_input(rec.store,store_path(rec.store,"learning","policy-inputs",snapshot*".json"),source)
                     pending_synthesis = start_policy_synthesis(source,worker)
                 else
                     prepared = prepare_policy_learning!(knowledge,config,rec.store,repo_root,relations;
-                        entries=sequence_events,completed=submitted_policies)
+                        entries=sequence_events,completed=submitted_policies,snapshot=rec.before_ref,
+                        confirmation_groups=policy_evidence ? confirmations.seen : nothing)
                 end
                 last_relation_policy_check = count
             end
@@ -2179,7 +2186,8 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
         # Recovery can rebuild pending cohorts from the confirmed receipt ledger.
         if !isnothing(pending_synthesis)
             save_learning_input(rec.store,store_path(rec.store,"learning","deferred-policy-input.json"),
-                (;pending_synthesis.agenda,pending_synthesis.entries,submitted=copy(submitted_policies)))
+                (;pending_synthesis.agenda,pending_synthesis.entries,pending_synthesis.snapshot,
+                    confirmation_groups=get(pending_synthesis,:confirmation_groups,nothing),submitted=copy(submitted_policies)))
         end
         atomic_json(store_path(rec.store,"learning","deferred-tail.json"),(;
             status="deferred",reason=stop_reason,event=rec.before_ref,public_state=rec.observation.state,

@@ -886,7 +886,10 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
     settlement_phase!("program_feedback")
     policy_experiment_after = nothing
     relation_policy_feedback = if !isnothing(relation_policy)
-        feedback = confirm_relation_policy!(relation_policy,relations,relation_feedback,resulting;dispatch=confirmed_step)
+        guard_context=get(decision_record,"policy_evidence_version",0)==1 ?
+            (;event=sample.event_id,groups=confirmations.seen) : nothing
+        feedback = confirm_relation_policy!(relation_policy,relations,relation_feedback,resulting;
+            dispatch=confirmed_step,guard_context)
         relation_policy_cursor = feedback.cursor
         policy_experiment_after = feedback.experiment_after
         (;event=sample.event_id,feedback.result,feedback.branches,feedback.experiment_after,
@@ -1834,7 +1837,8 @@ function restore_online_job(store,name)
 end
 
 function start_policy_synthesis(source,worker)
-    task = Threads.@spawn policy_corpus(source.agenda,source.entries;published=source.known,solver=worker,snapshot=source.snapshot)
+    task = Threads.@spawn policy_corpus(source.agenda,source.entries;published=source.known,solver=worker,snapshot=source.snapshot,
+        confirmation_groups=get(source,:confirmation_groups,nothing))
     return (;task,source...)
 end
 
@@ -1934,7 +1938,7 @@ const DISPATCH_SELECTORS=(
     "source_capability_version","origin_derivations_version","paid_check_version","count_expression_reads_version",
     "spatial_replication_version","control_object_proof_version","history_input_carrier_version",
     "history_projection_version","receipt_endpoint_reuse_version","dispatch_registration_version","dispatch_inventory_version","metered_motion_version",
-    "goal_probability_version","motion_experiment_version","source_route_version","information_route_version","regulation_experiment_version")
+    "goal_probability_version","motion_experiment_version","source_route_version","information_route_version","policy_evidence_version","regulation_experiment_version")
 const LEARNING_SELECTORS=("exact_response_version","receipt_guard_version","motion_application_version","motion_priority_version","unclaimed_version","phase_partition_version","recursive_discovery_version","control_components_version",
     "coverage_predecessor_version","action_domain_coverage_version","family_audit_version")
 
@@ -2398,8 +2402,12 @@ function recover_learning!(store, config, repo_root)
         policy = store_path(store,"learning","deferred-policy-input.json")
         if get(saved,"pending_policy",false) && isfile(policy)
             input = load_learning_input(store,policy)
+            required=get(session,"policy_evidence_version",0)==1
+            seen=required ? recorded_policy_groups(store,input.entries) : nothing
+            check_policy_sources(input,seen,required;prefix=sources)
             prepared = prepare_policy_learning!(knowledge,config,store,repo_root,input.agenda;
-                entries=input.entries,completed=input.submitted,live_agenda=isnothing(restored) ? input.agenda : restored.state.relations)
+                entries=input.entries,completed=input.submitted,live_agenda=isnothing(restored) ? input.agenda : restored.state.relations,
+                snapshot=get(input,:snapshot,"trajectory"),confirmation_groups=get(input,:confirmation_groups,nothing))
             if !isnothing(prepared)
                 status = wait_worker(prepared.job,store_path(store))
                 collect_policy_learning!(knowledge,store,prepared,status;available_after=cutoff,

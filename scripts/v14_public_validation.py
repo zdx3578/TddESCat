@@ -13551,6 +13551,10 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
     priority_reads = MotionPriorities(closure_session, scoped_audit)
     from scripts.v21_guard_readers import request as guard_request, audit as audit_receipt_guards
     guard_requests = []
+    policy_evidence_version = closure_session.get("policy_evidence_version", 0)
+    if (type(policy_evidence_version) is not int or policy_evidence_version not in (0, 1)
+            or policy_evidence_version and not source_route_version):
+        raise ValueError("Unsupported policy confirmation protocol")
     information_version = closure_session.get("information_route_version", 0)
     if (type(information_version) is not int or information_version not in (0, 1)
             or information_version and not source_route_version):
@@ -14385,6 +14389,9 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
                 for row in observed_continuations:
                     projected_continuations.append(row)
                     source_continuations.add(row["question"])
+            if (type(decision.get("policy_evidence_version", 0)) is not int
+                    or decision.get("policy_evidence_version", 0) != policy_evidence_version):
+                raise ValueError("Changed policy confirmation protocol")
             information_audit.observe(decision, event, registered_probe)
             if source_history is not None:
                 source_history.consume(event, decision, check, source_evidence, source_continuations,

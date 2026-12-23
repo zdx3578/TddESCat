@@ -184,7 +184,8 @@ function train_prior_relation_policies!(knowledge,config,store,repo_root,prior)
         origin=first(entries).event["event_id"]
         source=(;origin,available_after,attempts=agenda.attempt,actions=length(agenda.samples))
         jobs=knowledge.learning_jobs
-        prepared=prepare_policy_learning!(knowledge,config,store,repo_root,agenda;entries)
+        prepared=prepare_policy_learning!(knowledge,config,store,repo_root,agenda;entries,snapshot=available_after,
+            confirmation_groups=policy_confirmation_snapshot(entries,get(prior,:confirmation_groups,nothing)))
         if isnothing(prepared)
             result=jobs==knowledge.learning_jobs ? "no_replicated_policy" : "trajectory_dependencies_changed"
             push!(results,(;source...,result))
@@ -200,14 +201,14 @@ end
 
 function prepare_policy_learning!(knowledge,config,store,root,control;
         completed=Set{String}(),entries=nothing,solver=nothing,snapshot="trajectory",proposal=nothing,
-        live_agenda=control)
+        live_agenda=control,confirmation_groups=nothing)
     corpus = if !isnothing(proposal)
         proposal
     elseif isnothing(entries)
         policy_corpus(control)
     else
         published = Set(row.body["scope"] for row in knowledge.policies if haskey(row.body,"scope"))
-        policy_corpus(control,entries;published,solver,snapshot)
+        policy_corpus(control,entries;published,solver,snapshot,confirmation_groups)
     end
     isnothing(corpus) && return nothing
     key = semantic_hash([corpus.model,corpus.programs])
