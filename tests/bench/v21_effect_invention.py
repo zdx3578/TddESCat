@@ -13,7 +13,8 @@ def review(public, image):
     if image is not None:
         require(image["game"] == game, "Wrong effect invention source")
         rows = iter(image["rows"])
-        session = dict(frozen=False, effect_invention_version=1)
+        session = dict(frozen=False, effect_invention_version=1, confirmation_source_version=2,
+                       read_generation_version=image.get("read_generation_version", 0))
     else:
         session = json.loads((public / "learning/session.json").read_bytes())
     audit = InventionAudit()
@@ -33,7 +34,8 @@ def review(public, image):
             if image is not None:
                 row = next(rows, None)
                 require(row is not None, "Missing forecast")
-                decision = dict(effect_invention=row["decision"])
+                decision = dict(effect_invention=row["decision"],
+                                read_generation_version=session["read_generation_version"])
                 check["effect_invention"] = row["judgment"]
             else:
                 decision = json.loads((public / "decisions" / ref).read_bytes())

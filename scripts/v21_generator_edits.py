@@ -450,3 +450,39 @@ def verify_derivation(base, observed, examples):
         return
     require(observed["status"] == "no_improvement" and observed["rejected"] == rejected,
             "Unvalidated generator was issued")
+
+
+def verify_admission(state, decision, examples):
+    edit = state["edit"]
+    if edit["status"] != "candidate":
+        require(decision == dict(status="no_proposal"), "Unproposed change")
+        return
+    proposal = edit["proposal"]
+    if len(proposal["support"]) < 2:
+        require(decision == dict(status="isolated"), "Insufficient discovery roots")
+        return
+    if not examples:
+        require(decision == dict(status="no_validation"), "Absent validation")
+        return
+    parent = state["program"]
+    prior = state["grant"]
+    ancestors = set(proposal["roots"])
+    if prior:
+        require(ancestors.isdisjoint(prior["roots"])
+                and all(s["order"] > prior["through"] for s in state["training"]), "Learning on ancestors")
+        ancestors.update(prior["roots"])
+    require(all(e["root"] not in ancestors and e["order"] > proposal["through"] for e in examples),
+            "Dependent validation")
+    proof = assessment(unpack(edit["child"]), examples)
+    if not proof["safe"] or len(proof["support"]) < 2:
+        require(decision == dict(status="not_established", proof=proof), "Unsupported activation")
+        return
+    data = dict(version=1, prior=prior["definition"] if prior else None, parent=parent["definition"],
+                program=edit["child"], proposal=proposal["definition"],
+                roots=sorted(ancestors.union(e["root"] for e in examples)), training=proposal["sources"],
+                sources=[e["id"] for e in examples], support=proof["support"],
+                through=max(e["order"] for e in examples), purpose="read_generation",
+                epoch=len(unpack(edit["child"])))
+    grant = dict(data, definition=digest(data))
+    require(decision == dict(status="verified", grant=grant, proof=proof), "Wrong proof chain or use")
+    state.update(prior=parent, program=grant["program"], grant=grant)

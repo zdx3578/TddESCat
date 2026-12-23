@@ -1367,8 +1367,12 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
             mark_cognitive_write!(:knowledge)
             mark_cognitive_write!(:relations)
         end
+        read_generation=get(state,:read_generation,nothing)
+        get(decision_record,"read_generation_version",0)===(isnothing(read_generation) ? 0 : read_generation.version) ||
+            error("Different generation journal at settlement")
+        isnothing(read_generation) || mark_cognitive_write!(:read_generation)
         settle_invented_response!(knowledge,decision_record["effect_invention"],entry,resulting,after_regions.pattern,
-            confirmations.seen;frozen,endpoint_view)
+            confirmations.seen;frozen,endpoint_view,read_generation)
     end
     regulation_test=get(decision_record,"regulation_experiment_version",0)==1 ?
         read_regulation_test(contracts,operator_verdict,event,confirmations.seen) : nothing
@@ -1955,7 +1959,7 @@ const DISPATCH_SELECTORS=(
     "source_capability_version","origin_derivations_version","paid_check_version","count_expression_reads_version",
     "spatial_replication_version","control_object_proof_version","history_input_carrier_version",
     "history_projection_version","receipt_endpoint_reuse_version","dispatch_registration_version","dispatch_inventory_version","metered_motion_version",
-    "goal_probability_version","motion_experiment_version","source_route_version","phase_route_version","information_route_version","policy_evidence_version","regulation_experiment_version")
+    "goal_probability_version","motion_experiment_version","source_route_version","phase_route_version","read_generation_version","information_route_version","policy_evidence_version","regulation_experiment_version")
 const LEARNING_SELECTORS=("exact_response_version","receipt_guard_version","motion_application_version","motion_priority_version","unclaimed_version","phase_partition_version","recursive_discovery_version","control_components_version",
     "coverage_predecessor_version","action_domain_coverage_version","family_audit_version")
 

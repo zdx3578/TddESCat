@@ -100,6 +100,17 @@ def validate_route(route, total, data):
             "Dropped an observation or counterexample")
     cuts = []
     for w in route["conflict"]:
+        # The learned search consumes the ordered prefix of these witnesses.
+        # Any separating pair would prove a conflict, but substituting a later
+        # one would silently alter the search observations used for learning.
+        first = {}
+        for site, (vector, truth) in indexed.items():
+            earlier, prior = first.setdefault(project(vector, w["selected"]), (site, truth))
+            if truth != prior:
+                require((earlier, site) == (tuple(w["left"]), tuple(w["right"])), "Changed first phase conflict")
+                break
+        else:
+            raise ValueError("Spurious phase conflict")
         a, b = (indexed[tuple(w[k])] for k in ("left", "right"))
         diff = tuple(i for i, (x, y) in enumerate(zip(a[0], b[0], strict=True), 1) if x != y)
         require(a[1] != b[1] and list(diff) == w["cut"] and set(diff).isdisjoint(w["selected"])
@@ -210,6 +221,7 @@ class InventionAudit:
     def __init__(self):
         self.counts = Counter()
         self.generated = {}
+        self.reader = None
         self.reset()
 
     def reset(self):
@@ -338,9 +350,12 @@ class InventionAudit:
             decisions.append(dict(**decision, status=outcome))
         return decisions
 
-    def validate_generation(self, generation, command):
+    def validate_generation(self, generation, command, *, read_version=0):
         rows = [t for t in self.history if t[0] == command]
         require(generation["missing"] == [], "Missing production grammar")
+        require(("read_generation" in generation) == bool(read_version and len(rows) >= 2),
+                "Missing or unexpected read generator")
+        routes = []
         accepted = {i["definition"]: i for i in generation["accepted"]}
         require(len(accepted) == len(generation["accepted"]), "Duplicate program version")
         if len(rows) < 2:
@@ -382,6 +397,8 @@ class InventionAudit:
                 require((route["phase"], route["old"], route["value"]) == (phase(index), old, value)
                         and route["status"] == path["status"], "Different synthesis task")
                 guards = validate_route(route, *by_old[old])
+                if read_version:
+                    routes.append(route)
                 if not guards:
                     require(not image and path["status"] == "unconfirmed_guard", "Unsupported emitted guard")
                     continue
@@ -393,10 +410,23 @@ class InventionAudit:
                 self.counts["versions"] += 1
                 self.counts["recursive_versions"] += bool(image["program"]["paths"])
         require(next(paths, None) is None and not accepted, "Extra training or hidden rows")
+        if read_version:
+            self.reader.verify(generation["read_generation"], [r[1] for r in rows], self.groups, routes)
 
     def verify(self, session, decision, check, event, previous, response):
         key = "effect_invention"
         version = session.get(key + "_version", 0)
+        read_version = session.get("read_generation_version", 0)
+        require(type(read_version) is int and read_version in (0, 1)
+                and (not read_version or version and session["frozen"] is False
+                     and session.get("confirmation_source_version") == 2)
+                and type(decision.get("read_generation_version", 0)) is int
+                and decision.get("read_generation_version", 0) == read_version,
+                "Changed read generator protocol")
+        if read_version and self.reader is None:
+            from scripts.v21_read_generation import ReadGenerationAudit
+            self.reader = ReadGenerationAudit()
+        require((self.reader is not None) == bool(read_version), "Replaced generation ledger")
         require(type(version) is int and version in (0, 1) and (key in decision) == (key in check) == bool(version),
                 "Wrong phase invention protocol")
         if not version:
@@ -435,7 +465,10 @@ class InventionAudit:
         expected = self.graduate(event, observed["parts"])
         require(generation["decisions"] == expected, "Unpaid or overlapping admission")
         self.history.append((command, dict(before=event["before_ref"], event=event["event_id"]), frame, frames))
-        self.validate_generation(generation, command)
+        self.validate_generation(generation, command, read_version=read_version)
 
     def report(self):
-        return dict(self.counts, outside=self.counts["changed"] - self.counts["correct"] - self.counts["wrong"])
+        summary = dict(self.counts, outside=self.counts["changed"] - self.counts["correct"] - self.counts["wrong"])
+        if self.reader is not None:
+            summary["read_generation"] = self.reader.report()
+        return summary

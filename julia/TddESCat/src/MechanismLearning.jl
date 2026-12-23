@@ -2108,7 +2108,7 @@ function effect_method_current(index,row)
         row.admission.before ∉ index.invalid && row.admission.event ∉ index.invalid)
 end
 
-function stage_effect_images!(knowledge,command,rows,d)
+function stage_effect_images!(knowledge,command,rows,d;groups=nothing,read_generation=nothing)
     bank=knowledge.constructions
     index=knowledge.dependencies
     held=Set{Tuple}()
@@ -2121,7 +2121,12 @@ function stage_effect_images!(knowledge,command,rows,d)
             delete!(bank.effect_images,key)
         end
     end
-    generated=effect_invention_images(rows,command;decomposition=d,skip=held)
+    run=isnothing(read_generation) ? nothing : begin_read_generation(read_generation,rows,groups,index.invalid)
+    generated=effect_invention_images(rows,command;decomposition=d,skip=held,
+        generator=isnothing(run) ? nothing : run.pass)
+    # This pass has already consumed its parent. A new grant can affect
+    # only a later request from an independent source.
+    generation=isnothing(run) ? nothing : settle_read_generation!(read_generation,run,index.invalid)
     queue_output_seeds!(bank,generated.images)
     accepted=NamedTuple[]
     for key in sort!(collect(keys(bank.effect_seeds));by=semantic_hash)
@@ -2138,13 +2143,14 @@ function stage_effect_images!(knowledge,command,rows,d)
         bank.effect_images[key]=(;image,admission=nothing)
         push!(accepted,image)
     end
-    return (;generated.paths,generated.missing,accepted)
+    batch=(;generated.paths,generated.missing,accepted)
+    return isnothing(generation) ? batch : merge(batch,(;read_generation=generation))
 end
 
 # A separate invocation for this output sort prevents scalar admission or
 # supersession from accidentally qualifying a relation. No held-out result
 # contributes to the generation that it assesses.
-function advance_output_constructions!(knowledge,::Val{:phase_writes},entry,pattern,results,groups)
+function advance_output_constructions!(knowledge,::Val{:phase_writes},entry,pattern,results,groups;read_generation=nothing)
     bank,index=knowledge.constructions,knowledge.dependencies
     event=entry.event["event_id"]
     command=action_key(entry.event["action"])
@@ -2214,6 +2220,6 @@ function advance_output_constructions!(knowledge,::Val{:phase_writes},entry,patt
     request=(;scope=(;before=event,command,extent=size(last(entry.observation.frames))))
     rows=effect_training_prefix(knowledge.trials,request;invalid=index.invalid).rows
     length(rows)>=2 || return empty_batch
-    next=stage_effect_images!(knowledge,command,rows,derive_effect_decompositions())
+    next=stage_effect_images!(knowledge,command,rows,derive_effect_decompositions();groups,read_generation)
     return (;decisions,next...)
 end

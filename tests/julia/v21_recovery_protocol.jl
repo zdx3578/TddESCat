@@ -24,6 +24,15 @@ using Test,TddESCat
             plan=T.cognitive_run_protocol(phase,false)
             ticket=T.cognitive_run_record(plan,(;generator=1),nothing,nothing,nothing)
             @test T.checked_recovery_protocol(phase,ticket,false)==plan
+            edit=merge(phase,Dict("read_generation_version"=>1,"confirmation_source_version"=>T.CONFIRMATION_SOURCE_VERSION))
+            version=T.cognitive_run_protocol(edit,false)
+            state=(;generator=1,read_generation=T.read_generation_journal(),confirmations=(;seen=Dict()))
+            grant=T.cognitive_run_record(version,state,nothing,nothing,nothing)
+            @test T.checked_recovery_protocol(edit,grant,false)==version
+            @test_throws ErrorException T.checked_recovery_protocol(phase,grant,false)
+            @test_throws ErrorException T.checked_recovery_protocol(edit,ticket,false)
+            @test_throws ErrorException T.cognitive_run_protocol(merge(phase,Dict("read_generation_version"=>1)),false)
+            @test_throws ErrorException T.cognitive_run_protocol(merge(edit,Dict("read_generation_version"=>true)),false)
             old_phase=merge(phase,Dict("phase_route_version"=>0))
             @test_throws ErrorException T.checked_recovery_protocol(old_phase,ticket,false)
             @test_throws ErrorException T.cognitive_run_protocol(phase,true)

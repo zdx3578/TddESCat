@@ -738,7 +738,9 @@ function bind_effect_menu(menu,action;primary=false,served=false)
     return (;menu,command,participation)
 end
 
-function settle_invented_response!(knowledge,decision,prior,entry,pattern,groups;frozen=false,endpoint_view=nothing)
+function settle_invented_response!(knowledge,decision,prior,entry,pattern,groups;
+        frozen=false,endpoint_view=nothing,read_generation=nothing)
+    frozen && !isnothing(read_generation) && error("Frozen generation journal")
     command=action_key(entry.event["action"])
     decision.command==command || error("Changed invented response action")
     call=findfirst(c->c.command==command,decision.menu.calls)
@@ -772,7 +774,7 @@ function settle_invented_response!(knowledge,decision,prior,entry,pattern,groups
             push!(parts,(;p.definition,status,wrong))
         end
     end
-    generation=frozen ? nothing : advance_output_constructions!(knowledge,Val(:phase_writes),entry,pattern,parts,groups)
+    generation=frozen ? nothing : advance_output_constructions!(knowledge,Val(:phase_writes),entry,pattern,parts,groups;read_generation)
     return (;seal,judgment,parts,generation)
 end
 

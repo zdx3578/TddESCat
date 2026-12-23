@@ -67,6 +67,9 @@ function resume_session(config,public_dir)
             error("Cannot resume another information comparison protocol")
         get(session,"source_route_version",nothing)===(session["frozen"] ? 0 : 1) ||
             error("Cannot resume another proposal comparison protocol")
+        read_generation=get(session,"read_generation_version",0)
+        read_generation===0 || (!session["frozen"] && read_generation===TddESCat.READ_GENERATOR_VERSION) ||
+            error("Cannot resume another read generation protocol")
         phase_route=get(session,"phase_route_version",0)
         phase_route===0 || (!session["frozen"] && phase_route===1) ||
             error("Cannot resume another generated relation comparison protocol")
@@ -247,6 +250,7 @@ function capture(config, public_dir; supervised=false, collect_only=false)
                 "slot_probe_version"=>TddESCat.SLOT_PROBE_VERSION,
                 "permutation_plan_version"=>TddESCat.PERMUTATION_PLAN_VERSION,"permutation_route_version"=>1,"source_route_version"=>fitted_counts,
                 "phase_route_version"=>fitted_counts,
+                "read_generation_version"=>(frozen ? 0 : TddESCat.READ_GENERATOR_VERSION),
                 "information_route_version"=>fitted_counts,"policy_evidence_version"=>fitted_counts,
                 "method_pair_version"=>TddESCat.METHOD_PAIR_VERSION,
                 "method_factor_version"=>TddESCat.METHOD_FACTOR_VERSION,

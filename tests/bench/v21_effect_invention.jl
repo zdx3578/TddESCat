@@ -2,10 +2,11 @@
 # loading the next response. Only the judge opens its confirmation record.
 include(joinpath(@__DIR__,"..","julia","audit_partial_public_queries.jl"))
 
-function replay_effect_invention(public,limit;verify=true)
+function replay_effect_invention(public,limit;verify=true,learn=false)
     game=pinned_source(public)
     knowledge=(;trials=NamedTuple[],constructions=T.RelationConstructionBank(),dependencies=T.DependencyIndex())
     origins=Dict{String,Union{String,Nothing}}()
+    journal=learn ? T.read_generation_journal() : nothing
     before=nothing
     rows=NamedTuple[]
     pending=Ref{Any}(nothing)
@@ -24,7 +25,8 @@ function replay_effect_invention(public,limit;verify=true)
         if event["action"]["id"]==0
             empty!(knowledge.trials)
             empty!(knowledge.constructions.effect_images)
-            empty!(origins)
+            # Ledger sources stay bound across independent reset windows.
+            learn || empty!(origins)
         else
             p=T.receipt_pattern(before,entry)
             if T.receipt_query_boundary(before.observation,observation).history==:continuous
@@ -39,21 +41,29 @@ function replay_effect_invention(public,limit;verify=true)
             group=get(check,"repeat_confirmation",nothing)
             origins[p.event]=isnothing(group) ? nothing : group["group"]
             proposal=pending[]
-            outcome=@timed T.settle_invented_response!(knowledge,proposal.decision,before,entry,p,origins)
+            outcome=@timed T.settle_invented_response!(knowledge,proposal.decision,before,entry,p,origins;
+                read_generation=journal)
+            if learn && haskey(outcome.value.generation,:read_generation)
+                # Mandatory cold recovery of every exposed grant and sample.
+                saved=T.unpack_cognition(T.parse_json(T.JSON.json(T.pack_cognition(journal))))
+                journal=T.restore_read_generation(saved,origins)
+            end
             push!(rows,(;proposal...,judgment=outcome.value,learn_ns=round(Int,1e9*outcome.time),learn_bytes=outcome.bytes))
             pending[]=nothing
         end
         before=entry
     end
     isnothing(pending[]) || error("Pending effect action")
-    return (;game,rows)
+    return learn ? (;game,rows,read_generation_version=1) : (;game,rows)
 end
 
 function export_effect_invention(args)
+    learn=first(args)=="--read-generation"
+    learn && (args=args[2:end])
     dest,limit,paths=args[1],parse(Int,args[2]),args[3:end]
     !ispath(dest) && !isempty(paths) && limit>0 || error("Require new report, a positive bound and public paths")
     results=map(paths) do public
-        report=replay_effect_invention(public,limit)
+        report=replay_effect_invention(public,limit;learn)
         println((;report.game,actions=length(report.rows),
             images=sum(r->length(r.judgment.generation.accepted),report.rows),
             offers=sum(r->count(c->c.proposed,r.decision.menu.calls),report.rows)))

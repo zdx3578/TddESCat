@@ -1489,6 +1489,8 @@ function verify_cognitive_decision(store,ticket;verify_storage=false)
                 error("Information comparison contract changed")
             get(record,"source_route_version",0)===get(ticket.decision_record,"source_route_version",0) ||
                 error("Proposal counterfactual protocol changed after dispatch")
+            get(record,"read_generation_version",0)===get(ticket.decision_record,"read_generation_version",0) ||
+                error("Read generation changed after dispatch")
             get(record,"phase_route_version",0)===get(ticket.decision_record,"phase_route_version",0) ||
                 error("Generated relation comparison changed after dispatch")
             get(record,"unclaimed_version",0)===get(ticket.decision_record,"unclaimed_version",0) ||
@@ -1646,6 +1648,11 @@ function cognitive_run_protocol(session,frozen)
     reader===0 || (reader===COVER_READER_VERSION && get(session,"generator_lineage_version",0)===GENERATOR_LINEAGE_VERSION &&
         get(session,"recursive_discovery_version",0)===7) || error("Unknown cover reader protocol")
     reader>0 && (fields=merge(fields,(cover_reader_version=reader,)))
+    read_version=get(session,"read_generation_version",0)
+    read_version===0 || (read_version===READ_GENERATOR_VERSION && !frozen &&
+        confirmation===CONFIRMATION_SOURCE_VERSION && get(session,"effect_invention_version",0)===EFFECT_CONSTRUCTION_VERSION) ||
+        error("Unknown read generation protocol")
+    read_version===0 || (fields=merge(fields,(read_generation_version=read_version,)))
     membership=get(session,"member_observer_version",0)
     membership===0 || (!frozen && membership===MEMBER_OBSERVER_VERSION &&
         confirmation===CONFIRMATION_SOURCE_VERSION) || error("Unknown membership observation protocol")
@@ -1722,6 +1729,10 @@ function checked_recovery_protocol(session,run,frozen)
     get(run,:motion_priority_version,0)===get(expected,:motion_priority_version,0) &&
         get(run,:withhold_motion_priority_sequence,nothing)===get(expected,:withhold_motion_priority_sequence,nothing) ||
         error("Missing or changed motion priority protocol")
+    journal=get(run.state,:read_generation,nothing)
+    get(run,:read_generation_version,0)===get(expected,:read_generation_version,0)===
+        (isnothing(journal) ? 0 : journal.version) || error("Missing read generation checkpoint")
+    isnothing(journal) || restore_read_generation(journal,run.state.confirmations.seen)
     get(run,:member_observer_version,0)===get(expected,:member_observer_version,0) &&
         (isnothing(get(run.state,:membership,nothing)) ? 0 : run.state.membership.version)===
             get(expected,:member_observer_version,0) || error("Missing or changed membership observation protocol")
@@ -1848,6 +1859,8 @@ function recover_session_watermarks!(store,sources,config,session,frozen)
                 error("Missing information comparison protocol")
             get(record,"source_route_version",0)===get(protocol,:source_route_version,0) ||
                 error("Missing proposal comparison ticket")
+            get(record,"read_generation_version",0)===get(protocol,:read_generation_version,0) ||
+                error("Missing read generation ticket")
             get(record,"phase_route_version",0)===get(protocol,:phase_route_version,0) ||
                 error("Missing generated relation comparison ticket")
             get(record,"regulation_experiment_version",0)===get(protocol,:regulation_experiment_version,0) ||

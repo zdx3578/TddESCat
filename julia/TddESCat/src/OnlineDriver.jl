@@ -4,7 +4,7 @@
 module OnlineDriver
 Base.Experimental.@compiler_options infer=false optimize=0
 
-using ..TddESCat: bind_member_journal!, open_member_command!, record_member_decision!
+using ..TddESCat: bind_read_generation, bind_member_journal!, open_member_command!, record_member_decision!
 using ..TddESCat: record_effect_task!, effect_menu, bind_effect_menu, EFFECT_CONSTRUCTION_VERSION
 using ..TddESCat: blocked_goal_reason, register_dispatch!, seal_dispatch_inventory!, read_repaint_precedent, click_withdrawal, cognitive_run_protocol, cognitive_run_record
 using ..TddESCat: policy_confirmation_snapshot, check_policy_sources
@@ -168,6 +168,7 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
     transfer || (relations.transitions.dependencies=knowledge.dependencies)
     confirmations = isnothing(restored) ? start_effect_confirmations!(rec.store) : restored.state.confirmations
     membership=bind_member_journal!(confirmations.seen,knowledge.dependencies.invalid)
+    read_generation=bind_read_generation(session_contract,restored)
     effect_comparisons = frozen ? nothing : EffectComparisons()
     history_widths = get(something(config.search,Dict()),"history_lengths",[1,2,4])
     exploration_frontier = PublicFrontier(history_widths)
@@ -347,7 +348,7 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
     generator=isnothing(restored) ? Dict{String,String}() : get(restored.state,:generator,Dict{String,String}())
     projection_cache=ProjectionCache()
     operator_monitor=isnothing(restored) ? OperatorMonitor() : get(restored.state,:operator_monitor,OperatorMonitor())
-    current_state() = (;knowledge,relations,generator,operator_monitor,membership,unified_cognition_version=1,prefix_history_version=PREFIX_HISTORY_VERSION,endpoint_history_version=ENDPOINT_HISTORY_VERSION,transfer_version,slot_seal,target_withdrawals,binding_methods,joint_methods,attempts,history,pairs,experiments,service,intervention_memory,
+    current_state() = (;knowledge,relations,generator,operator_monitor,membership,read_generation,unified_cognition_version=1,prefix_history_version=PREFIX_HISTORY_VERSION,endpoint_history_version=ENDPOINT_HISTORY_VERSION,transfer_version,slot_seal,target_withdrawals,binding_methods,joint_methods,attempts,history,pairs,experiments,service,intervention_memory,
         numeric_history_version=NUMERIC_HISTORY_VERSION,
         meter_goal_version=METER_GOAL_VERSION,
         temporal_input_version=TEMPORAL_INPUT_VERSION,

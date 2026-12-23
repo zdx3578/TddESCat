@@ -8,7 +8,8 @@ from pathlib import Path
 from scripts.check_v13_process import check_command_binding, public_response
 from scripts.v21_effect_invention import PORTS, columns, digest, require
 from scripts.v21_effect_tasks import points, project, readings
-from scripts.v21_generator_edits import assessment, compare, oracle, reconstruct, strict, unpack, verify_derivation
+from scripts.v21_generator_edits import compare, oracle, reconstruct, strict, unpack, verify_admission, verify_derivation
+from scripts.v21_read_generation import question
 from tests.bench.v14_construction_process import components
 
 SEAL = "75523a338c3962ea3b66a4a959f98af5151c3d50e9a0eaffaa90c76f11ccff78"
@@ -92,18 +93,6 @@ def bind(rows, selected):
         if answers.setdefault(project(features, selected), value) != value:
             return None
     return answers
-
-
-def question(ports):
-    names, prices = {}, {}
-    resources = []
-    for port in ports:
-        keys = []
-        for name, cost in port["inputs"]:
-            require(prices.setdefault(name, cost) == cost, "Inconsistent costs")
-            keys.append(names.setdefault(name, len(names)+1))
-        resources.append(sorted(set(keys)))
-    return dict(costs=[p["cost"] for p in ports], resources=resources, prices=list(prices.values()), rows=[])
 
 
 def run_search(rows, ports, rules):
@@ -357,42 +346,6 @@ def audit_batch(base, batch, stage, state, examples, seen, stats, added):
                     f"Changed source, cutoff or actual use for {event['event_id']}")
         previous, prior, before = (event, response), current, frame
     require(next(opportunities, None) is None, "Orphaned opportunities")
-
-
-def verify_admission(state, decision, examples):
-    edit = state["edit"]
-    if edit["status"] != "candidate":
-        require(decision == dict(status="no_proposal"), "Unproposed change")
-        return
-    proposal = edit["proposal"]
-    if len(proposal["support"]) < 2:
-        require(decision == dict(status="isolated"), "Insufficient discovery roots")
-        return
-    if not examples:
-        require(decision == dict(status="no_validation"), "Absent validation")
-        return
-    parent = state["program"]
-    prior = state["grant"]
-    ancestors = set(proposal["roots"])
-    if prior:
-        require(ancestors.isdisjoint(prior["roots"])
-                and all(s["order"] > prior["through"] for s in state["training"]), "Learning on ancestors")
-        ancestors.update(prior["roots"])
-    require(all(e["root"] not in ancestors and e["order"] > proposal["through"] for e in examples),
-            "Dependent validation")
-    proof = assessment(unpack(edit["child"]), examples)
-    if not proof["safe"] or len(proof["support"]) < 2:
-        require(decision == dict(status="not_established", proof=proof), "Unsupported activation")
-        return
-    data = dict(version=1, prior=prior["definition"] if prior else None, parent=parent["definition"],
-                program=edit["child"], proposal=proposal["definition"],
-                roots=sorted(ancestors.union(e["root"] for e in examples)), training=proposal["sources"],
-                sources=[e["id"] for e in examples], support=proof["support"],
-                through=max(e["order"] for e in examples), purpose="read_generation",
-                epoch=len(unpack(edit["child"])))
-    grant = dict(data, definition=digest(data))
-    require(decision == dict(status="verified", grant=grant, proof=proof), "Wrong proof chain or use")
-    state.update(prior=parent, program=grant["program"], grant=grant)
 
 
 def verify(base, directory, development=None, reanalysis=None):
