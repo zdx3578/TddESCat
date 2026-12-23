@@ -13137,7 +13137,7 @@ def check_click_withdrawal(execution, session):
 
 
 def audit_game(public, game, *, window_snapshot=None, measure_costs=False, replay_groups=None, window_summary=False,
-               control_links=None):
+               control_links=None, program_links=None):
     from tests.bench.v14_computation_process import (
         circuit_question_verifier, frontier_information_observation, history_question_verifier, response_context,
     )
@@ -13258,7 +13258,12 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
         raise ValueError("Unknown applied motion protocol")
     inventory = DispatchLedger() if inventory_version else None
     from scripts.v21_open_programs import RoleProgramAudit
-    role_programs = RoleProgramAudit(public, closure_session, window_snapshot is None)
+    applications = None
+    if (program_links is not None and window_snapshot is None and closure_session.get("open_program_version")
+            and closure_session.get("source_capability_version") and closure_session.get("raw_action_dispatch_version")):
+        from scripts.v21_program_applications import ProgramApplications
+        applications = ProgramApplications(public)
+    role_programs = RoleProgramAudit(public, closure_session, window_snapshot is None, applications=applications)
     from scripts.v21_goal_producers import GoalProducerAudit
     producer_audit = GoalProducerAudit(closure_session, tomllib.loads((public / "agent.toml").read_text())
                                        if closure_session.get("goal_batch_version") else {})
@@ -14485,6 +14490,13 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
                                  verified_effects, verified_questions, scoped_controls or
                                  ({} if scoped_control is None else {scoped_control["receipt"]["question"]: scoped_control}),
                                  followup=checked_payment, registry=control_grants, frames=(prior, response), receipt=receipt)
+            if applications is not None:
+                def measure_program(queries):
+                    from scripts.v21_question_readings import program_port_measurements
+                    return program_port_measurements(queries.keys(), queries, check, prediction, event,
+                                                     prior, response, earlier, receipt)
+                applications.observe(event, decision, prediction, check, verified_effects, control_groups,
+                                     measure=measure_program)
             if inventory is not None:
                 inventory.observe(decision, event, prior, check, control_groups, verified_questions, isolated=registered_probe)
             from scripts.v19_discovery import checked_discovery_step
@@ -14771,6 +14783,8 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
             source_groups=control_group_outcomes(row["outcomes"]),
             source_outside_readable=counts["supported"]+counts["refuted"],source_outside_support=counts["supported"],
             unread_attempts=counts["unread"],distinct_groups=len(row["groups"]),distinct_backgrounds=len(row["backgrounds"]))
+    if applications is not None:
+        program_links.update(applications.report())
     if control_links is not None and inventory is not None and closure_session.get("scoped_use_version", 0) >= 2:
         from scripts.v21_control_lineage import control_lineage
         control_links.update(control_lineage(scoped_audit, inventory, priority_reads, receipt_hashes))
@@ -15059,8 +15073,9 @@ def checked_capture(directory, *, reaudit_template=None):
     old = result
     original_hash = sha256_file(diagnostic_report_path(root)) if reaudit_template is not None else None
     origins = {}
-    control_links = {}
-    audited = audit_game(public, identity["game"], measure_costs=True, replay_groups=origins, control_links=control_links)
+    control_links, program_links = {}, {}
+    audited = audit_game(public, identity["game"], measure_costs=True, replay_groups=origins,
+                         control_links=control_links, program_links=program_links)
     if reaudit_template is not None:
         result = repeat_failed_audit(root, identity, old, public, audited, reaudit_template)
     capture = summarize_capture(root, identity, result, public, audited)
@@ -15081,6 +15096,8 @@ def checked_capture(directory, *, reaudit_template=None):
                 original_verifier_sha256=producer, additional_empty_fields=["level_handoffs"])
     if control_links:
         capture["summary"]["control_lineage"] = control_links
+    if program_links:
+        capture["summary"]["program_applications"] = program_links
     capture["confirmed_origins"] = origins
     return capture
 

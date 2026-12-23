@@ -84,7 +84,7 @@ def checked_program(binding, event, evidence):
 
 class RoleProgramAudit:
     """Inspect only the jobs of a sealed prefix, using the existing action traversal."""
-    def __init__(self, public, session, complete):
+    def __init__(self, public, session, complete, *, applications=None):
         self.by_event = defaultdict(list)
         self.stats = Counter()
         self.questions = defaultdict(list)
@@ -120,6 +120,8 @@ class RoleProgramAudit:
                     self.questions[key].append(job["role_questions"].get(key, []))
                 for key, item in job["interface_failures"].items():
                     self.rejected[key].append(item)
+            if applications is not None:
+                applications.register(filename.parent, job)
             self.stats["jobs"] += 1
 
     def observe(self, event, check):
