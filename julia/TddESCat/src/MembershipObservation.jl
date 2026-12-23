@@ -176,6 +176,8 @@ function member_prevision(program,values)
     return (;choice=cell.ns>0 ? :demand : :direct,estimate_ns=cell.ns)
 end
 
+include("MembershipRefinement.jl")
+
 function member_challenge(program,rows)
     state=member_domain(rows)
     state===:measured || return (;status=state)
@@ -185,11 +187,10 @@ function member_challenge(program,rows)
     events=Set(x.event for x in program.source)
     any(r->r.group in roots || r.event in events || r.order<=program.through,rows) &&
         return (;status=:overlap)
-    indices=Tuple(only(findall(==(f),MEMBER_OBSERVATIONS)) for f in program.fields)
-    stats=member_buckets(rows,indices)
+    stats=member_price_cells(rows,program.fields)
     missed=mistaken=uncovered=0
     for r in rows
-        prediction=member_prevision(program,Tuple(r.features[i] for i in indices))
+        prediction=member_prevision(program,member_price_key(r,program.fields))
         if prediction.choice===:uncovered
             uncovered+=1
         elseif prediction.choice===:direct
@@ -199,6 +200,9 @@ function member_challenge(program,rows)
         end
     end
     approved=Tuple(s for s in stats if s.ns>0 && member_prevision(program,s.key).choice===:demand)
+    if program.version==2
+        approved=revised_member_cells(program,rows,approved)
+    end
     return (;status=isempty(approved) ? :no_verified_saving : :verified,approved,missed,mistaken,uncovered,
         source=member_origins(rows),through=maximum(r.order for r in rows),stats)
 end
@@ -223,8 +227,9 @@ struct MemberPermit
     origins::Tuple{Vararg{Pair{String,String}}}
     fields::Tuple{Vararg{String}}
     prices::Tuple{Vararg{MemberRoutePrice}}
-    function MemberPermit(handler::VerifiedRowHandler,training,validation;available=MEMBER_OBSERVATIONS,seeds=())
-        found=discover_member_observer(training;available)
+    function MemberPermit(handler::VerifiedRowHandler,training,validation;available=MEMBER_OBSERVATIONS,seeds=(),
+            revisions=())
+        found=reconstruct_member_observer(training,revisions;available)
         found.status===:candidate || throw(ArgumentError("Unverified computation observer"))
         program=found.program
         program.handler==handler.program.definition && handler_condition() in handler.program.conditions ||
@@ -260,7 +265,7 @@ end
 
 function member_recommendation(permit,compiled,e,request,caller;family=member_family(compiled))
     (family,string(caller))==permit.key || return (;choice=:incomparable,estimate_ns=nothing,values=())
-    values=member_fields(request,e,compiled,permit.fields)
+    values=member_read_fields(request,e,compiled,permit.fields)
     for cell in permit.prices
         cell.key===values || continue
         cell.predicted>0 || return (;choice=:direct,estimate_ns=cell.predicted,values)

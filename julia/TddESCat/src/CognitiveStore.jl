@@ -1669,6 +1669,10 @@ function cognitive_run_protocol(session,frozen)
     review===0 || (membership===MEMBER_OBSERVER_VERSION && review===MEMBER_REVIEW_VERSION) ||
         error("Unknown membership review protocol")
     review===0 || (fields=merge(fields,(member_review_version=review,)))
+    revision=get(session,"member_revision_version",0)
+    revision===0 || (revision===MEMBER_REVISION_VERSION && review===MEMBER_REVIEW_VERSION &&
+        checkpoint===1 && paired===1) || error("Unknown observer revision protocol")
+    revision===0 || (fields=merge(fields,(member_revision_version=revision,)))
     if haskey(session,"effect_invention_version")
         version=session["effect_invention_version"]
         version===EFFECT_CONSTRUCTION_VERSION && haskey(session,"action_effect_task_version") ||
@@ -1747,6 +1751,9 @@ function checked_recovery_protocol(session,run,frozen)
     review=isnothing(get(run.state,:membership,nothing)) ? 0 : get(run.state.membership,:review_version,0)
     get(run,:member_review_version,0)===get(expected,:member_review_version,0)===review ||
         error("Missing or changed membership review protocol")
+    revision=isnothing(get(run.state,:membership,nothing)) ? 0 : get(run.state.membership,:revision_version,0)
+    get(run,:member_revision_version,0)===get(expected,:member_revision_version,0)===revision ||
+        error("Changed or missing observer revision protocol")
     get(run,:effect_invention_version,0)===get(expected,:effect_invention_version,0) ||
         error("Missing or changed phase relation contract")
     get(run,:phase_route_version,0)===get(expected,:phase_route_version,0) ||

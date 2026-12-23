@@ -258,3 +258,81 @@ end
         @test journal.totals["isolated"]==1
     end
 end
+
+@testset "旧观察失效后另收验证，负例祖先撤销必须停用" begin
+    T=TddESCat
+    (;compiled,reading,groups,open,close)=learner_fixture()
+    @test_throws ErrorException T.member_journal(;revision=1)
+    @test_throws ErrorException T.member_journal(;review=1,revision=true)
+    journal=T.member_journal(;review=1,revision=1)
+    service=T.new_member_router(journal)
+    key=T.member_series_id(T.member_family(compiled),:effect_condition)
+    state=(;membership=journal)
+    invalid=Set{String}()
+    function settle(i;withdraw=false)
+        event=Dict("event_id"=>"e$(i+1)","before_ref"=>"e$i","action"=>Dict("id"=>1),
+            "sequence"=>i+1,"completion"=>"confirmed","response_blob"=>"receipt-$i")
+        record=Dict{String,Any}("before_ref"=>"e$i")
+        T.record_member_decision!(record)
+        if withdraw
+            push!(invalid,"g3")
+            @test_throws ErrorException T.check_member_dispatch!(state,record,i+1,"e$i")
+            delete!(invalid,"g3")
+        end
+        T.check_member_dispatch!(state,record,i+1,"e$i")
+        @test_throws ErrorException T.check_member_ticket(record,(;member_observer_version=1,member_review_version=1))
+        withdraw && push!(invalid,"g3")
+        T.with_member_review(()->nothing,state,event,record)
+        T.close_member_command!(state,event)
+    end
+    Base.ScopedValues.with(T.MEMBER_ROUTER=>service) do
+        T.bind_member_journal!(groups,invalid)
+        for i in 1:2
+            open(i)
+            @test T.relation_truth(compiled,reading(i),4;caller=:effect_condition).verdict==T.proven
+            if i==2
+                sample=only(journal.pending)
+                @test sample.input.input_size==sample.price.input_size==3
+                @test sample.price.observe_ns>=sample.input.profile_ns>0
+            end
+            settle(i)
+        end
+        # Only this transition test controls prices. The actual reader,
+        # pairing and read-only production traces have separate checks.
+        for i in 3:8
+            open(i)
+            record=journal.series[key]
+            fields=(false,false,true,false,false)
+            variables=(;input_size=i<5 ? 1 : 3)
+            input=(;id=key,event="e$i",group="g$i",order=i,fields,phase=record.phase,variables...,profile_ns=1)
+            r=T.member_sample(record.family,only(journal.seed).program.definition,input.event,input.group,
+                fields,i<5 ? 10 : 100,50,2;order=i)
+            push!(journal.pending,(;kind="paired",input,price=merge(r,(;variables...,fields_ns=1,route_ns=1))))
+            settle(i)
+            @test isempty(service.permits)
+            if i==6
+                updated=journal.series[key]
+                @test updated.phase=="validation" && isempty(updated.validation)
+                @test updated.program.fields==("rows_at_most_1",) && length(updated.discovery)==4
+                @test journal.totals["revised"]==1 && length(updated.revisions)==1
+                @test isempty(T.new_member_router(roundtrip_member(journal)).permits)
+            end
+        end
+        @test journal.series[key].phase=="ready"
+        @test length(T.new_member_router(roundtrip_member(journal)).permits)==1
+        forged=roundtrip_member(journal)
+        x=forged.series[key]
+        forged.series[key]=merge(x,(;revisions=(merge(only(x.revisions),(;reason="repeated_miss")),)))
+        @test_throws ErrorException T.new_member_router(forged)
+        open(9)
+        @test length(service.permits)==1
+        logs=NamedTuple[]
+        Base.ScopedValues.with(T.RELATION_REQUEST_TRACE=>logs) do
+            @test T.relation_truth(compiled,reading(9),4;caller=:effect_condition).verdict==T.proven
+            @test last(logs).route==:demand && last(logs).work.handler.values==(false,)
+        end
+        settle(9;withdraw=true)
+        @test isempty(service.permits) && journal.series[key].reason=="origin_withdrawn"
+        @test isempty(T.new_member_router(roundtrip_member(journal)).permits)
+    end
+end

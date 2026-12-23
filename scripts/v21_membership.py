@@ -3,6 +3,7 @@ from collections import Counter, defaultdict
 import json
 
 from scripts.v20_target_audit import require
+from scripts.v21_membership_refinement import check_input_header, permitted, project, revision, revision_cause
 from tests.bench.v21_handler_replay import CONDITIONS, decide, reference_reply
 from tests.bench.v21_join_replay import digest
 from tests.bench.v21_member_observer import FIELDS, average, cells, learn_fields, sources
@@ -39,7 +40,7 @@ def observer(activity, rows):
     stamped(program)
     fields = learn_fields(rows)
     initial = rows[0]
-    require(len({r["group"] for r in rows}) >= 2 and program["source"] == sources(rows)
+    require(program["version"] == 1 and len({r["group"] for r in rows}) >= 2 and program["source"] == sources(rows)
             and program["fields"] == fields and program["cells"] == cells(rows, fields)
             and program["through"] == max(r["order"] for r in rows) and activity["old"] == average(rows)
             and all(program[k] == initial[k] for k in ("caller", "family", "handler")),
@@ -50,8 +51,7 @@ def observer(activity, rows):
 def admission(activity, program, rows, seed):
     approved = activity["approval"]
     stamped(approved)
-    trained = [c["key"] for c in program["cells"] if c["ns"] > 0]
-    verified = [c for c in cells(rows, program["fields"]) if c["ns"] > 0 and c["key"] in trained]
+    verified = permitted(program, rows)
     require(verified and approved["approved"] == verified and approved["observer"] == program["definition"]
             and len({r["group"] for r in rows}) >= 2 and approved["source"] == sources(rows)
             and approved["roots"] == sources([seed]) and approved["through"] == max(r["order"] for r in rows)
@@ -194,6 +194,11 @@ class MembershipAudit:
         self.review = session.get("member_review_version", 0)
         require(type(self.review) is int and (self.review == 0 or self.review == 1 and self.enabled),
                 "Unknown membership review contract")
+        self.revision = session.get("member_revision_version", 0)
+        require(type(self.revision) is int and (self.revision == 0 or
+                self.revision == self.review == checkpoint == self.cost_version == 1), "Unknown observer revision")
+        self.public = public
+        self.header_cache = {}
         self.sources = {}
         self.seed = self.uid = None
         self.series = defaultdict(new_series)
@@ -280,6 +285,18 @@ class MembershipAudit:
                 and source["scope"][1] == r["event"] and r["order"] > self.seed["order"]
                 and r["handler"] == self.uid and r["group"] != self.seed["group"]
                 and source["phase"] == state["phase"] != "retired", "Pair changed purpose or temporal scope")
+        if self.revision:
+            require(type(r["input_size"]) is int and r["input_size"] >= 0
+                    and type(source["input_size"]) is int and source["input_size"] == r["input_size"]
+                    and nonnegative({k: r[k] for k in ("route_ns", "fields_ns")})
+                    and type(source["profile_ns"]) is int and source["profile_ns"] > 0
+                    and r["observe_ns"] == max(r["route_ns"], r["fields_ns"] + source["profile_ns"])
+                    and source["rights"] == sorted(set(source["rights"])), "Rebound pre-query observation")
+            if self.public is not None:
+                rebuilt = check_input_header(self.public, self.header_cache, source)
+                point["headers_rebuilt" if rebuilt else "headers_unresolved"] += 1
+        else:
+            require("input_size" not in source and "input_size" not in r, "Unknown observer operand")
         point["paired"] += 1
         if not state["calibration"]:
             state["calibration"].append(r)
@@ -293,7 +310,7 @@ class MembershipAudit:
             auth = state["approval"]
             require(r["order"] > auth["through"] and r["group"] not in {s["group"] for s in auth["source"]},
                     "Approval root repeated in a later use")
-            values = [r["features"][FIELDS.index(f)] for f in p["fields"]]
+            values = list(project(r, p["fields"]))
             inspect_use(row["choice"], row["route"], values, auth, p, r["group"], r["order"])
             checked_estimate(p, auth, values, row["choice"], row["estimate_ns"])
             item = price_diagnosis(row, self.last_order, view)
@@ -329,6 +346,9 @@ class MembershipAudit:
             require(state["phase"] == "discovery" and row["event"] == event["event_id"], "Untimely observer")
             state["program"] = observer(row, state["discovery"])
             state["phase"] = "validation"
+        elif k == "revision":
+            require(self.revision and event["action"]["id"] in range(1, 7), "Revision outside observer contract")
+            revision(state, row, event)
         elif k == "admission":
             require(state["phase"] == "validation" and row["event"] == event["event_id"], "Untimely admission")
             state["approval"] = admission(row, state["program"], state["validation"], self.seed)
@@ -341,6 +361,8 @@ class MembershipAudit:
 
     def checked_window(self, event, dispatch, settlement):
         review = settlement.get("review")
+        require(all(type(w.get("revision_version", 0)) is int and self.revision == w.get("revision_version", 0)
+                    for w in (dispatch, settlement)), "Different revision protocol at settlement")
         require(type(dispatch.get("review_version", 0)) is int
                 and self.review == dispatch.get("review_version", 0), "Changed dispatched review version")
         if not self.review:
@@ -430,10 +452,32 @@ class MembershipAudit:
             view = "dispatch" if position < len(decision["trials"]) else "review"
             self.observe_pair(row, trial, point, event["command_ref"], view)
         charge = costs[0]["counters"]
+        if self.revision:
+            reads = sum(len(p["input"]["rights"]) for p in pairs)
+            duration = sum(p["input"]["profile_ns"] for p in pairs)
+            require(c["profile_reads"] >= reads and c["profile_ns"] >= duration
+                    and c["profile_ns"] <= c["screen_ns"] and (c["unsupported_cut"] or
+                    (c["profile_reads"], c["profile_ns"]) == (reads, duration)),
+                    "Uncharged authorized header reads")
+        attempts = [r for r in activity if r["kind"] == "revision"]
+        if attempts or self.revision:
+            active = {key_for(r["price"]) for r in pairs}
+            withdrawn = {r["id"] for r in activity if r["kind"] == "retired" and r["reason"] == "origin_withdrawn"}
+            expected = {k for k in active - withdrawn if revision_cause(self.series[k])}
+            require(self.revision and expected == {r["id"] for r in attempts} and len(attempts) == len(expected)
+                    and len(attempts) == charge.get("revision_attempts", 0)
+                    and sum(r["status"] == "candidate" for r in attempts) == charge.get("revised", 0)
+                    and sum(r["ns"] for r in attempts) == charge.get("revision_ns", 0) <= charge["settlement_ns"]
+                    and sum(r["bytes"] for r in attempts) == charge.get("revision_bytes", 0),
+                    "Missing revision evidence or price")
+            for row in attempts:
+                self.publish(row, event)
+                if row["status"] != "candidate" and row["entry"]["reason"] != "repeated_miss":
+                    require(row["id"] in retirements, "Failed repair retained its license")
         require(nonnegative(charge) and all(charge.get(k) == v for k, v in d["counters"].items())
                 and costs[0]["ns"] == charge["settlement_ns"], "Incorrect settlement price")
         for row in activity:
-            if row["kind"] in ("settlement", "comparison"):
+            if row["kind"] in ("settlement", "comparison", "revision"):
                 continue
             if row["kind"] == "retired" and self.series[row["id"]]["phase"] == "retired":
                 continue

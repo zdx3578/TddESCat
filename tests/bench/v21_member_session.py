@@ -7,6 +7,7 @@ from pathlib import Path
 from scripts.check_v13_process import check_command_binding, public_response
 from scripts.v20_target_audit import require
 from scripts.v21_membership import MembershipAudit
+from scripts.v21_membership_refinement import check_input_header
 from tests.bench.v21_member_transfer import guard_reference
 
 
@@ -16,8 +17,10 @@ def audit_session(public, report):
     items = iter(report["results"])
     previous = group = None
     review = report.get("review", 0)
+    revision = report.get("revision", 0)
     ledger = MembershipAudit(dict(member_observer_version=1, confirmation_source_version=2,
-                                  member_review_version=review))
+                                  member_review_version=review, member_revision_version=revision,
+                                  member_checkpoint_version=revision, member_pair_version=revision))
     observed = Counter()
     points = []
     for path in sorted((public / "events").glob("*.json")):
@@ -59,6 +62,10 @@ def audit_session(public, report):
             for a in item["activity"]:
                 if a["kind"] == "comparison":
                     require(a["direct"]["result"]["verdict"] == verdict, "Wrong comparison truth")
+                    if revision:
+                        require(a["input"]["rights"] == ["adjacent-4", "color-4"] and a["input"]["scope"] == scope
+                                and check_input_header(public, ledger.header_cache, a["input"]),
+                                "Missing or changed numerical input header")
                     observed["pairs"] += 1
                 if a["kind"] == "generation":
                     require(a["seed"]["event"] == ref and group and verdict != "unknown_truth",

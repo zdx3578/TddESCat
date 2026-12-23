@@ -1,13 +1,16 @@
 # The durable part contains only data owned by the cognitive checkpoint.
 # Timers, strategy objects, task identities and resumable positions cannot
 # be deserialized as live authority.
-function member_journal(;review=0)
+function member_journal(;review=0,revision=0)
     review===0 || review===MEMBER_REVIEW_VERSION || error("Unsupported member review")
+    revision===0 || (revision===MEMBER_REVISION_VERSION && review===MEMBER_REVIEW_VERSION) ||
+        error("Unsupported member revision")
     result=(;version=MEMBER_OBSERVER_VERSION,frames=Dict{String,Int}(),
         active=NamedTuple[],seed=NamedTuple[],series=Dict{String,NamedTuple}(),
         pending=NamedTuple[],withdrawn=Set{String}(),settled=Dict{String,Int}(),
         totals=Dict{String,Int}())
-    return review===0 ? result : merge(result,(;review_version=review))
+    review===0 || (result=merge(result,(;review_version=review)))
+    return revision===0 ? result : merge(result,(;revision_version=revision))
 end
 
 member_series_id(family,caller)=string(family,"/",caller)
@@ -20,6 +23,9 @@ end
 function new_member_router(journal)
     journal.version===MEMBER_OBSERVER_VERSION && length(journal.active)<=1 && length(journal.seed)<=1 ||
         error("Unsupported member journal")
+    revision=get(journal,:revision_version,0)
+    revision===0 || (revision===MEMBER_REVISION_VERSION && get(journal,:review_version,0)===MEMBER_REVIEW_VERSION) ||
+        error("Unknown member revision")
     host=(;journal,invalid=Set{String}(),counters=Dict{String,Int}(),trials=NamedTuple[],
         traces=NamedTuple[],sampled=Set{Tuple}(),handlers=VerifiedRowHandler[],events=NamedTuple[],
         first=Dict{Tuple,NamedTuple}())
@@ -41,8 +47,10 @@ function with_member_router(f,contract,frozen,restored)
     version===0 && return f()
     !frozen && version===MEMBER_OBSERVER_VERSION || error("Unexpected member observation contract")
     review=get(contract,"member_review_version",0)
-    journal=isnothing(restored) ? member_journal(;review) : restored.state.membership
-    get(journal,:review_version,0)===review || error("Changed review protocol")
+    revision=get(contract,"member_revision_version",0)
+    journal=isnothing(restored) ? member_journal(;review,revision) : restored.state.membership
+    get(journal,:review_version,0)===review && get(journal,:revision_version,0)===revision ||
+        error("Changed review or revision protocol")
     service=new_member_router(journal)
     return Base.ScopedValues.with(f,MEMBER_ROUTER=>service)
 end
@@ -110,6 +118,9 @@ function rebuild_member_permits!(service)
     for (id,record) in journal.series
         id==member_series_id(record.family,record.caller) || error("Wrong member family")
         record.phase in ("discovery","validation","ready","retired") || error("Unknown member phase")
+        history=member_lineage(record)
+        isempty(history) || get(journal,:revision_version,0)===MEMBER_REVISION_VERSION ||
+            error("Unexpected observer revisions")
         record.phase=="retired" && continue
         seed=only(journal.seed)
         length(record.calibration)==1 || error("Missing membership calibration")
@@ -119,7 +130,7 @@ function rebuild_member_permits!(service)
         end || error("Changed membership training partition")
         if record.phase in ("ready","validation")
             length(unique(r.group for r in record.discovery))>=2 || error("Missing discovery groups")
-            found=discover_member_observer(record.discovery)
+            found=reconstruct_member_observer(record.discovery,history)
             found.status===:candidate && found.program===record.program || error("Changed membership observer")
         end
         record.phase=="ready" || continue
@@ -127,7 +138,8 @@ function rebuild_member_permits!(service)
         all(r->r.order>record.approval.through &&
                 !any(s->s.group==r.group,(record.program.source...,record.approval.source...)),record.audit) ||
             error("Reused approval source")
-        permit=MemberPermit(only(host.handlers),record.discovery,record.validation;seeds=(member_seed_origin(seed),))
+        permit=MemberPermit(only(host.handlers),record.discovery,record.validation;
+            revisions=member_lineage(record),seeds=(member_seed_origin(seed),))
         permit.approval===record.approval || error("Changed membership approval")
         service.permits[(record.family,record.caller)]=permit
     end
@@ -195,6 +207,7 @@ function open_member_command!(entry,sequence)
     if haskey(journal,:review_version)
         ticket=merge(ticket,(;journal.review_version))
     end
+    haskey(journal,:revision_version) && (ticket=merge(ticket,(;journal.revision_version)))
     push!(journal.active,ticket)
     check_member_sources!(service)
     activate_member_methods!(service)
@@ -235,11 +248,16 @@ function member_proposal_source(service,compiled,e,target,caller,request,family)
         end
     end
     fields=member_fields(request,e,compiled)
-    key=(id,group,fields)
+    # Only a candidate already using an extra distinction can request
+    # another price in the same group and original binary cell.
+    extra=!isnothing(record) && !isempty(member_lineage(record))
+    projected=extra ? member_read_fields(request,e,compiled,record.program.fields) : ()
+    key=(id,group,fields,projected)
     key in host.sampled && return nothing
     if !isnothing(record) && phase!="ready"
         prior=phase=="validation" ? record.validation : record.discovery
-        any(r->r.group==group && r.features==fields,prior) && return nothing
+        any(r->r.group==group && r.features==fields &&
+            (!extra || member_price_key(r,record.program.fields)==projected),prior) && return nothing
     end
     push!(host.sampled,key)
     return (;id,group,event,order,family,caller=string(caller),phase,target,fields,
@@ -259,13 +277,22 @@ function prepare_member_comparison(service,compiled,e,target,caller,request,fami
     host=service.learning
     start=time_ns()
     input=member_proposal_source(service,compiled,e,target,caller,request,family)
+    revision=!isnothing(input) && input.phase!="seed" && haskey(host.journal,:revision_version)
+    if revision
+        profile=@timed member_input_size(request,e)
+        input=merge(input,(;input_size=profile.value,profile_ns=compression_ns(profile)))
+        charge_member!(service,"profile_ns",input.profile_ns)
+        charge_member!(service,"profile_reads",length(request.context.rights))
+    end
     charge_member!(service,"screen_ns",Int(time_ns()-start))
     isnothing(input) && return nothing
     input.phase=="seed" && return (;input,pair=nothing)
     # Isolate both price probes from the user's inference cache and from
     # the public receipt writer. The real consumer runs exactly once.
     first=isodd(get(host.journal.totals,"paid_pairs",0))
-    timed=@timed member_pair_trial(compiled,e,request,target,only(host.handlers),input.group,input.order,caller,first)
+    timed=@timed member_pair_trial(compiled,e,request,target,only(host.handlers),input.group,input.order,caller,first;
+        revision)
+    revision && timed.value.input_size!=input.input_size && error("Different declared member row sizes")
     charge_member!(service,"paid_pairs")
     charge_member!(service,"comparison_ns",compression_ns(timed))
     charge_member!(service,"comparison_bytes",timed.bytes)
@@ -317,6 +344,13 @@ function record_member_delivery!(service,item,answer,route,work,e,target,request
             error("Membership reading changed after isolated check")
         end
         price=merge(trial.row,(;observe_ns=max(work.observation_ns,trial.row.observe_ns)))
+        if haskey(input,:input_size)
+            # The observed path and a prospective full profile are two
+            # ways of pricing the decision, never two paid deliveries.
+            charge=max(work.observation_ns,trial.row.observe_ns+input.profile_ns)
+            price=merge(price,(;input.input_size,observe_ns=charge,route_ns=work.observation_ns,
+                fields_ns=trial.row.observe_ns))
+        end
         row=(;kind="paired",input,price)
         detail=(;kind="comparison",service.order,input,price,item.ns,item.bytes,item.cost,
             estimate_ns=work.estimate_ns,choice=work.choice,route=string(route),trial.demand_first,
@@ -360,6 +394,11 @@ function apply_member_sample!(service,sample)
     id=member_series_id(r.family,r.caller)
     id==input.id && r.handler==seed.program.definition && r.event==input.event && r.group==input.group &&
         r.features==input.fields && r.order==input.order && r.equivalent || error("Member evidence was rebound")
+    if haskey(journal,:revision_version)
+        input.input_size===r.input_size && r.input_size isa Int && r.input_size>=0 &&
+            input.profile_ns>0 && r.observe_ns==max(r.route_ns,r.fields_ns+input.profile_ns) ||
+            error("Unbound member observation")
+    end
     series=get!(journal.series,id) do
         member_series(r.family,r.caller)
     end
@@ -375,6 +414,34 @@ function apply_member_sample!(service,sample)
     else
         push!(series.audit,r)
     end
+end
+
+# A marked counterexample may justify changing the observer. This never
+# replaces the logical handler or changes a price already paid. Even on
+# a recovered checkpoint a successor starts with no validation samples.
+function try_member_revision!(service,id,record,event;miss_only=false)
+    journal=service.learning.journal
+    haskey(journal,:revision_version) || return false
+    cause=member_revision_cause(record.program,record.validation,record.audit)
+    isnothing(cause) && return false
+    miss_only==(cause.reason=="repeated_miss") || return false
+    training=[record.discovery;record.validation;record.audit]
+    entry=member_revision_entry(record.program,record.discovery,record.validation,record.audit,cause)
+    measured=@timed revise_member_observer(record.program,training;approved=cause.accepted)
+    result=measured.value
+    success=result.status===:candidate
+    detail=success ? (;result.program,result.thresholds,result.collision,result.change,result.witness,result.work) : nothing
+    member_trace!(service,(;kind="revision",id,event,entry,status=string(result.status),detail,
+        ns=compression_ns(measured),measured.bytes))
+    charge_member!(service,"revision_attempts")
+    charge_member!(service,"revision_ns",compression_ns(measured))
+    charge_member!(service,"revision_bytes",measured.bytes)
+    success || return false
+    delete!(service.permits,(record.family,record.caller))
+    journal.series[id]=merge(record,(;phase="validation",discovery=training,validation=NamedTuple[],
+        audit=NamedTuple[],program=result.program,approval=nothing,revisions=(member_lineage(record)...,entry)))
+    charge_member!(service,"revised")
+    return true
 end
 
 function promote_member_series!(service,id,event)
@@ -398,11 +465,13 @@ function promote_member_series!(service,id,event)
         length(unique(r.group for r in record.validation))>=2 || return
         claim=member_challenge(record.program,record.validation)
         if claim.status!==:verified
+            claim.status===:no_verified_saving && try_member_revision!(service,id,record,event) && return
             retire_member_series!(service,id,string(claim.status))
             return
         end
         seed=only(journal.seed)
-        permit=MemberPermit(only(host.handlers),record.discovery,record.validation;seeds=(member_seed_origin(seed),))
+        permit=MemberPermit(only(host.handlers),record.discovery,record.validation;
+            revisions=member_lineage(record),seeds=(member_seed_origin(seed),))
         permit.program===record.program || error("Decision changed between discovery and admission")
         record=merge(record,(;phase="ready",approval=permit.approval))
         # Only the next command may load the new table.
@@ -415,8 +484,12 @@ function promote_member_series!(service,id,event)
         allowed=record.approval.approved
         if stats.status ∉ (:verified,:no_verified_saving) ||
                 any(s->s.ns<=0 && any(c->c.key==s.key,allowed),stats.stats)
+            try_member_revision!(service,id,record,event) && return
             retire_member_series!(service,id,"measured_regression")
             return
+        end
+        if any(s->s.ns>0 && s.groups>=2 && all(c->c.key!=s.key,allowed),stats.stats)
+            try_member_revision!(service,id,record,event;miss_only=true) && return
         end
     end
     journal.series[id]=record
@@ -424,6 +497,7 @@ end
 
 function check_member_snapshot(journal,active)
     haskey(active,:samples) || error("Unsealed membership samples")
+    get(active,:revision_version,0)===get(journal,:revision_version,0) || error("Rebound observer revision")
     if !haskey(active,:review)
         active.samples==semantic_hash(journal.pending) || error("Changed pending membership samples")
         return
@@ -583,7 +657,7 @@ function activate_member_methods!(service)
         key=(record.family,record.caller)
         haskey(service.permits,key) && continue
         validation=@timed MemberPermit(only(host.handlers),record.discovery,record.validation;
-            seeds=(member_seed_origin(seed),))
+            revisions=member_lineage(record),seeds=(member_seed_origin(seed),))
         permit=validation.value
         permit.approval===record.approval || error("Stale membership adoption")
         charge_member!(service,"activation_ns",compression_ns(validation))
@@ -630,6 +704,7 @@ function check_member_ticket(record,protocol)
     d=record["member_observer"]
     d.version===MEMBER_OBSERVER_VERSION && d.before==record["before_ref"] &&
         get(d,:review_version,0)===get(protocol,:member_review_version,0) &&
+        get(d,:revision_version,0)===get(protocol,:member_revision_version,0) &&
         d.seal==semantic_hash(Base.structdiff(d,(;seal=nothing))) ||
         error("Changed membership decision")
     return nothing
@@ -642,7 +717,7 @@ function check_member_dispatch!(state,record,sequence,before)
         return
     end
     check_member_ticket(record,(;member_observer_version=journal.version,
-        member_review_version=get(journal,:review_version,0)))
+        member_review_version=get(journal,:review_version,0),member_revision_version=get(journal,:revision_version,0)))
     active=only(journal.active)
     check_member_snapshot(journal,active)
     d=record["member_observer"]

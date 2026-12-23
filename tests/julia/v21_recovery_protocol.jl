@@ -56,6 +56,17 @@ using Test,TddESCat
             end
             @test_throws ErrorException T.cognitive_run_protocol(merge(session,Dict("member_checkpoint_version"=>1)),false)
             reviewed=merge(member,Dict("member_review_version"=>1))
+            revision=merge(reviewed,Dict("member_revision_version"=>1,"member_checkpoint_version"=>1,
+                "member_pair_version"=>1))
+            upgraded=T.cognitive_run_protocol(revision,false)
+            fresh=T.cognitive_run_record(upgraded,(;generator=1,membership=T.member_journal(;review=1,revision=1)),
+                nothing,nothing,nothing)
+            @test T.checked_recovery_protocol(revision,fresh,false)==upgraded
+            @test_throws ErrorException T.checked_recovery_protocol(reviewed,fresh,false)
+            for field in ("member_checkpoint_version","member_pair_version","member_review_version")
+                @test_throws ErrorException T.cognitive_run_protocol(merge(revision,Dict(field=>0)),false)
+            end
+            @test_throws ErrorException T.cognitive_run_protocol(merge(revision,Dict("member_revision_version"=>true)),false)
             active=T.cognitive_run_protocol(reviewed,false)
             packet=T.cognitive_run_record(active,(;generator=1,membership=T.member_journal(;review=1)),nothing,nothing,nothing)
             @test T.checked_recovery_protocol(reviewed,packet,false)==active

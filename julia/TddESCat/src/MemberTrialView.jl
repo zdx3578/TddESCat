@@ -94,7 +94,7 @@ function member_reference_clone(e)
 end
 
 member_compile_ns(t)=round(Int,1e9*t.compile_time)
-function member_pair_trial(compiled,e,request,target,handler,group,order,caller,first)
+function member_pair_trial(compiled,e,request,target,handler,group,order,caller,first;revision=false)
     request==checked_relation_request(compiled,e,:filter;target) || error("Wrong trial request")
     reference=@timed member_reference_clone(e)
     view=@timed open_member_trial(e,request)
@@ -108,6 +108,12 @@ function member_pair_trial(compiled,e,request,target,handler,group,order,caller,
             available=length(e.witnesses),loaded=length(host.loaded),retained=length(e.expressions),
             full_ns=compression_ns(reference),full_bytes=reference.bytes,full_compile_ns=member_compile_ns(reference),
             view_ns=compression_ns(view),view_bytes=view.bytes,view_compile_ns=member_compile_ns(view))
+        if revision
+            # The view contains only the authorized atoms, even if the
+            # unprojected context has many other large relations.
+            input_size=sum(t->length(t.rows),values(host.target.atoms);init=0)
+            return (;measurement,costs,input_size)
+        end
         return (;measurement,costs)
     finally
         close_member_trial!(host)

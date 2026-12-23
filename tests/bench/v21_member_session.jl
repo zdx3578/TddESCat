@@ -27,11 +27,11 @@ function session_guard(queries,input,previous,service)
     return (;target,pigment,scope=T.scope_identity(observed.context.scope),offers)
 end
 
-function member_session(public,trace;review=false)
+function member_session(public,trace;review=false,revision=0)
     game=pinned_source(public)
     groups=Dict{String,Union{Nothing,String}}()
     invalid=Set{String}()
-    service=T.new_member_router(T.member_journal(;review=Int(review)))
+    service=T.new_member_router(T.member_journal(;review=Int(review),revision))
     queries=Dict{Int,NamedTuple}()
     previous=proposal=nothing
     results=NamedTuple[]
@@ -91,10 +91,10 @@ function member_session(public,trace;review=false)
         previous=current
     end
     isempty(results) && error("No original commands")
-    return (;game,results,service.learning.journal.totals,counts=copy(trace.counters),review=Int(review))
+    return (;game,results,service.learning.journal.totals,counts=copy(trace.counters),review=Int(review),revision)
 end
 
-function member_sessions(out,paths;review=false)
+function member_sessions(out,paths;review=false,revision=0)
     ispath(out) && error("Output exists")
     Base.cumulative_compile_timing(true)
     results=NamedTuple[]
@@ -102,7 +102,7 @@ function member_sessions(out,paths;review=false)
         mktempdir() do dir
             trace=T.ExecutionTrace(T.RunStore(dir))
             cost=@timed Base.ScopedValues.with(T.ACTIVE_EXECUTION=>trace) do
-                member_session(public,trace;review)
+                member_session(public,trace;review,revision)
             end
             push!(results,(;cost.value...,ns=T.compression_ns(cost),cost.bytes,compile_ns=round(Int,cost.compile_time*1e9)))
         end
@@ -111,6 +111,7 @@ function member_sessions(out,paths;review=false)
     T.atomic_json(out,(;version=T.MEMBER_OBSERVER_VERSION,results))
 end
 if abspath(PROGRAM_FILE)==abspath(@__FILE__)
-    review=first(ARGS)=="--review"
-    member_sessions(ARGS[1+review],ARGS[2+review:end];review)
+    review=first(ARGS) in ("--review","--revision")
+    revision=first(ARGS)=="--revision" ? T.MEMBER_REVISION_VERSION : 0
+    member_sessions(ARGS[1+review],ARGS[2+review:end];review,revision)
 end
