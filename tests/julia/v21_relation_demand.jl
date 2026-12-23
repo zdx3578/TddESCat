@@ -190,7 +190,9 @@ end
     @test all(k[1]+n==k[2] && T.relation_support(e,ref).valid for (k,ref) in cold.result.proofs)
     domain=T.relation_project!(signature,left,[0])
     count=T.relation_count_distinct!(signature,left,domain;groups=[0],distinct=[1])
-    @test isnothing(T.relation_demand(compile(count),e,handler;condition=numeric))
+    counts=drive(T.relation_demand(compile(count),e,handler;condition=numeric),7)
+    @test counts.result.number==n && counts.work.counts.distinct==n
+    @test all(last(key)==1 for (key,_) in counts.result.proofs)
     T.withdraw_relation_premises!(e,[last(first(cold.result.proofs))])
     @test isnothing(T.relation_demand(q,e,handler))
     @test length(a.rows)==length(b.rows)==n
@@ -222,4 +224,101 @@ end
     @test_throws ArgumentError T.restore_relation_premises!(e,[cut])
     @test drive(T.relation_demand(query,e,handler;pattern=(target,),consumer="fresh"),2).result.reply=="yes"
     @test !e.dependencies.owners["fresh"].origin.waiting
+end
+
+@testset "去重集合在按需分片内生长，闭合域、超限和零计数" begin
+    T=TddESCat
+    (;signature,instance,atom,install,compile,handler,numeric,drive)=pull_fixture()
+    data,scope=atom("input",3),atom("domain",2)
+    domain=T.relation_project!(signature,scope,[0])
+    count=T.relation_count_distinct!(signature,data,domain;groups=[0],distinct=[1])
+    q=compile(count)
+    function setup(;a=true,b=true)
+        e=instance()
+        install(e,"input",[(1,3,100),(1,3,101),(1,6,200),(3,0,5)];closed=a)
+        install(e,"domain",[(1,6),(1,5),(2,2),(3,2)];closed=b)
+        return e
+    end
+    for closed in (true,false), complete in (true,false)
+        e=setup(;a=closed,b=complete)
+        direct=T.evaluate_prepared_relation(q,deepcopy(e),:observation)
+        for group in (nothing,1,2,3,4), requested in (nothing,0,1,2,3)
+            pattern=(group,requested)
+            job=T.relation_demand(q,e,handler;condition=numeric,pattern)
+            result=drive(job,2)
+            expected=Set(k for k in keys(direct.rows) if T.pull_matches(pattern,k))
+            @test Set(first.(result.result.proofs))==expected
+            @test result.result.exhausted
+            @test isnothing(result.result.completion)==!(closed && complete)
+            @test all(T.relation_support(e,last(p)).valid for p in result.result.proofs)
+            @test result.work.counts.open==Int(!(closed && complete))
+            @test (closed && complete) || result.work.positions==1
+        end
+    end
+    e=setup()
+    full=drive(T.relation_demand(q,e,handler;condition=numeric),1)
+    @test Set(first.(full.result.proofs))==Set([(1,2),(2,0),(3,1)])
+    @test full.work.counts.duplicates==1 && full.work.counts.distinct==3 && full.work.counts.inputs==4
+    @test full.work.counts.outputs==3
+    @test isempty(e.expressions) && isempty(e.postings)
+    # A query on group 1 must still reject an escaping row in group 4.
+    bad=instance()
+    install(bad,"input",[(1,3,100),(4,4,400)])
+    install(bad,"domain",[(1,6)])
+    @test_throws ErrorException T.evaluate_prepared_relation(q,deepcopy(bad),:observation)
+    @test_throws ErrorException drive(T.relation_demand(q,bad,handler;pattern=(1,0)),1)
+    keep=T.relation_operator!(signature,"SelectEqual",[data.sort],data.sort;layout=Dict("left"=>2,"value"=>100))
+    filtered=(;term=T.Call(keep,data.term),sort=data.sort)
+    once=T.relation_count_distinct!(signature,filtered,domain;groups=[0],distinct=[1])
+    legal=drive(T.relation_demand(compile(once),bad,handler;pattern=(1,1)),1)
+    @test legal.result.reply=="yes" && legal.work.counts.rechecks==1
+    # The current group alone is enough to disprove equality with zero.
+    no=drive(T.relation_demand(q,e,handler;pattern=(1,0)),1)
+    @test no.work.counts.inputs==1 && no.work.counts.exceeded==1 && no.result.reply=="no"
+    @test T.relation_support(e,no.result.completion).valid
+    @test T.relation_support(e,no.result.completion).events==Set(["e"])
+    absent=drive(T.relation_demand(q,e,handler;pattern=(4,1)),1)
+    @test absent.result.reply=="no" && absent.work.counts.inputs==0 && absent.work.positions==4
+    @test absent.work.counts.domain_rows==4 && absent.work.counts.key_rows==4
+    @test absent.work.counts.domains==0 && no.work.positions==5
+    @test drive(T.relation_demand(q,e,handler;pattern=(2,0)),1).result.reply=="yes"
+    @test !isnothing(T.member_family(q))
+    # Control should see a single truth only after closure is certified.
+    test=T.relation_operator!(signature,"SelectEqual",[count.sort],count.sort;layout=Dict("left"=>1,"value"=>2))
+    guard=compile(T.relation_project!(signature,(;term=T.Call(test,count.term),sort=count.sort),[0]))
+    yes=T.member_proposition(T.relation_demand(guard,e,handler;pattern=(1,)),e)
+    @test yes.answer.verdict==T.proven && T.relation_support(e,yes.answer.witness).valid
+    @test yes.work.counts.inputs==3 && yes.work.counts.distinct==2
+    # Revoking a contribution makes the aggregate unclosed, never zero.
+    blocked=T.relation_demand(guard,e,handler;pattern=(1,),consumer="aggregate")
+    step=T.advance_relation_demand!(blocked,e,1)
+    @test step.status==:waiting
+    cut=e.atoms["input"].rows[(1,3,100)]
+    T.withdraw_relation_premises!(e,[cut])
+    @test "aggregate" in e.dependencies.invalid
+    @test T.advance_relation_demand!(blocked,e,5;ticket=step.ticket).status==:invalidated
+    @test drive(T.relation_demand(guard,e,handler;pattern=(1,)),1).result.reply=="unknown"
+    T.restore_relation_premises!(e,[cut])
+    @test drive(T.relation_demand(guard,e,handler;pattern=(1,)),2).result.reply=="yes"
+end
+
+@testset "闭合只检查本次到达的子图，未启动的分支保留未知" begin
+    T=TddESCat
+    (;signature,instance,atom,install,compile,handler,drive)=pull_fixture()
+    data,domain=atom("links",2),atom("roles",1)
+    counted=T.relation_count_distinct!(signature,data,domain;groups=[0],distinct=[1])
+    main=T.relation_project!(signature,counted,[0])
+    other=atom("other",1)
+    head=T.relation_operator!(signature,"Union",[main.sort,other.sort],main.sort;layout=Dict())
+    union_of(a,b)=compile((;term=T.Call(head,a.term,b.term),sort=a.sort))
+    e=instance()
+    install(e,"links",[(1,2),(1,3)])
+    install(e,"roles",[(1,)])
+    install(e,"other",[(3,)];closed=false)
+    actual=drive(T.relation_demand(union_of(main,other),e,handler;pattern=(1,)),1)
+    @test actual.result.reply=="yes" && actual.work.counts.outputs==1
+    early=drive(T.relation_demand(union_of(other,main),e,handler;pattern=(3,)),1)
+    @test early.result.reply=="yes" && !hasproperty(early.work,:counts)
+    unknown=drive(T.relation_demand(union_of(main,other),e,handler;pattern=(4,)),1)
+    @test unknown.result.reply=="unknown"
 end

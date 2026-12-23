@@ -1,7 +1,7 @@
 # Pull one proof through the existing RelationExecution DAG. Compilation
 # checks all ports; only a visited branch receives a producer position.
 # Internal Dict positions are host-local and never serialized for replay.
-const PULL_KINDS=("Atom","Project","Rename","SelectEqual","Union","Join")
+const PULL_KINDS=("Atom","Project","Rename","SelectEqual","Union","Join","CountDistinct")
 const PULL_STOP=:exhausted
 const PULL_PAUSE=:slice
 
@@ -30,6 +30,128 @@ mutable struct PullGroups
 end
 PullGroups()=PullGroups(Dict(),nothing,false)
 
+# A finite aggregate needs evidence for the declared domain as well as
+# the contributing relation. One demanded group owns the distinct set.
+# A count has a global precondition, including for a single requested
+# key. Push it back through projections and through the one join operand
+# supplying the key. This over-approximates possible groups. If even that
+# set is inside the declared domain we never need the unbound join.
+function count_key_source(run,i,columns;upper)
+    node=run.nodes[i]
+    if node.kind in ("Project","Rename")
+        mapped=Tuple(node.layout["columns"][j+1] for j in columns)
+        return count_key_source(run,only(node.inputs),mapped;upper)
+    elseif upper && node.kind=="SelectEqual"
+        return count_key_source(run,only(node.inputs),columns;upper)
+    elseif upper && node.kind=="Join"
+        mapped=Tuple(node.layout["output"][j+1] for j in columns)
+        left,right=node.inputs
+        n=length(run.nodes[left].header)
+        all(x->x<n,mapped) && return count_key_source(run,left,mapped;upper)
+        all(x->x>=n,mapped) && return count_key_source(run,right,Tuple(x-n for x in mapped);upper)
+    end
+    return (;i,columns)
+end
+
+mutable struct PullCountDomain
+    upper::NamedTuple
+    keys::Set{Tuple}
+    read::Union{Nothing,PullPosition}
+    probe::Union{Nothing,PullPosition}
+    target::Union{Nothing,Tuple}
+    bound::Union{Nothing,NamedTuple}
+    phase::Symbol
+end
+
+function pull_domain_pos!(job,index,pattern=nothing)
+    range=isnothing(pattern) ? ntuple(_->nothing,length(job.run.nodes[index].header)) : pattern
+    job.work.positions+=1
+    return PullPosition(index,range)
+end
+
+function pull_count_domain(job,node,group)
+    input,domain=node.inputs
+    upper=count_key_source(job.run,input,Tuple(node.layout["groups"]);upper=true)
+    keys=count_key_source(job.run,domain,Tuple(0:length(node.header)-2);upper=false)
+    a,b=job.run.nodes[upper.i],job.run.nodes[keys.i]
+    if upper.columns==keys.columns && (upper.i==keys.i ||
+            a.kind==b.kind=="Atom" && a.layout["name"]==b.layout["name"] && a.header==b.header)
+        return PullCountDomain(upper,Set{Tuple}(),nothing,nothing,nothing,nothing,:included)
+    end
+    target=all(!isnothing,group) ? group : nothing
+    return PullCountDomain(upper,Set{Tuple}(),pull_domain_pos!(job,domain),nothing,target,nothing,:domain)
+end
+
+function validate_pull_domain!(job,node,d)
+    paid=job.work.counts
+    while d.phase!==:included
+        if !isnothing(d.probe)
+            item=next_pull!(job,d.probe)
+            item===PULL_PAUSE && return PULL_PAUSE
+            item===PULL_STOP || error("Count input escaped its declared group domain")
+            d.probe=nothing
+            continue
+        end
+        item=next_pull!(job,d.read)
+        item===PULL_PAUSE && return PULL_PAUSE
+        if item===PULL_STOP
+            if d.phase===:domain
+                d.phase=:input
+                d.read=pull_domain_pos!(job,d.upper.i)
+            else
+                d.phase=:included
+                d.read=nothing
+                empty!(d.keys)
+            end
+            continue
+        end
+        if d.phase===:domain
+            push!(d.keys,item.key)
+            isnothing(d.bound) && item.key==d.target && (d.bound=item)
+            paid.domain_rows+=1
+        else
+            key=Tuple(item.key[k+1] for k in d.upper.columns)
+            paid.key_rows+=1
+            key in d.keys && continue
+            # A filter may have eliminated this upper-bound key.
+            # Test the exact input producer only for this missing key.
+            d.upper.i==first(node.inputs) && error("Count input escaped its declared group domain")
+            push!(d.keys,key)
+            paid.rechecks+=1
+            d.probe=bind_count_group(job,node,(;key),true)
+        end
+    end
+    return nothing
+end
+
+
+mutable struct PullCountState
+    names::Vector{String}
+    domain::Union{Nothing,PullCountDomain}
+    coverage::Union{Nothing,NamedTuple}
+    completion::Union{Nothing,String}
+    groups::Set{Tuple}
+    members::Dict{Tuple,String}
+end
+
+mutable struct PullCountWork
+    domain_rows::Int
+    key_rows::Int
+    rechecks::Int
+    domains::Int
+    duplicates::Int
+    inputs::Int
+    distinct::Int
+    exceeded::Int
+    outputs::Int
+    open::Int
+    certificates::Vector{String}
+end
+PullCountWork()=PullCountWork(0,0,0,0,0,0,0,0,0,0,String[])
+function pull_count_cost(c)
+    return (;c.domain_rows,c.key_rows,c.rechecks,c.domains,c.duplicates,c.inputs,c.distinct,c.exceeded,c.outputs,c.open)
+end
+
 mutable struct PullCost
     positions::Int
     probes::Int
@@ -44,10 +166,14 @@ mutable struct PullCost
     waits::Int
     deliveries::Int
     first::Union{Nothing,NamedTuple}
+    counts::Union{Nothing,PullCountWork}
 end
-PullCost()=PullCost(1,0,0,0,0,0,0,0,0,0,0,0,nothing)
-pull_cost(c::PullCost)=(;c.positions,c.probes,c.examined,c.lookups,c.postings,c.pairs,
-    c.grouped,c.reused,c.produced,c.closure_rows,c.waits,c.deliveries,c.first)
+PullCost()=PullCost(1,0,0,0,0,0,0,0,0,0,0,0,nothing,nothing)
+function pull_cost(c::PullCost)
+    base=(;c.positions,c.probes,c.examined,c.lookups,c.postings,c.pairs,
+        c.grouped,c.reused,c.produced,c.closure_rows,c.waits,c.deliveries,c.first)
+    return isnothing(c.counts) ? base : merge(base,(counts=pull_count_cost(c.counts),))
+end
 
 mutable struct RelationDemand
     evaluation::RelationEvaluation
@@ -84,6 +210,9 @@ function check_pull_node(run,node)
     if kind=="Join"
         length(headers)==2 && joined_columns(input,headers[2],desc["shared"],desc["output"],desc["distinct"])==node.header ||
             error("Invalid join interface")
+    elseif kind=="CountDistinct"
+        length(headers)==2 && distinct_count_columns(input,headers[2],desc["groups"],desc["distinct"])==node.header ||
+            error("Invalid count interface")
     elseif kind=="Union"
         all(==(node.header),headers) || error("Incompatible union")
     elseif kind=="SelectEqual"
@@ -378,9 +507,130 @@ function pull_child(job,pos,branch;left=nothing)
     return PullPosition(index,pattern,pos.repeated || !isnothing(left))
 end
 
+function open_pull_count!(job,pos)
+    names=String[]
+    visited=BitSet()
+    pending=Int[pos.index]
+    while !isempty(pending)
+        i=pop!(pending)
+        i in visited && continue
+        push!(visited,i)
+        node=job.run.nodes[i]
+        node.kind=="Atom" ? push!(names,node.layout["name"]) : append!(pending,node.inputs)
+    end
+    pos.scan=PullCountState(sort!(unique!(names)),nothing,(;input=1,cursor=nothing,refs=String[]),
+        nothing,Set{Tuple}(),Dict{Tuple,String}())
+    pos.mode=:aggregate
+    isnothing(job.work.counts) && (job.work.counts=PullCountWork())
+end
+
+function bind_count_group(job,node,part,repeat)
+    index=first(node.inputs)
+    width=length(job.run.nodes[index].header)
+    source=ntuple(_->nothing,width)
+    for (i,x) in zip(node.layout["groups"],part.key)
+        source=Base.setindex(source,x,i+1)
+    end
+    job.work.positions+=1
+    return PullPosition(index,source,repeat)
+end
+
+function next_pull_count!(job,pos,node)
+    pos.done && return PULL_STOP
+    pos.mode===:init && open_pull_count!(job,pos)
+    data=pos.scan::PullCountState
+    paid=job.work.counts::PullCountWork
+    if isnothing(data.completion)
+        proof,coverage=pull_coverage!(job,data.names,data.coverage;strict=true)
+        data.coverage=coverage
+        proof===PULL_PAUSE && return proof
+        if isnothing(proof)
+            paid.open+=1
+            pos.done=true
+            return PULL_STOP
+        end
+        data.completion=proof
+        data.domain=pull_count_domain(job,node,Base.front(pos.pattern))
+    end
+    validate_pull_domain!(job,node,data.domain)===PULL_PAUSE && return PULL_PAUSE
+    group=Base.front(pos.pattern)
+    goal=last(pos.pattern)
+    fixed=all(!isnothing,group)
+    # A completed global check already visited this fixed key (or proved
+    # it absent). Reuse that proof instead of opening the domain again.
+    bound=!isnothing(data.domain.target)
+    if !bound && isnothing(pos.child)
+        job.work.positions+=1
+        pos.child=PullPosition(last(node.inputs),group,pos.repeated)
+    end
+    while !pos.done
+        if isnothing(pos.parent_row)
+            part=bound ? something(data.domain.bound,PULL_STOP) : next_pull!(job,pos.child)
+            part===PULL_PAUSE && return part
+            if part===PULL_STOP
+                pos.done=true
+                return PULL_STOP
+            end
+            paid.domains+=1
+            if part.key in data.groups
+                paid.duplicates+=1
+                continue
+            end
+            push!(data.groups,part.key)
+            pos.parent_row=part
+            pos.right=bind_count_group(job,node,part,pos.repeated || !fixed)
+            empty!(data.members)
+        end
+        input=next_pull!(job,pos.right)
+        input===PULL_PAUSE && return input
+        if input!==PULL_STOP
+            paid.inputs+=1
+            key=Tuple(input.key[i+1] for i in node.layout["distinct"])
+            if !haskey(data.members,key)
+                paid.distinct+=1
+                data.members[key]=input.ref
+            end
+            # No unseen extension can make a distinct count smaller.
+            (isnothing(goal) || length(data.members)<=goal) && continue
+        end
+        target=pos.parent_row
+        pos.parent_row=nothing
+        pos.right=nothing
+        pos.done=fixed
+        n=length(data.members)
+        parents=String[target.ref,data.completion]
+        append!(parents,values(data.members))
+        if input!==PULL_STOP
+            paid.exceeded+=1
+            push!(paid.certificates,relation_witness!(job.evaluation,"demand_count_above",parents;
+                detail=[job.run.identity,pos.index,target.key,goal,n]))
+            continue
+        end
+        proof=relation_witness!(job.evaluation,"demand_count",parents;
+            detail=[job.run.identity,pos.index,target.key,n])
+        if !isnothing(goal) && n!=goal
+            push!(paid.certificates,proof)
+            continue
+        end
+        paid.outputs+=1
+        return (;key=(target.key...,n),ref=proof)
+    end
+    return PULL_STOP
+end
+
+function pull_count_cursor(pos)
+    data=pos.scan::PullCountState
+    d=data.domain
+    checks=isnothing(d) ? nothing : (;phase=string(d.phase),d.target,d.bound,keys=Int(pull_epoch(getfield(d.keys,:dict))),
+        read=pull_position_material(d.read),probe=pull_position_material(d.probe))
+    return (;data.coverage,data.completion,checks,groups=Int(pull_epoch(getfield(data.groups,:dict))),
+        members=Int(pull_epoch(data.members)),length=length(data.members))
+end
+
 function next_pull!(job,pos)
     node=job.run.nodes[pos.index]
     node.kind=="Atom" && return pull_atom!(job,pos,node)
+    node.kind=="CountDistinct" && return next_pull_count!(job,pos,node)
     layout=node.layout
     while pos.branch<=length(node.inputs)
         isnothing(pos.child) && (pos.child=pull_child(job,pos,pos.branch))
@@ -433,22 +683,22 @@ end
 # A positive existential needs no scan of unused rows. At exhaustion all
 # relevant inputs must be closed. If a proof has been withdrawn, charge
 # any additional traversal needed to re-establish that closure to the slice.
-function pull_completion!(job)
+function pull_coverage!(job,names,coverage;strict=false)
     e=job.evaluation
-    names=job.context.rights
-    coverage=job.coverage
     for i in coverage.input:length(names)
         t=job.stamps[names[i]].table
-        (isnothing(t) || !t.domain_complete || !t.enumerated || isnothing(t.completion_ref)) && return nothing
+        if isnothing(t) || !t.domain_complete || !t.enumerated || isnothing(t.completion_ref) ||
+                strict && !t.witnesses_complete
+            return nothing,nothing
+        end
         proof=t.completion_ref
         if !isempty(job.run.withdrawn)
             proof=live_relation_witness!(e,proof,job.memo)
-            isnothing(proof) && return nothing
+            isnothing(proof) && return (nothing,nothing)
             position=i==coverage.input ? coverage.cursor : nothing
             while true
                 if job.remaining==0
-                    job.coverage=(;input=i,cursor=position,coverage.refs)
-                    return PULL_PAUSE
+                    return PULL_PAUSE,(;input=i,cursor=position,coverage.refs)
                 end
                 job.remaining-=1
                 job.work.probes+=1
@@ -456,12 +706,22 @@ function pull_completion!(job)
                 isnothing(part) && break
                 row,position=part
                 job.work.closure_rows+=1
-                isnothing(live_relation_witness!(e,last(row),job.memo)) && return nothing
+                isnothing(live_relation_witness!(e,last(row),job.memo)) && return (nothing,nothing)
             end
         end
         push!(coverage.refs,proof)
     end
-    return relation_witness!(e,"demand_complete",coverage.refs;detail=[job.run.identity,job.condition])
+    if !strict && !isnothing(job.work.counts)
+        append!(coverage.refs,job.work.counts.certificates)
+    end
+    return relation_witness!(e,"demand_complete",coverage.refs;detail=[job.run.identity,job.condition]),nothing
+end
+
+function pull_completion!(job)
+    !isnothing(job.work.counts) && job.work.counts.open>0 && return nothing
+    value,coverage=pull_coverage!(job,job.context.rights,job.coverage)
+    value===PULL_PAUSE && (job.coverage=coverage)
+    return value
 end
 
 function watch_pull!(job,proofs,completion;waiting=false)
@@ -473,7 +733,7 @@ function watch_pull!(job,proofs,completion;waiting=false)
         name=node.layout["name"]
         reads[(name,node.range)]=(;name,scope=e.scope,pattern=node.range)
     end
-    if waiting || !isnothing(completion) || !isempty(job.run.withdrawn)
+    if waiting || !isnothing(completion) || !isempty(job.run.withdrawn) || !isnothing(job.work.counts)
         for name in job.context.rights
             reads[((:demand_completion,name),())]=(;name=(:demand_completion,name),scope=e.scope,pattern=())
         end
@@ -516,8 +776,9 @@ end
 
 function pull_position_material(pos)
     isnothing(pos) && return nothing
-    return (;pos.index,pos.pattern,pos.branch,mode=string(pos.mode),position=string(pos.cursor),pos.done,pos.parent_row,
+    state=(;pos.index,pos.pattern,pos.branch,mode=string(pos.mode),position=string(pos.cursor),pos.done,pos.parent_row,
         child=pull_position_material(pos.child),right=pull_position_material(pos.right))
+    return pos.mode===:aggregate ? merge(state,(count=pull_count_cursor(pos),)) : state
 end
 
 function pull_checkpoint(job)
