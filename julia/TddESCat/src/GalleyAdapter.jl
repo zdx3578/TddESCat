@@ -4,6 +4,23 @@ const GALLEY_QUERY_LOCK = ReentrantLock()
 const GALLEY_JOIN_SCHEDULER = Galley.galley_scheduler(;cache=true)
 const EXACT_RELATION_JOIN_SCHEDULER = Galley.default_scheduler()
 const EXACT_JOIN_VERSION = "exact-row-pairs/v2"
+const INDEXED_PAIR_VERSION=3
+const JOIN_PAIR_PROTOCOL=Base.ScopedValues.ScopedValue(2)
+
+# Standalone callers and earlier sessions keep their original schedulers.
+# Include the physical contract in request and proof identities.
+function join_pair_protocol(session)
+    version=get(session,"join_pair_version",0)
+    version===0 && return 2
+    version===INDEXED_PAIR_VERSION || error("Unsupported binary join contract")
+    return version
+end
+function exact_join_version()
+    version=JOIN_PAIR_PROTOCOL[]
+    version==2 && return EXACT_JOIN_VERSION
+    version==INDEXED_PAIR_VERSION || error("Unsupported exact pair method")
+    return "exact-row-pairs/v3"
+end
 const SMALL_JOIN_PAIR_LIMIT = 4096
 const THREE_JOIN_VERSION = "exact-row-triples/v3"
 const JOIN_DEFINITION_CONTEXT = Base.ScopedValues.ScopedValue{Tuple}(())
@@ -15,20 +32,22 @@ join_backend_version()=string(Base.pkgversion(Galley))
 # physical trial. Division also works for dimensions whose product overflows.
 function exact_join_routes(left::Int,right::Int)
     (iszero(left) || iszero(right)) && return ("empty_input",nothing)
-    return left<=div(SMALL_JOIN_PAIR_LIMIT,right) ? ("index","scan") : ("galley","index")
+    left<=div(SMALL_JOIN_PAIR_LIMIT,right) && return ("index","scan")
+    return JOIN_PAIR_PROTOCOL[]==INDEXED_PAIR_VERSION ? ("left_index","index") : ("galley","index")
 end
 
 function ordered_join_result(result,left,right)
     # The old sparse contraction enumerates by right row, then left row.
     # Preserve that order on the small domains moving to an index or scan.
-    if result.backend in ("index","scan") && max(left,right)>32 && first(exact_join_routes(left,right))=="index"
+    if result.backend in ("index","scan") && max(left,right)>32 &&
+            (JOIN_PAIR_PROTOCOL[]==INDEXED_PAIR_VERSION || first(exact_join_routes(left,right))=="index")
         sort!(result.pairs;by=reverse)
     end
     return result
 end
 
 function exact_join_digests(consumer,galley,schedule,types,layout,left_keys,right_keys)
-    scope=semantic_hash([consumer,EXACT_JOIN_VERSION,galley,schedule,types,compression_wire(layout)])
+    scope=semantic_hash([consumer,exact_join_version(),galley,schedule,types,compression_wire(layout)])
     return (;left=semantic_hash(compression_wire(left_keys)),right=semantic_hash(compression_wire(right_keys)),scope)
 end
 
@@ -40,6 +59,25 @@ end
 function compression_operand(store,kind,result::ExactJoinPairResult;shared=false)
     kind==:relation || throw(ArgumentError("Exact row pairs need a relation certificate"))
     return compression_operand(store,:join_pair_material,sort(result.pairs);shared)
+end
+
+# Read each left key once, preserving every original row number in
+# ascending order. A right row probes only its own fibre. The emitted
+# order is already (right row, left row), including duplicate keys.
+function left_indexed_join_pairs(left_keys,right_keys)
+    postings=Dict{Tuple,Vector{Int}}()
+    for (i,key) in enumerate(left_keys)
+        push!(get!(Vector{Int},postings,key),i)
+    end
+    pairs=Tuple{Int,Int}[]
+    for (j,key) in enumerate(right_keys)
+        entries=get(postings,key,nothing)
+        isnothing(entries) && continue
+        for i in entries
+            push!(pairs,(i,j))
+        end
+    end
+    return pairs
 end
 
 function indexed_join_pairs(left_keys,right_keys)
@@ -109,12 +147,24 @@ function exact_join_pair_certificate(left_keys,right_keys,direct,alternative)
         length(pairs)==expected && allunique(pairs) || return false
         return all(1<=l<=length(left_keys) && 1<=r<=length(right_keys) && isequal(left_keys[l],right_keys[r]) for (l,r) in pairs)
     end
-    return verified(direct) && verified(alternative) && Set(direct.pairs)==Set(alternative.pairs)
+    verified(direct) || return false
+    if JOIN_PAIR_PROTOCOL[]==INDEXED_PAIR_VERSION
+        # Equality to a verified sequence certifies membership, multiplicity
+        # and position without building another two sets of all witnesses.
+        big=max(length(left_keys),length(right_keys))>32
+        return direct.pairs==alternative.pairs && (big ? issorted(direct.pairs;by=reverse) : issorted(direct.pairs))
+    end
+    return verified(alternative) && Set(direct.pairs)==Set(alternative.pairs)
 end
 
 function execute_join_backend(left_keys,right_keys,backend,schedule)
     if backend=="empty_input"
         return ExactJoinPairResult(Tuple{Int,Int}[],backend)
+    end
+    if backend=="left_index"
+        first(exact_join_routes(length(left_keys),length(right_keys)))=="left_index" ||
+            throw(ArgumentError("Unavailable left posting contract"))
+        return ExactJoinPairResult(left_indexed_join_pairs(left_keys,right_keys),backend)
     end
     backend=="index" && return ExactJoinPairResult(indexed_join_pairs(left_keys,right_keys),backend)
     if backend=="scan"
@@ -124,7 +174,8 @@ function execute_join_backend(left_keys,right_keys,backend,schedule)
                                   for (j,r) in enumerate(right_keys) if isequal(l,r)]
         return ExactJoinPairResult(pairs,backend)
     end
-    backend=="galley" || throw(ArgumentError("Unsupported exact join backend: $backend"))
+    backend=="galley" && JOIN_PAIR_PROTOCOL[]==2 ||
+        throw(ArgumentError("Unsupported exact join backend: $backend"))
     scheduler=schedule=="default" ? EXACT_RELATION_JOIN_SCHEDULER : GALLEY_JOIN_SCHEDULER
     # Keep tensor lowering outside the compilation of a first index/scan.
     pairs=Base.invokelatest(galley_join_pairs,left_keys,right_keys;scheduler)::Vector{Tuple{Int,Int}}
@@ -199,6 +250,11 @@ end
 """Deliver one result from the physical route that actually computed these exact public row pairs."""
 function execute_exact_join(left_keys,right_keys;consumer,request_context=(;))
     ledger=COMPRESSION_RUN[]
+    required=JOIN_PAIR_PROTOCOL[]==INDEXED_PAIR_VERSION ? exact_join_version() : nothing
+    get(request_context,:pair_version,required)==required || error("Join request changed its physical protocol")
+    if !isnothing(required) && !haskey(request_context,:pair_version)
+        request_context=(;request_context...,pair_version=required)
+    end
     empty_input=isempty(left_keys) || isempty(right_keys)
     direct,alternative=exact_join_routes(length(left_keys),length(right_keys))
     schedule=consumer=="exact-relation-join" ? "default" : "adaptive"
@@ -211,6 +267,7 @@ function execute_exact_join(left_keys,right_keys;consumer,request_context=(;))
     types=get(request_context,:types,(;left=(),right=()))
     columns=isempty(left_keys) ? (isempty(right_keys) ? length(types.left) : length(first(right_keys))) : length(first(left_keys))
     dimensions=(;consumer,left=length(left_keys),right=length(right_keys),columns,types,schedule)
+    JOIN_PAIR_PROTOCOL[]==INDEXED_PAIR_VERSION && (dimensions=(;dimensions...,pair_version=exact_join_version()))
     if !isnothing(COMPRESSION_TRIAL[])
         result=measured_join_backend(ledger,merge(dimensions,(first=false,)),left_keys,right_keys,direct,"outer_trial")
         return (;result.pairs,result.backend,request=nothing)
@@ -251,7 +308,7 @@ function execute_exact_join(left_keys,right_keys;consumer,request_context=(;))
                 certificate;consumer,default_alternative=false,lookup_ns=compression_ns(key_material),lookup_allocated=key_material.bytes,
                 shared_output_material=true,certified_operands=operands,join_request=request.id,
                 validation_context=()->(;left_keys,right_keys,types,layout,request_context,request=request.id,
-                    identity=exact_identity,consumer,direct,alternative,version=EXACT_JOIN_VERSION,galley,schedule,
+                    identity=exact_identity,consumer,direct,alternative,version=exact_join_version(),galley,schedule,
                     frequency=isnothing(distribution[]) ? nothing : distribution[].value,
                     frequency_ns=isnothing(distribution[]) ? 0 : compression_ns(distribution[])))
             if !isnothing(operands) && !isnothing(operands[])

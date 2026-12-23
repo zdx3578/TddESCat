@@ -67,6 +67,7 @@ function resume_session(config,public_dir)
             error("Cannot resume another information comparison protocol")
         get(session,"source_route_version",nothing)===(session["frozen"] ? 0 : 1) ||
             error("Cannot resume another proposal comparison protocol")
+        TddESCat.join_pair_protocol(session)
         transport=get(session,"effect_transport_version",0)
         transport===0 || (!session["frozen"] && (transport===1 || transport===TddESCat.EFFECT_TRANSPORT_VERSION) &&
             get(session,"confirmation_source_version",0)===TddESCat.CONFIRMATION_SOURCE_VERSION) ||
@@ -255,6 +256,7 @@ function capture(config, public_dir; supervised=false, collect_only=false)
                 "member_pair_version"=>(frozen ? 0 : 1),
                 "member_revision_version"=>(frozen ? 0 : TddESCat.MEMBER_REVISION_VERSION),
                 "cardinality_request_version"=>(frozen ? 0 : TddESCat.CARDINALITY_REQUEST_VERSION),
+                "join_pair_version"=>TddESCat.INDEXED_PAIR_VERSION,
                 "effect_invention_version"=>TddESCat.EFFECT_CONSTRUCTION_VERSION,
                 "effect_transport_version"=>(frozen ? 0 : TddESCat.EFFECT_TRANSPORT_VERSION),
                 "response_operator_version"=>TddESCat.RESPONSE_OPERATOR_VERSION,

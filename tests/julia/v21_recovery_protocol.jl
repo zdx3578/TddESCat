@@ -24,6 +24,12 @@ using Test,TddESCat
             plan=T.cognitive_run_protocol(phase,false)
             ticket=T.cognitive_run_record(plan,(;generator=1),nothing,nothing,nothing)
             @test T.checked_recovery_protocol(phase,ticket,false)==plan
+            indexed=merge(phase,Dict("join_pair_version"=>3))
+            indexed_plan=T.cognitive_run_protocol(indexed,false)
+            indexed_proof=T.cognitive_run_record(indexed_plan,(;generator=1),nothing,nothing,nothing)
+            @test T.checked_recovery_protocol(indexed,indexed_proof,false)==indexed_plan
+            @test_throws ErrorException T.checked_recovery_protocol(phase,indexed_proof,false)
+            @test_throws ErrorException T.checked_recovery_protocol(indexed,ticket,false)
             edit=merge(phase,Dict("read_generation_version"=>1,"confirmation_source_version"=>T.CONFIRMATION_SOURCE_VERSION))
             version=T.cognitive_run_protocol(edit,false)
             state=(;generator=1,read_generation=T.read_generation_journal(),confirmations=(;seen=Dict()))

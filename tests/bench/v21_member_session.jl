@@ -108,10 +108,14 @@ function member_sessions(out,paths;review=false,revision=0)
         end
     end
     Base.cumulative_compile_timing(false)
-    T.atomic_json(out,(;version=T.MEMBER_OBSERVER_VERSION,results))
+    T.atomic_json(out,(;version=T.MEMBER_OBSERVER_VERSION,pair_version=T.exact_join_version(),results))
 end
 if abspath(PROGRAM_FILE)==abspath(@__FILE__)
+    indexed=first(ARGS)=="--indexed"
+    indexed && popfirst!(ARGS)
     review=first(ARGS) in ("--review","--revision")
     revision=first(ARGS)=="--revision" ? T.MEMBER_REVISION_VERSION : 0
-    member_sessions(ARGS[1+review],ARGS[2+review:end];review,revision)
+    Base.ScopedValues.with(T.JOIN_PAIR_PROTOCOL=>(indexed ? T.INDEXED_PAIR_VERSION : 2)) do
+        member_sessions(ARGS[1+review],ARGS[2+review:end];review,revision)
+    end
 end

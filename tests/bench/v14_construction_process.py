@@ -1183,12 +1183,14 @@ def verify_join_pair_material(left, right, pairs):
 
 
 def exact_join_routes(left, right, version):
-    if version not in ("exact-row-pairs/v1", "exact-row-pairs/v2"):
+    if version not in ("exact-row-pairs/v1", "exact-row-pairs/v2", "exact-row-pairs/v3"):
         raise ValueError("Unknown physical join contract")
     if not left or not right:
         return "empty_input", None
-    if version == "exact-row-pairs/v2":
-        return ("index", "scan") if left * right <= 4096 else ("galley", "index")
+    if version != "exact-row-pairs/v1":
+        if left * right <= 4096:
+            return "index", "scan"
+        return ("left_index" if version == "exact-row-pairs/v3" else "galley"), "index"
     return ("index", "galley") if max(left, right) <= 32 else ("galley", "index")
 
 
@@ -1197,7 +1199,9 @@ def checked_join_compression(row, context, direct, alternate):
     if (not left or not right or context["consumer"]!=row["consumer"]
             or any(len(k)!=len(context["types"]["left"]) for k in left)
             or any(len(k)!=len(context["types"]["right"]) for k in right)
-            or context["version"] == "exact-row-pairs/v2" and "schedule" not in context
+            or context["version"] != "exact-row-pairs/v1" and "schedule" not in context
+            or context.get("request_context", {}).get("pair_version") !=
+            (context["version"] if context["version"] == "exact-row-pairs/v3" else None)
             or (context["direct"], context["alternative"]) != exact_join_routes(len(left),len(right),context["version"])):
         raise ValueError("Join comparison changed its frozen key layout or physical routes")
     if "schedule" in context and (context["schedule"]!="default" or not context.get("galley") or
@@ -1216,7 +1220,31 @@ def checked_join_compression(row, context, direct, alternate):
     return first==second
 
 
-def checked_join_account(snapshot, decisions, operation_deliveries):
+def check_join_backend(workload, backend, lane, expected_version=None):
+    version = workload.get("pair_version")
+    if backend in ("result_cache", "resumable-index"):
+        if version is not None:
+            raise ValueError("A resumable plan used the exact pair contract")
+        return
+    if expected_version is not None and (version == "exact-row-pairs/v3") != (expected_version == 3):
+        raise ValueError("Exact pair account used another session protocol")
+    if version is None:
+        if backend == "left_index":
+            raise ValueError("Earlier contracts cannot use left postings")
+        return
+    if version != "exact-row-pairs/v3" or "schedule" not in workload:
+        raise ValueError("Unknown indexed join version or scheduler")
+    direct, alternate = exact_join_routes(workload["left"], workload["right"], version)
+    if backend == "failed" and lane == "request":
+        return
+    if (lane not in ("paired_direct", "paired_alternative", "ordinary", "request", "outer_trial")
+            or backend not in (direct, alternate)
+            or lane == "paired_alternative" and backend != alternate
+            or (lane in ("paired_direct", "outer_trial") or workload.get("first")) and backend != direct):
+        raise ValueError("Indexed join used a different trial direction")
+
+
+def checked_join_account(snapshot, decisions, operation_deliveries, expected_version=None):
     if not isinstance(snapshot.get("generation"),str) or not all(snapshot.get(k) for k in ("host","cpu","julia","galley")):
         raise ValueError("Physical join ledger omitted the executing native build")
     cases=set()
@@ -1229,7 +1257,8 @@ def checked_join_account(snapshot, decisions, operation_deliveries):
         if identity in cases or any(type(v)!=int or v<0 for v in counts.values()):
             raise ValueError("Physical join counts are duplicated or unsigned")
         cases.add(identity)
-        if (backend not in ("empty_input","index","galley","scan","resumable-index","result_cache","failed")
+        check_join_backend(workload, backend, lane, expected_version)
+        if (backend not in ("empty_input","index","left_index","galley","scan","resumable-index","result_cache","failed")
                 or backend == "scan" and (not 0 < workload["left"] * workload["right"] <= 4096
                                          or lane not in ("paired_alternative", "request", "ordinary"))
                 or min(workload["left"],workload["right"],workload["columns"])<0
@@ -1423,6 +1452,15 @@ def checked_three_join_deliveries(public, row, generation, deliveries):
 def compressions(public):
     outcomes=defaultdict(list)
     base=public/"learning"
+    session = load(base / "session.json") if (base / "session.json").is_file() else {}
+    expected_version = session.get("join_pair_version", 0) if session else None
+    if session and (type(expected_version) is not int or expected_version not in (0, 3)):
+        raise ValueError("Unsupported join session protocol")
+
+    def bind_pair_version(version):
+        if expected_version is not None and (version == "exact-row-pairs/v3") != (expected_version == 3):
+            raise ValueError("Join operation does not belong to the active session protocol")
+
     deliveries={}
     fragments=Counter()
     confirmed=Counter()
@@ -1435,6 +1473,7 @@ def compressions(public):
                 raise ValueError("Three-input join delivery lost its content address")
             checked_three_join(evidence["body"],evidence["cutoff"])
             f=evidence["body"]["fragment"]
+            bind_pair_version(f.get("pair_version"))
             plan=(f["generation"],f["scope"],digest(f["dependencies"]))
             if f["version"] in ("exact-row-triples/v2", "exact-row-triples/v3"):
                 delivery=f["delivery"]
@@ -1449,6 +1488,8 @@ def compressions(public):
             continue
         body=evidence["body"]
         join=body.get("join") or {}
+        if join:
+            bind_pair_version(join["context"].get("pair_version"))
         ref=join.get("request") or body.get("execution")
         if ref:
             if ref in deliveries:
@@ -1468,7 +1509,7 @@ def compressions(public):
         if published["id"]!=path.stem or published["stored_bytes"]!=path.stat().st_size:
             raise ValueError("Compression publication differs from its physical artifact")
         if "exact_joins" in data:
-            physical=checked_join_account(data["exact_joins"],data["decisions"],deliveries)
+            physical=checked_join_account(data["exact_joins"],data["decisions"],deliveries,expected_version)
             physical["verified_suggestions"]=checked_join_factor_suggestions(public,data["exact_joins"],data["decisions"])
             physical["window_feedback"]=checked_join_window_feedback(public,data["exact_joins"],data["decisions"],deliveries)
             generations={r["generation"] for r in outcomes["exact_join_workload"]}

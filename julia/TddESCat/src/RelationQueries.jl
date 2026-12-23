@@ -835,6 +835,7 @@ function exact_relation_join(evaluation,left,right,layout;reads=(),attribute_col
     chain=JOIN_DEFINITION_CONTEXT[]
     definitions=isempty(chain) && !isempty(attribute_columns) ? Tuple(unique(c.definition for c in attribute_columns)) : chain
     context=(;types,layout,definitions,attribute_columns,before=evaluation.scope.frame_ref,cutoff=evaluation.cutoff,reads=inputs)
+    JOIN_PAIR_PROTOCOL[]==INDEXED_PAIR_VERSION && (context=(;context...,pair_version=exact_join_version()))
     joined=execute_exact_join(Tuple[key(row,1) for (row,_) in left_rows],Tuple[key(row,2) for (row,_) in right_rows];
         consumer="exact-relation-join",request_context=context)
     isnothing(route) || push!(route,joined.backend)
@@ -956,7 +957,9 @@ function prepare_three_join(ledger,evaluation,tables,layout)
     previous=semantic_hash(exact_join_digests("exact-relation-join",galley,"default",types,inner,path.first_key...))
     repeats=lock(() -> get(ledger.exact_joins.census,previous,0),ledger.lock)
     repeats>0 || return nothing
-    scope=semantic_hash([THREE_JOIN_VERSION,galley,"supported_paths",layout,[a,b,c]])
+    contract=Any[THREE_JOIN_VERSION,galley,"supported_paths",layout,[a,b,c]]
+    JOIN_PAIR_PROTOCOL[]==INDEXED_PAIR_VERSION && push!(contract,exact_join_version())
+    scope=semantic_hash(contract)
     dependencies=sort!([semantic_hash([i,rows[i]]) for i in 1:3])
     return (;scope,dependencies,galley,previous,repeats,header,rows,path,sizes_join,selection)
 end
@@ -1061,7 +1064,7 @@ function deliver_three_join!(ledger,key,evaluation,tables,layout,prepared,reques
         selected.sha256==output || error("Three-input delivery changed its selected operand")
     end
     delivery=(;ordinal=decision.uses,paired,binary=route,output,operands=paired ? decision.operands : nothing)
-    fragment=(;version=THREE_JOIN_VERSION,pair_version=EXACT_JOIN_VERSION,generation,request,term,delivery,shape.names,shape.selection,full_third,plan.galley,scheduler="supported_paths",plan.previous,
+    fragment=(;version=THREE_JOIN_VERSION,pair_version=exact_join_version(),generation,request,term,delivery,shape.names,shape.selection,full_third,plan.galley,scheduler="supported_paths",plan.previous,
         plan.repeats,plan.scope,plan.dependencies,plan.path.middle,plan.sizes_join,plan.rows,plan.selection.support,
         index=isnothing(contracted[]) ? nothing : contracted[].index,
         triples=isnothing(contracted[]) ? nothing : contracted[].triples)

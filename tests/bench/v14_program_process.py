@@ -298,6 +298,20 @@ def check_join_layout(join, tables, output, layout, scope):
            and type(context["cutoff"]) is int, "Exact join changed its physical request context")
 
 
+def check_pair_sequence(join, backend):
+    from tests.bench.v14_construction_process import exact_join_routes
+    version = join["context"].get("pair_version")
+    if version is None:
+        verify(backend != "left_index", "Left postings are not available in the old join protocol")
+        return
+    n, m = len(join["left"]), len(join["right"])
+    verify(version == "exact-row-pairs/v3" and backend in exact_join_routes(n, m, version),
+           "Indexed pair route changed its contract")
+    pairs = join["pairs"]
+    order = (lambda p: (p[1], p[0])) if max(n, m) > 32 else tuple
+    verify(pairs == sorted(pairs, key=order), "Join reordered the original witnesses")
+
+
 def checked_join_operation(info):
     from tests.bench.v14_construction_process import verify_join_pair_material
 
@@ -305,7 +319,7 @@ def checked_join_operation(info):
     tables, output, layout=info["inputs"],info["output"],info["layout"]
     left,right=join["left"],join["right"]
     backend=info["backend"]
-    if (backend not in ("index","galley","scan","empty_input") or (backend=="empty_input")!=(not left or not right)
+    if (backend not in ("index","left_index","galley","scan","empty_input") or (backend=="empty_input")!=(not left or not right)
             or backend=="scan" and len(left)*len(right)>4096
             or any(t["scope"]!=info["scope"] for t in [*tables,output])):
         raise ValueError("Exact join route or evaluation scope differs from its input")
@@ -327,6 +341,7 @@ def checked_join_operation(info):
     left_keys=[[x[i] for i,_j in layout["shared"]] for x in left]
     right_keys=[[y[j] for _i,j in layout["shared"]] for y in right]
     pairs,_=verify_join_pair_material(left_keys,right_keys,join["pairs"])
+    check_pair_sequence(join, backend)
     read_proofs={}
 
     def witness(kind, parents, detail):
@@ -666,12 +681,15 @@ def checked_three_join(info, cutoff):
     binary = [dict(key=name, value=inner[name]) for name in sorted(inner)]
     types = dict(left=[a[i][0] for i,_ in inner["shared"]], right=[b[j][0] for _,j in inner["shared"]])
     pair_version = fragment.get("pair_version", "exact-row-pairs/v1")
-    verify(pair_version in ("exact-row-pairs/v1", "exact-row-pairs/v2"), "Unknown binary stage version")
+    verify(pair_version in ("exact-row-pairs/v1", "exact-row-pairs/v2", "exact-row-pairs/v3"), "Unknown binary stage version")
     previous = dict(scope=semantic_digest(["exact-relation-join",pair_version,fragment["galley"],"default",types,binary]),
                     left=semantic_digest([[row[i] for i,_ in inner["shared"]] for row in rows[0]]),
                     right=semantic_digest([[row[j] for _,j in inner["shared"]] for row in rows[1]]))
+    contract = [fragment["version"], fragment["galley"], fragment["scheduler"], layout, headers]
+    if pair_version == "exact-row-pairs/v3":
+        contract.append(pair_version)
     verify(fragment["previous"] == semantic_digest(previous) and type(fragment["repeats"]) is int and fragment["repeats"]>0 and
-           fragment["scope"] == semantic_digest([fragment["version"],fragment["galley"],fragment["scheduler"],layout,headers]) and
+           fragment["scope"] == semantic_digest(contract) and
            fragment["dependencies"] == sorted(semantic_digest([i,r]) for i,r in enumerate(rows,1)),
            "Three-input join changed the ordered keys of its physical comparison")
     count, triples, groups, matches = three_join_paths(rows, inner, outer)

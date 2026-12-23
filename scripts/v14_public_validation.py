@@ -13555,6 +13555,9 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
     if (type(source_route_version) is not int or source_route_version not in (0, 1)
             or source_route_version and (not deadline_enabled or closure_session.get("motion_experiment_version") != 2)):
         raise ValueError("Unsupported source comparison contract")
+    join_pair_version = closure_session.get("join_pair_version", 0)
+    if type(join_pair_version) is not int or join_pair_version not in (0, 3):
+        raise ValueError("Unknown exact join protocol")
     phase_route_version = closure_session.get("phase_route_version", 0)
     if (type(phase_route_version) is not int or phase_route_version not in (0, 1)
             or phase_route_version and (not source_route_version or closure_session.get("effect_invention_version") != 1)):
@@ -13786,6 +13789,9 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
                     or ("source_replay" in (decision.get("task_arbitration") or {}) and
                         (registered_probe or not source_route_version))):
                 raise ValueError("Unregistered experiment source comparison")
+            if (type(decision.get("join_pair_version", 0)) is not int
+                    or decision.get("join_pair_version", 0) != join_pair_version):
+                raise ValueError("Decision changed the exact join protocol")
             if (type(decision.get("phase_route_version", 0)) is not int
                     or decision.get("phase_route_version", 0) != phase_route_version):
                 raise ValueError("Unregistered generated relation comparison")
