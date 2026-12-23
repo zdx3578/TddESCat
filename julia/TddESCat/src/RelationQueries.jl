@@ -233,7 +233,10 @@ function relation_support_inputs(evaluation,cache)
     return (;cache.memo,cache.dependents)
 end
 
-function register_relation_consumer!(evaluation,id,origin,table,reads)
+# A closed empty answer can depend on a nonempty intermediate whose row
+# proofs never appear in the answer. Keep its producer alongside the normal
+# witness and range postings, so an invalidation reaches the actual readers.
+function register_relation_consumer!(evaluation,id,origin,table,reads;inputs=())
     proofs=sort!(unique(collect(values(table.rows))))
     isnothing(table.completion_ref) || push!(proofs,table.completion_ref)
     work=copy(proofs)
@@ -247,9 +250,26 @@ function register_relation_consumer!(evaluation,id,origin,table,reads)
         union!(refs,witness["event_reads"])
         append!(work,witness["parents"])
     end
-    union!(refs,seen)
+    union!(refs,seen,inputs)
     watches=[(;kind=:range,space=(read.name,scope_identity(read.scope)...),read.pattern) for read in values(reads)]
     return register_consumer!(evaluation.dependencies,id,origin;reads=collect(refs),watches,proofs)
+end
+
+# A checkpoint from before input tracking cannot certify an absence. Retain
+# a separate immutable list of the observed ranges and active cuts. Additions
+# use the proof graph and range checks. Lifting a cut requires a fresh result
+# even when the old intermediate was empty and left no surviving witness.
+function relation_cache_receipt(evaluation,reads,owner)
+    cuts=isempty(evaluation.withdrawn) ? () : Tuple(sort!(collect(evaluation.withdrawn)))
+    return (;owner,cuts,ranges=Tuple(values(reads)))
+end
+
+function relation_cache_current(evaluation,entry)
+    receipt=get(entry,:receipt,nothing)
+    isnothing(receipt) && return false
+    length(entry.reads)==length(receipt.ranges) || return false
+    all(r->get(entry.reads,(r.name,r.pattern),nothing)==r,receipt.ranges) || return false
+    return all(ref->ref in evaluation.withdrawn,receipt.cuts)
 end
 
 function apply_relation_impacts!(evaluation;changed=(),updates=(),support=nothing)
@@ -2715,7 +2735,7 @@ function evaluate_prepared_relation(compiled,evaluation,purpose;read_set=nothing
         head=node["operator"]
         return !haskey(definitions,head) && registry[head]["descriptor"]["kind"]=="Atom"
     end
-    function evaluate(node,parent=nothing;read_counts=true,receipts=count_reads)
+    function evaluate(node,parent=nothing;read_counts=true,receipts=count_reads,parents=nothing)
         get(node,"kind",nothing) == "Call" || error("Expected relation operator")
         if is_atom(node)
             return apply(node,parent)
@@ -2729,7 +2749,8 @@ function evaluate_prepared_relation(compiled,evaluation,purpose;read_set=nothing
             previous=nothing
         end
         check = isnothing(previous) ? nothing : @timed begin
-            all(read->relation_read_current(read,evaluation;preserve_proof=true),values(previous.reads)) &&
+            relation_cache_current(evaluation,previous) &&
+                all(read->relation_read_current(read,evaluation;preserve_proof=true),values(previous.reads)) &&
                 (isempty(evaluation.withdrawn) || same_relation(live_relation_table(evaluation,previous.table),previous.table))
         end
         if !isnothing(check) && check.value
@@ -2745,6 +2766,7 @@ function evaluate_prepared_relation(compiled,evaluation,purpose;read_set=nothing
                 ()->copy_relation_table(previous.table),equivalent;consumer="finite-relation-query",
                 setup_ns=previous.setup_ns,setup_allocated=previous.setup_allocated,setup_token=string(objectid(previous.table.rows)),
                 lookup_ns=compression_ns(check),lookup_allocated=check.bytes)
+            isnothing(parents) || push!(parents,previous.receipt.owner)
             record!(previous.reads,parent)
             if !isnothing(receipts)
                 append!(receipts,chosen.alternate ? previous.count_reads : direct_receipts)
@@ -2766,17 +2788,19 @@ function evaluate_prepared_relation(compiled,evaluation,purpose;read_set=nothing
             end
         end
         start=isnothing(receipts) ? 0 : length(receipts)
-        table = apply(node,reads;count_purpose=purpose,read_counts,receipts)
+        inputs=String[]
+        table = apply(node,reads;count_purpose=purpose,read_counts,receipts,inputs)
         if !isnothing(receipts) && (!read_counts || !isnothing(COMPRESSION_TRIAL[]))
             # Neither a rejected recomputation nor a speculative child may
             # replace the accepted expression and its dependency buffer.
             isnothing(parent) || merge!(parent,reads)
             return table
         end
-        staged = @timed (;table=copy_relation_table(table),reads)
         scope=scope_identity(evaluation.scope)
-        register_relation_consumer!(evaluation,semantic_hash(["relation-expression",scope,key]),
-            (;kind=:relation_expression,key,scope),table,reads)
+        owner=semantic_hash(["relation-expression",scope,key])
+        staged = @timed (;table=copy_relation_table(table),reads,receipt=relation_cache_receipt(evaluation,reads,owner))
+        register_relation_consumer!(evaluation,owner,(;kind=:relation_expression,key,scope),table,reads;inputs)
+        isnothing(parents) || push!(parents,owner)
         cached=merge(staged.value,(;setup_ns=compression_ns(staged),setup_allocated=staged.bytes))
         if !isnothing(receipts)
             cached=merge(cached,(count_request=(current_request().ref,count_capture_key()),
@@ -2864,11 +2888,11 @@ function evaluate_prepared_relation(compiled,evaluation,purpose;read_set=nothing
         end
         return (;ledger,shape)
     end
-    function realize_three_join(plan,node,reads,receipts,delivery)
+    function realize_three_join(plan,node,reads,receipts,delivery,parents)
         (;ledger,shape)=plan
         layout=(inner=shape.inner,outer=shape.outer)
         inputs=(shape.a,shape.b,shape.c)
-        tables=map(arg->evaluate(arg,reads;receipts),inputs)
+        tables=map(arg->evaluate(arg,reads;receipts,parents),inputs)
         meter=query_meter()
         prepared=@timed prepare_three_join(ledger,evaluation,tables,layout)
         if !isnothing(prepared.value)
@@ -2881,19 +2905,19 @@ function evaluate_prepared_relation(compiled,evaluation,purpose;read_set=nothing
         end
         # Preserve ordinary materialization and resumable reads on rejection.
         # C and its selection have already been read, so do not charge a hit.
-        first=evaluate(shape.first_join,reads;receipts)
+        first=evaluate(shape.first_join,reads;receipts,parents)
         maintenance_request=isnothing(delivery) ? nothing : (;request=current_request(),term=wire_text(node),delivery)
         result=exact_relation_join(evaluation,first,tables[3],shape.outer;reads=values(reads),maintenance_request)
         join_read!(receipts,node,delivery,"binary_join")
         return result
     end
-    function apply(node,reads;range=nothing,count_purpose=nothing,read_counts=true,receipts=count_reads)
+    function apply(node,reads;range=nothing,count_purpose=nothing,read_counts=true,receipts=count_reads,inputs=nothing)
         node["kind"] == "Call" || error("Expected relation operator")
         name = node["operator"]
         if haskey(definitions,name)
             body=instantiate_wire(definitions[name]["body"],node["args"])
             chain=JOIN_DEFINITION_CONTEXT[]
-            return Base.ScopedValues.with(() -> evaluate(body,reads;read_counts,receipts),JOIN_DEFINITION_CONTEXT=>(chain...,name))
+            return Base.ScopedValues.with(() -> evaluate(body,reads;read_counts,receipts,parents=inputs),JOIN_DEFINITION_CONTEXT=>(chain...,name))
         end
         op = registry[name]
         operation = op["descriptor"]["kind"]
@@ -2922,7 +2946,7 @@ function evaluate_prepared_relation(compiled,evaluation,purpose;read_set=nothing
                 # path. Establish shape and evidence before entering it.
                 plan=eligible_three_join(node)
                 if !isnothing(plan)
-                    joint=Base.inferencebarrier(realize_three_join)(plan,node,reads,receipts,delivery)
+                    joint=Base.inferencebarrier(realize_three_join)(plan,node,reads,receipts,delivery,inputs)
                     joint.columns==header || error("Joint query changed its ordered header")
                     return joint
                 end
@@ -2933,7 +2957,7 @@ function evaluate_prepared_relation(compiled,evaluation,purpose;read_set=nothing
                 pattern=only(relation_input_ranges(operation,layout,ntuple(_->nothing,length(header)),[input_header]))
                 [apply(child,reads;range=pattern)]
             else
-                [evaluate(child,reads;read_counts,receipts) for child in node["args"]]
+                [evaluate(child,reads;read_counts,receipts,parents=inputs) for child in node["args"]]
             end
             pending=read_counts && !isnothing(count_purpose) ? projection[] : nothing
             table = if operation == "ExpectedRows"
@@ -2981,11 +3005,16 @@ function evaluate_prepared_relation(compiled,evaluation,purpose;read_set=nothing
         return result
     end
     isnothing(consumer) && return evaluate(wire,read_set)
-    reads=Dict{Tuple{String,Tuple},RelationRead}()
-    table=evaluate(wire,reads)
-    register_relation_consumer!(evaluation,consumer,(kind=:relation_query,scope=scope_identity(evaluation.scope)),table,reads)
-    isnothing(read_set) || merge!(read_set,reads)
-    return table
+    # Keep the caller's buffer separate from the local bindings in each
+    # recursive evaluate/apply call. An empty result still depends on every
+    # input range used to establish that the domain was closed.
+    consumer_reads=Dict{Tuple{String,Tuple},RelationRead}()
+    consumer_inputs=String[]
+    answer=evaluate(wire,consumer_reads;parents=consumer_inputs)
+    register_relation_consumer!(evaluation,consumer,(kind=:relation_query,scope=scope_identity(evaluation.scope)),
+        answer,consumer_reads;inputs=consumer_inputs)
+    isnothing(read_set) || merge!(read_set,consumer_reads)
+    return answer
 end
 
 function relation_member(table, values)

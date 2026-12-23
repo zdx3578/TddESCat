@@ -272,6 +272,7 @@ function advance_relation_execution!(run,evaluation,limit;count_reads=nothing)
         cached=get(evaluation.expressions,node.cachekey,nothing)
         requested=node.kind=="CountDistinct" && !isnothing(count_reads)
         reusable=isnothing(run.frontier) && !isnothing(cached) && cached.reads==reads &&
+            relation_cache_current(evaluation,cached) &&
             (!requested || get(cached,:count_request,nothing)==(run.identity,count_capture_key())) &&
             (isempty(evaluation.withdrawn) || same_relation(live_relation_table(evaluation,cached.table),cached.table))
         if reusable
@@ -329,8 +330,10 @@ function advance_relation_execution!(run,evaluation,limit;count_reads=nothing)
         push!(run.node_reads,reads)
         if node.kind!="Atom"
             origin=(kind=:relation_expression,key=node.cachekey,scope=scope_identity(evaluation.scope))
-            register_relation_consumer!(evaluation,"slice/"*last(node.cachekey),origin,result,reads)
-            entry=(;table=result,reads)
+            owner="slice/"*last(node.cachekey)
+            inputs=String["slice/"*last(run.nodes[i].cachekey) for i in node.inputs if run.nodes[i].kind!="Atom"]
+            register_relation_consumer!(evaluation,owner,origin,result,reads;inputs)
+            entry=(;table=result,reads,receipt=relation_cache_receipt(evaluation,reads,owner))
             if requested
                 entry=merge(entry,(count_request=(run.identity,count_capture_key()),count_reads=Tuple(links)))
                 run.nodes[run.position]=merge(node,(;entry.count_reads))

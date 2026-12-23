@@ -215,3 +215,104 @@ end
         @test T.same_relation(read_both(),original)
     end
 end
+
+@testset "两跳查询不得用末个选择分支覆盖前一条依赖" begin
+    T=TddESCat
+    sig=Dict{String,Any}("schema_version"=>3,"operators"=>Dict{String,Any}[],"sorts"=>Dict{String,Any}[])
+    path=T.path_condition!(sig,4,0,2)
+    p=T.prepare_relation_query(path.term,sig;slots=["SceneBefore"])
+    scope=T.RelationScope("visible-frame","now","parts","fixture","before")
+    edge=("adjacent-4",(nothing,nothing))
+    color=("color-4",(nothing,0))
+    for consumer in (nothing,"subject"),purpose in (:observation,:prediction),record in (false,true)
+        env=T.RelationEvaluation(scope,Dict("now"=>0),1)
+        links=T.observe_relation!(env,"adjacent-4",[T.BEFORE_ROLE_COLUMN,T.BEFORE_ROLE_COLUMN],
+            [("a","b"),("b","a"),("b","c"),("c","b")];event_reads=["now"],domain_complete=true)
+        T.observe_relation!(env,"color-4",[T.BEFORE_ROLE_COLUMN,T.BEFORE_COLOR_COLUMN],
+            [("a",1),("c",2)];event_reads=["now"],domain_complete=true)
+        function lookup()
+            reads=empty(env.reads)
+            count_reads=record ? NamedTuple[] : nothing
+            result=T.evaluate_prepared_relation(p,env,purpose;consumer,read_set=reads,count_reads)
+            @test Set(keys(reads))==Set([edge,color])
+            root=only(v for ((_,term),v) in env.expressions if term==T.render_term(path.term))
+            @test root.reads==reads && root.reads!==reads
+            @test all(r->T.relation_read_current(r,env;preserve_proof=true),values(reads))
+            if !isnothing(consumer)
+                @test length(env.dependencies.owners[consumer].watches)==2
+            end
+            return result
+        end
+        original=lookup()
+        @test isempty(original.rows) && T.relation_member(original,("a",))==T.disproven
+        @test T.same_relation(original,lookup())
+        # The edge is absent from all positive output proofs. It is still a
+        # premise of the original exhaustive negative answer.
+        T.withdraw_relation_premises!(env,[links.rows[("a","b")]])
+        partial=lookup()
+        @test isempty(partial.rows) && isnothing(partial.completion_ref)
+        @test T.relation_member(partial,("a",))==T.unknown_truth
+        @test T.same_relation(partial,lookup())
+        empty!(env.withdrawn)
+        @test T.same_relation(lookup(),original)
+    end
+end
+
+@testset "空投影依赖中间证明，损坏的读集与旧检查点必须重算" begin
+    T=TddESCat
+    sig=Dict{String,Any}("schema_version"=>3,"operators"=>Dict{String,Any}[],"sorts"=>Dict{String,Any}[])
+    p=T.prepare_relation_query(T.path_condition!(sig,4,0,2).term,sig;slots=["SceneBefore"])
+    scope=T.RelationScope("visible-frame","now","parts","fixture","before")
+    for sliced in (false,true),purpose in (:observation,:prediction)
+        env=T.RelationEvaluation(scope,Dict("now"=>0,"other"=>1),2)
+        T.observe_relation!(env,"adjacent-4",[T.BEFORE_ROLE_COLUMN,T.BEFORE_ROLE_COLUMN],
+            [("a","b"),("b","a"),("b","c"),("c","b")];event_reads=["now"],domain_complete=true)
+        T.observe_relation!(env,"color-4",[T.BEFORE_ROLE_COLUMN,T.BEFORE_COLOR_COLUMN],
+            [("a",1),("c",2)];event_reads=["now"],domain_complete=true)
+        function lookup(e)
+            sliced || return T.evaluate_prepared_relation(p,e,purpose;consumer="reader")
+            run=T.prepared_relation_execution(p,e;purpose)
+            step=T.advance_relation_execution!(run,e,2)
+            while step.status==:incomplete
+                step=T.advance_relation_execution!(run,e,2)
+            end
+            @test step.status==:completed
+            return step.table
+        end
+        function fresh()
+            e=deepcopy(env)
+            empty!(e.expressions)
+            return lookup(e)
+        end
+        initial=lookup(env)
+        @test T.relation_member(initial,("a",))==T.disproven
+        root=only(k for (k,v) in env.expressions if length(v.reads)==2)
+        inner=only(k for (k,v) in env.expressions if haskey(v.table.rows,("a","c")))
+        leaf=only(k for k in keys(env.expressions) if k!=root && k!=inner)
+        cached=env.expressions[root]
+        # Damage only the declared dependency. The valid answer and the raw
+        # inputs are unchanged. It is unsafe to reuse the incomplete record.
+        delete!(cached.reads,("adjacent-4",(nothing,nothing)))
+        @test T.same_relation(initial,lookup(env))
+        @test length(env.expressions[root].reads)==2 && env.expressions[root]!==cached
+        env.expressions[root]=Base.structdiff(env.expressions[root],(;receipt=nothing))
+        @test T.same_relation(initial,lookup(env)) && hasproperty(env.expressions[root],:receipt)
+        settled=env.expressions[root]
+        T.withdraw_relation_premises!(env,["other"])
+        @test T.same_relation(initial,lookup(env)) && env.expressions[root]===settled
+        subscriber=sliced ? settled.receipt.owner : "reader"
+        T.track_reads!(env.dependencies,"dispatch",[subscriber])
+        keep=env.expressions[leaf]
+        proof=env.expressions[inner].table.rows[("a","c")]
+        T.withdraw_relation_premises!(env,[proof])
+        @test !haskey(env.expressions,inner) && !haskey(env.expressions,root)
+        @test subscriber in env.dependencies.invalid && "dispatch" in env.dependencies.invalid
+        @test env.expressions[leaf]===keep
+        reduced=lookup(env)
+        @test T.same_relation(reduced,fresh()) && T.relation_member(reduced,("a",))==T.unknown_truth
+        @test T.same_relation(reduced,lookup(env))
+        delete!(env.withdrawn,proof)
+        @test T.same_relation(initial,lookup(env)) && T.same_relation(initial,fresh())
+        @test "dispatch" in env.dependencies.invalid
+    end
+end
