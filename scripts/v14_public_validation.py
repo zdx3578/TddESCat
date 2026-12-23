@@ -15191,6 +15191,11 @@ def summarize_capture(root, identity, result, public, audited):
         "dispatch_sources": audited["dispatch_sources"], "cross_level_revisions": audited["P45_confirmed_revisions"],
         "obligation_ledger": audited["P46_current_ledger"], "coverage": audited["action_parameter_reach"]}
 
+    # A disabled protocol and a checked protocol with no opportunities
+    # have different meanings. Never fill these from a stored self-report.
+    for key in ("action_effect_tasks", "effect_invention", "phase_routes", "member_observer"):
+        if key in audited:
+            summary[key] = audited[key]
     if "timing_effects" in audited:
         summary["timing_effects"] = audited["timing_effects"]
     if "timing_probes" in audited:
