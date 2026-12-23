@@ -43,8 +43,29 @@ def _translated_support(effect, tables):
     return a | b
 
 
+def _recolored_support(effect, tables):
+    """Only the same complete, stationary component may account for a pigment change."""
+    old, new = effect["before"], effect["after"]
+    if (not old or len(old) != len(new) or effect["context"] != {}
+            or any(len(cell) != 3 or any(type(v) is not int for v in cell) for cell in (*old, *new))
+            or any(type(v) is not int for v in effect["values"])
+            or any(len(p) != 2 or any(type(v) is not int for v in p) for p in effect["changed"])):
+        raise ValueError("Malformed component recoloring")
+    from tests.bench.v14_numeric_process import shape
+
+    points = frozenset((x, y) for x, y, _ in old)
+    colors = [old[0][2], new[0][2]]
+    if (len(points) != len(old) or colors[0] == colors[1] or effect["values"] != colors
+            or effect["changed"] != sorted(map(list, points))
+            or any(cells != [[x, y, color] for x, y in sorted(points)]
+                   or points not in table.get(shape(color, points), ())
+                   for table, color, cells in zip(tables, colors, (old, new), strict=True))):
+        raise ValueError("Pigment effect differs from a complete stationary component")
+    return points
+
+
 def count_residual(evidence, event, prior, response, groups):
-    """Prove the uncovered pixels once, after counts and disjoint translations.
+    """Prove the uncovered pixels once, after counts, translations and recolorings.
 
     For this proof both endpoints must have a changed component in its entirety
     for every claimed departure or arrival. An outline that merely shrank cannot
@@ -54,7 +75,7 @@ def count_residual(evidence, event, prior, response, groups):
 
     if (not evidence or not evidence.get("residual") or evidence.get("complete") is not True
             or evidence["alternatives"] or evidence["live_meters"] or evidence["uncertain_meters"]
-            or evidence["public_delta"] or any(e["family"] not in ("count", "translation") for e in evidence["effects"])):
+            or evidence["public_delta"] or any(e["family"] not in ("count", "translation", "pigment") for e in evidence["effects"])):
         return False
     if (evidence["action"] != event["action"] or evidence["before_ref"] != event["before_ref"]
             or evidence["event_ref"] != event["event_id"]):
@@ -72,16 +93,18 @@ def count_residual(evidence, event, prior, response, groups):
             table.setdefault(shape(color, cells), set()).add(cells)
         tables.append(table)
     residual = changed - whole
-    if not residual or sorted(map(list, residual)) != evidence["residual"]:
+    if (not residual or sorted(map(list, residual)) != evidence["residual"]
+            or any(type(v) is not int for cell in evidence["residual"] for v in cell)):
         return False
     covered = set()
-    moved = set()
+    assigned = set()
     for effect in evidence["effects"]:
-        if effect["family"] == "translation":
-            pair = _translated_support(effect, tables)
+        if effect["family"] in ("translation", "pigment"):
+            pair = (_translated_support(effect, tables) if effect["family"] == "translation"
+                    else _recolored_support(effect, tables))
             if not pair or not pair <= changed or not covered.isdisjoint(pair):
                 return False
-            moved.update(pair)
+            assigned.update(pair)
             covered.update(pair)
             continue
         context = effect["context"]
@@ -95,7 +118,7 @@ def count_residual(evidence, event, prior, response, groups):
                 or context["before_count"] != len(old) or context["after_count"] != len(new)
                 or sorted(map(list, affected)) != effect["changed"]):
             raise ValueError("Count coverage disagrees with the original whole components")
-        if not moved.isdisjoint(affected):
+        if not assigned.isdisjoint(affected):
             return False
         covered.update(affected)
     return covered == whole
