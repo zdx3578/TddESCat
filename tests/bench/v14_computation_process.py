@@ -3563,7 +3563,8 @@ def history_question_verifier(public, receipt):
         model=contract.get("model") or {}
         ticket=model.get("ticket")
         if ticket is None:
-            return None
+            from scripts.v21_history_questions import pending_history_input
+            return pending_history_input(contract,decision,check,event,ledger,blob)
         prediction=decision["history_prediction"]
         feedback=check["history_prediction_feedback"]
         ref=event["event_id"]
