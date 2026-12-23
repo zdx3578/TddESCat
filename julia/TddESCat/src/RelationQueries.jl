@@ -319,8 +319,13 @@ function withdraw_relation_premises!(evaluation,refs;cause=nothing,support_ref=n
     support=isnothing(support_ref) ? nothing : support_ref[]
     !isnothing(support) && support.evaluation !== evaluation &&
         throw(ArgumentError("Relation support belongs to another evaluation"))
+    before=length(evaluation.withdrawn)
     union!(evaluation.withdrawn,refs)
-    impacts=apply_relation_impacts!(evaluation;changed=refs,support)
+    # Completion of a restricted producer also depends on rows that
+    # contributed no positive output. Its version watch costs no full scan.
+    updates=before!=length(evaluation.withdrawn) && haskey(evaluation.count_workspace,:demand_versions) ?
+        retire_demand_inputs!(evaluation,refs) : ()
+    impacts=apply_relation_impacts!(evaluation;changed=refs,updates,support)
     empty!(evaluation.postings)
     if !isnothing(previous) && !isempty(setdiff(evaluation.withdrawn,previous))
         record_operation!("relation_contract","withdraw",length(evaluation.witnesses)) do
