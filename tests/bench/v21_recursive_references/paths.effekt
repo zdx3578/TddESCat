@@ -1,0 +1,84 @@
+// A finite, read-only interpretation of ordered public path occurrences.
+// "-" is a retired proof. Repeated keys are different proofs of the same row.
+import args
+import list
+
+interface PathLayer[Child, Answer] {
+  def tip(): Answer
+  def path(key: String, rest: Child): Answer
+}
+record Evidence(remaining: Int, keys: List[String])
+
+def folded(key: String, child: Evidence): Evidence = {
+  println("F " ++ key)
+  val seen = child.keys.contains(key) { (x,y) => x == y }
+  val out = if (key == "-" || seen) child.keys else Cons(key,child.keys)
+  Evidence(1 + child.remaining, out)
+}
+
+def emptyEvidence(): Evidence = {
+  println("F .")
+  Evidence(0, Nil())
+}
+
+def collapse { body: () => Evidence / PathLayer[Evidence,Evidence] }: Evidence =
+  try body() with PathLayer[Evidence,Evidence] {
+    def tip() = resume(emptyEvidence())
+    def path(key, rest) = resume(folded(key,rest))
+  }
+
+def foldPaths(xs: List[String]): Evidence / PathLayer[Evidence,Evidence] = xs match {
+  case Nil() => do tip()
+  case Cons(key,tail) => do path(key,foldPaths(tail))
+}
+
+def foldWithSuffix(xs: List[String]): Evidence / PathLayer[(List[String],Evidence),Evidence] = xs match {
+  case Nil() => do tip()
+  case Cons(key,tail) => do path(key,(tail,foldWithSuffix(tail)))
+}
+
+def checkSuffix(xs: List[String]): Evidence =
+  try foldWithSuffix(xs) with PathLayer[(List[String],Evidence),Evidence] {
+    def tip() = resume(emptyEvidence())
+    def path(key,rest) = {
+      if (rest.first.size != rest.second.remaining) println("bad suffix")
+      resume(folded(key,rest.second))
+    }
+  }
+
+def splitPath[Answer](xs: List[String]): Answer / PathLayer[List[String],Answer] = xs match {
+  case Nil() => do tip()
+  case Cons(key,tail) => do path(key,tail)
+}
+
+def construct(xs: List[String]): List[String] =
+  try splitPath[List[String]](xs) with PathLayer[List[String],List[String]] {
+    def tip() = { println("U ."); resume(Nil()) }
+    def path(key,rest) = { println("U " ++ key); resume(Cons(key,construct(rest))) }
+  }
+
+def fuse(xs: List[String]): Evidence / PathLayer[Evidence,Evidence] =
+  try splitPath[Evidence](xs) with PathLayer[List[String],Evidence] {
+    def tip() = { println("U ."); resume(do tip()) }
+    def path(key,rest) = { println("U " ++ key); resume(do path(key,fuse(rest))) }
+  }
+
+def report(closed: Bool, summary: Evidence): Unit = {
+  summary.keys.foreach { key => println("K " ++ key) }
+  if (closed) println(summary.keys.size) else println("?")
+}
+
+def main() = commandLineArgs() match {
+  case Cons(domain,rows) =>
+    val closed = domain == "closed"
+    println("cata")
+    report(closed,collapse { foldPaths(rows) })
+    println("para")
+    report(closed,checkSuffix(rows))
+    println("ana")
+    val data = construct(rows)
+    report(closed,collapse { foldPaths(data) })
+    println("hylo")
+    report(closed,collapse { fuse(rows) })
+  case Nil() => println("missing domain")
+}
