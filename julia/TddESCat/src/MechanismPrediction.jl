@@ -1951,5 +1951,5 @@ function evaluate_effect_task(input,task;chunk=prod(input.scope.extent))
             push!(rows,(x,y,task.rules[rule].value,string(rule)))
         end
     end
-    return (;relation=effect_relation(input,task.phase,rows),reads)
+    return (;relation=phase_write_relation(input,task.phase,rows),reads)
 end

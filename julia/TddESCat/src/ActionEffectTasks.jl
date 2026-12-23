@@ -65,7 +65,7 @@ end
 Every contribution is (x, y, value, source). Explicit old values mean observed
 holds. Unknown sites, including the entire complement of a local prediction,
 remain uncommitted. Compact full coverage requires a row for every site."""
-function effect_relation(input,phase,rows;closed=true)
+function phase_write_relation(input,phase,rows;closed=true)
     effect_phase(phase.index)==phase || throw(ArgumentError("Phase identity"))
     by_cell=Dict{Pixel,Dict{Int,Set{String}}}()
     for (x,y,value,source) in rows

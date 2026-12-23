@@ -10,6 +10,8 @@ using TddESCat, Test
         return (;event,observation)
     end
     frame=UInt8[0 1 1;2 1 0]
+    @test T.effect_relation(:pigment,[1],[2])=="pigment-"*T.semantic_hash([[1],[2]])
+    @test T.program_effect_relation(:pigment,[1],[2])==T.effect_relation(:pigment,[1],[2])
     changed=UInt8[0 4 4;5 1 0]
     a=observed(1,[frame];id=0)
     b=observed(2,[changed,frame])
@@ -33,7 +35,7 @@ using TddESCat, Test
     views=T.effect_phase_views(T.receipt_pattern(a,b))
     @test length.(getproperty.(views,:adjacent))==[12,12]
     @test length.(getproperty.(views,:from_before))==[12,0]
-    rel(p,rows;closed=true)=T.effect_relation(input,p,rows;closed)
+    rel(p,rows;closed=true)=T.phase_write_relation(input,p,rows;closed)
     local_writes=[(1,0,4,"w1"),(1,0,4,"w2"),(2,0,4,"w1")]
     local_task=rel(phase,local_writes)
     @test first(local_task.proofs).proof==["w1","w2"]
@@ -131,6 +133,6 @@ end
     @test_throws ErrorException T.check_effect_task_ticket(ticket.decision_record,(;))
     @test_throws ErrorException T.check_effect_task_ticket(Dict(),protocol)
     @test_throws ErrorException T.check_effect_task_ticket(merge(ticket.decision_record,Dict("before_ref"=>"s4")),protocol)
-    @test_throws ErrorException T.freeze_effect_contract(input,[only(contract.relations),T.effect_relation(input,T.effect_phase(),[])])
+    @test_throws ErrorException T.freeze_effect_contract(input,[only(contract.relations),T.phase_write_relation(input,T.effect_phase(),[])])
     @test T.freeze_effect_task([trials;feed(c,d)],c,action).trace.reason=="need_repetition"
 end
