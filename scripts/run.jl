@@ -122,6 +122,9 @@ function resume_session(config,public_dir)
         scalar=get(session,"cardinality_request_version",0)
         scalar===0 || (scalar===TddESCat.CARDINALITY_REQUEST_VERSION &&
             revision===TddESCat.MEMBER_REVISION_VERSION) || error("Cannot resume changed count method")
+        gates=get(session,"cardinality_gate_version",0)
+        gates===0 || (gates===TddESCat.CARDINALITY_GATE_VERSION &&
+            scalar===TddESCat.CARDINALITY_REQUEST_VERSION) || error("Cannot resume changed count gate")
         get(session,"effect_invention_version",nothing)===TddESCat.EFFECT_CONSTRUCTION_VERSION ||
             error("Cannot resume a different phase relation protocol")
         get(session,"action_effect_task_version",nothing)===TddESCat.ACTION_EFFECT_TASK_VERSION ||
@@ -257,6 +260,7 @@ function capture(config, public_dir; supervised=false, collect_only=false)
                 "member_pair_version"=>(frozen ? 0 : 1),
                 "member_revision_version"=>(frozen ? 0 : TddESCat.MEMBER_REVISION_VERSION),
                 "cardinality_request_version"=>(frozen ? 0 : TddESCat.CARDINALITY_REQUEST_VERSION),
+                "cardinality_gate_version"=>(frozen ? 0 : TddESCat.CARDINALITY_GATE_VERSION),
                 "join_pair_version"=>TddESCat.INDEXED_PAIR_VERSION,
                 "component_key_version"=>(frozen ? 0 : TddESCat.COMPONENT_KEY_VERSION),
                 "effect_invention_version"=>TddESCat.EFFECT_CONSTRUCTION_VERSION,

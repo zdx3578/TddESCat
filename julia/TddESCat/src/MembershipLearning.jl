@@ -1,7 +1,7 @@
 # The durable part contains only data owned by the cognitive checkpoint.
 # Timers, strategy objects, task identities and resumable positions cannot
 # be deserialized as live authority.
-function member_journal(;review=0,revision=0,cardinality=0)
+function member_journal(;review=0,revision=0,cardinality=0,gates=0)
     review===0 || review===MEMBER_REVIEW_VERSION || error("Unsupported member review")
     revision===0 || (revision===MEMBER_REVISION_VERSION && review===MEMBER_REVIEW_VERSION) ||
         error("Unsupported member revision")
@@ -11,10 +11,11 @@ function member_journal(;review=0,revision=0,cardinality=0)
         totals=Dict{String,Int}())
     review===0 || (result=merge(result,(;review_version=review)))
     revision===0 || (result=merge(result,(;revision_version=revision)))
+    gates===0 || cardinality===CARDINALITY_REQUEST_VERSION || error("Gate without count acquisition")
     cardinality===0 && return result
     cardinality===CARDINALITY_REQUEST_VERSION && revision===MEMBER_REVISION_VERSION ||
         error("Invalid count acquisition protocol")
-    return merge(result,(;cardinality=cardinality_journal()))
+    return merge(result,(;cardinality=cardinality_journal(;gates)))
 end
 
 member_series_id(family,caller)=string(family,"/",caller)
@@ -57,7 +58,9 @@ function with_member_router(f,contract,frozen,restored)
     review=get(contract,"member_review_version",0)
     revision=get(contract,"member_revision_version",0)
     cardinality=get(contract,"cardinality_request_version",0)
-    journal=isnothing(restored) ? member_journal(;review,revision,cardinality) : restored.state.membership
+    gates=get(contract,"cardinality_gate_version",0)
+    journal=isnothing(restored) ? member_journal(;review,revision,cardinality,gates) : restored.state.membership
+    cardinality_gate_version(journal)===gates || error("Changed gate evidence protocol")
     cardinality_version(journal)===cardinality || error("Changed count request protocol")
     get(journal,:review_version,0)===review && get(journal,:revision_version,0)===revision ||
         error("Changed review or revision protocol")
@@ -236,7 +239,7 @@ function open_member_command!(entry,sequence)
         # An interrupted or explicitly rejected command has no settlement
         # authority. Its read-only measurements are already paid.
         charge_member!(service,"abandoned_samples",length(journal.pending))
-        haskey(journal,:cardinality) && empty!(journal.cardinality.pending)
+        clear_cardinality_trials!(journal)
         empty!(journal.active)
         empty!(journal.pending)
     end
@@ -679,6 +682,7 @@ function close_member_command!(state,event)
             charge_member!(service,"isolated")
         end
         journal.settled[ref]=event["sequence"]
+        clear_cardinality_trials!(journal)
         empty!(journal.pending)
         empty!(journal.active)
     end
@@ -757,6 +761,7 @@ function check_member_ticket(record,protocol)
     d=record["member_observer"]
     d.version===MEMBER_OBSERVER_VERSION && d.before==record["before_ref"] &&
         cardinality_version(d)===get(protocol,:cardinality_request_version,0) &&
+        cardinality_gate_version(d)===get(protocol,:cardinality_gate_version,0) &&
         get(d,:review_version,0)===get(protocol,:member_review_version,0) &&
         get(d,:revision_version,0)===get(protocol,:member_revision_version,0) &&
         d.seal==semantic_hash(Base.structdiff(d,(;seal=nothing))) ||
@@ -771,6 +776,7 @@ function check_member_dispatch!(state,record,sequence,before)
         return
     end
     check_member_ticket(record,(;member_observer_version=journal.version,cardinality_request_version=cardinality_version(journal),
+        cardinality_gate_version=cardinality_gate_version(journal),
         member_review_version=get(journal,:review_version,0),member_revision_version=get(journal,:revision_version,0)))
     active=only(journal.active)
     check_member_snapshot(journal,active)

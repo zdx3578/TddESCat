@@ -13558,6 +13558,8 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
     join_pair_version = closure_session.get("join_pair_version", 0)
     if type(join_pair_version) is not int or join_pair_version not in (0, 3):
         raise ValueError("Unknown exact join protocol")
+    from scripts.v21_cardinality_gates import gate_version
+    gate_version(closure_session)
     component_key_version = closure_session.get("component_key_version", 0)
     if (type(component_key_version) is not int or component_key_version not in (0, 1)
             or component_key_version and (closure_session.get("frozen") or closure_session.get("member_revision_version") != 1)):

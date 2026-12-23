@@ -55,11 +55,11 @@ function profile_task(previous,current,d)
         profile=T.semantic_hash(counts),pattern=!isnothing(result))
 end
 
-function ledger_session(path)
+function ledger_session(path;gates=0)
     game=pinned_source(path)
     groups=Dict{String,Union{Nothing,String}}()
     invalid=Set{String}()
-    service=T.new_member_router(T.member_journal(;review=1,revision=1,cardinality=1))
+    service=T.new_member_router(T.member_journal(;review=1,revision=1,cardinality=1,gates))
     previous=current=proposal=nothing
     records=NamedTuple[]
     function classify()
@@ -110,17 +110,18 @@ function ledger_session(path)
         end
         previous,current=current,receipt
     end
-    return (;game,records,service.learning.journal.totals)
+    result=(;game,records,service.learning.journal.totals)
+    return iszero(gates) ? result : (;result...,cardinality_gate_version=gates)
 end
 
-function run_cardinality_sessions(path,inputs)
+function run_cardinality_sessions(path,inputs;gates=0)
     ispath(path) && error("Count ledger exists")
     results=NamedTuple[]
     for src in inputs
         mktempdir() do tmp
             trace=T.ExecutionTrace(T.RunStore(tmp))
             work=@timed Base.ScopedValues.with(T.ACTIVE_EXECUTION=>trace) do
-                ledger_session(src)
+                ledger_session(src;gates)
             end
             push!(results,(;work.value...,ns=T.compression_ns(work),work.bytes))
         end
@@ -128,5 +129,7 @@ function run_cardinality_sessions(path,inputs)
     T.atomic_json(path,(;version=T.CARDINALITY_REQUEST_VERSION,results))
 end
 if abspath(PROGRAM_FILE)==abspath(@__FILE__)
-    run_cardinality_sessions(first(ARGS),ARGS[2:end])
+    gates=first(ARGS)=="--gates" ? T.CARDINALITY_GATE_VERSION : 0
+    iszero(gates) || popfirst!(ARGS)
+    run_cardinality_sessions(first(ARGS),ARGS[2:end];gates)
 end

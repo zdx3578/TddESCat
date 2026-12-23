@@ -65,11 +65,13 @@ def verify_session(public, report):
     require(report["game"] == game, "Changed public source")
     certificate = dict(member_observer_version=1, confirmation_source_version=2, member_pair_version=1,
                        member_review_version=1, member_checkpoint_version=1, member_revision_version=1,
-                       cardinality_request_version=1)
+                       cardinality_request_version=1,
+                       cardinality_gate_version=report.get("cardinality_gate_version", 0))
     ledger = MembershipAudit(certificate)
     ledger.profile.frames.public = public
     records = iter(report["records"])
     prior = current = group = None
+    recovered = []
     total = Counter()
     for file in sorted((public / "events").glob("*.json")):
         event = json.loads(file.read_bytes())
@@ -107,6 +109,22 @@ def verify_session(public, report):
                         and {meta[0], group}.isdisjoint(root["group"] for root in r0["sample"]["roots"])
                         for r0 in history):
                     expected = next((c for c in calls if c[4] > 1), None)
+            if ledger.profile.gates:
+                refused = review["cardinality"]["refusals"]
+                blocked = [r for r in calls if r[4] > 1 and expected is None]
+                require(len(refused) == int(bool(blocked))
+                        and len({r[0] for r in blocked}) == paid["profile_rejected_gates"]
+                        and len(blocked) == paid["profile_blocked"], "Lost count refusals")
+                if refused:
+                    issue, = refused
+                    d, i, anchor, color, k = blocked[0]
+                    source = [prior[0]["event_id"], current[0]["event_id"]]
+                    require(issue["operands"] == [source, source] and issue["gate"] == [source]
+                            and issue["reader"] == "count_guard_pattern" and issue["indices"] == [i + 1, anchor + 1]
+                            and issue["bindings"] is None
+                            and (issue["d"], issue["pigment"], issue["k"], issue["n"]) == (d, color, k, 1),
+                            "Replaced earliest blocked comparison")
+                    recovered.append(dict(order=seq, role=i + 1, anchor=anchor + 1, d=d, color=color, k=k))
             sample = review["cardinality"]["sample"]
             require((expected is None) == (sample is None), "Missed or invented count use")
             if expected is not None:
@@ -127,7 +145,8 @@ def verify_session(public, report):
             group = None
         prior, current = current, (event, public_response(public, event))
     require(next(records, None) is None and dict(total) == report["totals"], "Changed paid totals")
-    return dict(game=game, counts=total, events=ledger.profile.events, commands=len(ledger.records))
+    return dict(game=game, counts=total, events=ledger.profile.events, refusals=ledger.profile.refusals,
+                rebuilt_refusals=recovered, commands=len(ledger.records))
 
 
 def main():

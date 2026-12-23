@@ -4,6 +4,7 @@ import json
 
 from scripts.check_v13_process import public_response
 from scripts.v20_target_audit import require
+from scripts.v21_cardinality_gates import audit_refusals, gate_version
 from tests.bench.v21_handler_replay import CONDITIONS, decide, reference_reply
 from tests.bench.v21_join_replay import digest, source_table
 
@@ -190,6 +191,8 @@ class CardinalityAudit:
         require(type(version) is int and (version == 0 or version == session.get("member_revision_version") == 1),
                 "Unknown cardinality protocol")
         self.enabled = version == 1
+        self.gates = gate_version(session)
+        self.refusals = []
         self.frames = ProfileSources(public)
         self.history = []
         self.events = []
@@ -243,6 +246,7 @@ class CardinalityAudit:
         if early != late:
             require(early["sample"] is None and not review["replayed"] and review["ordinary"],
                     "Changed frozen count evidence")
+        refusals = audit_refusals(self, event, dispatch, review, sources)
         stage = ("discover", "verify", "use")[len(parents)]
         sample = late["sample"]
         window = "dispatch" if early["sample"] is not None else "review"
@@ -298,5 +302,6 @@ class CardinalityAudit:
                 require(entry["regions"] is None and status == "approved" and update["generation"] is None and
                         entry["method"] == self.history[0]["method"]["definition"], "Unrelated count admission")
             self.history.append(entry)
+        self.refusals.extend(refusals)
         if status != "empty":
             self.events.append(dict(order=seq, stage=stage, status=status, window=window if sample else None))

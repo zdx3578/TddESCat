@@ -88,6 +88,17 @@ using Test,TddESCat
             live=T.cognitive_run_record(ext,(;generator=1,
                 membership=T.member_journal(;review=1,revision=1,cardinality=1)),nothing,nothing,nothing)
             @test T.checked_recovery_protocol(scalar,live,false)==ext
+            gated=merge(scalar,Dict("cardinality_gate_version"=>1))
+            gc=T.cognitive_run_protocol(gated,false)
+            owners=T.member_journal(;review=1,revision=1,cardinality=1,gates=1)
+            guarded=T.cognitive_run_record(gc,(;generator=1,membership=owners),nothing,nothing,nothing)
+            @test T.checked_recovery_protocol(gated,guarded,false)==gc
+            @test_throws ErrorException T.checked_recovery_protocol(gated,live,false)
+            @test_throws ErrorException T.checked_recovery_protocol(scalar,guarded,false)
+            @test_throws ErrorException T.cognitive_run_protocol(merge(revision,Dict("cardinality_gate_version"=>1)),false)
+            @test_throws ErrorException T.cognitive_run_protocol(merge(scalar,Dict("cardinality_gate_version"=>true)),false)
+            @test_throws ErrorException T.cognitive_run_protocol(gated,true)
+            @test_throws ErrorException T.with_member_router(()->nothing,gated,false,live)
             covered=merge(scalar,Dict("component_key_version"=>1))
             contract=T.cognitive_run_protocol(covered,false)
             bound=T.cognitive_run_record(contract,(;generator=1,

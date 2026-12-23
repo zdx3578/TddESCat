@@ -1,8 +1,23 @@
 # Scalar comparison samples are separate from the paid member samples.
 # They share the two transaction seals, the source index and the rollback
 # boundary. At most one sample is retained per command.
-function cardinality_journal()
-    return (;version=CARDINALITY_REQUEST_VERSION,history=NamedTuple[],pending=NamedTuple[])
+const CARDINALITY_GATE_VERSION=1
+
+function cardinality_journal(;gates=0)
+    b=(;version=CARDINALITY_REQUEST_VERSION,history=NamedTuple[],pending=NamedTuple[])
+    gates===0 && return b
+    gates===CARDINALITY_GATE_VERSION || error("Unknown count gate protocol")
+    return (;b...,gate_version=gates,refusals=NamedTuple[])
+end
+
+cardinality_gate_version(j)=haskey(j,:cardinality) ? get(j.cardinality,:gate_version,0) : 0
+
+function clear_cardinality_trials!(journal)
+    haskey(journal,:cardinality) || return
+    b=journal.cardinality
+    empty!(b.pending)
+    haskey(b,:refusals) && empty!(b.refusals)
+    return nothing
 end
 
 cardinality_version(j)=haskey(j,:cardinality) ? j.cardinality.version : 0
@@ -14,7 +29,11 @@ function cardinality_window(j)
     haskey(j,:cardinality) || return (;)
     b=j.cardinality
     one=isempty(b.pending) ? nothing : only(b.pending)
-    return (;cardinality=(;b.version,parents=cardinality_parents(b),sample=one))
+    fields=(;b.version,parents=cardinality_parents(b),sample=one)
+    if haskey(b,:refusals)
+        fields=(;fields...,b.gate_version,refusals=copy(b.refusals))
+    end
+    return (;cardinality=fields)
 end
 
 function check_cardinality_window(j,active)
@@ -28,6 +47,7 @@ function check_cardinality_window(j,active)
     end
     !isnothing(early) && current.version===early.version===CARDINALITY_REQUEST_VERSION &&
         current.parents==early.parents || error("Changed count method")
+    check_cardinality_refusals(j,active,early,late)
     if early!=late
         active.review.ordinary && !active.review.replayed && isnothing(early.sample) ||
             error("Count sample appeared outside receipt review")
@@ -119,6 +139,10 @@ function restore_cardinality!(host)
     b=j.cardinality
     b.version===CARDINALITY_REQUEST_VERSION && length(b.history)<=2 && length(b.pending)<=1 &&
         (isempty(b.pending) || !isempty(j.active)) || error("Malformed count journal")
+    version=cardinality_gate_version(j)
+    (version===0 && !haskey(b,:refusals) ||
+        version===CARDINALITY_GATE_VERSION && length(b.refusals)<=2 &&
+        (isempty(b.refusals) || !isempty(j.active))) || error("Invalid gate journal")
     prefix=cardinality_journal()
     for r in b.history
         r.seal==semantic_hash(Base.structdiff(r,(;seal=nothing))) || error("Changed count origin")
@@ -192,15 +216,24 @@ function cardinality_candidate(b,i,j,k,n,reader,presence,ordinary)
         order=get(journal.frames,ref,0)
         group=confirmation_group(service.groups,ref)
         if !(0<order<service.order && valid_member_input(service,ref,group))
-            b.costs.denied=true
-            return nothing
+            reason=order==0 ? "unseen" : order>=service.order ? "nonpast" :
+                isnothing(group) ? "ungrouped" : "invalid"
+            return refuse_cardinality!(b,ids,operands,gate,j,k,n,reader,reason,ref)
         end
         push!(roots,(;event=ref,group,order))
     end
-    if !cardinality_independent(branch.history,roots) ||
-            !all(r->current_cardinality_source(service,r.sample),branch.history)
-        b.costs.denied=true
-        return nothing
+    if !cardinality_independent(branch.history,roots)
+        iroot=findfirst(r->r.order<=last(branch.history).sample.order,roots)
+        if !isnothing(iroot)
+            return refuse_cardinality!(b,ids,operands,gate,j,k,n,reader,"prior",roots[iroot].event)
+        end
+        duplicate=first(r.event for r in roots if any(p->any(x->x.group==r.group || x.event==r.event,
+            p.sample.roots),branch.history))
+        return refuse_cardinality!(b,ids,operands,gate,j,k,n,reader,"overlap",duplicate)
+    end
+    for r in branch.history
+        current_cardinality_source(service,r.sample) && continue
+        return refuse_cardinality!(b,ids,operands,gate,j,k,n,reader,"withdrawn",r.seal)
     end
     requests=map(id->cardinality_operand(contexts[id],connectivity,j-1),ids)
     any(isnothing,requests) && return nothing

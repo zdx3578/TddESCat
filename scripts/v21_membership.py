@@ -543,6 +543,8 @@ class MembershipAudit:
                   "no_truth_only_consumer" if self.requests["member_request"] else "no_request_recorded")
         costs = paid_charge(total)
         profile = dict(cardinality_events=self.profile.events) if self.profile.enabled else {}
+        if self.profile.gates:
+            profile["cardinality_refusals"] = self.profile.refusals
         if self.revision:
             profile["observer_revisions"] = self.revisions.summary()
         return dict(counts=total, first=self.first, commands=len(self.records), ordinary=len(actions),

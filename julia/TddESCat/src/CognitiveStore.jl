@@ -1691,6 +1691,10 @@ function cognitive_run_protocol(session,frozen)
     count_request===0 || (count_request===CARDINALITY_REQUEST_VERSION && revision===MEMBER_REVISION_VERSION) ||
         error("Missing count request dependencies")
     count_request===0 || (fields=merge(fields,(cardinality_request_version=count_request,)))
+    gates=get(session,"cardinality_gate_version",0)
+    gates===0 || (gates===CARDINALITY_GATE_VERSION && count_request===CARDINALITY_REQUEST_VERSION) ||
+        error("Unknown count gate protocol")
+    gates===0 || (fields=merge(fields,(cardinality_gate_version=gates,)))
     if haskey(session,"effect_invention_version")
         version=session["effect_invention_version"]
         version===EFFECT_CONSTRUCTION_VERSION && haskey(session,"action_effect_task_version") ||
@@ -1781,6 +1785,9 @@ function checked_recovery_protocol(session,run,frozen)
     scalar=isnothing(get(run.state,:membership,nothing)) ? 0 : cardinality_version(run.state.membership)
     get(run,:cardinality_request_version,0)===get(expected,:cardinality_request_version,0)===scalar ||
         error("Changed or missing count acquisition protocol")
+    gates=isnothing(get(run.state,:membership,nothing)) ? 0 : cardinality_gate_version(run.state.membership)
+    get(run,:cardinality_gate_version,0)===get(expected,:cardinality_gate_version,0)===gates ||
+        error("Changed or missing count gate protocol")
     get(run,:effect_invention_version,0)===get(expected,:effect_invention_version,0) ||
         error("Missing or changed phase relation contract")
     get(run,:phase_route_version,0)===get(expected,:phase_route_version,0) ||
