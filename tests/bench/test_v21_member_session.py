@@ -1,13 +1,47 @@
 import unittest
 import json
+from collections import Counter
 from pathlib import Path
 import tempfile
 
 from tests.bench.v21_join_replay import digest
-from scripts.v21_membership import MembershipAudit, inspect_use, stamped, verify_pair_costs
+from scripts.v21_membership import (
+    MembershipAudit, checked_estimate, inspect_use, price_diagnosis, stamped, verify_pair_costs, window_prices,
+)
 
 
 class MembershipTransaction(unittest.TestCase):
+    def test_prior_prices_and_consumption_gaps(self):
+        program = dict(fields=["indexed_input"], cells=[dict(key=[True], ns=17), dict(key=[False], ns=-2)])
+        permit = dict(approved=[dict(key=[True], ns=9)])
+        checked_estimate(program, permit, [True], "demand", 9)
+        checked_estimate(program, permit, [False], "direct", -2)
+        checked_estimate(program, dict(approved=[]), [True], "unverified", None)
+        for values, choice, price in (([True], "demand", 17), ([False], "demand", 9),
+                                      ([], "uncovered", None), ([True], "demand", True), ([1], "demand", 9)):
+            with self.subTest(values=values, choice=choice, price=price), self.assertRaises(ValueError):
+                checked_estimate(program, permit, values, choice, price)
+        probe = dict(name="edge", pattern=[7, None])
+        activity = dict(price=dict(family="f", caller="effect_condition", event="e8", group="g8",
+                                   direct_ns=37, demand_ns=32, observe_ns=11),
+                        input=dict(rights=["edge"]), route="demand", choice="demand", estimate_ns=9,
+                        direct=dict(work=dict(first=None)), pull=dict(work=dict(first=None,
+                            handler=dict(deliveries=1, waits=0, first=probe, examined=4, probes=5))))
+        sample = price_diagnosis(activity, 9, "review")
+        self.assertEqual((sample["outcome"], sample["saving_ns"], sample["first"]), ("observation", -6, probe))
+        counts = Counter(eligible=7, route_demand=3, audited=1, local_difference_ns=-6,
+                         comparison_ns=100, settlement_ns=80, synthesis_ns=53)
+        actual = window_prices(["c9"], counts, [sample])
+        self.assertEqual((actual["next_check"], actual["unpriced_selections"], actual["paid_check_ns"]),
+                         ("observer_cost", 2, 180))
+        self.assertEqual(window_prices(["c9"], Counter(), [])["status"], "no_opportunity")
+        self.assertEqual(window_prices(["c9"], Counter(eligible=1), [])["status"], "no_independent_price")
+        with self.assertRaises(ValueError):
+            window_prices(["c9"], counts, [])
+        activity["input"]["rights"] = ["another"]
+        with self.assertRaises(ValueError):
+            price_diagnosis(activity, 9, "review")
+
     def test_pair_view_receipt(self):
         cost = dict(version=1, atoms=8, reachable=1, available=100, loaded=4, retained=3,
                     full_ns=350, full_bytes=1200, full_compile_ns=0, view_ns=80, view_bytes=250,

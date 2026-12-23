@@ -98,6 +98,65 @@ def compare(activity, trial, verdict, step):
     return r
 
 
+def checked_estimate(program, approval, values, choice, estimate):
+    require(len(values) == len(program["fields"]) and all(type(v) is bool for v in values), "Incomplete observations")
+    cell = next((v for v in program["cells"] if v["key"] == values), None)
+    granted = next((v for v in approval["approved"] if v["key"] == values), None)
+    if cell is None:
+        expected = ("uncovered", None)
+    elif cell["ns"] <= 0:
+        expected = ("direct", cell["ns"])
+    elif granted is None:
+        expected = ("unverified", None)
+    else:
+        expected = ("demand", granted["ns"])
+    require((choice, estimate) == expected and (estimate is None or type(estimate) is int),
+            "Prediction was not available before the call")
+
+
+def price_diagnosis(row, order, view):
+    r = row["price"]
+    gross = r["direct_ns"] - r["demand_ns"]
+    net = gross - r["observe_ns"]
+    selected = row["route"] == "demand"
+    label = ("reader" if gross <= 0 else "observation" if net <= 0 else "saved") if selected else (
+        "missed" if net > 0 else "retained")
+    work = row["pull"]["work"]["handler"]
+    require(work and work["deliveries"] == 1 and work["waits"] == 0, "Unsettled demand measurement")
+    probe = work["first"]
+    if probe is not None:
+        require(probe["name"] in row["input"]["rights"], "First producer lookup outside request")
+    return dict(sequence=order, name=key_for(r), event=r["event"], group=r["group"], phase=view,
+                first=probe, direct_first=row["direct"]["work"]["first"], caller=r["caller"],
+                choice=row["choice"], estimate_ns=row["estimate_ns"], selected=selected,
+                examined=work["examined"], probes=work["probes"], direct_ns=r["direct_ns"],
+                demand_ns=r["demand_ns"], observation_ns=r["observe_ns"],
+                gross_ns=gross, saving_ns=net, outcome=label)
+
+
+def window_prices(commands, counts, pairs):
+    # Selected uses that were not independently paired have no counterfactual.
+    selected = [p for p in pairs if p["selected"]]
+    first = next((p for p in pairs if p["outcome"] in ("observation", "reader", "missed")), None)
+    if not counts["eligible"]:
+        state = "no_opportunity"
+    elif not pairs:
+        state = "no_independent_price"
+    elif not selected:
+        state = "direct_only"
+    else:
+        state = "priced_selection"
+    paid = sum(counts[k] for k in ("screen_ns", "activation_ns", "comparison_ns", "settlement_ns"))
+    require(sum(p["saving_ns"] for p in selected) == counts["local_difference_ns"]
+            and len(pairs) == counts["audited"] and len(selected) <= counts["route_demand"],
+            "Independent prices detached from consumption")
+    return dict(commands=commands, counts=counts, status=state, selected_pairs=len(selected),
+                unpriced_selections=counts["route_demand"] - len(selected), pairs=pairs, first_error=first,
+                paid_check_ns=paid, paired_local_ns=counts["local_difference_ns"],
+                next_check={"reader": "producer_range", "observation": "observer_cost",
+                            "missed": "distinguishing_inputs"}.get(first["outcome"]) if first else None)
+
+
 def key_for(row):
     return row["family"] + "/" + row["caller"]
 
@@ -141,6 +200,7 @@ class MembershipAudit:
         self.counts = Counter()
         self.records = []
         self.prices = defaultdict(list)
+        self.comparisons = defaultdict(list)
         self.activity = defaultdict(list)
         self.requests = Counter()
         self.settled = set()
@@ -195,12 +255,13 @@ class MembershipAudit:
         state = self.series[key_for(m)]
         program, auth = state["program"], state["approval"]
         inspect_use(use["choice"], use["route"], use["values"], auth, program, group, seq)
+        checked_estimate(program, auth, use["values"], use["choice"], use["estimate_ns"])
         if use["route"] == "demand":
             require(use["estimate_ns"] == next(c["ns"] for c in auth["approved"] if c["key"] == use["values"])
                     and use["observed"] in ("proven", "disproven", "unknown_truth")
                     and bool(use["proof"]) == (use["observed"] != "unknown_truth"), "Missing delivery evidence")
 
-    def observe_pair(self, row, trial, point):
+    def observe_pair(self, row, trial, point, command, view):
         require(self.seed is not None and row["order"] == self.last_order, "No paid handler before comparison")
         r = compare(row, trial, row["direct"]["result"]["verdict"], self.counts["paid_pairs"] + point["paired"])
         self.valid_source(r)
@@ -228,7 +289,10 @@ class MembershipAudit:
                     "Approval root repeated in a later use")
             values = [r["features"][FIELDS.index(f)] for f in p["fields"]]
             inspect_use(row["choice"], row["route"], values, auth, p, r["group"], r["order"])
-            saving = r["direct_ns"] - r["demand_ns"] - r["observe_ns"]
+            checked_estimate(p, auth, values, row["choice"], row["estimate_ns"])
+            item = price_diagnosis(row, self.last_order, view)
+            self.comparisons[command].append(item)
+            saving = item["saving_ns"]
             chosen = row["route"] == "demand"
             point["mistaken"] += int(chosen and saving <= 0)
             point["missed"] += int(not chosen and saving > 0)
@@ -236,8 +300,9 @@ class MembershipAudit:
             point["local_difference_ns"] += saving if chosen else 0
             point["audited"] += 1
             if chosen and saving <= 0:
-                self.first.setdefault("excess", dict(sequence=self.last_order, name=name, event=r["event"],
-                                                      first=row["pull"]["work"]["first"], saving_ns=saving))
+                self.first.setdefault("excess", item)
+            if not chosen and saving > 0:
+                self.first.setdefault("missed", item)
             self.prices[name].append(r)
             state["audit"].append(r)
         else:
@@ -355,8 +420,9 @@ class MembershipAudit:
             if prefix is not None:
                 require(prefix <= len(pending) and decision["samples"] == digest(pending[:prefix]),
                         "Dispatch acquired evidence from its own future")
-        for row, trial in zip(pairs, d["trials"], strict=True):
-            self.observe_pair(row, trial, point)
+        for position, (row, trial) in enumerate(zip(pairs, d["trials"], strict=True)):
+            view = "dispatch" if position < len(decision["trials"]) else "review"
+            self.observe_pair(row, trial, point, event["command_ref"], view)
         charge = costs[0]["counters"]
         require(nonnegative(charge) and all(charge.get(k) == v for k, v in d["counters"].items())
                 and costs[0]["ns"] == charge["settlement_ns"], "Incorrect settlement price")
@@ -391,7 +457,9 @@ class MembershipAudit:
             batch, counts = actions[i:i+5], Counter()
             for _, c in batch:
                 counts.update(c)
-            windows.append(dict(commands=[k for k, _ in batch], counts=counts))
+            commands = [k for k, _ in batch]
+            windows.append(window_prices(commands, counts,
+                                         [p for k in commands for p in self.comparisons.get(k, ())]))
         total = self.counts
         status = ("adopted" if total["route_demand"] else "admitted_without_use" if total["admitted"] else
                   "unapproved" if total["generated"] else "no_training_source" if total["eligible"] else
