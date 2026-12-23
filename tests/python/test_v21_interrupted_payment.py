@@ -5,10 +5,26 @@ import os
 from pathlib import Path
 import unittest
 
-from tests.bench.v21_interrupted_payment import check_reports, compare, compare_prefix
+from tests.bench.v21_interrupted_payment import check_reports, compare, compare_prefix, verify_build
 
 
 class InterruptedPayment(unittest.TestCase):
+    def test_launcher_identity_is_not_the_interpreter_digest(self):
+        recorded = dict(runtime_config={"sha256": "host"}, source_sha256="source",
+                        compute_backends=dict(solver_python="environment", circuit_python="environment",
+                                              factor_kernel="native"))
+        local = dict(recorded, runtime_config={"sha256": "other-host"})
+        self.assertTrue(verify_build(recorded, recorded)["same_runtime"])
+        self.assertFalse(verify_build(recorded, local)["same_runtime"])
+        for field in recorded["compute_backends"]:
+            broken = deepcopy(local)
+            broken["compute_backends"][field] = "executable"
+            with self.assertRaises(ValueError):
+                verify_build(recorded, broken)
+        for broken in (dict(local, source_sha256="wrong"), dict(local, injected=True), {}):
+            with self.assertRaises(ValueError):
+                verify_build(recorded, broken)
+
     def test_separate_writer_resume_and_reopen(self):
         last = dict(event="e4", command="c4", evidence=dict(decision_sha256="d", check_sha256="q"))
         crash = dict(mode="sealed", pid=1, event="e4", command="c4", dispatch="prefix",

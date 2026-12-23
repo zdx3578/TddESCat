@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 import os
 import socket
+import shutil
 import subprocess
 import time
 import tomllib
@@ -13,6 +14,8 @@ from scripts.v14_public_prefix import (
     checked_payment_index, checked_payment_seal, live_cognitive_progress, read_public_file,
 )
 from scripts.v20_target_audit import require
+from tddesc_tools.run import runtime_paths
+from tddesc_tools.suite import learning_build_identity
 
 
 def digest(path):
@@ -104,13 +107,19 @@ def compare(source, output):
                 reopen_commits=len(opened["commits"]), compared=opened["compared"])
 
 
-def launch(source, root, output, julia, mode):
-    require(mode in ("sealed", "published") and not output.exists() and not output.is_relative_to(source),
-            "Choose a fresh destination apart from the source")
+def verify_build(recorded, actual):
+    # The configured Python backends publish the launcher's --identity.
+    # A byte digest of the interpreter is a different measurement.
+    require(set(recorded) == set(actual) and "runtime_config" in actual and "compute_backends" in actual
+            and all(actual[k] == recorded[k] for k in recorded if k != "runtime_config"),
+            "Original solver, toolchain or compute identity changed")
+    return dict(backend_identities=actual["compute_backends"], recorded_runtime=recorded["runtime_config"],
+                reader_runtime=actual["runtime_config"], same_runtime=recorded["runtime_config"] == actual["runtime_config"])
+
+
+def reader_build(source, root, julia):
     supervision = read(source / "supervision.json")
     config = tomllib.loads((source / "agent.toml").read_text())
-    code = Path(__file__).resolve().with_suffix(".jl")
-    program = digest(code)
     revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=root, text=True).strip()
     require(revision == supervision["implementation_commit"] and supervision["implementation_status"] == "verified"
             and not subprocess.check_output(["git", "status", "--porcelain"], cwd=root)
@@ -118,10 +127,38 @@ def launch(source, root, output, julia, mode):
             and digest(Path(config["learning"]["policy_file"])) == supervision["policy_sha256"]
             and digest(Path(config["learning"]["engine"])) == supervision["engine_identity"]["binary_sha256"],
             "Reader is not using the original solver build and policy")
-    backends = {k: digest(Path(v)) for k, v in config["compute"].items()}
-    build = supervision["learning_build"]["compute_backends"]
-    require(backends.keys() == build.keys() and backends["factor_kernel"] == build["factor_kernel"],
-            "Different numeric engine")
+    runtime = runtime_paths(root)
+    target = shutil.which(julia)
+    require(target and Path(target).samefile(runtime["julia"]["executable"]), "Reader Julia differs from host runtime")
+    current = learning_build_identity(root, runtime, compute_paths=config["compute"])
+    result = verify_build(supervision["learning_build"], current)
+    executables = {k: digest(Path(v)) for k, v in config["compute"].items()}
+    return dict(result, original_build=revision, executable_sha256=executables, julia_sha256=digest(Path(target)))
+
+
+def recheck(source, root, output, julia):
+    # Bind an earlier report without writing back over its process evidence.
+    old = read(output / "verified.json")
+    identity = reader_build(source, root, julia)
+    report = compare(source, output)
+    executable = old.get("executable_sha256", old.get("backends"))
+    require(all(old[k] == report[k] for k in report) and old["original_build"] == identity["original_build"]
+            and old["script"] == digest(Path(__file__).resolve().with_suffix(".jl"))
+            and executable == identity["executable_sha256"]
+            and [r["phase"] for r in old["processes"]] == [report["mode"], "resume", "reopen"]
+            and [r["exit"] for r in old["processes"]] == [86 if report["mode"] == "sealed" else 87, 0, 0],
+            "Interrupted report no longer matches its original files or stages")
+    if "backend_identities" in old:
+        require(all(old[k] == value for k, value in identity.items()), "Recheck used a different reader identity")
+    return dict(report, **identity, prior=digest(output / "verified.json"), script=old["script"], processes=old["processes"])
+
+
+def launch(source, root, output, julia, mode):
+    require(mode in ("sealed", "published") and not output.exists() and not output.is_relative_to(source),
+            "Choose a fresh destination apart from the source")
+    code = Path(__file__).resolve().with_suffix(".jl")
+    program = digest(code)
+    identity = reader_build(source, root, julia)
     baseline = frozen(source)
     locked_prefix(source)
     output.mkdir()
@@ -154,8 +191,8 @@ def launch(source, root, output, julia, mode):
                     "The interrupted writer exposed a later checkpoint")
     report = compare(source, output)
     require(frozen(source) == baseline and digest(code) == program, "Source changed during restart")
-    report.update(original_build=revision, script=program, processes=jobs, backends=backends,
-                  different_binaries=sorted(k for k in build if backends[k] != build[k]))
+    require(identity == reader_build(source, root, julia), "Solver changed during restart")
+    report.update(identity, script=program, processes=jobs)
     with (output / "verified.json").open("x") as fd:
         json.dump(report, fd, sort_keys=True)
     return report
@@ -166,7 +203,8 @@ if __name__ == "__main__":
     cli.add_argument("source", type=Path)
     cli.add_argument("checkout", type=Path)
     cli.add_argument("output", type=Path)
-    cli.add_argument("mode", choices=("sealed", "published"))
+    cli.add_argument("mode", choices=("sealed", "published", "recheck"))
     cli.add_argument("--julia", default=os.environ.get("J", "julia"))
     args = cli.parse_args()
-    print(json.dumps(launch(args.source.resolve(), args.checkout.resolve(), args.output.resolve(), args.julia, args.mode)))
+    paths = args.source.resolve(), args.checkout.resolve(), args.output.resolve(), args.julia
+    print(json.dumps(recheck(*paths) if args.mode == "recheck" else launch(*paths, args.mode)))
