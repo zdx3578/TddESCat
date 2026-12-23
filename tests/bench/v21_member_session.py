@@ -12,11 +12,15 @@ from tests.bench.v21_join_replay import source_table
 from tests.bench.v21_member_transfer import decision_inputs, guard_reference
 
 
-def count_reference(frame, ref):
+def count_reference(frame, ref, contact=False):
     scope, pigment = decision_inputs(frame, ref)
     subject, (edges, a), (colors, b) = source_table(frame, scope, 4)
     valid = {r for r, _ in colors}
     require(all(u in valid and v in valid for u, v in edges), "Foreign key outside declared component range")
+    if contact:
+        adjacent = {v for u, v in edges if u == subject}
+        own, = (c for u, c in colors if u == subject)
+        pigment = min((c for u, c in colors if u in adjacent), default=own)
     members = {v: (uid, colors[v, pigment]) for (u, v), uid in edges.items()
                if u == subject and (v, pigment) in colors}
     targets = {uid for (u, _), uid in colors.items() if u == subject}
@@ -51,6 +55,9 @@ def audit_session(public, report):
     revision = report.get("revision", 0)
     count_query = report.get("exact_count", 0)
     keys = report.get("component_key_version", 0)
+    contact = report.get("contact", 0)
+    require(type(contact) is int and contact in (0, 1) and (not contact or keys == 1),
+            "Invalid contact-colour experiment")
     require(type(count_query) is int and count_query in (0, 1) and (not keys or count_query)
             and (not count_query or review == revision == 1), "Unsupported count probe")
     ledger = MembershipAudit(dict(member_observer_version=1, confirmation_source_version=2,
@@ -77,7 +84,7 @@ def audit_session(public, report):
             else:
                 d = original
             if count_query:
-                scope, pigment, target, verdict, obligations = count_reference(response["frame"][-1], ref)
+                scope, pigment, target, verdict, obligations = count_reference(response["frame"][-1], ref, contact)
             else:
                 scope, pigment, target, verdict, roots, proof_sets = guard_reference(response["frame"][-1], ref)
             require((q["scope"], q["target"], q["pigment"]) == (scope, target, pigment), "Wrong pre-action input")

@@ -2,16 +2,33 @@
 # Source commands and confirmation groups come from unmodified public files.
 include("v21_member_transfer.jl")
 
-function session_guard(queries,input,previous,service;count=false)
+# Select a pigment solely from the pre-command frame. This does not
+# inspect the number of distinct components of this pigment.
+function contact_color(frame,shape,color)
+    candidate=nothing
+    for (x,y,_) in shape, (dx,dy) in T.FOUR_NEIGHBORS
+        u,v=x+dx+1,y+dy+1
+        checkbounds(Bool,frame,v,u) || continue
+        pigment=Int(frame[v,u])
+        pigment==color && continue
+        candidate=isnothing(candidate) ? pigment : min(candidate,pigment)
+    end
+    return something(candidate,color)
+end
+
+function session_guard(queries,input,previous,service;count=false,contact=false)
     frame=last(previous.observation.frames)
     ref=previous.event["event_id"]
     ref==input.before || error("Mismatched pre-action frame")
     parts=T.color_components(frame,4).groups
     shape=parts[argmin(length.(parts))]
     color=Int(last(first(shape)))
-    palette=sort!(unique(Int.(vec(frame))))
-    pigment=first(filter(!=(color),[palette...,-1]))
-    pigment<0 && (pigment=color)
+    pigment=if contact
+        contact_color(frame,shape,color)
+    else
+        palette=sort!(unique(Int.(vec(frame))))
+        length(palette)>1 ? first(filter(!=(color),palette)) : color
+    end
     roles=[T.effect_role((;family=:selection,basis=shape))]
     query=get!(()->guarded_path(pigment;count),queries,pigment)
     observed=T.observed_relation_context(frame,only(roles).binding,ref)
@@ -27,7 +44,7 @@ function session_guard(queries,input,previous,service;count=false)
     return (;target,pigment,scope=T.scope_identity(observed.context.scope),offers)
 end
 
-function member_session(public,trace;review=false,revision=0,count=false)
+function member_session(public,trace;review=false,revision=0,count=false,contact=false)
     game=pinned_source(public)
     groups=Dict{String,Union{Nothing,String}}()
     invalid=Set{String}()
@@ -42,7 +59,7 @@ function member_session(public,trace;review=false,revision=0,count=false)
         Base.ScopedValues.with(T.MEMBER_ROUTER=>service) do
             journal=T.bind_member_journal!(groups,invalid)
             T.open_member_command!(previous,input.sequence)
-            timed=@timed review && !count ? nothing : session_guard(queries,input,previous,service;count)
+            timed=@timed review && !count ? nothing : session_guard(queries,input,previous,service;count,contact)
             decision=Dict{String,Any}("before_ref"=>ref)
             T.record_member_decision!(decision)
             T.check_member_dispatch!((;membership=journal),decision,input.sequence,ref)
@@ -98,10 +115,11 @@ function member_session(public,trace;review=false,revision=0,count=false)
     end
     isempty(results) && error("No original commands")
     data=(;game,results,service.learning.journal.totals,counts=copy(trace.counters),review=Int(review),revision)
+    contact && (data=(;data...,contact=1))
     return count ? (;data...,exact_count=1,component_key_version=Int(T.COMPONENT_KEY_PROOFS[])) : data
 end
 
-function member_sessions(out,paths;review=false,revision=0,count=false)
+function member_sessions(out,paths;review=false,revision=0,count=false,contact=false)
     ispath(out) && error("Output exists")
     Base.cumulative_compile_timing(true)
     results=NamedTuple[]
@@ -109,7 +127,7 @@ function member_sessions(out,paths;review=false,revision=0,count=false)
         mktempdir() do dir
             trace=T.ExecutionTrace(T.RunStore(dir))
             cost=@timed Base.ScopedValues.with(T.ACTIVE_EXECUTION=>trace) do
-                member_session(public,trace;review,revision,count)
+                member_session(public,trace;review,revision,count,contact)
             end
             push!(results,(;cost.value...,ns=T.compression_ns(cost),cost.bytes,compile_ns=round(Int,cost.compile_time*1e9)))
         end
@@ -120,11 +138,12 @@ end
 if abspath(PROGRAM_FILE)==abspath(@__FILE__)
     indexed=first(ARGS)=="--indexed"
     indexed && popfirst!(ARGS)
-    count=first(ARGS) in ("--count","--count-with-keys")
+    contact=first(ARGS)=="--count-contact"
+    count=contact || first(ARGS) in ("--count","--count-with-keys")
     review=count || first(ARGS) in ("--review","--revision")
     revision=count || first(ARGS)=="--revision" ? T.MEMBER_REVISION_VERSION : 0
     Base.ScopedValues.with(T.JOIN_PAIR_PROTOCOL=>(indexed ? T.INDEXED_PAIR_VERSION : 2),
-                           T.COMPONENT_KEY_PROOFS=>(first(ARGS)=="--count-with-keys")) do
-        member_sessions(ARGS[1+review],ARGS[2+review:end];review,revision,count)
+                           T.COMPONENT_KEY_PROOFS=>(contact || first(ARGS)=="--count-with-keys")) do
+        member_sessions(ARGS[1+review],ARGS[2+review:end];review,revision,count,contact)
     end
 end

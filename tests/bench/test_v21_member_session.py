@@ -5,10 +5,29 @@ from pathlib import Path
 import tempfile
 
 from tests.bench.v21_join_replay import digest
+from tests.bench.v21_member_session import count_reference
+from tests.bench.v21_field_plan import compare
 from tests.bench.v21_member_live import require_closed, trace_identity
 from scripts.v21_membership import (
     MembershipAudit, checked_estimate, inspect_use, price_diagnosis, stamped, verify_pair_costs, window_prices,
 )
+
+
+class CountSelector(unittest.TestCase):
+    def test_contact_query_is_selected_without_counting_components(self):
+        frame = [[1, 1, 3, 2, 3, 3, 0, 0]]
+        a, b = [count_reference(frame, "p", contact) for contact in (False, True)]
+        self.assertEqual((a[0], a[2]), (b[0], b[2]))
+        self.assertEqual((a[1], a[3]), (0, "disproven"))
+        self.assertEqual((b[1], b[3]), (1, "proven"))
+        two = count_reference([[2, 2, 9, 2, 2]], "q", True)
+        self.assertEqual((two[1], two[3], len(two[4][-1])), (2, "disproven", 2))
+        zero = count_reference([[3, 3]], "r", True)
+        self.assertEqual((zero[1], zero[3], len(zero[4][-1])), (3, "disproven", 0))
+
+    def test_contact_is_part_of_the_comparison(self):
+        with self.assertRaisesRegex(ValueError, "Different probe selectors"):
+            compare(None, {}, dict(contact=1))
 
 
 class MembershipTransaction(unittest.TestCase):

@@ -56,6 +56,7 @@ def summary(report, ledger, issues):
 
 
 def compare(public, original, edited):
+    require(original.get("contact", 0) == edited.get("contact", 0), "Different probe selectors")
     require(original.get("component_key_version") == edited.get("component_key_version") == 1
             and original.get("exact_count") == edited.get("exact_count") == 1, "Different membership experiment")
     left, right = (audit_session(public, record) for record in (original, edited))
@@ -75,7 +76,7 @@ def compare(public, original, edited):
             changes[a["route"]+"_to_"+b["route"]] += 1
             if first is None:
                 first = dict(sequence=key[0], hot=key[1], original=a["choice"], edited=b["choice"])
-    return dict(game=original["game"], changes=changes, first_change=first,
+    return dict(game=original["game"], contact=original.get("contact", 0), changes=changes, first_change=first,
                 original=summary(original, left, old), edited=summary(edited, right, new))
 
 
