@@ -798,7 +798,8 @@ function service_domain(available,service,endpoint_pending,protect_opportunities
         visual_continuations,branch_continuations)
 end
 
-function proposal_source(p)
+function proposal_source(p;phase=false)
+    phase && hasproperty(p,:effect_probe) && return :phase_relation
     hasproperty(p,:regulation_probe) && return :regulation
     p.source==:circuit && return :circuit
     p.source==:effect_comparison && return :comparison
@@ -821,7 +822,7 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
                           action_comparison=false,action_tradeoffs=false,control_collection=false,compact_distinction=false,finite_route=false,
                           protect_opportunities=false,joint_service=false,remaining_actions=typemax(Int),experiment_deadline_version=0,
                           control_routing=false,endpoint_preview=_->nothing,
-                          construction_offers=(),effect_offers=(),window_history=nothing,permutation_routes=false,source_routes=false,share_observations=false,scope_rotation_version=0,coverage_service=false,spatial_start_version=0,preservation=(),preservation_feedback_version=1)
+                          construction_offers=(),effect_offers=(),window_history=nothing,permutation_routes=false,source_routes=false,phase_routes=false,share_observations=false,scope_rotation_version=0,coverage_service=false,spatial_start_version=0,preservation=(),preservation_feedback_version=1)
     experiment_deadline_version===0 || (experiment_deadline_version===1 && protect_opportunities &&
         action_comparison && compatible_service_votes && coverage_service) ||
         error("Experimental deadlines require protected, compatible coverage arbitration")
@@ -1486,7 +1487,9 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
         settings=merge(settings,(branches=d.branch_continuations,history=d.history_continuations)))
     context_round=context_for(primary)
     compare_routes=permutation_routes && any(p->hasproperty(p,:permutation_probe),available)
-    replay_sources=source_routes && any(p->!isnothing(proposal_source(p)),available)
+    phase_routes && !source_routes && error("Phase comparison requires source replay")
+    supplier(p)=proposal_source(p;phase=phase_routes)
+    replay_sources=source_routes && any(p->!isnothing(supplier(p)),available)
     trace_information=information_routing && (!isnothing(information_order) || any(p->p.source==:circuit,proposals))
     original=decide_experiment_round(available,round_ready,context_round;record=compare_routes || replay_sources || trace_information)
     circuit_routes=trace_information ?
@@ -1553,8 +1556,8 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
     served = sort!(collect(union(intersect(ready,Set(p.question for p in group)),shared_role_controls)))
     contrasts=NamedTuple[]
     function without_source(source)
-        any(p->proposal_source(p)===source,available) || return choice
-        remaining=filter(p->proposal_source(p)!==source,available)
+        any(p->supplier(p)===source,available) || return choice
+        remaining=filter(p->supplier(p)!==source,available)
         kept=Set(p.question for p in remaining)
         eligible=intersect(round_ready,kept)
         preferred=intersect(priority,kept)
@@ -1569,7 +1572,7 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
         removed=Int[]
         candidates=NamedTuple[]
         for (i,p) in pairs(proposals)
-            if proposal_source(p)===source
+            if supplier(p)===source
                 !p.control && !hasproperty(p,:scientific_question) && !hasproperty(p,:planning_service) ||
                     error("Source affects other proposal generators")
                 push!(removed,i)
@@ -1580,11 +1583,29 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
         rebuilt=domain(candidates)
         next=decide_experiment_round(candidates,rebuilt.round_ready,context_for(rebuilt);record=true)
         other=next.ranked_group.choice
-        push!(contrasts,(;source,removed,late=(;late.question,late.action),
+        row=(;source,removed,late=(;late.question,late.action),
             round=service.number+rebuilt.fresh,independent=sort!(collect(rebuilt.round_ready)),
             history=sort!(collect(rebuilt.history_starts)),branches=sort!(collect(rebuilt.branch_continuations)),
             replay=next.trace,changed_candidates=next.trace.eligible!=original.trace.eligible,
-            changed_question=other.question!=choice.question,changed_command=other.action!=choice.action))
+            changed_question=other.question!=choice.question,changed_command=other.action!=choice.action)
+        if source===:phase_relation
+            # Preserve only the phase offers' own paid votes. Admission,
+            # priority and reopening of every other offer come from a round
+            # computed without the new supplier. No new visit is consumed.
+            own=Set(p.question for p in available if supplier(p)===source)
+            isdisjoint(own,kept) || error("A phase question aliases an independent vote")
+            direct=union(next.round_ready,intersect(round_ready,own))
+            prefer=union(next.priority,intersect(priority,own))
+            voted=select_action_group(available,isempty(prefer) ? direct : prefer,direct,
+                service_index,next.comparison_inputs).choice
+            restored=select_action_group(available,isempty(priority) ? round_ready : priority,
+                round_ready,service_index,comparison_inputs).choice
+            (restored.question,restored.action)==(choice.question,choice.action) ||
+                error("Restoring the phase vote changed the frozen dispatch")
+            row=merge(row,(direct_only=(;eligible=sort!(collect(direct)),priority=sort!(collect(prefer)),
+                choice=(;voted.question,voted.action)),restored=(;restored.question,restored.action)))
+        end
+        push!(contrasts,row)
         return other
     end
     without_comparison=without_source(:comparison)
@@ -1592,6 +1613,7 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
     without_joint_method=without_source(:joint_method)
     without_circuit=without_source(:circuit)
     replay_sources && without_source(:regulation)
+    replay_sources && phase_routes && without_source(:phase_relation)
     source_replay=replay_sources ? (;version=1,actual=original.trace,contrasts) : nothing
     plan=planning_service(group,choice,round_ready)
     program_ticket,goal_ticket=plan.program,plan.goal

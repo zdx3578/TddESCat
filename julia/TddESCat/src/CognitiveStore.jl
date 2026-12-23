@@ -1489,6 +1489,8 @@ function verify_cognitive_decision(store,ticket;verify_storage=false)
                 error("Information comparison contract changed")
             get(record,"source_route_version",0)===get(ticket.decision_record,"source_route_version",0) ||
                 error("Proposal counterfactual protocol changed after dispatch")
+            get(record,"phase_route_version",0)===get(ticket.decision_record,"phase_route_version",0) ||
+                error("Generated relation comparison changed after dispatch")
             get(record,"unclaimed_version",0)===get(ticket.decision_record,"unclaimed_version",0) ||
                 error("Observation protocol changed after dispatch")
             get(record,"regulation_experiment_version",0)===get(ticket.decision_record,"regulation_experiment_version",0) &&
@@ -1576,6 +1578,11 @@ function cognitive_run_protocol(session,frozen)
     routes=get(session,"source_route_version",0)
     routes===0 || (routes===1 && !frozen && experiment==2) || error("Unknown proposal comparison protocol")
     routes>0 && (fields=merge(fields,(source_route_version=routes,)))
+    phase_routes=get(session,"phase_route_version",0)
+    phase_routes===0 || (phase_routes===1 && routes===1 &&
+        get(session,"effect_invention_version",0)===EFFECT_CONSTRUCTION_VERSION) ||
+        error("Unknown generated relation comparison protocol")
+    phase_routes===0 || (fields=merge(fields,(phase_route_version=phase_routes,)))
     policy_evidence=get(session,"policy_evidence_version",0)
     policy_evidence===0 || (policy_evidence===1 && routes==1) || error("Unknown policy evidence protocol")
     policy_evidence>0 && (fields=merge(fields,(policy_evidence_version=policy_evidence,)))
@@ -1719,6 +1726,8 @@ function checked_recovery_protocol(session,run,frozen)
         error("Missing or changed membership review protocol")
     get(run,:effect_invention_version,0)===get(expected,:effect_invention_version,0) ||
         error("Missing or changed phase relation contract")
+    get(run,:phase_route_version,0)===get(expected,:phase_route_version,0) ||
+        error("Missing or changed generated relation comparison protocol")
     get(run,:action_effect_task_version,0)===get(expected,:action_effect_task_version,0) ||
         error("Missing or changed action effect task protocol")
     get(run,:timing_effect_version,0)===get(expected,:timing_effect_version,0) ||
@@ -1833,6 +1842,8 @@ function recover_session_watermarks!(store,sources,config,session,frozen)
                 error("Missing information comparison protocol")
             get(record,"source_route_version",0)===get(protocol,:source_route_version,0) ||
                 error("Missing proposal comparison ticket")
+            get(record,"phase_route_version",0)===get(protocol,:phase_route_version,0) ||
+                error("Missing generated relation comparison ticket")
             get(record,"regulation_experiment_version",0)===get(protocol,:regulation_experiment_version,0) ||
                 error("Missing regulation research ticket")
             if hasproperty(protocol,:unclaimed_version) || get(record,"unclaimed_version",0)>=3

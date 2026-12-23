@@ -38,7 +38,7 @@ def expansions(arb, offers, independent, active, *, early):
                 eligible=sorted(ready), coverage_start=coverage), operator
 
 
-def replay(arb, offers, independent, active, name, *, observed=None, require_new_visit=False):
+def replay(arb, offers, independent, active, name, *, observed=None, require_new_visit=False, ranking=None):
     # Rebuild both domains even when the solver could share the two disabled routes.
     row, operator = expansions(arb, offers, independent, active, early=name != "withdrawn")
     priority = set(row["priority"])
@@ -48,6 +48,9 @@ def replay(arb, offers, independent, active, name, *, observed=None, require_new
     if operator:
         comparison["operator_experiment"] = dict(reopened=operator)
     frozen = dict(arb, comparison=comparison, coverage_start=row["coverage_start"], ranking_ready=sorted(ready))
+
+    if ranking is not None:
+        ranking.update(frozen)
 
     def rank(preferred):
         trace = {}

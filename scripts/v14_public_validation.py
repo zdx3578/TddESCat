@@ -13555,6 +13555,10 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
     if (type(source_route_version) is not int or source_route_version not in (0, 1)
             or source_route_version and (not deadline_enabled or closure_session.get("motion_experiment_version") != 2)):
         raise ValueError("Unsupported source comparison contract")
+    phase_route_version = closure_session.get("phase_route_version", 0)
+    if (type(phase_route_version) is not int or phase_route_version not in (0, 1)
+            or phase_route_version and (not source_route_version or closure_session.get("effect_invention_version") != 1)):
+        raise ValueError("Unsupported generated relation comparison contract")
     from scripts.v21_motion_priority import MotionPriorities, check_session as check_priority_session
     check_priority_session(runtime_options if closure_tracked and (public / "agent.toml").is_file() else {},
                            closure_session)
@@ -13782,6 +13786,9 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
                     or ("source_replay" in (decision.get("task_arbitration") or {}) and
                         (registered_probe or not source_route_version))):
                 raise ValueError("Unregistered experiment source comparison")
+            if (type(decision.get("phase_route_version", 0)) is not int
+                    or decision.get("phase_route_version", 0) != phase_route_version):
+                raise ValueError("Unregistered generated relation comparison")
             if (type(decision.get("dispatch_inventory_version", 0)) is not int
                     or decision.get("dispatch_inventory_version", 0) != inventory_version
                     or ("dispatch_inventory" in decision) != bool(inventory_version)):
@@ -14844,6 +14851,8 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
         **({"scoped_uses": scoped_audit.report()} if closure_session.get("scoped_use_version", 0) >= 2 else {}),
         **({"level_handoffs": handoffs.report()} if handoffs is not None else {}),
         **({"effect_invention": effect_invention.report()} if closure_session.get("effect_invention_version") else {}),
+        **({"phase_routes": source_history.phase_sources} if source_history is not None
+           and (phase_route_version or source_history.phase_sources) else {}),
         **({"member_observer": member_observer.report()} if member_observer.enabled else {}),
         **({"action_effect_tasks": action_effect_tasks.report()} if closure_session.get("action_effect_task_version") else {}),
         **({"timing_effects": response_operator.timing.report()} if closure_session.get("timing_effect_version") else {}),

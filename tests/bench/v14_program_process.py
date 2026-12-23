@@ -3265,6 +3265,7 @@ class Fairness:
         self.round_number=0
         self.remaining={}
         self.service_receipts=set()
+        self.phase_sources=[]
         self.metered_dispatches=set()
         self.blocked=set()
         self.endpoint_pending={}
@@ -3378,8 +3379,13 @@ class Fairness:
             motion_priority.observe(event, decision, prediction, self, continued)
         scheduling = priority_view(self, decision)
         if decision.get("source_route_version") or "source_replay" in arb:
-            from scripts.v21_source_routes import check_readers, check_source_routes
-            check_source_routes(arb, scheduling, continued, enabled=decision.get("source_route_version") == 1)
+            from scripts.v21_source_routes import check_readers, check_source_routes, phase_comparison
+            phase = decision.get("phase_route_version", 0) == 1
+            checked = check_source_routes(arb, scheduling, continued,
+                                          enabled=decision.get("source_route_version") == 1, phase=phase)
+            comparison = phase_comparison(arb, scheduling, continued, checked, sealed=phase)
+            if comparison is not None:
+                self.phase_sources.append(dict(command=event["command_ref"], event=event["event_id"], **comparison))
             check_readers(decision)
         if decision.get("information_route_version") or "circuit_routes" in arb:
             from scripts.v21_information_routes import check_routes as check_information_routes

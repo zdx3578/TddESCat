@@ -10,6 +10,10 @@ from tests.bench.check_real_public import frozen_offer_ranking, prospective_hist
 
 
 def supplier(p):
+    if "effect_probe" in p:
+        require(p.get("source") == "effect_discrimination" and p.get("reason") == "test_generated_phase_relation",
+                "relabelled a generated relation")
+        return "phase_relation"
     if "regulation_probe" in p:
         return "regulation"
     if p["source"] == "relation":
@@ -91,11 +95,81 @@ def check_readers(decision):
                 "detached a blocked-query reader")
 
 
-def check_source_routes(arb, previous, continued, *, enabled):
+def removal(arb, previous, continued, actual, name, claimed):
+    """Delete all occurrences before admission. A historical replay may lack a required visit."""
+    candidates = arb["candidates"]
+    removed = [i for i, p in enumerate(candidates, 1) if supplier(p) == name]
+    require(all(not p["control"] and "scientific_question" not in p and "planning_service" not in p
+                for p in candidates if supplier(p) == name), "altered another supplier")
+    other = [p for p in candidates if supplier(p) != name and p["ready"]]
+    questions = {p["question"] for p in other}
+    frozen = set(actual["eligible"]) & questions or questions
+    late, _, _ = frozen_offer_ranking(other, frozen, arb["service_index"],
+                                     priority=set(actual["priority"]) & questions,
+                                     compatible=arb.get("service_vote_version") == 1, arbitration=arb)
+    initial, still_active, new_arb = domain(arb, other, previous, continued)
+    ranking = {} if name == "phase_relation" else None
+    trial = replay(new_arb, other, initial, still_active, "actual", ranking=ranking,
+                   observed=None if claimed is None else claimed["replay"], require_new_visit=claimed is None)
+    known = trial["choice"] is not None
+    row = dict(source=name, removed=removed, late=command(late),
+               round=previous.round_number + int(not still_active), independent=sorted(initial),
+               history=new_arb["history_starts"], branches=new_arb["branch_continuations"], replay=trial,
+               changed_candidates=trial["eligible"] != actual["eligible"],
+               changed_question=None if not known else trial["choice"]["question"] != actual["choice"]["question"],
+               changed_command=None if not known else trial["choice"]["action"] != actual["choice"]["action"])
+    if ranking is not None and known:
+        available = [p for p in candidates if p["ready"]]
+        own = {p["question"] for p in available if supplier(p) == name}
+        require(own.isdisjoint(questions), "aliased a phase vote")
+        direct = set(trial["eligible"]) | (own & set(actual["eligible"]))
+        preferred = set(trial["priority"]) | (own & set(actual["priority"]))
+        compatible = arb.get("service_vote_version") == 1
+        vote, _, _ = frozen_offer_ranking(available, direct, arb["service_index"], priority=preferred,
+                                          compatible=compatible, arbitration=dict(ranking, candidates=available,
+                                                                                ranking_ready=sorted(direct)))
+        restored, _, _ = frozen_offer_ranking(available, set(actual["eligible"]), arb["service_index"],
+                                              priority=set(actual["priority"]), compatible=compatible,
+                                              arbitration=arb)
+        require(command(restored) == actual["choice"], "failed to restore the original vote")
+        row.update(direct_only=dict(eligible=sorted(direct), priority=sorted(preferred), choice=command(vote)),
+                   restored=command(restored))
+    return row
+
+
+def phase_comparison(arb, previous, continued, checked, *, sealed):
+    offers = [p for p in arb["candidates"] if p["ready"]]
+    if not any(supplier(p) == "phase_relation" for p in offers):
+        return
+    if checked:
+        actual = checked["actual"]
+    else:
+        independent, active, original = domain(arb, offers, previous, continued)
+        actual = replay(original, offers, independent, active, "actual", require_new_visit=True)
+        if actual["choice"] is None:
+            return dict(status="unknown_visit", sealed=False)
+        require(actual["choice"] == command(arb["choice"]) and actual["eligible"] == sorted(arb["ranking_ready"])
+                and arb["round"] == previous.round_number + int(not active), "legacy baseline changed")
+    if sealed:
+        delta, = [r for r in checked["contrasts"] if r["source"] == "phase_relation"]
+    else:
+        delta = removal(arb, previous, continued, actual, "phase_relation", None)
+    before = actual["choice"]
+    after = delta["replay"]["choice"]
+    return dict(status="checked" if after is not None else "unknown_visit", sealed=sealed,
+                removed=delta["removed"], actual=before, late=delta["late"], trial=after,
+                direct_only=(delta.get("direct_only") or {}).get("choice"), restored=delta.get("restored"),
+                changed_question=delta["changed_question"], changed_command=delta["changed_command"],
+                changed_candidates=delta["changed_candidates"])
+
+
+def check_source_routes(arb, previous, continued, *, enabled, phase=False):
     candidates = arb["candidates"]
     offers = [p for p in candidates if p["ready"]]
-    names = [name for name in ("comparison", "query", "joint_method", "circuit", "regulation")
-             if any(supplier(p) == name for p in offers)]
+    require(type(phase) is bool and (not phase or enabled), "invalid phase protocol")
+    sources = ("comparison", "query", "joint_method", "circuit", "regulation") + (("phase_relation",) if phase else ())
+    exposed = {supplier(p) for p in offers}
+    names = [name for name in sources if name in exposed]
     require(("source_replay" in arb) == bool(enabled and names), "exposure changed")
     if not enabled or not names:
         return
@@ -107,23 +181,7 @@ def check_source_routes(arb, previous, continued, *, enabled):
             and arb["round"] == previous.round_number + int(not active), "changed the paid round")
     rows = []
     for name, claimed in zip(names, saved["contrasts"], strict=True):
-        removed = [i for i, p in enumerate(candidates, 1) if supplier(p) == name]
-        require(all(not p["control"] and "scientific_question" not in p and "planning_service" not in p
-                    for p in candidates if supplier(p) == name), "altered another supplier")
-        other = [p for p in candidates if supplier(p) != name and p["ready"]]
-        questions = {p["question"] for p in other}
-        frozen = set(actual["eligible"]) & questions or questions
-        late, _, _ = frozen_offer_ranking(other, frozen, arb["service_index"],
-                                         priority=set(actual["priority"]) & questions,
-                                         compatible=arb.get("service_vote_version") == 1, arbitration=arb)
-        initial, still_active, new_arb = domain(arb, other, previous, continued)
-        trial = replay(new_arb, other, initial, still_active, "actual", observed=claimed["replay"])
-        rows.append(dict(source=name, removed=removed, late=command(late),
-                         round=previous.round_number + int(not still_active), independent=sorted(initial),
-                         history=new_arb["history_starts"], branches=new_arb["branch_continuations"], replay=trial,
-                         changed_candidates=trial["eligible"] != actual["eligible"],
-                         changed_question=trial["choice"]["question"] != actual["choice"]["question"],
-                         changed_command=trial["choice"]["action"] != actual["choice"]["action"]))
+        rows.append(removal(arb, previous, continued, actual, name, claimed))
     result = dict(version=1, actual=actual, contrasts=rows)
     require(json.dumps(saved, sort_keys=True) == json.dumps(result, sort_keys=True),
             "changed the removed source, eligibility, vote or command")

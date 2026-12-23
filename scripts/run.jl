@@ -67,6 +67,9 @@ function resume_session(config,public_dir)
             error("Cannot resume another information comparison protocol")
         get(session,"source_route_version",nothing)===(session["frozen"] ? 0 : 1) ||
             error("Cannot resume another proposal comparison protocol")
+        phase_route=get(session,"phase_route_version",0)
+        phase_route===0 || (!session["frozen"] && phase_route===1) ||
+            error("Cannot resume another generated relation comparison protocol")
         get(session,"count_capability_version",nothing)===(session["frozen"] ? 0 : 1) ||
             error("Cannot resume another count producer protocol")
         get(session,"dispatch_inventory_version",nothing)===1 || error("Cannot resume another command inventory")
@@ -239,6 +242,7 @@ function capture(config, public_dir; supervised=false, collect_only=false)
                 "primitive_probe_version"=>TddESCat.primitive_probe_version(config,frozen),
                 "slot_probe_version"=>TddESCat.SLOT_PROBE_VERSION,
                 "permutation_plan_version"=>TddESCat.PERMUTATION_PLAN_VERSION,"permutation_route_version"=>1,"source_route_version"=>fitted_counts,
+                "phase_route_version"=>fitted_counts,
                 "information_route_version"=>fitted_counts,"policy_evidence_version"=>fitted_counts,
                 "method_pair_version"=>TddESCat.METHOD_PAIR_VERSION,
                 "method_factor_version"=>TddESCat.METHOD_FACTOR_VERSION,

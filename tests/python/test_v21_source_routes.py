@@ -71,3 +71,46 @@ class SourceRoutes(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     check_source_routes(invalid, previous, set(), enabled=True)
         self.assertGreater(different, 0)
+
+    @unittest.skipUnless(os.getenv("TDDE_PHASE_ROUTES"), "requires generated relation contrast cases")
+    def test_phase_routes_and_unsealed_legacy(self):
+        from scripts.v21_source_routes import phase_comparison
+
+        cases = json.loads(Path(os.environ["TDDE_PHASE_ROUTES"]).read_bytes())
+        self.assertEqual(len(cases), 6)
+        changed = 0
+        for case in cases:
+            previous = Fairness()
+            previous.remaining = dict.fromkeys(case["previous"])
+            previous.round_number = case["number"]
+            arb = case["arb"]
+
+            def verify(a):
+                return check_source_routes(a, previous, set(), enabled=True, phase=True)
+
+            result = verify(arb)
+            observed = phase_comparison(arb, previous, set(), result, sealed=True)
+            self.assertTrue(observed["sealed"])
+            self.assertEqual(observed["status"], "checked")
+            changed += observed["changed_command"]
+            old = dict(arb)
+            if case["legacy"]:
+                old["source_replay"] = case["legacy"]
+            else:
+                del old["source_replay"]
+            parsed = check_source_routes(old, previous, set(), enabled=True)
+            legacy = phase_comparison(old, previous, set(), parsed, sealed=False)
+            self.assertEqual(legacy, dict(observed, sealed=False))
+            with self.assertRaises(ValueError):
+                verify(old)
+            for key, value in (("changed_command", 0), ("removed", []), ("round", 0),
+                               ("source", "query"), ("restored", {}), ("direct_only", {})):
+                corrupted = deepcopy(arb)
+                corrupted["source_replay"]["contrasts"][-1][key] = value
+                with self.assertRaises(ValueError):
+                    verify(corrupted)
+            changed_control = deepcopy(arb)
+            next(p for p in changed_control["candidates"] if "effect_probe" in p)["control"] = True
+            with self.assertRaises(ValueError):
+                verify(changed_control)
+        self.assertGreater(changed, 0)
