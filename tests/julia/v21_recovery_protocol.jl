@@ -30,6 +30,9 @@ using Test,TddESCat
                 ("timing_effect_version",2))
             @test_throws ErrorException T.cognitive_run_protocol(merge(timing,Dict(field=>bad)),frozen)
         end
+        tasks=merge(timing,Dict("action_effect_task_version"=>1))
+        @test T.cognitive_run_protocol(tasks,frozen).action_effect_task_version===1
+        @test_throws ErrorException T.cognitive_run_protocol(merge(tasks,Dict("action_effect_task_version"=>true)),frozen)
         origin=merge(timing,Dict("timing_origin_version"=>1))
         @test T.cognitive_run_protocol(origin,frozen).timing_origin_version===1
         for (field,wrong) in (("timing_effect_version",0),("timing_origin_version",true),

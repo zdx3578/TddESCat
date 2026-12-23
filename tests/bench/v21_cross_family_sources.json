@@ -1,0 +1,148 @@
+{
+  "version": 1,
+  "batch": "82-matchedforms-10",
+  "baseline": "29d83103b894f10623ea7d70664db305b7dee3e2",
+  "protocol": "same-library, expanded-grammar, learned, masked, restored",
+  "groups": [
+    {
+      "game": "sk48-41055498",
+      "stage": "discover",
+      "source": "b43b1ecb5110383f8900b7aec57edc5b638aebe13a16a1ed5ed72487ec746a5e",
+      "events": "264525c34c62372979a025b5b48b02b82a722d56312ba866d381122238598a04",
+      "receipts": 11
+    },
+    {
+      "game": "ka59-9f096b4a",
+      "stage": "admit",
+      "source": "6f19655fe4a106d612f9b7e6e7e85cc7401b2af3240cf4247d0467d7bf01f619",
+      "events": "e6f146174cde7a1498e0ef5ec3ba39545465c8e192af4dba1c3873e5ddd2e0fd",
+      "receipts": 11
+    },
+    {
+      "game": "bp35-0a0ad940",
+      "stage": "next-discover",
+      "source": "fe996402cc31cc323eefb530fac56fd5c359e61f48d08bda9905eedee27df627",
+      "events": "ff03749f69062354929d305fe694a01e52062a91e0c7fd2986cf7767b75939bb",
+      "receipts": 11
+    },
+    {
+      "game": "dc22-4c9bff3e",
+      "stage": "next-audit",
+      "source": "bcdd91961522b6e779efffc1b9f6e6fef9c04b7e3fe429ff397f66070ffb7610",
+      "events": "f53fcb50c9244e3eb31ae9feb9aec96e834afad3bac3484f564d36ab72a19369",
+      "receipts": 11
+    },
+    {
+      "game": "tu93-2b534c15",
+      "stage": "third-audit",
+      "source": "7c496c753139926a3ee048c081de3d1572dd9acac826890c33c25e148ca26951",
+      "events": "b246828c3c6f8fb273ba49748f802e4b1dc35bac771f338c1c76f4a6b4c8d23a",
+      "receipts": 11
+    },
+    {
+      "game": "r11l-aa269680",
+      "stage": "discover",
+      "source": "9074546b457dc42b1bed320531c75a4dd545ffe5b5bc95ca1808e164a4271676",
+      "events": "6c3c91d7461407145a2e1f039009a0917e08c6a9a45656770b5615072fd9ce55",
+      "receipts": 11
+    },
+    {
+      "game": "su15-4c352900",
+      "stage": "admit",
+      "source": "ce42264612c02b46c9844ec70277676d260578e1e71f194671523b6424e574fe",
+      "events": "03781a3e05feec958cc4e633ac1b3520c3367f250fbcd204fd70c1fc8725bb53",
+      "receipts": 11
+    },
+    {
+      "game": "vc33-9851e02b",
+      "stage": "next-discover",
+      "source": "9df6a4d004c2be9fd68fa545642802108b2ad32549b44dbc986e75958c08474e",
+      "events": "31dff5192ba322c77b1eaff3d38c2dfb33da629e85af8624452d3ead21f17779",
+      "receipts": 11
+    },
+    {
+      "game": "m0r0-dadda488",
+      "stage": "next-audit",
+      "source": "bbb80d9b2bc034859af9ca83dd5cba9456180b9525b00928848743336382bb63",
+      "events": "ff21d4b4dd1c61eca9a82a20277df4e2b1c008dc08b879823c2ff698938ff892",
+      "receipts": 11
+    },
+    {
+      "game": "re86-4e57566e",
+      "stage": "third-audit",
+      "source": "142e8e5873d8c4b3a92da2ee46188a88c01319bdc3b8a7b334be8eef888b8405",
+      "events": "c41f0d534a57c4f6d6228cc2bc2493ed8f54947eb083431a7eae466f80015579",
+      "receipts": 11
+    },
+    {
+      "game": "tn36-ab4f63cc",
+      "stage": "discover",
+      "source": "14dd30452a0fb278797ad53063bfcee119a86046431062b9499fce87be879de3",
+      "events": "4c17bc1f0e03c7102c8893fe409739afa12f061a90e4ab3b7332ef3c563dc9b7",
+      "receipts": 11
+    },
+    {
+      "game": "lf52-271a04aa",
+      "stage": "admit",
+      "source": "d6a191c43a8b3edd6ad7d0a6566193de79a03fbf97fad2722525723eed2b4c0f",
+      "events": "bd381d969acd9af045896c7b13ad68424dd20a883bac0cbce97827478676e6cf",
+      "receipts": 11
+    },
+    {
+      "game": "cn04-65d47d14",
+      "stage": "next-discover",
+      "source": "ceedf81a26e0bb02c76a04cb3bc803a7d5b04d88da83416d3e8ef415ef6f6dd7",
+      "events": "d50eb0015b6224f033c93f4c55973839121c14da48e967d8b6aa6db2ea7872e5",
+      "receipts": 11
+    },
+    {
+      "game": "sp80-0ee2d095",
+      "stage": "next-audit",
+      "source": "dfaa824ac09fd4c10a7b5aa4574c7bcf6afb89f007620a39d3bbb9333382ec1d",
+      "events": "80ed32c9b8faa7b496bf6ff75ca4d251701e437ae4fd8738f73af3134a091eaf",
+      "receipts": 11
+    },
+    {
+      "game": "sc25-f9b21a2f",
+      "stage": "third-audit",
+      "source": "ed79e65bbcf8266eb6e28c424afe663029423e4295e27413fc7407ddc25480d3",
+      "events": "df621e2f00ad2721b97546eef7fad928f8715a118fa85e9c899f34eb501ecbcb",
+      "receipts": 11
+    },
+    {
+      "game": "lp85-305b61c3",
+      "stage": "discover",
+      "source": "3c09a50f45e2050ad04f9305d83ac3c04ba07cdb54c22a90fea907d747c9ee5e",
+      "events": "a848de140c3bc32f5617469f188ef09aa0d069b60b76f27ef1aa1e545cb6d415",
+      "receipts": 11
+    },
+    {
+      "game": "g50t-5849a774",
+      "stage": "admit",
+      "source": "4667e21d2fb6efcbe27621b5a2452a260489321b7e52aeaadaf0bd10d9f47708",
+      "events": "3f848303fa2ec16d938825f1820f9ee85b80e7a1ff7c300fcc443834aac79c2e",
+      "receipts": 11
+    },
+    {
+      "game": "sb26-7fbdac44",
+      "stage": "next-discover",
+      "source": "3b8b8710fbcb84d199274f5ecfbdc60a12ed339335d6e6277cf75405cad2f431",
+      "events": "b6f90888ab89b9d934c56eff103b3b13ab1589a1ab21d418d2ab96341e3bb38b",
+      "receipts": 11
+    },
+    {
+      "game": "tr87-cd924810",
+      "stage": "next-audit",
+      "source": "fe20f2bf0dc18e4d8f6e70b00b90170995bb8a6522175a2a8bd9aac8979cc2d9",
+      "events": "5d601f16c0a1b2065b51974935b8f39a867a64023248bfb5cafe3cb6283f6403",
+      "receipts": 11
+    },
+    {
+      "game": "s5i5-a48e4b1d",
+      "stage": "third-audit",
+      "source": "f18df504db503b8ab33ea3e0cbdf0b08e3cc97610a04b335db59fcf7b3cda82d",
+      "events": "6581ba259b645a11fe206a14f0dd1d8f25940976366e8978c0cddc5d2260c4bc",
+      "receipts": 11
+    }
+  ]
+}

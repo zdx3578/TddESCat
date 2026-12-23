@@ -4,6 +4,7 @@
 module OnlineDriver
 Base.Experimental.@compiler_options infer=false optimize=0
 
+using ..TddESCat: record_effect_task!
 using ..TddESCat: blocked_goal_reason, register_dispatch!, seal_dispatch_inventory!, read_repaint_precedent, click_withdrawal, cognitive_run_protocol, cognitive_run_record
 using ..TddESCat: policy_confirmation_snapshot, check_policy_sources
 using ..TddESCat: project_operator, projection_modifier, regulate_operator, ProjectionCache
@@ -2016,6 +2017,7 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
         if meter_activation==3 && get(session_contract,"count_plan_version",0)==1
             settle_computation_plan!(decision_record)
         end
+        record_effect_task!(decision_record,session_contract,knowledge,entry,item.action;frozen)
         execution_stage!("persist_decision")
         frozen || freeze_relation_reads!(rec.store,knowledge,decision_record)
         decision_digest = write_public_decision(rec.store,id * ".json",decision_record)

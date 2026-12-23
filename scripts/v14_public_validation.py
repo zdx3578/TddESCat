@@ -13180,6 +13180,8 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
     joint_methods = JointMethodAudit()
     from scripts.v21_receipt_dimensions import ReceiptAudit
     from scripts.v21_response_operator import OperatorAudit
+    from scripts.v21_effect_tasks import EffectAudit
+    action_effect_tasks = EffectAudit()
     response_operator = OperatorAudit()
     receipt_dimensions = ReceiptAudit()
     context_registry = {}
@@ -13697,6 +13699,7 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
                 attempt = public / "attempts" / (command + ".json")
                 stopped = json.loads(attempt.read_bytes()) if attempt.exists() else {}
                 scoped_audit.reset(event, stopped.get("goal_interruption"), stopped.get("motion_interruption"))
+            action_effect_tasks.reset()
             response_operator.reset(previous[1] if previous else None, response, event)
             contact_history.reset()
             stationary.reset(previous[1] if previous else None, response)
@@ -14065,6 +14068,7 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
             from scripts.v21_queries import check_protocol
             check_protocol(closure_session, decision, raw_dispatch)
             receipt_dimensions.verify(closure_session, decision, check, event, prior, response)
+            action_effect_tasks.verify(closure_session, decision, check, event, previous, response)
             response_operator.verify(closure_session, decision, check, event, prior, response, groups=control_groups)
             if raw_dispatch:
                 from scripts.v21_queries import continuous
@@ -14828,6 +14832,7 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
         "construction_uses":construction_uses,
         **({"scoped_uses": scoped_audit.report()} if closure_session.get("scoped_use_version", 0) >= 2 else {}),
         **({"level_handoffs": handoffs.report()} if handoffs is not None else {}),
+        **({"action_effect_tasks": action_effect_tasks.report()} if closure_session.get("action_effect_task_version") else {}),
         **({"timing_effects": response_operator.timing.report()} if closure_session.get("timing_effect_version") else {}),
         **({"timing_probes": dict(response_operator.monitor.temporal)}
            if closure_session.get("timing_probe_version") else {}),

@@ -1922,3 +1922,34 @@ function open_outputs_confirmed(rule,fragments,proofs,feedback)
     end
     return length(qualified_control_claims(rule,required,feedback))==length(required)
 end
+
+# A relation task emits all witnessed cells. A scalar output still uses
+# singleton_output_row, including when publication or execution is deferred.
+function evaluate_effect_task(input,task;chunk=prod(input.scope.extent))
+    positive_integer(chunk) || throw(ArgumentError("Invalid effect chunk"))
+    frame=reshape(codeunits(input.pixels),input.scope.extent)
+    by_old=Dict{Int,Dict{Tuple,Int}}()
+    ports=Dict{Int,Vector{Int}}()
+    for (i,r) in pairs(task.rules)
+        get!(ports,r.old,r.ports)==r.ports || error("Inconsistent effect ports")
+        group=get!(by_old,r.old,Dict{Tuple,Int}())
+        haskey(group,r.guard) && error("Ambiguous effect rule")
+        group[r.guard]=i
+    end
+    rows=Tuple{Int,Int,Int,String}[]
+    reads=0
+    if !isempty(by_old)
+        for part in Iterators.partition(CartesianIndices(frame),chunk),loc in part
+            x,y=loc[2]-1,loc[1]-1
+            old=Int(frame[loc])
+            reads+=1
+            haskey(ports,old) || continue
+            guard=Tuple(effect_read(frame,x,y,i) for i in ports[old])
+            reads+=length(guard)
+            rule=get(by_old[old],guard,0)
+            rule==0 && continue
+            push!(rows,(x,y,task.rules[rule].value,string(rule)))
+        end
+    end
+    return (;relation=effect_relation(input,task.phase,rows),reads)
+end

@@ -70,7 +70,19 @@ end
 
 # Enumerate by a still-uncovered clause, retaining equal-cost alternatives
 # until the deterministic tie break has been checked.
-function minimum_read_cover(cuts,costs,work)
+# A shared input has a single price even when several derived reads need it.
+# The private cost still includes each read's own projection / combination.
+function section_dependencies(reads)
+    prices=Dict{String,BigInt}()
+    for read in reads, (id,price) in get(read,:inputs,())
+        id isa AbstractString && !isempty(id) && strict_integer(price) && price>=0 ||
+            throw(ArgumentError("Invalid shared input price"))
+        get!(prices,id,big(price))==price || throw(ArgumentError("Inconsistent shared input price"))
+    end
+    return prices
+end
+
+function minimum_read_cover(cuts,costs,work;reads=(),prices=section_dependencies(reads))
     visited=Set{BitSet}()
     best=nothing
     function extend(selected)
@@ -78,6 +90,14 @@ function minimum_read_cover(cuts,costs,work)
         discovery_step!(work) || return false
         push!(visited,selected)
         cost=sum(i->big(costs[i]),selected;init=big(0))
+        if !isempty(prices)
+            paid=Set{String}()
+            for i in selected, (id,_) in get(reads[i],:inputs,())
+                id in paid && continue
+                push!(paid,id)
+                cost+=prices[id]
+            end
+        end
         key=(cost,length(selected),Tuple(selected))
         !isnothing(best) && key>=best && return true
         missing=filter(row->isdisjoint(selected,row),cuts)
@@ -120,17 +140,24 @@ function discover_section(domains,tables;public_keys=collect(eachindex(domains))
     end
     readable(summaries) || return result(:inconsistent_summary)
     all(r->strict_integer(r.cost) && r.cost>=0,reads) || throw(ArgumentError("Invalid read cost"))
+    prices=section_dependencies(reads)
     eligible=findall(r->readable(r.values) && get(r,:updatable,true)===true,collect(reads))
     equalities=NamedTuple[]
-    for i in 1:n, j in i+1:n
-        isequal(summaries[i],summaries[j]) || continue
+    # Only equal summaries can induce a new constraint. Do not form a
+    # Cartesian product over unrelated calls.
+    peers=Dict{Any,Vector{Int}}()
+    for i in n:-1:1
+        push!(get!(peers,summaries[i],Int[]),i)
+    end
+    for i in 1:n, j in Iterators.reverse(peers[summaries[i]])
+        i<j || continue
         breakers=BitSet(k for k in eligible if !isequal(reads[k].values[i],reads[k].values[j]))
         eq=(;kind=:equality,ports=(i,j),allowed=[(v,v) for v in intersect(domains[i],domains[j])],breakers)
         push!(isequal(public_keys[i],public_keys[j]) ? fixed : equalities,eq)
     end
     cuts=BitSet[]
     while true
-        selected=minimum_read_cover(cuts,[r.cost for r in reads],work)
+        selected=minimum_read_cover(cuts,[r.cost for r in reads],work;reads,prices)
         isnothing(selected) && return result(:work_limit)
         active=[fixed;filter(t->isdisjoint(selected,t.breakers),equalities)]
         assignment=section_assignment(domains,active,work)
@@ -294,4 +321,51 @@ function role_probe_obligation(geometry,bindings)
         end
     end
     return pending
+end
+
+"""Solve singleton answer constraints by counterexample refinement.
+Each cut is a real conflict of two calls. The optimum for the accumulated
+cuts is a lower bound until all original calls pass the final partition.
+No quadratic equality table is constructed for identical background cells."""
+function separate_readings(rows,ports;work=DiscoveryWork(100000))
+    cuts=BitSet[]
+    witnesses=NamedTuple[]
+    prices=section_dependencies(ports)
+    costs=[p.cost for p in ports]
+    all(c->strict_integer(c) && c>=0,costs) || throw(ArgumentError("Invalid reading price"))
+    result(status,selected=Int[])=(;status,selected,witnesses,work=work.used)
+    isempty(rows) && return result(:empty_domain)
+    # Check totality and the same-public-input law before using any read.
+    seen=Dict{Any,Int}()
+    for (i,r) in pairs(rows)
+        length(r.values)==length(ports) || throw(DimensionMismatch("Read ports"))
+        any(unresolved_mapping_value,(r.public_key,r.summary,r.answer,r.values...)) &&
+            return result(:incomplete)
+        j=get!(seen,r.public_key,i)
+        (rows[j].summary,rows[j].values)==(r.summary,r.values) || return result(:inconsistent_summary)
+    end
+    while true
+        selected=minimum_read_cover(cuts,costs,work;reads=ports,prices)
+        isnothing(selected) && return result(:work_limit)
+        empty!(seen)
+        conflict=nothing
+        for (i,r) in pairs(rows)
+            key=(r.summary,Tuple(r.values[j] for j in selected))
+            left=get!(seen,key,i)
+            if !isequal(rows[left].answer,r.answer)
+                conflict=(left,i)
+                break
+            end
+        end
+        isnothing(conflict) && return result(:solved,selected)
+        a,b=rows[first(conflict)],rows[last(conflict)]
+        reads=[(;p...,values=[a.values[i],b.values[i]]) for (i,p) in pairs(ports)]
+        section=discover_section([[a.answer],[b.answer]],();public_keys=[a.public_key,b.public_key],
+            summaries=[a.summary,b.summary],reads,work)
+        section.status==:work_limit && return result(:work_limit)
+        round=only(section.rounds)
+        push!(witnesses,(;conflict,selected,round.cut,round.deletion))
+        section.status==:solved || return result(section.status)
+        push!(cuts,BitSet(round.cut))
+    end
 end

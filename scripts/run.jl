@@ -93,6 +93,8 @@ function resume_session(config,public_dir)
             error("Cannot change a motion grant exclusion on resume")
         get(session,"withdraw_click_sequence",nothing)===get(config.execution,"withdraw_click_sequence",nothing) ||
             error("Cannot change the click-domain intervention on resume")
+        get(session,"action_effect_task_version",nothing)===TddESCat.ACTION_EFFECT_TASK_VERSION ||
+            error("Cannot resume a different action effect task contract")
         get(session,"response_operator_version",nothing)===TddESCat.RESPONSE_OPERATOR_VERSION ||
             error("Cannot resume a different response operator protocol")
         get(session,"timing_effect_version",nothing)===TddESCat.TIMING_EFFECT_VERSION ||
@@ -217,6 +219,7 @@ function capture(config, public_dir; supervised=false, collect_only=false)
                 "endpoint_history_version"=>TddESCat.ENDPOINT_HISTORY_VERSION,
                 "receipt_dimensions_version"=>TddESCat.RECEIPT_DIMENSIONS_VERSION,"click_query_version"=>1,
                 "relation_receipt_version"=>(frozen ? 0 : 1),
+                "action_effect_task_version"=>TddESCat.ACTION_EFFECT_TASK_VERSION,
                 "response_operator_version"=>TddESCat.RESPONSE_OPERATOR_VERSION,
                 "timing_effect_version"=>TddESCat.TIMING_EFFECT_VERSION,
                 "timing_origin_version"=>TddESCat.TIMING_ORIGIN_VERSION,

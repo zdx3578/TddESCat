@@ -224,7 +224,7 @@ function receipt_dispatch_inputs(record, content, before, prediction, choice)
                  "history_prediction", "context_coverage", "click_binding_domain", "public_relation_task", "adopted_proofs",
                  "control_experiment_sources", "effect_choice_rechecks", "effect_control_alternatives",
                  "effect_control_primary", "window_preservation", "window_construction_request", "visual_preparation", "construction_use_lineage", "scoped_uses", "scoped_history",
-                 "abstract_query_obligations", "discovery_obligations", "discovery_offers", "query_batch", "receipt_dimensions", "response_operator", "timing_effects", "timing_experiment", "operator_judgment", "regulation_research", "observation_forecast", "member_forecast", "frontier_forecast", "exact_response", "motion_priority", "isolated_probe")
+                 "abstract_query_obligations", "discovery_obligations", "discovery_offers", "query_batch", "receipt_dimensions", "action_effect_task", "response_operator", "timing_effects", "timing_experiment", "operator_judgment", "regulation_research", "observation_forecast", "member_forecast", "frontier_forecast", "exact_response", "motion_priority", "isolated_probe")
     compact = content isa AbstractString
     chosen=(;choice.action,choice.source,choice.question,choice.control)
     hasproperty(choice,:receipt_goal) && (chosen=merge(chosen,(;choice.receipt_goal)))
@@ -1417,6 +1417,10 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
         isempty(query_feedback.endpoint_evidence) ||
             (check_record["query_endpoint_evidence"]=query_feedback.endpoint_evidence)
     end
+    if haskey(decision_record,"action_effect_task")
+        check_record["action_effect_task"]=judge_effect_relation(decision_record["action_effect_task"],
+            entry,resulting,after_regions.pattern;endpoint_view)
+    end
     if haskey(decision_record,"response_operator")
         check_record["response_operator"]=operator_verdict
         if haskey(decision_record,"timing_effects")
@@ -2007,6 +2011,7 @@ function raw_cognitive_experiment(rec,entry,state,coordinates,ready_at;session_c
             ar.endpoint_blocked,ar.retired_controls,ar.service_index,remaining_actions=remaining),
         "question_contracts"=>contracts,"pending_before"=>sort!(collect(keys(state.service.pending))),
         "adopted_proofs"=>[],"grounding_read"=>(event=before,response_blob=entry.event["response_blob"]))
+    record_effect_task!(record,session_contract,state.knowledge,entry,action;frozen)
     register_dispatch!(record,session_contract,frozen;unfinished=state.intervention_closure.unfinished)
     seal_dispatch_inventory!(record,ar)
     if get(session_contract,"scoped_use_version",0)==SCOPED_USE_VERSION
