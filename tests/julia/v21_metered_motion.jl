@@ -213,7 +213,7 @@ using Test,TddESCat
     @test !isnothing(shadowed.admitted) && isempty(filter(o->!isnothing(phase(o)),extra(6;idx=shadow)))
     admitted=pay(graph,first_paid,samples["r6"])
     @test !isnothing(admitted.admitted)
-    function settle_pair(idx,ticket,response,k;data=samples,observations=groups,dispatch=idx,members=nothing,alternatives=false,withdrawal=nothing)
+    function settle_pair(idx,ticket,response,k;data=samples,observations=groups,dispatch=idx,members=nothing,alternatives=false,repaint=false,withdrawal=nothing)
         knowledge=(dependencies=idx,)
         question=ticket.question
         event=rows["r$k"]
@@ -224,7 +224,7 @@ using Test,TddESCat
             "adopted_proofs"=>[],"action"=>event["action"],"before_ref"=>event["before_ref"],
             "question_contracts"=>[contract],"task_arbitration"=>(choice=(;question),),"effect_declarations"=>[],
             "command_id"=>event["command_ref"])
-        hasproperty(ticket,:application) && (block["motion_application_version"]=alternatives ? 2 : 1)
+        hasproperty(ticket,:application) && (block["motion_application_version"]=repaint ? 3 : alternatives ? 2 : 1)
         alternatives && (block["motion_priority_version"]=1)
         obs=isnothing(members) ? nothing : data[ticket.before_ref]
         if !isnothing(members)
@@ -336,12 +336,13 @@ using Test,TddESCat
         (application=merge(application,(preferred="displacement",)),)),true)
     # A conditional member forecast can compute the strip without repainting
     # it. This synthetic training history uses a different domain of event ids.
-    function train_motion_members()
+    function train_motion_members(;shared=false)
         ix=deepcopy(resumed)
         s=[scene(0,1,10),scene(2,2,9),scene(4,2,8),scene(4,2,8),
             scene(0,1,8),scene(2,2,7),samples["r7"]]
         last(s[3].frames)[1,1]=0x01
         g=merge(groups,Dict("m$i"=>"a$i" for i in 1:6))
+        shared && (g["m2"]="g5")
         for i in 2:7
             ref=i==7 ? "r7" : "m$i"
             before="m$(i-1)"
@@ -409,6 +410,73 @@ using Test,TddESCat
         @test first(application2.results).id ∉ cut.invalid
         @test advanced.grant ∉ cut.invalid
         @test_throws ErrorException T.check_motion_application(cut,pair2,true;obs=current,members=mf)
+    end
+    @testset "成员预测与原地样本同根时先封存无成员的整幅投影" begin
+        ix,g=train_motion_members(;shared=true)
+        forecast=T.member_forecast(ix,(),current,"r7",action(2);revise=true,reuse=true)
+        freeze(origins,repaint)=T.freeze_motion_application(issued,ix,origins,ref->rows[ref],
+            r->samples[r["event_id"]];members=forecast,repaint)
+        packet=freeze(g,true)
+        @test !packet.separate && packet.preferred=="displacement"
+        @test Base.structdiff(packet,(repaint=nothing,))==freeze(g,false)
+        @test packet.repaint==last(application.rows) && !hasproperty(packet.repaint,:member)
+        @test !hasproperty(freeze(merge(g,Dict("r2"=>"g5")),true),:repaint)
+        @test !hasproperty(T.freeze_motion_application(issued,before2,m_groups,ref->rows[ref],
+            r->samples[r["event_id"]];members=mf,repaint=true),:repaint)
+        ticket=merge(issued,(application=packet,))
+        check_packet(a)=T.check_motion_application(ix,merge(ticket,(application=a,)),true;
+            obs=current,members=forecast,repaint=true)
+        @test isnothing(check_packet(packet))
+        @test_throws ErrorException check_packet(freeze(g,false))
+        @test_throws ErrorException check_packet(merge(packet,(repaint=last(packet.rows),)))
+        @test_throws ErrorException T.check_motion_application(ix,ticket,true;obs=current,members=forecast)
+        function collect_service(withdrawal=nothing)
+            graph=deepcopy(ix)
+            out=pay(graph,ticket,samples["r8"];g)
+            ledger=settle_pair(graph,ticket,out,8;observations=g,members=forecast,alternatives=true,repaint=true,withdrawal)
+            return graph,ledger
+        end
+        settled,stage3=collect_service()
+        m=stage3.result.motion_application
+        @test !m.separate && m.selected==last(m.results).id
+        @test m.supports==[m.selected,m.repaint.id,first(m.results).id]
+        @test m.disjoint==[first(m.results).id,m.repaint.id]
+        @test length(unique(m.supports))==3 && T.valid_motion_supports(m)
+        @test !T.valid_motion_supports(merge(m,(disjoint=[m.selected,m.repaint.id],)))
+        @test !T.valid_motion_supports(merge(m,(supports=reverse(m.supports),)))
+        @test settled.owners[m.control].origin.proof_paths==[[id] for id in m.supports]
+        @test only(T.current_scoped_claim(settled,settled.owners[m.control].origin.fact.scope).support)=="g8"
+        member=last(packet.rows).member
+        @test member.method ∉ settled.owners[m.repaint.id].reads
+        @test "g5" ∉ settled.owners[m.repaint.id].reads
+        @test "g5" in settled.owners[m.selected].reads
+        raw3=T.parse_json(T.JSON.json(stage3.decision))
+        @test isnothing(T.verify_member_motion!(ix,current,forecast,rows["r8"],raw3))
+        wrong=deepcopy(raw3)
+        edited=only(wrong["question_contracts"])["control_use"]["application"]
+        edited["repaint"]["member"]=edited["rows"][2]["member"]
+        @test_throws ErrorException T.verify_member_motion!(ix,current,forecast,rows["r8"],wrong)
+        a,b,c=m.supports
+        for (label,removed,live) in (("motion-selected",[a],[b,c]),("motion-alternate",[b,c],[a]),
+                ("motion-both",[a,b,c],String[]),(nothing,[member.method],[b,c]))
+            if isnothing(label)
+                graph=deepcopy(settled)
+                T.invalidate_dependents!(graph,removed)
+            else
+                graph,ledger=collect_service("8/"*label)
+                @test ledger.result.withdraw==removed && ledger.result.motion_application==m
+            end
+            restore=T.unpack_cognition(T.parse_json(T.JSON.json(T.pack_cognition(graph))))
+            for candidate in (graph,restore)
+                priority=T.motion_priority_read(candidate,issued.question,issued.scope,issued.return_receipt,nothing)
+                @test priority.status==(isempty(live) ? :unresolved : :supported)
+                @test !priority.first && only(priority.issued).available==live
+                @test only(priority.issued).read==(isempty(live) ? nothing : first(live))
+                @test (m.control in candidate.invalid)==isempty(live)
+                @test isnothing(T.verify_application_evidence(candidate,T.scoped_receipt(candidate,"r8"),raw3,rows["r8"],
+                    (event=rows["r7"],observation=current),(observation=samples["r8"],)))
+            end
+        end
     end
     cut2=deepcopy(reloaded)
     T.invalidate_dependents!(cut2,[advanced.grant])

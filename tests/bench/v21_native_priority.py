@@ -116,9 +116,13 @@ def bound(row, paid, masked):
         return False
     first = paid["priority"]
     main = paid["encounter"]
+    record = dict(id=main["fact"]["id"], event=paid["event"], sequence=paid["seq"], retained=True)
+    paths = main["forecasts"].get("supports")
+    if paths:
+        record.update(available=paths, read=paths[0])
     return (row["seq"] > paid["seq"] and p["status"] == "supported"
             and all(p[k] == first[k] for k in ("reader", "target", "scope", "payment"))
-            and p["issued"] == [dict(id=main["fact"]["id"], event=paid["event"], sequence=paid["seq"], retained=True)]
+            and p["issued"] == [record]
             and p["withheld"] is masked and p["first"] is masked)
 
 

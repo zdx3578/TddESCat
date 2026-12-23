@@ -13255,8 +13255,8 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
             or experiment_version and not motion_version):
         raise ValueError("Unknown return experiment protocol")
     application_version = closure_session.get("motion_application_version", 0)
-    if (type(application_version) is not int or application_version not in (0, 1, 2)
-            or application_version == 2 and closure_session.get("motion_priority_version") != 1
+    if (type(application_version) is not int or application_version not in (0, 1, 2, 3)
+            or application_version >= 2 and closure_session.get("motion_priority_version") != 1
             or application_version and (experiment_version != 2 or closure_session["frozen"])):
         raise ValueError("Unknown applied motion protocol")
     inventory = DispatchLedger() if inventory_version else None

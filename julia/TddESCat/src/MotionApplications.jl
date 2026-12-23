@@ -38,7 +38,41 @@ function motion_pair(ref,read_event,read_obs,groups)
     return (;before,after,sources,origins)
 end
 
-function freeze_motion_application(use,index,groups,read_event,read_obs;members=nothing)
+# A member method can be cheaper, yet depend on the original same-site
+# sample. Confirm the displacement without that extra evidence only when
+# its two ordinary endpoints can supply a truly separate route.
+function needs_motion_repaint(rows)
+    length(rows)==2 || return false
+    same,away=rows
+    route=response_field(away,:member)
+    isnothing(route) && return false
+    first=response_field(same,:origins)
+    second=response_field(away,:origins)
+    length(first)==length(second)==2 && nothing ∉ first && nothing ∉ second &&
+        allunique(first) && allunique(second) && isdisjoint(first,second) &&
+        !isdisjoint(first,response_field(route,:origins)) &&
+        all(r->string(response_field(response_field(r,:prior),:status)) in ("new","supported"),rows)
+end
+
+function repaint_motion_row(index,use,frame,rows,common,input)
+    away=last(rows)
+    t=use.definition.target
+    m=t.meter_motion
+    start=t.binding.point
+    delta=away.to .- away.from
+    other=projected_motion_frame(frame,t.role,start,start .+ delta,(;m.binding,cost=away.debit))
+    !isnothing(other) && other.input==input && other.expected==input-away.debit ||
+        error("Unbound alternate displacement")
+    prediction=content_hash(vec(other.frame))
+    prediction==away.prediction || error("Member writes differ from a full calibrated projection")
+    scope=motion_forecast_scope(use.scope,away.method)
+    prior=motion_method_read(index,scope,use.cutoff)
+    evidence=(;away.method,scope,away.sources,away.origins,away.from,away.to,away.debit,prediction)
+    proof=semantic_hash([common,evidence,input])
+    return (;evidence...,proof,prior)
+end
+
+function freeze_motion_application(use,index,groups,read_event,read_obs;members=nothing,repaint=false)
     payment=use.return_receipt
     grant=use.grant
     d=use.definition
@@ -121,15 +155,17 @@ function freeze_motion_application(use,index,groups,read_event,read_obs;members=
     # Do not suppress a conflicting result. It remains available to audit
     # the method but cannot act as a positive recommendation.
     preferred=preferred_motion_method(rows)
-    return (;version=1,use.question,use.scope,use.before_ref,grant=grant.id,payment,common,input=value,
+    packet=(;version=1,use.question,use.scope,use.before_ref,grant=grant.id,payment,common,input=value,
         expected=value-m.cost,separate,rows,preferred)
+    repaint && needs_motion_repaint(rows) || return packet
+    return merge(packet,(repaint=repaint_motion_row(index,use,frame,rows,common,value),))
 end
 
 function motion_application_use(use)
     !isnothing(use) && hasproperty(use,:return_receipt) && use.participation==:dispatch
 end
 
-function check_motion_application(index,use,active;members=nothing,obs=nothing)
+function check_motion_application(index,use,active;members=nothing,obs=nothing,repaint=false)
     hasproperty(use,:application)==(active && motion_application_use(use)) ||
         error("Missing or unissued motion application")
     hasproperty(use,:application) || return
@@ -165,6 +201,10 @@ function check_motion_application(index,use,active;members=nothing,obs=nothing)
             row.proof ∉ index.invalid && row.prior==motion_method_read(index,scope,use.cutoff) ||
             error("Changed motion forecast proof or reader")
     end
+    expected=repaint && needs_motion_repaint(a.rows)
+    hasproperty(a,:repaint)==expected &&
+        (!expected || (a.repaint==repaint_motion_row(index,use,last(obs.frames),a.rows,a.common,a.input) &&
+            a.repaint.proof ∉ index.invalid)) || error("Lost independent metered projection")
     a.preferred==preferred_motion_method(a.rows) ||
         error("Changed motion method preference")
     return
@@ -181,6 +221,42 @@ function motion_supports(rows,results,selected,separate,eligible,outcome)
         return String[]
     other=only(r.id for r in results if r.id!=selected)
     return [selected,other]
+end
+
+function motion_payment_paths(application,results,selected,eligible,outcome)
+    rows=response_field(application,:rows)
+    separate=response_field(application,:separate)
+    extra=response_field(application,:repaint)
+    if isnothing(extra)
+        return motion_supports(rows,results,selected,separate,eligible,outcome)
+    end
+    !separate && needs_motion_repaint(rows) && length(results)==3 ||
+        error("No independent basis for payment")
+    # The member path is the actual computation. Only same-site and the
+    # separate calibrated projection constitute the non-overlapping pair.
+    ready=string(response_field(response_field(extra,:prior),:status)) in ("new","supported")
+    ready && eligible && outcome==:supported && !isnothing(selected) &&
+        all(r->r.eligible && r.status==:supported,results) || return String[]
+    ids=[r.id for r in results]
+    allunique(ids) && selected in ids[1:2] || error("Repeated or foreign reader for payment")
+    return [selected,ids[3],selected==ids[1] ? ids[2] : ids[1]]
+end
+
+function valid_motion_supports(a)
+    paths=get(a,:supports,())
+    rows=a.results
+    length(rows)==2 && a.control_eligible && a.control_outcome==:supported &&
+        all(r->r.status==:supported && r.eligible,rows) || return false
+    x,y=rows
+    a.selected in (x.id,y.id) && allunique(paths) || return false
+    other=a.selected==x.id ? y.id : x.id
+    if hasproperty(a,:repaint)
+        r=a.repaint
+        return !a.separate && r.status==:supported && r.eligible && r.method==y.method=="displacement" &&
+            x.method=="same_site" && r.scope==motion_forecast_scope(a.scope,r.method)!=y.scope &&
+            paths==[a.selected,r.id,other] && a.disjoint==[x.id,r.id]
+    end
+    return a.separate && paths==[a.selected,other] && !hasproperty(a,:disjoint)
 end
 
 function motion_origin_dependencies!(reads,row,group)
@@ -220,7 +296,8 @@ function scoped_application!(work,contracts,event,root,groups,before,after;alter
     unread=length(after.frames)!=1 || isnothing(observed)
     stable=sort(before.available_actions)==sort(after.available_actions) && size(frame)==size(raw)
     results=NamedTuple[]
-    for r in a.rows
+    forecasts=hasproperty(a,:repaint) ? (a.rows...,a.repaint) : a.rows
+    for r in forecasts
         status=interrupted ? :interrupted : unread ? :unread :
             stable && r.prediction==actual && observed==a.expected ? :supported : :refuted
         route=get(r,:member,nothing)
@@ -250,7 +327,7 @@ function scoped_application!(work,contracts,event,root,groups,before,after;alter
     # permission must never destroy the evidence that caused its retirement.
     links=application_reads(control.outcome,a.before_ref,a.grant,payment)
     if !isnothing(a.preferred)
-        consumed=only(r for r in results if r.method==a.preferred)
+        consumed=only(r for r in @view(results[1:2]) if r.method==a.preferred)
         control.outcome==:supported && consumed.status!=:supported &&
             error("A supported control disagrees with its pre-action forecast")
         selected=consumed.id
@@ -258,7 +335,8 @@ function scoped_application!(work,contracts,event,root,groups,before,after;alter
     # The physical adoption stays bound to the original selected prediction.
     # A second complete proof may support only the settled control service.
     # Its authorization, return and actual payment remain mandatory.
-    supports=alternatives ? motion_supports(a.rows,results,selected,a.separate,control.eligible,control.outcome) : String[]
+    supports=alternatives ? motion_payment_paths(a,results,selected,control.eligible,control.outcome) : String[]
+    repaint=hasproperty(a,:repaint) ? pop!(results) : nothing
     if !isempty(supports)
         work[reader]=merge(work[reader],(proof_paths=[[ref] for ref in supports],))
         append!(links,[a.scope,control.group])
@@ -271,6 +349,11 @@ function scoped_application!(work,contracts,event,root,groups,before,after;alter
         control=control.id,control_outcome=control.outcome,control_eligible=control.eligible,
         a.input,a.expected,observed,actual,a.separate,results,selected)
     alternatives && (application=merge(application,(;supports)))
+    if !isnothing(repaint)
+        pair=isempty(supports) ? String[] : [first(results).id,repaint.id]
+        application=merge(application,(;repaint,disjoint=pair))
+    end
+    isempty(supports) || valid_motion_supports(application) || error("Incomplete payment alternatives")
     return (;motion_application=application)
 end
 
@@ -304,7 +387,10 @@ function verify_application_evidence(index,entry,decision,event,previous,current
     u=only(expected)
     frozen=u["application"]
     paid=u["return_receipt"]
-    !isnothing(a) && !isnothing(previous) && length(forecasts)==length(a.results)==length(frozen["rows"])==2 &&
+    extra=get(decision,"motion_application_version",0)==3 && needs_motion_repaint(frozen["rows"])
+    !isnothing(a) && !isnothing(previous) && length(forecasts)==2+extra &&
+        haskey(frozen,"repaint")==hasproperty(a,:repaint)==hasproperty(a,:disjoint)==extra &&
+        length(a.results)==length(frozen["rows"])==2 &&
         u["question"]==a.question==frozen["question"] && u["scope"]==a.scope==frozen["scope"] &&
         u["grant"]["id"]==a.grant==frozen["grant"]==paid["grant"] && paid==frozen["payment"] &&
         a.resolution==paid["resolution"] && a.request==paid["request"] &&
@@ -320,9 +406,12 @@ function verify_application_evidence(index,entry,decision,event,previous,current
     scope=control_service_scope(a.question,a.scope)
     proof=semantic_hash([a.grant,entry.root,a.question])
     links=[a.event,receipt.previous,proof]
-    alternatives=get(decision,"motion_application_version",0)===2
-    supports=alternatives ? motion_supports(frozen["rows"],a.results,a.selected,a.separate,
-        a.control_eligible,a.control_outcome) : String[]
+    alternatives=get(decision,"motion_application_version",0)>=2
+    results=extra ? (a.results...,a.repaint) : a.results
+    rows=extra ? (frozen["rows"]...,frozen["repaint"]) : frozen["rows"]
+    supports=alternatives ? motion_payment_paths(frozen,results,a.selected,a.control_eligible,a.control_outcome) : String[]
+    (isempty(supports) ? (!extra || isempty(a.disjoint)) : valid_motion_supports(a)) ||
+        error("Changed disjoint control witnesses")
     hasproperty(a,:supports)==alternatives && get(a,:supports,String[])==supports ||
         error("Unregistered or changed control proof paths")
     if a.control_outcome==:supported
@@ -340,7 +429,7 @@ function verify_application_evidence(index,entry,decision,event,previous,current
         control.id==scoped_fact_key(a.event,semantic_hash([proof,scope])) &&
         scoped_fact_inputs(index.owners[a.control],(;fact=control,reads=sort!(unique!(links)),
             proof_paths=[[id] for id in supports])) || error("Control lost its applied permission")
-    for (f,r,p) in zip(forecasts,a.results,frozen["rows"])
+    for (f,r,p) in zip(forecasts,results,rows)
         reads=sort!(unique!([String.(frozen["common"]);String.(p["sources"]);a.event;f.proof]))
         if haskey(p,"member")
             route=p["member"]

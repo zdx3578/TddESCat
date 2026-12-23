@@ -4,7 +4,7 @@ import os
 from pathlib import Path
 import unittest
 
-from scripts.v21_motion_applications import motion_supports
+from scripts.v21_motion_applications import motion_supports, valid_motion_supports
 from scripts.v21_motion_priority import priority_read
 from scripts.v21_scoped_claims import ScopedAudit, dispatch_uses
 from tests.bench.v21_motion_support import expected_motion_proof, verify_motion_proof
@@ -63,6 +63,46 @@ class AlternativeMotionProofs(unittest.TestCase):
             read(r=results[:1] * 2)
         with self.assertRaises(ValueError):
             read(selected="other")
+
+    def test_overlap_excludes_member_from_the_disjoint_pair(self):
+        from scripts.v21_scoped_claims import digest, withdrawal_effect
+
+        prior = dict(status="new")
+        same = dict(origins=["a", "b"], prior=prior)
+        raw = dict(origins=["c", "d"], sources=["f", "g"], prior=prior)
+        assisted = dict(raw, member=dict(origins=["a", "d"]))
+        packet = dict(separate=False, rows=[same, assisted], repaint=raw)
+        service = dict(eligible=True, outcome="supported")
+        healthy = dict(status="supported", eligible=True)
+        first = dict(healthy, id="1", method="same_site", scope="x")
+        used = dict(healthy, id="2", method="displacement", scope="y")
+        plain = dict(used, id="3", scope=digest(["metered-frame", "displacement", "t"]))
+        results = [first, used, plain]
+        paths = motion_supports(packet, results, "2", service)
+        self.assertEqual(paths, ["2", "3", "1"])
+        self.assertEqual(motion_supports(packet, results, "1", service), ["1", "3", "2"])
+        item = dict(selected="2", supports=paths, scope="t", results=results[:2], repaint=plain,
+                    disjoint=["1", "3"], control_eligible=True, control_outcome="supported",
+                    control="c", event="e", separate=False)
+        self.assertTrue(valid_motion_supports(item))
+        for broken in (dict(disjoint=["2", "3"]), dict(repaint=used), dict(supports=paths[::-1]),
+                       dict(selected="3"), dict(separate=True), dict(control_eligible=False),
+                       dict(repaint=dict(plain, scope="unpaid"))):
+            self.assertFalse(valid_motion_supports(dict(item, **broken)))
+        for broken in (dict(origins=["a", "c"]), dict(sources=["g", "f"]), dict(member={}),
+                       dict(origins=["c", None])):
+            with self.assertRaises(ValueError):
+                motion_supports(dict(packet, repaint=dict(raw, **broken)), results, "2", service)
+        self.assertFalse(motion_supports(dict(packet, repaint=dict(raw, prior=dict(status="refuted"))),
+                                         results, "2", service))
+        with self.assertRaises(ValueError):
+            motion_supports(packet, results, "3", service)
+        for role, keys in (("selected", paths[:1]), ("alternate", paths[1:]), ("both", paths)):
+            session = dict(frozen=False, scoped_use_version=4, motion_application_version=3,
+                           withdraw_scoped_use="23/motion-" + role)
+            removed, invalid = withdrawal_effect(session, 23, "e", [], dict(motion_application=item))
+            self.assertEqual(removed, keys)
+            self.assertEqual(invalid, set(keys) | ({"c"} if role == "both" else set()))
 
     @unittest.skipUnless(os.getenv("TDDE_MOTION_SUPPORT") and os.getenv("TDDE_MOTION_EXPERIMENT"),
                          "Requires real solver serialization of the grant, return, and new scoped reading")
@@ -141,6 +181,23 @@ class AlternativeMotionProofs(unittest.TestCase):
     @unittest.skipUnless(os.getenv("TDDE_REAL_MOTION_SUPPORT"), "Requires the original settled public prefix")
     def test_real_first_priority_and_all_retractions(self):
         public, result = map(Path, os.environ["TDDE_REAL_MOTION_SUPPORT"].split(os.pathsep))
+        self.assert_motion_report(public, result)
+
+    @unittest.skipUnless(os.getenv("TDDE_MEMBER_MOTION_SUPPORT"), "Requires a paid application using a member forecast")
+    def test_disjoint_projection_without_changing_historical_adoption(self):
+        public, result = map(Path, os.environ["TDDE_MEMBER_MOTION_SUPPORT"].split(os.pathsep))
+        self.assert_motion_report(public, result)
+        report = json.loads(result.read_bytes())
+        self.assertEqual(report["version"], 3)
+        self.assertTrue(valid_motion_supports(report["application"]))
+        self.assertNotIn(report["application"]["selected"], report["application"]["disjoint"])
+        cases = {row["reason"]: row["first_read"] for row in report["cases"]}
+        self.assertEqual(cases["member"], cases["preferred"])
+        self.assertEqual(cases["member"]["retained"], report["application"]["disjoint"])
+        self.assertFalse(cases["displaced_source"]["grant"])
+        self.assertEqual(cases["displaced_source"]["retained"], [report["application"]["disjoint"][0]])
+
+    def assert_motion_report(self, public, result):
         expected, later = expected_motion_proof(public)
         original = json.loads(result.read_bytes())
         verify_motion_proof(expected, original)

@@ -1565,7 +1565,7 @@ function cognitive_run_protocol(session,frozen)
     experiment isa Int && (experiment==0 || experiment in (1,2) && motion==1) || error("Unknown return experiment protocol")
     experiment>0 && (fields=merge(fields,(motion_experiment_version=experiment,)))
     application=get(session,"motion_application_version",0)
-    application===0 || ((application===1 || application===2 && get(session,"motion_priority_version",0)===1) &&
+    application===0 || ((application===1 || (application===2 || application===3) && get(session,"motion_priority_version",0)===1) &&
         !frozen && experiment==2) || error("Unknown applied motion protocol")
     application>0 && (fields=merge(fields,(motion_application_version=application,)))
     routes=get(session,"source_route_version",0)
@@ -1578,15 +1578,15 @@ function cognitive_run_protocol(session,frozen)
     info===0 || (info===INFORMATION_ROUTE_VERSION && routes==1) || error("Unknown information comparison protocol")
     info>0 && (fields=merge(fields,(information_route_version=info,)))
     priority=get(session,"motion_priority_version",0)
-    priority===0 || (priority===1 && application in (1,2) && routes==1) || error("Unknown motion priority protocol")
+    priority===0 || (priority===1 && application in (1,2,3) && routes==1) || error("Unknown motion priority protocol")
     priority>0 && (fields=merge(fields,(motion_priority_version=priority,)))
     if haskey(session,"withdraw_scoped_use")
         value=session["withdraw_scoped_use"]
         selector=scoped_withdrawal(value)
         !frozen && scoped>=2 && !haskey(session,"withdraw_click_sequence") &&
-            (!startswith(selector.use,"motion-") || (application==2 && scoped==4)) ||
+            (!startswith(selector.use,"motion-") || (application>=2 && scoped==4)) ||
             error("Invalid scoped withdrawal protocol")
-        application==2 && (fields=merge(fields,(withdraw_scoped_use=value,)))
+        application>=2 && (fields=merge(fields,(withdraw_scoped_use=value,)))
     end
     if haskey(session,"withhold_motion_priority_sequence")
         sequence=session["withhold_motion_priority_sequence"]

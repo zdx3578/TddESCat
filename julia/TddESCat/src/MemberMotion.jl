@@ -95,6 +95,8 @@ function verify_member_motion!(index,obs,forecast,event,decision)
             semantic_hash(get(last(rows),"member",nothing))==semantic_hash(route) &&
             motion_row_scope(use["scope"],"displacement",route)==last(rows)["scope"] ||
             error("Restored another member motion")
+        recheck=get(decision,"motion_application_version",0)==3 && needs_motion_repaint(rows)
+        haskey(application,"repaint")==recheck || error("Missing or unrequested disjoint projection")
         if !isnothing(route)
             origin=Tuple(target["binding"]["point"])
             goal=Tuple(target["destination"])
@@ -102,6 +104,14 @@ function verify_member_motion!(index,obs,forecast,event,decision)
             rebuilt=projected_motion_frame(frame,t.role,origin,goal,t.meter_motion;member=route)
             !isnothing(rebuilt) && content_hash(vec(rebuilt.frame))==last(rows)["prediction"] ||
                 error("Member motion does not reconstruct the sealed frame")
+            if recheck
+                extra=application["repaint"]
+                plain=projected_motion_frame(frame,t.role,origin,goal,t.meter_motion)
+                !isnothing(plain) && plain.frame==rebuilt.frame &&
+                    !haskey(extra,"member") && extra["scope"]==motion_forecast_scope(use["scope"],"displacement") &&
+                    all(k->extra[k]==last(rows)[k],("from","to","origins","sources","method","debit","prediction")) ||
+                    error("A reprojected frame borrowed its member source")
+            end
         end
         candidates=map(rows) do row
             prior=row["prior"]

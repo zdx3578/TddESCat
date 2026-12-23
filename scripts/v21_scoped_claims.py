@@ -238,8 +238,8 @@ class ScopedAudit:
                 raise ValueError("Unversioned scoped use settlement")
             return
         application = session.get("motion_application_version", 0)
-        if (type(application) is not int or application not in (0, 1, 2)
-                or application == 2 and session.get("motion_priority_version") != 1
+        if (type(application) is not int or application not in (0, 1, 2, 3)
+                or application >= 2 and session.get("motion_priority_version") != 1
                 or type(decision.get("motion_application_version", 0)) is not int
                 or decision.get("motion_application_version", 0) != application
                 or application and (session["frozen"] or session.get("motion_experiment_version") != 2)):
@@ -480,11 +480,11 @@ def withdrawal_effect(session, seq, ref, constructed, extra):
         uid = "scoped-fact/" + digest([ref, use])
         return uid, {uid}
     item = extra.get("motion_application") or {}
+    from scripts.v21_motion_applications import valid_motion_supports
     paths = item.get("supports", [])
-    if (session.get("motion_application_version") != 2 or session.get("scoped_use_version") != 4
-            or item.get("event") != ref or len(paths) != 2 or len(set(paths)) != 2
-            or item.get("selected") != paths[0]):
-        raise ValueError("Expected two confirmed motion proofs from this application")
+    if (session.get("motion_application_version") not in (2, 3) or session.get("scoped_use_version") != 4
+            or item.get("event") != ref or not paths or not valid_motion_supports(item)):
+        raise ValueError("Expected a disjoint pair of confirmed motion proofs from this application")
     removed = {"motion-selected": paths[:1], "motion-alternate": paths[1:], "motion-both": paths}[use]
     cuts = set(removed)
     if not set(paths) - cuts:
@@ -522,7 +522,7 @@ def check_scoped_withdrawal(execution, session):
             or type(budget) is not int or budget < 1 or session.get("scoped_use_version") not in (2, 3, 4)):
         raise ValueError("Different, unbounded or combined scoped intervention")
     if parse_withdrawal(value)[1].startswith("motion-") and (
-            session.get("motion_application_version") != 2 or session.get("motion_priority_version") != 1
+            session.get("motion_application_version") not in (2, 3) or session.get("motion_priority_version") != 1
             or session["scoped_use_version"] != 4 or execution.get("frozen_evaluation")
             or any(k in execution or k in session for k in ("withhold_motion_priority_sequence",
                                                              "withhold_motion_grant_sequence", "withhold_regulation_sequence"))):

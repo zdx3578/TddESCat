@@ -73,7 +73,7 @@ function resume_session(config,public_dir)
         get(session,"goal_probability_version",nothing)===1 || error("Cannot resume another goal probability protocol")
         get(session,"motion_priority_version",nothing)===(session["frozen"] ? 0 : 1) ||
             error("Cannot resume another motion priority protocol")
-        get(session,"motion_application_version",nothing)===(session["frozen"] ? 0 : 2) ||
+        get(session,"motion_application_version",nothing)===(session["frozen"] ? 0 : 3) ||
             error("Cannot resume another applied motion protocol")
         get(session,"motion_experiment_version",nothing)===2 || error("Cannot resume another motion experiment protocol")
         get(session,"metered_motion_version",nothing)===1 || error("Cannot resume another metered motion protocol")
@@ -263,7 +263,7 @@ function capture(config, public_dir; supervised=false, collect_only=false)
                 "distinction_cover_version"=>TddESCat.DISTINCTION_COVER_VERSION,
                 "numeric_history_version"=>TddESCat.NUMERIC_HISTORY_VERSION,
                 "session_execution_version"=>1,"dispatch_registration_version"=>1,"dispatch_inventory_version"=>1,"metered_motion_version"=>1,"motion_experiment_version"=>2,
-                "motion_application_version"=>(frozen ? 0 : 2),"motion_priority_version"=>fitted_counts,
+                "motion_application_version"=>(frozen ? 0 : 3),"motion_priority_version"=>fitted_counts,
                 "numeric_guard_cover_version"=>1,"count_expression_reads_version"=>1,"numeric_relevance_version"=>1,
                 "numeric_role_demand_version"=>1,"count_branch_demand_version"=>fitted_counts,"count_guard_plan_version"=>fitted_counts,"count_partition_version"=>fitted_counts,"scalar_work_version"=>2,"meter_activation_version"=>3,
                 "sequence_phase_dependency_version"=>1,"visual_preparation_version"=>2,"spatial_start_version"=>4,"stationary_opportunity_version"=>1,"scope_rotation_version"=>1,"literal_routing_version"=>1,"goal_batch_version"=>1,

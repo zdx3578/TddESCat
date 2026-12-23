@@ -131,7 +131,7 @@ function freeze_spatial_replications!(uses,store;application=nothing)
         frozen=merge(extended,(;replication))
         if !isnothing(application) && motion_application_use(frozen)
             binding=freeze_motion_application(frozen,application.index,application.groups,read_event,read_obs;
-                members=get(application,:members,nothing))
+                members=get(application,:members,nothing),repaint=get(application,:repaint,false))
             frozen=merge(frozen,(application=binding,))
         end
         uses[key]=frozen

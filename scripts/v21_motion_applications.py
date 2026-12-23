@@ -107,7 +107,7 @@ def method_read(audit, scope, cutoff):
     return dict(status=result["status"], groups=len(result["support"]), history=digest(result))
 
 
-def forecasts(audit, use, groups, receipt, *, members=None):
+def forecasts(audit, use, groups, receipt, *, members=None, repaint=False):
     from scripts.v14_public_validation import spatial_role_binding
     d, grant, payment = use["definition"], use["grant"], use["return_receipt"]
     t, context = d["target"], d["context"]
@@ -153,6 +153,7 @@ def forecasts(audit, use, groups, receipt, *, members=None):
     b = m["binding"]
     common = sorted({b["face"]["source"], b["calibrated_at"], use["before_ref"]})
     route = member_route(current["frame"][-1], t, members, use["before_ref"], d["action"], groups)
+    raw_separate = separate
     if route:
         separate = separate and set(same["origins"]).isdisjoint(route["origins"])
     rows = []
@@ -179,9 +180,18 @@ def forecasts(audit, use, groups, receipt, *, members=None):
         return row["prior"]["groups"], -route["translated" if "member" in row else "repainted"]
 
     best = max(ready, key=priority)["method"] if ready else None
-    return dict(version=1, question=use["question"], scope=use["scope"], before_ref=use["before_ref"],
-                grant=grant["id"], payment=payment, common=common, input=value, expected=value-m["cost"],
-                separate=separate, rows=rows, preferred=best)
+    packet = dict(version=1, question=use["question"], scope=use["scope"], before_ref=use["before_ref"],
+                  grant=grant["id"], payment=payment, common=common, input=value, expected=value-m["cost"],
+                  separate=separate, rows=rows, preferred=best)
+    if repaint and raw_separate and not separate and len(ready) == 2:
+        # No use of the member split, the paid successor or its digest.
+        frame = transported(current, t, proof["delta"], away["debit"])
+        scope = digest(["metered-frame", "displacement", use["scope"]])
+        independent = dict(away, method="displacement", scope=scope, prediction=pixels(frame))
+        require(independent["prediction"] == rows[1]["prediction"], "Unassisted motion projection disagrees")
+        packet["repaint"] = dict(independent, proof=digest([common, independent, value]),
+                                 prior=method_read(audit, scope, use["cutoff"]))
+    return packet
 
 
 def reconstruct(audit, decision, event, root, groups, facts, frames, receipt, enabled):
@@ -211,7 +221,7 @@ def reconstruct(audit, decision, event, root, groups, facts, frames, receipt, en
             and decision["task_arbitration"]["choice"]["question"] == q,
             "applied another reader's return authorization")
     members = decision.get("member_forecast") if decision.get("unclaimed_version", 0) >= 8 else None
-    a = forecasts(audit, use, groups, receipt, members=members)
+    a = forecasts(audit, use, groups, receipt, members=members, repaint=enabled == 3)
     require(digest(a) == digest(use["application"]), "missing or substituted motion application")
     scope = digest(["control-service", q, use["scope"]])
     proof = digest([a["grant"], root, q])
@@ -228,7 +238,8 @@ def reconstruct(audit, decision, event, root, groups, facts, frames, receipt, en
               and list(map(len, end)) == list(map(len, before["frame"][-1])))
     results = []
     selected = None
-    for row in a["rows"]:
+    forecasts_to_check = [*a["rows"], a["repaint"]] if "repaint" in a else a["rows"]
+    for position, row in enumerate(forecasts_to_check):
         status = ("interrupted" if interrupted else "unread" if unread else
                   "supported" if stable and row["prediction"] == actual and observed == a["expected"] else "refuted")
         sources = set(a["common"]) | set(row["sources"]) | set(row.get("member", {}).get("sources", ()))
@@ -239,23 +250,62 @@ def reconstruct(audit, decision, event, root, groups, facts, frames, receipt, en
                           proof=row["proof"], question=q, purpose="motion_prediction", reader=row["method"],
                           group=source_group(groups, ref), eligible=eligible, outcome=status))
         results.append(dict(id=identifier, method=row["method"], scope=row["scope"], status=status, eligible=eligible))
-        if row["method"] == a["preferred"]:
+        if position < 2 and row["method"] == a["preferred"]:
             require(service["outcome"] != "supported" or status == "supported",
                     "control credited an incorrect pre-dispatch prediction")
             selected = identifier
     extra = {}
-    if enabled == 2:
+    if enabled >= 2:
         extra["supports"] = motion_supports(a, results, selected, service)
-    return dict(motion_application=dict(question=q, scope=use["scope"], grant=a["grant"], request=payment["request"],
+    if "repaint" in a:
+        extra["repaint"] = results.pop()
+        extra["disjoint"] = [results[0]["id"], extra["repaint"]["id"]] if extra["supports"] else []
+    item = dict(question=q, scope=use["scope"], grant=a["grant"], request=payment["request"],
                 resolution=payment["resolution"], before_ref=event["before_ref"], event=ref, control=key,
                 control_outcome=service["outcome"], control_eligible=service["eligible"], input=a["input"],
                 expected=a["expected"], observed=observed, actual=actual, separate=a["separate"],
-                results=results, selected=selected, **extra))
+                results=results, selected=selected, **extra)
+    require(not item.get("supports") or valid_motion_supports(item), "Invalid support set")
+    return dict(motion_application=item)
+
+
+def valid_motion_supports(item):
+    paths = item.get("supports", [])
+    rows = item.get("results", [])
+    if (not item.get("control_eligible") or item.get("control_outcome") != "supported" or len(rows) != 2
+            or any(r["status"] != "supported" or not r["eligible"] for r in rows)
+            or len(set(paths)) != len(paths) or item.get("selected") not in {r["id"] for r in rows}):
+        return False
+    x, y = rows
+    first = item["selected"]
+    other = y["id"] if first == x["id"] else x["id"]
+    if "repaint" not in item:
+        return item["separate"] and "disjoint" not in item and paths == [first, other]
+    r = item["repaint"]
+    return (not item["separate"] and r["status"] == "supported" and r["eligible"]
+            and x["method"] == "same_site" and y["method"] == r["method"] == "displacement"
+            and r["scope"] == digest(["metered-frame", "displacement", item["scope"]]) != y["scope"]
+            and item.get("disjoint") == [x["id"], r["id"]] and paths == [first, r["id"], other])
 
 
 def motion_supports(application, results, selected, service):
     """An additional proof does not create another adoption or shared permission."""
-    if not (application["separate"] and service["eligible"] and service["outcome"] == "supported" and selected):
+    if not (service["eligible"] and service["outcome"] == "supported" and selected):
+        return []
+    if "repaint" in application:
+        x, y = application["rows"]
+        row = application["repaint"]
+        require(not application["separate"] and len(results) == 3 and "member" in y and "member" not in row
+                and row["origins"] == y["origins"] and row["sources"] == y["sources"]
+                and len(set(x["origins"] + row["origins"]) - {None}) == 4
+                and not set(x["origins"]).isdisjoint(y["member"]["origins"]), "No independent calibrated pair")
+        if (any(r["status"] != "supported" or not r["eligible"] for r in results)
+                or any(r["prior"]["status"] not in ("new", "supported") for r in (x, y, row))):
+            return []
+        ids = [r["id"] for r in results]
+        require(len(set(ids)) == 3 and selected in ids[:2], "Duplicate or substituted motion path")
+        return [selected, ids[2], ids[int(selected == ids[0])]]
+    if not application["separate"]:
         return []
     if (len(results) != 2 or any(r["status"] != "supported" or not r["eligible"] for r in results)
             or any(row["prior"]["status"] not in ("new", "supported") for row in application["rows"])):

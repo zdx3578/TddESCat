@@ -12,7 +12,7 @@ def check_session(execution, session):
     version = session.get("motion_priority_version", 0)
     require(type(version) is int and version in (0, 1) and
             (not version or (session.get("source_route_version") == 1
-                             and session.get("motion_application_version") in (1, 2) and not session["frozen"])),
+                             and session.get("motion_application_version") in (1, 2, 3) and not session["frozen"])),
             "Changed motion priority protocol")
     if PRIORITY_MASK not in session and PRIORITY_MASK not in execution:
         return
@@ -42,10 +42,8 @@ def priority_read(offer, scoped, excluded):
         applied = scoped.motion_applications.get(fact["event"])
         if applied and applied["control"] == uid and applied.get("supports"):
             supports = applied["supports"]
-            require(applied["separate"] and applied["control_eligible"] and applied["control_outcome"] == "supported"
-                    and set(supports) == {x["id"] for x in applied["results"] if x["status"] == "supported" and x["eligible"]}
-                    and applied["selected"] == supports[0] and len(set(supports)) == len(supports) == 2,
-                    "Unverified motion priority alternatives")
+            from scripts.v21_motion_applications import valid_motion_supports
+            require(valid_motion_supports(applied), "Unverified motion priority alternatives")
             available = [i for i in supports if i not in scoped.removed] if retained else []
             require(not retained or available, "Control service has no complete proof")
             record.update(available=available, read=available[0] if available else None)

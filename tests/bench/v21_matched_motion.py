@@ -127,8 +127,28 @@ def paid_forecasts(use, result, fact, keys):
                                       repainted=route["repainted"])
     require(selected == result["selected"] and (a["preferred"] is None or selected is not None)
             and all(keys[s] < keys[ref] for s in a["common"]), "Changed selected forecast or calibration")
+    from scripts.v21_motion_applications import valid_motion_supports
+    paths = result.get("supports")
+    require(not paths or valid_motion_supports(result), "Unverified payment alternatives")
+    sample = dict(common=sorted(keys[s] for s in a["common"]), rows=rows,
+                  preferred=a["preferred"], separate=a["separate"], actual=result["actual"],
+                  input=a["input"], expected=a["expected"], observed=result["observed"])
+    require(("repaint" in a) == ("repaint" in result) == ("disjoint" in result),
+            "Unmatched additional motion proof")
+    if "repaint" in a:
+        plain, outcome = a["repaint"], result["repaint"]
+        same, away = a["rows"]
+        require("member" in away and "member" not in plain and not a["separate"]
+                and not set(same["origins"]).isdisjoint(away["member"]["origins"])
+                and len(set(same["origins"] + plain["origins"]) - {None}) == 4
+                and all(plain[k] == away[k] for k in ("method", "debit", "sources", "origins", "from", "to", "prediction"))
+                and plain["scope"] == outcome["scope"] != away["scope"]
+                and outcome["method"] == plain["method"] and outcome["id"] != selected
+                and (outcome["status"] != "supported" or (plain["prediction"] == result["actual"]
+                     and result["expected"] == result["observed"])), "Changed disjoint projection")
+        sample["repaint"] = dict(sources=[keys[k] for k in plain["sources"]], prior=plain["prior"]["status"],
+                                 prior_groups=plain["prior"]["groups"], prediction=plain["prediction"],
+                                 outcome=outcome["status"], eligible=outcome["eligible"])
+    proofs = dict(supports=paths) if paths is not None else {}
     return dict(request=result["request"], resolution=result["resolution"], control=result["control"],
-                scopes=[r["scope"] for r in a["rows"]],
-                sample=dict(common=sorted(keys[s] for s in a["common"]), rows=rows,
-                            preferred=a["preferred"], separate=a["separate"], actual=result["actual"],
-                            input=a["input"], expected=a["expected"], observed=result["observed"]))
+                scopes=[r["scope"] for r in a["rows"]], sample=sample, **proofs)

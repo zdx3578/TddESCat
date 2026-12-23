@@ -391,9 +391,9 @@ function settle_scoped_uses!(knowledge,decision,contracts,claims,checks,event,gr
         if get(decision,"motion_experiment_version",0)>=2
             extra=merge(extra,scoped_motion!(work,index,event,root,groups,contracts,controls,components,before,after))
             application=get(decision,"motion_application_version",0)
-            if application in (1,2)
+            if application in (1,2,3)
                 extra=merge(extra,scoped_application!(work,contracts,event,root,groups,before,after;
-                    alternatives=application===2))
+                    alternatives=application>=2))
             end
         end
     end
@@ -463,10 +463,10 @@ function scoped_withdrawal_ids(selector,sequence,ref,extra,constructed,learn)
     if startswith(selector.use,"motion-")
         a=get(extra,:motion_application,nothing)
         paths=isnothing(a) ? String[] : get(a,:supports,String[])
-        length(paths)==2 && a.selected==first(paths) && allunique(paths) && a.event==ref ||
-            error("Expected a paid motion application with two eligible proofs")
+        !isempty(paths) && valid_motion_supports(a) && a.event==ref ||
+            error("Expected a paid motion application with a disjoint pair")
         return selector.use=="motion-selected" ? paths[1:1] :
-            selector.use=="motion-alternate" ? paths[2:2] : copy(paths)
+            selector.use=="motion-alternate" ? paths[2:end] : copy(paths)
     end
     any(e->(e isa NamedTuple ? e.id : e["id"])==selector.use,constructed) ||
         error("No matching scoped use on this receipt")
@@ -603,8 +603,8 @@ function verify_scoped_prefix(store,state,sources,through;frozen,version=nothing
             verify_goal_evidence(index,r,decision,recorded,event)
             get(decision,"motion_experiment_version",0)>=2 &&
                 verify_motion_evidence(index,r,decision,recorded,event,expected)
-            application_version in (1,2) && verify_application_evidence(index,r,decision,event,prior,row)
-            application_version==2 && check_scoped_cut(index,selector,r,decision["scoped_uses"]["constructed"])
+            application_version in (1,2,3) && verify_application_evidence(index,r,decision,event,prior,row)
+            application_version>=2 && check_scoped_cut(index,selector,r,decision["scoped_uses"]["constructed"])
             hasproperty(r.result,:payment) && push!(expected,scoped_payment_key(r.result.payment.request))
         end
         for fact in r.result.facts
@@ -675,11 +675,11 @@ end
 # mode. A proof set is not a value for the frozen-evaluation switch.
 function check_scoped_permission(index,record,contracts=get(record,"question_contracts",());obs=nothing)
     uses=record["scoped_uses"]
-    active=get(record,"motion_application_version",0) in (1,2)
+    active=get(record,"motion_application_version",0) in (1,2,3)
     members=get(record,"unclaimed_version",0)>=8 ? get(record,"member_forecast",nothing) : nothing
     for row in contracts
         use=get(row,:control_use,nothing)
-        isnothing(use) || check_motion_application(index,use,active;members,obs)
+        isnothing(use) || check_motion_application(index,use,active;members,obs,repaint=get(record,"motion_application_version",0)==3)
     end
     get(record,"scoped_history",NamedTuple[])==scoped_prior_reads(index,uses) ||
         error("Scoped consumer changed before dispatch")

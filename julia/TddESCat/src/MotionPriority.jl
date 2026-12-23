@@ -13,11 +13,9 @@ function motion_priority_source(index,fact,retained)
     paid=index.owners[motion_return_key(applied.grant)].origin.payment
     common=sort!(unique!([fact.event,paid.previous,fact.proof,applied.before_ref,applied.grant,
         applied.request,applied.resolution,motion_return_key(applied.grant),applied.scope,fact.group]))
-    applied.selected==first(supports) && length(supports)==2 && allunique(supports) &&
-        applied.control_eligible && applied.control_outcome==:supported && applied.separate &&
+    valid_motion_supports(applied) &&
         applied.question==fact.reader && applied.scope==paid.authority && paid.id==applied.resolution &&
         paid.request==applied.request && paid.grant==applied.grant &&
-        Set(supports)==Set(r.id for r in applied.results if r.status==:supported && r.eligible) &&
         scoped_fact_inputs(owner,(;fact,reads=common,proof_paths=[[id] for id in supports])) ||
         error("Detached motion service proofs")
     available=String[]

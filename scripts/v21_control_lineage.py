@@ -107,8 +107,8 @@ def control_lineage(audit, inventory, priority, receipts):
             if original and original["control"] == source["id"] and original.get("supports"):
                 paths = original["supports"]
                 active = source["available"]
-                require(paths[0] == original["selected"] and len(paths) == len(set(paths)) == 2
-                        and set(paths) == {x["id"] for x in original["results"] if x["status"] == "supported" and x["eligible"]}
+                from scripts.v21_motion_applications import valid_motion_supports
+                require(valid_motion_supports(original)
                         and active == [key for key in paths if key in active]
                         and bool(active) == source["retained"] and source["read"] == (active[0] if active else None),
                         "Detached replacement control proof")
@@ -137,22 +137,25 @@ def control_lineage(audit, inventory, priority, receipts):
                 and control["outcome"] == a["control_outcome"] and control["eligible"] == a["control_eligible"],
                 "Applied an unpaid or substituted control")
         predictions = []
-        for result in a["results"]:
+        readings = [*a["results"], a["repaint"]] if "repaint" in a else a["results"]
+        for result in readings:
             fact = facts.get(result["id"])
             require(fact and fact["purpose"] == "motion_prediction" and fact["reader"] == result["method"]
                     and fact["scope"] == result["scope"] and fact["event"] == ref
                     and fact["eligible"] == result["eligible"] and fact["outcome"] == result["status"],
                     "Foreign applied prediction result")
             predictions.append(dict(result, selected=a["selected"] == fact["id"]))
-        require(len({f["id"] for f in predictions}) == len(predictions) == 2
+        require(len({f["id"] for f in predictions}) == len(predictions) == 2 + ("repaint" in a)
+                and ("repaint" not in a or not predictions[-1]["selected"])
                 and sum(r["selected"] for r in predictions) == int(a["selected"] is not None),
                 "Unmatched selected prediction")
         dispatch = paid(ref)
         verified = all(paid(e).get("verified") for e in (origin["event"], settled["event"], ref))
+        support = dict(disjoint=a["disjoint"], supports=a["supports"]) if "repaint" in a else {}
         applications[uid].append(dict(dispatch=dispatch, verified=verified, control=control["id"], outcome=control["outcome"],
             eligible=control["eligible"], retained=control["id"] not in audit.removed, predictions=predictions,
             input=a["input"], expected=a["expected"], observed=a["observed"], actual=a["actual"],
-            subsequent_priority_reads=repriced[control["id"]]))
+            subsequent_priority_reads=repriced[control["id"]], **support))
 
     first_read = {}
     for reading in audit.consumption:

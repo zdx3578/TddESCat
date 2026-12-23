@@ -48,6 +48,21 @@ function replay_application(public_dir,output)
     orig=T.read_json(T.store_path(store,"decisions",event["command_ref"]*".json"))
     @assert wire(u.application)==only(v["control_use"]["application"] for v in orig["question_contracts"]
         if !isnothing(get(v,"control_use",nothing)) && haskey(v["control_use"],"application"))
+    needs_member=get(orig,"unclaimed_version",0)>=8 && T.needs_motion_repaint(u.application.rows)
+    version=needs_member ? 3 : 2
+    upgrade=merge(orig,Dict("motion_application_version"=>version))
+    if needs_member
+        members=t.decision_record["member_forecast"]
+        fresh=T.freeze_motion_application(u,idx,groups,r->T.experiment_event(store,r),
+            r->T.experiment_entry(store,r).observation;members,repaint=true)
+        @assert Base.structdiff(fresh,(repaint=nothing,))==u.application
+        u=merge(u,(application=fresh,))
+        @assert T.check_motion_application(idx,u,true;members,obs=before.observation,repaint=true)===nothing
+        contracts=[T.motion_application_use(get(c,:control_use,nothing)) ? merge(c,(control_use=u,)) : c
+            for c in contracts]
+        upgrade["question_contracts"]=wire(contracts)
+        @assert T.verify_member_motion!(idx,before.observation,members,event,upgrade)===nothing
+    end
     controls=T.settle_control_uses!(idx,[u],before.observation,after.observation,event,u.cutoff,groups)
     result=controls[u.question]
     component=T.control_components(u,result,before.observation,after.observation,event,
@@ -59,7 +74,7 @@ function replay_application(public_dir,output)
     settle=(;event=event["event_id"],questions)
     choice=copy(t.decision_record)
     @assert isempty(orig["scoped_uses"]["constructed"])
-    choice["motion_application_version"]=2
+    choice["motion_application_version"]=version
     choice["motion_priority_version"]=1
     choice["adopted_proofs"]=get(choice,"adopted_proofs",NamedTuple[])
     @assert wire(choice["scoped_uses"])==orig["scoped_uses"]
@@ -69,11 +84,13 @@ function replay_application(public_dir,output)
     paid=close_service()
     @assert close_service()==paid
     m=paid.motion_application
-    @assert wire(Base.structdiff(m,(supports=nothing,)))==filter(kv->first(kv)!="supports",applied)
-    @assert wire(paid.facts)==check["scoped_settlement"]["facts"]
-    @assert wire(paid.updates)==check["scoped_settlement"]["updates"]
-    @assert length(m.supports)==2 && m.selected==first(m.supports)
-    upgrade=merge(orig,Dict("motion_application_version"=>2))
+    unchanged=needs_member ? Base.structdiff(m,(repaint=nothing,disjoint=nothing)) : m
+    @assert wire(Base.structdiff(unchanged,(supports=nothing,)))==filter(kv->first(kv)!="supports",applied)
+    prior(rows)=needs_member ? filter(x->x.scope!=m.repaint.scope,rows) : rows
+    @assert wire(prior(paid.facts))==check["scoped_settlement"]["facts"]
+    @assert wire(prior(paid.updates))==check["scoped_settlement"]["updates"]
+    @assert length(m.supports)==2+needs_member && m.selected==first(m.supports) && T.valid_motion_supports(m)
+    forecasts=needs_member ? (m.results...,m.repaint) : m.results
     scope=T.control_service_scope(u.question,u.scope)
     function consult(g)
         service=T.scoped_receipt(g,m.event)
@@ -82,7 +99,7 @@ function replay_application(public_dir,output)
         grant=T.active_control_grant(g,u.scope)
         payment=isnothing(grant) ? nothing : T.motion_return_read(g,grant)
         priority=isnothing(payment) ? nothing : T.motion_priority_read(g,u.question,u.scope,payment,nothing)
-        retained=[r.id for r in m.results if r.id ∉ g.invalid]
+        retained=[r.id for r in forecasts if r.id ∉ g.invalid]
         state=T.current_scoped_claim(g,scope)
         @assert length(state.support)<=1 && isempty(state.against)
         return (;retained,state,grant=!isnothing(grant),paid=!isnothing(payment),priority)
@@ -90,7 +107,7 @@ function replay_application(public_dir,output)
     baseline=consult(idx)
     println("Restored one payment at ",event["event_id"],", service ",baseline.state.status)
     flush(stdout)
-    a,b=m.supports
+    a,b=m.supports[1:2]
     cases=NamedTuple[]
     function withdraw(reason,ids)
         g=deepcopy(idx)
@@ -109,13 +126,25 @@ function replay_application(public_dir,output)
         push!(cases,(;reason,ids,first_read))
         return first_read
     end
-    for (reason,ids) in ((:preferred,[a]),(:alternative,[b]),(:both,[a,b]),(:reversed,[b,a]),
+    for (reason,ids) in ((:preferred,[a]),(:alternative,m.supports[2:end]),(:both,m.supports),
+            (:reversed,reverse(m.supports)),
             (:service,[m.control]),(:grant,[m.grant]),(:return,[m.resolution]),
             (:calibration,[u.definition.target.meter_motion.binding.calibrated_at]))
         trial=withdraw(reason,ids)
         @assert (reason in (:preferred,:alternative))==(trial.state.status==:supported)
     end
     @assert cases[3].first_read==cases[4].first_read
+    if needs_member
+        route=last(u.application.rows).member
+        lost=withdraw(:member,[route.method])
+        @assert lost.state==baseline.state && only(lost.priority.issued).available==m.supports[2:end]
+        @assert lost.retained==m.disjoint && only(lost.priority.issued).read==m.repaint.id
+        @assert !m.separate && m.selected ∉ m.disjoint
+        raw=first(last(u.application.rows).sources)
+        @assert raw in route.sources
+        detached=withdraw(:displaced_source,[raw])
+        @assert detached.retained==[first(m.results).id]
+    end
     for (label,c) in zip(("motion-selected","motion-alternate","motion-both"),cases[1:3])
         key=string(event["sequence"],"/",label)
         g=deepcopy(prepayment)
@@ -130,7 +159,7 @@ function replay_application(public_dir,output)
     end
     @assert consult(idx)==baseline
     T.atomic_json(output,(;manifest=ref,seal=t.decision_sha256,original_version=orig["motion_application_version"],
-        version=2,before=t.before,application=m,baseline,cases,dispatches=0))
+        version,before=t.before,application=m,baseline,cases,dispatches=0))
 end
 
 if abspath(PROGRAM_FILE)==@__FILE__
