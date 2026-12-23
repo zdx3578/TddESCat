@@ -1,0 +1,172 @@
+using Test,TddESCat
+
+function cheapest_independent(q)
+    n=length(q.costs)
+    best=nothing
+    for mask in 0:(1<<n)-1
+        selected=[i for i in 1:n if !iszero(mask & (1<<(i-1)))]
+        all(row->!isdisjoint(row,selected),q.rows) || continue
+        paid=unique(collect(Iterators.flatten(q.resources[selected])))
+        key=(sum(q.costs[selected])+sum(q.prices[paid]),length(selected),Tuple(selected))
+        if isnothing(best) || key<best
+            best=key
+        end
+    end
+    return Int[last(best)...]
+end
+
+function edit_training(parent;offset=0,tag="d")
+    T=TddESCat
+    matrices=([[1,2,3],[1,4]],[[1,2,3],[1,2,3,4]],[[1,2,3],[1,2,4]])
+    return [T.generation_example(parent,T.generation_question(c,ones(Int,4)),"$tag-$i",offset+i)
+        for (i,c) in pairs(matrices)]
+end
+
+@testset "由替换见证生成不同形状的选择图，删除不得使读者悬空" begin
+    T=TddESCat
+    base=T.build_generator()
+    @test isempty(T.generation_rules(base))
+    rule=T.generator_rule(6,[1,-3,4,9,10])
+    next=T.splice_generator(base,rule)
+    @test T.generation_rules(next.child)==[rule]
+    @test length(next.patch.inserted)==7
+    @test T.apply_generator_patch(base,next.patch)==next.child
+    @test_throws ErrorException T.apply_generator_patch(next.child,next.patch)
+    @test_throws ErrorException T.splice_generator(next.child,rule)
+    @test_throws ArgumentError T.generator_rule(true,[])
+    @test_throws ArgumentError T.generator_rule(1,[-1,1])
+    @test_throws ArgumentError T.generator_rule(1,[3,1])
+    @test_throws ArgumentError T.generator_rule(1,[0])
+    @test_throws ArgumentError T.generation_question([[1]],[true])
+    @test_throws ArgumentError T.generation_question([[1,2]],[1])
+    @test_throws ArgumentError T.generation_question([Int[]],[1])
+    @test_throws ArgumentError T.generation_question([[1,1]],[1])
+    for mutate in (p->pop!(p.inserted),p->push!(p.inserted[1].args,3),p->(p.inserted[1].args[1]=2),
+                   p->(p.inserted[2]=merge(p.inserted[2],(;op="publish"))),
+                   p->(p.inserted[end].args[1]=1),p->push!(p.exit.args,1))
+        patch=deepcopy(next.patch)
+        mutate(patch)
+        @test_throws ErrorException T.apply_generator_patch(base,patch)
+    end
+    @test_throws ErrorException T.generation_rules(merge(base,(;definition="unverified")))
+    @test_throws ErrorException T.generation_rules(T.build_generator([rule,rule]))
+end
+
+@testset "完整枚举三端口覆盖和共享费用，任意提议仍须证明" begin
+    T=TddESCat
+    bindings=[[(;inputs=Tuple(a)) for a in atoms] for atoms in
+        (([],[],[]),([("a",2)],[("b",1)],[("b",1)]),([("a",3)],[("a",3),("b",2)],[("b",2)]))]
+    programs=[T.build_generator(),T.build_generator([T.generator_rule(1,Int[])]),
+        T.build_generator([T.generator_rule(i,Int[]) for i in eachindex(T.GENERATOR_SELECTORS)])]
+    choices=[[i for i in 1:3 if !iszero(k & (1<<(i-1)))] for k in 1:7]
+    tests=refused=removed=0
+    for mask in 1:127
+        cuts=[choices[i] for i in 1:7 if !iszero(mask & (1<<(i-1)))]
+        for costs in ([0,0,0],[1,2,3],[2,2,1],[3,0,1]), reads in bindings
+            q=T.generation_question(cuts,costs;reads)
+            oracle=cheapest_independent(q)
+            for p in programs
+                result=T.execute_generator(p,q)
+                @test result.status=="solved" && result.selected==oracle
+                @test all(f->!isempty(f.remaining) && issubset(f.remaining,f.pivot),result.forks)
+                tests+=1
+                refused+=result.refused
+                removed+=result.removed
+            end
+        end
+    end
+    @test tests==4572 && refused>0 && removed>0
+    method=last(programs)
+    # The affordable branch under current prices may be more expensive
+    # when a later mandatory read shares the original branch's cost.
+    q=T.generation_question([[1,2],[3]],[0,1,0];reads=bindings[3])
+    @test T.execute_generator(method,q).selected==cheapest_independent(q)
+    @test T.execute_generator(method,q;limit=1).status=="work_limit"
+    @test T.execute_generator(method,T.generation_question([],Int[])).selected==Int[]
+end
+
+@testset "编辑从实付展开生成并且能重放前后决策" begin
+    T=TddESCat
+    g=T.build_generator()
+    rows=edit_training(g)
+    d=T.derive_generator_edit(g,rows)
+    @test d.status===:candidate
+    @test d.work.avoided>0 && d.work.probes>0
+    @test !isempty(d.proposal.witnesses)
+    @test T.apply_generator_patch(g,d.proposal.patch)==d.child
+    @test d.comparison.safe && !isempty(d.comparison.support)
+    @test any(c->!isnothing(c.delta.first),d.comparison.changes)
+    @test T.derive_generator_edit(g,rows;limit=1).status===:work_limit
+    @test T.derive_generator_edit(g,[]).status===:no_examples
+    @test_throws ErrorException T.derive_generator_edit(g,[rows[1],rows[1]])
+    @test_throws ErrorException T.derive_generator_edit(d.child,rows)
+    tampered=deepcopy(rows)
+    push!(tampered[1].q.rows[1],4)
+    @test_throws ErrorException T.derive_generator_edit(g,tampered)
+    @test_throws ErrorException T.compare_generation_decisions(first(rows).trace,
+        merge(first(rows).trace,(;selected=[4])))
+end
+
+function residual_training(parent;offset=10,tag="s")
+    T=TddESCat
+    prices=([3,1,3,4],[4,3,1,3],[1,1,2,3],[4,1,1,2])
+    return [T.generation_example(parent,T.generation_question([[1,2,3],[2,3,4]],c),"$tag$i",i+offset)
+            for (i,c) in pairs(prices)]
+end
+
+@testset "独立验证后下一命令装入，子生成器亲自生成后继，撤证沿特定父本传播" begin
+    T=TddESCat
+    g=T.build_generator()
+    book=T.VerifiedGenerationLineage()
+    rows=edit_training(g)
+    initial=T.derive_generator_edit(g,rows)
+    proposal=initial.proposal
+    holdout=edit_training(g;tag="a",offset=3)
+    @test T.admit_generator_edit!(book,g,proposal,rows,[]).status===:no_validation
+    @test T.admit_generator_edit!(book,g,proposal,rows,rows).status===:dependent_validation
+    @test T.admit_generator_edit!(book,g,proposal,rows,edit_training(g;offset=4)).status===:dependent_validation
+    @test T.admit_generator_edit!(book,g,proposal,rows,holdout[1:1]).status===:not_established
+    @test isempty(book.grants)
+    @test_throws ErrorException T.admit_generator_edit!(book,g,merge(proposal,(;through=1)),rows,holdout)
+    @test_throws ErrorException T.admit_generator_edit!(book,g,proposal,rows,reverse(holdout))
+    single=T.derive_generator_edit(g,rows[1:1])
+    @test T.admit_generator_edit!(book,g,single.proposal,rows[1:1],holdout).status===:isolated
+    release=T.admit_generator_edit!(book,g,proposal,rows,holdout)
+    @test release.status===:verified
+    prior=release.grant.definition
+    @test T.admit_generator_edit!(book,g,proposal,rows,holdout).grant==release.grant && length(book.grants)==1
+    @test T.eligible_generator(book,"u",6).epoch==0
+    @test T.eligible_generator(book,"d-1",7).epoch==0
+    @test T.eligible_generator(book,"a-1",7).epoch==0
+    active=T.eligible_generator(book,"u",7)
+    @test active.program==initial.child && active.proof==prior
+    child=active.program
+    work=residual_training(child)
+    next=T.derive_generator_edit(child,work)
+    @test next.status===:candidate && next.proposal.patch.parent==child.definition
+    @test !isempty(next.proposal.edit.history)
+    @test all(r->r.plan==child.definition,next.proposal.edit.history)
+    @test length(next.proposal.edit.deletions)==length(next.proposal.edit.rule.tests)
+    verification=residual_training(child;offset=15,tag="v")
+    @test_throws ErrorException T.admit_generator_edit!(book,child,next.proposal,work,verification)
+    @test T.admit_generator_edit!(book,child,next.proposal,residual_training(child;offset=0),verification;
+        prior).status===:dependent_training
+    result=T.admit_generator_edit!(book,child,next.proposal,work,verification;prior)
+    @test result.status===:verified
+    newest=T.eligible_generator(book,"u",20)
+    @test newest.program==next.child && newest.epoch==2
+    @test T.eligible_generator(book,"u",20;invalid=["unrelated"])==newest
+    @test T.eligible_generator(book,"u",20;invalid=["v2"])==active
+    for key in ("a-1","d-3",rows[1].id,prior,proposal.definition)
+        @test T.eligible_generator(book,"u",20;invalid=[key]).epoch==0
+    end
+    @test T.eligible_generator(book,"u",20;masked=[child.definition]).epoch==0
+    @test T.eligible_generator(book,"u",20)==newest
+    replacement=edit_training(g;offset=21,tag="spare")
+    independent=T.derive_generator_edit(g,replacement)
+    @test independent.child==child
+    @test T.admit_generator_edit!(book,g,independent.proposal,replacement,
+        edit_training(g;offset=24,tag="again")).status===:verified
+    @test T.eligible_generator(book,"u",28;invalid=["a-1"]).program==child
+    @test T.eligible_generator(book,"u",28;invalid=["a-1","spare-1"]).epoch==0
+end

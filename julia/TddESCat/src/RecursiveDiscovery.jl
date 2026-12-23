@@ -82,7 +82,8 @@ function section_dependencies(reads)
     return prices
 end
 
-function minimum_read_cover(cuts,costs,work;reads=(),prices=section_dependencies(reads))
+function minimum_read_cover(cuts,costs,work;reads=(),prices=section_dependencies(reads),execution=nothing)
+    isnothing(execution) || check_generation_run(execution,cuts,costs,reads,prices)
     visited=Set{BitSet}()
     best=nothing
     function extend(selected)
@@ -105,7 +106,11 @@ function minimum_read_cover(cuts,costs,work;reads=(),prices=section_dependencies
             best=key
             return true
         end
-        return all(i->extend(union(selected,BitSet([i]))),argmin(length,missing))
+        branches=argmin(length,missing)
+        if !isnothing(execution)
+            branches=generate_read_extensions!(execution,selected,missing,branches)
+        end
+        return all(i->extend(union(selected,BitSet([i]))),branches)
     end
     extend(BitSet()) || return nothing
     return Int[last(best)...]
