@@ -266,12 +266,15 @@ function prepare_member_comparison(service,compiled,e,target,caller,request)
     # Isolate both price probes from the user's inference cache and from
     # the public receipt writer. The real consumer runs exactly once.
     first=isodd(get(host.journal.totals,"paid_pairs",0))
-    timed=@timed compare_member_methods(compiled,deepcopy(e),deepcopy(e),target,only(host.handlers);
-        input.group,input.order,caller,demand_first=first)
+    timed=@timed member_pair_trial(compiled,e,request,target,only(host.handlers),input.group,input.order,caller,first)
     charge_member!(service,"paid_pairs")
     charge_member!(service,"comparison_ns",compression_ns(timed))
     charge_member!(service,"comparison_bytes",timed.bytes)
-    trial=timed.value
+    trial=timed.value.measurement
+    cost=(;timed.value.costs...,compile_ns=member_compile_ns(timed))
+    for (k,v) in pairs(cost)
+        k===:version || charge_member!(service,"pair_"*string(k),v)
+    end
     if trial.status===:unsupported
         charge_member!(service,"unsupported_cut")
         return nothing
@@ -282,7 +285,7 @@ function prepare_member_comparison(service,compiled,e,target,caller,request)
         error("Membership interpreter disagrees with reference")
     end
     trial.row.features==input.fields || error("Frozen membership inputs changed")
-    return (;input,pair=trial,ns=compression_ns(timed),bytes=timed.bytes)
+    return (;input,pair=trial,ns=compression_ns(timed),bytes=timed.bytes,cost)
 end
 
 function record_member_delivery!(service,item,answer,route,work,e,target,request)
@@ -316,11 +319,11 @@ function record_member_delivery!(service,item,answer,route,work,e,target,request
         end
         price=merge(trial.row,(;observe_ns=max(work.observation_ns,trial.row.observe_ns)))
         row=(;kind="paired",input,price)
-        detail=(;kind="comparison",service.order,input,price,item.ns,item.bytes,
+        detail=(;kind="comparison",service.order,input,price,item.ns,item.bytes,item.cost,
             estimate_ns=work.estimate_ns,choice=work.choice,route=string(route),trial.demand_first,
             trial.direct,trial.pull)
         member_trace!(service,detail)
-        push!(host.trials,(;input,price,route=string(route),work.choice,item.ns,item.bytes))
+        push!(host.trials,(;input,price,route=string(route),work.choice,item.ns,item.bytes,item.cost))
     end
     push!(journal.pending,row)
 end

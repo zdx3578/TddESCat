@@ -71,6 +71,22 @@ def inspect_use(choice, route, values, approval, program, group, seq):
         "demand" if choice == "demand" else "direct"), "Route contradicts the frozen cell")
 
 
+PAIR_COST_FIELDS = ("atoms", "reachable", "available", "loaded", "retained", "full_ns", "full_bytes",
+                    "full_compile_ns", "view_ns", "view_bytes", "view_compile_ns", "compile_ns")
+
+
+def verify_pair_costs(row):
+    details = row["cost"]
+    require(set(details) == {"version", *PAIR_COST_FIELDS} and nonnegative(details) and details["version"] == 1
+            and details["loaded"] <= details["available"] and details["reachable"] <= details["atoms"]
+            and details["reachable"] <= len(set(row["input"]["rights"]))
+            and row["ns"] >= sum(details[k] for k in ("full_ns", "view_ns")) + row["pull"]["ns"] + row["direct"]["ns"]
+            and row["bytes"] >= details["full_bytes"] + details["view_bytes"]
+            and nonnegative({arm: row[arm]["compile_ns"] for arm in ("direct", "pull")}),
+            "Inconsistent paired reader preparation, scope or costs")
+    return {"pair_" + key: details[key] for key in PAIR_COST_FIELDS}
+
+
 def compare(activity, trial, verdict, step):
     r = trial["price"]
     require(all(trial[k] == activity[k] for k in trial) and activity["demand_first"] == bool(step % 2)
@@ -110,6 +126,9 @@ class MembershipAudit:
         version = session.get("member_observer_version", 0)
         require(type(version) is int and version in (0, 1), "Unknown membership version")
         self.enabled = version == 1
+        self.cost_version = session.get("member_pair_version", 0)
+        require(type(self.cost_version) is int and (self.cost_version == 0 or self.cost_version == 1 and self.enabled),
+                "Unknown membership pricing protocol")
         checkpoint = session.get("member_checkpoint_version", 0)
         require(type(checkpoint) is int and (checkpoint == 0 or checkpoint == 1 and self.enabled),
                 "Unknown membership checkpoint protocol")
@@ -314,6 +333,16 @@ class MembershipAudit:
         pairs = [r for r in activity if r["kind"] == "comparison"]
         require(len(pairs) == len(d["trials"]) == c["paid_pairs"] - c["unsupported_cut"],
                 "Comparison omitted or counted twice")
+        if self.cost_version or any("cost" in p for p in pairs):
+            measured = Counter()
+            for entry, trial in zip(pairs, d["trials"], strict=True):
+                require(entry.get("cost") is not None and entry["cost"] == trial.get("cost"),
+                        "Missing sealed comparison charge")
+                measured.update(verify_pair_costs(entry))
+            for name in PAIR_COST_FIELDS:
+                key = "pair_" + name
+                require(c[key] >= measured[key] and (c["unsupported_cut"] or c[key] == measured[key]),
+                        "Changed comparison totals")
         pending = [dict(kind="paired", input=t["input"], price=t["price"]) for t in d["trials"]]
         for row in activity:
             if row["kind"] == "generation":

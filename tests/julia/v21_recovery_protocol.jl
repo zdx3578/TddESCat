@@ -39,6 +39,13 @@ using Test,TddESCat
             for (k,v) in (("source_route_version",0),("phase_route_version",true),("effect_invention_version",0))
                 @test_throws ErrorException T.cognitive_run_protocol(merge(phase,Dict(k=>v)),false)
             end
+            price=merge(member,Dict("member_pair_version"=>1))
+            priced=T.cognitive_run_protocol(price,false)
+            priced_run=T.cognitive_run_record(priced,(;generator=1,membership=T.member_journal()),nothing,nothing,nothing)
+            @test T.checked_recovery_protocol(price,priced_run,false)==priced
+            @test_throws ErrorException T.checked_recovery_protocol(member,priced_run,false)
+            @test_throws ErrorException T.cognitive_run_protocol(merge(member,Dict("member_pair_version"=>true)),false)
+            @test_throws ErrorException T.cognitive_run_protocol(merge(session,Dict("member_pair_version"=>1)),false)
             paid=merge(member,Dict("member_checkpoint_version"=>1))
             protocol=T.cognitive_run_protocol(paid,false)
             pv=T.cognitive_run_record(protocol,(;generator=1,membership=T.member_journal()),nothing,nothing,nothing)

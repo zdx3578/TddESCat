@@ -322,3 +322,75 @@ end
     unknown=drive(T.relation_demand(union_of(main,other),e,handler;pattern=(4,)),1)
     @test unknown.result.reply=="unknown"
 end
+
+@testset "配对试读只借用当前作用域的表并按需取得证明" begin
+    T=TddESCat
+    (;signature,instance,atom,install,compile,handler)=pull_fixture()
+    raw,right=atom("edge",2),atom("tail",2)
+    e=instance()
+    edge=install(e,"edge",[(i,i+1) for i in 1:40])
+    other=install(e,"unused",[(i,) for i in 1:512];source="other")
+    q=compile(T.relation_project!(signature,raw,[0]))
+    req=T.checked_relation_request(q,e,:filter;target=1)
+    host=T.open_member_trial(e,req)
+    @test collect(keys(host.target.atoms))==["edge"] && host.target.atoms["edge"]===edge
+    @test host.loaded==Set([edge.completion_ref])
+    @test_throws TaskFailedException fetch(@async T.materialize_member_premise!(host,edge.rows[(1,2)]))
+    @test !haskey(host.target.witnesses,edge.rows[(1,2)])
+    T.close_member_trial!(host)
+    @test isnothing(host.source) && isempty(host.target.atoms) && isempty(host.target.witnesses)
+    @test_throws ErrorException T.materialize_member_premise!(host,edge.completion_ref)
+    @test_throws ErrorException T.close_member_trial!(host)
+    @test_throws ErrorException T.open_member_trial(e,merge(req,(;context=merge(req.context,(;cutoff=2)))))
+    @test_throws ErrorException T.open_member_trial(e,merge(req,(;definition="another-interface")))
+    @test_throws ErrorException T.member_pair_trial(q,e,req,2,handler,"g",3,:effect_condition,true)
+    function check(compiled,target,first)
+        request=T.checked_relation_request(compiled,e,:filter;target)
+        origin=(keys=Set(keys(e.witnesses)),expressions=length(e.expressions),postings=length(e.postings),
+            entries=sum((length(i.columns) for i in values(e.postings));init=0),reads=copy(e.reads))
+        a,b=T.member_reference_clone(e),T.member_reference_clone(e)
+        @test all(t.rows!==a.atoms[k].rows && collect(t.rows)==collect(a.atoms[k].rows)==collect(b.atoms[k].rows)
+            for (k,t) in e.atoms)
+        old=T.compare_member_methods(compiled,a,b,target,handler;group="g",order=3,demand_first=first)
+        (;measurement,costs)=T.member_pair_trial(compiled,e,request,target,handler,"g",3,:effect_condition,first)
+        @test old.status==measurement.status
+        @test Set(keys(e.witnesses))==origin.keys && length(e.expressions)==origin.expressions &&
+            length(e.postings)==origin.postings && origin.reads==e.reads
+        @test origin.entries==sum((length(i.columns) for i in values(e.postings));init=0)
+        @test costs.loaded<costs.available && costs.reachable<costs.atoms
+        @test costs.full_ns>0 && costs.view_ns>0 && costs.full_bytes>0 && costs.view_bytes>0
+        measurement.status===:unsupported && return measurement.status
+        @test measurement.direct.result==old.direct.result && measurement.row.features==old.row.features
+        @test measurement.pull.result==old.pull.result && measurement.pull.work==old.pull.work
+        return measurement.pull.result.verdict
+    end
+    # A deliberately sparse table will be rehashed by a generic deepcopy.
+    sizehint!(edge.rows,2048)
+    @test collect(edge.rows)!=collect(deepcopy(edge.rows))
+    @test check(q,first(first(keys(edge.rows))),true)=="proven"
+    @test check(q,1,false)=="proven"
+    @test check(q,0,true)=="disproven"
+    collect(T.relation_matching_rows(e,edge,(1,nothing)))
+    @test check(q,1,true)=="proven"
+    join=T.relation_join!(signature,raw,right;shared=[(1,0)],output=[0,3])
+    linked=compile(T.relation_project!(signature,join,[1]))
+    @test check(linked,3,false)=="unknown_truth"
+    install(e,"tail",[(2,3),(3,4)])
+    @test check(linked,3,true)=="proven"
+    T.requested_relation_truth(linked,e,3)
+    @test check(linked,0,false)=="disproven"
+    domain=T.relation_project!(signature,raw,[0])
+    count=T.relation_count_distinct!(signature,raw,domain;groups=[0],distinct=[1])
+    counted=compile(T.relation_project!(signature,count,[0]))
+    @test check(counted,1,false)=="proven"
+    T.withdraw_relation_premises!(e,[other.rows[(1,)]])
+    @test check(q,0,true)=="disproven"
+    T.withdraw_relation_premises!(e,[edge.rows[(1,2)]])
+    @test check(q,1,true)=="unknown_truth"
+    @test check(linked,3,false)=="unknown_truth"
+    T.restore_relation_premises!(e,[edge.rows[(1,2)]])
+    @test check(linked,3,false)=="proven"
+    x=T.relation_witness!(e,"derived",[edge.rows[(1,2)]])
+    T.withdraw_relation_premises!(e,[x])
+    @test check(q,1,true)===:unsupported
+end

@@ -474,6 +474,7 @@ function pull_atom!(job,position,node)
         end
         cached || (c.examined+=1)
         pull_matches(position.pattern,row) || continue
+        read_trial_premise!(job.evaluation,ref)
         live=isempty(job.run.withdrawn) ? ref : live_relation_witness!(job.evaluation,ref,job.memo)
         isnothing(live) && continue
         return (;key=row,ref=live)
@@ -706,6 +707,7 @@ function pull_coverage!(job,names,coverage;strict=false)
                 isnothing(part) && break
                 row,position=part
                 job.work.closure_rows+=1
+                read_trial_premise!(e,last(row))
                 isnothing(live_relation_witness!(e,last(row),job.memo)) && return (nothing,nothing)
             end
         end

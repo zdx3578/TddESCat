@@ -101,6 +101,9 @@ function resume_session(config,public_dir)
             error("Cannot change the click-domain intervention on resume")
         get(session,"member_observer_version",0)===(session["frozen"] ? 0 : TddESCat.MEMBER_OBSERVER_VERSION) ||
             error("Cannot change membership observation on resume")
+        pair_version=get(session,"member_pair_version",0)
+        pair_version===0 || (!session["frozen"] && pair_version===1) ||
+            error("Cannot resume a different member pricing protocol")
         checkpoint=get(session,"member_checkpoint_version",0)
         checkpoint===0 || (!session["frozen"] && checkpoint===1) ||
             error("Cannot change membership settlement protocol on resume")
@@ -239,6 +242,7 @@ function capture(config, public_dir; supervised=false, collect_only=false)
                 "member_observer_version"=>(frozen ? 0 : TddESCat.MEMBER_OBSERVER_VERSION),
                 "member_review_version"=>(frozen ? 0 : TddESCat.MEMBER_REVIEW_VERSION),
                 "member_checkpoint_version"=>(frozen ? 0 : 1),
+                "member_pair_version"=>(frozen ? 0 : 1),
                 "effect_invention_version"=>TddESCat.EFFECT_CONSTRUCTION_VERSION,
                 "response_operator_version"=>TddESCat.RESPONSE_OPERATOR_VERSION,
                 "timing_effect_version"=>TddESCat.TIMING_EFFECT_VERSION,

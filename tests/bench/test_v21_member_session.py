@@ -4,10 +4,25 @@ from pathlib import Path
 import tempfile
 
 from tests.bench.v21_join_replay import digest
-from scripts.v21_membership import MembershipAudit, inspect_use, stamped
+from scripts.v21_membership import MembershipAudit, inspect_use, stamped, verify_pair_costs
 
 
 class MembershipTransaction(unittest.TestCase):
+    def test_pair_view_receipt(self):
+        cost = dict(version=1, atoms=8, reachable=1, available=100, loaded=4, retained=3,
+                    full_ns=350, full_bytes=1200, full_compile_ns=0, view_ns=80, view_bytes=250,
+                    view_compile_ns=0, compile_ns=0)
+        row = dict(input=dict(rights=["x", "x"]), cost=cost, ns=560, bytes=1501,
+                   direct=dict(ns=39, compile_ns=0), pull=dict(ns=52, compile_ns=0))
+        self.assertEqual(verify_pair_costs(row)["pair_loaded"], 4)
+        for change in (dict(loaded=101), dict(loaded=True), dict(reachable=2), dict(view_bytes=333),
+                       dict(view_ns=900), dict(full_compile_ns=-1), dict(added=3), dict(version=2)):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                verify_pair_costs({**row, "cost": {**cost, **change}})
+        for bad in (dict(member_pair_version=True), dict(member_pair_version=1)):
+            with self.assertRaises(ValueError):
+                MembershipAudit(bad)
+
     def test_seal(self):
         record = dict(before="e2", sequence=3, trials=[], counters=dict(eligible=1))
         record["seal"] = digest(record)

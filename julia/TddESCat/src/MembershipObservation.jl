@@ -359,7 +359,8 @@ function member_trial_arm(compiled,e,target,handler,arm)
     end
     isnothing(sample.value) && return nothing
     record=only(receipt)
-    return (;record.result,record.work,record.checks_ns,record.total_ns,ns=compression_ns(sample),sample.bytes)
+    return (;record.result,record.work,record.checks_ns,record.total_ns,ns=compression_ns(sample),sample.bytes,
+        compile_ns=member_compile_ns(sample))
 end
 
 function compare_member_methods(compiled,reference,candidate,target,handler::VerifiedRowHandler;
