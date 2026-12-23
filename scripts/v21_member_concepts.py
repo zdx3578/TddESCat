@@ -133,7 +133,7 @@ def rank(row):
 
 def check_method_budget(execution, session):
     version = session.get("unclaimed_version", 0)
-    require(type(version) is int and 0 <= version <= 8, "Unknown member method protocol")
+    require(type(version) is int and 0 <= version <= 9, "Unknown member method protocol")
     if version < 7:
         return
     budget = execution.get("max_ordinary_actions")

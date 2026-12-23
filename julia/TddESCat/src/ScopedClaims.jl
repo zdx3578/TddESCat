@@ -462,7 +462,7 @@ function check_scoped_dispatch(record,ticket)
     version=get(record,"scoped_use_version",0)
     version isa Int && version in 0:SCOPED_USE_VERSION &&
         get(ticket,"scoped_use_version",0)===version || error("Scoped dispatch protocol changed")
-    for key in ("scoped_uses","scoped_history","construction_use_lineage","observation_forecast","member_forecast","unclaimed_version")
+    for key in ("scoped_uses","scoped_history","construction_use_lineage","observation_forecast","member_forecast","frontier_forecast","unclaimed_version")
         key=="construction_use_lineage" && version==0 && continue
         haskey(record,key)==haskey(ticket,key) || error("Lost frozen field $key")
         haskey(ticket,key) || continue

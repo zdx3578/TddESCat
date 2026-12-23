@@ -311,6 +311,14 @@ function settle_members!(index,before,after,event,groups,forecast;isolated=false
 end
 
 function check_member_permissions(index,record,action,before;obs=nothing,known=(),parts=nothing)
+    if get(record,"unclaimed_version",0)>=9
+        isnothing(obs) && error("Missing frontier input")
+        desired=frontier_forecast(index,obs,before,action;isolated=haskey(record,"isolated_probe"))
+        haskey(record,"frontier_forecast")==!isnothing(desired) && desired==get(record,"frontier_forecast",nothing) ||
+            error("Changed frontier opportunity at dispatch")
+    elseif haskey(record,"frontier_forecast")
+        error("Unversioned frontier forecast")
+    end
     if get(record,"unclaimed_version",0)>=6
         isnothing(obs) && error("Missing live frame for member revision")
         actual=member_forecast(index,known,obs,before,action;
@@ -356,6 +364,16 @@ function verify_member_record!(history,before,after,event,decision,recorded)
     result=settle_members!(history.index,before,after,event,history.groups,forecast;isolated,revise,reuse)
     semantic_hash(result)==semantic_hash(recorded["member_concepts"]) ||
         error("Changed original member effect or proof")
+    if get(decision,"unclaimed_version",0)>=9
+        fronts=frontier_forecast(history.index,before,event["before_ref"],event["action"];isolated)
+        haskey(decision,"frontier_forecast")==!isnothing(fronts) &&
+            semantic_hash(get(decision,"frontier_forecast",nothing))==semantic_hash(fronts) ||
+            error("Frontier differs from the paid prefix")
+        actual=settle_frontiers!(history.index,before,after,event,history.groups,fronts;isolated)
+        semantic_hash(actual)==semantic_hash(recorded["role_frontiers"]) || error("Changed frontier evidence")
+    elseif haskey(decision,"frontier_forecast") || haskey(recorded,"role_frontiers")
+        error("Unversioned frontier payment")
+    end
     for row in get(recorded,"phase_partitions",())
         union!(history.known,row["members"])
     end
@@ -371,7 +389,8 @@ function verify_member_index(index,history)
             error("Missing member proof, reverse read or interest")
     end
     for (id,entry) in index.owners
-        get(entry.origin,:kind,nothing) in (:member_cursor,:member_example,:member_retirement,:member_area,:member_method) || continue
+        get(entry.origin,:kind,nothing) in (:member_cursor,:member_example,:member_retirement,:member_area,:member_method,
+            :frontier_cursor,:frontier_example,:frontier_refutation) || continue
         id in required || error("Injected member evidence in restored knowledge")
     end
     return nothing

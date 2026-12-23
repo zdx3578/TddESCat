@@ -14819,6 +14819,8 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
         **({"command_domains": command_domains.report(len(paths)-reset_count)} if command_domains is not None else {}),
         **({"phase_partitions": partitions} if closure_session.get("phase_partition_version", 0) else {}),
         **({"unclaimed": dict(observation_audit.stats)} if closure_session.get("unclaimed_version", 0) else {}),
+        **({"role_frontiers": dict(observation_audit.frontiers.stats)}
+           if closure_session.get("unclaimed_version", 0) >= 9 else {}),
         **({"member_concepts": dict(observation_audit.members.stats)}
            if closure_session.get("unclaimed_version", 0) >= 5 else {}),
         **({"regulation_research": dict(response_operator.monitor.research.counts)}
@@ -15151,6 +15153,8 @@ def summarize_capture(root, identity, result, public, audited):
         summary["receipt_guards"] = audited["receipt_guards"]
     if "motion_priority" in audited:
         summary["motion_priority"] = audited["motion_priority"]
+    if "role_frontiers" in audited:
+        summary["role_frontiers"] = audited["role_frontiers"]
     if "member_concepts" in audited:
         summary["member_concepts"] = audited["member_concepts"]
     if "command_domains" in audited:

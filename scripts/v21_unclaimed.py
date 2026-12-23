@@ -183,7 +183,9 @@ class ObservationAudit:
         self.index = defaultdict(set)
         self.stats = Counter()
         from scripts.v21_member_concepts import MemberAudit
+        from scripts.v21_role_frontiers import FrontierAudit
         self.members = MemberAudit()
+        self.frontiers = FrontierAudit()
 
     def pending(self, prior, before, *, rebind=False):
         screen = Screen(prior["frame"][-1])
@@ -254,10 +256,13 @@ class ObservationAudit:
         version = session.get("unclaimed_version", 0)
         offers = (decision.get("task_arbitration") or {}).get("candidates", ())
         contracts = decision.get("question_contracts", ())
-        if (type(version) is not int or version not in (0, 1, 2, 3, 4, 5, 6, 7, 8)
+        if (type(version) is not int or version not in (0, 1, 2, 3, 4, 5, 6, 7, 8, 9)
                 or type(decision.get("unclaimed_version", 0)) is not int
                 or decision.get("unclaimed_version", 0) != version):
             raise ValueError("Invalid observation protocol")
+        if version < 9 and ("frontier_forecast" in decision or "role_frontiers" in check
+                            or "frontier_forecast" in (prediction or {}).get("predicted_values", {})):
+            raise ValueError("Unversioned frontier forecast")
         if version < 5 and ("member_forecast" in decision or "member_concepts" in check
                             or "member_forecast" in (prediction or {}).get("predicted_values", {})):
             raise ValueError("Unversioned member forecast")
@@ -327,4 +332,6 @@ class ObservationAudit:
             self.members.revise = version >= 6
             self.members.reuse = version >= 7
             self.members.verify(decision, prediction, check, event, prior, response)
+        if version >= 9:
+            self.frontiers.verify(decision, prediction, check, event, prior, response)
         self.stats["offers"] += len(expected)

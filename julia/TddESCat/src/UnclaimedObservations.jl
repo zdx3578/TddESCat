@@ -1,6 +1,6 @@
 # Late settlement of omissions. Distinguish an exposed pixel from a joint
 # question about it, and a repeatable observation from a cause or a policy.
-const UNCLAIMED_VERSION=8
+const UNCLAIMED_VERSION=9
 
 # The paid search restriction currently costs more than an exhaustive
 # scan on short public prefixes. Preserve v6 for unrestricted play.

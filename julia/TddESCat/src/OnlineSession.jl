@@ -224,7 +224,7 @@ function receipt_dispatch_inputs(record, content, before, prediction, choice)
                  "history_prediction", "context_coverage", "click_binding_domain", "public_relation_task", "adopted_proofs",
                  "control_experiment_sources", "effect_choice_rechecks", "effect_control_alternatives",
                  "effect_control_primary", "window_preservation", "window_construction_request", "visual_preparation", "construction_use_lineage", "scoped_uses", "scoped_history",
-                 "abstract_query_obligations", "discovery_obligations", "discovery_offers", "query_batch", "receipt_dimensions", "response_operator", "timing_effects", "timing_experiment", "operator_judgment", "regulation_research", "observation_forecast", "member_forecast", "motion_priority", "isolated_probe")
+                 "abstract_query_obligations", "discovery_obligations", "discovery_offers", "query_batch", "receipt_dimensions", "response_operator", "timing_effects", "timing_experiment", "operator_judgment", "regulation_research", "observation_forecast", "member_forecast", "frontier_forecast", "motion_priority", "isolated_probe")
     compact = content isa AbstractString
     chosen=(;choice.action,choice.source,choice.question,choice.control)
     hasproperty(choice,:receipt_goal) && (chosen=merge(chosen,(;choice.receipt_goal)))
@@ -1563,6 +1563,12 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
                 isolated=haskey(decision_record,"isolated_probe"),parts=last(before_regions.frames),
                 revise=get(decision_record,"unclaimed_version",0)>=6,
                 reuse=get(decision_record,"unclaimed_version",0)>=7)
+            if decision_record["unclaimed_version"]>=9
+                check_record["role_frontiers"]=settle_frontiers!(knowledge.dependencies,obs,resulting.observation,
+                    event,confirmations.seen,get(decision_record,"frontier_forecast",nothing);
+                    isolated=haskey(decision_record,"isolated_probe"),parts=last(before_regions.frames),
+                    next_parts=last(after_regions.frames))
+            end
             mark_cognitive_write!(:knowledge)
             mark_cognitive_write!(:relations)
         end

@@ -93,7 +93,7 @@ class RoleProgramAudit:
         require(type(self.roles) is int and self.roles in (0, 1), "Unknown role resolution protocol")
         version = session.get("open_program_version", 0)
         require(type(version) is int and version in (0, 1), "Unknown effect graph protocol")
-        require(not self.roles or version and session.get("unclaimed_version") in (2, 3, 4, 5, 6, 7, 8),
+        require(not self.roles or version and session.get("unclaimed_version") in (2, 3, 4, 5, 6, 7, 8, 9),
                 "Role experiment outside observation protocol")
         if not complete or version == 0:
             return

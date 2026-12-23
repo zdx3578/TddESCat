@@ -4,7 +4,7 @@ using Test,TddESCat
     T=TddESCat
     for amount in (nothing,0,true,-1,32), frozen in (true,false)
         options=isnothing(amount) ? Dict() : Dict("max_ordinary_actions"=>amount)
-        @test T.observation_version((;execution=options),frozen)==(frozen ? 0 : amount===32 ? 8 : 6)
+        @test T.observation_version((;execution=options),frozen)==(frozen ? 0 : amount===32 ? 9 : 6)
         @test T.receipt_guard_version((;execution=options),frozen)==Int(!frozen && amount===32)
     end
     for frozen in (false,true)
@@ -77,7 +77,8 @@ using Test,TddESCat
         else
             proof=T.cognitive_run_protocol(select,false)
             @test proof.count_capability_version===proof.source_route_version===1
-            @test proof.unclaimed_version===8
+            @test proof.unclaimed_version===9
+            @test T.cognitive_run_protocol(merge(select,Dict("unclaimed_version"=>8)),false).unclaimed_version===8
             @test T.cognitive_run_protocol(merge(select,Dict("unclaimed_version"=>7)),false).unclaimed_version===7
             @test T.cognitive_run_protocol(merge(select,Dict("unclaimed_version"=>6)),false).unclaimed_version===6
             @test T.cognitive_run_protocol(merge(select,Dict("unclaimed_version"=>5)),false).unclaimed_version===5
@@ -89,7 +90,7 @@ using Test,TddESCat
                 @test_throws ErrorException T.cognitive_run_protocol(merge(active,Dict(key=>value)),false)
             end
             @test !hasproperty(T.cognitive_run_protocol(merge(select,Dict("unclaimed_version"=>2)),false),:unclaimed_version)
-            for (k,bad) in (("unclaimed_version",true),("unclaimed_version",9),("source_route_version",0),
+            for (k,bad) in (("unclaimed_version",true),("unclaimed_version",10),("source_route_version",0),
                             ("source_route_version",true),("count_capability_version",true),
                             ("count_pair_version",0),("motion_experiment_version",1))
                 @test_throws ErrorException T.cognitive_run_protocol(merge(select,Dict(k=>bad)),false)
