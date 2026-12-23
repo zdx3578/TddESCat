@@ -53,6 +53,12 @@ end
     end
     permit=T.MemberPermit(h,training,validation)
     @test T.current_member_permit(permit,groups,"step",5)
+    @test permit.origins==Tuple("e$i"=>"g$i" for i in 1:4)
+    @test permit.prices[1].approved==65 && permit.prices[2].predicted<0
+    for ref in ("step","fresh","g1","g4","e1","e4")
+        @test !T.current_member_permit(permit,groups,"step",5,Set([ref]))
+    end
+    @test T.current_member_permit(permit,groups,"step",5,Set(["sibling"]))
     @test !T.current_member_permit(permit,groups,"step",4)
     @test !T.current_member_permit(permit,groups,"e3",5)
     @test !T.current_member_permit(permit,merge(groups,Dict("step"=>"g3")),"step",5)
@@ -117,8 +123,10 @@ end
     short=T.MemberPermit(h,training,validation;available=(),seeds=((;event="e0",group="g0"),))
     @test isempty(short.program.fields) && length(short.approval.approved)==1
     @test !T.current_member_permit(short,groups,"step",5)
+    @test length(short.prices)==1 && only(short.prices).key==()
     groups["e0"]="g0"
     @test T.current_member_permit(short,groups,"step",5)
+    @test !T.current_member_permit(short,groups,"step",5,Set(["g0"]))
     (;e,table)=observed()
     other=deepcopy(e)
     delete!(other.atoms["index"].rows,(4,4))

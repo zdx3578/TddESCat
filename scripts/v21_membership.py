@@ -206,12 +206,15 @@ class MembershipAudit:
         self.settled = set()
         self.first = {}
         self.last_order = 0
+        self.last_stage = None
         if self.enabled:
             require(not session.get("frozen") and session.get("confirmation_source_version") == 2,
                     "Missing strict confirmation contract")
             if public is not None:
                 with (public / "learning" / "execution.jsonl").open() as stream:
+                    last_record = None
                     for line in stream:
+                        last_record = line
                         if '"member_activity"' not in line and '"member_request"' not in line:
                             continue
                         entry = json.loads(line)
@@ -225,6 +228,9 @@ class MembershipAudit:
                             else:
                                 key = row["event"]
                             self.activity[key].append(row)
+
+                    if last_record is not None:
+                        self.last_stage = json.loads(last_record).get("stage")
 
     def valid_source(self, row):
         require(row["group"] and self.sources.get(row["event"]) == (row["group"], row["order"])

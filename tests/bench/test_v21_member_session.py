@@ -5,12 +5,34 @@ from pathlib import Path
 import tempfile
 
 from tests.bench.v21_join_replay import digest
+from tests.bench.v21_member_live import require_closed, trace_identity
 from scripts.v21_membership import (
     MembershipAudit, checked_estimate, inspect_use, price_diagnosis, stamped, verify_pair_costs, window_prices,
 )
 
 
 class MembershipTransaction(unittest.TestCase):
+    def test_commit_before_close_is_still_a_prefix(self):
+        contract = dict(member_observer_version=1, confirmation_source_version=2)
+        with tempfile.TemporaryDirectory() as tmp:
+            case = Path(tmp)
+            (case / "learning").mkdir()
+            log = case / "learning/execution.jsonl"
+            log.write_text('{"stage":"learning"}\n')
+            old = trace_identity(log)
+            stage = MembershipAudit(contract, case).last_stage
+            self.assertEqual(stage, "learning")
+            for mark in (stage, "failed", "cancelled", None):
+                with self.assertRaises(ValueError):
+                    require_closed(mark, old, old)
+            with log.open("a") as stream:
+                stream.write('{"stage":"closed"}\n')
+            end = trace_identity(log)
+            stage = MembershipAudit(contract, case).last_stage
+            require_closed(stage, end, end)
+            with self.assertRaises(ValueError):
+                require_closed(stage, old, end)
+
     def test_prior_prices_and_consumption_gaps(self):
         program = dict(fields=["indexed_input"], cells=[dict(key=[True], ns=17), dict(key=[False], ns=-2)])
         permit = dict(approved=[dict(key=[True], ns=9)])

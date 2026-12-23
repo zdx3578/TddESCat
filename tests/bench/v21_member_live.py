@@ -8,8 +8,20 @@ from scripts.v20_target_audit import require
 from scripts.v21_membership import MembershipAudit
 
 
+def trace_identity(path):
+    status = path.stat()
+    return status.st_dev, status.st_ino, status.st_size, status.st_mtime_ns
+
+
+def require_closed(stage, initial, current):
+    require(stage == "closed" and initial == current,
+            "Execution is still open or changed during verification, use --through for an explicit prefix")
+
+
 def live_report(public, through=None):
     session = json.loads((public / "learning/session.json").read_bytes())
+    log = public / "learning/execution.jsonl"
+    initial = trace_identity(log) if through is None else None
     ledger = MembershipAudit(session, public)
     require(ledger.enabled, "This capture predates membership transactions")
     game = json.loads((public / "arc-source.json").read_bytes())["game_id"]
@@ -40,6 +52,7 @@ def live_report(public, through=None):
         if not result["counts"]["eligible"]:
             result["entry_status"] = "no_truth_only_consumer_in_prefix"
     else:
+        require_closed(ledger.last_stage, initial, trace_identity(log))
         require(result["unused_activity"] == 0, "Unsettled observation outside the command chain")
     return dict(game=game, through=last, **result)
 

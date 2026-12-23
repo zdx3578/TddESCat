@@ -203,12 +203,26 @@ function member_challenge(program,rows)
         source=member_origins(rows),through=maximum(r.order for r in rows),stats)
 end
 
+# The checked tables remain the evidence. Project just their authorization
+# fields into immutable runtime values once, so a different number of
+# sources or cells never specializes the query on a new evidence record.
+struct MemberRoutePrice
+    key::Tuple{Vararg{Bool}}
+    predicted::Int
+    approved::Union{Nothing,Int}
+end
+
 # The only constructor takes both sets of independently collected samples.
 # A boolean, a handler definition or an unverified observer is insufficient.
 struct MemberPermit
     handler::VerifiedRowHandler
     program::NamedTuple
     approval::NamedTuple
+    key::Tuple{String,String}
+    through::Int
+    origins::Tuple{Vararg{Pair{String,String}}}
+    fields::Tuple{Vararg{String}}
+    prices::Tuple{Vararg{MemberRoutePrice}}
     function MemberPermit(handler::VerifiedRowHandler,training,validation;available=MEMBER_OBSERVATIONS,seeds=())
         found=discover_member_observer(training;available)
         found.status===:candidate || throw(ArgumentError("Unverified computation observer"))
@@ -222,30 +236,38 @@ struct MemberPermit
             all(s->all(r->r.event!=s.event && r.group!=s.group,(result.source...,program.source...)),roots) ||
             throw(ArgumentError("Handler source reused for observation"))
         code=(;observer=program.definition,result.source,result.through,result.approved,roots)
-        new(handler,program,(;code...,definition=semantic_hash(code)))
+        origins=Tuple(s.event=>s.group for group in (program.source,result.source,roots) for s in group)
+        prices=map(program.cells) do c
+            i=findfirst(s->s.key==c.key,result.approved)
+            MemberRoutePrice(c.key,c.ns,isnothing(i) ? nothing : result.approved[i].ns)
+        end
+        new(handler,program,(;code...,definition=semantic_hash(code)),(program.family,program.caller),
+            result.through,origins,program.fields,prices)
     end
 end
 
-function current_member_permit(permit,groups,event,order)
-    order>permit.approval.through || return false
+function current_member_permit(permit::MemberPermit,groups,event,order,invalid=nothing)
+    order>permit.through || return false
     origin=confirmation_group(groups,event)
     isnothing(origin) && return false
-    for source in (permit.program.source,permit.approval.source,permit.approval.roots), s in source
-        s.event!=event && origin!=s.group && confirmation_group(groups,s.event)==s.group || return false
+    !isnothing(invalid) && (event in invalid || origin in invalid) && return false
+    for (source,group) in permit.origins
+        source!=event && origin!=group && confirmation_group(groups,source)==group || return false
+        !isnothing(invalid) && (source in invalid || group in invalid) && return false
     end
     return true
 end
 
 function member_recommendation(permit,compiled,e,request,caller;family=member_family(compiled))
-    p=permit.program
-    p.caller==string(caller) && family==p.family ||
-        return (;choice=:incomparable,estimate_ns=nothing,values=())
-    values=member_fields(request,e,compiled,p.fields)
-    plan=member_prevision(p,values)
-    plan.choice===:demand || return (;plan...,values)
-    i=findfirst(s->s.key==values,permit.approval.approved)
-    isnothing(i) && return (;choice=:unverified,estimate_ns=nothing,values)
-    return (;choice=:demand,estimate_ns=permit.approval.approved[i].ns,values)
+    (family,string(caller))==permit.key || return (;choice=:incomparable,estimate_ns=nothing,values=())
+    values=member_fields(request,e,compiled,permit.fields)
+    for cell in permit.prices
+        cell.key===values || continue
+        cell.predicted>0 || return (;choice=:direct,estimate_ns=cell.predicted,values)
+        isnothing(cell.approved) && return (;choice=:unverified,estimate_ns=nothing,values)
+        return (;choice=:demand,estimate_ns=cell.approved,values)
+    end
+    return (;choice=:uncovered,estimate_ns=nothing,values)
 end
 
 # A scoped, task-owned table of physical realizations. It has no operation
@@ -284,26 +306,26 @@ function membership_window_open(active)
 end
 
 function routed_member_plan(service,compiled,e,request,caller)
-    direct(reason)=(;choice=reason,estimate_ns=nothing,values=(),permit=nothing)
+    direct(reason,family=nothing)=(;choice=reason,estimate_ns=nothing,values=(),permit=nothing,family)
     service.mode in (:baseline,:restored) && return direct(service.mode)
     e.scope.episode=="visible-frame" || return direct(:nonpublic)
     family=member_family(compiled)
     isnothing(family) && return direct(:unsupported)
     permit=get(service.permits,(family,string(caller)),nothing)
-    isnothing(permit) && return direct(:unpublished)
+    isnothing(permit) && return direct(:unpublished,family)
     order=service.order
+    invalid=nothing
     if !isnothing(service.learning)
         host=service.learning
         order=get(host.journal.frames,e.scope.frame_ref,0)
-        any(s->!valid_member_input(service,s.event,s.group),
-            Iterators.flatten((permit.program.source,permit.approval.source,permit.approval.roots))) &&
-            return direct(:expired)
-        e.scope.frame_ref in host.invalid && return direct(:expired)
-        only(host.journal.seed).witness in host.invalid && return direct(:expired)
+        invalid=host.invalid
+        seed=only(host.journal.seed)
+        (seed.witness in invalid || seed.program.definition in host.journal.withdrawn) &&
+            return direct(:expired,family)
     end
-    current_member_permit(permit,service.groups,e.scope.frame_ref,order) || return direct(:expired)
+    current_member_permit(permit,service.groups,e.scope.frame_ref,order,invalid) || return direct(:expired,family)
     advice=member_recommendation(permit,compiled,e,request,caller;family)
-    return (;advice...,permit)
+    return (;advice...,permit,family)
 end
 
 function serve_member_query(compiled,e,target,request,caller,start,authorized)
@@ -312,7 +334,7 @@ function serve_member_query(compiled,e,target,request,caller,start,authorized)
     permit=plan.permit
     use=plan.choice===:demand && service.mode===:combined
     observation_ns=Int(time_ns()-authorized)
-    comparison=prepare_member_comparison(service,compiled,e,target,caller,request)
+    comparison=prepare_member_comparison(service,compiled,e,target,caller,request,plan.family)
     execution_begin=time_ns()
     step=use ? relation_demand(compiled,e,permit.handler;pattern=(target,),version=service.order) : nothing
     if isnothing(step)

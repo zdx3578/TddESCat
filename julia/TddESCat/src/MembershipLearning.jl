@@ -200,7 +200,7 @@ function open_member_command!(entry,sequence)
     activate_member_methods!(service)
 end
 
-function member_proposal_source(service,compiled,e,target,caller,request)
+function member_proposal_source(service,compiled,e,target,caller,request,family)
     host=service.learning
     journal=host.journal
     isempty(journal.active) && return nothing
@@ -212,7 +212,6 @@ function member_proposal_source(service,compiled,e,target,caller,request)
         charge_member!(service,"no_source")
         return nothing
     end
-    family=member_family(compiled)
     isnothing(family) && (charge_member!(service,"unsupported");return nothing)
     id=member_series_id(family,caller)
     seed=isempty(journal.seed)
@@ -255,11 +254,11 @@ function member_seed_example(input,answer)
     return (;kind="seed",input,answer.witness,sample)
 end
 
-function prepare_member_comparison(service,compiled,e,target,caller,request)
+function prepare_member_comparison(service,compiled,e,target,caller,request,family)
     isnothing(service.learning) && return nothing
     host=service.learning
     start=time_ns()
-    input=member_proposal_source(service,compiled,e,target,caller,request)
+    input=member_proposal_source(service,compiled,e,target,caller,request,family)
     charge_member!(service,"screen_ns",Int(time_ns()-start))
     isnothing(input) && return nothing
     input.phase=="seed" && return (;input,pair=nothing)
@@ -660,9 +659,8 @@ function check_member_dispatch!(state,record,sequence,before)
         permit=only(p for p in values(service.permits) if p.approval.definition==use.approval)
         permit.program.caller==use.consumer && permit.program.definition==use.observer &&
             permit.handler.program.definition==use.definition &&
-            current_member_permit(permit,service.groups,use.event,get(journal.frames,use.event,0)) &&
-            all(s->valid_member_input(service,s.event,s.group),
-                (permit.program.source...,permit.approval.source...,permit.approval.roots...)) &&
+            current_member_permit(permit,service.groups,use.event,get(journal.frames,use.event,0),
+                service.learning.invalid) &&
             only(journal.seed).witness ∉ service.learning.invalid && use.definition ∉ journal.withdrawn ||
             error("Withdrawn membership method")
     end
