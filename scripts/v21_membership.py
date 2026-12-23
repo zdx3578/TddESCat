@@ -4,6 +4,7 @@ import json
 
 from scripts.v20_target_audit import require
 from scripts.v21_cardinality import CardinalityAudit
+from scripts.v21_component_keys import ComponentKeyAudit, paid_charge
 from scripts.v21_membership_refinement import (
     RevisionOutcomes, check_input_header, permitted, project, revision, revision_cause,
 )
@@ -149,7 +150,7 @@ def window_prices(commands, counts, pairs):
         state = "direct_only"
     else:
         state = "priced_selection"
-    paid = sum(counts[k] for k in ("screen_ns", "activation_ns", "comparison_ns", "settlement_ns"))
+    paid = paid_charge(counts)
     require(sum(p["saving_ns"] for p in selected) == counts["local_difference_ns"]
             and len(pairs) == counts["audited"] and len(selected) <= counts["route_demand"],
             "Independent prices detached from consumption")
@@ -202,6 +203,7 @@ class MembershipAudit:
                 self.revision == self.review == checkpoint == self.cost_version == 1), "Unknown observer revision")
         self.public = public
         self.profile = CardinalityAudit(session, public)
+        self.component = ComponentKeyAudit(session, public, self.revision)
         self.revisions = RevisionOutcomes()
         self.header_cache = {}
         self.sources = {}
@@ -441,6 +443,15 @@ class MembershipAudit:
         pairs = [r for r in activity if r["kind"] == "comparison"]
         require(len(pairs) == len(d["trials"]) == c["paid_pairs"] - c["unsupported_cut"],
                 "Comparison omitted or counted twice")
+        accounting = self.component.check(d, pairs)
+        point.update(accounting)
+        if self.component.enabled and prefix is not None:
+            prior = self.component.check(decision, pairs[:len(decision["trials"])])
+            for name in ("component_issued", "component_served_calls", "component_trial_calls",
+                         "component_served_inclusions", "component_trial_inclusions", "component_issue_ns"):
+                point["review_"+name] += c[name] - decision["counters"].get(name, 0)
+            for name, amount in accounting.items():
+                point["review_"+name] += amount - prior[name]
         if self.cost_version or any("cost" in p for p in pairs):
             measured = Counter()
             for entry, trial in zip(pairs, d["trials"], strict=True):
@@ -502,7 +513,8 @@ class MembershipAudit:
         require(sum(r["kind"] == "generation" for r in activity) == charge.get("generated", 0)
                 and sum(r["kind"] == "admission" for r in activity) == charge.get("admitted", 0)
                 and len(retirements) == charge.get("retired", 0), "Uncharged membership change")
-        for k in ("eligible", "route_demand", "generated", "admitted", "retired", "paid_pairs"):
+        for k in ("eligible", "route_demand", "generated", "admitted", "retired", "paid_pairs",
+                  "component_issued", "component_trial_inclusions", "component_served_inclusions"):
             if charge.get(k):
                 self.first.setdefault(k, seq)
         point.update(charge)
@@ -529,8 +541,7 @@ class MembershipAudit:
         status = ("adopted" if total["route_demand"] else "admitted_without_use" if total["admitted"] else
                   "unapproved" if total["generated"] else "no_training_source" if total["eligible"] else
                   "no_truth_only_consumer" if self.requests["member_request"] else "no_request_recorded")
-        costs = sum(total[k] for k in ("screen_ns", "activation_ns", "comparison_ns", "settlement_ns",
-                                       "profile_screen_ns"))
+        costs = paid_charge(total)
         profile = dict(cardinality_events=self.profile.events) if self.profile.enabled else {}
         if self.revision:
             profile["observer_revisions"] = self.revisions.summary()

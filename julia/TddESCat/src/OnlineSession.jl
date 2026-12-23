@@ -1964,7 +1964,7 @@ const DISPATCH_SELECTORS=(
     "source_capability_version","origin_derivations_version","paid_check_version","count_expression_reads_version",
     "spatial_replication_version","control_object_proof_version","history_input_carrier_version",
     "history_projection_version","receipt_endpoint_reuse_version","dispatch_registration_version","dispatch_inventory_version","metered_motion_version",
-    "goal_probability_version","motion_experiment_version","source_route_version","phase_route_version","join_pair_version","effect_transport_version","read_generation_version","information_route_version","policy_evidence_version","regulation_experiment_version")
+    "goal_probability_version","motion_experiment_version","source_route_version","phase_route_version","join_pair_version","component_key_version","effect_transport_version","read_generation_version","information_route_version","policy_evidence_version","regulation_experiment_version")
 const LEARNING_SELECTORS=("exact_response_version","receipt_guard_version","motion_application_version","motion_priority_version","unclaimed_version","phase_partition_version","recursive_discovery_version","control_components_version",
     "coverage_predecessor_version","action_domain_coverage_version","family_audit_version")
 
@@ -2224,6 +2224,7 @@ function with_session_learning(f,session_contract,frozen;capture=nothing)
     role_memo=!frozen && get(session_contract,"recursive_discovery_version",0)>=6 ? RoleCoverMemory() : nothing
     return Base.ScopedValues.with(f,OPERATION_RECEIPTS=>capture,REVALIDATE_TYPED_OUTPUT_HEAD=>revalidate_output_head,
                                   JOIN_PAIR_PROTOCOL=>join_pair_protocol(session_contract),
+                                  COMPONENT_KEY_PROOFS=>component_key_protocol(session_contract,frozen),
                                   NUMERIC_GUARD_COVER=>(numeric_guard_version==1),
                                   COUNT_EXPRESSION_READS=>(count_version==1),
                                   COUNT_SINGLETON_SOURCES=>(source_version==1),

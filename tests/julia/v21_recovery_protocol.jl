@@ -88,6 +88,18 @@ using Test,TddESCat
             live=T.cognitive_run_record(ext,(;generator=1,
                 membership=T.member_journal(;review=1,revision=1,cardinality=1)),nothing,nothing,nothing)
             @test T.checked_recovery_protocol(scalar,live,false)==ext
+            covered=merge(scalar,Dict("component_key_version"=>1))
+            contract=T.cognitive_run_protocol(covered,false)
+            bound=T.cognitive_run_record(contract,(;generator=1,
+                membership=T.member_journal(;review=1,revision=1,cardinality=1)),nothing,nothing,nothing)
+            @test T.checked_recovery_protocol(covered,bound,false)==contract
+            @test_throws ErrorException T.checked_recovery_protocol(covered,live,false)
+            @test_throws ErrorException T.checked_recovery_protocol(scalar,bound,false)
+            @test_throws ErrorException T.component_key_protocol(covered,true)
+            @test_throws ErrorException T.component_key_protocol(merge(covered,Dict("member_revision_version"=>0)),false)
+            for wrong in (true,false,nothing,2,-1,1.0)
+                @test_throws ErrorException T.component_key_protocol(merge(covered,Dict("component_key_version"=>wrong)),false)
+            end
             @test_throws ErrorException T.checked_recovery_protocol(revision,live,false)
             @test_throws ErrorException T.checked_recovery_protocol(scalar,fresh,false)
             @test_throws ErrorException T.cognitive_run_protocol(merge(scalar,Dict("member_revision_version"=>0)),false)

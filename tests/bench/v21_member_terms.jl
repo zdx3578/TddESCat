@@ -145,10 +145,11 @@ function term_report(public,output)
     version=MT.join_pair_protocol(session)
     Base.cumulative_compile_timing(true)
     try
-        trial=@timed Base.ScopedValues.with(MT.JOIN_PAIR_PROTOCOL=>version) do
+        enabled=MT.component_key_protocol(session,session["frozen"])
+        trial=@timed Base.ScopedValues.with(MT.JOIN_PAIR_PROTOCOL=>version,MT.COMPONENT_KEY_PROOFS=>enabled) do
             measure_member_terms(public)
         end
-        MT.atomic_json(output,(;version,trial.value...,ns=MT.compression_ns(trial),trial.bytes,
+        MT.atomic_json(output,(;version,component_key_version=Int(enabled),trial.value...,ns=MT.compression_ns(trial),trial.bytes,
             compile_ns=MT.member_compile_ns(trial)))
     finally
         Base.cumulative_compile_timing(false)

@@ -86,6 +86,38 @@ function charge_member!(service,name,n=1)
     end
 end
 
+# A source proof is useful only after a row handler exists. The live
+# journal can acquire it strictly inside an unsealed measurement window.
+# Read-only semantic comparisons without a router only keep the local fact.
+function issue_component_keys!(e,edges,colors)
+    service=MEMBER_ROUTER[]
+    isnothing(service) && return remember_component_keys!(e,edges,colors)
+    membership_route_live() || return false
+    isnothing(service.learning) && return remember_component_keys!(e,edges,colors)
+    isempty(service.learning.handlers) && return false
+    begin_ns=time_ns()
+    issued=remember_component_keys!(e,edges,colors)
+    charge_member!(service,issued ? "component_issued" : "component_no_epoch")
+    charge_member!(service,"component_issue_ns",Int(time_ns()-begin_ns))
+    return issued
+end
+
+# Distinguish a cheap probe from a result actually used by the solver.
+# Keep the paid domain/key work even when no inclusion can be justified.
+function count_member_keys!(service,work,live)
+    isnothing(work) && return nothing
+    counts=get(work,:counts,nothing)
+    isnothing(counts) && return nothing
+    prefix=live ? "component_served_" : "component_trial_"
+    charge_member!(service,prefix*"calls")
+    for field in (:inclusions,:domain_rows,:key_rows,:rechecks,:open)
+        n=get(counts,field,0)
+        n>0 && charge_member!(service,prefix*string(field),n)
+    end
+    live || return nothing
+    return (;ordinal=service.learning.counters["component_served_calls"],counts)
+end
+
 function member_trace!(service,row)
     isnothing(ACTIVE_EXECUTION[]) && return
     push!(service.learning.traces,row)
@@ -321,6 +353,7 @@ function prepare_member_comparison(service,compiled,e,target,caller,request,fami
         empty!(service.permits)
         error("Membership interpreter disagrees with reference")
     end
+    COMPONENT_KEY_PROOFS[] && count_member_keys!(service,trial.pull.work.handler,false)
     trial.row.features==input.fields || error("Frozen membership inputs changed")
     return (;input,pair=trial,ns=compression_ns(timed),bytes=timed.bytes,cost)
 end
@@ -336,12 +369,15 @@ function record_member_delivery!(service,item,answer,route,work,e,target,request
     charge_member!(service,"observation_ns",work.observation_ns)
     charge_member!(service,"execution_ns",work.execution_ns)
     event=e.scope.frame_ref
+    grant=COMPONENT_KEY_PROOFS[] ? count_member_keys!(service,work.physical,true) : nothing
     key=(work.consumer,work.choice,string(route),work.approval,route===:demand ? event : nothing)
+    isnothing(grant) || (key=(key,grant.ordinal))
     get!(host.first,key) do
-        (;event,group=confirmation_group(service.groups,event),target,scope=Tuple(scope_identity(e.scope)),
+        use=(;event,group=confirmation_group(service.groups,event),target,scope=Tuple(scope_identity(e.scope)),
             term=first(request.site.args),work.consumer,work.choice,route=string(route),work.definition,work.observer,work.approval,
             work.values,work.estimate_ns,work.observation_ns,work.execution_ns,observed=string(answer.verdict),
             proof=answer.witness,first=isnothing(work.physical) ? nothing : work.physical.first)
+        isnothing(grant) ? use : (;use...,component=(;grant...,rights=Tuple(request.context.rights)))
     end
     isnothing(item) && return
     input=item.input

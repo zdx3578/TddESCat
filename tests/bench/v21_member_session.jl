@@ -2,7 +2,7 @@
 # Source commands and confirmation groups come from unmodified public files.
 include("v21_member_transfer.jl")
 
-function session_guard(queries,input,previous,service)
+function session_guard(queries,input,previous,service;count=false)
     frame=last(previous.observation.frames)
     ref=previous.event["event_id"]
     ref==input.before || error("Mismatched pre-action frame")
@@ -13,7 +13,7 @@ function session_guard(queries,input,previous,service)
     pigment=first(filter(!=(color),[palette...,-1]))
     pigment<0 && (pigment=color)
     roles=[T.effect_role((;family=:selection,basis=shape))]
-    query=get!(()->guarded_path(pigment),queries,pigment)
+    query=get!(()->guarded_path(pigment;count),queries,pigment)
     observed=T.observed_relation_context(frame,only(roles).binding,ref)
     target=observed.subjects[4]
     offers=NamedTuple[]
@@ -21,13 +21,13 @@ function session_guard(queries,input,previous,service)
         cost=@timed begin
             hot && T.evaluate_prepared_relation(query.compiled,observed.context,:observation)
         end
-        result=transfer_arm(query,roles,frame,ref,observed,service)
+        result=transfer_arm(query,roles,frame,ref,observed,service;keep_order=count)
         push!(offers,(;hot,result,preparation_ns=T.compression_ns(cost),cost.bytes))
     end
     return (;target,pigment,scope=T.scope_identity(observed.context.scope),offers)
 end
 
-function member_session(public,trace;review=false,revision=0)
+function member_session(public,trace;review=false,revision=0,count=false)
     game=pinned_source(public)
     groups=Dict{String,Union{Nothing,String}}()
     invalid=Set{String}()
@@ -42,7 +42,7 @@ function member_session(public,trace;review=false,revision=0)
         Base.ScopedValues.with(T.MEMBER_ROUTER=>service) do
             journal=T.bind_member_journal!(groups,invalid)
             T.open_member_command!(previous,input.sequence)
-            timed=@timed review ? nothing : session_guard(queries,input,previous,service)
+            timed=@timed review && !count ? nothing : session_guard(queries,input,previous,service;count)
             decision=Dict{String,Any}("before_ref"=>ref)
             T.record_member_decision!(decision)
             T.check_member_dispatch!((;membership=journal),decision,input.sequence,ref)
@@ -63,10 +63,16 @@ function member_session(public,trace;review=false,revision=0)
                 if review
                     ticket=Dict{String,Any}("member_observer"=>proposal.decision)
                     event["action"]["id"] in 1:6 || error("Isolated input needs a separate task")
-                    timed=@timed T.with_member_review(state,event,ticket) do
-                        session_guard(queries,proposal,previous,service)
+                    if count
+                        # Price the exact-count query before opening the new
+                        # receipt. The review must add no new observations.
+                        T.with_member_review(()->nothing,state,event,ticket)
+                    else
+                        timed=@timed T.with_member_review(state,event,ticket) do
+                            session_guard(queries,proposal,previous,service)
+                        end
+                        proposal=merge(proposal,(;query=timed.value,preparation_ns=T.compression_ns(timed),timed.bytes))
                     end
-                    proposal=merge(proposal,(;query=timed.value,preparation_ns=T.compression_ns(timed),timed.bytes))
                 end
                 T.close_member_command!(state,event)
                 T.drain_member_trace!()
@@ -91,10 +97,11 @@ function member_session(public,trace;review=false,revision=0)
         previous=current
     end
     isempty(results) && error("No original commands")
-    return (;game,results,service.learning.journal.totals,counts=copy(trace.counters),review=Int(review),revision)
+    data=(;game,results,service.learning.journal.totals,counts=copy(trace.counters),review=Int(review),revision)
+    return count ? (;data...,exact_count=1,component_key_version=Int(T.COMPONENT_KEY_PROOFS[])) : data
 end
 
-function member_sessions(out,paths;review=false,revision=0)
+function member_sessions(out,paths;review=false,revision=0,count=false)
     ispath(out) && error("Output exists")
     Base.cumulative_compile_timing(true)
     results=NamedTuple[]
@@ -102,7 +109,7 @@ function member_sessions(out,paths;review=false,revision=0)
         mktempdir() do dir
             trace=T.ExecutionTrace(T.RunStore(dir))
             cost=@timed Base.ScopedValues.with(T.ACTIVE_EXECUTION=>trace) do
-                member_session(public,trace;review,revision)
+                member_session(public,trace;review,revision,count)
             end
             push!(results,(;cost.value...,ns=T.compression_ns(cost),cost.bytes,compile_ns=round(Int,cost.compile_time*1e9)))
         end
@@ -113,9 +120,11 @@ end
 if abspath(PROGRAM_FILE)==abspath(@__FILE__)
     indexed=first(ARGS)=="--indexed"
     indexed && popfirst!(ARGS)
-    review=first(ARGS) in ("--review","--revision")
-    revision=first(ARGS)=="--revision" ? T.MEMBER_REVISION_VERSION : 0
-    Base.ScopedValues.with(T.JOIN_PAIR_PROTOCOL=>(indexed ? T.INDEXED_PAIR_VERSION : 2)) do
-        member_sessions(ARGS[1+review],ARGS[2+review:end];review,revision)
+    count=first(ARGS) in ("--count","--count-with-keys")
+    review=count || first(ARGS) in ("--review","--revision")
+    revision=count || first(ARGS)=="--revision" ? T.MEMBER_REVISION_VERSION : 0
+    Base.ScopedValues.with(T.JOIN_PAIR_PROTOCOL=>(indexed ? T.INDEXED_PAIR_VERSION : 2),
+                           T.COMPONENT_KEY_PROOFS=>(first(ARGS)=="--count-with-keys")) do
+        member_sessions(ARGS[1+review],ARGS[2+review:end];review,revision,count)
     end
 end

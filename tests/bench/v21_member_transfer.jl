@@ -27,10 +27,11 @@ function restored_observer(ledger,learned)
     return (;permit,groups,clock=maximum(r["order"] for r in report["events"]))
 end
 
-function guarded_path(pigment)
+function guarded_path(pigment;count=false)
     signature=Dict{String,Any}("schema_version"=>3,"signature_id"=>"bound-condition",
         "sorts"=>Dict{String,Any}[],"operators"=>Dict{String,Any}[])
-    query=T.path_condition!(signature,4,pigment,2)
+    query=count ? T.relation_condition!(signature,4,pigment;neighbor_count=1) :
+        T.path_condition!(signature,4,pigment,2)
     program=T.render_term(query.term)
     compiled=T.prepare_relation_query(program,signature;slots=["SceneBefore"])
     entry=T.relation_definition(compiled)
@@ -41,10 +42,11 @@ function guarded_path(pigment)
     return (;compiled,predicate)
 end
 
-function transfer_arm(query,roles,frame,ref,snapshot,service)
+function transfer_arm(query,roles,frame,ref,snapshot,service;keep_order=false)
     source=T.GuardQueryFrame(ref,frame)
     key=T.semantic_hash(T.relation_binding_identity(only(roles).binding))
-    source.bindings[key]=deepcopy(snapshot)
+    source.bindings[key]=keep_order ?
+        merge(snapshot,(;context=T.member_reference_clone(snapshot.context))) : deepcopy(snapshot)
     records=NamedTuple[]
     result=@timed Base.ScopedValues.with(T.MEMBER_ROUTER=>service,T.RELATION_REQUEST_TRACE=>records) do
         T.effect_condition_value(query.predicate,roles,1,frame,(),nothing,nothing,source)

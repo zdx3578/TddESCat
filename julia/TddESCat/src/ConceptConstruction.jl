@@ -1252,7 +1252,7 @@ function observed_relation_context(frame,binding,event; slot=0,episode="visible-
         # map. Extra domain/group subjects do not share this construction.
         if COMPONENT_KEY_PROOFS[] && binding isa MotionBinding && isnothing(binding.grouping) &&
                 episode=="visible-frame" && slot==0
-            remember_component_keys!(context,edges,colors)
+            issue_component_keys!(context,edges,colors)
         end
         observe_relation!(context,"member-" * string(connectivity),[BEFORE_ROLE_COLUMN,BEFORE_ROLE_COLUMN],
             get(support,:membership,Tuple{String,String}[]);event_reads=[event],domain_complete=!isnothing(support.subject))

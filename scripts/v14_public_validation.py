@@ -13558,6 +13558,10 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
     join_pair_version = closure_session.get("join_pair_version", 0)
     if type(join_pair_version) is not int or join_pair_version not in (0, 3):
         raise ValueError("Unknown exact join protocol")
+    component_key_version = closure_session.get("component_key_version", 0)
+    if (type(component_key_version) is not int or component_key_version not in (0, 1)
+            or component_key_version and (closure_session.get("frozen") or closure_session.get("member_revision_version") != 1)):
+        raise ValueError("Unknown component inclusion protocol")
     phase_route_version = closure_session.get("phase_route_version", 0)
     if (type(phase_route_version) is not int or phase_route_version not in (0, 1)
             or phase_route_version and (not source_route_version or closure_session.get("effect_invention_version") != 1)):
@@ -13792,6 +13796,9 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
             if (type(decision.get("join_pair_version", 0)) is not int
                     or decision.get("join_pair_version", 0) != join_pair_version):
                 raise ValueError("Decision changed the exact join protocol")
+            if (type(decision.get("component_key_version", 0)) is not int
+                    or decision.get("component_key_version", 0) != component_key_version):
+                raise ValueError("Decision changed the component inclusion protocol")
             if (type(decision.get("phase_route_version", 0)) is not int
                     or decision.get("phase_route_version", 0) != phase_route_version):
                 raise ValueError("Unregistered generated relation comparison")

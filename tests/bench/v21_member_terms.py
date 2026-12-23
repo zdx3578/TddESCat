@@ -150,7 +150,10 @@ def verify_physical(artifact, seen):
 
 def verify(public, artifact):
     report = live_report(public)
-    version = json.loads((public / "learning/session.json").read_bytes()).get("join_pair_version") or 2
+    session = json.loads((public / "learning/session.json").read_bytes())
+    version = session.get("join_pair_version") or 2
+    proof = artifact.get("component_key_version", 0)
+    require(type(proof) is int and proof == session.get("component_key_version", 0), "Changed count protocol")
     require(type(artifact["version"]) is int and artifact["version"] == version, "Changed physical protocol")
     with (public / "learning/execution.jsonl").open() as stream:
         rows = [r for line in stream if '"member_activity"' in line

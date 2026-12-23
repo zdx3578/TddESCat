@@ -56,7 +56,17 @@ end
 # A host fact about two tables produced by one component construction.
 # It is not inferred from atom names, coincident values or an old answer.
 # Record only these two immutable table identities and their mutation ages.
+const COMPONENT_KEY_VERSION=1
 const COMPONENT_KEY_PROOFS=Base.ScopedValues.ScopedValue(false)
+
+function component_key_protocol(session,frozen)
+    version=get(session,"component_key_version",0)
+    version===0 && return false
+    version===COMPONENT_KEY_VERSION && !frozen && get(session,"member_revision_version",0)===1 ||
+        error("Unsupported component inclusion contract")
+    return true
+end
+
 struct ComponentKeyProof
     edges::RelationTable
     colors::RelationTable
@@ -66,12 +76,12 @@ end
 
 function remember_component_keys!(e,edges,colors)
     ages=pull_epoch(edges.rows),pull_epoch(colors.rows)
-    any(isnothing,ages) && return
+    any(isnothing,ages) && return false
     store=get!(e.count_workspace,:component_keys) do
         (;facts=ComponentKeyProof[])
     end
     push!(store.facts,ComponentKeyProof(edges,colors,ages...))
-    return nothing
+    return true
 end
 
 function project_component_keys!(probe,e)

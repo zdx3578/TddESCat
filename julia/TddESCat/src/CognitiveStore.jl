@@ -1491,6 +1491,8 @@ function verify_cognitive_decision(store,ticket;verify_storage=false)
                 error("Proposal counterfactual protocol changed after dispatch")
             get(record,"join_pair_version",0)===get(ticket.decision_record,"join_pair_version",0) ||
                 error("Join routing changed after dispatch")
+            get(record,"component_key_version",0)===get(ticket.decision_record,"component_key_version",0) ||
+                error("Component inclusion changed after dispatch")
             get(record,"effect_transport_version",0)===get(ticket.decision_record,"effect_transport_version",0) ||
                 error("Effect transport changed after dispatch")
             get(record,"read_generation_version",0)===get(ticket.decision_record,"read_generation_version",0) ||
@@ -1654,6 +1656,7 @@ function cognitive_run_protocol(session,frozen)
     reader>0 && (fields=merge(fields,(cover_reader_version=reader,)))
     pair_method=join_pair_protocol(session)
     pair_method==2 || (fields=merge(fields,(join_pair_version=pair_method,)))
+    component_key_protocol(session,frozen) && (fields=merge(fields,(component_key_version=COMPONENT_KEY_VERSION,)))
     transport=get(session,"effect_transport_version",0)
     transport===0 || ((transport===1 || transport===EFFECT_TRANSPORT_VERSION) && !frozen &&
         confirmation===CONFIRMATION_SOURCE_VERSION && get(session,"effect_invention_version",0)===EFFECT_CONSTRUCTION_VERSION) ||
@@ -1755,6 +1758,8 @@ function checked_recovery_protocol(session,run,frozen)
     journal=get(run.state,:read_generation,nothing)
     get(run,:join_pair_version,0)===get(expected,:join_pair_version,0) ||
         error("Changed binary join checkpoint")
+    get(run,:component_key_version,0)===get(expected,:component_key_version,0) ||
+        error("Changed component inclusion checkpoint")
     get(run,:effect_transport_version,0)===get(expected,:effect_transport_version,0) ||
         error("Changed effect transport checkpoint")
     get(run,:read_generation_version,0)===get(expected,:read_generation_version,0)===
@@ -1896,6 +1901,8 @@ function recover_session_watermarks!(store,sources,config,session,frozen)
                 error("Missing proposal comparison ticket")
             get(record,"join_pair_version",0)===get(protocol,:join_pair_version,0) ||
                 error("Missing binary join ticket")
+            get(record,"component_key_version",0)===get(protocol,:component_key_version,0) ||
+                error("Missing component inclusion ticket")
             get(record,"effect_transport_version",0)===get(protocol,:effect_transport_version,0) ||
                 error("Missing effect transport ticket")
             get(record,"read_generation_version",0)===get(protocol,:read_generation_version,0) ||
