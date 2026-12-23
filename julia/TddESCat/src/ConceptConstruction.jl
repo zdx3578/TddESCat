@@ -2599,7 +2599,7 @@ function construct_relation(examples;index=AssociationIndex(),registered=false,o
         # only after every source and the accepted definition have been read.
         compiled=prepare_relation_query(term,signature;slots=["SceneBefore"])
         judged=judge_guard!(generation,proposal,recalled,labelled) do
-            [relation_truth(compiled,observed,connectivity) for observed in contexts]
+            judge_member_contexts(compiled,contexts,connectivity,recalled,labelled)
         end
         all(i->judged[i].verdict==recalled[i].verdict,labelled) || return
         entry = relation_definition(compiled)

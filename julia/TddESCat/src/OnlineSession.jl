@@ -224,7 +224,7 @@ function receipt_dispatch_inputs(record, content, before, prediction, choice)
                  "history_prediction", "context_coverage", "click_binding_domain", "public_relation_task", "adopted_proofs",
                  "control_experiment_sources", "effect_choice_rechecks", "effect_control_alternatives",
                  "effect_control_primary", "window_preservation", "window_construction_request", "visual_preparation", "construction_use_lineage", "scoped_uses", "scoped_history",
-                 "abstract_query_obligations", "discovery_obligations", "discovery_offers", "query_batch", "receipt_dimensions", "action_effect_task", "effect_invention", "response_operator", "timing_effects", "timing_experiment", "operator_judgment", "regulation_research", "observation_forecast", "member_forecast", "frontier_forecast", "exact_response", "motion_priority", "isolated_probe")
+                 "abstract_query_obligations", "discovery_obligations", "discovery_offers", "query_batch", "receipt_dimensions", "action_effect_task", "effect_invention", "member_observer", "response_operator", "timing_effects", "timing_experiment", "operator_judgment", "regulation_research", "observation_forecast", "member_forecast", "frontier_forecast", "exact_response", "motion_priority", "isolated_probe")
     compact = content isa AbstractString
     chosen=(;choice.action,choice.source,choice.question,choice.control)
     hasproperty(choice,:receipt_goal) && (chosen=merge(chosen,(;choice.receipt_goal)))
@@ -1715,6 +1715,7 @@ function resume_intervention_writes!(store,before,resulting,state,work;commit,li
         rethrow()
     end
     Base.ScopedValues.with(GENERATOR_SETTLEMENT=>(work.frozen ? nothing : event["event_id"])) do
+        work.frozen || close_member_command!(state,event)
         commit(resulting,state,nothing)
     end
     return nothing
@@ -2044,11 +2045,13 @@ function raw_cognitive_experiment(rec,entry,state,coordinates,ready_at;session_c
     end
     goal_recheck=public_goal_recheck(state.goal_pending,"interleaved_public_observation",ar.choice,before)
     isnothing(goal_recheck) || (record["public_goal_recheck"]=goal_recheck)
+    record_member_decision!(record;tentative=true)
     bytes=JSON.json(Vector{UInt8},record)
     push!(bytes,0x0a)
     receipt=receipt_dispatch_inputs(record,content_hash(bytes),before,prediction,ar.choice)
     cognitive_independence=independent_action_scope(entry,state.intervention_closure,record,receipt,ar.choice,contracts)
     isnothing(cognitive_independence) && return nothing
+    seal_member_decision!(record)
     atomic_write(store_path(rec.store,"decisions",id * ".json"),bytes)
     omitted=(;(name=>nothing for name in (:program_attempt,:relation_policy,:certified_repeat,
         :comparison,:intervention,:spatial_choice,:visual_ticket,:relation_proposal,:policy_gap,:projected,
@@ -2116,6 +2119,7 @@ end
 function dispatch_cognitive_action!(rec,entry,state,ticket,prediction,config,responses,backends;
                                     frozen::Bool,commit)
     action=ticket.item.action
+    check_member_dispatch!(state,ticket.decision_record,rec.next_sequence,entry.event["event_id"])
     if hasproperty(ticket,:dispatch_scope)
         gate=ticket.dispatch_scope
         gate.before==rec.before_ref==entry.event["event_id"] && gate.command==action_key(action) &&
@@ -2232,7 +2236,9 @@ function run_online!(rec, entry, config, repo_root; knowledge=OnlineKnowledge(),
     session_contract=isfile(session_path) ? read_json(session_path) : Dict{String,Any}()
     return with_session_learning(session_contract,frozen;capture) do
         with_library_writer(rec.store) do
-            run_online_recorded!(rec,entry,config,repo_root;session_contract,knowledge,frozen,visual_state,backends,restored)
+            with_member_router(session_contract,frozen,restored) do
+                run_online_recorded!(rec,entry,config,repo_root;session_contract,knowledge,frozen,visual_state,backends,restored)
+            end
         end
     end
 end

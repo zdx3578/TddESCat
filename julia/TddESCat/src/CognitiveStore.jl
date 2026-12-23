@@ -1465,6 +1465,8 @@ function verify_cognitive_decision(store,ticket;verify_storage=false)
             record=read_json(path)
             check_scoped_dispatch(record,ticket.decision_record)
             check_motion_ticket(record,ticket)
+            get(record,"member_observer",nothing)==parse_json(JSON.json(get(ticket.decision_record,"member_observer",nothing))) ||
+                error("Changed original membership receipt")
             haskey(record,"action_effect_task")==haskey(ticket.decision_record,"action_effect_task") &&
                 get(record,"action_effect_task",nothing)==parse_json(JSON.json(get(ticket.decision_record,"action_effect_task",nothing))) ||
                 error("Changed frozen phase effect task")
@@ -1637,6 +1639,10 @@ function cognitive_run_protocol(session,frozen)
     reader===0 || (reader===COVER_READER_VERSION && get(session,"generator_lineage_version",0)===GENERATOR_LINEAGE_VERSION &&
         get(session,"recursive_discovery_version",0)===7) || error("Unknown cover reader protocol")
     reader>0 && (fields=merge(fields,(cover_reader_version=reader,)))
+    membership=get(session,"member_observer_version",0)
+    membership===0 || (!frozen && membership===MEMBER_OBSERVER_VERSION &&
+        confirmation===CONFIRMATION_SOURCE_VERSION) || error("Unknown membership observation protocol")
+    membership===0 || (fields=merge(fields,(member_observer_version=membership,)))
     if haskey(session,"effect_invention_version")
         version=session["effect_invention_version"]
         version===EFFECT_CONSTRUCTION_VERSION && haskey(session,"action_effect_task_version") ||
@@ -1701,6 +1707,9 @@ function checked_recovery_protocol(session,run,frozen)
     get(run,:motion_priority_version,0)===get(expected,:motion_priority_version,0) &&
         get(run,:withhold_motion_priority_sequence,nothing)===get(expected,:withhold_motion_priority_sequence,nothing) ||
         error("Missing or changed motion priority protocol")
+    get(run,:member_observer_version,0)===get(expected,:member_observer_version,0) &&
+        (isnothing(get(run.state,:membership,nothing)) ? 0 : run.state.membership.version)===
+            get(expected,:member_observer_version,0) || error("Missing or changed membership observation protocol")
     get(run,:effect_invention_version,0)===get(expected,:effect_invention_version,0) ||
         error("Missing or changed phase relation contract")
     get(run,:action_effect_task_version,0)===get(expected,:action_effect_task_version,0) ||
@@ -1789,6 +1798,7 @@ function recover_session_watermarks!(store,sources,config,session,frozen)
                 error("Missing payment ticket")
             get(record,"scoped_use_version",0)==protocol.scoped_use_version || error("Missing scoped ticket")
             check_effect_task_ticket(record,protocol)
+            check_member_ticket(record,protocol)
             haskey(record,"effect_invention")==haskey(protocol,:effect_invention_version) ||
                 error("Lost generated effect binding")
             haskey(record,"timing_effects")==(

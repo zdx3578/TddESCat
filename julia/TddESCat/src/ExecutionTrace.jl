@@ -195,6 +195,8 @@ function execution_stage!(stage,rec=nothing;sample=false)
         row=(;t.generation,t.command,t.before,t.sequence,stage,monotonic_ns=now,previous_ns,t.counters,calls,
             settlement_version=1,reuse_version=1,
             reuse=Dict(name=>reuse_summary(work) for (name,work) in t.reuse))
+        membership=drain_member_trace!()
+        isnothing(membership) || (row=merge(row,(;member_activity=membership,)))
         sample && (row=merge(row,(;program_sample=(;start_ns=t.program.start,elapsed_ns=now-t.program.start))))
         if !isnothing(t.settlement)
             clock=t.settlement

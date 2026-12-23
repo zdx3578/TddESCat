@@ -93,6 +93,8 @@ function resume_session(config,public_dir)
             error("Cannot change a motion grant exclusion on resume")
         get(session,"withdraw_click_sequence",nothing)===get(config.execution,"withdraw_click_sequence",nothing) ||
             error("Cannot change the click-domain intervention on resume")
+        get(session,"member_observer_version",0)===(session["frozen"] ? 0 : TddESCat.MEMBER_OBSERVER_VERSION) ||
+            error("Cannot change membership observation on resume")
         get(session,"effect_invention_version",nothing)===TddESCat.EFFECT_CONSTRUCTION_VERSION ||
             error("Cannot resume a different phase relation protocol")
         get(session,"action_effect_task_version",nothing)===TddESCat.ACTION_EFFECT_TASK_VERSION ||
@@ -222,6 +224,7 @@ function capture(config, public_dir; supervised=false, collect_only=false)
                 "receipt_dimensions_version"=>TddESCat.RECEIPT_DIMENSIONS_VERSION,"click_query_version"=>1,
                 "relation_receipt_version"=>(frozen ? 0 : 1),
                 "action_effect_task_version"=>TddESCat.ACTION_EFFECT_TASK_VERSION,
+                "member_observer_version"=>(frozen ? 0 : TddESCat.MEMBER_OBSERVER_VERSION),
                 "effect_invention_version"=>TddESCat.EFFECT_CONSTRUCTION_VERSION,
                 "response_operator_version"=>TddESCat.RESPONSE_OPERATOR_VERSION,
                 "timing_effect_version"=>TddESCat.TIMING_EFFECT_VERSION,

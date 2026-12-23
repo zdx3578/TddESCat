@@ -120,6 +120,12 @@ function requested_relation_truth(compiled,evaluation,target;read_set=nothing,co
                 return serve_member_query(compiled,evaluation,target,request,caller,start,authorized)
             end
         end
+        service=active_member_service()
+        if !isnothing(service) && membership_route_live()
+            reason=!isnothing(count_reads) ? "operation_receipt" :
+                !isnothing(read_set) ? "read_certificate" : "complete_proof"
+            charge_member!(service,reason)
+        end
         result=evaluate_prepared_relation(compiled,evaluation,:observation;read_set,count_reads)
         answer=relation_guard_answer(result,only(last(request.site.args)))
         record_relation_request!(request,:direct,answer,start,authorized)

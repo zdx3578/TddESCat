@@ -268,7 +268,9 @@ const MEMBER_ROUTER=Base.ScopedValues.ScopedValue{Union{Nothing,MemberRouter}}(n
 
 function membership_route_live()
     service=MEMBER_ROUTER[]
-    return !isnothing(service) && service.owner===current_task() && isnothing(COMPRESSION_TRIAL[])
+    return !isnothing(service) && service.owner===current_task() && isnothing(COMPRESSION_TRIAL[]) &&
+        (isnothing(service.learning) || (!isempty(service.learning.journal.active) &&
+            !haskey(only(service.learning.journal.active),:seal)))
 end
 
 function routed_member_plan(service,compiled,e,request,caller)
@@ -279,7 +281,17 @@ function routed_member_plan(service,compiled,e,request,caller)
     isnothing(family) && return direct(:unsupported)
     permit=get(service.permits,(family,string(caller)),nothing)
     isnothing(permit) && return direct(:unpublished)
-    current_member_permit(permit,service.groups,e.scope.frame_ref,service.order) || return direct(:expired)
+    order=service.order
+    if !isnothing(service.learning)
+        host=service.learning
+        order=get(host.journal.frames,e.scope.frame_ref,0)
+        any(s->!valid_member_input(service,s.event,s.group),
+            Iterators.flatten((permit.program.source,permit.approval.source,permit.approval.roots))) &&
+            return direct(:expired)
+        e.scope.frame_ref in host.invalid && return direct(:expired)
+        only(host.journal.seed).witness in host.invalid && return direct(:expired)
+    end
+    current_member_permit(permit,service.groups,e.scope.frame_ref,order) || return direct(:expired)
     advice=member_recommendation(permit,compiled,e,request,caller;family)
     return (;advice...,permit)
 end
@@ -290,6 +302,8 @@ function serve_member_query(compiled,e,target,request,caller,start,authorized)
     permit=plan.permit
     use=plan.choice===:demand && service.mode===:combined
     observation_ns=Int(time_ns()-authorized)
+    comparison=prepare_member_comparison(service,compiled,e,target,caller,request)
+    execution_begin=time_ns()
     step=use ? relation_demand(compiled,e,permit.handler;pattern=(target,),version=service.order) : nothing
     if isnothing(step)
         table=evaluate_prepared_relation(compiled,e,:observation)
@@ -307,9 +321,11 @@ function serve_member_query(compiled,e,target,request,caller,start,authorized)
         observer=isnothing(permit) ? nothing : permit.program.definition,
         approval=isnothing(permit) ? nothing : permit.approval.definition,
         definition=isnothing(permit) ? nothing : permit.handler.program.definition,observation_ns,
-        execution_ns=Int(stopped-authorized)-observation_ns,physical,
+        execution_ns=Int(stopped-execution_begin),physical,
         reason=use && isnothing(step) ? "unsupported_cut" : string(service.mode))
-    return record_relation_request!(request,route,answer,start,authorized;work)
+    record_member_delivery!(service,comparison,answer,route,work,e,target,request)
+    final=record_relation_request!(request,route,answer,start,authorized;work)
+    return caller===:candidate_screen && route===:demand ? merge(final,(;proposition_only=true)) : final
 end
 
 # A full certificate keeps all of its original consumers. A trial may

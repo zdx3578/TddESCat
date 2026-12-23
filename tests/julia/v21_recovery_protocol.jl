@@ -15,6 +15,18 @@ using Test,TddESCat
             "method_pair_version"=>T.METHOD_PAIR_VERSION,"generator_lineage_version"=>T.GENERATOR_LINEAGE_VERSION,
             "cover_modifier_version"=>T.COVER_MODIFIER_VERSION,"recursive_discovery_version"=>7,
             "window_effect_reference_version"=>1)
+        member=merge(session,Dict("member_observer_version"=>1,"confirmation_source_version"=>T.CONFIRMATION_SOURCE_VERSION))
+        if frozen
+            @test_throws ErrorException T.cognitive_run_protocol(member,frozen)
+        else
+            route=T.cognitive_run_protocol(member,frozen)
+            sample=T.cognitive_run_record(route,(;generator=1,membership=T.member_journal()),nothing,nothing,nothing)
+            @test T.checked_recovery_protocol(member,sample,false)==route
+            @test_throws ErrorException T.checked_recovery_protocol(member,merge(sample,(;state=(;generator=1,))),false)
+            @test_throws ErrorException T.checked_recovery_protocol(session,sample,false)
+            @test_throws ErrorException T.cognitive_run_protocol(merge(member,Dict("confirmation_source_version"=>0)),false)
+        end
+        @test_throws ErrorException T.cognitive_run_protocol(merge(member,Dict("member_observer_version"=>true)),frozen)
         p=T.cognitive_run_protocol(session,frozen)
         @test p.goal_probability_version===1
         paid=merge(session,Dict("paid_check_version"=>1,"source_capability_version"=>1))
