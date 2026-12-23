@@ -599,3 +599,55 @@ function eligible_generator(book::VerifiedGenerationLineage,root,order;invalid=(
     end
     return (;program=deepcopy(current),proof,epoch)
 end
+
+# A request owns its trace and all intermediate cuts. Program references
+# cross a request boundary, search stacks and results never do.
+mutable struct ReadGenerationPass
+    owner::Task
+    program::String
+    rules::Vector{NamedTuple}
+    trace::Bool
+    questions::Int
+    counters::Dict{String,Int}
+    records::Vector{NamedTuple}
+end
+
+function ReadGenerationPass(program;trace=false)
+    rules=generation_rules(program)
+    return ReadGenerationPass(current_task(),program.definition,rules,trace,0,Dict{String,Int}(),NamedTuple[])
+end
+
+function prepare_generation_pass(pass::ReadGenerationPass,ports,costs)
+    pass.owner===current_task() || error("Generator crossed tasks")
+    pass.questions+=1
+    return (;pass,number=pass.questions,base=generation_question((),costs;reads=ports))
+end
+
+function generated_read_cover!(plan,cuts,costs,work,reads,prices)
+    (;pass,base)=plan
+    pass.owner===current_task() && plan.number==pass.questions && costs==base.costs ||
+        error("Stale read generator")
+    work.remaining>0 || return nothing
+    limit=work.remaining
+    q=pass.trace ? merge(base,(;rows=collect.(cuts))) : base
+    # The trusted search still runs on the exact original rows and
+    # prices. The graph receives a name-free, sharing-preserving view.
+    input=(;cuts,costs=base.costs,reads,prices)
+    result=run_read_generator(q,input,pass.rules,limit,pass.trace)
+    work.remaining-=result.states
+    work.used+=result.states
+    for name in (:states,:calls,:created,:removed,:probes,:refused,:reads)
+        k=string(name)
+        pass.counters[k]=get(pass.counters,k,0)+getproperty(result,name)
+    end
+    pass.trace && push!(pass.records,(;plan.number,q,limit,result))
+    return result.selected
+end
+
+function captured_generation_example(pass,root,order;record=last(pass.records))
+    pass.owner===current_task() && pass.trace && record in pass.records ||
+        error("No generation recorded for this owner")
+    root isa String && !isempty(root) && positive_integer(order) || error("Missing actual source")
+    data=(;parent=pass.program,record.q,root,order,record.limit,trace=record.result)
+    return (;data...,id=semantic_hash(data))
+end

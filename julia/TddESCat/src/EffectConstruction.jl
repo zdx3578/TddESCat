@@ -247,12 +247,12 @@ end
 # One binary residual is "does this target admit this output?". A guard
 # which is ambiguous even with all before columns must not emit. Absence
 # of an emitted row means unknown, never evidence for a negative answer.
-function synthesize_effect_fold(rows,phase,old,value,columns,decomposition;work=DiscoveryWork(100000))
+function synthesize_effect_fold(rows,phase,old,value,columns,decomposition;work=DiscoveryWork(100000),generator=nothing)
     examples=columns.examples
     positive=e->length(e.sources)==1 && haskey(e.sources,value)
     ambiguous=count(e->length(e.sources)>1 && haskey(e.sources,value),examples)
     obligations=[(;summary=old,public_key=e.values,e.values,answer=positive(e)) for e in examples]
-    proof=separate_readings(obligations,decomposition.ports;work)
+    proof=separate_readings(obligations,decomposition.ports;work,generator)
     conflict=map(proof.witnesses) do w
         (;left=examples[first(w.conflict)].first,right=examples[last(w.conflict)].first,
             w.selected,w.cut,w.deletion)
@@ -316,7 +316,7 @@ function effect_frontier(rows,command,d)
     return EffectConstructionFrontier(question,catalog,sources,binding)
 end
 
-function effect_invention_images(rows,command;decomposition=derive_effect_decompositions(),skip=Set())
+function effect_invention_images(rows,command;decomposition=derive_effect_decompositions(),skip=Set(),generator=nothing)
     d=decomposition
     images=NamedTuple[]
     paths=NamedTuple[]
@@ -344,7 +344,7 @@ function effect_invention_images(rows,command;decomposition=derive_effect_decomp
                 columns=effect_column_rows(rows,phase,old,d.ports)
                 last_old=old
             end
-            result=synthesize_effect_fold(rows,phase,old,value,columns,d)
+            result=synthesize_effect_fold(rows,phase,old,value,columns,d;generator)
             if isnothing(result.program)
                 push!(paths,result.trace)
                 continue

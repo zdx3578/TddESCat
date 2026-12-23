@@ -332,7 +332,7 @@ end
 Each cut is a real conflict of two calls. The optimum for the accumulated
 cuts is a lower bound until all original calls pass the final partition.
 No quadratic equality table is constructed for identical background cells."""
-function separate_readings(rows,ports;work=DiscoveryWork(100000))
+function separate_readings(rows,ports;work=DiscoveryWork(100000),generator=nothing)
     cuts=BitSet[]
     witnesses=NamedTuple[]
     prices=section_dependencies(ports)
@@ -349,8 +349,10 @@ function separate_readings(rows,ports;work=DiscoveryWork(100000))
         j=get!(seen,r.public_key,i)
         (rows[j].summary,rows[j].values)==(r.summary,r.values) || return result(:inconsistent_summary)
     end
+    plan=isnothing(generator) ? nothing : prepare_generation_pass(generator,ports,costs)
     while true
-        selected=minimum_read_cover(cuts,costs,work;reads=ports,prices)
+        selected=isnothing(plan) ? minimum_read_cover(cuts,costs,work;reads=ports,prices) :
+            generated_read_cover!(plan,cuts,costs,work,ports,prices)
         isnothing(selected) && return result(:work_limit)
         empty!(seen)
         conflict=nothing

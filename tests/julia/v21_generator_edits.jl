@@ -170,3 +170,37 @@ end
     @test T.eligible_generator(book,"u",28;invalid=["a-1"]).program==child
     @test T.eligible_generator(book,"u",28;invalid=["a-1","spare-1"]).epoch==0
 end
+
+@testset "实际补读调用的费用、作用域与逐轮重建" begin
+    T=TddESCat
+    generator=T.build_generator([T.generator_rule(1,Int[])])
+    ports=[(;cost=1,inputs=(("g",2),)),(;cost=1,inputs=(("g",2),)),(;cost=3,inputs=())]
+    rows=[(;summary=1,public_key=i,values=(x,x,x),answer=i==1) for (i,x) in enumerate(0:4)]
+    base=T.separate_readings(rows,ports)
+    session=T.ReadGenerationPass(generator;trace=true)
+    observed=T.separate_readings(rows,ports;generator=session)
+    @test observed.selected==base.selected==[1] && observed.witnesses==base.witnesses
+    @test observed.work<base.work && length(session.records)==2 && session.counters["removed"]==2
+    @test session.counters["states"]==sum(r.result.states for r in session.records)
+    @test all(r->r.result==T.execute_generator(generator,r.q;limit=r.limit),session.records)
+    @test last(session.records).limit<first(session.records).limit-1
+    example=T.captured_generation_example(session,"receipt",1)
+    @test T.check_generation_example(generator,example)===nothing
+    @test_throws ErrorException T.check_generation_example(T.build_generator(),example)
+    quiet=T.ReadGenerationPass(generator)
+    @test T.separate_readings(rows,ports;generator=quiet)==observed
+    @test isempty(quiet.records) && quiet.counters==session.counters
+    @test_throws ErrorException T.captured_generation_example(quiet,"receipt",1;record=last(session.records))
+    @test_throws TaskFailedException fetch(@async T.separate_readings(rows,ports;generator=session))
+    cap=T.DiscoveryWork(1)
+    @test T.separate_readings(rows,ports;generator=session,work=cap).status==:work_limit
+    @test cap.remaining==0 && cap.used==1
+    f=UInt8[0 1 0; 0 0 0; 0 1 0]
+    samples=[(;before=f,before_id="a$i",event_id="b$i",views=[(;from_before=[1,1,0,1])]) for i in 1:2]
+    old=T.effect_invention_images(samples,(1,))
+    current=T.ReadGenerationPass(generator;trace=true)
+    new=T.effect_invention_images(samples,(1,);generator=current)
+    @test current.questions>0 && !isempty(current.records)
+    @test !isempty(old.images) && getproperty.(old.images,:program)==getproperty.(new.images,:program)
+    @test all(r->r.result==T.execute_generator(generator,r.q;limit=r.limit),current.records)
+end
