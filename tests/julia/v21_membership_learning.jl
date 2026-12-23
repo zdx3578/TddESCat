@@ -188,3 +188,73 @@ end
     @test state.membership.totals==totals && only(state.membership.settled)==("e2"=>2)
     @test isnothing(T.active_member_service())
 end
+
+@testset "回执后的只读窗口另行签封，禁止越过发令证据和重放" begin
+    T=TddESCat
+    (;compiled,reading,groups,open)=learner_fixture()
+    journal=T.member_journal(;review=1)
+    @test_throws ErrorException T.member_journal(;review=true)
+    record=Dict{String,Any}("before_ref"=>"e1")
+    event=Dict("event_id"=>"e2","before_ref"=>"e1","action"=>Dict("id"=>1),"sequence"=>2,
+        "completion"=>"confirmed","response_blob"=>"only-response")
+    state=(;membership=journal,confirmations=(;seen=groups),knowledge=(;dependencies=(;invalid=Set{String}(),),))
+    Base.ScopedValues.with(T.MEMBER_ROUTER=>T.new_member_router(journal)) do
+        T.bind_member_journal!(groups,state.knowledge.dependencies.invalid)
+        open(1)
+        T.record_member_decision!(record)
+        frozen=deepcopy(record)
+        @test !T.membership_route_live()
+        @test isnothing(T.check_member_dispatch!(state,record,2,"e1"))
+        @test_throws ErrorException T.check_member_ticket(record,(;member_observer_version=1))
+        @test !T.with_member_review(T.membership_route_live,state,event,record;replay=true)
+        recovered=roundtrip_member(state)
+        T.recover_member_review!(recovered,event,record)
+        @test only(recovered.membership.active).review.replayed
+        @test_throws ErrorException T.recover_member_review!(recovered,event,record)
+        Base.ScopedValues.with(T.MEMBER_ROUTER=>nothing) do
+            T.close_member_command!(recovered,event)
+        end
+        @test isempty(recovered.membership.seed) && isempty(recovered.membership.pending)
+        @test !T.with_member_review(T.membership_route_live,state,event,record;frozen=true)
+        @test_throws ErrorException T.with_member_review(identity,state,merge(event,Dict("before_ref"=>"x")),record)
+        output=T.with_member_review(state,event,record) do
+            @test T.membership_route_live()
+            @test_throws ErrorException T.with_member_review(identity,state,event,record)
+            @test_throws ErrorException T.check_member_dispatch!(state,record,2,"e1")
+            @test T.relation_truth(compiled,reading(2),4;caller=:candidate_screen).verdict==T.proven
+            @test isempty(journal.pending)
+            T.relation_truth(compiled,reading(1),4;caller=:candidate_screen)
+        end
+        @test output.verdict==T.proven && record==frozen
+        @test length(journal.pending)==1 && isempty(journal.seed)
+        review=only(journal.active).review
+        @test review.prefix==0 && review.samples==T.semantic_hash(journal.pending)
+        @test review.counters["eligible"]==2 && review.counters["no_source"]==1
+        @test !T.membership_route_live()
+        @test_throws ErrorException T.with_member_review(identity,state,event,record)
+        @test_throws ErrorException T.check_member_dispatch!(state,record,2,"e1")
+        @test_throws ErrorException T.close_member_command!(state,merge(event,Dict("response_blob"=>"other")))
+    end
+    stored=roundtrip_member(state)
+    damaged=deepcopy(stored)
+    empty!(damaged.membership.pending)
+    @test_throws ErrorException T.close_member_command!(damaged,event)
+    T.close_member_command!(stored,event)
+    @test only(stored.membership.seed).event=="e1" && isempty(stored.membership.active)
+    @test stored.membership.totals["generated"]==1
+    T.close_member_command!(stored,event)
+    @test stored.membership.totals["generated"]==1
+    Base.ScopedValues.with(T.MEMBER_ROUTER=>T.new_member_router(journal)) do
+        T.bind_member_journal!(groups,state.knowledge.dependencies.invalid)
+        T.close_member_command!(state,event)
+        @test only(journal.seed).program==only(stored.membership.seed).program
+        open(2)
+        next=Dict{String,Any}("before_ref"=>"e2")
+        T.record_member_decision!(next)
+        isolated=merge(event,Dict("event_id"=>"e3","before_ref"=>"e2","sequence"=>3,"action"=>Dict("id"=>7)))
+        @test !T.with_member_review(T.membership_route_live,state,isolated,next)
+        @test !only(journal.active).review.ordinary
+        T.close_member_command!(state,isolated)
+        @test journal.totals["isolated"]==1
+    end
+end

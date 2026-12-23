@@ -27,11 +27,11 @@ function session_guard(queries,input,previous,service)
     return (;target,pigment,scope=T.scope_identity(observed.context.scope),offers)
 end
 
-function member_session(public,trace)
+function member_session(public,trace;review=false)
     game=pinned_source(public)
     groups=Dict{String,Union{Nothing,String}}()
     invalid=Set{String}()
-    service=T.new_member_router(T.member_journal())
+    service=T.new_member_router(T.member_journal(;review=Int(review)))
     queries=Dict{Int,NamedTuple}()
     previous=proposal=nothing
     results=NamedTuple[]
@@ -42,7 +42,7 @@ function member_session(public,trace)
         Base.ScopedValues.with(T.MEMBER_ROUTER=>service) do
             journal=T.bind_member_journal!(groups,invalid)
             T.open_member_command!(previous,input.sequence)
-            timed=@timed session_guard(queries,input,previous,service)
+            timed=@timed review ? nothing : session_guard(queries,input,previous,service)
             decision=Dict{String,Any}("before_ref"=>ref)
             T.record_member_decision!(decision)
             T.check_member_dispatch!((;membership=journal),decision,input.sequence,ref)
@@ -60,6 +60,14 @@ function member_session(public,trace)
             groups[ref]=isnothing(confirmation) ? nothing : get(confirmation,"group",nothing)
             data=Base.ScopedValues.with(T.MEMBER_ROUTER=>service) do
                 state=(;membership=service.learning.journal)
+                if review
+                    ticket=Dict{String,Any}("member_observer"=>proposal.decision)
+                    event["action"]["id"] in 1:6 || error("Isolated input needs a separate task")
+                    timed=@timed T.with_member_review(state,event,ticket) do
+                        session_guard(queries,proposal,previous,service)
+                    end
+                    proposal=merge(proposal,(;query=timed.value,preparation_ns=T.compression_ns(timed),timed.bytes))
+                end
                 T.close_member_command!(state,event)
                 T.drain_member_trace!()
             end
@@ -74,7 +82,8 @@ function member_session(public,trace)
                 restart=(;ns=T.compression_ns(cost),cost.bytes,methods=T.issued_member_methods(service))
             end
             push!(results,(;proposal...,activity=data,restart))
-            println(game," ",event["command_ref"]," ",get(proposal.decision.counters,"route_demand",0),
+            charged=only(item for item in data if item.kind=="settlement")
+            println(game," ",event["command_ref"]," ",get(charged.counters,"route_demand",0),
                 " ",get(service.learning.journal.totals,"paid_pairs",0)," ",
                 [s.phase for s in values(service.learning.journal.series)])
             flush(stdout)
@@ -82,10 +91,10 @@ function member_session(public,trace)
         previous=current
     end
     isempty(results) && error("No original commands")
-    return (;game,results,service.learning.journal.totals,counts=copy(trace.counters))
+    return (;game,results,service.learning.journal.totals,counts=copy(trace.counters),review=Int(review))
 end
 
-function member_sessions(out,paths)
+function member_sessions(out,paths;review=false)
     ispath(out) && error("Output exists")
     Base.cumulative_compile_timing(true)
     results=NamedTuple[]
@@ -93,7 +102,7 @@ function member_sessions(out,paths)
         mktempdir() do dir
             trace=T.ExecutionTrace(T.RunStore(dir))
             cost=@timed Base.ScopedValues.with(T.ACTIVE_EXECUTION=>trace) do
-                member_session(public,trace)
+                member_session(public,trace;review)
             end
             push!(results,(;cost.value...,ns=T.compression_ns(cost),cost.bytes,compile_ns=round(Int,cost.compile_time*1e9)))
         end
@@ -102,5 +111,6 @@ function member_sessions(out,paths)
     T.atomic_json(out,(;version=T.MEMBER_OBSERVER_VERSION,results))
 end
 if abspath(PROGRAM_FILE)==abspath(@__FILE__)
-    member_sessions(first(ARGS),ARGS[2:end])
+    review=first(ARGS)=="--review"
+    member_sessions(ARGS[1+review],ARGS[2+review:end];review)
 end

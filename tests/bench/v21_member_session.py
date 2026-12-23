@@ -15,7 +15,9 @@ def audit_session(public, report):
     require(game == report["game"], "Changed source")
     items = iter(report["results"])
     previous = group = None
-    ledger = MembershipAudit(dict(member_observer_version=1, confirmation_source_version=2))
+    review = report.get("review", 0)
+    ledger = MembershipAudit(dict(member_observer_version=1, confirmation_source_version=2,
+                                  member_review_version=review))
     observed = Counter()
     points = []
     for path in sorted((public / "events").glob("*.json")):
@@ -27,7 +29,13 @@ def audit_session(public, report):
             item = next(items)
             require((item["before"], item["action"], item["sequence"], item["id"], item["group"])
                     == (ref, event["action"], event["sequence"], event["command_ref"], group), "Wrong command")
-            d, q = item["decision"], item["query"]
+            original, q = item["decision"], item["query"]
+            if review:
+                require(not original["uses"] and not original["trials"], "Premature review")
+                settlement, = (a for a in item["activity"] if a["kind"] == "settlement")
+                d, _ = ledger.checked_window(event, original, settlement)
+            else:
+                d = original
             scope, pigment, target, verdict, roots, proof_sets = guard_reference(response["frame"][-1], ref)
             require((q["scope"], q["target"], q["pigment"]) == (scope, target, pigment), "Wrong pre-action input")
             require([o["hot"] for o in q["offers"]] == [False, True], "Missing use")
@@ -65,7 +73,7 @@ def audit_session(public, report):
             points.append(count)
             check = json.loads((public / "checks" / (item["id"] + ".json")).read_bytes())
             require(check["event_ref"] == event["event_id"], "Changed confirmation")
-            ledger.verify(event, d, group, parent, activity=item["activity"])
+            ledger.verify(event, original, group, parent, activity=item["activity"])
             group = (check.get("repeat_confirmation") or {}).get("group")
         else:
             group = None
@@ -75,6 +83,9 @@ def audit_session(public, report):
             "Missing or duplicate consumption")
     result = ledger.report()
     require(result["counts"]["eligible"] == observed["eligible"], "Wrong command-level ledger")
+    if review:
+        require(result["counts"]["review_eligible"] == observed["eligible"]
+                and result["counts"]["review_demand"] == observed["route_demand"], "Missing receipt-only use")
     return dict(game=game, **result)
 
 

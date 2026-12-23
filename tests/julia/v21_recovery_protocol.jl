@@ -19,6 +19,13 @@ using Test,TddESCat
         if frozen
             @test_throws ErrorException T.cognitive_run_protocol(member,frozen)
         else
+            reviewed=merge(member,Dict("member_review_version"=>1))
+            active=T.cognitive_run_protocol(reviewed,false)
+            packet=T.cognitive_run_record(active,(;generator=1,membership=T.member_journal(;review=1)),nothing,nothing,nothing)
+            @test T.checked_recovery_protocol(reviewed,packet,false)==active
+            @test_throws ErrorException T.checked_recovery_protocol(member,packet,false)
+            @test_throws ErrorException T.cognitive_run_protocol(merge(session,Dict("member_review_version"=>1)),false)
+            @test_throws ErrorException T.cognitive_run_protocol(merge(member,Dict("member_review_version"=>true)),false)
             route=T.cognitive_run_protocol(member,frozen)
             sample=T.cognitive_run_record(route,(;generator=1,membership=T.member_journal()),nothing,nothing,nothing)
             @test T.checked_recovery_protocol(member,sample,false)==route

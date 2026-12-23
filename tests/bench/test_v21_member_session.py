@@ -72,5 +72,39 @@ class MembershipTransaction(unittest.TestCase):
                 MembershipAudit(contract).verify(event, altered, None, parent, activity=[row])
 
 
+    def test_receipt_review_is_not_a_second_dispatch(self):
+        contract = dict(member_observer_version=1, confirmation_source_version=2, member_review_version=1)
+        parent = dict(event_id="e2", sequence=2)
+        event = dict(event_id="e3", sequence=3, before_ref="e2", response_blob="b3", command_ref="c3",
+                     completion="confirmed", action=dict(id=1))
+        d = dict(version=1, review_version=1, before="e2", sequence=3, methods=[], handler=None, origin=None,
+                 trials=[], uses=[], counters={}, samples=digest([]))
+        d["seal"] = digest(d)
+        data = dict(replayed=False, parent=d["seal"], order=3, event="e3", before="e2", response="b3", ordinary=True,
+                    prefix=0, trials=[], uses=[], counters={}, samples=digest([]))
+        record = dict(kind="settlement", event="e3", sequence=3, before="e2", ns=9, counters=dict(settlement_ns=9),
+                      review_version=1, seal=d["seal"], samples=digest([]))
+
+        def observe(**edits):
+            changed = {**data, **edits}
+            row = dict(record, review=dict(changed, seal=digest(changed)))
+            ledger = MembershipAudit(contract)
+            ledger.verify(event, d, None, parent, activity=[row])
+            return ledger.counts
+
+        self.assertEqual(observe()["review_commands"], 1)
+        self.assertEqual(observe(replayed=True)["review_replayed"], 1)
+        with self.assertRaises(ValueError):
+            observe(replayed=True, counters=dict(eligible=2))
+        for invalid in (dict(order=4), dict(prefix=-1), dict(prefix=1), dict(parent="other"), dict(response="b4"),
+                        dict(event="e4"), dict(samples=digest(["extra"])), dict(ordinary=False), dict(before="e1")):
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                observe(**invalid)
+        with self.assertRaises(ValueError):
+            MembershipAudit(contract).verify(event, d, None, parent, activity=[record])
+        with self.assertRaises(ValueError):
+            MembershipAudit(dict(contract, member_review_version=True))
+
+
 if __name__ == "__main__":
     unittest.main()

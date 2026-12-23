@@ -1748,9 +1748,12 @@ Base.@nospecializeinfer function settle_confirmed_intervention!(store,before,res
         traces=!frozen && get(ticket.decision_record,"recursive_discovery_version",0)>=1 ?
             Dict{Symbol,NamedTuple}() : nothing
         result=Base.ScopedValues.with(INGESTION_JOIN_REUSE=>Ref{Any}(nothing),DISCOVERY_TRACES=>traces) do
-            ingest_confirmed_intervention!(store,before,resulting,state,ticket,config,responses,backends;
-                frozen,remaining,elapsed,replay)
+            with_member_review(state,event,ticket.decision_record;frozen,replay) do
+                ingest_confirmed_intervention!(store,before,resulting,state,ticket,config,responses,backends;
+                    frozen,remaining,elapsed,replay)
+            end
         end
+        replay && !frozen && recover_member_review!(state,event,ticket.decision_record)
         fit = isnothing(result.fit) ?
             archived_intervention_fit(store,event,(;frozen);transitions=state.relations.transitions) : result.fit
         Base.structdiff(result,(;fit=nothing)),fit

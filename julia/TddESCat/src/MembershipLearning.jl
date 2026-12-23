@@ -1,11 +1,13 @@
 # The durable part contains only data owned by the cognitive checkpoint.
 # Timers, strategy objects, task identities and resumable positions cannot
 # be deserialized as live authority.
-function member_journal()
-    return (;version=MEMBER_OBSERVER_VERSION,frames=Dict{String,Int}(),
+function member_journal(;review=0)
+    review===0 || review===MEMBER_REVIEW_VERSION || error("Unsupported member review")
+    result=(;version=MEMBER_OBSERVER_VERSION,frames=Dict{String,Int}(),
         active=NamedTuple[],seed=NamedTuple[],series=Dict{String,NamedTuple}(),
         pending=NamedTuple[],withdrawn=Set{String}(),settled=Dict{String,Int}(),
         totals=Dict{String,Int}())
+    return review===0 ? result : merge(result,(;review_version=review))
 end
 
 member_series_id(family,caller)=string(family,"/",caller)
@@ -38,7 +40,9 @@ function with_member_router(f,contract,frozen,restored)
     version=get(contract,"member_observer_version",0)
     version===0 && return f()
     !frozen && version===MEMBER_OBSERVER_VERSION || error("Unexpected member observation contract")
-    journal=isnothing(restored) ? member_journal() : restored.state.membership
+    review=get(contract,"member_review_version",0)
+    journal=isnothing(restored) ? member_journal(;review) : restored.state.membership
+    get(journal,:review_version,0)===review || error("Changed review protocol")
     service=new_member_router(journal)
     return Base.ScopedValues.with(f,MEMBER_ROUTER=>service)
 end
@@ -187,7 +191,11 @@ function open_member_command!(entry,sequence)
     empty!(host.trials)
     empty!(host.events)
     service.order=sequence
-    push!(journal.active,(;before,sequence))
+    ticket=(;before,sequence)
+    if haskey(journal,:review_version)
+        ticket=merge(ticket,(;journal.review_version))
+    end
+    push!(journal.active,ticket)
     check_member_sources!(service)
     activate_member_methods!(service)
 end
@@ -413,8 +421,72 @@ function promote_member_series!(service,id,event)
 end
 
 function check_member_snapshot(journal,active)
-    haskey(active,:samples) && active.samples==semantic_hash(journal.pending) ||
-        error("Changed pending membership samples")
+    haskey(active,:samples) || error("Unsealed membership samples")
+    if !haskey(active,:review)
+        active.samples==semantic_hash(journal.pending) || error("Changed pending membership samples")
+        return
+    end
+    r=active.review
+    get(journal,:review_version,0)===MEMBER_REVIEW_VERSION===get(active,:review_version,0) &&
+        r.parent==active.seal && r.order==active.sequence && r.before==active.before &&
+        strict_integer(r.prefix) && 0<=r.prefix<=length(journal.pending) &&
+        active.samples==semantic_hash(journal.pending[1:r.prefix]) &&
+        r.samples==semantic_hash(journal.pending) && r.replayed isa Bool &&
+        (r.ordinary && !r.replayed || r.prefix==length(journal.pending)) &&
+        r.seal==semantic_hash(Base.structdiff(r,(;seal=nothing))) ||
+        error("Unbound post-receipt membership review")
+end
+
+"""Run the ordinary ingestion exactly once. Existing grants may serve its
+truth-only requests. A second seal records the entire paid prefix without
+altering the dispatch ticket. Checkpoint replay does not obtain new samples."""
+function with_member_review(f,state,event,record;frozen=false,replay=false)
+    service=active_member_service()
+    (isnothing(service) || frozen || replay) && return f()
+    host=service.learning
+    journal=host.journal
+    get(journal,:review_version,0)===0 && return f()
+    get(state,:membership,nothing)===journal || error("Foreign receipt review")
+    active=only(journal.active)
+    d=record["member_observer"]
+    isnothing(MEMBER_REVIEW[]) && !haskey(active,:review) &&
+        active.review_version===MEMBER_REVIEW_VERSION && d.seal==active.seal &&
+        active.before==d.before==event["before_ref"] && active.sequence==event["sequence"]==service.order &&
+        event["completion"]=="confirmed" && !haskey(journal.settled,event["event_id"]) ||
+        error("Wrong membership review window")
+    check_member_snapshot(journal,active)
+    prefix=length(journal.pending)
+    ordinary=event["action"]["id"] in 1:6
+    # The causal frame index was frozen by open_member_command!. Even
+    # inside this window the newly returned observation is ineligible.
+    result=Base.ScopedValues.with(f,MEMBER_REVIEW=>(ordinary ? active.seal : nothing))
+    only(journal.active)===active && active.samples==semantic_hash(journal.pending[1:prefix]) ||
+        error("Review modified frozen dispatch evidence")
+    data=(;replayed=false,parent=active.seal,before=active.before,order=active.sequence,event=event["event_id"],
+        response=event["response_blob"],ordinary,prefix,samples=semantic_hash(journal.pending),
+        counters=copy(host.counters),trials=copy(host.trials),uses=collect(values(host.first)))
+    journal.active[1]=merge(active,(;review=(;data...,seal=semantic_hash(data))))
+    return result
+end
+
+# A receipt can already exist when the dispatch checkpoint is reopened.
+# In that case its pre-dispatch measurements are the entire paid history.
+function recover_member_review!(state,event,record)
+    journal=get(state,:membership,nothing)
+    (isnothing(journal) || !haskey(journal,:review_version)) && return
+    active=only(journal.active)
+    d=record["member_observer"]
+    check_member_snapshot(journal,active)
+    !haskey(active,:review) && journal.review_version===MEMBER_REVIEW_VERSION===active.review_version &&
+        active.seal==d.seal && active.samples==d.samples &&
+        semantic_hash(Base.structdiff(d,(;seal=nothing)))==d.seal &&
+        active.before==d.before==event["before_ref"] && active.sequence==d.sequence==event["sequence"] &&
+        event["completion"]=="confirmed" || error("Wrong replayed membership ticket")
+    data=(;replayed=true,parent=active.seal,before=active.before,order=active.sequence,event=event["event_id"],
+        response=event["response_blob"],ordinary=event["action"]["id"] in 1:6,prefix=length(journal.pending),
+        d.samples,d.counters,d.trials,d.uses)
+    journal.active[1]=merge(active,(;review=(;data...,seal=semantic_hash(data))))
+    return nothing
 end
 
 function close_member_command!(state,event)
@@ -446,6 +518,16 @@ function close_member_command!(state,event)
     event["before_ref"]==active.before && !haskey(journal.settled,ref) ||
         error("Membership settlement is out of order")
     event["completion"]=="confirmed" || error("Missing confirmed membership source")
+    if haskey(active,:review_version) && !haskey(active,:review)
+        error("Missing confirmed membership review")
+    end
+    if haskey(active,:review)
+        r=active.review
+        r.event==ref && r.response==event["response_blob"] && r.ordinary==(event["action"]["id"] in 1:6) ||
+            error("Membership review belongs to a different response")
+        isempty(host.counters) && merge!(host.counters,r.counters)
+        host.counters==r.counters || error("Unsealed work after review")
+    end
     measured=@timed begin
         check_member_sources!(service)
         affected=Set{String}()
@@ -542,6 +624,7 @@ function check_member_ticket(record,protocol)
     enabled || return
     d=record["member_observer"]
     d.version===MEMBER_OBSERVER_VERSION && d.before==record["before_ref"] &&
+        get(d,:review_version,0)===get(protocol,:member_review_version,0) &&
         d.seal==semantic_hash(Base.structdiff(d,(;seal=nothing))) ||
         error("Changed membership decision")
     return nothing
@@ -553,11 +636,13 @@ function check_member_dispatch!(state,record,sequence,before)
         haskey(record,"member_observer") && error("Membership observation without service")
         return
     end
-    check_member_ticket(record,(;member_observer_version=journal.version))
+    check_member_ticket(record,(;member_observer_version=journal.version,
+        member_review_version=get(journal,:review_version,0)))
     active=only(journal.active)
     check_member_snapshot(journal,active)
     d=record["member_observer"]
-    d.sequence==sequence==active.sequence && d.before==before==active.before &&
+    !haskey(active,:review) && isnothing(MEMBER_REVIEW[]) &&
+        d.sequence==sequence==active.sequence && d.before==before==active.before &&
         d.seal==active.seal && d.samples==active.samples || error("Membership ticket rebound")
     service=active_member_service()
     !isnothing(service) && service.learning.journal===journal && service.order==sequence ||

@@ -3,6 +3,10 @@
 const MEMBER_OBSERVATIONS=("retained_term","indexed_input","observed_input","active_cut","repeated_input")
 const MEMBER_TRUTH_CONSUMERS=(:effect_condition,:repair_transfer,:operand_screen,:candidate_screen)
 const MEMBER_OBSERVER_VERSION=1
+const MEMBER_REVIEW_VERSION=1
+# A public receipt can trigger more read-only work. This scope grants no
+# access to the response, action dispatcher or the frozen choice.
+const MEMBER_REVIEW=Base.ScopedValues.ScopedValue{Union{Nothing,String}}(nothing)
 
 # Keep ordered occurrences, column types, join wiring and selection type.
 # The particular bound target, constant and frame are actual arguments,
@@ -270,7 +274,13 @@ function membership_route_live()
     service=MEMBER_ROUTER[]
     return !isnothing(service) && service.owner===current_task() && isnothing(COMPRESSION_TRIAL[]) &&
         (isnothing(service.learning) || (!isempty(service.learning.journal.active) &&
-            !haskey(only(service.learning.journal.active),:seal)))
+            membership_window_open(only(service.learning.journal.active))))
+end
+
+function membership_window_open(active)
+    !haskey(active,:seal) && return true
+    return get(active,:review_version,0)===MEMBER_REVIEW_VERSION && !haskey(active,:review) &&
+        MEMBER_REVIEW[]==active.seal
 end
 
 function routed_member_plan(service,compiled,e,request,caller)

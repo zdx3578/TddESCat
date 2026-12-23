@@ -110,6 +110,9 @@ class MembershipAudit:
         version = session.get("member_observer_version", 0)
         require(type(version) is int and version in (0, 1), "Unknown membership version")
         self.enabled = version == 1
+        self.review = session.get("member_review_version", 0)
+        require(type(self.review) is int and (self.review == 0 or self.review == 1 and self.enabled),
+                "Unknown membership review contract")
         self.sources = {}
         self.seed = self.uid = None
         self.series = defaultdict(new_series)
@@ -243,6 +246,32 @@ class MembershipAudit:
         else:
             raise ValueError("Unexpected membership activity")
 
+    def checked_window(self, event, dispatch, settlement):
+        review = settlement.get("review")
+        require(type(dispatch.get("review_version", 0)) is int
+                and self.review == dispatch.get("review_version", 0), "Changed dispatched review version")
+        if not self.review:
+            require(review is None, "Unexpected membership review")
+            return dispatch, None
+        require(isinstance(review, dict), "Missing sealed settlement observations")
+        stamped(review, "seal")
+        n = review["prefix"]
+        require(type(n) is int and n >= 0 and settlement.get("seal") == review["parent"] == dispatch["seal"]
+                and settlement.get("samples") == dispatch["samples"]
+                and settlement.get("review_version") == self.review
+                and review["event"] == event["event_id"] and review["order"] == event["sequence"]
+                and review["before"] == dispatch["before"] and review["response"] == event["response_blob"]
+                and review["ordinary"] is (event["action"]["id"] in range(1, 7)), "Rebound settlement receipt")
+        require(nonnegative(dispatch["counters"]) and nonnegative(review["counters"])
+                and all(review["counters"].get(k, -1) >= v for k, v in dispatch["counters"].items())
+                and review["trials"][:len(dispatch["trials"])] == dispatch["trials"]
+                and all(use in review["uses"] for use in dispatch["uses"]), "Prior paid work disappeared")
+        fields = ("samples", "uses", "trials", "counters")
+        require(type(review["replayed"]) is bool and
+                (review["ordinary"] and not review["replayed"] or all(review[k] == dispatch[k] for k in fields)),
+                "Isolated or replayed command gained post-action work")
+        return {**dispatch, **{k: review[k] for k in fields}}, n
+
     def verify(self, event, decision, group, parent, *, activity=None):
         require(self.enabled == (decision is not None), "Inconsistent membership selector")
         if not self.enabled:
@@ -265,6 +294,10 @@ class MembershipAudit:
                 self.publish(row, event)
         require(d["handler"] == self.uid and d["origin"] == (sources([self.seed])[0] if self.seed else None)
                 and d["methods"] == self.expected_methods(), "Method used ahead of publication or after retirement")
+        costs = [r for r in activity if r["kind"] == "settlement"]
+        require(len(costs) == 1 and costs[0]["event"] == ref and costs[0]["sequence"] == seq
+                and costs[0]["before"] == d["before"], "Missing unique settlement")
+        d, prefix = self.checked_window(event, decision, costs[0])
         methods = {m["approval"]: m for m in d["methods"]}
         c = Counter(d["counters"])
         require(nonnegative(c) and c["eligible"] == c["route_direct"] + c["route_demand"]
@@ -287,11 +320,11 @@ class MembershipAudit:
         # source disappeared during settlement it can never authorize use.
         if pending or not c["eligible"] or self.seed:
             require(d["samples"] == digest(pending), "Settlement used different pending evidence")
+            if prefix is not None:
+                require(prefix <= len(pending) and decision["samples"] == digest(pending[:prefix]),
+                        "Dispatch acquired evidence from its own future")
         for row, trial in zip(pairs, d["trials"], strict=True):
             self.observe_pair(row, trial, point)
-        costs = [r for r in activity if r["kind"] == "settlement"]
-        require(len(costs) == 1 and costs[0]["event"] == ref and costs[0]["sequence"] == seq
-                and costs[0]["before"] == d["before"], "Missing unique settlement")
         charge = costs[0]["counters"]
         require(nonnegative(charge) and all(charge.get(k) == v for k, v in d["counters"].items())
                 and costs[0]["ns"] == charge["settlement_ns"], "Incorrect settlement price")
@@ -310,6 +343,11 @@ class MembershipAudit:
             if charge.get(k):
                 self.first.setdefault(k, seq)
         point.update(charge)
+        if prefix is not None:
+            point["review_commands"] += 1
+            point["review_replayed"] += int(costs[0]["review"]["replayed"])
+            point["review_eligible"] += c["eligible"] - decision["counters"].get("eligible", 0)
+            point["review_demand"] += c["route_demand"] - decision["counters"].get("route_demand", 0)
         self.settled.add(ref)
         self.counts.update(point)
         self.records.append((event["command_ref"], event["action"]["id"], point))
