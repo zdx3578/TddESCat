@@ -113,6 +113,9 @@ function resume_session(config,public_dir)
         revision=get(session,"member_revision_version",0)
         revision===0 || (revision===TddESCat.MEMBER_REVISION_VERSION && review===TddESCat.MEMBER_REVIEW_VERSION &&
             checkpoint===1 && pair_version===1) || error("Cannot resume observer revision without dependencies")
+        scalar=get(session,"cardinality_request_version",0)
+        scalar===0 || (scalar===TddESCat.CARDINALITY_REQUEST_VERSION &&
+            revision===TddESCat.MEMBER_REVISION_VERSION) || error("Cannot resume changed count method")
         get(session,"effect_invention_version",nothing)===TddESCat.EFFECT_CONSTRUCTION_VERSION ||
             error("Cannot resume a different phase relation protocol")
         get(session,"action_effect_task_version",nothing)===TddESCat.ACTION_EFFECT_TASK_VERSION ||
@@ -247,6 +250,7 @@ function capture(config, public_dir; supervised=false, collect_only=false)
                 "member_checkpoint_version"=>(frozen ? 0 : 1),
                 "member_pair_version"=>(frozen ? 0 : 1),
                 "member_revision_version"=>(frozen ? 0 : TddESCat.MEMBER_REVISION_VERSION),
+                "cardinality_request_version"=>(frozen ? 0 : TddESCat.CARDINALITY_REQUEST_VERSION),
                 "effect_invention_version"=>TddESCat.EFFECT_CONSTRUCTION_VERSION,
                 "response_operator_version"=>TddESCat.RESPONSE_OPERATOR_VERSION,
                 "timing_effect_version"=>TddESCat.TIMING_EFFECT_VERSION,

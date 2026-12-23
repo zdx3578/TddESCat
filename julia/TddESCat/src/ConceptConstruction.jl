@@ -1462,10 +1462,11 @@ end
 Only the seed's measured values can be in its intent. An unread row remains
 possible and cannot witness either a distinction or its necessity.
 """
-function count_guard_pattern(counts,positive,negative)
+function count_guard_pattern(counts,positive,negative;comparisons=nothing)
     (isempty(positive) || length(negative)<2 || any(i->isnothing(counts[i]),[positive;negative])) && return nothing
     anchor=counts[first(positive)]
-    incidence=Dict((i,j)=>(isnothing(row) ? unknown_truth : row[j]==anchor[j] ? proven : disproven)
+    incidence=Dict((i,j)=>(isnothing(row) ? unknown_truth :
+        cardinality_equal(comparisons,i,j,row[j],anchor[j],"count_guard_pattern") ? proven : disproven)
         for (i,row) in enumerate(counts) for j in eachindex(anchor))
     view=relational_factors(eachindex(counts),eachindex(anchor),incidence,[positive])
     isempty(view.concepts) && return nothing
@@ -2651,6 +2652,8 @@ function construct_relation(examples;index=AssociationIndex(),registered=false,o
                     port=association_port(recalled[i]),role=contexts[i].subjects[connectivity]) for i in concept.extent]))
         end
         any(i->isnothing(counts[i]),labelled) && continue
+        comparisons=count_subject ? nothing :
+            begin_cardinality_batch(contexts,recalled,connectivity,incidence,positive,labelled)
         for pigment in 0:15
             values = [isnothing(row) ? nothing : row[pigment+1] for row in counts]
             if all(i->values[i]>0,positive) && all(i->iszero(values[i]),negative)
@@ -2658,7 +2661,8 @@ function construct_relation(examples;index=AssociationIndex(),registered=false,o
             end
             length(unique(values[positive]))==1 || continue
             n = first(values[positive])
-            all(i->values[i]!=n,negative) && test_candidate(connectivity,pigment;neighbor_count=n,generator="distinct_count")
+            all(i->!cardinality_equal(comparisons,i,pigment+1,values[i],n,"distinct_count"),negative) &&
+                test_candidate(connectivity,pigment;neighbor_count=n,generator="distinct_count")
         end
         total=separating_role_count(profiles,positive,negative)
         isnothing(total) || test_candidate(connectivity,nothing;neighbor_count=total,generator="role_cardinality")
@@ -2674,9 +2678,10 @@ function construct_relation(examples;index=AssociationIndex(),registered=false,o
             end
         end
         if !published_only
-            pattern=count_guard_pattern(counts,positive,negative)
+            pattern=count_guard_pattern(counts,positive,negative;comparisons)
             isnothing(pattern) || test_candidate(connectivity,nothing;generator="count_conjunction",pattern)
         end
+        finish_cardinality_batch!(comparisons)
     end
     if count_subject
         profiles = [observed_neighbor_profile(ctx,4;membership=true) for ctx in contexts]

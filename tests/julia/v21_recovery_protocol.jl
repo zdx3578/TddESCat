@@ -63,6 +63,15 @@ using Test,TddESCat
                 nothing,nothing,nothing)
             @test T.checked_recovery_protocol(revision,fresh,false)==upgraded
             @test_throws ErrorException T.checked_recovery_protocol(reviewed,fresh,false)
+            scalar=merge(revision,Dict("cardinality_request_version"=>1))
+            ext=T.cognitive_run_protocol(scalar,false)
+            live=T.cognitive_run_record(ext,(;generator=1,
+                membership=T.member_journal(;review=1,revision=1,cardinality=1)),nothing,nothing,nothing)
+            @test T.checked_recovery_protocol(scalar,live,false)==ext
+            @test_throws ErrorException T.checked_recovery_protocol(revision,live,false)
+            @test_throws ErrorException T.checked_recovery_protocol(scalar,fresh,false)
+            @test_throws ErrorException T.cognitive_run_protocol(merge(scalar,Dict("member_revision_version"=>0)),false)
+            @test_throws ErrorException T.cognitive_run_protocol(merge(scalar,Dict("cardinality_request_version"=>true)),false)
             for field in ("member_checkpoint_version","member_pair_version","member_review_version")
                 @test_throws ErrorException T.cognitive_run_protocol(merge(revision,Dict(field=>0)),false)
             end

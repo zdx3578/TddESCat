@@ -8,9 +8,9 @@ from tests.bench.v21_handler_replay import CONDITIONS, decide, reference_reply
 from tests.bench.v21_join_replay import digest, source_table
 
 
-def stamped(record):
+def stamped(record, field="definition"):
     body = record.copy()
-    uid = body.pop("definition")
+    uid = body.pop(field)
     require(uid == digest(body), "Changed cardinality definition")
     return uid
 
@@ -166,3 +166,137 @@ def verify_cut(source, cut):
     reduced = {tuple(p["key"]) for p in paths if paths[0]["ref"] not in p["roots"]}
     require(cut == dict(removed=paths[0]["ref"], retained=paths[1]["ref"], remaining=len(reduced),
                         restored=len(paths)) and len(reduced) == len(paths) - 1, "Wrong restored support")
+
+
+def check_retraction(sample, cut):
+    events = {r["event"] for r in sample["roots"]}
+    if cut["reason"] == "group":
+        require(cut["ref"] in events, "Foreign group source")
+        return
+    refs = events.union(r["group"] for r in sample["roots"])
+    for field in ("source", "anchor"):
+        support = sample["pair"][field]
+        refs.update(support["closure"])
+        for p in support["rows"]["proofs"]:
+            refs.update(p["roots"])
+    require(cut["reason"] == "invalid" and cut["ref"] in refs, "Unrelated profile withdrawal")
+
+
+class CardinalityAudit:
+    """Replay authorizations from prior serialized gate inputs only."""
+
+    def __init__(self, session, public):
+        version = session.get("cardinality_request_version", 0)
+        require(type(version) is int and (version == 0 or version == session.get("member_revision_version") == 1),
+                "Unknown cardinality protocol")
+        self.enabled = version == 1
+        self.frames = ProfileSources(public)
+        self.history = []
+        self.events = []
+
+    def check_sample(self, sample, stage, sources, seq, window):
+        require(sample["stage"] == stage and sample["parents"] == [h["seal"] for h in self.history]
+                and sample["window"] == window and type(sample["order"]) is int and sample["order"] == seq,
+                "Changed profile transaction")
+        gate = list(map(tuple, sample["gate"]))
+        require(gate and gate == sorted(set(gate)) and all(len(t) == 2 for t in gate)
+                and all(tuple(t) in gate for t in sample["operands"]), "Changed guard gate")
+        roots = []
+        for ref in sorted({event for row in gate for event in row}):
+            require(ref in sources and sources[ref][0] and 0 < sources[ref][1] < seq,
+                    "Unconfirmed count input or label")
+            group, order = sources[ref]
+            roots.append(dict(event=ref, group=group, order=order))
+        require(digest(roots) == digest(sample["roots"])
+                and all(sources[u][1] < sources[v][1] for u, v in gate), "Changed comparison origins")
+        for history in self.history:
+            old = history["sample"]
+            require(all(r["order"] > old["order"] for r in roots)
+                    and not {r["group"] for r in roots}.intersection(r["group"] for r in old["roots"]),
+                    "No new independent confirmation")
+        pair = sample["pair"]
+        require([t[0] for t in sample["operands"]] == [pair[k]["operand"]["scope"][1]
+                for k in ("source", "anchor")], "Different comparison operands")
+        for before, label in gate:
+            record = json.loads((self.frames.public / "events" / (label + ".json")).read_bytes())
+            require(record["event_id"] == label and record["before_ref"] == before, "Broken label predecessor")
+        count = self.frames.pair(pair)
+        require(count > 1, "No expressiveness conflict")
+        if stage == "discover":
+            require(sample["uses"] is None, "Immediate self-authorization")
+        else:
+            verify_uses(pair, sample["uses"])
+
+    def accept(self, event, dispatch, settlement, sources):
+        review = settlement.get("review")
+        if not self.enabled:
+            require(not any("cardinality" in d for d in (dispatch, settlement, review or {}))
+                    and "cardinality_update" not in settlement, "Unexpected profile work")
+            return
+        seq = event["sequence"]
+        require(review is not None and "cardinality" in review and "cardinality" in dispatch
+                and dispatch["cardinality"] == settlement["cardinality"], "Missing count acquisition window")
+        early, late = dispatch["cardinality"], review["cardinality"]
+        parents = [h["seal"] for h in self.history]
+        require(all(type(r["version"]) is int and r["version"] == 1 and r["parents"] == parents
+                    for r in (early, late)), "Unclipped ancestor list")
+        if early != late:
+            require(early["sample"] is None and not review["replayed"] and review["ordinary"],
+                    "Changed frozen count evidence")
+        stage = ("discover", "verify", "use")[len(parents)]
+        sample = late["sample"]
+        window = "dispatch" if early["sample"] is not None else "review"
+        update, charge = settlement["cardinality_update"], settlement["counters"]
+        for w, view in ((dispatch, early), (review, late)):
+            counts = w["counters"]
+            for key in ("discover", "verify", "use"):
+                require(counts.get("profile_" + key, 0) == int(view["sample"] is not None and key == stage),
+                        "Unpaid or duplicate profile comparison")
+            require(counts.get("profile_trial_ns", 0) <= counts.get("profile_screen_ns", 0)
+                    and counts.get("profile_rejected_gates", 0) <= counts.get("profile_batches", 0)
+                    and counts.get("profile_blocked", 0) + int(view["sample"] is not None) <=
+                    counts.get("profile_split", 0) + counts.get("profile_same", 0), "Inconsistent scalar work")
+        require(charge.get("profile_skipped_common", 0) == (charge.get("profile_same", 0) if parents else 0),
+                "Unaccounted common profile use")
+        require(0 <= charge["profile_settlement_ns"] <= charge["settlement_ns"]
+                and 0 <= charge["profile_settlement_bytes"] <= charge["settlement_bytes"],
+                "Uncharged cardinality settlement")
+        if sample is not None:
+            self.check_sample(sample, stage, sources, seq, window)
+        status = update["status"]
+        if status == "withdrawn":
+            require(self.history and stage in ("verify", "use"), "No method to revoke")
+            revoked = [h for h in self.history if h["seal"] == update["origin"]]
+            require(len(revoked) == 1, "Missing profile to revoke")
+            check_retraction(revoked[0]["sample"], update["cut"])
+            self.history.clear()
+        elif sample is None:
+            require(status == "empty", "Unexpected cardinality change")
+        elif event["action"]["id"] not in range(1, 7):
+            require(status == "isolated", "Imputed isolated count source")
+        elif status in ("invalid", "unresolved"):
+            if status == "invalid":
+                check_retraction(sample, update["cut"])
+            else:
+                require(stage == "discover" and update["reason"], "Invalid acquisition failure")
+        elif stage == "use":
+            require(status == "used" and update["method"] == self.history[0]["method"]["definition"],
+                    "Delivered method is not the one approved")
+        else:
+            entry = update["entry"]
+            stamped(entry, "seal")
+            require(digest(entry["sample"]) == digest(sample) and entry["event"] == event["event_id"],
+                    "Different profile at generation")
+            verify_cut(sample["pair"]["source"], entry["cut"])
+            if stage == "discover":
+                require(status == "candidate", "Missing invention")
+                build = update["generation"]
+                verify_program(entry["method"], sample["pair"], build["rejected"])
+                verify_failures(build["failures"], sample["pair"])
+                require(entry["regions"] == [dict(lower=2, past=0)], "Incorrect disagreement domain")
+            else:
+                require(entry["regions"] is None and status == "approved" and update["generation"] is None and
+                        entry["method"] == self.history[0]["method"]["definition"], "Unrelated count admission")
+            self.history.append(entry)
+        if status != "empty":
+            self.events.append(dict(order=seq, stage=stage, status=status, window=window if sample else None))

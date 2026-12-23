@@ -1,7 +1,7 @@
 # The durable part contains only data owned by the cognitive checkpoint.
 # Timers, strategy objects, task identities and resumable positions cannot
 # be deserialized as live authority.
-function member_journal(;review=0,revision=0)
+function member_journal(;review=0,revision=0,cardinality=0)
     review===0 || review===MEMBER_REVIEW_VERSION || error("Unsupported member review")
     revision===0 || (revision===MEMBER_REVISION_VERSION && review===MEMBER_REVIEW_VERSION) ||
         error("Unsupported member revision")
@@ -10,7 +10,11 @@ function member_journal(;review=0,revision=0)
         pending=NamedTuple[],withdrawn=Set{String}(),settled=Dict{String,Int}(),
         totals=Dict{String,Int}())
     review===0 || (result=merge(result,(;review_version=review)))
-    return revision===0 ? result : merge(result,(;revision_version=revision))
+    revision===0 || (result=merge(result,(;revision_version=revision)))
+    cardinality===0 && return result
+    cardinality===CARDINALITY_REQUEST_VERSION && revision===MEMBER_REVISION_VERSION ||
+        error("Invalid count acquisition protocol")
+    return merge(result,(;cardinality=cardinality_journal()))
 end
 
 member_series_id(family,caller)=string(family,"/",caller)
@@ -26,7 +30,10 @@ function new_member_router(journal)
     revision=get(journal,:revision_version,0)
     revision===0 || (revision===MEMBER_REVISION_VERSION && get(journal,:review_version,0)===MEMBER_REVIEW_VERSION) ||
         error("Unknown member revision")
+    cardinality_version(journal)===0 || revision===MEMBER_REVISION_VERSION ||
+        error("Missing count acquisition dependencies")
     host=(;journal,invalid=Set{String}(),counters=Dict{String,Int}(),trials=NamedTuple[],
+        cardinality_handlers=HandlerBinding[],
         traces=NamedTuple[],sampled=Set{Tuple}(),handlers=VerifiedRowHandler[],events=NamedTuple[],
         first=Dict{Tuple,NamedTuple}())
     router=MemberRouter(Dict{String,Union{Nothing,String}}(),0,();learning=host)
@@ -38,6 +45,7 @@ function new_member_router(journal)
             error("Unreproducible membership handler")
         push!(host.handlers,VerifiedRowHandler(seed.program))
     end
+    restore_cardinality!(host)
     rebuild_member_permits!(router)
     return router
 end
@@ -48,7 +56,9 @@ function with_member_router(f,contract,frozen,restored)
     !frozen && version===MEMBER_OBSERVER_VERSION || error("Unexpected member observation contract")
     review=get(contract,"member_review_version",0)
     revision=get(contract,"member_revision_version",0)
-    journal=isnothing(restored) ? member_journal(;review,revision) : restored.state.membership
+    cardinality=get(contract,"cardinality_request_version",0)
+    journal=isnothing(restored) ? member_journal(;review,revision,cardinality) : restored.state.membership
+    cardinality_version(journal)===cardinality || error("Changed count request protocol")
     get(journal,:review_version,0)===review && get(journal,:revision_version,0)===revision ||
         error("Changed review or revision protocol")
     service=new_member_router(journal)
@@ -194,6 +204,7 @@ function open_member_command!(entry,sequence)
         # An interrupted or explicitly rejected command has no settlement
         # authority. Its read-only measurements are already paid.
         charge_member!(service,"abandoned_samples",length(journal.pending))
+        haskey(journal,:cardinality) && empty!(journal.cardinality.pending)
         empty!(journal.active)
         empty!(journal.pending)
     end
@@ -496,6 +507,7 @@ function promote_member_series!(service,id,event)
 end
 
 function check_member_snapshot(journal,active)
+    check_cardinality_window(journal,active)
     haskey(active,:samples) || error("Unsealed membership samples")
     get(active,:revision_version,0)===get(journal,:revision_version,0) || error("Rebound observer revision")
     if !haskey(active,:review)
@@ -540,7 +552,8 @@ function with_member_review(f,state,event,record;frozen=false,replay=false)
         error("Review modified frozen dispatch evidence")
     data=(;replayed=false,parent=active.seal,before=active.before,order=active.sequence,event=event["event_id"],
         response=event["response_blob"],ordinary,prefix,samples=semantic_hash(journal.pending),
-        counters=copy(host.counters),trials=copy(host.trials),uses=collect(values(host.first)))
+        counters=copy(host.counters),trials=copy(host.trials),uses=collect(values(host.first)),
+        cardinality_window(journal)...)
     journal.active[1]=merge(active,(;review=(;data...,seal=semantic_hash(data))))
     return result
 end
@@ -560,7 +573,7 @@ function recover_member_review!(state,event,record)
         event["completion"]=="confirmed" || error("Wrong replayed membership ticket")
     data=(;replayed=true,parent=active.seal,before=active.before,order=active.sequence,event=event["event_id"],
         response=event["response_blob"],ordinary=event["action"]["id"] in 1:6,prefix=length(journal.pending),
-        d.samples,d.counters,d.trials,d.uses)
+        d.samples,d.counters,d.trials,d.uses,cardinality_window(journal)...)
     journal.active[1]=merge(active,(;review=(;data...,seal=semantic_hash(data))))
     return nothing
 end
@@ -607,8 +620,10 @@ function close_member_command!(state,event)
     # A bounded writer may reuse the preceding checkpoint of this very
     # event. Settlement mutates the journal in place even without a seed.
     mark_cognitive_write!(:membership)
+    profile=(;)
     measured=@timed begin
         check_member_sources!(service)
+        profile=settle_cardinality!(service,event)
         affected=Set{String}()
         if event["action"]["id"] in 1:6
             for sample in journal.pending
@@ -633,7 +648,7 @@ function close_member_command!(state,event)
     end
     charge_member!(service,"settlement_ns",compression_ns(measured))
     charge_member!(service,"settlement_bytes",measured.bytes)
-    member_trace!(service,(;kind="settlement",event=ref,active...,totals=copy(journal.totals),
+    member_trace!(service,(;kind="settlement",event=ref,active...,profile...,totals=copy(journal.totals),
         counters=copy(host.counters),first=collect(values(host.first)),ns=compression_ns(measured),measured.bytes))
     return nothing
 end
@@ -675,7 +690,7 @@ function record_member_decision!(record;tentative=false)
     seed=isempty(journal.seed) ? nothing : only(journal.seed)
     haskey(active,:seal) && error("Membership evidence already sealed")
     samples=semantic_hash(journal.pending)
-    material=(;version=journal.version,active...,samples,methods=issued_member_methods(service),
+    material=(;version=journal.version,active...,samples,cardinality_window(journal)...,methods=issued_member_methods(service),
         handler=isnothing(seed) ? nothing : seed.program.definition,
         origin=isnothing(seed) ? nothing : member_seed_origin(seed),
         counters=copy(host.counters),trials=copy(host.trials),uses=collect(values(host.first)))
@@ -693,7 +708,9 @@ function seal_member_decision!(record)
     d=record["member_observer"]
     !haskey(active,:seal) && (d.before,d.sequence)==(active.before,active.sequence) ||
         error("Unexpected membership sealing order")
-    journal.active[1]=(;active...,d.samples,d.seal)
+    get(d,:cardinality,nothing)==get(cardinality_window(journal),:cardinality,nothing) ||
+        error("Changed evidence while sealing count request")
+    journal.active[1]=(;active...,d.samples,d.seal,cardinality_window(journal)...)
     return nothing
 end
 
@@ -703,6 +720,7 @@ function check_member_ticket(record,protocol)
     enabled || return
     d=record["member_observer"]
     d.version===MEMBER_OBSERVER_VERSION && d.before==record["before_ref"] &&
+        cardinality_version(d)===get(protocol,:cardinality_request_version,0) &&
         get(d,:review_version,0)===get(protocol,:member_review_version,0) &&
         get(d,:revision_version,0)===get(protocol,:member_revision_version,0) &&
         d.seal==semantic_hash(Base.structdiff(d,(;seal=nothing))) ||
@@ -716,7 +734,7 @@ function check_member_dispatch!(state,record,sequence,before)
         haskey(record,"member_observer") && error("Membership observation without service")
         return
     end
-    check_member_ticket(record,(;member_observer_version=journal.version,
+    check_member_ticket(record,(;member_observer_version=journal.version,cardinality_request_version=cardinality_version(journal),
         member_review_version=get(journal,:review_version,0),member_revision_version=get(journal,:revision_version,0)))
     active=only(journal.active)
     check_member_snapshot(journal,active)
@@ -728,6 +746,16 @@ function check_member_dispatch!(state,record,sequence,before)
     !isnothing(service) && service.learning.journal===journal && service.order==sequence ||
         error("Wrong membership session")
     d.methods==issued_member_methods(service) || error("Changed membership permission")
+    if haskey(journal,:cardinality)
+        profile=d.cardinality
+        profile==active.cardinality || error("Rebound count dispatch")
+        sample=profile.sample
+        if !isnothing(sample)
+            current_cardinality_source(service,sample) &&
+                all(r->current_cardinality_source(service,r.sample),journal.cardinality.history) ||
+                error("Revoked count delivery")
+        end
+    end
     for use in d.uses
         use.route=="demand" || continue
         valid_member_input(service,use.event,use.group) || error("Withdrawn membership input")

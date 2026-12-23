@@ -3,6 +3,7 @@ from collections import Counter, defaultdict
 import json
 
 from scripts.v20_target_audit import require
+from scripts.v21_cardinality import CardinalityAudit
 from scripts.v21_membership_refinement import check_input_header, permitted, project, revision, revision_cause
 from tests.bench.v21_handler_replay import CONDITIONS, decide, reference_reply
 from tests.bench.v21_join_replay import digest
@@ -198,6 +199,7 @@ class MembershipAudit:
         require(type(self.revision) is int and (self.revision == 0 or
                 self.revision == self.review == checkpoint == self.cost_version == 1), "Unknown observer revision")
         self.public = public
+        self.profile = CardinalityAudit(session, public)
         self.header_cache = {}
         self.sources = {}
         self.seed = self.uid = None
@@ -413,6 +415,7 @@ class MembershipAudit:
         require(len(costs) == 1 and costs[0]["event"] == ref and costs[0]["sequence"] == seq
                 and costs[0]["before"] == d["before"], "Missing unique settlement")
         d, prefix = self.checked_window(event, decision, costs[0])
+        self.profile.accept(event, decision, costs[0], self.sources)
         methods = {m["approval"]: m for m in d["methods"]}
         c = Counter(d["counters"])
         require(nonnegative(c) and c["eligible"] == c["route_direct"] + c["route_demand"]
@@ -514,9 +517,11 @@ class MembershipAudit:
         status = ("adopted" if total["route_demand"] else "admitted_without_use" if total["admitted"] else
                   "unapproved" if total["generated"] else "no_training_source" if total["eligible"] else
                   "no_truth_only_consumer" if self.requests["member_request"] else "no_request_recorded")
-        costs = sum(total[k] for k in ("screen_ns", "activation_ns", "comparison_ns", "settlement_ns"))
+        costs = sum(total[k] for k in ("screen_ns", "activation_ns", "comparison_ns", "settlement_ns",
+                                       "profile_screen_ns"))
+        profile = dict(cardinality_events=self.profile.events) if self.profile.enabled else {}
         return dict(counts=total, first=self.first, commands=len(self.records), ordinary=len(actions),
                     entry_status=status, execution_counters=self.requests, windows=windows,
                     independent_prices={k: group_prices(v) for k, v in self.prices.items()},
                     paired_local_ns=total["local_difference_ns"], paid_check_ns=costs,
-                    unused_activity=sum(map(len, self.activity.values())))
+                    unused_activity=sum(map(len, self.activity.values())), **profile)
