@@ -2482,16 +2482,46 @@ end
 relation_sorted_range_digest(table,selected) = semantic_hash([table.columns,table.enumerated,
     table.domain_complete,table.witnesses_complete,selected])
 
-function indexed_relation_range(evaluation,table,pattern;materialize=false)
+# Count physical materializations separately from logical read occurrences.
+# A nested query owns its own sample. No per-row diagnostic log is allocated.
+mutable struct RelationRangeCost
+    owner::Task
+    first::Union{Nothing,NamedTuple}
+    probes::Int
+    hits::Int
+    sorted::Int
+    columns::Int
+end
+const RELATION_RANGE_COST=Base.ScopedValues.ScopedValue{Union{Nothing,RelationRangeCost}}(nothing)
+
+function count_range_work!(source,pattern,role,rows;columns=0)
+    t=RELATION_RANGE_COST[]
+    (isnothing(t) || t.owner!==current_task()) && return
+    isnothing(t.first) && (t.first=(;source,pattern,role))
+    t.probes+=1
+    t.columns+=columns
+    if isnothing(rows)
+        t.hits+=1
+    else
+        t.sorted+=length(rows)
+    end
+    return nothing
+end
+
+function indexed_relation_range(evaluation,table,pattern;materialize=false,source=nothing,role=:consume)
     # A witness view produced after withdrawal is transient.
     index = isempty(evaluation.withdrawn) ? table_postings(evaluation,table) : nothing
     previous=isnothing(index) ? nothing : get(index.ranges,pattern,nothing)
     if !isnothing(previous) && (!materialize || !isnothing(previous.rows))
+        count_range_work!(source,pattern,role,nothing)
         return previous
     end
+    columns=isnothing(index) || isnothing(RELATION_RANGE_COST[]) ? 0 :
+        count(i->!isnothing(pattern[i]) && !haskey(index.columns,i),eachindex(pattern))*length(table.rows)
     matches=relation_matching_rows(evaluation,table,pattern;indexed=!isnothing(index))
     rows = Tuple{Tuple,String}[(row,ref) for (row,ref) in matches]
     sort!(rows;by=canonical_bytes)
+    count_range_work!(source,pattern,role,rows;columns)
     digest=relation_sorted_range_digest(table,rows)
     result=(;digest,rows=materialize ? rows : nothing)
     isnothing(index) || (index.ranges[pattern]=result)
@@ -2500,7 +2530,7 @@ end
 
 function read_relation_range!(evaluation::RelationEvaluation,name,pattern::Tuple)
     table = live_relation_table(evaluation,evaluation.atoms[name])
-    range=indexed_relation_range(evaluation,table,pattern)
+    range=indexed_relation_range(evaluation,table,pattern;source=name)
     read = RelationRead(name,table.scope,pattern,range.digest,table.completion_ref)
     evaluation.reads[(name,pattern)] = read
     return table
@@ -2513,13 +2543,13 @@ function relation_read_current(read::RelationRead,evaluation::RelationEvaluation
     isnothing(read.digest) && return false
     live = live_relation_table(evaluation,table)
     return (!preserve_proof || live.completion_ref == read.completion_ref) &&
-        read.digest == indexed_relation_range(evaluation,live,read.pattern).digest
+        read.digest == indexed_relation_range(evaluation,live,read.pattern;source=read.name,role=:validate).digest
 end
 
 function relation_page!(evaluation,name,pattern::Tuple,limit;cursor=nothing)
     positive_integer(limit) || throw(ArgumentError("Invalid relation page size"))
     table = live_relation_table(evaluation,evaluation.atoms[name])
-    range=indexed_relation_range(evaluation,table,pattern;materialize=true)
+    range=indexed_relation_range(evaluation,table,pattern;materialize=true,source=name,role=:page)
     rows,digest = range.rows,range.digest
     binding=semantic_hash([name,scope_identity(table.scope),pattern,digest])
     read = RelationRead(name,table.scope,pattern,digest,table.completion_ref)

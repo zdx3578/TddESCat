@@ -186,35 +186,45 @@ function joint_compilation!(state,program,signature,library,slots)
 end
 
 function execute_output_relation(image,evaluation;count_reads=nothing,compiler=nothing)
+    start=time_ns()
     library=get(image,:library,[])
     slots=fill("SceneBefore",max(1,evaluation.role_slots))
-    evaluation.scope.phase=="before" || error("Prediction requires a before scene")
-    prepared=isnothing(compiler) ? nothing : joint_compilation!(compiler,image.program,image.signature,library,slots)
-    function evaluate(reads)
-        isnothing(prepared) && return evaluate_relation(image.program,evaluation,image.signature;
-            slots,library,purpose=:prediction,count_reads=reads)
-        return evaluate_prepared_relation(prepared,evaluation,:prediction;count_reads=reads)
+    prepared=isnothing(compiler) ? prepare_relation_query(image.program,image.signature;slots,library) :
+        joint_compilation!(compiler,image.program,image.signature,library,slots)
+    request=checked_relation_request(prepared,evaluation,:predict)
+    authorized=time_ns()
+    return with_relation_range_cost() do
+        requested_output_relation(image,prepared,evaluation,request,start,authorized,count_reads)
     end
-    isnothing(COMPRESSION_RUN[]) && return evaluate(count_reads)
+end
+
+function requested_output_relation(image,prepared,evaluation,request,start,authorized,count_reads)
+    evaluate(reads)=evaluate_prepared_relation(prepared,evaluation,:prediction;count_reads=reads)
+    if isnothing(COMPRESSION_RUN[])
+        return record_relation_request!(request,:direct,evaluate(count_reads),start,authorized)
+    end
     direct_reads=isnothing(count_reads) ? nothing : empty(count_reads)
     streamed_reads=isnothing(count_reads) ? nothing : empty(count_reads)
     direct()=evaluate(direct_reads)
     function streamed()
-        cursor=isnothing(prepared) ? relation_execution(image.program,evaluation,image.signature;slots,library,purpose=:prediction) :
-            prepared_relation_execution(prepared,evaluation;purpose=:prediction)
+        cursor=prepared_relation_execution(prepared,evaluation;purpose=:prediction)
         while true
             r=advance_relation_execution!(cursor,evaluation,256;count_reads=streamed_reads)
             r.status==:completed && return r.table
             r.status==:incomplete || error("A synchronous public input changed")
         end
     end
-    atoms=sort!([(k,indexed_relation_range(evaluation,t,ntuple(_->nothing,length(t.columns))).digest,t.completion_ref)
-        for (k,t) in evaluation.atoms];by=first)
+    atoms=map(request.context.rights) do k
+        t=get(evaluation.atoms,k,nothing)
+        isnothing(t) && return (k,nothing,nothing)
+        live=live_relation_table(evaluation,t)
+        (k,indexed_relation_range(evaluation,live,ntuple(_->nothing,length(live.columns));source=k,role=:route).digest,live.completion_ref)
+    end
     reads=[semantic_hash(scope_identity(evaluation.scope)),semantic_hash(atoms),semantic_hash(image.program)]
     chosen=compression_choice(:relation,"effect-image/"*content_hash(image.program),reads,direct,streamed,same_relation;
         consumer="typed-public-output")
     isnothing(count_reads) || append!(count_reads,chosen.alternate ? streamed_reads : direct_reads)
-    return chosen.value
+    return record_relation_request!(request,chosen.alternate ? :streamed : :direct,chosen.value,start,authorized)
 end
 
 function joint_role_slots(expressions)
@@ -1555,14 +1565,14 @@ end
 function relation_truth(program, signature, observed, connectivity; library=[],read_set=nothing,count_reads=nothing)
     ref = observed.subjects[connectivity]
     isnothing(ref) && return (; verdict=unknown_truth, witness=nothing)
-    result = evaluate_relation(program,observed.context,signature;slots=["SceneBefore"],library,read_set,count_reads)
-    return relation_guard_answer(result,ref)
+    compiled=prepare_relation_query(program,signature;slots=["SceneBefore"],library)
+    return requested_relation_truth(compiled,observed.context,ref;read_set,count_reads)
 end
 
 function relation_truth(compiled,observed,connectivity)
     ref=observed.subjects[connectivity]
     isnothing(ref) && return (;verdict=unknown_truth,witness=nothing)
-    return relation_guard_answer(evaluate_prepared_relation(compiled,observed.context,:observation),ref)
+    return requested_relation_truth(compiled,observed.context,ref)
 end
 
 function relation_guard_answer(result,ref)
@@ -2903,8 +2913,13 @@ function relation_predictions(predicate::RelationPredicate,frame,binding,source)
         key = (ref,predicate.certificate_sha,program,Tuple(predicate.macro_refs),predicate.publication)
         old = get(observed.predictions,key,nothing)
         !isnothing(old) && get(old,:count_capture,nothing)!=capture_key && (old=nothing)
+        subject=observed.subjects[record["connectivity"]]
+        isnothing(subject) && return ref=>direct()
         check = isnothing(old) ? nothing : @timed begin
-            all(read->relation_read_current(read,observed.context;preserve_proof=true),values(old.reads)) &&
+            compiled=prepare_relation_query(program,predicate.signature;slots=["SceneBefore"],library=predicate.library)
+            contract=checked_relation_request(compiled,observed.context,:filter;target=subject)
+            old.context===contract.context && old.target===subject &&
+                all(read->relation_read_current(read,observed.context;preserve_proof=true),values(old.reads)) &&
                 (isnothing(old.answer.witness) || isempty(observed.context.withdrawn) ||
                     relation_support(observed.context,old.answer.witness).valid)
         end
@@ -2930,7 +2945,10 @@ function relation_predictions(predicate::RelationPredicate,frame,binding,source)
         saved = @timed begin
             reads = empty(observed.context.reads)
             answer = direct(reads)
-            (;answer,reads,count_capture=capture_key)
+            scope=observed.context
+            context=computation_context(Tuple(scope_identity(scope.scope)),scope.cutoff,relation_slot_identity(scope),
+                [r.name for r in values(reads)])
+            (;answer,reads,count_capture=capture_key,context,target=subject)
         end
         if isnothing(COMPRESSION_TRIAL[])
             observed.predictions[key] = merge(saved.value,(;setup_ns=compression_ns(saved),setup_allocated=saved.bytes))

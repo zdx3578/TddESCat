@@ -169,3 +169,19 @@ function bound_effect_program(output,interfaces,joined,roles,terms)
     proof=(;graph,result=response_digest(original),inputs=length(inputs),calls=length(original.calls))
     return (;terms=lowered,proof)
 end
+
+"""Keep every ordered read, including two visits to the same free slot.
+The lowered graph has already been checked against the ordinary grammar."""
+function lower_open_reads(graph,registry,operation,frames,host;purpose,phase,boundary=())
+    lower_relation_program(graph,registry;boundary)
+    sources=Dict(p.index=>p for p in graph.ports)
+    sites=NamedTuple[]
+    for (ordinal,w) in pairs(graph.wires)
+        w.kind=="read" || continue
+        port=sources[w.op]
+        string(phase)==string(port.phase) || error("Inaccessible open-program phase")
+        push!(sites,computation_site(operation,(port.ref,);port=ordinal,reads=(port.source,)))
+    end
+    return lower_computation_requests(sites,frames,host;purpose,phase,
+        allowed=Tuple(unique(p.source for p in graph.ports)))
+end
