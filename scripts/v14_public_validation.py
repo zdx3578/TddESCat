@@ -13249,7 +13249,9 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
     closure_tracked = tracks_cognitive_closure(public)
     closure_session=json.loads((public/"learning/session.json").read_bytes()) if closure_tracked else {}
     from scripts.v21_dispatch_inventory import DispatchLedger
+    from scripts.v21_membership import MembershipAudit
 
+    member_observer = MembershipAudit(closure_session, public)
     inventory_version = closure_session.get("dispatch_inventory_version", 0)
     if type(inventory_version) is not int or inventory_version not in (0, 1):
         raise ValueError("Unknown original command inventory")
@@ -14076,6 +14078,8 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
             receipt_dimensions.verify(closure_session, decision, check, event, prior, response)
             action_effect_tasks.verify(closure_session, decision, check, event, previous, response)
             effect_invention.verify(closure_session, decision, check, event, previous, response)
+            member_observer.verify(event, decision.get("member_observer"), control_groups.get(event["before_ref"]),
+                                   previous[0])
             response_operator.verify(closure_session, decision, check, event, prior, response, groups=control_groups)
             if raw_dispatch:
                 from scripts.v21_queries import continuous
@@ -14840,6 +14844,7 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
         **({"scoped_uses": scoped_audit.report()} if closure_session.get("scoped_use_version", 0) >= 2 else {}),
         **({"level_handoffs": handoffs.report()} if handoffs is not None else {}),
         **({"effect_invention": effect_invention.report()} if closure_session.get("effect_invention_version") else {}),
+        **({"member_observer": member_observer.report()} if member_observer.enabled else {}),
         **({"action_effect_tasks": action_effect_tasks.report()} if closure_session.get("action_effect_task_version") else {}),
         **({"timing_effects": response_operator.timing.report()} if closure_session.get("timing_effect_version") else {}),
         **({"timing_probes": dict(response_operator.monitor.temporal)}
