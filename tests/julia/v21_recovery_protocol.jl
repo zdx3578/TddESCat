@@ -30,6 +30,15 @@ using Test,TddESCat
             for (k,v) in (("source_route_version",0),("phase_route_version",true),("effect_invention_version",0))
                 @test_throws ErrorException T.cognitive_run_protocol(merge(phase,Dict(k=>v)),false)
             end
+            paid=merge(member,Dict("member_checkpoint_version"=>1))
+            protocol=T.cognitive_run_protocol(paid,false)
+            pv=T.cognitive_run_record(protocol,(;generator=1,membership=T.member_journal()),nothing,nothing,nothing)
+            @test T.checked_recovery_protocol(paid,pv,false)==protocol
+            @test_throws ErrorException T.checked_recovery_protocol(member,pv,false)
+            for base in (session,member)
+                @test_throws ErrorException T.cognitive_run_protocol(merge(base,Dict("member_checkpoint_version"=>true)),false)
+            end
+            @test_throws ErrorException T.cognitive_run_protocol(merge(session,Dict("member_checkpoint_version"=>1)),false)
             reviewed=merge(member,Dict("member_review_version"=>1))
             active=T.cognitive_run_protocol(reviewed,false)
             packet=T.cognitive_run_record(active,(;generator=1,membership=T.member_journal(;review=1)),nothing,nothing,nothing)

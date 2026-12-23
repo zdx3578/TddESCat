@@ -528,6 +528,9 @@ function close_member_command!(state,event)
         isempty(host.counters) && merge!(host.counters,r.counters)
         host.counters==r.counters || error("Unsealed work after review")
     end
+    # A bounded writer may reuse the preceding checkpoint of this very
+    # event. Settlement mutates the journal in place even without a seed.
+    mark_cognitive_write!(:membership)
     measured=@timed begin
         check_member_sources!(service)
         affected=Set{String}()

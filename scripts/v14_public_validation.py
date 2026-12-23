@@ -15196,6 +15196,9 @@ def summarize_capture(root, identity, result, public, audited):
     for key in ("action_effect_tasks", "effect_invention", "phase_routes", "member_observer"):
         if key in audited:
             summary[key] = audited[key]
+    if "member_observer" in audited and origin["status"] == "verified_bounded_launch":
+        from scripts.v21_member_checkpoints import audit_member_commits
+        summary["member_checkpoints"] = audit_member_commits(public, expected=audited["member_observer"]["commands"])
     if "timing_effects" in audited:
         summary["timing_effects"] = audited["timing_effects"]
     if "timing_probes" in audited:

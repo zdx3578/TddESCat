@@ -110,6 +110,9 @@ class MembershipAudit:
         version = session.get("member_observer_version", 0)
         require(type(version) is int and version in (0, 1), "Unknown membership version")
         self.enabled = version == 1
+        checkpoint = session.get("member_checkpoint_version", 0)
+        require(type(checkpoint) is int and (checkpoint == 0 or checkpoint == 1 and self.enabled),
+                "Unknown membership checkpoint protocol")
         self.review = session.get("member_review_version", 0)
         require(type(self.review) is int and (self.review == 0 or self.review == 1 and self.enabled),
                 "Unknown membership review contract")

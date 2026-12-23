@@ -1650,6 +1650,10 @@ function cognitive_run_protocol(session,frozen)
     membership===0 || (!frozen && membership===MEMBER_OBSERVER_VERSION &&
         confirmation===CONFIRMATION_SOURCE_VERSION) || error("Unknown membership observation protocol")
     membership===0 || (fields=merge(fields,(member_observer_version=membership,)))
+    checkpoint=get(session,"member_checkpoint_version",0)
+    checkpoint===0 || (checkpoint===1 && membership===MEMBER_OBSERVER_VERSION) ||
+        error("Unknown membership settlement protocol")
+    checkpoint===0 || (fields=merge(fields,(member_checkpoint_version=checkpoint,)))
     review=get(session,"member_review_version",0)
     review===0 || (membership===MEMBER_OBSERVER_VERSION && review===MEMBER_REVIEW_VERSION) ||
         error("Unknown membership review protocol")
@@ -1721,6 +1725,8 @@ function checked_recovery_protocol(session,run,frozen)
     get(run,:member_observer_version,0)===get(expected,:member_observer_version,0) &&
         (isnothing(get(run.state,:membership,nothing)) ? 0 : run.state.membership.version)===
             get(expected,:member_observer_version,0) || error("Missing or changed membership observation protocol")
+    get(run,:member_checkpoint_version,0)===get(expected,:member_checkpoint_version,0) ||
+        error("Missing or changed membership settlement protocol")
     review=isnothing(get(run.state,:membership,nothing)) ? 0 : get(run.state.membership,:review_version,0)
     get(run,:member_review_version,0)===get(expected,:member_review_version,0)===review ||
         error("Missing or changed membership review protocol")
