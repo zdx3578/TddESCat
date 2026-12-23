@@ -68,7 +68,7 @@ function resume_session(config,public_dir)
         get(session,"source_route_version",nothing)===(session["frozen"] ? 0 : 1) ||
             error("Cannot resume another proposal comparison protocol")
         transport=get(session,"effect_transport_version",0)
-        transport===0 || (!session["frozen"] && transport===TddESCat.EFFECT_TRANSPORT_VERSION &&
+        transport===0 || (!session["frozen"] && (transport===1 || transport===TddESCat.EFFECT_TRANSPORT_VERSION) &&
             get(session,"confirmation_source_version",0)===TddESCat.CONFIRMATION_SOURCE_VERSION) ||
             error("Cannot resume another effect transport protocol")
         read_generation=get(session,"read_generation_version",0)

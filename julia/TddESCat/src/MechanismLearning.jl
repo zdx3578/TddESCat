@@ -2165,6 +2165,8 @@ function advance_output_constructions!(knowledge,::Val{:phase_writes},entry,patt
         empty!(bank.effect_seeds)
         return empty_batch
     end
+    request=(;scope=(;before=event,command,extent=size(last(entry.observation.frames))))
+    rows=effect_training_prefix(knowledge.trials,request;invalid=index.invalid).rows
     by_id=Dict(r.definition=>r for r in results)
     length(by_id)==length(results) || error("Duplicate phase relation charge")
     for (key,row) in sort!(collect(bank.effect_images);by=p->last(p).image.definition)
@@ -2210,6 +2212,14 @@ function advance_output_constructions!(knowledge,::Val{:phase_writes},entry,patt
                     status="additional_training"
                 end
             end
+        elseif status=="no_targets" && get(image.program,:transport_version,0)==2 &&
+                !isempty(rows) && last(rows).event_id==event
+            if missing_frontier_write(image.program,last(rows))
+                status="new_obligation"
+                delete!(bank.effect_images,key)
+            else
+                status="awaiting_recurrence"
+            end
         elseif status=="no_targets" && isnothing(row.admission)
             # Complete absence of coverage is a new obligation, not a
             # counterexample to the guards which did not fire.
@@ -2217,8 +2227,6 @@ function advance_output_constructions!(knowledge,::Val{:phase_writes},entry,patt
         end
         push!(decisions,(;definition=id,status))
     end
-    request=(;scope=(;before=event,command,extent=size(last(entry.observation.frames))))
-    rows=effect_training_prefix(knowledge.trials,request;invalid=index.invalid).rows
     length(rows)>=2 || return empty_batch
     next=stage_effect_images!(knowledge,command,rows,derive_effect_decompositions();groups,read_generation)
     return (;decisions,next...)

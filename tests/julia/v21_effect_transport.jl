@@ -112,3 +112,67 @@ end
         @test_throws ErrorException T.evaluate_effect_image(freeze(at(2:2)),merge(image,(;definition="rewritten")))
     end
 end
+
+@testset "反例驱动的边界读数与共同写入" begin
+    T=TddESCat
+    counts=T.frontier_separation([Dict(1=>n,2=>1) for n in (2,1,2)],Bool[true,false,true])
+    @test counts.status=="candidate" && counts.first_alias==(1,2)
+    @test only(counts.readers)==(;colour=1,kind="count")
+    @test only(counts.guards).origins==[1,3]
+    clash=T.frontier_separation([Dict(0=>1),Dict(0=>1)],Bool[true,false])
+    @test clash.status=="missing_observation"
+    singleton=T.frontier_separation([Dict(1=>1),Dict(2=>1)],Bool[true,false])
+    @test singleton.status=="sparse_guard"
+    two=T.frontier_separation([Dict(1=>a,2=>b) for (a,b) in
+        ((1,1),(1,1),(1,2),(2,1),(2,2),(2,2))],Bool[1,1,0,0,1,1])
+    @test two.status=="candidate" && length(two.readers)==2 && length(two.guards)==2
+    @test T.transport_guard_index((;readers=[(;context=two.readers)],two.guards),Dict(1=>2,2=>2))==2
+    empty=T.frontier_separation(Dict{Int,Int}[],Bool[])
+    @test empty.status=="missing_obligation"
+    function example(i,block,move)
+        frame=UInt8[1 0 1 3 0 0]
+        frame[4]=block
+        edits=move ? UInt8[0,0,1,0,1,0,0,1] : UInt8[]
+        return (;event_id="e$i",before_id="b$i",before=frame,views=[(;from_before=edits)])
+    end
+    function learned(rows)
+        Base.ScopedValues.with(T.EFFECT_TRANSPORT_GUARDS=>true) do
+            T.effect_invention_images(rows,(1,-1,-1);transport=true)
+        end
+    end
+    rows=[example(1,3,true),example(2,4,false),example(3,3,true)]
+    program=only(y for y in learned(rows).images if y.program.old==0)
+    @test program.program.transport_version==2
+    @test only(only(program.program.readers).context)==(;colour=3,kind="presence")
+    @test length(program.path.route.transport.refinement.witnesses)==1
+    @test only(program.program.guards).origins==[1,3]
+    @test !T.missing_frontier_write(program.program,rows[2])
+    @test T.missing_frontier_write(program.program,rows[3])
+    @test T.missing_frontier_write(merge(program.program,(;phase=T.effect_phase())),rows[3])
+    @test_throws ErrorException T.missing_frontier_write(merge(program.program,(;phase=T.effect_phase(1))),rows[3])
+    @test !any(y->get(y.program,:transport_version,0)==2,T.effect_invention_images(rows,(1,-1,-1);transport=true).images)
+    @test !any(y->get(y.program,:transport_version,0)==2,learned([rows;example(4,3,false)]).images)
+    for block in (3,4,8)
+        a=example(5,block,false)
+        act=Dict("id"=>1)
+        obs=T.PublicObservation("test","case",[a.before],"NOT_FINISHED",0,2,act,[1,2],false)
+        e=Dict("event_id"=>"e0","completion"=>"confirmed","sequence"=>1,"response_blob"=>"blob")
+        input=T.freeze_effect_input((;event=e,observation=obs),act)
+        direct=T.evaluate_effect_image(input,program;direct=true)
+        if block==3
+            repeated=T.PublicObservation("test","case",[UInt8[1 3 1 3 1 0]],"NOT_FINISHED",0,2,act,[1,2],false)
+            frame=T.freeze_effect_input((;event=e,observation=repeated),act)
+            at_once=T.evaluate_effect_image(frame,program;direct=true)
+            one=T.evaluate_effect_image(frame,program;chunk=1)
+            @test only(keys(one.table.rows))==(5,0,1)
+            @test at_once.updates==one.updates==1
+            @test T.same_relation(at_once.table,one.table)
+        end
+        @test length(direct.table.rows)==Int(block==3)
+        for chunk in 1:6
+            out=T.evaluate_effect_image(input,program;chunk)
+            @test out.updates==Int(block==3)
+            @test T.same_relation(out.table,direct.table)
+        end
+    end
+end

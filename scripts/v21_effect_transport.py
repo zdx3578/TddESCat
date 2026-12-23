@@ -75,7 +75,7 @@ def work(frame, old, value, d):
     return dict(pull=pull, scatter=scatter)
 
 
-def reconstruct(rows, index, old, value, cache):
+def reconstruct(rows, index, old, value, cache, version=1):
     n = -1 if index is None else index
     samples, exclusions, good, origins = [], [], [], []
     live = None
@@ -111,4 +111,116 @@ def reconstruct(rows, index, old, value, cache):
     status = ("no_common_transport" if not live else "projection_conflict" if not good else
               "unconfirmed_transport" if len(origins) < 2 else
               "ambiguous_transport" if len(good) > 1 else "candidate")
-    return dict(samples=samples, exclusions=exclusions, origins=origins, good=good, costs=costs, status=status)
+    base = dict(samples=samples, exclusions=exclusions, origins=origins, good=good, costs=costs, status=status)
+    if version == 2 and status == "projection_conflict" and len(live) == 1:
+        direction, = live
+        study = repair(rows, n, old, value, direction)
+        base["refinement"] = study
+        if study["status"] == "candidate":
+            base.update(origins=study["origins"], good=[list(direction)], costs=[study["cost"]], status="candidate")
+    return base
+
+
+def frontier(frame, old, value, d, pull):
+    from collections import Counter
+    u, v = d
+    x0, y0 = (-u, -v) if pull else (u, v)
+    points_seen = ((x + x0, y + y0) for x, y in colour(frame, old if pull else value))
+    return Counter(frame[y][x] if 0 <= y < len(frame) and 0 <= x < len(frame[0]) else -1
+                   for x, y in points_seen)
+
+
+def observe(field, h):
+    n = h.get(field["colour"], 0)
+    require(field["kind"] in ("presence", "count"), "Unknown guard reading")
+    return int(n > 0) if field["kind"] == "presence" else n
+
+
+def _min_hits(witnesses):
+    import heapq
+    # Unit-cost partial observations. Independent uniform-cost search.
+    queue = [(0, ())]
+    visited = {()}
+    while queue:
+        _, key = heapq.heappop(queue)
+        missing = next((w["cut"] for w in witnesses if set(w["cut"]).isdisjoint(key)), None)
+        if not missing:
+            return list(key)
+        for k in missing:
+            chosen = tuple(sorted((*key, k)))
+            if chosen not in visited:
+                visited.add(chosen)
+                heapq.heappush(queue, (len(chosen), chosen))
+    raise ValueError("Inconsistent frontier cuts")
+
+
+def separate_frontier(histograms, labels):
+    fields, first_alias = [], None
+
+    def conflict(selected):
+        seen = {}
+        for j, (vector, label) in enumerate(zip(vectors, labels, strict=True), 1):
+            prior = seen.setdefault(tuple(vector[i - 1] for i in selected), j)
+            if labels[prior - 1] != label:
+                return [prior, j]
+        return None
+
+    for kind in ("presence", "count"):
+        for c in sorted(set().union(*histograms)):
+            field = dict(colour=c, kind=kind)
+            if len({observe(field, h) for h in histograms}) > 1:
+                fields.append(field)
+        vectors = [[observe(field, h) for field in fields] for h in histograms]
+        alias = conflict(range(1, 1 + len(fields)))
+        if alias:
+            if first_alias is not None:
+                return dict(status="missing_observation", first_alias=first_alias, alias=alias)
+            first_alias = alias
+            continue
+        witnesses = []
+        while True:
+            selected = _min_hits(witnesses)
+            pair = conflict(selected)
+            if pair is None:
+                break
+            a, b = pair
+            cut = [i for i, (x, y) in enumerate(zip(vectors[a-1], vectors[b-1], strict=True), 1) if x != y]
+            require(cut, "Unsatisfied guard with no remaining read")
+            witnesses.append(dict(conflict=pair, selected=selected, cut=cut,
+                                  deletion=[dict(omitted=1, assignment=[labels[a-1], labels[b-1]])]))
+        groups = {}
+        for j, (vector, label) in enumerate(zip(vectors, labels, strict=True), 1):
+            if label:
+                groups.setdefault(tuple(vector[i-1] for i in selected), []).append(j)
+        if any(len(ids) < 2 for ids in groups.values()):
+            return dict(status="sparse_guard")
+        guards = [dict(g=[list(g)], origins=groups[g]) for g in sorted(groups)]
+        return dict(status="candidate", fields=fields, readers=[fields[k-1] for k in selected],
+                    selected=selected, guards=guards, witnesses=witnesses, first_alias=first_alias)
+    return dict(status="missing_observation")
+
+
+def repair(rows, n, old, value, d):
+    active, labels, costs = [], [], dict(pull=0, scatter=0)
+    for j, (_, _, frame, frames) in enumerate(rows, 1):
+        prices = work(frame, old, value, d)
+        for k, v in prices.items():
+            costs[k] += v
+        actual = colour(frame, old) & colour(frames[n], value)
+        predicted = predict(frame, old, value, d)
+        if not (actual or predicted):
+            continue
+        if actual and actual != predicted:
+            return dict(status="partial_disagreement")
+        active.append(j)
+        labels.append(bool(actual))
+    if sum(labels) < 2 or all(labels):
+        return dict(status="insufficient_contrast")
+    pull = costs["pull"] <= costs["scatter"]
+    histograms = [frontier(rows[k-1][2], old, value, d, pull) for k in active]
+    proof = separate_frontier(histograms, labels)
+    if proof["status"] == "candidate":
+        for g in proof["guards"]:
+            g["origins"] = [active[k-1] for k in g["origins"]]
+        proof.update(active=active, origins=[k for k, yes in zip(active, labels, strict=True) if yes], cost=costs)
+    return proof

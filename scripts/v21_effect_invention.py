@@ -151,6 +151,9 @@ def check_image(image, rows, command, binding, route, guards):
         orientation = "pull" if costs["pull"] <= costs["scatter"] else "scatter"
         p.update(paths=[CATALOG["alternatives"][0]], split="shifted_fibre", transport_version=1,
                  readers=[dict(kind="transport", direction=direction, orientation=orientation)])
+        if "refinement" in proof:
+            p["readers"][0]["context"] = proof["refinement"]["readers"]
+            p["transport_version"] = 2
         lowering = "transport_1"
     else:
         readers = [PORTS[i - 1]["p"] for i in route["selected"]]
@@ -204,9 +207,16 @@ def interpret(images, admitted, command, previous):
             k = r["orientation"]
             seen = transport.predict(frame, p["old"], p["value"], r["direction"])
             sites = transport.colour(frame, p["old"] if k == "pull" else p["value"])
-            cells = [[x, y, 1] for x, y in sorted(seen)]
+            index, updates = 1, 0
+            if "context" in r:
+                counts = transport.frontier(frame, p["old"], p["value"], r["direction"], k == "pull")
+                values = [transport.observe(field, counts) for field in r["context"]]
+                index = next((i for i, g in enumerate(p["guards"], 1) if g["g"] == [values]), None)
+                counted = {field["colour"] for field in r["context"] if field["kind"] == "count"}
+                updates = sum(counts[c] if c in counted else int(counts[c] > 0)
+                              for c in {field["colour"] for field in r["context"]})
+            cells = [[x, y, index] for x, y in sorted(seen)] if index else []
             projected = transport.work(frame, p["old"], p["value"], r["direction"])[k]
-            updates = 0
         else:
             sites, vectors = columns(frame, p["old"], p["readers"])
             guards = {tuple(g["g"]): i for i, g in enumerate(p["guards"], 1)}
@@ -338,14 +348,20 @@ class InventionAudit:
                 self.counts[k] += len(v["score"][k])
         return dict(parts=parts, seal=selected["seal"], judgment=graded)
 
-    def graduate(self, event, parts):
+    def graduate(self, event, parts, frame=None, frames=None):
         decisions = []
         for result in parts:
             definition = result["definition"]
             image = self.live[definition]
             outcome = result["status"]
             decision = dict(definition=definition)
-            if outcome == "refuted" or (outcome == "no_targets" and definition not in self.admitted):
+            if outcome == "no_targets" and image["program"].get("transport_version") == 2:
+                p = image["program"]
+                i = p["phase"]["index"]
+                after = frames[-1 if i is None else i]
+                new = any(frame[y][x] == p["old"] and after[y][x] == p["value"] for x, y in points(frame))
+                outcome = "new_obligation" if new else "awaiting_recurrence"
+            if outcome in ("refuted", "new_obligation") or (outcome == "no_targets" and definition not in self.admitted):
                 del self.live[definition]
                 self.admitted.pop(definition, None)
             if outcome == "supported":
@@ -369,6 +385,8 @@ class InventionAudit:
             self.counts[outcome] += 1
             if "transport_version" in image["program"]:
                 self.counts["transport_" + outcome] += 1
+                if image["program"]["transport_version"] == 2:
+                    self.counts["transport_guard_" + outcome] += 1
             elif image["program"]["paths"]:
                 self.counts["recursive_" + outcome] += 1
             decisions.append(dict(**decision, status=outcome))
@@ -421,7 +439,7 @@ class InventionAudit:
                 require(("transport" in route) == bool(transport_version), "Missing or unexpected transport study")
                 shifted = False
                 if transport_version:
-                    witness = transport.reconstruct(rows, index, old, value, by_value)
+                    witness = transport.reconstruct(rows, index, old, value, by_value, transport_version)
                     require(canonical(witness) == canonical(route["transport"]), "Wrong transport reconstruction")
                     shifted = witness["status"] == "candidate"
                     self.counts["transport_trials"] += 1
@@ -432,7 +450,11 @@ class InventionAudit:
                 if shifted:
                     require(set(route) == {"phase", "old", "value", "transport", "status"},
                             "Undeclared transported input")
-                    guards = [dict(g=[value], origins=witness["origins"])]
+                    if "refinement" in witness:
+                        guards = witness["refinement"]["guards"]
+                        self.counts["transport_guard_versions"] += 1
+                    else:
+                        guards = [dict(g=[value], origins=witness["origins"])]
                 else:
                     if old not in by_old:
                         by_old[old] = examples(rows, index, old)
@@ -460,7 +482,7 @@ class InventionAudit:
         key = "effect_invention"
         version = session.get(key + "_version", 0)
         transport_version = session.get("effect_transport_version", 0)
-        require(type(transport_version) is int and transport_version in (0, 1)
+        require(type(transport_version) is int and transport_version in (0, 1, 2)
                 and (not transport_version or version and session["frozen"] is False
                      and session.get("confirmation_source_version") == 2)
                 and type(decision.get("effect_transport_version", 0)) is int
@@ -512,7 +534,7 @@ class InventionAudit:
             self.reset()
             return
         self.groups[event["event_id"]] = (check.get("repeat_confirmation") or {}).get("group")
-        expected = self.graduate(event, observed["parts"])
+        expected = self.graduate(event, observed["parts"], frame, frames)
         require(generation["decisions"] == expected, "Unpaid or overlapping admission")
         self.history.append((command, dict(before=event["before_ref"], event=event["event_id"]), frame, frames))
         self.validate_generation(generation, command, read_version=read_version, transport_version=transport_version)

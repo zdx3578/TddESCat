@@ -1651,7 +1651,7 @@ function cognitive_run_protocol(session,frozen)
         get(session,"recursive_discovery_version",0)===7) || error("Unknown cover reader protocol")
     reader>0 && (fields=merge(fields,(cover_reader_version=reader,)))
     transport=get(session,"effect_transport_version",0)
-    transport===0 || (transport===EFFECT_TRANSPORT_VERSION && !frozen &&
+    transport===0 || ((transport===1 || transport===EFFECT_TRANSPORT_VERSION) && !frozen &&
         confirmation===CONFIRMATION_SOURCE_VERSION && get(session,"effect_invention_version",0)===EFFECT_CONSTRUCTION_VERSION) ||
         error("Unknown effect transport protocol")
     transport===0 || (fields=merge(fields,(effect_transport_version=transport,)))

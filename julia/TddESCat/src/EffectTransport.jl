@@ -1,7 +1,7 @@
 # Infer a partial translation from whole phase differences. X and Y are
 # colour fibres, not tracked objects. No object identity or child label
 # from Y is available to the resulting pre-action program.
-const EFFECT_TRANSPORT_VERSION=1
+const EFFECT_TRANSPORT_VERSION=2
 const EFFECT_TRANSPORT=Base.ScopedValues.ScopedValue(false)
 
 function transport_difference(frame,delta,value)
@@ -142,7 +142,7 @@ function transport_projection(task,value,d,j)
     end
 end
 
-function infer_effect_transport(task,old,value)
+function infer_effect_transport(task,old,value;repair=EFFECT_TRANSPORT_GUARDS[])
     0<=old<=255 && 0<=value<=255 && old!=value || throw(ArgumentError("Invalid colour question"))
     (;samples,choices)=transport_constraints(task,value)
     good=Pixel[]
@@ -171,7 +171,11 @@ function infer_effect_transport(task,old,value)
     end
     status=isempty(choices) ? "no_common_transport" : isempty(good) ? "projection_conflict" :
         length(origins)<2 ? "unconfirmed_transport" : length(good)>1 ? "ambiguous_transport" : "candidate"
-    return (;samples,exclusions,origins,good,costs,status)
+    result=(;samples,exclusions,origins,good,costs,status)
+    repair && status=="projection_conflict" && length(choices)==1 || return result
+    refinement=repair_transport(task,old,value,only(choices))
+    refinement.status=="candidate" || return (;result...,refinement)
+    return (;result...,refinement,refinement.origins,good=choices,costs=[refinement.cost],status="candidate")
 end
 
 function transport_program(route,d)
@@ -180,25 +184,31 @@ function transport_program(route,d)
     (;pull,scatter)=only(transport.costs)
     direction=only(transport.good)
     orientation=pull<=scatter ? "pull" : "scatter"
-    readers=[(;kind="transport",direction,orientation)]
-    guards=[(;g=(value,),transport.origins)]
+    reader=(;kind="transport",direction,orientation)
+    corrected=haskey(transport,:refinement)
+    readers=corrected ? [(;reader...,context=transport.refinement.readers)] : [reader]
+    guards=corrected ? transport.refinement.guards : [(;g=(value,),transport.origins)]
     paths=[only(a for a in d.alternatives if a.key==0)]
     return (;version=EFFECT_CONSTRUCTION_VERSION,phase,old,value,paths,readers,guards,
-        transport_version=EFFECT_TRANSPORT_VERSION,split="shifted_fibre",output="phase_position_color",coverage="explicit")
+        transport_version=corrected ? 2 : 1,split="shifted_fibre",output="phase_position_color",coverage="explicit")
 end
 
 # Reference: intersect independently materialized, typed fibres. Lowered:
 # start in the cheaper training orientation, translate once per eligible
 # site and read the other end. A fixed translation is injective, so no
-# cross-chunk winner or reduction order is needed. Proof 1 binds all
-# training witnesses and a unique predecessor given by target - d.
+# cross-chunk winner or reduction order is needed. Each guard proof
+# binds its own training witnesses and the predecessor target - d.
 function transport_table(input,image,frame,d;direct=false,chunk=length(frame))
     positive_integer(chunk) || throw(ArgumentError("Invalid transport slice"))
     p=image.program
     reader=only(p.readers)
     dx,dy=reader.direction
     rows=Dict{Tuple,String}()
-    filtered=projected=0
+    filtered=projected=updates=0
+    pull=reader.orientation=="pull"
+    guarded=haskey(reader,:context)
+    counts=guarded ? Dict(field.colour=>0 for field in reader.context) : nothing
+    counted=guarded ? BitSet(field.colour+1 for field in reader.context if field.kind=="count") : nothing
     if direct
         branch=rebind_capability(d.plan,:fibres,:project_0,1)
         isnothing(branch) && error("Lost transport decomposition")
@@ -210,24 +220,44 @@ function transport_table(input,image,frame,d;direct=false,chunk=length(frame))
         source=sites(p.value)
         target=sites(p.old)
         filtered=length(source)+length(target)
+        if guarded
+            counts=frontier_context(frame,p.old,p.value,reader.direction,pull)
+            updates=sum(c->c+1 in counted ? counts[c] : 1,
+                intersect(keys(counts),(field.colour for field in reader.context));init=0)
+        end
         for (x,y) in source
             projected+=1
             (x+dx,y+dy) in target && (rows[(x+dx,y+dy,p.value)]="1")
         end
     else
-        pull=reader.orientation=="pull"
         a,b=pull ? (p.old,p.value) : (p.value,p.old)
         u,v=pull ? (-dx,-dy) : (dx,dy)
         for slice in Iterators.partition(CartesianIndices(frame),chunk), pos in slice
             frame[pos]==a || continue
             filtered+=1
             y,x=Tuple(pos)
-            checkbounds(Bool,frame,y+v,x+u) || continue
+            inside=checkbounds(Bool,frame,y+v,x+u)
+            other=inside ? Int(frame[y+v,x+u]) : -1
+            if guarded && haskey(counts,other) && (counts[other]==0 || other+1 in counted)
+                counts[other]+=1
+                updates+=1
+            end
+            inside || continue
             projected+=1
-            frame[y+v,x+u]==b || continue
+            other==b || continue
             tx,ty=pull ? (x-1,y-1) : (x+u-1,y+v-1)
             rows[(tx,ty,p.value)]="1"
         end
     end
-    return (;table=effect_write_table(input,image,rows),filtered,projected,updates=0)
+    if guarded && !isempty(rows)
+        guard=transport_guard_index(p,counts)
+        if isnothing(guard)
+            empty!(rows)
+        elseif guard!=1
+            for k in keys(rows)
+                rows[k]=string(guard)
+            end
+        end
+    end
+    return (;table=effect_write_table(input,image,rows),filtered,projected,updates)
 end

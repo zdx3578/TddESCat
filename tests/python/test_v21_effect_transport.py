@@ -5,7 +5,7 @@ from pathlib import Path
 import unittest
 
 from scripts.v21_effect_invention import InventionAudit, digest, wire_hash
-from scripts.v21_effect_transport import fibre, flow, reconstruct
+from scripts.v21_effect_transport import fibre, flow, reconstruct, separate_frontier
 
 
 class TransportTests(unittest.TestCase):
@@ -27,10 +27,42 @@ class TransportTests(unittest.TestCase):
         rows.append((None, None, [[0, 1, 0, 0]], [[[0, 1, 0, 0]]]))
         self.assertEqual(reconstruct(rows, None, 0, 1, {})["status"], "projection_conflict")
 
+    def test_joint_repair_and_minimal_conflicts(self):
+        def example(colour, move):
+            before = [1, 0, 1, colour, 0, 0]
+            after = [0, 1, 1, colour, 0, 0] if move else before
+            return None, None, [before], [[after]]
+
+        rows = [example(3, True), example(4, False), example(3, True)]
+        old = reconstruct(rows, None, 0, 1, {})
+        new = reconstruct(rows, None, 0, 1, {}, 2)
+        self.assertEqual(old["status"], "projection_conflict")
+        self.assertEqual(new["status"], "candidate")
+        proof = new["refinement"]
+        self.assertEqual(proof["readers"], [dict(kind="presence", colour=3)])
+        self.assertEqual(proof["guards"], [dict(g=[[1]], origins=[1, 3])])
+        self.assertEqual(proof["witnesses"][0]["cut"], [1, 2])
+        failed = reconstruct([*rows, example(3, False)], None, 0, 1, {}, 2)
+        self.assertEqual(failed["refinement"]["status"], "missing_observation")
+        split = separate_frontier([{1: 2, 2: 1}, {1: 1, 2: 1}, {1: 2, 2: 1}], [True, False, True])
+        self.assertEqual(split["first_alias"], [1, 2])
+        self.assertEqual(split["readers"], [dict(kind="count", colour=1)])
+
+    def test_untriggered_guard_distinguishes_missing_coverage(self):
+        before = [[1, 0, 1, 4]]
+        image = dict(program=dict(transport_version=2, phase=dict(index=0), old=0, value=1))
+        audit = InventionAudit()
+        audit.live["ref"] = image
+        verdict = [dict(definition="ref", status="no_targets")]
+        self.assertEqual(audit.graduate({}, verdict, before, [before])[0]["status"], "awaiting_recurrence")
+        self.assertEqual(audit.live, {"ref": image})
+        self.assertEqual(audit.graduate({}, verdict, before, [[[0, 1, 1, 4]]])[0]["status"], "new_obligation")
+        self.assertFalse(audit.live or audit.admitted)
+
     def test_protocol_downgrade_and_unchecked_dispatch(self):
         session = dict(frozen=False, effect_invention_version=1, effect_transport_version=1,
                        confirmation_source_version=2)
-        for bad in ({}, {"effect_transport_version": True}, {"effect_transport_version": 2}):
+        for bad in ({}, {"effect_transport_version": True}, {"effect_transport_version": 3}):
             with self.assertRaisesRegex(ValueError, "transport protocol"):
                 InventionAudit().verify(session, bad, {}, {}, None, None)
 
