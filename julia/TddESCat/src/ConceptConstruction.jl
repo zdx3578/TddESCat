@@ -1562,17 +1562,18 @@ function relation_definition(compiled)
     return constructed_definition(registered_pattern(body),slots,sort,registry)
 end
 
-function relation_truth(program, signature, observed, connectivity; library=[],read_set=nothing,count_reads=nothing)
+function relation_truth(program, signature, observed, connectivity; library=[],read_set=nothing,count_reads=nothing,
+        caller=:certificate)
     ref = observed.subjects[connectivity]
     isnothing(ref) && return (; verdict=unknown_truth, witness=nothing)
     compiled=prepare_relation_query(program,signature;slots=["SceneBefore"],library)
-    return requested_relation_truth(compiled,observed.context,ref;read_set,count_reads)
+    return requested_relation_truth(compiled,observed.context,ref;read_set,count_reads,caller)
 end
 
-function relation_truth(compiled,observed,connectivity)
+function relation_truth(compiled,observed,connectivity;caller=:certificate)
     ref=observed.subjects[connectivity]
     isnothing(ref) && return (;verdict=unknown_truth,witness=nothing)
-    return requested_relation_truth(compiled,observed.context,ref)
+    return requested_relation_truth(compiled,observed.context,ref;caller)
 end
 
 function relation_guard_answer(result,ref)
@@ -2433,7 +2434,7 @@ function guard_repair_transfer(wire,signature,library,connectivity,contexts,exam
     negative=findall(e->e.verdict==disproven,examples)
     function read_arm(arg)
         program=wire_text(instantiate_wire(arg,[wire_slot(0)]))
-        [relation_truth(program,signature,contexts[i],connectivity;library).verdict for i in negative]
+        [relation_truth(program,signature,contexts[i],connectivity;library,caller=:repair_transfer).verdict for i in negative]
     end
     answers=map(read_arm,wire["args"])
     origin(i)=examples[i].sample.event_id
@@ -2468,7 +2469,7 @@ function compose_guard_conditions!(candidates,generated_by,signature,operands,co
             operand.domain==domain && operand.connectivity==connectivity || continue
             query = (;term=Call(operand.ref,Slot(0)),operand.sort)
             answers = [relation_truth(render_term(query.term),operand.signature,ctx,connectivity;
-                library=operand.entries).verdict for ctx in contexts]
+                library=operand.entries,caller=:operand_screen).verdict for ctx in contexts]
             useful(answers) || continue
             push!(clauses,(;query,answers,operand))
         end
@@ -2879,7 +2880,7 @@ function frozen_guard_program(predicate,program)
 end
 
 """Each definition predicts independently even when all currently agree."""
-function relation_predictions(predicate::RelationPredicate,frame,binding,source)
+function relation_predictions(predicate::RelationPredicate,frame,binding,source;verdict_only=false)
     domain = get(predicate.certificate,"count_domain",nothing)
     if isnothing(binding) || (!isnothing(domain) && (!(binding isa CountRelationBinding) || binding.instance!=domain))
         return Dict(ref=>(verdict=unknown_truth,witness=nothing) for ref in predicate.candidates)
@@ -2891,6 +2892,10 @@ function relation_predictions(predicate::RelationPredicate,frame,binding,source)
         before=source isa GuardQueryFrame ? source.event : source isa AbstractString ? source : nothing
         capture=isnothing(before) ? nothing : count_read_buffer(predicate.signature,before;guard=true)
         capture_key=isnothing(capture) ? nothing : count_capture_key()
+        if verdict_only && isnothing(capture) && membership_route_live()
+            return ref=>relation_truth(program,predicate.signature,observed,record["connectivity"];
+                library=predicate.library,caller=:effect_condition)
+        end
         function direct(read_set=nothing)
             answer=relation_truth(program,predicate.signature,observed,record["connectivity"];
                 library=predicate.library,read_set,count_reads=capture)
@@ -2958,7 +2963,7 @@ function relation_predictions(predicate::RelationPredicate,frame,binding,source)
 end
 
 function evaluate_relation_predicate(predicate::RelationPredicate,frame,binding,source)
-    answers = relation_predictions(predicate,frame,binding,source)
+    answers = relation_predictions(predicate,frame,binding,source;verdict_only=true)
     worlds = [(;ref,factors=[(ref=ref,complete=answer.verdict != unknown_truth,
         rows=answer.verdict == unknown_truth ? Dict{String,Any}[] :
             [Dict{String,Any}("condition"=>(answer.verdict == proven))])]) for (ref,answer) in answers]

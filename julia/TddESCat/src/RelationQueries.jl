@@ -2746,6 +2746,8 @@ function evaluate_relation(term, evaluation, signature; slots, library=[],read_s
     return evaluate_prepared_relation(compiled,evaluation,purpose;read_set,consumer,count_reads)
 end
 
+relation_expression_id(e,slots,purpose)=semantic_hash([relation_slot_identity(e),slots,String(purpose),e.cutoff])
+
 function evaluate_prepared_relation(compiled,evaluation,purpose;read_set=nothing,consumer=nothing,count_reads=nothing)
     (;signature,slots,registry,definitions,wire,sort)=compiled
     request=Ref{Union{Nothing,NamedTuple}}(nothing)
@@ -2760,7 +2762,7 @@ function evaluate_prepared_relation(compiled,evaluation,purpose;read_set=nothing
     memo = evaluation.expressions
     # Type checking verifies each operator and library ID against its meaning.
     # The term already supplies the identities of every definition it can call.
-    identity = semantic_hash([relation_slot_identity(evaluation),slots,String(purpose),evaluation.cutoff])
+    identity = relation_expression_id(evaluation,slots,purpose)
     function record!(reads,parent)
         merge!(evaluation.reads,reads)
         isnothing(parent) || merge!(parent,reads)

@@ -108,11 +108,18 @@ function record_relation_request!(request,route,answer,start,authorized;work=not
     return answer
 end
 
-function requested_relation_truth(compiled,evaluation,target;read_set=nothing,count_reads=nothing)
+function requested_relation_truth(compiled,evaluation,target;read_set=nothing,count_reads=nothing,
+        caller=:certificate)
     start=time_ns()
     request=checked_relation_request(compiled,evaluation,:filter;target)
     authorized=time_ns()
     return with_relation_range_cost() do
+        if caller!==:certificate
+            caller in MEMBER_TRUTH_CONSUMERS || throw(ArgumentError("Unknown member consumer"))
+            if isnothing(read_set) && isnothing(count_reads) && membership_route_live()
+                return serve_member_query(compiled,evaluation,target,request,caller,start,authorized)
+            end
+        end
         result=evaluate_prepared_relation(compiled,evaluation,:observation;read_set,count_reads)
         answer=relation_guard_answer(result,only(last(request.site.args)))
         record_relation_request!(request,:direct,answer,start,authorized)
