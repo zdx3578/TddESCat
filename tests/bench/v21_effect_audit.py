@@ -41,9 +41,9 @@ def reference_rows(batch, baseline):
                 for event in map(json.loads, source):
                     value = event["value"]
                     if event["kind"] == "dispatch":
-                        action = value["action"][0]
+                        action, column, row = value["action"]
                     if event["kind"] == "settlement" and value and value["continuous"]:
-                        yield dict(capture=game, step=event["number"], action=action,
+                        yield dict(capture=game, step=event["number"], action=action, column=column, row=row,
                                    changed=value["changed"], hits=value["hits"],
                                    wrong=value["predicted"]-value["hits"], exact=int(value["exact"]))
 
@@ -62,12 +62,15 @@ def audit(folder, batch):
             values = {key: int(value) for key, value in row.items()}
             original = next(rows)
             require(original["capture"] == game and game in SUITE and
-                    all(values[key] == int(original[key]) for key in ("step","action","changed")),
+                    all(values[key] == int(original[key]) for key in ("step","action","column","row","changed")),
                     "prefix changed")
             identity = (game, values["step"])
             require(identity not in seen and 1 <= identity[1] <= 300 and 1 <= values["action"] <= 6,
                     "duplicate or invalid action")
             seen.add(identity)
+            column, row_number = values["column"], values["row"]
+            require((0 <= column < 64 and 0 <= row_number < 64) if values["action"] == 6
+                    else (column, row_number) == (-1, -1), "invalid binding")
             if batch != "frontier":
                 require(all(values["base_"+key] == int(original[key]) for key in ("hits","wrong","exact")),
                         "pre-transfer prediction differs")

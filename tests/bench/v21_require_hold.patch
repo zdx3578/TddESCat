@@ -1,0 +1,11 @@
+--- a/julia/TddESCat/src/EffectTransfer.jl
++++ b/julia/TddESCat/src/EffectTransfer.jl
+@@ -96,7 +96,7 @@
+     if candidates<=best
+         return reviewed,merge(inactive,(;distance=best,witnesses,candidates))
+     end
+-    withheld=sort!(filter(edit->contradicted(archive.evidence,first(command),edit),additions))
++    withheld=sort!(filter(edit->unchanged[edit[2]+1,edit[1]+1] && contradicted(archive.evidence,first(command),edit),additions))
+     setdiff!(additions,withheld)
+     if isempty(additions)
+         return reviewed,merge(inactive,(;distance=best,witnesses,candidates,withheld))

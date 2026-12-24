@@ -129,7 +129,7 @@
       }
     },
     "problems": 144,
-    "sha256": "8bb4cd965b266bb128fc844f1229add84deb0f74880b8a3a08ef3a66a627c59f",
+    "sha256": "70c8acce3b05fc6243b0b333088258a4923ade1dd556a6859054f75847d5c897",
     "totals": {
       "base_full": 3735,
       "base_hits": 155458,
@@ -282,7 +282,7 @@
       }
     },
     "problems": 307,
-    "sha256": "ff055c5a5a9b86707b5b439d98c4d4a31cb1c28b4a39783f6abe920ab5789bfd",
+    "sha256": "adcb41fd54a7b10eac6e6c6a3623262e35804138f8bb53a8982d66f3b033ba11",
     "totals": {
       "base_full": 3195,
       "base_hits": 199913,
@@ -435,7 +435,7 @@
       }
     },
     "problems": 381,
-    "sha256": "17637c4b0d36e011a3afa021f2c97c57cf25f6d5ded9caa0d0a98b59ce30ce13",
+    "sha256": "7dd5109dd281f9c13f9293f576962657460df40ec35a0282cdb4cbb671d32f37",
     "totals": {
       "base_full": 3112,
       "base_hits": 207757,
@@ -588,7 +588,7 @@
       }
     },
     "problems": 711,
-    "sha256": "d1af1dea60c926fae8f0f1a1a886708bda01c3a5931c537e7080e70820e9340a",
+    "sha256": "82490cc621b5158949fcb954eff32a6396f380047a614595ccb9c646575265ac",
     "totals": {
       "base_full": 2990,
       "base_hits": 141771,
@@ -741,7 +741,7 @@
       }
     },
     "problems": 827,
-    "sha256": "6f91505dbe67db8d86e9b4198bc1be89cd4f7e5722258e6895cf677d42dc21e3",
+    "sha256": "ea9359c16214a8cfadf84ac7b5d835c406c10648e6003b98c45e8214cb8e7959",
     "totals": {
       "base_full": 2982,
       "base_hits": 140221,

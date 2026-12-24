@@ -12,7 +12,7 @@ function replay_effects(solve,location,report)
     frame=zeros(UInt8,0,0)
     capture=before=""
     active=nothing
-    println(report,"capture\tstep\taction\tchanged\tbase_hits\tbase_wrong\tbase_exact\thits\twrong\texact\tdistance\twitnesses\tcandidates\tinserted\tdisputed\tdisputed_hits")
+    println(report,"capture\tstep\taction\tcolumn\trow\tchanged\tbase_hits\tbase_wrong\tbase_exact\thits\twrong\texact\tdistance\twitnesses\tcandidates\tinserted\tdisputed\tdisputed_hits")
     for line in eachline()
         fields=split(line)
         if fields[1]=="reset"
@@ -57,7 +57,7 @@ function replay_effects(solve,location,report)
                     result.wrong==previous.wrong+length(increment)-length(matched) || error("unexplained edit")
                 disputed(edit)=original[edit[2]+1,edit[1]+1]
                 count(disputed,increment)==transfer.disputed || error("untracked hold")
-                println(report,join((capture,number,first(base.command),length(actual),
+                println(report,join((capture,number,base.command...,length(actual),
                     previous.hits,previous.wrong,Int(previous.exact),result.hits,result.wrong,Int(result.exact),
                     transfer.distance,length(transfer.witnesses),transfer.candidates,length(increment),
                     transfer.disputed,count(disputed,matched)),'\t'))

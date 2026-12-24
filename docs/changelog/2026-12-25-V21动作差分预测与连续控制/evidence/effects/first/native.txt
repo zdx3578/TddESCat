@@ -4,5 +4,5 @@ diagrams 288
 questions 144
 pairs 1338
 unresolved 0
-elapsed 0.043256134000000016
-reference 0.00016795000000000002
+elapsed 0.06702805
+reference 0.000158116

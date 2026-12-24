@@ -1,0 +1,126 @@
+--- a/julia/TddESCat/src/EffectTransfer.jl
++++ b/julia/TddESCat/src/EffectTransfer.jl
+@@ -8,11 +8,13 @@
+     transferable::Set{Edit}
+ end
+ 
++include("TransferEvidence.jl")
+ struct EffectArchive
+     cases::Dict{Int,Vector{EffectCase}}
+     events::Set{String}
++    evidence::TransferEvidence
+ end
+-EffectArchive()=EffectArchive(Dict{Int,Vector{EffectCase}}(),Set{String}())
++EffectArchive()=EffectArchive(Dict{Int,Vector{EffectCase}}(),Set{String}(),TransferEvidence())
+ 
+ function remember_effect!(archive,frame,change,clock)
+     action=first(change.command)
+@@ -54,7 +56,7 @@
+ function extend_effect(archive,memory,frame,proposal,unchanged,contested)
+     command=proposal.command
+     pool=get(archive.cases,first(command),nothing)
+-    inactive=(;distance=-1,witnesses=String[],candidates=0,inserted=Edit[],disputed=0)
++    inactive=(;distance=-1,witnesses=String[],candidates=0,inserted=Edit[],withheld=Edit[],disputed=0)
+     (isnothing(pool) || proposal.recurrent || first(command)==7) && return proposal,inactive
+     nearest=EffectCase[]
+     best=typemax(Int)
+@@ -94,6 +96,11 @@
+     if candidates<=best
+         return reviewed,merge(inactive,(;distance=best,witnesses,candidates))
+     end
++    withheld=sort!(filter(edit->contradicted(archive.evidence,first(command),edit),additions))
++    setdiff!(additions,withheld)
++    if isempty(additions)
++        return reviewed,merge(inactive,(;distance=best,witnesses,candidates,withheld))
++    end
+     edits=copy(proposal.edits)
+     disputed=0
+     for (column,row,prior,value) in sort!(additions)
+@@ -102,9 +109,9 @@
+         push!(edits,(0,column,row,prior,value))
+     end
+     # Inferred effects never inherit the control confirmations of a source.
+-    result=merge(reviewed,(;edits=sort!(edits),predicted=proposal.predicted+candidates,
+-                           added=proposal.added+candidates,expects_empty=false))
+-    result,(;distance=best,witnesses,candidates,inserted=additions,disputed)
++    result=merge(reviewed,(;edits=sort!(edits),predicted=proposal.predicted+length(additions),
++                           added=proposal.added+length(additions),expects_empty=false))
++    result,(;distance=best,witnesses,candidates,inserted=additions,withheld,disputed)
+ end
+ 
+ function effect_forecast(archive,memory,frame,command,unchanged)
+--- /dev/null
++++ b/julia/TddESCat/src/TransferEvidence.jl
+@@ -0,0 +1,26 @@
++# Evaluate the same transfer even if its release was denied. Repeated
++# negative-only evidence can be overturned by the next actual observation.
++const ResponseKey=NTuple{5,Int}
++struct TransferEvidence
++    positive::Set{ResponseKey}
++    negative::Set{ResponseKey}
++end
++TransferEvidence()=TransferEvidence(Set{ResponseKey}(),Set{ResponseKey}())
++function descriptions(action,edit)
++    column,row,prior,value=edit
++    ((action,-1,-1,prior,value),(action,column,-1,prior,value),
++     (action,-1,row,prior,value),(action,column,row,prior,value))
++end
++function contradicted(evidence,action,edit)
++    # Keep a conflicted readout open. Only withdraw a known negative
++    # when that same description has no positive witness.
++    any(key->key in evidence.negative && key ∉ evidence.positive,descriptions(action,edit))
++end
++function review!(evidence,change,transfer)
++    actual=Set(change.endpoint)
++    for edit in Iterators.flatten((transfer.inserted,transfer.withheld))
++        target=edit in actual ? evidence.positive : evidence.negative
++        union!(target,descriptions(first(change.command),edit))
++    end
++    nothing
++end
+--- a/scripts/v21_adjacent_games.py
++++ b/scripts/v21_adjacent_games.py
+@@ -231,7 +231,8 @@
+                                           ROOT / 'tests/bench/v21_cap_fibers.g', ROOT / 'julia/TddESCat/src/AdjacentEffects.jl',
+                                           ROOT / 'julia/TddESCat/src/DistinctionCover.jl',
+                                           ROOT / 'julia/TddESCat/src/FrameFibers.jl',
+-                                          ROOT / 'julia/TddESCat/src/EffectTransfer.jl', PROFILE, SUITE)})
++                                          ROOT / 'julia/TddESCat/src/EffectTransfer.jl',
++                                          ROOT / 'julia/TddESCat/src/TransferEvidence.jl', PROFILE, SUITE)})
+     save(output / "identity.json", identity)
+     arcade = Arcade(operation_mode=OperationMode.OFFLINE, environments_dir=str(bundle / "environment_files"),
+                     recordings_dir=str(output / "sdk"))
+--- a/scripts/v21_adjacent_games.jl
++++ b/scripts/v21_adjacent_games.jl
+@@ -94,6 +94,7 @@
+             score=settle(pending.forecast,change)
+             location[]=(string(capture),parse(Int,number))
+             detail=observe!(memory,change,frame)
++            AdjacentEffects.review!(track.archive.evidence,change,pending.route.transfer)
+             AdjacentEffects.remember_effect!(track.archive,frame,change,pending.route.clock)
+             excluded=Set(Base.tail(edit) for edit in pending.route.clock)
+             learn_control!(track,change.command,frame,filter(edit->edit ∉ excluded,change.endpoint))
+--- a/tests/bench/v21_effect_readout.jl
++++ b/tests/bench/v21_effect_readout.jl
+@@ -12,7 +12,7 @@
+     frame=zeros(UInt8,0,0)
+     capture=before=""
+     active=nothing
+-    println(report,"capture\tstep\taction\tcolumn\trow\tchanged\tbase_hits\tbase_wrong\tbase_exact\thits\twrong\texact\tdistance\twitnesses\tcandidates\tinserted\tdisputed\tdisputed_hits")
++    println(report,"capture\tstep\taction\tcolumn\trow\tchanged\tbase_hits\tbase_wrong\tbase_exact\thits\twrong\texact\tdistance\twitnesses\tcandidates\tinserted\tdisputed\tdisputed_hits\twithheld\twithheld_hits")
+     for line in eachline()
+         fields=split(line)
+         if fields[1]=="reset"
+@@ -60,10 +60,11 @@
+                 println(report,join((capture,number,base.command...,length(actual),
+                     previous.hits,previous.wrong,Int(previous.exact),result.hits,result.wrong,Int(result.exact),
+                     transfer.distance,length(transfer.witnesses),transfer.candidates,length(increment),
+-                    transfer.disputed,count(disputed,matched)),'\t'))
++                    transfer.disputed,count(disputed,matched),length(transfer.withheld),length(intersect(actual,transfer.withheld))),'\t'))
+                 temporal=get(memory.fibers,TemporalKey,nothing)
+                 clock=[edit for edit in prediction.edits if first(edit)==0 && !isnothing(temporal)
+                        && time_explains(temporal.sequence,edit)]
++                AdjacentEffects.review!(archive.evidence,change,transfer)
+                 remember_effect!(archive,frame,change,clock)
+                 observe!(memory,change,frame)
+             end

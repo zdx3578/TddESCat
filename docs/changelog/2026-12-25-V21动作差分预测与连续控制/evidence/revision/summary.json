@@ -1,0 +1,166 @@
+{
+  "guarded": {
+    "first": {
+      "counts": {
+        "affected": 54,
+        "continuous": 6951,
+        "delta": 6,
+        "full": 4495,
+        "gained": 7,
+        "hits": 205352,
+        "hits_lost": 276,
+        "lost": 1,
+        "nonempty": 5664,
+        "wrong": 3812,
+        "wrong_avoided": 2025
+      },
+      "sha256": "afe524ad95d717757d3ade982ea02dfc9ceb5c897cc321cc528f3037a49b2808"
+    },
+    "frontier": {
+      "counts": {
+        "affected": 16,
+        "continuous": 7293,
+        "delta": 1,
+        "full": 3385,
+        "gained": 5,
+        "hits": 235652,
+        "hits_lost": 291,
+        "lost": 4,
+        "nonempty": 6271,
+        "wrong": 30893,
+        "wrong_avoided": 316
+      },
+      "sha256": "b7a72268a9f37d84260872e6eb0d4cee1e0dfd1a66cf2d333199589ca251715e"
+    },
+    "integrated": {
+      "counts": {
+        "affected": 23,
+        "continuous": 7259,
+        "delta": 2,
+        "full": 3309,
+        "gained": 5,
+        "hits": 240523,
+        "hits_lost": 845,
+        "lost": 3,
+        "nonempty": 6326,
+        "wrong": 34002,
+        "wrong_avoided": 329
+      },
+      "sha256": "81670accc501145856a90816151f38a187c81c61109169d2fa146a5b0f608752"
+    },
+    "second": {
+      "counts": {
+        "affected": 65,
+        "continuous": 6954,
+        "delta": -1,
+        "full": 3324,
+        "gained": 1,
+        "hits": 183043,
+        "hits_lost": 198,
+        "lost": 2,
+        "nonempty": 5752,
+        "wrong": 14959,
+        "wrong_avoided": 643
+      },
+      "sha256": "38bc448c164767d6ff4e6e8be071a4652941770c782a1ea278bfd6f0a9031715"
+    },
+    "third": {
+      "counts": {
+        "affected": 61,
+        "continuous": 6954,
+        "delta": 1,
+        "full": 3306,
+        "gained": 4,
+        "hits": 181639,
+        "hits_lost": 179,
+        "lost": 3,
+        "nonempty": 5753,
+        "wrong": 16007,
+        "wrong_avoided": 567
+      },
+      "sha256": "e085830de986a7cf15d8e29b66d72551e4d075c4d4edce68883b91152f917108"
+    }
+  },
+  "review": {
+    "first": {
+      "counts": {
+        "affected": 114,
+        "continuous": 6951,
+        "delta": -15,
+        "full": 4474,
+        "gained": 21,
+        "hits": 205141,
+        "hits_lost": 487,
+        "lost": 36,
+        "nonempty": 5664,
+        "wrong": 3676,
+        "wrong_avoided": 2161
+      },
+      "sha256": "4808e5cdfca7e4d0b795c705d72d099e2f51529e084f5b9c0f0c7f5f71f81f50"
+    },
+    "frontier": {
+      "counts": {
+        "affected": 45,
+        "continuous": 7293,
+        "delta": -7,
+        "full": 3377,
+        "gained": 6,
+        "hits": 234735,
+        "hits_lost": 1208,
+        "lost": 13,
+        "nonempty": 6271,
+        "wrong": 30028,
+        "wrong_avoided": 1181
+      },
+      "sha256": "46809a8fd357f5ad7419cc259f6e756235005906aa7860d2d5ade92a5ac98ea1"
+    },
+    "integrated": {
+      "counts": {
+        "affected": 52,
+        "continuous": 7259,
+        "delta": -2,
+        "full": 3305,
+        "gained": 6,
+        "hits": 240303,
+        "hits_lost": 1065,
+        "lost": 8,
+        "nonempty": 6326,
+        "wrong": 32743,
+        "wrong_avoided": 1588
+      },
+      "sha256": "ec404d017e254e959f017c73ec6451708aa6e29a92f382ce123969979e9449b3"
+    },
+    "second": {
+      "counts": {
+        "affected": 124,
+        "continuous": 6954,
+        "delta": -16,
+        "full": 3309,
+        "gained": 6,
+        "hits": 181248,
+        "hits_lost": 1993,
+        "lost": 22,
+        "nonempty": 5752,
+        "wrong": 13782,
+        "wrong_avoided": 1820
+      },
+      "sha256": "80a59617957cc06889a67f0904b6eb69b3740fd77e420c56754ccc93aa72ef29"
+    },
+    "third": {
+      "counts": {
+        "affected": 111,
+        "continuous": 6954,
+        "delta": -10,
+        "full": 3295,
+        "gained": 7,
+        "hits": 179910,
+        "hits_lost": 1908,
+        "lost": 17,
+        "nonempty": 5753,
+        "wrong": 14945,
+        "wrong_avoided": 1629
+      },
+      "sha256": "fd0ee2e82022be72a3762c3e1195a1c313a706053b7656dcc1a582a0ef9ecb55"
+    }
+  }
+}
