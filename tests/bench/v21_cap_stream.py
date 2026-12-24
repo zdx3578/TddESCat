@@ -59,7 +59,7 @@ def observation(receipt, command, previous):
     return current, menu, int(continuous), pixels.hex()
 
 
-def stream_capture(path):
+def stream_capture(path, *, levels=False):
     name = path.name.removesuffix(".jsonl.gz")
     require(name and name.split() == [name], "invalid capture name")
     number = 0
@@ -98,7 +98,7 @@ def stream_capture(path):
                 elif kind == "settlement":
                     # Validate the envelope only. The recorded forecast, outcome
                     # and continuous flag have no influence on the generated input.
-                    print("observe", number, aligned, height, width, pixels)
+                    print("observe", number, aligned, height, width, *([previous[1]] if levels else []), pixels)
                     expected = {"NOT_FINISHED": "dispatch", "GAME_OVER": "reset", "WIN": "end"}[state]
                     allow_window = command[0] != 0
             except (ValueError, KeyError, IndexError, TypeError, OverflowError) as error:
@@ -110,11 +110,13 @@ def stream_capture(path):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("capture", type=Path)
-    root = parser.parse_args().capture
+    parser.add_argument("--levels", action="store_true", help="Include the observed level before frame bytes")
+    options = parser.parse_args()
+    root = options.capture
     paths = sorted(root.glob("*.jsonl.gz"))
     require(paths, f"{root}: no public captures")
     for path in paths:
-        stream_capture(path)
+        stream_capture(path, levels=options.levels)
 
 
 if __name__ == "__main__":

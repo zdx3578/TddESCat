@@ -179,6 +179,7 @@ end
 
 include("DistinctionCover.jl")
 include("FrameFibers.jl")
+include("EffectTransfer.jl")
 mutable struct Memory
     previous::Union{Nothing,Change}
     rules::Dict{Tuple{Command,Command},Bank}
@@ -297,12 +298,12 @@ function proposals(memory,frame,command;training=false)
 end
 
 empty_signature()=(0,(0,0),(-2,-2,-2,-2))
-function freeze(memory,frame,command;unchanged=nothing)
+function freeze(memory,frame,command;unchanged=nothing,contested=Set{Tuple{Int,Int}}())
     previous=memory.previous
     output=NTuple{5,Int}[]
     reads=Set{String}()
     confirmed=NTuple{5,Int}[]
-    contested=Set{Tuple{Int,Int}}()
+    empty!(contested)
     conflicts=0
     expects_empty=false
     proof=NamedTuple[]

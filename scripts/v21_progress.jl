@@ -17,6 +17,7 @@ Base.@kwdef mutable struct Exploration
     age::Int=0
     last_gain::Int=0
     level::Int=0
+    archive::AdjacentEffects.EffectArchive=AdjacentEffects.EffectArchive()
 end
 bump!(table,key)=table[key]=get(table,key,0)+1
 point_at(command)=CartesianIndex(command[3]+1,command[2]+1)
@@ -156,8 +157,9 @@ function pursue!(track,memory,frame,allowed,compare)
     end
     isempty(commands) && error("public menu empty")
     unchanged=[falses(size(frame)) for _ in commands]
-    forecasts=[AdjacentEffects.freeze(memory,frame,command;unchanged=unchanged[index])
-               for (index,command) in enumerate(commands)]
+    bindings=[AdjacentEffects.effect_forecast(track.archive,memory,frame,command,unchanged[index])
+              for (index,command) in enumerate(commands)]
+    forecasts=[binding.prediction for binding in bindings]
     screen=String(copy(vec(frame)))
     temporal=get(memory.fibers,AdjacentEffects.TemporalKey,nothing)
     timed(edit)=!isnothing(temporal) && AdjacentEffects.time_explains(temporal.sequence,edit)
@@ -177,7 +179,7 @@ function pursue!(track,memory,frame,allowed,compare)
         useful=get(track.effects,action,0)
         expectancy=div(1000*(useful+1),attempts+2)
         exploration=round(Int,1000*sqrt(log(track.age+2)/(attempts+1)))
-        utility=expectancy+exploration+round(Int,300*log1p(new)+100*log1p(length(target)))
+        utility=expectancy+exploration+round(Int,300*log1p(new)+100*log1p(count(edit->!haskey(track.usage,site(Base.tail(edit))),target)))
         # Commit to discovery while the observed front expands. A contradiction
         # or a repeated effect immediately releases the command.
         push!(scores,(Int(attempts==0),-repeated,Int(continuing),utility,
@@ -193,7 +195,7 @@ function pursue!(track,memory,frame,allowed,compare)
     clock=[edit for edit in selected.edits if first(edit)==0 && timed(edit)]
     route=(;clock,first_candidate=first(commands),overrode_first=index!=1,baseline=commands[rival],proposal=command,changed=rival!=index,
         commands,target,scores,comparisons,shared=map(length,common),distinct=map(length,targets),
-        unchanged_targets,local_unchanged_targets,
+        unchanged_targets,local_unchanged_targets,transfer=bindings[index].transfer,
         prior_gain=track.last_gain,stalled=track.idle,continues=track.last==command,
         reads=sort!(unique!(reduce(vcat,[row.reads for row in forecasts]))))
     bump!(track.attempts,first(command))

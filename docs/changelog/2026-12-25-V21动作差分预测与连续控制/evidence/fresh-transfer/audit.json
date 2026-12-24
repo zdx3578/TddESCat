@@ -1,0 +1,249 @@
+{
+  "counts": {
+    "attempted_delete": 112,
+    "attempted_replace": 1498,
+    "chains": 8,
+    "delete": 112,
+    "delete_below": 112,
+    "eligible_chains": 7,
+    "fresh_attempts": 24,
+    "fresh_reached": 21,
+    "fresh_single_irreducible": 7,
+    "positions_all_tested_below": 68,
+    "positions_with_substitute": 44,
+    "replace": 1498,
+    "replace_below": 1331,
+    "replace_reached": 167,
+    "stable_below": 1,
+    "stable_success": 7,
+    "successful_other_frames": 13,
+    "successful_same_frames": 154
+  },
+  "excluded": {},
+  "families": {
+    "delete": {
+      "below": 112
+    },
+    "discrete": {
+      "below": 337,
+      "reached": 6
+    },
+    "historical_click": {
+      "below": 984,
+      "reached": 11
+    },
+    "neighbor_click": {
+      "below": 2,
+      "reached": 150
+    },
+    "undo": {
+      "below": 8
+    }
+  },
+  "reference_and_probes": {
+    "receipts": 88761,
+    "sessions": 3244,
+    "sha256": "2defe20dd9f2976eda5ddce7a0b6c159d04c3c10b70e4d100398451ed731ef44"
+  },
+  "results": [
+    {
+      "counts": {
+        "attempted_delete": 39,
+        "attempted_replace": 714,
+        "chains": 1,
+        "delete": 39,
+        "delete_below": 39,
+        "eligible_chains": 1,
+        "fresh_attempts": 3,
+        "fresh_reached": 3,
+        "fresh_single_irreducible": 1,
+        "positions_all_tested_below": 35,
+        "positions_with_substitute": 4,
+        "replace": 714,
+        "replace_below": 693,
+        "replace_reached": 21,
+        "stable_below": 0,
+        "stable_success": 1,
+        "successful_other_frames": 7,
+        "successful_same_frames": 14
+      },
+      "exclusion": null,
+      "game": "cn04-65d47d14",
+      "start_level": 0,
+      "step": 248,
+      "target": 1
+    },
+    {
+      "counts": {
+        "attempted_delete": 21,
+        "attempted_replace": 84,
+        "chains": 1,
+        "delete": 21,
+        "delete_below": 21,
+        "eligible_chains": 1,
+        "fresh_attempts": 3,
+        "fresh_reached": 3,
+        "fresh_single_irreducible": 1,
+        "positions_all_tested_below": 19,
+        "positions_with_substitute": 2,
+        "replace": 84,
+        "replace_below": 82,
+        "replace_reached": 2,
+        "stable_below": 0,
+        "stable_success": 1,
+        "successful_other_frames": 2
+      },
+      "exclusion": null,
+      "game": "g50t-5849a774",
+      "start_level": 0,
+      "step": 37,
+      "target": 1
+    },
+    {
+      "counts": {
+        "attempted_delete": 8,
+        "attempted_replace": 168,
+        "chains": 1,
+        "delete": 8,
+        "delete_below": 8,
+        "eligible_chains": 1,
+        "fresh_attempts": 3,
+        "fresh_reached": 3,
+        "fresh_single_irreducible": 1,
+        "positions_with_substitute": 8,
+        "replace": 168,
+        "replace_below": 136,
+        "replace_reached": 32,
+        "stable_below": 0,
+        "stable_success": 1,
+        "successful_same_frames": 32
+      },
+      "exclusion": null,
+      "game": "lf52-271a04aa",
+      "start_level": 0,
+      "step": 201,
+      "target": 1
+    },
+    {
+      "counts": {
+        "attempted_delete": 5,
+        "attempted_replace": 30,
+        "chains": 1,
+        "delete": 5,
+        "delete_below": 5,
+        "eligible_chains": 1,
+        "fresh_attempts": 3,
+        "fresh_reached": 3,
+        "fresh_single_irreducible": 1,
+        "positions_with_substitute": 5,
+        "replace": 30,
+        "replace_below": 10,
+        "replace_reached": 20,
+        "stable_below": 0,
+        "stable_success": 1,
+        "successful_same_frames": 20
+      },
+      "exclusion": null,
+      "game": "lp85-305b61c3",
+      "start_level": 0,
+      "step": 7,
+      "target": 1
+    },
+    {
+      "counts": {
+        "attempted_delete": 17,
+        "attempted_replace": 136,
+        "chains": 1,
+        "delete": 17,
+        "delete_below": 17,
+        "eligible_chains": 1,
+        "fresh_attempts": 3,
+        "fresh_reached": 3,
+        "fresh_single_irreducible": 1,
+        "positions_all_tested_below": 14,
+        "positions_with_substitute": 3,
+        "replace": 136,
+        "replace_below": 133,
+        "replace_reached": 3,
+        "stable_below": 0,
+        "stable_success": 1,
+        "successful_other_frames": 3
+      },
+      "exclusion": null,
+      "game": "m0r0-dadda488",
+      "start_level": 0,
+      "step": 117,
+      "target": 1
+    },
+    {
+      "counts": {
+        "attempted_delete": 19,
+        "attempted_replace": 342,
+        "chains": 1,
+        "delete": 19,
+        "delete_below": 19,
+        "eligible_chains": 1,
+        "fresh_attempts": 3,
+        "fresh_reached": 3,
+        "fresh_single_irreducible": 1,
+        "positions_with_substitute": 19,
+        "replace": 342,
+        "replace_below": 265,
+        "replace_reached": 77,
+        "stable_below": 0,
+        "stable_success": 1,
+        "successful_other_frames": 1,
+        "successful_same_frames": 76
+      },
+      "exclusion": null,
+      "game": "tn36-ab4f63cc",
+      "start_level": 0,
+      "step": 27,
+      "target": 1
+    },
+    {
+      "counts": {
+        "attempted_delete": 3,
+        "attempted_replace": 24,
+        "chains": 1,
+        "delete": 3,
+        "delete_below": 3,
+        "eligible_chains": 1,
+        "fresh_attempts": 3,
+        "fresh_reached": 3,
+        "fresh_single_irreducible": 1,
+        "positions_with_substitute": 3,
+        "replace": 24,
+        "replace_below": 12,
+        "replace_reached": 12,
+        "stable_below": 0,
+        "stable_success": 1,
+        "successful_same_frames": 12
+      },
+      "exclusion": null,
+      "game": "vc33-9851e02b",
+      "start_level": 0,
+      "step": 14,
+      "target": 1
+    },
+    {
+      "counts": {
+        "chains": 1,
+        "eligible_chains": 0,
+        "fresh_attempts": 3,
+        "fresh_reached": 0,
+        "fresh_single_irreducible": 0,
+        "stable_below": 1,
+        "stable_success": 0
+      },
+      "exclusion": "reference_below",
+      "game": "vc33-9851e02b",
+      "start_level": 0,
+      "step": 36,
+      "target": 2
+    }
+  ],
+  "sessions": 3244,
+  "transfers_sha256": "98c1e92685c133718a3a27ac0b6a879557655b7a1cdfa77d9c0cc2e3d8c1e0af",
+  "unique_receipts": 3625
+}
