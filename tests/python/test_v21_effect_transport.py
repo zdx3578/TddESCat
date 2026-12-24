@@ -5,7 +5,9 @@ from pathlib import Path
 import unittest
 
 from scripts.v21_effect_invention import InventionAudit, digest, wire_hash
-from scripts.v21_effect_transport import fibre, flow, reconstruct, separate_frontier
+from scripts.v21_effect_transport import (
+    departure, departure_sample, fibre, flow, reconstruct, separate_frontier,
+)
 
 
 class TransportTests(unittest.TestCase):
@@ -26,6 +28,37 @@ class TransportTests(unittest.TestCase):
         self.assertEqual(result["exclusions"], [dict(d=[-2, 0], conflict=2, actual=1, predicted=2, matched=1)])
         rows.append((None, None, [[0, 1, 0, 0]], [[[0, 1, 0, 0]]]))
         self.assertEqual(reconstruct(rows, None, 0, 1, {})["status"], "projection_conflict")
+
+    def test_negative_preimage_requires_an_explanation_on_every_frame(self):
+        rows = [(None, None, [[1, 1, 0, 0, 0]], [[[2, 1, 1, 0, 0]]]),
+                (None, None, [[0, 1, 0, 0, 0]], [[[0, 2, 1, 0, 0]]])]
+        before = reconstruct(rows, 0, 1, 2, {}, 2)
+        result = reconstruct(rows, None, 1, 2, {}, 3)
+        self.assertEqual(before, result["arrival"])
+        self.assertEqual(result["status"], "candidate")
+        self.assertEqual((result["good"], result["origins"], result["costs"]),
+                         ([[1, 0]], [1, 2], [dict(sites=3)]))
+        self.assertEqual(departure([[1, 1, 1], [0, 1, 0], [0, 1, 1]], 1, (0, -1)),
+                         {(0, 0), (2, 0), (1, 2), (2, 2)})
+        self.assertEqual(departure([[1, 1, 0], [0, 1, 0]], 1, (1, 1)), {(0, 0), (1, 0)})
+        rows.append((None, None, [[1, 0, 0, 1, 0]], [[[2, 1, 0, 1, 0]]]))
+        blocked = reconstruct(rows, 0, 1, 2, {}, 3)
+        self.assertEqual(blocked["status"], "departure_conflict")
+        self.assertEqual(blocked["samples"][-1]["status"], "fractional")
+        self.assertEqual(blocked["samples"][-1]["tested"], 0)
+
+    def test_whole_source_is_necessary_but_integral_moment_is_insufficient(self):
+        def examine(a, b):
+            return departure_sample([a], [b], 1, 2)["status"]
+
+        self.assertEqual(examine([1, 0, 1], [2, 1, 1]), "fractional")
+        self.assertEqual(examine([1, 0, 1, 0, 0], [2, 0, 1, 0, 1]), "constrained")
+        self.assertEqual(examine([1, 0, 0, 1, 0, 0], [2, 0, 1, 1, 0, 0]), "no_cover")
+        self.assertEqual(examine([1, 0], [1, 0]), "unmoved_source")
+        self.assertEqual(examine([0, 0], [0, 0]), "stationary")
+        self.assertEqual(examine([1, 0, 0, 1], [2, 1, 1, 2]), "zero_moment")
+        self.assertEqual(examine([1, 0, 1], [2, 1, 2]), "unbalanced")
+        self.assertEqual(examine([1, 0, 1, 0], [2, 1, 3, 1]), "mixed_target")
 
     def test_joint_repair_and_minimal_conflicts(self):
         def example(colour, move):
@@ -73,14 +106,28 @@ class TransportTests(unittest.TestCase):
         root = Path(original)
         run = json.loads(Path(replay).read_bytes())[0]
         self.assertGreater(review(root, run)["transport_used"], 0)
-        for change in ("direction", "selection", "moment", "support"):
+        changes = ["direction", "selection", "moment", "support"]
+        if run.get("effect_transport_version") == 3:
+            self.assertGreater(review(root, run)["departure_versions"], 0)
+            changes.extend(("polarity", "source", "discarded", "replaced"))
+        for change in changes:
             edited = deepcopy(run)
+            lowering = ("fibre_difference_1" if change in ("polarity", "source", "discarded", "replaced")
+                        else "transport_1")
             gen, image = next((g, i) for row in edited["rows"] for g in [row["judgment"]["generation"]]
-                              for i in g["accepted"] if i["lowering"] == "transport_1")
+                              for i in g["accepted"] if i["lowering"] == lowering)
             old = image["definition"]
             path = image["path"]
             proof = path["route"]["transport"]
             p = image["program"]
+            if change == "polarity":
+                p["readers"][0]["member"] = True
+            if change == "source":
+                p["readers"][0]["source"] = p["value"]
+            if change == "discarded":
+                proof.pop("arrival")
+            if change == "replaced":
+                proof["arrival"]["status"] = "candidate"
             if change == "direction":
                 p["readers"][0]["direction"][0] += 1
             if change == "selection":

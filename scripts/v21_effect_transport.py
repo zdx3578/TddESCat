@@ -75,6 +75,69 @@ def work(frame, old, value, d):
     return dict(pull=pull, scatter=scatter)
 
 
+def departure(frame, old, direction):
+    u, v = direction
+    source = colour(frame, old)
+    return source - {(x + u, y + v) for x, y in source}
+
+
+def departure_sample(frame, after, old, value):
+    """Prove the preimage independently by translating the whole finite set."""
+    source, target = colour(frame, old), colour(after, old)
+    lost, gained = source - target, target - source
+    sample = dict(loss=len(lost), gain=len(gained), other=None, members=None, moment=None,
+                  tested=0, choices=[])
+    if len(lost) != len(gained):
+        return dict(sample, status="unbalanced")
+    if not source:
+        return {**sample, "members": 0, "status": "stationary"}
+    if not lost:
+        return dict(sample, status="unmoved_source")
+    other = min(((x, y) for x, y in lost if after[y][x] != value), default=None)
+    if other is not None:
+        return {**sample, "other": list(other), "status": "mixed_target"}
+    moment = [sum(p[k] for p in target) - sum(p[k] for p in source) for k in (0, 1)]
+    sample["moment"] = moment
+    if not any(moment):
+        return dict(sample, status="zero_moment")
+    n = len(source)
+    sample["members"] = n
+    if any(d % n for d in moment):
+        return dict(sample, status="fractional")
+    u, v = (d // n for d in moment)
+    sample["tested"] = 1
+    if {(x + u, y + v) for x, y in source} != target:
+        return dict(sample, status="no_cover")
+    return {**sample, "choices": [[u, v]], "status": "constrained"}
+
+
+def rebuild_departure(rows, n, old, value, arrival):
+    samples, origins = [], []
+    direction = None
+    sites = 0
+
+    def decline(status):
+        return dict(samples=samples, origins=[], good=[], costs=[], status=status, arrival=arrival)
+
+    for j, (_, _, frame, frames) in enumerate(rows, 1):
+        sample = departure_sample(frame, frames[n], old, value)
+        samples.append(sample)
+        if sample["status"] == "stationary":
+            continue
+        if sample["status"] != "constrained":
+            return decline("departure_conflict")
+        d, = sample["choices"]
+        if direction is not None and direction != d:
+            return decline("no_common_departure")
+        direction = d
+        sites += sample["members"]
+        origins.append(j)
+    if len(origins) < 2:
+        return decline("unconfirmed_departure")
+    return dict(samples=samples, origins=origins, good=[direction], costs=[dict(sites=sites)],
+                status="candidate", arrival=arrival)
+
+
 def reconstruct(rows, index, old, value, cache, version=1):
     n = -1 if index is None else index
     samples, exclusions, good, origins = [], [], [], []
@@ -112,12 +175,14 @@ def reconstruct(rows, index, old, value, cache, version=1):
               "unconfirmed_transport" if len(origins) < 2 else
               "ambiguous_transport" if len(good) > 1 else "candidate")
     base = dict(samples=samples, exclusions=exclusions, origins=origins, good=good, costs=costs, status=status)
-    if version == 2 and status == "projection_conflict" and len(live) == 1:
+    if version >= 2 and status == "projection_conflict" and len(live) == 1:
         direction, = live
         study = repair(rows, n, old, value, direction)
         base["refinement"] = study
         if study["status"] == "candidate":
             base.update(origins=study["origins"], good=[list(direction)], costs=[study["cost"]], status="candidate")
+    if version == 3 and base["status"] in ("no_common_transport", "projection_conflict"):
+        return rebuild_departure(rows, n, old, value, base)
     return base
 
 

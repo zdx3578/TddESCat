@@ -1,7 +1,8 @@
 # Infer a partial translation from whole phase differences. X and Y are
 # colour fibres, not tracked objects. No object identity or child label
 # from Y is available to the resulting pre-action program.
-const EFFECT_TRANSPORT_VERSION=2
+const EFFECT_TRANSPORT_VERSION=3
+supported_effect_transport(v)=v===1 || v===2 || v===EFFECT_TRANSPORT_VERSION
 const EFFECT_TRANSPORT=Base.ScopedValues.ScopedValue(false)
 
 function transport_difference(frame,delta,value)
@@ -88,16 +89,19 @@ end
 # the preimage projection once per surviving direction. Index a frame
 # only when every non-empty difference has a compatible witness.
 function transport_phase(rows,phase,deltas)
-    return (;rows,phase,deltas,fibres=Dict{Int,NamedTuple}(),
+    task=(;rows,phase,deltas,fibres=Dict{Int,NamedTuple}(),
         projections=Dict{Tuple{Int,Pixel,Int},NamedTuple}())
+    return EFFECT_DEPARTURES[] ? (;task...,differences=Dict{Tuple{Int,Int},NamedTuple}()) : task
 end
 
 function transport_constraints(task,value)
     get!(task.fibres,value) do
         samples=NamedTuple[]
         live=nothing
-        for (r,delta) in zip(task.rows,task.deltas)
-            sample=transport_fibre(r.before,value,transport_difference(r.before,delta,value))
+        for (j,r) in pairs(task.rows)
+            delta=haskey(task,:differences) ? signed_difference(task,value,j) :
+                transport_difference(r.before,task.deltas[j],value)
+            sample=transport_fibre(r.before,value,delta)
             push!(samples,sample)
             sample.status=="stationary" && continue
             live=isnothing(live) ? copy(sample.choices) : intersect!(live,sample.choices)
@@ -143,6 +147,12 @@ function transport_projection(task,value,d,j)
 end
 
 function infer_effect_transport(task,old,value;repair=EFFECT_TRANSPORT_GUARDS[])
+    arrival=infer_effect_arrival(task,old,value;repair)
+    haskey(task,:differences) || return arrival
+    return infer_effect_departure(task,old,value,arrival)
+end
+
+function infer_effect_arrival(task,old,value;repair)
     0<=old<=255 && 0<=value<=255 && old!=value || throw(ArgumentError("Invalid colour question"))
     (;samples,choices)=transport_constraints(task,value)
     good=Pixel[]
@@ -181,6 +191,7 @@ end
 function transport_program(route,d)
     (;phase,old,value,transport)=route
     transport.status=="candidate" && length(transport.origins)>=2 || error("Missing transport evidence")
+    haskey(transport,:arrival) && return departure_program(route,d)
     (;pull,scatter)=only(transport.costs)
     direction=only(transport.good)
     orientation=pull<=scatter ? "pull" : "scatter"
@@ -201,6 +212,7 @@ end
 function transport_table(input,image,frame,d;direct=false,chunk=length(frame))
     positive_integer(chunk) || throw(ArgumentError("Invalid transport slice"))
     p=image.program
+    p.transport_version===3 && return departure_table(input,image,frame,d;direct,chunk)
     reader=only(p.readers)
     dx,dy=reader.direction
     rows=Dict{Tuple,String}()

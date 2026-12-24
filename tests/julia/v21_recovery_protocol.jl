@@ -45,8 +45,14 @@ using Test,TddESCat
             changed=merge(motion,Dict("effect_transport_version"=>2))
             @test T.cognitive_run_protocol(changed,false).effect_transport_version===2
             @test_throws ErrorException T.checked_recovery_protocol(changed,proof,false)
+            moved=merge(motion,Dict("effect_transport_version"=>3))
+            shift=T.cognitive_run_protocol(moved,false)
+            @test shift.effect_transport_version===3
+            receipt=T.cognitive_run_record(shift,state,nothing,nothing,nothing)
+            @test T.checked_recovery_protocol(moved,receipt,false)==shift
+            @test_throws ErrorException T.checked_recovery_protocol(changed,receipt,false)
             for (k,v) in (("confirmation_source_version",0),("effect_transport_version",true),
-                    ("effect_transport_version",3),("effect_invention_version",0))
+                    ("effect_transport_version",4),("effect_invention_version",0))
                 @test_throws ErrorException T.cognitive_run_protocol(merge(motion,Dict(k=>v)),false)
             end
             @test_throws ErrorException T.checked_recovery_protocol(phase,grant,false)

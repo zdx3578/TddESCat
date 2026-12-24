@@ -1372,9 +1372,10 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
             error("Different generation journal at settlement")
         isnothing(read_generation) || mark_cognitive_write!(:read_generation)
         transport=get(decision_record,"effect_transport_version",0)
-        transport===0 || (!frozen && (transport===1 || transport===EFFECT_TRANSPORT_VERSION)) ||
+        transport===0 || (!frozen && supported_effect_transport(transport)) ||
             error("Different transport protocol at settlement")
-        Base.ScopedValues.with(EFFECT_TRANSPORT=>(transport>0),EFFECT_TRANSPORT_GUARDS=>(transport==2)) do
+        Base.ScopedValues.with(EFFECT_TRANSPORT=>(transport>0),EFFECT_TRANSPORT_GUARDS=>(transport>=2),
+                               EFFECT_DEPARTURES=>(transport==3)) do
             settle_invented_response!(knowledge,decision_record["effect_invention"],entry,resulting,after_regions.pattern,
                 confirmations.seen;frozen,endpoint_view,read_generation)
         end

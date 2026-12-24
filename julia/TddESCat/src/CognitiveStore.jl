@@ -1658,7 +1658,7 @@ function cognitive_run_protocol(session,frozen)
     pair_method==2 || (fields=merge(fields,(join_pair_version=pair_method,)))
     component_key_protocol(session,frozen) && (fields=merge(fields,(component_key_version=COMPONENT_KEY_VERSION,)))
     transport=get(session,"effect_transport_version",0)
-    transport===0 || ((transport===1 || transport===EFFECT_TRANSPORT_VERSION) && !frozen &&
+    transport===0 || (supported_effect_transport(transport) && !frozen &&
         confirmation===CONFIRMATION_SOURCE_VERSION && get(session,"effect_invention_version",0)===EFFECT_CONSTRUCTION_VERSION) ||
         error("Unknown effect transport protocol")
     transport===0 || (fields=merge(fields,(effect_transport_version=transport,)))

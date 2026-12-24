@@ -70,7 +70,7 @@ function resume_session(config,public_dir)
         TddESCat.join_pair_protocol(session)
         TddESCat.component_key_protocol(session,session["frozen"])
         transport=get(session,"effect_transport_version",0)
-        transport===0 || (!session["frozen"] && (transport===1 || transport===TddESCat.EFFECT_TRANSPORT_VERSION) &&
+        transport===0 || (!session["frozen"] && TddESCat.supported_effect_transport(transport) &&
             get(session,"confirmation_source_version",0)===TddESCat.CONFIRMATION_SOURCE_VERSION) ||
             error("Cannot resume another effect transport protocol")
         read_generation=get(session,"read_generation_version",0)

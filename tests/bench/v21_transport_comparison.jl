@@ -3,7 +3,7 @@
 # separately from startup, process scheduling and independent verification.
 include(joinpath(@__DIR__,"v21_effect_invention.jl"))
 
-function compare_transport(output,sources)
+function compare_transport(output,sources;departures=false)
     isempty(sources) && error("Require historical public paths")
     ispath(output) && error("Refusing to replace previous evidence")
     mkdir(output)
@@ -13,10 +13,12 @@ function compare_transport(output,sources)
                 name=active ? "transport" : "baseline"
                 label="$i-$pass-$name"
                 dest=joinpath(output,"$label.json")
-                run=@timed Base.ScopedValues.with(T.EFFECT_TRANSPORT=>active) do
+                version=Int(active)+(departures ? 2 : 0)
+                run=@timed Base.ScopedValues.with(T.EFFECT_TRANSPORT=>(version>0),
+                        T.EFFECT_TRANSPORT_GUARDS=>(version>=2),T.EFFECT_DEPARTURES=>(version==3)) do
                     replay_effect_invention(public,typemax(Int);verify=true,learn=true)
                 end
-                payload=active ? merge(run.value,(;effect_transport_version=1)) : run.value
+                payload=version>0 ? merge(run.value,(;effect_transport_version=version)) : run.value
                 T.atomic_json(dest,(;payload,elapsed=run.time,allocation=run.bytes))
                 println((;label,run.time,run.bytes,actions=length(payload.rows)))
                 flush(stdout)
@@ -24,4 +26,8 @@ function compare_transport(output,sources)
         end
     end
 end
-abspath(PROGRAM_FILE)==abspath(@__FILE__) && compare_transport(first(ARGS),ARGS[2:end])
+if abspath(PROGRAM_FILE)==abspath(@__FILE__)
+    departures=first(ARGS)=="--departures"
+    departures && popfirst!(ARGS)
+    compare_transport(first(ARGS),ARGS[2:end];departures)
+end

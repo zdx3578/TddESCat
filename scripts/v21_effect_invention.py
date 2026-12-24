@@ -148,13 +148,17 @@ def check_image(image, rows, command, binding, route, guards):
         proof = route["transport"]
         costs, = proof["costs"]
         direction, = proof["good"]
-        orientation = "pull" if costs["pull"] <= costs["scatter"] else "scatter"
+        orientation = "pull" if "arrival" in proof or costs["pull"] <= costs["scatter"] else "scatter"
         p.update(paths=[CATALOG["alternatives"][0]], split="shifted_fibre", transport_version=1,
                  readers=[dict(kind="transport", direction=direction, orientation=orientation)])
         if "refinement" in proof:
             p["readers"][0]["context"] = proof["refinement"]["readers"]
             p["transport_version"] = 2
         lowering = "transport_1"
+        if "arrival" in proof:
+            p["readers"][0].update(source=p["old"], member=False)
+            p.update(split="fibre_difference", transport_version=3)
+            lowering = "fibre_difference_1"
     else:
         readers = [PORTS[i - 1]["p"] for i in route["selected"]]
         keys = {r["key"] for r in readers if r["kind"] == "fold"}
@@ -205,7 +209,8 @@ def interpret(images, admitted, command, previous):
         if "transport_version" in p:
             r, = p["readers"]
             k = r["orientation"]
-            seen = transport.predict(frame, p["old"], p["value"], r["direction"])
+            seen = (transport.departure(frame, p["old"], r["direction"]) if p["transport_version"] == 3
+                    else transport.predict(frame, p["old"], p["value"], r["direction"]))
             sites = transport.colour(frame, p["old"] if k == "pull" else p["value"])
             index, updates = 1, 0
             if "context" in r:
@@ -387,6 +392,8 @@ class InventionAudit:
                 self.counts["transport_" + outcome] += 1
                 if image["program"]["transport_version"] == 2:
                     self.counts["transport_guard_" + outcome] += 1
+                if image["program"]["transport_version"] == 3:
+                    self.counts["departure_" + outcome] += 1
             elif image["program"]["paths"]:
                 self.counts["recursive_" + outcome] += 1
             decisions.append(dict(**decision, status=outcome))
@@ -443,14 +450,24 @@ class InventionAudit:
                     require(canonical(witness) == canonical(route["transport"]), "Wrong transport reconstruction")
                     shifted = witness["status"] == "candidate"
                     self.counts["transport_trials"] += 1
+                    if "arrival" in witness:
+                        self.counts["departure_trials"] += 1
+                        self.counts["departure_full_checks"] += sum(t["tested"] for t in witness["samples"])
+                        for sample in witness["samples"]:
+                            if sample["status"] not in ("stationary", "constrained"):
+                                self.counts["departure_rejected_" + sample["status"]] += 1
                     if value not in attempted:
                         attempted.add(value)
                         self.counts["transport_fibres"] += 1
-                        self.counts["transport_divisors"] += sum(t["tested"] for t in witness["samples"])
+                        study = witness.get("arrival", witness)
+                        self.counts["transport_divisors"] += sum(t["tested"] for t in study["samples"])
                 if shifted:
                     require(set(route) == {"phase", "old", "value", "transport", "status"},
                             "Undeclared transported input")
-                    if "refinement" in witness:
+                    if "arrival" in witness:
+                        guards = [dict(g=[False], origins=witness["origins"])]
+                        self.counts["departure_versions"] += 1
+                    elif "refinement" in witness:
                         guards = witness["refinement"]["guards"]
                         self.counts["transport_guard_versions"] += 1
                     else:
@@ -482,7 +499,7 @@ class InventionAudit:
         key = "effect_invention"
         version = session.get(key + "_version", 0)
         transport_version = session.get("effect_transport_version", 0)
-        require(type(transport_version) is int and transport_version in (0, 1, 2)
+        require(type(transport_version) is int and transport_version in (0, 1, 2, 3)
                 and (not transport_version or version and session["frozen"] is False
                      and session.get("confirmation_source_version") == 2)
                 and type(decision.get("effect_transport_version", 0)) is int

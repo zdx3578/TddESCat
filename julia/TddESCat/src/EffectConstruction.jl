@@ -302,7 +302,8 @@ struct EffectConstructionFrontier
 end
 
 function construction_image(f::EffectConstructionFrontier,p,route)
-    lowering=haskey(p,:transport_version) ? "transport_1" : "group_scatter_1"
+    lowering=get(p,:transport_version,0)===3 ? "fibre_difference_1" :
+        haskey(p,:transport_version) ? "transport_1" : "group_scatter_1"
     core=(;f.binding,program=p,interface="before_to_phase_writes",lowering)
     path=generation_path(f,core,route)
     return (;core...,f.sources,path=Base.structdiff(path,(;program=nothing)),
@@ -382,7 +383,9 @@ function check_effect_image(image,d)
     bound=if haskey(p,:transport_version)
         h,w=image.binding.extent
         x,y=only(p.readers).direction
-        image.lowering=="transport_1" && any(a->a.key==0,d.alternatives) && (x,y)!=(0,0) && abs(x)<w && abs(y)<h &&
+        supported_effect_transport(p.transport_version) &&
+            image.lowering==(p.transport_version===3 ? "fibre_difference_1" : "transport_1") &&
+            any(a->a.key==0,d.alternatives) && (x,y)!=(0,0) && abs(x)<w && abs(y)<h &&
             p==transport_program(route,d) && length(route.transport.samples)==length(f.sources) &&
             allunique(route.transport.origins) && all(i->1<=i<=length(f.sources),route.transport.origins) &&
             all(s->s.status=="stationary" || (x,y) in s.choices,route.transport.samples)
