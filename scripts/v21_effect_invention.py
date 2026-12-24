@@ -146,9 +146,12 @@ def check_image(image, rows, command, binding, route, guards):
     p = dict(version=1, phase=route["phase"], old=route["old"], value=route["value"], guards=guards,
              output="phase_position_color", coverage="explicit")
     if route.get("transport", {}).get("status") == "candidate" and "selection" in route["transport"]:
-        p.update(paths=[CATALOG["alternatives"][0]], split="component_flow", transport_version=4,
-                 readers=[motion.reader(route["transport"])])
-        lowering = "component_flow_1"
+        feature = motion.reader(route["transport"])
+        extended = "code" in feature
+        p.update(paths=[CATALOG["alternatives"][0]],
+                 split="destination_guard" if extended else "component_flow",
+                 transport_version=5 if extended else 4, readers=[feature])
+        lowering = "guarded_flow_1" if extended else "component_flow_1"
     elif route.get("transport", {}).get("status") == "candidate":
         proof = route["transport"]
         costs, = proof["costs"]
@@ -211,8 +214,9 @@ def interpret(images, admitted, command, previous):
     parts, by_phase = [], defaultdict(list)
     for definition, image in sorted(images.items()):
         p = image["program"]
-        if p.get("transport_version") == 4:
-            sites, cells, projected, updates = motion.evaluate(frame, p)
+        boundary = {}
+        if p.get("transport_version") in (4, 5):
+            sites, cells, projected, updates = motion.evaluate(frame, p, boundary)
         elif "transport_version" in p:
             r, = p["readers"]
             k = r["orientation"]
@@ -238,6 +242,8 @@ def interpret(images, admitted, command, previous):
         result = dict(definition=definition, admission=admitted.get(definition, {}).get("id"),
                       phase=p["phase"], old=p["old"], value=p["value"], cells=cells, filtered=len(sites),
                       projected=projected, updates=updates)
+        if boundary:
+            result["boundary"] = boundary
         parts.append(result)
         by_phase[p["phase"]["index"]].append(result)
     relations = [emitted_rows(frame, i, by_phase[i]) for i in sorted(by_phase)]
@@ -317,6 +323,19 @@ class InventionAudit:
                     selected = response
         require(canonical(calls) == canonical(menu["calls"]) and menu["excluded"] == excluded,
                 "Omitted or altered generated relation")
+        # Actual read prices apply to the whole pre-action menu. A
+        # scored physical command is a subset, never an additional charge.
+        for call in calls:
+            for part in call["response"]["trace"]["parts"]:
+                if "boundary" not in part:
+                    continue
+                for zone in (("menu", "sent") if tuple(call["command"]) == command else ("menu",)):
+                    prefix = "destination_" + zone + "_"
+                    self.counts[prefix + "parts"] += 1
+                    self.counts[prefix + "emitted"] += int(bool(part["cells"]))
+                    self.counts[prefix + "admitted"] += int(bool(part["cells"] and part["admission"]))
+                    for metric, amount in part["boundary"].items():
+                        self.counts[prefix + metric] += amount
         self.counts["proposed"] += len(offers)
         participation = "same_command" if selected else "no_method"
         if arbitration is not None:
@@ -367,7 +386,7 @@ class InventionAudit:
             image = self.live[definition]
             outcome = result["status"]
             decision = dict(definition=definition)
-            if outcome == "no_targets" and image["program"].get("transport_version") in (2, 4):
+            if outcome == "no_targets" and image["program"].get("transport_version") in (2, 4, 5):
                 p = image["program"]
                 i = p["phase"]["index"]
                 after = frames[-1 if i is None else i]
@@ -403,6 +422,8 @@ class InventionAudit:
                     self.counts["departure_" + outcome] += 1
                 if image["program"]["transport_version"] == 4:
                     self.counts["motion_" + outcome] += 1
+                if image["program"]["transport_version"] == 5:
+                    self.counts["boundary_" + outcome] += 1
             elif image["program"]["paths"]:
                 self.counts["recursive_" + outcome] += 1
             decisions.append(dict(**decision, status=outcome))
@@ -465,8 +486,14 @@ class InventionAudit:
                         self.counts["motion_trials"] += 1
                         self.counts["motion_fit_" + study["status"]] += 1
                         for trial in study.get("trials", ()):
-                            self.counts["motion_partitions"] += 1
-                            self.counts["motion_groups"] += trial.get("groups", 0)
+                            if "observations" in trial:
+                                self.counts["boundary_trials"] += 1
+                                self.counts["boundary_" + trial["status"]] += 1
+                                self.counts["boundary_training_groups"] += trial["observations"]
+                                self.counts["boundary_training_sites"] += trial["sites"]
+                            else:
+                                self.counts["motion_partitions"] += 1
+                                self.counts["motion_groups"] += trial.get("groups", 0)
                     if "arrival" in base:
                         self.counts["departure_trials"] += 1
                         self.counts["departure_full_checks"] += sum(t["tested"] for t in base["samples"])
@@ -483,7 +510,8 @@ class InventionAudit:
                             "Undeclared transported input")
                     if "selection" in witness:
                         guards = witness["selection"]["trials"][-1]["guards"]
-                        self.counts["motion_versions"] += 1
+                        category = "boundary" if "code" in witness["selection"]["trials"][-1] else "motion"
+                        self.counts[category + "_versions"] += 1
                     elif "arrival" in witness:
                         guards = [dict(g=[False], origins=witness["origins"])]
                         self.counts["departure_versions"] += 1
@@ -519,7 +547,7 @@ class InventionAudit:
         key = "effect_invention"
         version = session.get(key + "_version", 0)
         transport_version = session.get("effect_transport_version", 0)
-        require(type(transport_version) is int and transport_version in (0, 1, 2, 3, 4)
+        require(type(transport_version) is int and transport_version in (0, 1, 2, 3, 4, 5)
                 and (not transport_version or version and session["frozen"] is False
                      and session.get("confirmation_source_version") == 2)
                 and type(decision.get("effect_transport_version", 0)) is int

@@ -7,6 +7,7 @@ the Julia implementation are used as input to the reconstruction.
 from collections import defaultdict
 from itertools import combinations
 
+from scripts import v21_effect_boundary as boundary_reader
 from scripts.v21_effect_tasks import require
 from scripts.v21_effect_transport import colour, fibre, flow
 
@@ -94,8 +95,17 @@ def separate(records, arity):
     raise ValueError("Missing component classifier")
 
 
-def partitions(samples, direction):
-    result = []
+def partitions(samples, direction, frames=None):
+    result, unresolved = [], []
+
+    def retry():
+        for prior, parts in unresolved:
+            candidate = boundary_reader.extend(parts, prior, frames, direction)
+            result.append(candidate)
+            if candidate["status"] == "candidate":
+                break
+        return result
+
     for arity in (4, 8):
         records = []
         for j, (x, y) in enumerate(samples, 1):
@@ -107,16 +117,18 @@ def partitions(samples, direction):
                 if conflicts:
                     result.append(dict(status="mixed_component", arity=arity, j=j,
                                        left=list(left), right=list(min(conflicts))))
-                    return result
+                    return retry()
                 records.append((j, group, left in moving))
         fit = separate(records, arity)
         result.append(dict(fit, groups=len(records)))
         if fit["status"] == "candidate":
-            break
-    return result
+            return result
+        if frames is not None and fit["status"] == "unseparated_components":
+            unresolved.append((fit, records))
+    return retry()
 
 
-def refine(rows, n, old, value, prior):
+def refine(rows, n, old, value, prior, *, boundary=False):
     if prior["status"] != "departure_conflict":
         return prior
     incoming = prior["arrival"].get("refinement", {}).get("status") == "partial_disagreement"
@@ -141,7 +153,7 @@ def refine(rows, n, old, value, prior):
     if not live or len(live) != 1:
         return dict(prior, selection=dict(status="unresolved_direction", source=source, samples=samples))
     direction, = live
-    trials = partitions(pairs, direction)
+    trials = partitions(pairs, direction, [r[2] for r in rows] if boundary else None)
     origins = [i for i, (_, _, frame, frames) in enumerate(rows, 1)
                if not colour(frame, old).isdisjoint(colour(frames[n], value))]
     status = trials[-1]["status"] if len(origins) >= 2 else "unconfirmed_motion"
@@ -157,15 +169,24 @@ def reader(proof):
     last = fit["trials"][-1]
     fields = []
     for i in last["selected"]:
+        if i > 3:
+            fields.append(last["boundary"][i-4])
+            continue
         algebra = (dict(leaf="unit", summary="number", merge="add", view="result", output="number") if i == 1 else
                    dict(leaf="singleton", summary="set", merge="union", view="length", output="number"))
         fields.append(dict(axis=i-1, algebra=algebra))
-    return dict(kind="motion", direction=proof["good"][0], source=fit["source"], arrival=fit["arrival"],
-                arity=last["arity"], fields=fields, fixed=last["fixed"])
+    result = dict(kind="motion", direction=proof["good"][0], source=fit["source"], arrival=fit["arrival"],
+                  arity=last["arity"], fields=fields, fixed=last["fixed"])
+    if "code" in last:
+        result["code"] = last["code"]
+    return result
 
 
-def evaluate(frame, program):
+def evaluate(frame, program, meter=None):
     r, = program["readers"]
+    if "code" in r:
+        require(isinstance(meter, dict) and not meter, "Missing independent destination meter")
+        meter.update(existence=0, numeric=0, positions=0, examined=0, replies=0, short=0)
     sites = colour(frame, r["source"])
     active = {}
     updates = 0
@@ -173,8 +194,12 @@ def evaluate(frame, program):
     guards = {tuple(g["g"][0]): j for j, g in enumerate(program["guards"], 1)}
     require(fixed.isdisjoint(guards), "Ambiguous moving signature")
     for part in components(sites, r["arity"]):
-        key = tuple(read(part, field["axis"]+1) for field in r["fields"])
-        updates += len(part)*len(key)
+        if "code" in r:
+            key, steps = boundary_reader.signature(frame, part, r, meter)
+            updates += steps
+        else:
+            key = tuple(read(part, field["axis"]+1) for field in r["fields"])
+            updates += len(part)*len(key)
         if key not in fixed:
             if key not in guards:
                 return sites, [], 0, updates

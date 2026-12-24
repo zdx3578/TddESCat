@@ -51,7 +51,7 @@ def paired(left, right):
     return dict(changes=counts, new_errors=failures)
 
 
-def examine(base, slot, public, *, departures=False, motion=False):
+def examine(base, slot, public, *, departures=False, motion=False, boundary=False):
     evidence = {}
     expense = {}
     summary = {}
@@ -59,7 +59,7 @@ def examine(base, slot, public, *, departures=False, motion=False):
         for run in ("first", "repeat"):
             record = json.loads((base / f"{slot}-{run}-{arm}.json").read_bytes())
             image = record["payload"]
-            expected = int(arm == "transport") + (3 if motion else 2 if departures else 0)
+            expected = int(arm == "transport") + (4 if boundary else 3 if motion else 2 if departures else 0)
             require(image.get("effect_transport_version", 0) == expected
                     and image["read_generation_version"] == 1, "Wrong paired protocols")
             cost = {k: sum(r.pop(k) for r in image["rows"])
@@ -79,7 +79,8 @@ def examine(base, slot, public, *, departures=False, motion=False):
 if __name__ == "__main__":
     opt = sys.argv[1] == "--departures"
     motion = sys.argv[1] == "--motion"
-    base, *paths = sys.argv[1 + int(opt or motion):]
+    boundary = sys.argv[1] == "--boundary"
+    base, *paths = sys.argv[1 + int(opt or motion or boundary):]
     require(paths, "Missing paired public inputs")
     for i, path in enumerate(paths, 1):
-        print(json.dumps(examine(Path(base), i, Path(path), departures=opt, motion=motion), sort_keys=True), flush=True)
+        print(json.dumps(examine(Path(base), i, Path(path), departures=opt, motion=motion, boundary=boundary), sort_keys=True), flush=True)

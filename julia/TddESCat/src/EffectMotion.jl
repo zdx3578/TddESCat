@@ -79,7 +79,7 @@ end
 # Try a scalar carrier before paying to materialize projections. If two
 # equal-size parts have opposite obligations, the next grammar layer can
 # synthesize a set-valued carrier and a length projection instead.
-function separate_motion_groups(instances,arity)
+function separate_motion_groups(instances,arity;unresolved=nothing)
     reads=NamedTuple[]
     columns=Vector{Int}[]
     ambiguity=nothing
@@ -100,36 +100,45 @@ function separate_motion_groups(instances,arity)
             end
         end
         if !isnothing(alias)
-            isnothing(ambiguity) || return (;status="unseparated_components",arity,ambiguity,alias)
+            if !isnothing(ambiguity)
+                isnothing(unresolved) || push!(unresolved,(;arity,instances,values,alias))
+                return (;status="unseparated_components",arity,ambiguity,alias)
+            end
             ambiguity=alias
             continue
         end
-        rows=[(;summary=0,public_key=values[i],values=values[i],answer=r.move) for (i,r) in pairs(instances)]
-        result=separate_readings(rows,[(;cost=1,inputs=()) for _ in reads])
-        result.status===:solved || return (;status=string(result.status),arity)
-        selected=result.selected
-        positive=Dict{Tuple,BitSet}()
-        negative=Set{Tuple}()
-        for (r,v) in zip(instances,values)
-            g=Tuple(v[i] for i in selected)
-            if r.move
-                push!(get!(BitSet,positive,g),r.j)
-            else
-                push!(negative,g)
-            end
-        end
-        isempty(negative) && return (;status="uniform_motion",arity)
-        isempty(positive) && return (;status="no_motion",arity)
-        any(ids->length(ids)<2,Base.values(positive)) && return (;status="sparse_motion",arity)
-        guards=[(;g=(g,),origins=collect(positive[g])) for g in sort!(collect(keys(positive)))]
-        fixed=sort!(collect(negative))
-        return (;status="candidate",arity,ambiguity,selected,guards,fixed,result.witnesses)
+        ports=[(;cost=1,inputs=()) for _ in reads]
+        return classify_motion(instances,arity,ambiguity,values,ports)
     end
     error("Missing motion separator")
 end
 
-function motion_partition(samples,source)
+function classify_motion(instances,arity,ambiguity,values,ports)
+    rows=[(;summary=0,public_key=values[i],values=values[i],answer=r.move) for (i,r) in pairs(instances)]
+    result=separate_readings(rows,ports)
+    result.status===:solved || return (;status=string(result.status),arity)
+    selected=result.selected
+    positive=Dict{Tuple,BitSet}()
+    negative=Set{Tuple}()
+    for (r,v) in zip(instances,values)
+        g=Tuple(v[i] for i in selected)
+        if r.move
+            push!(get!(BitSet,positive,g),r.j)
+        else
+            push!(negative,g)
+        end
+    end
+    isempty(negative) && return (;status="uniform_motion",arity)
+    isempty(positive) && return (;status="no_motion",arity)
+    any(ids->length(ids)<2,Base.values(positive)) && return (;status="sparse_motion",arity)
+    guards=[(;g=(g,),origins=collect(positive[g])) for g in sort!(collect(keys(positive)))]
+    fixed=sort!(collect(negative))
+    return (;status="candidate",arity,ambiguity,selected,guards,fixed,result.witnesses)
+end
+
+function motion_partition(samples,source,d)
     trials=NamedTuple[]
+    unresolved=EFFECT_BOUNDARY[] ? NamedTuple[] : nothing
     for arity in (4,8)
         instances=NamedTuple[]
         for (j,row) in pairs(samples)
@@ -141,16 +150,16 @@ function motion_partition(samples,source)
                 if !isnothing(other)
                     right=minimum(p for p in group if (p in row.moving)!=move)
                     push!(trials,(;status="mixed_component",arity,j,left=first(group),right))
-                    return trials
+                    return complete_motion_boundaries!(trials,unresolved,samples,d)
                 end
                 push!(instances,(;j,move,group))
             end
         end
-        proof=separate_motion_groups(instances,arity)
+        proof=separate_motion_groups(instances,arity;unresolved)
         push!(trials,(;proof...,groups=length(instances)))
         proof.status=="candidate" && return trials
     end
-    return trials
+    return complete_motion_boundaries!(trials,unresolved,samples,d)
 end
 
 function refine_motion(task,old,value,base)
@@ -173,7 +182,7 @@ function refine_motion(task,old,value,base)
     length(choices)==1 || return (;base...,selection=(;status="unresolved_direction",source,samples))
     d=only(choices)
     trials=get!(task.partitions,(source,d)) do
-        motion_partition(motion_members(task,source,d),source)
+        motion_partition(motion_members(task,source,d),source,d)
     end
     origins=Int[]
     for (j,r) in pairs(task.rows)
@@ -190,23 +199,30 @@ function motion_program(route,d)
     (;phase,old,value,transport)=route
     fit=transport.selection
     proof=last(fit.trials)
+    extended=haskey(proof,:boundary)
+    n=extended ? 3+length(proof.boundary) : 3
     fit.status==proof.status=="candidate" && proof.arity in (4,8) &&
         fit.source==(fit.arrival ? value : old) && !isempty(proof.selected) &&
         issorted(proof.selected) && allunique(proof.selected) &&
-        all(i->i in 1:3,proof.selected) && !isempty(proof.guards) && !isempty(proof.fixed) ||
+        all(i->positive_integer(i) && i<=n,proof.selected) && !isempty(proof.guards) && !isempty(proof.fixed) ||
         error("Invalid motion classifier")
     groups=[only(g.g) for g in proof.guards]
-    valid(key)=length(key)==length(proof.selected) && all(positive_integer,key)
+    valid(key)=length(key)==length(proof.selected) && all(zip(key,proof.selected)) do pair
+        item,i=pair
+        i<=3 ? positive_integer(item) : item isa Int && item>=0
+    end
     issorted(groups) && allunique(groups) && issorted(proof.fixed) && allunique(proof.fixed) &&
         isdisjoint(groups,proof.fixed) && all(valid,groups) && all(valid,proof.fixed) &&
         all(g->issorted(g.origins) && allunique(g.origins) && length(g.origins)>=2 &&
             all(i->positive_integer(i) && i<=length(transport.samples),g.origins),proof.guards) ||
         error("Unbound motion signature or support")
-    fields=[motion_field(i-1) for i in proof.selected]
+    fields=[i<=3 ? motion_field(i-1) : proof.boundary[i-3] for i in proof.selected]
     reader=(;kind="motion",direction=only(transport.good),fit.source,fit.arrival,proof.arity,fields,proof.fixed)
     paths=[only(a for a in d.alternatives if a.key==0)]
+    extended && (reader=checked_boundary_reader(reader,proof.code))
     return (;version=EFFECT_CONSTRUCTION_VERSION,phase,old,value,paths,readers=[reader],proof.guards,
-        transport_version=4,split="component_flow",output="phase_position_color",coverage="explicit")
+        transport_version=extended ? 5 : 4,split=extended ? "destination_guard" : "component_flow",
+        output="phase_position_color",coverage="explicit")
 end
 
 # Unknown signature, out-of-bounds flow and a landing on a fixed site
@@ -225,16 +241,24 @@ function motion_table(input,image,frame,d;direct=false,chunk=length(frame))
     end
     rows=Dict{Tuple,String}()
     updates=projected=0
+    meter=haskey(r,:code) ? BoundaryMeter() : nothing
     function finish(valid)
         valid || empty!(rows)
-        return (;table=effect_write_table(input,image,rows),filtered,projected,updates)
+        result=(;table=effect_write_table(input,image,rows),filtered,projected,updates)
+        return isnothing(meter) ? result : (;result...,boundary=boundary_work(meter))
     end
     fixed=Set(r.fixed)
     proofs=Dict(only(g.g)=>string(i) for (i,g) in pairs(p.guards))
     moving=Dict{Pixel,String}()
     for group in groups
-        key=Tuple(motion_read(group,f,direct) for f in r.fields)
-        updates+=length(group)*length(r.fields)
+        if isnothing(meter)
+            key=Tuple(motion_read(group,f,direct) for f in r.fields)
+            updates+=length(group)*length(r.fields)
+        else
+            signature=boundary_signature!(meter,input,frame,group,r;direct)
+            key=signature.key
+            updates+=signature.updates
+        end
         key in fixed && continue
         proof=get(proofs,key,nothing)
         isnothing(proof) && return finish(false)

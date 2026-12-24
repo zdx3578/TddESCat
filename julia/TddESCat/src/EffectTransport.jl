@@ -1,8 +1,8 @@
 # Infer a partial translation from whole phase differences. X and Y are
 # colour fibres, not tracked objects. No object identity or child label
 # from Y is available to the resulting pre-action program.
-const EFFECT_TRANSPORT_VERSION=4
-supported_effect_transport(v)=v===1 || v===2 || v===3 || v===EFFECT_TRANSPORT_VERSION
+const EFFECT_TRANSPORT_VERSION=5
+supported_effect_transport(v)=v===1 || v===2 || v===3 || v===4 || v===EFFECT_TRANSPORT_VERSION
 const EFFECT_TRANSPORT=Base.ScopedValues.ScopedValue(false)
 
 function transport_difference(frame,delta,value)
@@ -216,7 +216,7 @@ end
 function transport_table(input,image,frame,d;direct=false,chunk=length(frame))
     positive_integer(chunk) || throw(ArgumentError("Invalid transport slice"))
     p=image.program
-    p.transport_version===4 && return motion_table(input,image,frame,d;direct,chunk)
+    p.transport_version in (4,5) && return motion_table(input,image,frame,d;direct,chunk)
     p.transport_version===3 && return departure_table(input,image,frame,d;direct,chunk)
     reader=only(p.readers)
     dx,dy=reader.direction

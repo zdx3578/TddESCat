@@ -5,6 +5,7 @@ from pathlib import Path
 import unittest
 
 from scripts.v21_effect_invention import InventionAudit, digest, wire_hash
+from scripts.v21_effect_boundary import decision, minimum
 from scripts.v21_effect_motion import components, evaluate, partitions, reader, separate
 from scripts.v21_effect_transport import (
     departure, departure_sample, fibre, flow, reconstruct, separate_frontier,
@@ -123,6 +124,49 @@ class TransportTests(unittest.TestCase):
         self.assertEqual(reader(dict(good=[[1, 0]], selection=dict(source=1, arrival=True, trials=[learned])))
                          ["fields"][0]["algebra"]["merge"], "union")
 
+    def test_destination_handler_and_repeated_source_conflict(self):
+        first = [[1, 0, 0, 1, 0], [1, 0, 0, 0, 0]]
+        stopped = [[1, 4, 0, 1, 0], [1, 4, 0, 0, 0]]
+        rows = [(None, None, first, [[[2, 1, 0, 1, 0], [2, 1, 0, 0, 0]]]),
+                (None, None, [[1, 1, 0, 1, 0], [0]*5], [[[2, 1, 1, 1, 0], [0]*5]]),
+                (None, None, stopped, [stopped])]
+        self.assertEqual(reconstruct(rows, 0, 1, 2, {}, 4)["selection"]["status"], "unseparated_components")
+        proof = reconstruct(rows, 0, 1, 2, {}, 5)
+        result = proof["selection"]["trials"][-1]
+        self.assertEqual(result["selected"], [1, 4])
+        self.assertEqual(result["code"], decision(["presence"]))
+        program = dict(readers=[reader(proof)], guards=result["guards"], old=1)
+        work = {}
+        self.assertEqual(evaluate(first, program, work)[1], [[0, 0, 1], [0, 1, 1]])
+        self.assertEqual(work, dict(existence=2, numeric=0, positions=3, examined=2, short=1, replies=2))
+        self.assertEqual(evaluate(stopped, program, {})[1], [])
+        with self.assertRaisesRegex(ValueError, "meter"):
+            evaluate(first, program)
+        clash = reconstruct([*rows[:2], (None, None, first, [first]), rows[2]], 0, 1, 2, {}, 5)
+        result = clash["selection"]["trials"][-1]
+        self.assertEqual((result["status"], result["sites"], result["observations"]), ("equal_destination", 4, 2))
+        # Two geometric reads and a single destination projection tie on
+        # cost. Pick fewer terms, including a single shared gather charge.
+        self.assertEqual(minimum([dict(cut=[1, 4]), dict(cut=[2, 4])]), (4,))
+        self.assertEqual(minimum([dict(cut=[4]), dict(cut=[5])]), (4, 5))
+
+    def test_existence_is_too_weak_for_same_set_different_counts(self):
+        a = [[1, 0], [1, 0], [1, 4]]
+        b = [[1, 0], [1, 4], [1, 4]]
+        out = [[2, 1]]*3
+        rows = [(None, None, a, [out]), (None, None, a[::-1], [out]), (None, None, b, [b])]
+        proof = reconstruct(rows, None, 1, 2, {}, 5)
+        fit = proof["selection"]["trials"][-1]
+        self.assertEqual(fit["ambiguity"], [1, 3])
+        self.assertEqual(fit["code"], decision(["count"]))
+        both = decision(["presence", "count"])
+        self.assertIn("numeric", {node["test"] for node in both})
+        for x, expected in ((a, 3), (b, 0)):
+            work = {}
+            result = evaluate(x, dict(readers=[reader(proof)], guards=fit["guards"], old=1), work)
+            self.assertEqual(len(result[1]), expected)
+            self.assertEqual(work, dict(existence=0, numeric=1, positions=3, examined=3, short=0, replies=1))
+
     def test_untriggered_guard_distinguishes_missing_coverage(self):
         before = [[1, 0, 1, 4]]
         image = dict(program=dict(transport_version=2, phase=dict(index=0), old=0, value=1))
@@ -150,16 +194,22 @@ class TransportTests(unittest.TestCase):
         self.assertGreater(review(root, run)["transport_used"], 0)
         changes = ["direction", "selection", "moment", "support"]
         component_changes = ("adjacency", "component_summary", "fixed", "guard", "direction_proof")
-        if run.get("effect_transport_version") == 4:
+        boundary_changes = ("schedule", "trial_arity", "observations", "operand")
+        if run.get("effect_transport_version") == 5:
+            self.assertGreater(review(root, run)["boundary_versions"], 0)
+            changes.extend(boundary_changes)
+        if run.get("effect_transport_version") in (4, 5):
             self.assertGreater(review(root, run)["motion_versions"], 0)
             changes.extend(component_changes)
-        if run.get("effect_transport_version") in (3, 4):
+        if run.get("effect_transport_version") in (3, 4, 5):
             self.assertGreater(review(root, run)["departure_versions"], 0)
             changes.extend(("polarity", "source", "discarded", "replaced"))
         for change in changes:
             edited = deepcopy(run)
             lowering = ("fibre_difference_1" if change in ("polarity", "source", "discarded", "replaced")
                         else "transport_1")
+            if change in boundary_changes:
+                lowering = "guarded_flow_1"
             if change in component_changes:
                 lowering = "component_flow_1"
             gen, image = next((g, i) for row in edited["rows"] for g in [row["judgment"]["generation"]]
@@ -168,6 +218,14 @@ class TransportTests(unittest.TestCase):
             path = image["path"]
             proof = path["route"]["transport"]
             p = image["program"]
+            if change == "schedule":
+                p["readers"][0]["code"][-1]["left"] = 0
+            if change == "trial_arity":
+                proof["selection"]["trials"][-1]["arity"] = 0
+            if change == "observations":
+                proof["selection"]["trials"][-1]["observations"] += 1
+            if change == "operand":
+                next(f for f in p["readers"][0]["fields"] if "colour" in f)["colour"] += 1
             if change == "adjacency":
                 p["readers"][0]["arity"] = 12 - p["readers"][0]["arity"]
             if change == "component_summary":

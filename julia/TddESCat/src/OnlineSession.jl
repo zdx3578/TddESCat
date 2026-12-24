@@ -1375,7 +1375,8 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
         transport===0 || (!frozen && supported_effect_transport(transport)) ||
             error("Different transport protocol at settlement")
         Base.ScopedValues.with(EFFECT_TRANSPORT=>(transport>0),EFFECT_TRANSPORT_GUARDS=>(transport>=2),
-                               EFFECT_DEPARTURES=>(transport>=3),EFFECT_MOTION=>(transport==4)) do
+                               EFFECT_DEPARTURES=>(transport>=3),EFFECT_MOTION=>(transport>=4),
+                               EFFECT_BOUNDARY=>(transport==5)) do
             settle_invented_response!(knowledge,decision_record["effect_invention"],entry,resulting,after_regions.pattern,
                 confirmations.seen;frozen,endpoint_view,read_generation)
         end

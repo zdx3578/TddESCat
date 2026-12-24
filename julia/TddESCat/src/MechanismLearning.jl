@@ -2212,7 +2212,7 @@ function advance_output_constructions!(knowledge,::Val{:phase_writes},entry,patt
                     status="additional_training"
                 end
             end
-        elseif status=="no_targets" && get(image.program,:transport_version,0) in (2,4) &&
+        elseif status=="no_targets" && get(image.program,:transport_version,0) in (2,4,5) &&
                 !isempty(rows) && last(rows).event_id==event
             if missing_frontier_write(image.program,last(rows))
                 status="new_obligation"

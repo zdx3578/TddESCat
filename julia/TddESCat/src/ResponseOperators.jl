@@ -665,8 +665,9 @@ function freeze_invented_response(input,records;verify=false,d=derive_effect_dec
             push!(cells,(x,y,parse(Int,proof)))
             push!(contributions,(x,y,value,string(image.definition,"/",proof)))
         end
-        push!(parts,(;image.definition,admission=isnothing(admission) ? nothing : admission.id,
-            p.phase,p.old,p.value,cells,out.filtered,out.projected,out.updates))
+        occurrence=(;image.definition,admission=isnothing(admission) ? nothing : admission.id,
+            p.phase,p.old,p.value,cells,out.filtered,out.projected,out.updates)
+        push!(parts,haskey(out,:boundary) ? (;occurrence...,out.boundary) : occurrence)
     end
     relations=[phase_write_relation(input,effect_phase(i==-1 ? nothing : i),grouped[i])
         for i in sort!(collect(keys(grouped)))]

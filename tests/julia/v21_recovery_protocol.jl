@@ -58,8 +58,15 @@ using Test,TddESCat
             record=T.cognitive_run_record(current,state,nothing,nothing,nothing)
             @test T.checked_recovery_protocol(selected,record,false)==current
             @test_throws ErrorException T.checked_recovery_protocol(moved,record,false)
+            projected=merge(motion,Dict("effect_transport_version"=>5))
+            v5=T.cognitive_run_protocol(projected,false)
+            @test v5.effect_transport_version===5
+            @test_throws ErrorException T.checked_recovery_protocol(projected,record,false)
+            projected_record=T.cognitive_run_record(v5,state,nothing,nothing,nothing)
+            @test T.checked_recovery_protocol(projected,projected_record,false)==v5
+            @test_throws ErrorException T.checked_recovery_protocol(selected,projected_record,false)
             for (k,v) in (("confirmation_source_version",0),("effect_transport_version",true),
-                    ("effect_transport_version",5),("effect_invention_version",0))
+                    ("effect_transport_version",6),("effect_invention_version",0))
                 @test_throws ErrorException T.cognitive_run_protocol(merge(motion,Dict(k=>v)),false)
             end
             @test_throws ErrorException T.checked_recovery_protocol(phase,grant,false)

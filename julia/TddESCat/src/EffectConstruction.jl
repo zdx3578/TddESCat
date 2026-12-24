@@ -303,7 +303,7 @@ end
 
 function effect_lowering(p)
     haskey(p,:transport_version) || return "group_scatter_1"
-    return p.transport_version===4 ? "component_flow_1" :
+    return p.transport_version===5 ? "guarded_flow_1" : p.transport_version===4 ? "component_flow_1" :
         p.transport_version===3 ? "fibre_difference_1" : "transport_1"
 end
 
