@@ -1,0 +1,86 @@
+{
+  "mode": "live",
+  "routes": {
+    "issued": 7500,
+    "no_revision_command_changes": 1,
+    "no_revision_goal_changes": 12,
+    "no_revision_rank_changes": 22,
+    "no_frame_command_changes": 122,
+    "no_frame_goal_changes": 477,
+    "no_frame_rank_changes": 545,
+    "veto_only_command_changes": 1,
+    "veto_only_goal_changes": 12,
+    "veto_only_rank_changes": 22
+  },
+  "outcomes": {
+    "both": 1
+  },
+  "costs": {
+    "full_sessions": 1,
+    "full_resets": 1,
+    "full_matched_receipts": 123,
+    "full_actions": 123,
+    "veto_only_sessions": 1,
+    "veto_only_resets": 1,
+    "veto_only_matched_receipts": 123,
+    "veto_only_actions": 123
+  },
+  "results": [
+    {
+      "game": "g50t-5849a774",
+      "step": 123,
+      "status": "both",
+      "hits": {
+        "full": 6,
+        "veto_only": 6
+      },
+      "targets": 6,
+      "full": [
+        1,
+        -1,
+        -1
+      ],
+      "veto_only": [
+        5,
+        -1,
+        -1
+      ],
+      "issued": [
+        1,
+        -1,
+        -1
+      ]
+    }
+  ],
+  "inputs": {
+    "ar25-e3c63847": "82a8ac533a1b5cf0b3df687c26eb242323dc44271ad8e8ee9d2d6004bfdccb3b",
+    "bp35-0a0ad940": "e6d8d2905f4b6202f8123db097dae69f6bb48fa254307647b9351855ed9e43cb",
+    "cd82-fb555c5d": "da56c4412ec03f2858f70d357eba4eefa10af2c419430bffb29a2a388399f2ae",
+    "cn04-65d47d14": "26673592e9f3403a6d968b66a739895e4cf8ecb2d9331d9beb8ae956b25d0606",
+    "dc22-4c9bff3e": "1ad119c28e9d691b0e77d33de4c6360a1c025c51fa77287cbab8282b302fe24b",
+    "ft09-0d8bbf25": "10d68f25761bba93e52f904b6ace42cb37d23c9bef125f4d94c0425cdd7fe1e6",
+    "g50t-5849a774": "3e0706075b1b4f196933d2ad5d7be3c8b9495661fffd766c87444a53df8355e0",
+    "ka59-9f096b4a": "eff342566a0338586fd616339238136ff0749e5ddbe6200423a4ab691ea754cc",
+    "lf52-271a04aa": "91a2b281c6ba67c5c7505b5ddd9338eefbe2fc00e542c6cdfc2c9a52fded3954",
+    "lp85-305b61c3": "2077317fda578257761babfc603226bdbce06af785bf85b9d36b81cae7078e6a",
+    "ls20-9607627b": "75689c2760d76c09871ca405cfc445e5f8a977c1a6ed3b25b884110ba7586407",
+    "m0r0-dadda488": "eb5332be23db16a2946d3ed69867d05f12aa3630df0a4a046f3397c0f3df4f8f",
+    "r11l-aa269680": "3d44ec7aa162b80aa2b7d71eeca18d3e917cf85d596e7b456c63c693c26c85d3",
+    "re86-4e57566e": "00e62d69ed4e90212453303da47cdfa1603620d5cad8f46eb1e2ba75ea3ab9f3",
+    "s5i5-a48e4b1d": "d9a40351822a766218eabbb7638b6bf753533552bd1a2ce88fdeffe924503506",
+    "sb26-7fbdac44": "3c8ee64cf3c1a5a20d6e3aff3bf6c5c3628dabc6cabea7967d1fe2b0171a3491",
+    "sc25-f9b21a2f": "aed623fd412a575f7263450cc4d38bbf99334dd8990bad99a39ef90f7f3c43b1",
+    "sk48-41055498": "3aa93e35ff75a8b4d61ebefbfd8c5fc64423bae18711b15e70cf12bb7cac35aa",
+    "sp80-0ee2d095": "f323bdf9a7fdada132280d707d7174f83695d855581dc09bc08a8c05762ece2b",
+    "su15-4c352900": "adb7b99749c0cf924758bd6668f8a1dc38439d1de5405f28cf800a27cb107b2c",
+    "tn36-ab4f63cc": "c10c071257e2232e2ba4cb3ac828c986ac64b956be80698bf45e5c894e06db7d",
+    "tr87-cd924810": "c02f102c8e264c934090e441246cb57eee842f63005a8c9511e9e534132b31e9",
+    "tu93-2b534c15": "aa2dd8dcc145d8d71792d386fa381f14c7f789b4b2a9cb1c4b71a46fe90033cd",
+    "vc33-9851e02b": "621bc25507e2764072c779c8480da3f318be6310b48e7f9a3c467fdf7cb0d571",
+    "wa30-ee6fef47": "2e183b3a731cb5a56d01183598a3743e03b3718a5e53cbdcffb2945d19e16435"
+  },
+  "native_sha256": "d9484e24d3bfa7344ac2211263ae143e8bf97c2e090d84724cb7a98eec1bb7f2",
+  "frozen_sha256": "007cf1af0e5c6e23ae32e6860effccee536c8a1ae4e22d386185d223008e5ced",
+  "projection_sha256": "590cb436cb93d7dde000cb1de8230715a49c70cee68eb6de6f0608eb2cf2a896",
+  "conflict_questions": 821
+}
