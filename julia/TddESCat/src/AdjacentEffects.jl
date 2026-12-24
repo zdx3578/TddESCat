@@ -158,17 +158,79 @@ mutable struct Rule
     witnesses::Vector{String}
 end
 const Bank = Dict{Signature,Rule}
+# A second abstraction operates on rules discovered in different adjacent
+# pairs. Indexing does not couple their acceptance. Two distinct actual
+# bindings are needed to remove one command literal. The new hypothesis has
+# its own independent counterexamples, and cannot overwrite a specific rule.
+const Context = Tuple{Command,Command}
+const Projection = Tuple{Context,Signature}
+function command_projections(context)
+    projections=Tuple{Int,Context}[]
+    for side in 1:2
+        command=context[side]
+        for field in 1:3
+            command[field]<0 && continue
+            coarser=Base.setindex(context,Base.setindex(command,-2,field),side)
+            push!(projections,((side-1)*3+field,coarser))
+        end
+    end
+    projections
+end
+
 mutable struct Memory
     previous::Union{Nothing,Change}
     rules::Dict{Tuple{Command,Command},Bank}
     seen::Set{String}
     last_report::NamedTuple
+    examples::Dict{Projection,Tuple{Context,NTuple{3,String}}}
+    alternatives::Dict{String,Dict{Command,Vector{Change}}}
 end
-Memory()=Memory(nothing,Dict{Tuple{Command,Command},Bank}(),Set{String}(),(;))
+Memory()=Memory(nothing,Dict{Context,Bank}(),Set{String}(),(;),
+    Dict{Projection,Tuple{Context,NTuple{3,String}}}(),Dict{String,Dict{Command,Vector{Change}}}())
+function lift!(memory,context,signature,origin,promotions)
+    for (field,coarser) in command_projections(context)
+        identity=(coarser,signature)
+        prior=get(memory.examples,identity,nothing)
+        if isnothing(prior)
+            memory.examples[identity]=(context,origin)
+        elseif prior[1]!=context
+            bank=get!(Bank,memory.rules,coarser)
+            if !haskey(bank,signature)
+                bank[signature]=Rule(prior[2],2,0,0,Set{Edit}(),collect(origin))
+                push!(promotions,(;field,coarser,signature,first_pair=prior[2],second_pair=origin))
+            end
+        end
+    end
+end
+function applicable(memory,context)
+    exact=get(memory.rules,context,nothing)
+    bank=isnothing(exact) ? Bank() : copy(exact)
+    # Multiple incomparable supports for a new signature are kept separate
+    # during learning. At use, defer if their local exceptions disagree.
+    disputed=Set{Signature}()
+    for (_,coarser) in command_projections(context)
+        other=get(memory.rules,coarser,nothing)
+        isnothing(other) && continue
+        for (signature,rule) in other
+            !isnothing(exact) && haskey(exact,signature) && continue
+            if haskey(bank,signature) && bank[signature].excluded!=rule.excluded
+                push!(disputed,signature)
+            elseif !haskey(bank,signature) || bank[signature].confirmations<rule.confirmations
+                bank[signature]=rule
+            end
+        end
+    end
+    for signature in disputed
+        delete!(bank,signature)
+    end
+    isempty(bank) ? nothing : bank
+end
 function boundary!(memory)
     memory.previous=nothing
     empty!(memory.rules)
     empty!(memory.seen)
+    empty!(memory.examples)
+    empty!(memory.alternatives)
     memory.last_report=(;)
     nothing
 end
@@ -194,7 +256,8 @@ end
 function proposals(memory,frame,command)
     previous=memory.previous
     isnothing(previous) && return nothing
-    bank=get(memory.rules,(previous.command,command),nothing)
+    command[1]==7 && return nothing
+    bank=applicable(memory,(previous.command,command))
     isnothing(bank) && return nothing
     candidates=Dict{NTuple{3,Int},Vector{Tuple{Signature,Edit,Edit}}}()
     for (signature,rule) in bank
@@ -327,7 +390,10 @@ function observe!(memory,change::Change,frame)
     end
     change.event in memory.seen && error("duplicate event")
     push!(memory.seen,change.before,change.event)
+    inputs=get!(Dict{Command,Vector{Change}},memory.alternatives,String(copy(vec(frame))))
+    push!(get!(Vector{Change},inputs,change.command),change)
     summaries=NamedTuple[]
+    promotions=NamedTuple[]
     verdicts=NamedTuple[]
     chained=0
     if !isnothing(previous)
@@ -354,6 +420,7 @@ function observe!(memory,change::Change,frame)
                     Rule(origin,0,0,0,Set{Edit}(),String[])
                 end
                 rule.support+=1
+                lift!(memory,(previous.command,change.command),signature,origin,promotions)
                 push!(summaries,(;phase,field=Fields[1+operation[1]],parameter=operation[2],
                     support=length(rows),guard,path,left=result.left,right=result.right,
                     example=first(rows),image=apply(first(rows),operation),seen=rule.support))
@@ -366,7 +433,7 @@ function observe!(memory,change::Change,frame)
         end
     end
     memory.previous=change
-    memory.last_report=(;pairs=Int(!isnothing(previous)),chained,
+    memory.last_report=(;promotions,pairs=Int(!isnothing(previous)),chained,
         abstractions=count(row->row.field!="residual" && row.field!="same",summaries),
         revisions=count(row->row.negative>0,verdicts),summaries,verdicts)
 end
@@ -375,12 +442,32 @@ end
 function choose(memory,frame,commands)
     isempty(commands) && error("empty action menu")
     forecasts=[freeze(memory,frame,command) for command in commands]
-    scores=[(prediction.proven,-prediction.conflicts) for prediction in forecasts]
+    # Suppress a target if another candidate already predicts the same edit
+    # or another real command produced it on the identical public screen.
+    # Unknown alternatives are not negative causal evidence.
+    alternatives=get(memory.alternatives,String(copy(vec(frame))),nothing)
+    owners=Dict{NTuple{5,Int},Set{Command}}()
+    evidence=String[]
+    for prediction in forecasts, edit in prediction.edits
+        first(edit)==0 && push!(get!(Set{Command},owners,edit),prediction.command)
+    end
+    if !isnothing(alternatives)
+        for (command,changes) in alternatives, change in changes
+            push!(evidence,change.before,change.event)
+            for edit in change.endpoint
+                push!(get!(Set{Command},owners,(0,edit...)),command)
+            end
+        end
+    end
+    targets=[[edit for edit in prediction.confirmed if length(owners[edit])==1] for prediction in forecasts]
+    scores=[(length(targets[index]),prediction.proven,-prediction.conflicts)
+        for (index,prediction) in enumerate(forecasts)]
     chosen=maximum(first,scores)>0 ? argmax(scores) : 1
     selected=forecasts[chosen]
-    target=selected.confirmed
+    target=targets[chosen]
     route=(;baseline=first(commands),proposal=commands[chosen],changed=chosen!=1,
-        scores,commands,target,reads=sort!(unique!(reduce(vcat,[row.reads for row in forecasts]))))
+        scores,commands,target,excluded=selected.proven-length(target),
+        reads=sort!(unique!([evidence;reduce(vcat,[row.reads for row in forecasts])])))
     (;index=chosen,forecast=selected,route)
 end
 end # module

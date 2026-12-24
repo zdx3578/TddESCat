@@ -89,6 +89,13 @@ def verify_choice(message):
         require(scores[selected] == [forecast["proven"], -forecast["conflicts"]], "route score mismatch")
         winner = scores.index(max(scores)) if max(scores)[0] > 0 else 0
         require(selected == winner, "rank mismatch")
+    else:
+        require(len(scores[selected]) == 3 and
+                scores[selected] == [len(route["target"]), forecast["proven"], -forecast["conflicts"]]
+                and route["excluded"] + len(route["target"]) == forecast["proven"],
+                "unverified or shared target used in ranking")
+        winner = scores.index(max(scores)) if max(scores)[0] > 0 else 0
+        require(selected == winner, "distinct effect rank mismatch")
 
 
 def audit_score(message, predictions, targets, before, current, continuous, answer):
