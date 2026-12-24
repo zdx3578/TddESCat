@@ -9,6 +9,10 @@ from time import time_ns
 import tomllib
 import zlib
 
+if __name__ == "__main__":
+    source = Path(__file__).resolve().parents[1]
+    sys.path[:0] = [str(source / "python/src"), str(source)]
+
 from scripts.v14_public_validation import diagnostic_report_path, read_diagnostic_report
 from scripts.v18_public_pair import selected_public
 from scripts.v21_capture_identity import (

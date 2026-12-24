@@ -37,7 +37,7 @@ function reply(value)
     flush(stdout)
 end
 
-function menu(frame,allowed,attempts,clicks)
+function menu(frame,allowed,attempts,clicks,transitions,previous,uses)
     # Use only screen coordinates. Test a new location and allow revisiting
     # locations with actual observed effects. Never interpret a color as a role.
     commands=Command[]
@@ -45,7 +45,17 @@ function menu(frame,allowed,attempts,clicks)
         if action==6
             height,width=size(frame)
             height==width==64 || error("screen coordinates are not aligned")
-            next=findmin(point->get(clicks,point,0),CartesianIndices(frame))[2]
+            # Opportunity counts depend only on already issued commands.
+            # For a new reading spread the probes over the observed values.
+            density=zeros(Int,256)
+            for value in frame
+                density[Int(value)+1]+=1
+            end
+            function freshness(point)
+                value=Int(frame[point])+1
+                (get(clicks,point,0),uses[value],density[value])
+            end
+            next=findmin(freshness,CartesianIndices(frame))[2]
             push!(commands,(action,next[2]-1,next[1]-1))
             for point in keys(clicks)
                 push!(commands,(action,point[2]-1,point[1]-1))
@@ -54,12 +64,24 @@ function menu(frame,allowed,attempts,clicks)
             push!(commands,(action,-1,-1))
         end
     end
-    sort!(unique!(commands);by=command->(get(attempts,command[1],0),get(clicks,
-        CartesianIndex(command[3]+1,command[2]+1),0),command))
-    # Test each legal command, then exploit confirmed edits within a single
-    # exposure of the least used command. The isolated command never trains a pair.
-    minimum_count=get(attempts,first(commands)[1],0)
-    filter!(command->get(attempts,command[1],0)<=minimum_count+1,commands)
+    # Compare legal successors after a common predecessor. Reserve first
+    # exposure for unobserved continuations, then let proven effects compete.
+    current=previous===nothing ? (-1,-1,-1) : previous.command
+    times(command)=get(transitions,(current,command),0)
+    total(command)=get(attempts,command[1],0)
+    frequency(command)=command[1]==6 ? get(clicks,CartesianIndex(command[3]+1,command[2]+1),0) : 0
+    sort!(unique!(commands);by=command->(total(command),times(command),frequency(command),command))
+    least=total(first(commands))
+    filter!(command->total(command)<=least+1,commands)
+    # At clicks, revisit previously bound points as well as seeking new ones.
+    # Counts of independent observations decide novelty versus rechecking.
+    if first(commands)[1]==6 && !isempty(clicks)
+        distinct=length(clicks)
+        if distinct*distinct>=total(first(commands))+1
+            sort!(commands;by=command->(total(command),frequency(command)==0 && command[1]==6,
+                                       times(command),frequency(command),command))
+        end
+    end
     commands
 end
 
@@ -67,6 +89,8 @@ function main()
     memory=Memory()
     attempts=Dict{Int,Int}()
     clicks=Dict{CartesianIndex{2},Int}()
+    transitions=Dict{Tuple{Command,Command},Int}()
+    uses=zeros(Int,256)
     pending=nothing
     frame=zeros(UInt8,0,0)
     allowed=Int[]
@@ -76,6 +100,8 @@ function main()
             boundary!(memory)
             empty!(attempts)
             empty!(clicks)
+            empty!(transitions)
+            fill!(uses,0)
             pending=nothing
             frame=zeros(UInt8,0,0)
             before="0"
@@ -83,12 +109,15 @@ function main()
         end
         if line=="choose"
             isnothing(pending) || error("duplicate dispatch")
-            choices=menu(frame,allowed,attempts,clicks)
+            choices=menu(frame,allowed,attempts,clicks,transitions,memory.previous,uses)
             pending=choose(memory,frame,choices)
             command=pending.forecast.command
+            context=isnothing(memory.previous) ? (-1,-1,-1) : memory.previous.command
+            transitions[(context,command)]=get(transitions,(context,command),0)+1
             attempts[command[1]]=get(attempts,command[1],0)+1
             if command[1]==6
                 point=CartesianIndex(command[3]+1,command[2]+1)
+                uses[Int(frame[point])+1]+=1
                 clicks[point]=get(clicks,point,0)+1
             end
             reply((;action=command,pending.forecast,pending.route))

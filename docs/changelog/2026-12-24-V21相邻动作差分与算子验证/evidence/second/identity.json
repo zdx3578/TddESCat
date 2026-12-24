@@ -1,0 +1,44 @@
+{
+  "experiment": "adjacent_public_sdk",
+  "games": [
+    "ar25-e3c63847",
+    "bp35-0a0ad940",
+    "cd82-fb555c5d",
+    "cn04-65d47d14",
+    "dc22-4c9bff3e",
+    "ft09-0d8bbf25",
+    "g50t-5849a774",
+    "ka59-9f096b4a",
+    "lf52-271a04aa",
+    "lp85-305b61c3",
+    "ls20-9607627b",
+    "m0r0-dadda488",
+    "r11l-aa269680",
+    "re86-4e57566e",
+    "s5i5-a48e4b1d",
+    "sb26-7fbdac44",
+    "sc25-f9b21a2f",
+    "sk48-41055498",
+    "sp80-0ee2d095",
+    "su15-4c352900",
+    "tn36-ab4f63cc",
+    "tr87-cd924810",
+    "tu93-2b534c15",
+    "vc33-9851e02b",
+    "wa30-ee6fef47"
+  ],
+  "ordinary_actions": 300,
+  "catalog_sha256": "3a0a5377d9bdf53ee0004b6ba12e7e2f4379189d591e3cb199d7603ac31649b6",
+  "sdk": {
+    "arc-agi": "0.9.10",
+    "arcengine": "0.9.3",
+    "numpy": "2.2.6"
+  },
+  "sources": {
+    "scripts/v21_adjacent_games.py": "90e648b4f8603d4632f55c5426589fb5c6baad702d29250682b25ef70510079d",
+    "scripts/v21_adjacent_games.jl": "3576d5338b1c1d181be19238ba794143678a2e0b1dac936c5c46ce29df8f4a16",
+    "julia/TddESCat/src/AdjacentEffects.jl": "21367f74c887b98cb9cca9b94e62fcc29152fdf5820559e4daace24307095864",
+    "config/v21_diagnostic.toml": "e9a287254c34fee1a1875893c02dec08dc500fecc607017d08dc70bf6e14deaf",
+    "config/acceptance/arc_public25.toml": "5541cd562cca0d7e6578c686b9624579f1c90b977e4130ff692bbdcb686c7a21"
+  }
+}

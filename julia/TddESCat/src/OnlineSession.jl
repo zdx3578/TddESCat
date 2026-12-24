@@ -224,7 +224,7 @@ function receipt_dispatch_inputs(record, content, before, prediction, choice)
                  "history_prediction", "context_coverage", "click_binding_domain", "public_relation_task", "adopted_proofs",
                  "control_experiment_sources", "effect_choice_rechecks", "effect_control_alternatives",
                  "effect_control_primary", "window_preservation", "window_construction_request", "visual_preparation", "construction_use_lineage", "scoped_uses", "scoped_history",
-                 "abstract_query_obligations", "discovery_obligations", "discovery_offers", "query_batch", "receipt_dimensions", "action_effect_task", "effect_invention", "member_observer", "response_operator", "timing_effects", "timing_experiment", "operator_judgment", "regulation_research", "observation_forecast", "member_forecast", "frontier_forecast", "exact_response", "motion_priority", "isolated_probe")
+                 "abstract_query_obligations", "discovery_obligations", "discovery_offers", "query_batch", "receipt_dimensions", "action_effect_task", "adjacent_effect", "effect_invention", "member_observer", "response_operator", "timing_effects", "timing_experiment", "operator_judgment", "regulation_research", "observation_forecast", "member_forecast", "frontier_forecast", "exact_response", "motion_priority", "isolated_probe")
     compact = content isa AbstractString
     chosen=(;choice.action,choice.source,choice.question,choice.control)
     hasproperty(choice,:receipt_goal) && (chosen=merge(chosen,(;choice.receipt_goal)))
@@ -256,7 +256,8 @@ function receipt_dispatch_inputs(record, content, before, prediction, choice)
     isnothing(obligation) || (retained["stationary_obligation"]=obligation)
     return (;decision_record=retained,
             decision_sha256=compact ? String(content) : content_hash(content),fit_format=compact ? 2 : 1,
-            read_events=isnothing(prediction) ? [before] : prediction.payload["event_reads"],
+            read_events=isnothing(prediction) ? union([before],get(get(record,"adjacent_effect",(;)),:reads,String[])) :
+                prediction.payload["event_reads"],
             choice=chosen,window_history_request,window_history_wait)
 end
 
@@ -585,6 +586,8 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
     sample = motion_example(entry,resulting;history,previous_regions=knowledge.receipt)
     before_regions = knowledge.receipt
     after_regions = receipt_regions(resulting;previous=entry,previous_regions=knowledge.receipt)
+    adjacent_verdict=haskey(decision_record,"adjacent_effect") ?
+        adjacent_settlement(decision_record["adjacent_effect"],entry,resulting,after_regions.pattern,boundary) : nothing
     endpoint_view = receipt_endpoint_view(after_regions.pattern;
         track_readers=relation_tasks && get(decision_record,"receipt_endpoint_reuse_version",0)==1)
     click_domain=get(decision_record,"click_binding_domain",nothing)
@@ -1436,6 +1439,7 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
         isempty(query_feedback.endpoint_evidence) ||
             (check_record["query_endpoint_evidence"]=query_feedback.endpoint_evidence)
     end
+    isnothing(adjacent_verdict) || (check_record["adjacent_effect"]=adjacent_verdict)
     isnothing(invention) || (check_record["effect_invention"]=invention)
     if haskey(decision_record,"action_effect_task")
         check_record["action_effect_task"]=judge_effect_relation(decision_record["action_effect_task"],

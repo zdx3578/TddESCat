@@ -4,6 +4,7 @@
 module OnlineDriver
 Base.Experimental.@compiler_options infer=false optimize=0
 
+using ..TddESCat: AdjacentEffects, adjacent_selection, adjacent_commitment
 using ..TddESCat: bind_read_generation, bind_member_journal!, open_member_command!, record_member_decision!
 using ..TddESCat: record_effect_task!, effect_menu, bind_effect_menu, EFFECT_CONSTRUCTION_VERSION
 using ..TddESCat: blocked_goal_reason, register_dispatch!, seal_dispatch_inventory!, read_repaint_precedent, click_withdrawal, cognitive_run_protocol, cognitive_run_record
@@ -347,6 +348,7 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
     build = cognitive_build(rec.store,config)
     generator=isnothing(restored) ? Dict{String,String}() : get(restored.state,:generator,Dict{String,String}())
     projection_cache=ProjectionCache()
+    adjacent_memory=AdjacentEffects.Memory()
     operator_monitor=isnothing(restored) ? OperatorMonitor() : get(restored.state,:operator_monitor,OperatorMonitor())
     current_state() = (;knowledge,relations,generator,operator_monitor,membership,read_generation,unified_cognition_version=1,prefix_history_version=PREFIX_HISTORY_VERSION,endpoint_history_version=ENDPOINT_HISTORY_VERSION,transfer_version,slot_seal,target_withdrawals,binding_methods,joint_methods,attempts,history,pairs,experiments,service,intervention_memory,
         numeric_history_version=NUMERIC_HISTORY_VERSION,
@@ -516,7 +518,10 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
         isempty(decision.ranked) && break
         execution_stage!("spatial")
         spatial_started = time_ns()
-        item = first(decision.ranked)
+        adjacent_proposal=frozen ? nothing : adjacent_selection(adjacent_memory,knowledge,entry,decision.ranked;
+            locked=composing || !isnothing(continuation) || !isnothing(confirmation) ||
+                !isnothing(program_cursor) || !isnothing(relation_policy_cursor))
+        item = frozen ? first(decision.ranked) : adjacent_proposal.item
         policy_note = nothing
         goal_cursor = nothing
         if composing
@@ -1716,6 +1721,13 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
                 end
             end
             prediction.payload["query_scope"] = sort!(collect(keys(prediction.payload["predicted_values"])))
+        end
+        if !frozen
+            adjacent=adjacent_commitment(adjacent_memory,entry,item.action,adjacent_proposal,arbitration.choice.source)
+            decision_record["adjacent_effect"]=adjacent
+            if !isnothing(prediction)
+                union!(prediction.payload["event_reads"],adjacent.reads)
+            end
         end
         decision_record["question_contracts"] = contracts
         decision_record["pending_before"] = sort!(collect(keys(service.pending)))

@@ -1467,6 +1467,9 @@ function verify_cognitive_decision(store,ticket;verify_storage=false)
             check_motion_ticket(record,ticket)
             get(record,"member_observer",nothing)==parse_json(JSON.json(get(ticket.decision_record,"member_observer",nothing))) ||
                 error("Changed original membership receipt")
+            haskey(record,"adjacent_effect")==haskey(ticket.decision_record,"adjacent_effect") &&
+                get(record,"adjacent_effect",nothing)==parse_json(JSON.json(get(ticket.decision_record,"adjacent_effect",nothing))) ||
+                error("Changed frozen adjacent public effect")
             haskey(record,"action_effect_task")==haskey(ticket.decision_record,"action_effect_task") &&
                 get(record,"action_effect_task",nothing)==parse_json(JSON.json(get(ticket.decision_record,"action_effect_task",nothing))) ||
                 error("Changed frozen phase effect task")
