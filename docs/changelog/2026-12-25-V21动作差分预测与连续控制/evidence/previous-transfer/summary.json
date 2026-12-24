@@ -1,0 +1,287 @@
+{
+  "causes_sha256": "4171028b2f0c5509be3db8754f8c60efe680d3e101b8c98854bd5b085561c49d",
+  "transfers_sha256": "0da2100e85bebb5a6e3c6e1764d9c3f6e475e813dc2f6cd394078c55175111d3",
+  "sdk": {
+    "arc-agi": "0.9.10",
+    "arcengine": "0.9.3",
+    "numpy": "2.2.6"
+  },
+  "catalog_sha256": "3a0a5377d9bdf53ee0004b6ba12e7e2f4379189d591e3cb199d7603ac31649b6",
+  "unconfirmed_source": 0,
+  "counts": {
+    "delete": 5,
+    "delete_below": 5,
+    "replace": 40,
+    "replace_below": 25,
+    "replace_reached": 15,
+    "successful_same_frames": 15,
+    "positions_with_substitute": 5,
+    "chains": 1,
+    "fresh_attempts": 3,
+    "fresh_reached": 3,
+    "stable_success": 1,
+    "stable_below": 0,
+    "exactly_as_archived": 1,
+    "fresh_single_irreducible": 1
+  },
+  "families": {
+    "delete": {
+      "below": 5
+    },
+    "neighbor_click": {
+      "below": 5,
+      "reached": 15
+    },
+    "historical_click": {
+      "below": 20
+    }
+  },
+  "costs": {
+    "sessions": 93,
+    "sdk_resets": 93,
+    "public_frames": 581,
+    "sdk_actions": 455,
+    "prefix_frames": 270,
+    "prefix_receipts": 270
+  },
+  "results": [
+    {
+      "game": "lp85-305b61c3",
+      "step": 21,
+      "target": 1,
+      "length": 5,
+      "old_prefix_receipts": 1,
+      "counts": {
+        "delete": 5,
+        "delete_below": 5,
+        "replace": 40,
+        "replace_below": 25,
+        "replace_reached": 15,
+        "successful_same_frames": 15,
+        "positions_with_substitute": 5,
+        "chains": 1,
+        "fresh_attempts": 3,
+        "fresh_reached": 3,
+        "stable_success": 1,
+        "stable_below": 0,
+        "exactly_as_archived": 1,
+        "fresh_single_irreducible": 1
+      },
+      "families": {
+        "delete": {
+          "below": 5
+        },
+        "neighbor_click": {
+          "below": 5,
+          "reached": 15
+        },
+        "historical_click": {
+          "below": 20
+        }
+      },
+      "steps": [
+        {
+          "position": 1,
+          "action": [
+            6,
+            2,
+            31
+          ],
+          "delete": "below",
+          "successful": [
+            {
+              "action": [
+                6,
+                2,
+                30
+              ],
+              "same_frames": true
+            },
+            {
+              "action": [
+                6,
+                2,
+                32
+              ],
+              "same_frames": true
+            },
+            {
+              "action": [
+                6,
+                3,
+                31
+              ],
+              "same_frames": true
+            }
+          ],
+          "replacements": {
+            "below": 5,
+            "reached": 3
+          }
+        },
+        {
+          "position": 2,
+          "action": [
+            6,
+            2,
+            31
+          ],
+          "delete": "below",
+          "successful": [
+            {
+              "action": [
+                6,
+                2,
+                30
+              ],
+              "same_frames": true
+            },
+            {
+              "action": [
+                6,
+                2,
+                32
+              ],
+              "same_frames": true
+            },
+            {
+              "action": [
+                6,
+                3,
+                31
+              ],
+              "same_frames": true
+            }
+          ],
+          "replacements": {
+            "below": 5,
+            "reached": 3
+          }
+        },
+        {
+          "position": 3,
+          "action": [
+            6,
+            2,
+            31
+          ],
+          "delete": "below",
+          "successful": [
+            {
+              "action": [
+                6,
+                2,
+                30
+              ],
+              "same_frames": true
+            },
+            {
+              "action": [
+                6,
+                2,
+                32
+              ],
+              "same_frames": true
+            },
+            {
+              "action": [
+                6,
+                3,
+                31
+              ],
+              "same_frames": true
+            }
+          ],
+          "replacements": {
+            "below": 5,
+            "reached": 3
+          }
+        },
+        {
+          "position": 4,
+          "action": [
+            6,
+            2,
+            31
+          ],
+          "delete": "below",
+          "successful": [
+            {
+              "action": [
+                6,
+                2,
+                30
+              ],
+              "same_frames": true
+            },
+            {
+              "action": [
+                6,
+                2,
+                32
+              ],
+              "same_frames": true
+            },
+            {
+              "action": [
+                6,
+                3,
+                31
+              ],
+              "same_frames": true
+            }
+          ],
+          "replacements": {
+            "below": 5,
+            "reached": 3
+          }
+        },
+        {
+          "position": 5,
+          "action": [
+            6,
+            2,
+            31
+          ],
+          "delete": "below",
+          "successful": [
+            {
+              "action": [
+                6,
+                2,
+                30
+              ],
+              "same_frames": true
+            },
+            {
+              "action": [
+                6,
+                2,
+                32
+              ],
+              "same_frames": true
+            },
+            {
+              "action": [
+                6,
+                3,
+                31
+              ],
+              "same_frames": true
+            }
+          ],
+          "replacements": {
+            "below": 5,
+            "reached": 3
+          }
+        }
+      ],
+      "statuses": [
+        "reached",
+        "reached",
+        "reached"
+      ],
+      "stable": true
+    }
+  ]
+}

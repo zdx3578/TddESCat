@@ -13,9 +13,7 @@ Base.@kwdef mutable struct Exploration
     usage::Dict{SiteWrite,Int}=Dict()
     visits::Dict{Tuple{String,Command},Int}=Dict()
     effects::Dict{Int,Int}=Dict()
-    available::Set{Int}=Set()
     idle::Int=0
-    advances::Int=0
     age::Int=0
     last_gain::Int=0
     level::Int=0
@@ -90,6 +88,11 @@ function click_probes(track,frame)
     elseif length(options)>1
         push!(probes,last(options[2]))
     end
+    # Continue a parameterized action when the last public outcome
+    # still expanded the set of writes. It competes on the same terms.
+    if track.last!==nothing && track.last[1]==6 && track.last_gain>1
+        push!(probes,track.last)
+    end
     unique!(probes)
 end
 
@@ -127,7 +130,6 @@ end
 
 function pursue!(track,memory,frame,allowed,compare)
     available=sort(unique(allowed))
-    union!(track.available,available)
     commands=Command[(action,-1,-1) for action in available if action!=6 && action!=7]
     6 in available && append!(commands,click_probes(track,frame))
     # Probe undo once, in isolation, after observing the other public actions.
@@ -141,6 +143,16 @@ function pursue!(track,memory,frame,allowed,compare)
     forecasts=[AdjacentEffects.freeze(memory,frame,command) for command in commands]
     common,opposed,comparisons=distinguish(forecasts,compare)
     screen=String(copy(vec(frame)))
+    temporal=get(memory.fibers,AdjacentEffects.TemporalKey,nothing)
+    timed(edit)=!isnothing(temporal) && AdjacentEffects.time_explains(temporal.sequence,edit)
+    for (position,prediction) in enumerate(forecasts)
+        for edit in prediction.edits
+            if first(edit)==0 && timed(edit)
+                delete!(opposed[position],edit)
+                push!(common[position],edit)
+            end
+        end
+    end
     scores=NTuple{7,Int}[]
     targets=Vector{Stroke}[]
     for (index,proposal) in enumerate(forecasts)
@@ -161,7 +173,7 @@ function pursue!(track,memory,frame,allowed,compare)
         utility=expectancy+exploration+round(Int,300*log1p(new)+100*log1p(length(target)))
         # Commit to discovery while the observed front expands. A contradiction
         # or a repeated effect immediately releases the command.
-        push!(scores,(Int(attempts==0),-repeated,Int(continuing && action!=6),utility,
+        push!(scores,(Int(attempts==0),-repeated,Int(continuing),utility,
                       -get(track.bindings,command,0),-attempts,-index))
     end
     index=argmax(scores)
@@ -186,7 +198,8 @@ function pursue!(track,memory,frame,allowed,compare)
         target=best
     end
     command=commands[index]
-    route=(;baseline=commands[rival],proposal=command,changed=rival!=index,
+    clock=[edit for edit in selected.edits if first(edit)==0 && timed(edit)]
+    route=(;clock,first_candidate=first(commands),overrode_first=index!=1,baseline=commands[rival],proposal=command,changed=rival!=index,
         commands,target,scores,comparisons,shared=map(length,common),distinct=map(length,opposed),
         prior_gain=track.last_gain,stalled=track.idle,continues=track.last==command,
         reads=sort!(unique!(reduce(vcat,[row.reads for row in forecasts]))))

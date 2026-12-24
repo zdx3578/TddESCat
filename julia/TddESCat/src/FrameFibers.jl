@@ -1,3 +1,106 @@
+# An input-independent trajectory is a rival explanation for a predicted
+# write. It can support a forecast but not a claim of command ownership.
+# Reserve a non-command index for the prefix aggregate. It is cleared together
+# with the other indices on every undo, reset or break in continuity.
+const TemporalKey=(-2,-2,-2)
+const Occurrences=Vector{NTuple{3,Int}}
+mutable struct EditSequence
+    steps::Int
+    occurrences::Dict{NTuple{4,Int},Occurrences}
+    forecast::Dict{Tuple{Int,Int},Tuple{Int,Int}}
+end
+EditSequence()=EditSequence(0,Dict{NTuple{4,Int},Occurrences}(),
+                            Dict{Tuple{Int,Int},Tuple{Int,Int}}())
+
+# Discrete observations of a constant rate with unknown phase. For every
+# pair of prefixes the count discrepancy must lie strictly between -1 and 1.
+# Midpoints select one feasible hypothesis. A later violation retires only
+# this projection. The original observations and all other views remain.
+function inferred_increment(counts)
+    accumulated=cumsum([0;counts])
+    lower=0.0
+    upper=Inf
+    for finish in 2:length(accumulated), start in 1:finish-1
+        variation=accumulated[finish]-accumulated[start]
+        span=finish-start
+        lower=max(lower,(variation-1)/span)
+        upper=min(upper,(variation+1)/span)
+        upper>lower || return nothing
+    end
+    slope=(lower+upper)/2
+    residual=accumulated.-slope.*(0:length(counts))
+    phase=(maximum(residual)+minimum(residual)+1)/2
+    floor(Int,slope*(length(counts)+1)+phase)-last(accumulated)
+end
+
+function predict_sequence!(series,key,events)
+    prior,observed,fixed_column,fixed_row=key
+    length(events)>=4 || return
+    if fixed_column>=0 || fixed_row>=0
+        length(events)<length(series.occurrences[(prior,observed,-1,-1)]) || return
+    end
+    # Two occurrences propose a displacement. Require two more nonempty
+    # events to reproduce it. Every silent step enters the rate calculation.
+    count_events=1
+    for index in 2:length(events)
+        count_events+=Int(first(events[index])!=first(events[index-1]))
+        count_events>=4 && break
+    end
+    count_events>=4 || return
+    counts=zeros(Int,series.steps)
+    for (moment,_,_) in events
+        counts[moment]+=1
+    end
+    stride=reduce(gcd,counts)
+    positions=[(column,row) for (_,column,row) in events]
+    initial=first(events)[1]
+    if positions[1]>positions[1+counts[initial]]
+        start=1
+        for frequency in counts
+            frequency>1 && reverse!(positions,start,start+frequency-1)
+            start+=frequency
+        end
+    end
+    displacement=positions[stride+1].-positions[1]
+    displacement==(0,0) && return
+    all(index->positions[index].-positions[index-stride]==displacement,
+        (stride+1):length(positions)) || return
+    expected=inferred_increment(counts.÷stride)
+    isnothing(expected) && return
+    # A predicted pause covers only the next translated block.
+    for epoch in 1:max(expected,1), point in @view positions[end-stride+1:end]
+        address=point.+displacement.*epoch
+        outcome=(prior,expected==0 ? prior : observed)
+        old=get(series.forecast,address,outcome)
+        series.forecast[address]=old==outcome ? outcome : (-1,-1)
+    end
+end
+
+function update_sequence!(series,change)
+    series.steps+=1
+    for (column,row,prior,observed) in change.endpoint
+        for grouping in ((-1,-1),(column,-1),(-1,row))
+            events=get!(Occurrences,series.occurrences,(prior,observed,grouping...))
+            push!(events,(series.steps,column,row))
+        end
+    end
+    empty!(series.forecast)
+    for (key,events) in series.occurrences
+        predict_sequence!(series,key,events)
+    end
+end
+function time_explains(series,edit)
+    _,column,row,prior,observed=edit
+    get(series.forecast,(column,row),nothing)==(prior,observed)
+end
+function apply_sequence!(values,series,frame)
+    for ((column,row),(prior,observed)) in series.forecast
+        checkbounds(Bool,frame,row+1,column+1) || continue
+        prior>=0 && frame[row+1,column+1]==prior || continue
+        values[row+1,column+1]=observed
+    end
+end
+
 # Unequal cardinality, an empty predecessor, or no one-to-one alignment
 # must not block new writes. Index the response to the actual command at
 # each public preimage, including unchanged pixels as counterevidence.
@@ -12,8 +115,9 @@ mutable struct FrameFibers
     scales::Vector{PatchScale}
     reads::Set{String}
     predecessor_counts::Dict{String,Int}
+    sequence::EditSequence
 end
-FrameFibers()=FrameFibers(PatchScale[],Set{String}(),Dict{String,Int}())
+FrameFibers()=FrameFibers(PatchScale[],Set{String}(),Dict{String,Int}(),EditSequence())
 
 # A missing predecessor is not an observed empty change.
 previous_count(memory)=isnothing(memory.previous) ? -1 : length(memory.previous.endpoint)
@@ -92,19 +196,25 @@ function learn_sites!(memory,change,frame)
         result[row+1,column+1]=observed
     end
     patch_scan!(fibers,frame,result,length(fibers.predecessor_counts),change.command)
+    series=get!(FrameFibers,memory.fibers,TemporalKey)
+    update_sequence!(series.sequence,change)
+    push!(series.reads,change.before,change.event)
     nothing
 end
 
 function complete_endpoint!(output,confirmed,reads,memory,command,frame,expects_empty,contested)
     first(command)==7 && return (expects_empty,0,false)
     fibers=get(memory.fibers,command_key(command),nothing)
-    isnothing(fibers) && return (expects_empty,0,false)
-    union!(reads,fibers.reads)
+    series=get(memory.fibers,TemporalKey,nothing)
+    isnothing(series) && return (expects_empty,0,false)
+    union!(reads,series.reads)
+    filter!(edit->!time_explains(series.sequence,edit),confirmed)
+    isnothing(fibers) || union!(reads,fibers.reads)
     if !isnothing(memory.previous)
         push!(reads,memory.previous.before,memory.previous.event)
     end
     exact=get(memory.alternatives,String(copy(vec(frame))),nothing)
-    if !isnothing(exact) && haskey(exact,command)
+    if !isnothing(fibers) && !isnothing(exact) && haskey(exact,command)
         sources=exact[command]
         # Exact temporal supports take precedence. Eliminate this one
         # distinction only after distinct actual bindings agree. A known
@@ -126,7 +236,8 @@ function complete_endpoint!(output,confirmed,reads,memory,command,frame,expects_
     # A learned unchanged value is evidence against a projected write. Remove
     # stale control targets too. Intermediate window claims stay separate.
     added=0
-    values=patch_scan!(fibers,frame,nothing,nothing,command)
+    values=isnothing(fibers) ? fill(-1,size(frame)) : patch_scan!(fibers,frame,nothing,nothing,command)
+    apply_sequence!(values,series.sequence,frame)
     filter!(output) do edit
         phase,column,row,_,observed=edit
         phase!=0 && return true

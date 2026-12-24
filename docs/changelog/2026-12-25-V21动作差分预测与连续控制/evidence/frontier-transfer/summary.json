@@ -1,0 +1,2178 @@
+{
+  "causes_sha256": "172165287a7e450f76eb50694ce59cddd71c683836eb63704c233763ca3b66c5",
+  "transfers_sha256": "969ab835474476832477d3315ee388c5ecdfaf2925512f77e4180d34c456237e",
+  "sdk": {
+    "arc-agi": "0.9.10",
+    "arcengine": "0.9.3",
+    "numpy": "2.2.6"
+  },
+  "catalog_sha256": "3a0a5377d9bdf53ee0004b6ba12e7e2f4379189d591e3cb199d7603ac31649b6",
+  "unconfirmed_source": 0,
+  "counts": {
+    "delete": 65,
+    "delete_below": 65,
+    "replace": 738,
+    "replace_below": 614,
+    "replace_reached": 124,
+    "successful_other_frames": 60,
+    "positions_with_substitute": 28,
+    "positions_all_tested_below": 37,
+    "chains": 6,
+    "fresh_attempts": 18,
+    "fresh_reached": 18,
+    "stable_success": 6,
+    "stable_below": 0,
+    "exactly_as_archived": 6,
+    "fresh_single_irreducible": 6,
+    "successful_same_frames": 64
+  },
+  "families": {
+    "delete": {
+      "below": 65
+    },
+    "discrete": {
+      "below": 189,
+      "reached": 3
+    },
+    "neighbor_click": {
+      "reached": 98,
+      "below": 2
+    },
+    "historical_click": {
+      "below": 405,
+      "reached": 23
+    },
+    "undo": {
+      "below": 18
+    }
+  },
+  "costs": {
+    "sessions": 1624,
+    "sdk_resets": 1624,
+    "public_frames": 88913,
+    "sdk_actions": 17859,
+    "prefix_frames": 43982,
+    "prefix_receipts": 9708
+  },
+  "results": [
+    {
+      "game": "g50t-5849a774",
+      "step": 39,
+      "target": 1,
+      "length": 21,
+      "old_prefix_receipts": 1,
+      "counts": {
+        "delete": 21,
+        "delete_below": 21,
+        "replace": 84,
+        "replace_below": 82,
+        "replace_reached": 2,
+        "successful_other_frames": 2,
+        "positions_with_substitute": 2,
+        "positions_all_tested_below": 19,
+        "chains": 1,
+        "fresh_attempts": 3,
+        "fresh_reached": 3,
+        "stable_success": 1,
+        "stable_below": 0,
+        "exactly_as_archived": 1,
+        "fresh_single_irreducible": 1
+      },
+      "families": {
+        "delete": {
+          "below": 21
+        },
+        "discrete": {
+          "below": 82,
+          "reached": 2
+        }
+      },
+      "steps": [
+        {
+          "position": 1,
+          "action": [
+            4,
+            -1,
+            -1
+          ],
+          "delete": "below",
+          "successful": [
+            {
+              "action": [
+                2,
+                -1,
+                -1
+              ],
+              "same_frames": false
+            }
+          ],
+          "replacements": {
+            "below": 3,
+            "reached": 1
+          }
+        },
+        {
+          "position": 2,
+          "action": [
+            5,
+            -1,
+            -1
+          ],
+          "delete": "below",
+          "replacements": {
+            "below": 4
+          }
+        },
+        {
+          "position": 3,
+          "action": [
+            2,
+            -1,
+            -1
+          ],
+          "delete": "below",
+          "successful": [
+            {
+              "action": [
+                4,
+                -1,
+                -1
+              ],
+              "same_frames": false
+            }
+          ],
+          "replacements": {
+            "below": 3,
+            "reached": 1
+          }
+        },
+        {
+          "position": 4,
+          "action": [
+            5,
+            -1,
+            -1
+          ],
+          "delete": "below",
+          "replacements": {
+            "below": 4
+          }
+        },
+        {
+          "position": 5,
+          "action": [
+            4,
+            -1,
+            -1
+          ],
+          "delete": "below",
+          "replacements": {
+            "below": 4
+          }
+        },
+        {
+          "position": 6,
+          "action": [
+            4,
+            -1,
+            -1
+          ],
+          "delete": "below",
+          "replacements": {
+            "below": 4
+          }
+        },
+        {
+          "position": 7,
+          "action": [
+            4,
+            -1,
+            -1
+          ],
+          "delete": "below",
+          "replacements": {
+            "below": 4
+          }
+        },
+        {
+          "position": 8,
+          "action": [
+            4,
+            -1,
+            -1
+          ],
+          "delete": "below",
+          "replacements": {
+            "below": 4
+          }
+        },
+        {
+          "position": 9,
+          "action": [
+            5,
+            -1,
+            -1
+          ],
+          "delete": "below",
+          "replacements": {
+            "below": 4
+          }
+        },
+        {
+          "position": 10,
+          "action": [
+            2,
+            -1,
+            -1
+          ],
+          "delete": "below",
+          "replacements": {
+            "below": 4
+          }
+        },
+        {
+          "position": 11,
+          "action": [
+            2,
+            -1,
+            -1
+          ],
+          "delete": "below",
+          "replacements": {
+            "below": 4
+          }
+        },
+        {
+          "position": 12,
+          "action": [
+            2,
+            -1,
+            -1
+          ],
+          "delete": "below",
+          "replacements": {
+            "below": 4
+          }
+        },
+        {
+          "position": 13,
+          "action": [
+            2,
+            -1,
+            -1
+          ],
+          "delete": "below",
+          "replacements": {
+            "below": 4
+          }
+        },
+        {
+          "position": 14,
+          "action": [
+            2,
+            -1,
+            -1
+          ],
+          "delete": "below",
+          "replacements": {
+            "below": 4
+          }
+        },
+        {
+          "position": 15,
+          "action": [
+            2,
+            -1,
+            -1
+          ],
+          "delete": "below",
+          "replacements": {
+            "below": 4
+          }
+        },
+        {
+          "position": 16,
+          "action": [
+            2,
+            -1,
+            -1
+          ],
+          "delete": "below",
+          "replacements": {
+            "below": 4
+          }
+        },
+        {
+          "position": 17,
+          "action": [
+            4,
+            -1,
+            -1
+          ],
+          "delete": "below",
+          "replacements": {
+            "below": 4
+          }
+        },
+        {
+          "position": 18,
+          "action": [
+            4,
+            -1,
+            -1
+          ],
+          "delete": "below",
+          "replacements": {
+            "below": 4
+          }
+        },
+        {
+          "position": 19,
+          "action": [
+            4,
+            -1,
+            -1
+          ],
+          "delete": "below",
+          "replacements": {
+            "below": 4
+          }
+        },
+        {
+          "position": 20,
+          "action": [
+            4,
+            -1,
+            -1
+          ],
+          "delete": "below",
+          "replacements": {
+            "below": 4
+          }
+        },
+        {
+          "position": 21,
+          "action": [
+            4,
+            -1,
+            -1
+          ],
+          "delete": "below",
+          "replacements": {
+            "below": 4
+          }
+        }
+      ],
+      "statuses": [
+        "reached",
+        "reached",
+        "reached"
+      ],
+      "stable": true
+    },
+    {
+      "game": "lf52-271a04aa",
+      "step": 193,
+      "target": 1,
+      "length": 8,
+      "old_prefix_receipts": 147,
+      "counts": {
+        "delete": 8,
+        "delete_below": 8,
+        "replace": 190,
+        "replace_below": 154,
+        "replace_reached": 36,
+        "successful_same_frames": 36,
+        "positions_with_substitute": 8,
+        "chains": 1,
+        "fresh_attempts": 3,
+        "fresh_reached": 3,
+        "stable_success": 1,
+        "stable_below": 0,
+        "exactly_as_archived": 1,
+        "fresh_single_irreducible": 1
+      },
+      "families": {
+        "delete": {
+          "below": 8
+        },
+        "discrete": {
+          "below": 32
+        },
+        "neighbor_click": {
+          "reached": 32
+        },
+        "historical_click": {
+          "below": 114,
+          "reached": 4
+        },
+        "undo": {
+          "below": 8
+        }
+      },
+      "steps": [
+        {
+          "position": 1,
+          "action": [
+            6,
+            17,
+            18
+          ],
+          "delete": "below",
+          "successful": [
+            {
+              "action": [
+                6,
+                16,
+                18
+              ],
+              "same_frames": true
+            },
+            {
+              "action": [
+                6,
+                17,
+                17
+              ],
+              "same_frames": true
+            },
+            {
+              "action": [
+                6,
+                17,
+                19
+              ],
+              "same_frames": true
+            },
+            {
+              "action": [
+                6,
+                18,
+                18
+              ],
+              "same_frames": true
+            }
+          ],
+          "replacements": {
+            "below": 20,
+            "reached": 4
+          }
+        },
+        {
+          "position": 2,
+          "action": [
+            6,
+            30,
+            18
+          ],
+          "delete": "below",
+          "successful": [
+            {
+              "action": [
+                6,
+                29,
+                18
+              ],
+              "same_frames": true
+            },
+            {
+              "action": [
+                6,
+                30,
+                17
+              ],
+              "same_frames": true
+            },
+            {
+              "action": [
+                6,
+                30,
+                19
+              ],
+              "same_frames": true
+            },
+            {
+              "action": [
+                6,
+                31,
+                18
+              ],
+              "same_frames": true
+            }
+          ],
+          "replacements": {
+            "below": 19,
+            "reached": 4
+          }
+        },
+        {
+          "position": 3,
+          "action": [
+            6,
+            30,
+            19
+          ],
+          "delete": "below",
+          "successful": [
+            {
+              "action": [
+                6,
+                29,
+                19
+              ],
+              "same_frames": true
+            },
+            {
+              "action": [
+                6,
+                30,
+                18
+              ],
+              "same_frames": true
+            },
+            {
+              "action": [
+                6,
+                30,
+                20
+              ],
+              "same_frames": true
+            },
+            {
+              "action": [
+                6,
+                31,
+                19
+              ],
+              "same_frames": true
+            }
+          ],
+          "replacements": {
+            "below": 19,
+            "reached": 4
+          }
+        },
+        {
+          "position": 4,
+          "action": [
+            6,
+            44,
+            19
+          ],
+          "delete": "below",
+          "successful": [
+            {
+              "action": [
+                6,
+                42,
+                19
+              ],
+              "same_frames": true
+            },
+            {
+              "action": [
+                6,
+                43,
+                19
+              ],
+              "same_frames": true
+            },
+            {
+              "action": [
+                6,
+                44,
+                18
+              ],
+              "same_frames": true
+            },
+            {
+              "action": [
+                6,
+                44,
+                20
+              ],
+              "same_frames": true
+            },
+            {
+              "action": [
+                6,
+                45,
+                19
+              ],
+              "same_frames": true
+            }
+          ],
+          "replacements": {
+            "below": 19,
+            "reached": 5
+          }
+        },
+        {
+          "position": 5,
+          "action": [
+            6,
+            42,
+            19
+          ],
+          "delete": "below",
+          "successful": [
+            {
+              "action": [
+                6,
+                41,
+                19
+              ],
+              "same_frames": true
+            },
+            {
+              "action": [
+                6,
+                42,
+                18
+              ],
+              "same_frames": true
+            },
+            {
+              "action": [
+                6,
+                42,
+                20
+              ],
+              "same_frames": true
+            },
+            {
+              "action": [
+                6,
+                43,
+                19
+              ],
+              "same_frames": true
+            },
+            {
+              "action": [
+                6,
+                44,
+                19
+              ],
+              "same_frames": true
+            }
+          ],
+          "replacements": {
+            "below": 19,
+            "reached": 5
+          }
+        },
+        {
+          "position": 6,
+          "action": [
+            6,
+            44,
+            31
+          ],
+          "delete": "below",
+          "successful": [
+            {
+              "action": [
+                6,
+                42,
+                31
+              ],
+              "same_frames": true
+            },
+            {
+              "action": [
+                6,
+                43,
+                31
+              ],
+              "same_frames": true
+            },
+            {
+              "action": [
+                6,
+                44,
+                30
+              ],
+              "same_frames": true
+            },
+            {
+              "action": [
+                6,
+                44,
+                32
+              ],
+              "same_frames": true
+            },
+            {
+              "action": [
+                6,
+                45,
+                31
+              ],
+              "same_frames": true
+            }
+          ],
+          "replacements": {
+            "below": 19,
+            "reached": 5
+          }
+        },
+        {
+          "position": 7,
+          "action": [
+            6,
+            42,
+            31
+          ],
+          "delete": "below",
+          "successful": [
+            {
+              "action": [
+                6,
+                41,
+                31
+              ],
+              "same_frames": true
+            },
+            {
+              "action": [
+                6,
+                42,
+                30
+              ],
+              "same_frames": true
+            },
+            {
+              "action": [
+                6,
+                42,
+                32
+              ],
+              "same_frames": true
+            },
+            {
+              "action": [
+                6,
+                43,
+                31
+              ],
+              "same_frames": true
+            },
+            {
+              "action": [
+                6,
+                44,
+                31
+              ],
+              "same_frames": true
+            }
+          ],
+          "replacements": {
+            "below": 19,
+            "reached": 5
+          }
+        },
+        {
+          "position": 8,
+          "action": [
+            6,
+            44,
+            43
+          ],
+          "delete": "below",
+          "successful": [
+            {
+              "action": [
+                6,
+                43,
+                43
+              ],
+              "same_frames": true
+            },
+            {
+              "action": [
+                6,
+                44,
+                42
+              ],
+              "same_frames": true
+            },
+            {
+              "action": [
+                6,
+                44,
+                44
+              ],
+              "same_frames": true
+            },
+            {
+              "action": [
+                6,
+                45,
+                43
+              ],
+              "same_frames": true
+            }
+          ],
+          "replacements": {
+            "below": 20,
+            "reached": 4
+          }
+        }
+      ],
+      "statuses": [
+        "reached",
+        "reached",
+        "reached"
+      ],
+      "stable": true
+    },
+    {
+      "game": "m0r0-dadda488",
+      "step": 180,
+      "target": 1,
+      "length": 15,
+      "old_prefix_receipts": 153,
+      "counts": {
+        "delete": 15,
+        "delete_below": 15,
+        "replace": 90,
+        "replace_below": 89,
+        "positions_all_tested_below": 14,
+        "replace_reached": 1,
+        "successful_other_frames": 1,
+        "positions_with_substitute": 1,
+        "chains": 1,
+        "fresh_attempts": 3,
+        "fresh_reached": 3,
+        "stable_success": 1,
+        "stable_below": 0,
+        "exactly_as_archived": 1,
+        "fresh_single_irreducible": 1
+      },
+      "families": {
+        "delete": {
+          "below": 15
+        },
+        "discrete": {
+          "below": 59,
+          "reached": 1
+        },
+        "historical_click": {
+          "below": 30
+        }
+      },
+      "steps": [
+        {
+          "position": 1,
+          "action": [
+            3,
+            -1,
+            -1
+          ],
+          "delete": "below",
+          "replacements": {
+            "below": 6
+          }
+        },
+        {
+          "position": 2,
+          "action": [
+            1,
+            -1,
+            -1
+          ],
+          "delete": "below",
+          "replacements": {
+            "below": 6
+          }
+        },
+        {
+          "position": 3,
+          "action": [
+            1,
+            -1,
+            -1
+          ],
+          "delete": "below",
+          "replacements": {
+            "below": 6
+          }
+        },
+        {
+          "position": 4,
+          "action": [
+            1,
+            -1,
+            -1
+          ],
+          "delete": "below",
+          "successful": [
+            {
+              "action": [
+                4,
+                -1,
+                -1
+              ],
+              "same_frames": false
+            }
+          ],
+          "replacements": {
+            "below": 5,
+            "reached": 1
+          }
+        },
+        {
+          "position": 5,
+          "action": [
+            3,
+            -1,
+            -1
+          ],
+          "delete": "below",
+          "replacements": {
+            "below": 6
+          }
+        },
+        {
+          "position": 6,
+          "action": [
+            1,
+            -1,
+            -1
+          ],
+          "delete": "below",
+          "replacements": {
+            "below": 6
+          }
+        },
+        {
+          "position": 7,
+          "action": [
+            1,
+            -1,
+            -1
+          ],
+          "delete": "below",
+          "replacements": {
+            "below": 6
+          }
+        },
+        {
+          "position": 8,
+          "action": [
+            1,
+            -1,
+            -1
+          ],
+          "delete": "below",
+          "replacements": {
+            "below": 6
+          }
+        },
+        {
+          "position": 9,
+          "action": [
+            1,
+            -1,
+            -1
+          ],
+          "delete": "below",
+          "replacements": {
+            "below": 6
+          }
+        },
+        {
+          "position": 10,
+          "action": [
+            1,
+            -1,
+            -1
+          ],
+          "delete": "below",
+          "replacements": {
+            "below": 6
+          }
+        },
+        {
+          "position": 11,
+          "action": [
+            4,
+            -1,
+            -1
+          ],
+          "delete": "below",
+          "replacements": {
+            "below": 6
+          }
+        },
+        {
+          "position": 12,
+          "action": [
+            4,
+            -1,
+            -1
+          ],
+          "delete": "below",
+          "replacements": {
+            "below": 6
+          }
+        },
+        {
+          "position": 13,
+          "action": [
+            4,
+            -1,
+            -1
+          ],
+          "delete": "below",
+          "replacements": {
+            "below": 6
+          }
+        },
+        {
+          "position": 14,
+          "action": [
+            1,
+            -1,
+            -1
+          ],
+          "delete": "below",
+          "replacements": {
+            "below": 6
+          }
+        },
+        {
+          "position": 15,
+          "action": [
+            4,
+            -1,
+            -1
+          ],
+          "delete": "below",
+          "replacements": {
+            "below": 6
+          }
+        }
+      ],
+      "statuses": [
+        "reached",
+        "reached",
+        "reached"
+      ],
+      "stable": true
+    },
+    {
+      "game": "sp80-0ee2d095",
+      "step": 297,
+      "target": 1,
+      "length": 4,
+      "old_prefix_receipts": 303,
+      "counts": {
+        "delete": 4,
+        "delete_below": 4,
+        "replace": 20,
+        "replace_below": 20,
+        "positions_all_tested_below": 4,
+        "chains": 1,
+        "fresh_attempts": 3,
+        "fresh_reached": 3,
+        "stable_success": 1,
+        "stable_below": 0,
+        "exactly_as_archived": 1,
+        "fresh_single_irreducible": 1
+      },
+      "families": {
+        "delete": {
+          "below": 4
+        },
+        "discrete": {
+          "below": 16
+        },
+        "historical_click": {
+          "below": 4
+        }
+      },
+      "steps": [
+        {
+          "position": 1,
+          "action": [
+            4,
+            -1,
+            -1
+          ],
+          "delete": "below",
+          "replacements": {
+            "below": 5
+          }
+        },
+        {
+          "position": 2,
+          "action": [
+            4,
+            -1,
+            -1
+          ],
+          "delete": "below",
+          "replacements": {
+            "below": 5
+          }
+        },
+        {
+          "position": 3,
+          "action": [
+            4,
+            -1,
+            -1
+          ],
+          "delete": "below",
+          "replacements": {
+            "below": 5
+          }
+        },
+        {
+          "position": 4,
+          "action": [
+            5,
+            -1,
+            -1
+          ],
+          "delete": "below",
+          "replacements": {
+            "below": 5
+          }
+        }
+      ],
+      "statuses": [
+        "reached",
+        "reached",
+        "reached"
+      ],
+      "stable": true
+    },
+    {
+      "game": "su15-4c352900",
+      "step": 24,
+      "target": 1,
+      "length": 10,
+      "old_prefix_receipts": 1,
+      "counts": {
+        "delete": 10,
+        "delete_below": 10,
+        "replace": 270,
+        "replace_below": 213,
+        "replace_reached": 57,
+        "successful_other_frames": 57,
+        "positions_with_substitute": 10,
+        "chains": 1,
+        "fresh_attempts": 3,
+        "fresh_reached": 3,
+        "stable_success": 1,
+        "stable_below": 0,
+        "exactly_as_archived": 1,
+        "fresh_single_irreducible": 1
+      },
+      "families": {
+        "delete": {
+          "below": 10
+        },
+        "historical_click": {
+          "below": 201,
+          "reached": 19
+        },
+        "neighbor_click": {
+          "reached": 38,
+          "below": 2
+        },
+        "undo": {
+          "below": 10
+        }
+      },
+      "steps": [
+        {
+          "position": 1,
+          "action": [
+            6,
+            10,
+            53
+          ],
+          "delete": "below",
+          "successful": [
+            {
+              "action": [
+                6,
+                6,
+                57
+              ],
+              "same_frames": false
+            },
+            {
+              "action": [
+                6,
+                8,
+                55
+              ],
+              "same_frames": false
+            },
+            {
+              "action": [
+                6,
+                9,
+                53
+              ],
+              "same_frames": false
+            },
+            {
+              "action": [
+                6,
+                10,
+                52
+              ],
+              "same_frames": false
+            },
+            {
+              "action": [
+                6,
+                10,
+                54
+              ],
+              "same_frames": false
+            },
+            {
+              "action": [
+                6,
+                11,
+                53
+              ],
+              "same_frames": false
+            }
+          ],
+          "replacements": {
+            "below": 21,
+            "reached": 6
+          }
+        },
+        {
+          "position": 2,
+          "action": [
+            6,
+            12,
+            51
+          ],
+          "delete": "below",
+          "successful": [
+            {
+              "action": [
+                6,
+                11,
+                51
+              ],
+              "same_frames": false
+            },
+            {
+              "action": [
+                6,
+                12,
+                50
+              ],
+              "same_frames": false
+            },
+            {
+              "action": [
+                6,
+                12,
+                52
+              ],
+              "same_frames": false
+            },
+            {
+              "action": [
+                6,
+                13,
+                51
+              ],
+              "same_frames": false
+            },
+            {
+              "action": [
+                6,
+                14,
+                49
+              ],
+              "same_frames": false
+            },
+            {
+              "action": [
+                6,
+                16,
+                47
+              ],
+              "same_frames": false
+            }
+          ],
+          "replacements": {
+            "below": 21,
+            "reached": 6
+          }
+        },
+        {
+          "position": 3,
+          "action": [
+            6,
+            18,
+            45
+          ],
+          "delete": "below",
+          "successful": [
+            {
+              "action": [
+                6,
+                14,
+                49
+              ],
+              "same_frames": false
+            },
+            {
+              "action": [
+                6,
+                16,
+                47
+              ],
+              "same_frames": false
+            },
+            {
+              "action": [
+                6,
+                17,
+                45
+              ],
+              "same_frames": false
+            },
+            {
+              "action": [
+                6,
+                18,
+                44
+              ],
+              "same_frames": false
+            },
+            {
+              "action": [
+                6,
+                18,
+                46
+              ],
+              "same_frames": false
+            },
+            {
+              "action": [
+                6,
+                19,
+                45
+              ],
+              "same_frames": false
+            }
+          ],
+          "replacements": {
+            "below": 21,
+            "reached": 6
+          }
+        },
+        {
+          "position": 4,
+          "action": [
+            6,
+            20,
+            43
+          ],
+          "delete": "below",
+          "successful": [
+            {
+              "action": [
+                6,
+                19,
+                43
+              ],
+              "same_frames": false
+            },
+            {
+              "action": [
+                6,
+                20,
+                42
+              ],
+              "same_frames": false
+            },
+            {
+              "action": [
+                6,
+                20,
+                44
+              ],
+              "same_frames": false
+            },
+            {
+              "action": [
+                6,
+                21,
+                43
+              ],
+              "same_frames": false
+            },
+            {
+              "action": [
+                6,
+                22,
+                41
+              ],
+              "same_frames": false
+            },
+            {
+              "action": [
+                6,
+                24,
+                39
+              ],
+              "same_frames": false
+            }
+          ],
+          "replacements": {
+            "below": 21,
+            "reached": 6
+          }
+        },
+        {
+          "position": 5,
+          "action": [
+            6,
+            26,
+            37
+          ],
+          "delete": "below",
+          "successful": [
+            {
+              "action": [
+                6,
+                22,
+                41
+              ],
+              "same_frames": false
+            },
+            {
+              "action": [
+                6,
+                24,
+                39
+              ],
+              "same_frames": false
+            },
+            {
+              "action": [
+                6,
+                25,
+                37
+              ],
+              "same_frames": false
+            },
+            {
+              "action": [
+                6,
+                26,
+                36
+              ],
+              "same_frames": false
+            },
+            {
+              "action": [
+                6,
+                26,
+                38
+              ],
+              "same_frames": false
+            },
+            {
+              "action": [
+                6,
+                27,
+                37
+              ],
+              "same_frames": false
+            }
+          ],
+          "replacements": {
+            "below": 21,
+            "reached": 6
+          }
+        },
+        {
+          "position": 6,
+          "action": [
+            6,
+            28,
+            35
+          ],
+          "delete": "below",
+          "successful": [
+            {
+              "action": [
+                6,
+                27,
+                35
+              ],
+              "same_frames": false
+            },
+            {
+              "action": [
+                6,
+                28,
+                34
+              ],
+              "same_frames": false
+            },
+            {
+              "action": [
+                6,
+                28,
+                36
+              ],
+              "same_frames": false
+            },
+            {
+              "action": [
+                6,
+                29,
+                35
+              ],
+              "same_frames": false
+            },
+            {
+              "action": [
+                6,
+                30,
+                33
+              ],
+              "same_frames": false
+            },
+            {
+              "action": [
+                6,
+                32,
+                31
+              ],
+              "same_frames": false
+            }
+          ],
+          "replacements": {
+            "below": 21,
+            "reached": 6
+          }
+        },
+        {
+          "position": 7,
+          "action": [
+            6,
+            34,
+            29
+          ],
+          "delete": "below",
+          "successful": [
+            {
+              "action": [
+                6,
+                30,
+                33
+              ],
+              "same_frames": false
+            },
+            {
+              "action": [
+                6,
+                32,
+                31
+              ],
+              "same_frames": false
+            },
+            {
+              "action": [
+                6,
+                33,
+                29
+              ],
+              "same_frames": false
+            },
+            {
+              "action": [
+                6,
+                34,
+                28
+              ],
+              "same_frames": false
+            },
+            {
+              "action": [
+                6,
+                34,
+                30
+              ],
+              "same_frames": false
+            },
+            {
+              "action": [
+                6,
+                35,
+                29
+              ],
+              "same_frames": false
+            }
+          ],
+          "replacements": {
+            "below": 21,
+            "reached": 6
+          }
+        },
+        {
+          "position": 8,
+          "action": [
+            6,
+            36,
+            27
+          ],
+          "delete": "below",
+          "successful": [
+            {
+              "action": [
+                6,
+                35,
+                27
+              ],
+              "same_frames": false
+            },
+            {
+              "action": [
+                6,
+                36,
+                26
+              ],
+              "same_frames": false
+            },
+            {
+              "action": [
+                6,
+                36,
+                28
+              ],
+              "same_frames": false
+            },
+            {
+              "action": [
+                6,
+                37,
+                27
+              ],
+              "same_frames": false
+            },
+            {
+              "action": [
+                6,
+                38,
+                25
+              ],
+              "same_frames": false
+            },
+            {
+              "action": [
+                6,
+                40,
+                23
+              ],
+              "same_frames": false
+            }
+          ],
+          "replacements": {
+            "below": 21,
+            "reached": 6
+          }
+        },
+        {
+          "position": 9,
+          "action": [
+            6,
+            42,
+            21
+          ],
+          "delete": "below",
+          "successful": [
+            {
+              "action": [
+                6,
+                38,
+                25
+              ],
+              "same_frames": false
+            },
+            {
+              "action": [
+                6,
+                40,
+                23
+              ],
+              "same_frames": false
+            },
+            {
+              "action": [
+                6,
+                41,
+                21
+              ],
+              "same_frames": false
+            },
+            {
+              "action": [
+                6,
+                42,
+                20
+              ],
+              "same_frames": false
+            },
+            {
+              "action": [
+                6,
+                42,
+                22
+              ],
+              "same_frames": false
+            },
+            {
+              "action": [
+                6,
+                43,
+                21
+              ],
+              "same_frames": false
+            }
+          ],
+          "replacements": {
+            "below": 21,
+            "reached": 6
+          }
+        },
+        {
+          "position": 10,
+          "action": [
+            6,
+            44,
+            19
+          ],
+          "delete": "below",
+          "successful": [
+            {
+              "action": [
+                6,
+                44,
+                18
+              ],
+              "same_frames": false
+            },
+            {
+              "action": [
+                6,
+                45,
+                19
+              ],
+              "same_frames": false
+            },
+            {
+              "action": [
+                6,
+                48,
+                15
+              ],
+              "same_frames": false
+            }
+          ],
+          "replacements": {
+            "below": 24,
+            "reached": 3
+          }
+        }
+      ],
+      "statuses": [
+        "reached",
+        "reached",
+        "reached"
+      ],
+      "stable": true
+    },
+    {
+      "game": "tn36-ab4f63cc",
+      "step": 9,
+      "target": 1,
+      "length": 7,
+      "old_prefix_receipts": 1,
+      "counts": {
+        "delete": 7,
+        "delete_below": 7,
+        "replace": 84,
+        "replace_reached": 28,
+        "successful_same_frames": 28,
+        "replace_below": 56,
+        "positions_with_substitute": 7,
+        "chains": 1,
+        "fresh_attempts": 3,
+        "fresh_reached": 3,
+        "stable_success": 1,
+        "stable_below": 0,
+        "exactly_as_archived": 1,
+        "fresh_single_irreducible": 1
+      },
+      "families": {
+        "delete": {
+          "below": 7
+        },
+        "neighbor_click": {
+          "reached": 28
+        },
+        "historical_click": {
+          "below": 56
+        }
+      },
+      "steps": [
+        {
+          "position": 1,
+          "action": [
+            6,
+            26,
+            42
+          ],
+          "delete": "below",
+          "successful": [
+            {
+              "action": [
+                6,
+                25,
+                42
+              ],
+              "same_frames": true
+            },
+            {
+              "action": [
+                6,
+                26,
+                41
+              ],
+              "same_frames": true
+            },
+            {
+              "action": [
+                6,
+                26,
+                43
+              ],
+              "same_frames": true
+            },
+            {
+              "action": [
+                6,
+                27,
+                42
+              ],
+              "same_frames": true
+            }
+          ],
+          "replacements": {
+            "reached": 4,
+            "below": 8
+          }
+        },
+        {
+          "position": 2,
+          "action": [
+            6,
+            26,
+            45
+          ],
+          "delete": "below",
+          "successful": [
+            {
+              "action": [
+                6,
+                25,
+                45
+              ],
+              "same_frames": true
+            },
+            {
+              "action": [
+                6,
+                26,
+                44
+              ],
+              "same_frames": true
+            },
+            {
+              "action": [
+                6,
+                26,
+                46
+              ],
+              "same_frames": true
+            },
+            {
+              "action": [
+                6,
+                27,
+                45
+              ],
+              "same_frames": true
+            }
+          ],
+          "replacements": {
+            "reached": 4,
+            "below": 8
+          }
+        },
+        {
+          "position": 3,
+          "action": [
+            6,
+            36,
+            42
+          ],
+          "delete": "below",
+          "successful": [
+            {
+              "action": [
+                6,
+                35,
+                42
+              ],
+              "same_frames": true
+            },
+            {
+              "action": [
+                6,
+                36,
+                41
+              ],
+              "same_frames": true
+            },
+            {
+              "action": [
+                6,
+                36,
+                43
+              ],
+              "same_frames": true
+            },
+            {
+              "action": [
+                6,
+                37,
+                42
+              ],
+              "same_frames": true
+            }
+          ],
+          "replacements": {
+            "below": 8,
+            "reached": 4
+          }
+        },
+        {
+          "position": 4,
+          "action": [
+            6,
+            36,
+            45
+          ],
+          "delete": "below",
+          "successful": [
+            {
+              "action": [
+                6,
+                35,
+                45
+              ],
+              "same_frames": true
+            },
+            {
+              "action": [
+                6,
+                36,
+                44
+              ],
+              "same_frames": true
+            },
+            {
+              "action": [
+                6,
+                36,
+                46
+              ],
+              "same_frames": true
+            },
+            {
+              "action": [
+                6,
+                37,
+                45
+              ],
+              "same_frames": true
+            }
+          ],
+          "replacements": {
+            "below": 8,
+            "reached": 4
+          }
+        },
+        {
+          "position": 5,
+          "action": [
+            6,
+            41,
+            42
+          ],
+          "delete": "below",
+          "successful": [
+            {
+              "action": [
+                6,
+                40,
+                42
+              ],
+              "same_frames": true
+            },
+            {
+              "action": [
+                6,
+                41,
+                41
+              ],
+              "same_frames": true
+            },
+            {
+              "action": [
+                6,
+                41,
+                43
+              ],
+              "same_frames": true
+            },
+            {
+              "action": [
+                6,
+                42,
+                42
+              ],
+              "same_frames": true
+            }
+          ],
+          "replacements": {
+            "below": 8,
+            "reached": 4
+          }
+        },
+        {
+          "position": 6,
+          "action": [
+            6,
+            41,
+            45
+          ],
+          "delete": "below",
+          "successful": [
+            {
+              "action": [
+                6,
+                40,
+                45
+              ],
+              "same_frames": true
+            },
+            {
+              "action": [
+                6,
+                41,
+                44
+              ],
+              "same_frames": true
+            },
+            {
+              "action": [
+                6,
+                41,
+                46
+              ],
+              "same_frames": true
+            },
+            {
+              "action": [
+                6,
+                42,
+                45
+              ],
+              "same_frames": true
+            }
+          ],
+          "replacements": {
+            "below": 8,
+            "reached": 4
+          }
+        },
+        {
+          "position": 7,
+          "action": [
+            6,
+            36,
+            55
+          ],
+          "delete": "below",
+          "successful": [
+            {
+              "action": [
+                6,
+                35,
+                55
+              ],
+              "same_frames": true
+            },
+            {
+              "action": [
+                6,
+                36,
+                54
+              ],
+              "same_frames": true
+            },
+            {
+              "action": [
+                6,
+                36,
+                56
+              ],
+              "same_frames": true
+            },
+            {
+              "action": [
+                6,
+                37,
+                55
+              ],
+              "same_frames": true
+            }
+          ],
+          "replacements": {
+            "below": 8,
+            "reached": 4
+          }
+        }
+      ],
+      "statuses": [
+        "reached",
+        "reached",
+        "reached"
+      ],
+      "stable": true
+    }
+  ]
+}
