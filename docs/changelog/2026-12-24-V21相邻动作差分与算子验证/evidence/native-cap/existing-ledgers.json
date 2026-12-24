@@ -1,0 +1,273 @@
+{
+  "third": {
+    "groups": {
+      "start": {
+        "steps": 521,
+        "nonempty": 393,
+        "changed": 13870,
+        "hits": 0,
+        "wrong": 0,
+        "missed": 13870
+      },
+      "no_net_output": {
+        "steps": 3276,
+        "nonempty": 2852,
+        "changed": 99883,
+        "hits": 0,
+        "wrong": 0,
+        "missed": 99883
+      },
+      "empty_predecessor": {
+        "steps": 1095,
+        "nonempty": 499,
+        "changed": 25367,
+        "hits": 0,
+        "wrong": 0,
+        "missed": 25367
+      },
+      "only_correct_output": {
+        "steps": 1368,
+        "nonempty": 1368,
+        "changed": 53518,
+        "hits": 36111,
+        "wrong": 0,
+        "missed": 17407
+      },
+      "wrong_output": {
+        "steps": 694,
+        "nonempty": 641,
+        "changed": 45261,
+        "hits": 23407,
+        "wrong": 25169,
+        "missed": 21854
+      }
+    },
+    "missed_by_action": {
+      "1": {
+        "start": 2305,
+        "no_net_output": 16862,
+        "empty_predecessor": 5224,
+        "wrong_output": 5813,
+        "only_correct_output": 4397
+      },
+      "2": {
+        "no_net_output": 19786,
+        "start": 1790,
+        "empty_predecessor": 6153,
+        "wrong_output": 4483,
+        "only_correct_output": 5694
+      },
+      "3": {
+        "no_net_output": 19069,
+        "start": 2999,
+        "empty_predecessor": 4944,
+        "only_correct_output": 3162,
+        "wrong_output": 5243
+      },
+      "4": {
+        "no_net_output": 21803,
+        "start": 4564,
+        "empty_predecessor": 4721,
+        "wrong_output": 3686,
+        "only_correct_output": 3560
+      },
+      "5": {
+        "no_net_output": 3689,
+        "start": 418,
+        "empty_predecessor": 2425,
+        "only_correct_output": 518,
+        "wrong_output": 2629
+      },
+      "6": {
+        "no_net_output": 18674,
+        "start": 1794,
+        "empty_predecessor": 1900,
+        "wrong_output": 0,
+        "only_correct_output": 76
+      }
+    },
+    "recurrences": {
+      "recurring_input": 503,
+      "new_endpoint": 34
+    }
+  },
+  "second": {
+    "groups": {
+      "start": {
+        "steps": 521,
+        "nonempty": 391,
+        "changed": 13486,
+        "hits": 0,
+        "wrong": 0,
+        "missed": 13486
+      },
+      "no_net_output": {
+        "steps": 3545,
+        "nonempty": 3092,
+        "changed": 107883,
+        "hits": 0,
+        "wrong": 0,
+        "missed": 107883
+      },
+      "empty_predecessor": {
+        "steps": 1098,
+        "nonempty": 512,
+        "changed": 25768,
+        "hits": 0,
+        "wrong": 0,
+        "missed": 25768
+      },
+      "only_correct_output": {
+        "steps": 1247,
+        "nonempty": 1247,
+        "changed": 49818,
+        "hits": 34945,
+        "wrong": 0,
+        "missed": 14873
+      },
+      "wrong_output": {
+        "steps": 543,
+        "nonempty": 510,
+        "changed": 42183,
+        "hits": 20749,
+        "wrong": 21783,
+        "missed": 21434
+      }
+    },
+    "missed_by_action": {
+      "1": {
+        "start": 2129,
+        "no_net_output": 18975,
+        "empty_predecessor": 5650,
+        "wrong_output": 4133,
+        "only_correct_output": 3435
+      },
+      "2": {
+        "no_net_output": 21021,
+        "start": 1846,
+        "empty_predecessor": 5621,
+        "wrong_output": 5356,
+        "only_correct_output": 3466
+      },
+      "3": {
+        "no_net_output": 20015,
+        "start": 2744,
+        "empty_predecessor": 5197,
+        "wrong_output": 6012,
+        "only_correct_output": 3543
+      },
+      "4": {
+        "no_net_output": 24830,
+        "start": 4549,
+        "empty_predecessor": 4107,
+        "wrong_output": 3842,
+        "only_correct_output": 3617
+      },
+      "5": {
+        "no_net_output": 4822,
+        "start": 418,
+        "empty_predecessor": 2727,
+        "only_correct_output": 769,
+        "wrong_output": 2091
+      },
+      "6": {
+        "no_net_output": 18220,
+        "start": 1800,
+        "empty_predecessor": 2466,
+        "only_correct_output": 43,
+        "wrong_output": 0
+      }
+    },
+    "recurrences": {
+      "recurring_input": 502,
+      "new_endpoint": 31
+    }
+  },
+  "first": {
+    "groups": {
+      "start": {
+        "steps": 554,
+        "nonempty": 508,
+        "changed": 14219,
+        "hits": 0,
+        "wrong": 0,
+        "missed": 14219
+      },
+      "no_net_output": {
+        "steps": 3219,
+        "nonempty": 2612,
+        "changed": 71872,
+        "hits": 0,
+        "wrong": 0,
+        "missed": 71872
+      },
+      "empty_predecessor": {
+        "steps": 1051,
+        "nonempty": 448,
+        "changed": 22386,
+        "hits": 0,
+        "wrong": 0,
+        "missed": 22386
+      },
+      "wrong_output": {
+        "steps": 489,
+        "nonempty": 458,
+        "changed": 33636,
+        "hits": 18659,
+        "wrong": 7721,
+        "missed": 14977
+      },
+      "only_correct_output": {
+        "steps": 1638,
+        "nonempty": 1638,
+        "changed": 80067,
+        "hits": 56045,
+        "wrong": 0,
+        "missed": 24022
+      }
+    },
+    "missed_by_action": {
+      "1": {
+        "start": 9467,
+        "no_net_output": 14903,
+        "empty_predecessor": 11765,
+        "wrong_output": 990,
+        "only_correct_output": 2927
+      },
+      "2": {
+        "no_net_output": 12755,
+        "empty_predecessor": 1495,
+        "wrong_output": 724,
+        "only_correct_output": 2643,
+        "start": 111
+      },
+      "3": {
+        "no_net_output": 8067,
+        "start": 3674,
+        "empty_predecessor": 3618,
+        "only_correct_output": 8462,
+        "wrong_output": 6782
+      },
+      "4": {
+        "no_net_output": 26212,
+        "empty_predecessor": 3141,
+        "wrong_output": 4433,
+        "only_correct_output": 6830,
+        "start": 9
+      },
+      "5": {
+        "no_net_output": 2717,
+        "only_correct_output": 3160,
+        "wrong_output": 2048,
+        "start": 150,
+        "empty_predecessor": 2016
+      },
+      "6": {
+        "no_net_output": 7218,
+        "start": 808,
+        "empty_predecessor": 351
+      }
+    },
+    "recurrences": {}
+  }
+}

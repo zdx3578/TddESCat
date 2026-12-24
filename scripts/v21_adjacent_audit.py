@@ -191,21 +191,24 @@ def target_overlap(proof, previous, targets):
 
 def trace_steps(game, number, message, answer, origins, chains, stages, previous, targets):
     detail = answer["detail"]
-    verdicts = {proof_key(item): item for item in detail.get("verdicts", [])}
+    def scoped_key(item):
+        return proof_key(item), tuple(tuple(command) for command in item.get("scope", []))
+
+    verdicts = {scoped_key(item): item for item in detail.get("verdicts", [])}
     require(answer["revisions"] == sum(item["negative"] > 0 for item in detail.get("verdicts", [])),
             "revision count")
     for proof in message["forecast"]["proof"]:
         key = proof_key(proof)
         require(key in origins, ("unavailable rule source", key))
         stages["used_" + key[2]] += 1
-        if key not in verdicts:
+        if scoped_key(proof) not in verdicts:
             continue
-        verdict = verdicts[key]
+        verdict = verdicts[scoped_key(proof)]
         positive, negative = verdict["positive"], verdict["negative"]
         stages[("refuted_" if negative else "supported_") + key[2]] += 1
         if key[1] or key[2] == "same":
             continue
-        record = chains.setdefault((game, key), dict(game=game, origin=origins[key]))
+        record = chains.setdefault((game, scoped_key(proof)), dict(game=game, origin=origins[key], scope=proof.get("scope")))
         step = dict(step=number, action=message["action"], support_before=proof["support"],
                     confirmations_before=proof["confirmations"], refutations_before=proof["refutations"],
                     rule_success=positive, rule_miss=negative, predicted=answer["predicted"],

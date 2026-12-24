@@ -89,6 +89,7 @@ function adjacent_settlement(frozen,entry,resulting,pattern,boundary)
     prior=last(entry.observation.frames)
     change=adjacent_from_receipt(pattern,command,prior,last(resulting.observation.frames))
     earlier=prior
+    length(change.windows)==length(resulting.observation.frames) || error("incomplete action windows")
     for (window,frame) in zip(change.windows,resulting.observation.frames)
         window==AdjacentEffects.edits(earlier,frame) || error("lost intermediate action change")
         earlier=frame

@@ -177,51 +177,62 @@ function command_projections(context)
     projections
 end
 
+include("DistinctionCover.jl")
+include("FrameFibers.jl")
 mutable struct Memory
     previous::Union{Nothing,Change}
     rules::Dict{Tuple{Command,Command},Bank}
     seen::Set{String}
     last_report::NamedTuple
-    examples::Dict{Projection,Tuple{Context,NTuple{3,String}}}
+    examples::Dict{Projection,Tuple{Context,NTuple{3,String},Vector{Readout}}}
     alternatives::Dict{String,Dict{Command,Vector{Change}}}
+    revisions::Dict{Projection,Revision}
+    fibers::Dict{Command,FrameFibers}
+    solve::Function
 end
-Memory()=Memory(nothing,Dict{Context,Bank}(),Set{String}(),(;),
-    Dict{Projection,Tuple{Context,NTuple{3,String}}}(),Dict{String,Dict{Command,Vector{Change}}}())
-function lift!(memory,context,signature,origin,promotions)
+Memory(;solve=julia_cover)=Memory(nothing,Dict{Context,Bank}(),Set{String}(),(;),
+    Dict{Projection,Tuple{Context,NTuple{3,String},Vector{Readout}}}(),Dict{String,Dict{Command,Vector{Change}}}(),
+    Dict{Projection,Revision}(),Dict{Command,FrameFibers}(),solve)
+function lift!(memory,context,signature,origin,promotions,rows,frame)
     for (field,coarser) in command_projections(context)
         identity=(coarser,signature)
         prior=get(memory.examples,identity,nothing)
         if isnothing(prior)
-            memory.examples[identity]=(context,origin)
+            seed=Readout[readout(context,coarser,memory.previous,signature[1],source,frame) for source in rows]
+            memory.examples[identity]=(context,origin,seed)
         elseif prior[1]!=context
             bank=get!(Bank,memory.rules,coarser)
             if !haskey(bank,signature)
                 bank[signature]=Rule(prior[2],2,0,0,Set{Edit}(),collect(origin))
+                # Both creating pairs are positive examples of the projection,
+                # never independent confirmation for control.
+                problem=get!(Revision,memory.revisions,identity)
+                union!(problem.accepted,prior[3])
+                for source in rows
+                    push!(problem.accepted,readout(context,coarser,memory.previous,signature[1],source,frame))
+                end
                 push!(promotions,(;field,coarser,signature,first_pair=prior[2],second_pair=origin))
             end
         end
     end
 end
 function applicable(memory,context)
+    # Keep separate provenance for each projected command. Only a concrete
+    # rule for this exact signature supersedes its generalizations.
+    bank=Dict{Projection,Rule}()
     exact=get(memory.rules,context,nothing)
-    bank=isnothing(exact) ? Bank() : copy(exact)
-    # Multiple incomparable supports for a new signature are kept separate
-    # during learning. At use, defer if their local exceptions disagree.
-    disputed=Set{Signature}()
+    if !isnothing(exact)
+        for (signature,rule) in exact
+            bank[(context,signature)]=rule
+        end
+    end
     for (_,coarser) in command_projections(context)
         other=get(memory.rules,coarser,nothing)
         isnothing(other) && continue
         for (signature,rule) in other
             !isnothing(exact) && haskey(exact,signature) && continue
-            if haskey(bank,signature) && bank[signature].excluded!=rule.excluded
-                push!(disputed,signature)
-            elseif !haskey(bank,signature) || bank[signature].confirmations<rule.confirmations
-                bank[signature]=rule
-            end
+            bank[(coarser,signature)]=rule
         end
-    end
-    for signature in disputed
-        delete!(bank,signature)
     end
     isempty(bank) ? nothing : bank
 end
@@ -230,6 +241,8 @@ function boundary!(memory)
     empty!(memory.rules)
     empty!(memory.seen)
     empty!(memory.examples)
+    empty!(memory.revisions)
+    empty!(memory.fibers)
     empty!(memory.alternatives)
     memory.last_report=(;)
     nothing
@@ -253,25 +266,31 @@ end
 
 # An address receiving rival values remains uncommitted. A predictor sees only
 # the preceding real change, the public input, and the requested legal command.
-function proposals(memory,frame,command)
+function proposals(memory,frame,command;training=false)
     previous=memory.previous
     isnothing(previous) && return nothing
     command[1]==7 && return nothing
-    bank=applicable(memory,(previous.command,command))
+    context=(previous.command,command)
+    bank=applicable(memory,context)
     isnothing(bank) && return nothing
-    candidates=Dict{NTuple{3,Int},Vector{Tuple{Signature,Edit,Edit}}}()
-    for (signature,rule) in bank
+    candidates=Dict{NTuple{3,Int},Vector{Tuple{Projection,Edit,Edit}}}()
+    for (key,rule) in bank
+        scope,signature=key
         signature==empty_signature() && continue
         phase,operation,guard=signature
         for source in rows_at(previous,phase)
-            source in rule.excluded && continue
+            scope==context && source in rule.excluded && continue
             matches(guard,source) || continue
             target=apply(source,operation)
             column,row,prior,observed=target
             0<=row<size(frame,1) && 0<=column<size(frame,2) && prior!=observed || continue
             phase<=1 && frame[row+1,column+1]!=prior && continue
+            if !training && scope!=context && haskey(memory.revisions,key)
+                values=readout(context,scope,previous,phase,source,frame)
+                permits(memory.revisions[key],values) || continue
+            end
             address=(phase,column,row)
-            push!(get!(Vector{Tuple{Signature,Edit,Edit}},candidates,address),(signature,source,target))
+            push!(get!(Vector{Tuple{Projection,Edit,Edit}},candidates,address),(key,source,target))
         end
     end
     (;bank,candidates)
@@ -283,7 +302,7 @@ function freeze(memory,frame,command)
     output=NTuple{5,Int}[]
     reads=Set{String}()
     confirmed=NTuple{5,Int}[]
-    proven=0
+    contested=Set{Tuple{Int,Int}}()
     conflicts=0
     expects_empty=false
     proof=NamedTuple[]
@@ -291,21 +310,30 @@ function freeze(memory,frame,command)
     if !isnothing(deployed)
         push!(reads,previous.before,previous.event)
         bank=deployed.bank
-        if isempty(previous.endpoint) && haskey(bank,empty_signature())
-            empty_rule=bank[empty_signature()]
+        empty_key=((previous.command,command),empty_signature())
+        if isempty(previous.endpoint) && haskey(bank,empty_key)
+            empty_rule=bank[empty_key]
             expects_empty=empty_rule.refutations==0
             union!(reads,empty_rule.origin,empty_rule.witnesses)
         end
-        used=Set{Signature}()
+        # A rejection can suppress the entire prediction. Its sources must
+        # remain dependencies even when there is no positive output.
+        for rule in values(bank)
+            union!(reads,rule.origin,rule.witnesses)
+        end
+        used=Set{Projection}()
         for address in sort!(collect(keys(deployed.candidates)))
             alternatives=deployed.candidates[address]
+            context=(previous.command,command)
+            if any(candidate->first(candidate[1])==context,alternatives)
+                filter!(candidate->first(candidate[1])==context,alternatives)
+            end
             target=first(alternatives)[3]
-            for (signature,_,_) in alternatives
-                rule=bank[signature]
-                union!(reads,rule.origin,rule.witnesses)
-                push!(used,signature)
+            for (key,_,_) in alternatives
+                push!(used,key)
             end
             if !all(candidate->candidate[3]==target,alternatives)
+                first(address)==0 && push!(contested,Base.tail(address))
                 conflicts+=1
                 continue
             end
@@ -313,17 +341,21 @@ function freeze(memory,frame,command)
             push!(output,(phase,target...))
             if phase==0 && any(candidate->bank[candidate[1]].confirmations>0 &&
                     bank[candidate[1]].refutations==0,alternatives)
-                proven+=1
                 push!(confirmed,(phase,target...))
             end
         end
-        for signature in sort!(collect(used))
-            rule=bank[signature]
-            push!(proof,(;signature,rule.origin,rule.support,rule.confirmations,rule.refutations))
+        for key in sort!(collect(used))
+            scope,signature=key
+            rule=bank[key]
+            mask=haskey(memory.revisions,key) ? memory.revisions[key].mask : 0
+            push!(proof,(;signature,scope,mask,rule.origin,rule.support,rule.confirmations,rule.refutations))
         end
     end
+    expects_empty,added,recurrent=complete_endpoint!(output,confirmed,reads,memory,command,frame,expects_empty,contested)
+    sort!(output)
+    sort!(confirmed)
     count_net=count(row->first(row)==0,output)
-    (;command,edits=output,confirmed,expects_empty,predicted=count_net,proven,conflicts,proof,reads=sort!(collect(reads)))
+    (;command,edits=output,confirmed,expects_empty,predicted=count_net,proven=length(confirmed),conflicts,proof,added,recurrent,reads=sort!(collect(reads)))
 end
 
 # Check a public commitment without recalculating it after the action.
@@ -354,34 +386,56 @@ end
 # even when a competing answer prevented a public commitment. No other bank
 # is inspected or changed. Exceptions belong to one rule and one input edit.
 function revise!(memory,frame,change)
-    deployed=proposals(memory,frame,change.command)
+    deployed=proposals(memory,frame,change.command;training=true)
     isnothing(deployed) && return NamedTuple[]
     bank=deployed.bank
-    outcomes=Dict{Signature,Tuple{Int,Int}}()
-    observed=Set(change.endpoint) # net and phase windows have separate domains
+    context=(memory.previous.command,change.command)
+    outcomes=Dict{Projection,Tuple{Int,Int}}()
+    observed=Set(change.endpoint)
     windows=Set.(change.windows)
-    if isempty(memory.previous.endpoint) && haskey(bank,empty_signature())
-        outcomes[empty_signature()]=isempty(change.endpoint) ? (1,0) : (0,1)
+    touched=Set{Projection}()
+    empty_key=(context,empty_signature())
+    if isempty(memory.previous.endpoint) && haskey(bank,empty_key)
+        outcomes[empty_key]=isempty(change.endpoint) ? (1,0) : (0,1)
     end
-    for alternatives in values(deployed.candidates), (signature,source,target) in alternatives
+    for alternatives in values(deployed.candidates), (key,source,target) in alternatives
+        scope,signature=key
         phase=first(signature)
         valid=phase==0 ? target in observed : phase<=length(windows) && target in windows[phase]
-        positive,negative=get(outcomes,signature,(0,0))
-        outcomes[signature]=valid ? (positive+1,negative) : (positive,negative+1)
-        valid || push!(bank[signature].excluded,source)
+        positive,negative=get(outcomes,key,(0,0))
+        outcomes[key]=valid ? (positive+1,negative) : (positive,negative+1)
+        if scope==context
+            valid || push!(bank[key].excluded,source)
+        else
+            problem=get!(Revision,memory.revisions,key)
+            data=readout(context,scope,memory.previous,phase,source,frame)
+            population=valid ? problem.accepted : problem.rejected
+            if !(data in population)
+                push!(population,data)
+                push!(touched,key)
+            end
+        end
+    end
+    problems=[memory.revisions[key] for key in sort!(collect(touched))]
+    filter!(problem->!isempty(problem.rejected) && !isempty(problem.accepted),problems)
+    if !isempty(problems)
+        answers=memory.solve(problems)
+        length(problems)==length(answers) || error("incomplete conflict cover")
+        foreach(install_cover!,problems,answers)
     end
     changes=NamedTuple[]
-    for signature in sort!(collect(keys(outcomes)))
-        rule=bank[signature]
-        positive,negative=outcomes[signature]
+    for key in sort!(collect(keys(outcomes)))
+        scope,signature=key
+        rule=bank[key]
+        positive,negative=outcomes[key]
         rule.confirmations+=Int(positive>0 && negative==0)
         rule.refutations+=Int(negative>0)
-        push!(rule.witnesses,change.event)
-        push!(changes,(;signature,positive,negative,rule.origin))
+        append!(rule.witnesses,(memory.previous.before,memory.previous.event,change.event))
+        mask=haskey(memory.revisions,key) ? memory.revisions[key].mask : 0
+        push!(changes,(;signature,scope,mask,positive,negative,rule.origin))
     end
     changes
 end
-
 function observe!(memory,change::Change,frame)
     previous=memory.previous
     if !isnothing(previous) && (previous.event!=change.before || previous.extent!=change.extent)
@@ -389,6 +443,7 @@ function observe!(memory,change::Change,frame)
         previous=nothing
     end
     change.event in memory.seen && error("duplicate event")
+    1<=first(change.command)<=6 || error("isolated command in continuous observations")
     push!(memory.seen,change.before,change.event)
     inputs=get!(Dict{Command,Vector{Change}},memory.alternatives,String(copy(vec(frame))))
     push!(get!(Vector{Change},inputs,change.command),change)
@@ -420,7 +475,7 @@ function observe!(memory,change::Change,frame)
                     Rule(origin,0,0,0,Set{Edit}(),String[])
                 end
                 rule.support+=1
-                lift!(memory,(previous.command,change.command),signature,origin,promotions)
+                lift!(memory,(previous.command,change.command),signature,origin,promotions,rows,frame)
                 push!(summaries,(;phase,field=Fields[1+operation[1]],parameter=operation[2],
                     support=length(rows),guard,path,left=result.left,right=result.right,
                     example=first(rows),image=apply(first(rows),operation),seen=rule.support))
@@ -432,6 +487,7 @@ function observe!(memory,change::Change,frame)
             end
         end
     end
+    learn_sites!(memory,change,frame)
     memory.previous=change
     memory.last_report=(;promotions,pairs=Int(!isnothing(previous)),chained,
         abstractions=count(row->row.field!="residual" && row.field!="same",summaries),
