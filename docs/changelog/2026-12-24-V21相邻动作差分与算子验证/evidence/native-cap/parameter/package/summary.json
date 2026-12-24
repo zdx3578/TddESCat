@@ -1,0 +1,102 @@
+{
+  "first": {
+    "games": 25,
+    "total": 7500,
+    "restores": 43,
+    "restored_active": 18,
+    "windows": 19590,
+    "resets": 98,
+    "clicks": 2648,
+    "isolated": 467,
+    "proposed_different": 0,
+    "totals": {
+      "changed": 222180,
+      "continuous": 6951,
+      "covered": 4012,
+      "exact": 2438,
+      "exact_nonempty": 2438,
+      "hits": 154066,
+      "missed": 68114,
+      "nonempty": 5664,
+      "phase_claims": 85811,
+      "phase_hits": 75568,
+      "predicted": 157076,
+      "wrong": 3010
+    }
+  },
+  "second": {
+    "games": 25,
+    "total": 7500,
+    "restores": 50,
+    "restored_active": 25,
+    "windows": 20403,
+    "resets": 96,
+    "clicks": 2647,
+    "isolated": 468,
+    "proposed_different": 495,
+    "totals": {
+      "changed": 239138,
+      "continuous": 6954,
+      "covered": 4681,
+      "exact": 2420,
+      "exact_nonempty": 1966,
+      "hits": 140221,
+      "missed": 98917,
+      "nonempty": 5752,
+      "phase_claims": 151535,
+      "phase_hits": 123890,
+      "predicted": 148035,
+      "wrong": 7814
+    }
+  },
+  "third": {
+    "games": 25,
+    "total": 7500,
+    "restores": 50,
+    "restored_active": 25,
+    "windows": 20182,
+    "resets": 96,
+    "clicks": 2647,
+    "isolated": 468,
+    "proposed_different": 165,
+    "totals": {
+      "changed": 237899,
+      "continuous": 6954,
+      "covered": 4704,
+      "exact": 2411,
+      "exact_nonempty": 1952,
+      "hits": 138658,
+      "missed": 99241,
+      "nonempty": 5753,
+      "phase_claims": 150548,
+      "phase_hits": 124990,
+      "predicted": 147485,
+      "wrong": 8827
+    }
+  },
+  "live": {
+    "games": 25,
+    "total": 7500,
+    "restores": 50,
+    "restored_active": 25,
+    "windows": 20117,
+    "resets": 96,
+    "clicks": 2648,
+    "isolated": 468,
+    "proposed_different": 0,
+    "totals": {
+      "changed": 232084,
+      "continuous": 6954,
+      "covered": 4651,
+      "exact": 2394,
+      "exact_nonempty": 1931,
+      "hits": 133526,
+      "missed": 98558,
+      "nonempty": 5710,
+      "phase_claims": 144465,
+      "phase_hits": 121011,
+      "predicted": 142033,
+      "wrong": 8507
+    }
+  }
+}
