@@ -202,7 +202,14 @@ function learn_sites!(memory,change,frame)
     nothing
 end
 
-function complete_endpoint!(output,confirmed,reads,memory,command,frame,expects_empty,contested)
+function complete_endpoint!(output,confirmed,reads,memory,command,frame,expects_empty,contested;
+                            unchanged=nothing)
+    # A missing edit alone never proves a hold. Reused masks must also be
+    # empty on a boundary, before any observation, and on isolated undo.
+    if !isnothing(unchanged)
+        axes(unchanged)==axes(frame) || throw(DimensionMismatch("hold mask and public frame"))
+        fill!(unchanged,false)
+    end
     first(command)==7 && return (expects_empty,0,false)
     fibers=get(memory.fibers,command_key(command),nothing)
     series=get(memory.fibers,TemporalKey,nothing)
@@ -212,6 +219,18 @@ function complete_endpoint!(output,confirmed,reads,memory,command,frame,expects_
     isnothing(fibers) || union!(reads,fibers.reads)
     if !isnothing(memory.previous)
         push!(reads,memory.previous.before,memory.previous.event)
+    end
+    function exclude_ambiguous!()
+        for (column,row) in contested
+            unchanged[row+1,column+1]=false
+        end
+        # A clock pause cannot establish an action-specific contrast.
+        for ((column,row),(prior,_)) in series.sequence.forecast
+            checkbounds(Bool,frame,row+1,column+1) || continue
+            if prior<0 || frame[row+1,column+1]==prior
+                unchanged[row+1,column+1]=false
+            end
+        end
     end
     exact=get(memory.alternatives,String(copy(vec(frame))),nothing)
     if !isnothing(fibers) && !isnothing(exact) && haskey(exact,command)
@@ -230,6 +249,13 @@ function complete_endpoint!(output,confirmed,reads,memory,command,frame,expects_
             append!(output,((0,edit...) for edit in endpoint))
             intersection=Set(output)
             filter!(in(intersection),confirmed)
+            if !isnothing(unchanged)
+                fill!(unchanged,true)
+                for (column,row,_,_) in endpoint
+                    unchanged[row+1,column+1]=false
+                end
+                exclude_ambiguous!()
+            end
             return (isempty(endpoint),0,true)
         end
     end
@@ -237,6 +263,10 @@ function complete_endpoint!(output,confirmed,reads,memory,command,frame,expects_
     # stale control targets too. Intermediate window claims stay separate.
     added=0
     values=isnothing(fibers) ? fill(-1,size(frame)) : patch_scan!(fibers,frame,nothing,nothing,command)
+    if !isnothing(unchanged)
+        unchanged .= values .== frame
+        exclude_ambiguous!()
+    end
     apply_sequence!(values,series.sequence,frame)
     filter!(output) do edit
         phase,column,row,_,observed=edit

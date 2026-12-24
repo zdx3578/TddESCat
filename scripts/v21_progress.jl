@@ -98,34 +98,49 @@ end
 
 # For every candidate site, compare against all other explicit answers.
 # Equalizer membership excludes shared writes. Unknown remains unknown.
-function distinguish(forecasts,compare)
+function distinguish(forecasts,unchanged,compare,timed)
     lookup=[Dict((column,row)=>value for (phase,column,row,_,value) in proposal.edits if phase==0)
             for proposal in forecasts]
     comparisons=Tuple{Int,Int}[]
-    owners=Tuple{Int,Stroke}[]
+    owners=Tuple{Int,Int,Stroke}[]
+    common=[Set{Stroke}() for _ in forecasts]
     for (index,proposal) in enumerate(forecasts), edit in proposal.edits
         phase,column,row,prior,value=edit
         phase==0 || continue
-        for (other,alternative) in enumerate(forecasts)
+        if timed(edit)
+            push!(common[index],edit)
+            continue
+        end
+        for other in eachindex(forecasts)
             index==other && continue
-            candidate=get(lookup[other],(column,row),alternative.recurrent ? prior : -1)
+            candidate=get(lookup[other],(column,row),unchanged[other][row+1,column+1] ? prior : -1)
             candidate<0 && continue
+            timed((phase,column,row,prior,candidate)) && continue
             push!(comparisons,(value,candidate))
-            push!(owners,(index,edit))
+            push!(owners,(index,other,edit))
         end
     end
-    common=[Set{Stroke}() for _ in forecasts]
-    opposed=[Set{Stroke}() for _ in forecasts]
+    # Keep the rival that witnessed each comparison. A union of incompatible
+    # contrasts cannot be tested by executing a single alternative command.
+    witnessed=[Stroke[] for _ in forecasts, _ in forecasts]
     if !isempty(comparisons)
         matches=compare(comparisons)
-        for (position,(index,edit)) in enumerate(owners)
-            push!((matches[position] ? common : opposed)[index],edit)
+        length(matches)==length(owners) || error("incomplete comparison")
+        for (position,(index,other,edit)) in enumerate(owners)
+            push!(matches[position] ? common[index] : witnessed[index,other],edit)
         end
     end
-    for index in eachindex(forecasts)
-        setdiff!(opposed[index],common[index])
+    targets=[Stroke[] for _ in forecasts]
+    rivals=collect(eachindex(forecasts))
+    for index in eachindex(forecasts), other in eachindex(forecasts)
+        index==other && continue
+        distinct=filter!(edit->edit ∉ common[index],witnessed[index,other])
+        if length(distinct)>length(targets[index])
+            targets[index]=distinct
+            rivals[index]=other
+        end
     end
-    common,opposed,length(comparisons)
+    common,targets,rivals,length(comparisons)
 end
 
 function pursue!(track,memory,frame,allowed,compare)
@@ -140,21 +155,14 @@ function pursue!(track,memory,frame,allowed,compare)
         commands=Command[(7,-1,-1)]
     end
     isempty(commands) && error("public menu empty")
-    forecasts=[AdjacentEffects.freeze(memory,frame,command) for command in commands]
-    common,opposed,comparisons=distinguish(forecasts,compare)
+    unchanged=[falses(size(frame)) for _ in commands]
+    forecasts=[AdjacentEffects.freeze(memory,frame,command;unchanged=unchanged[index])
+               for (index,command) in enumerate(commands)]
     screen=String(copy(vec(frame)))
     temporal=get(memory.fibers,AdjacentEffects.TemporalKey,nothing)
     timed(edit)=!isnothing(temporal) && AdjacentEffects.time_explains(temporal.sequence,edit)
-    for (position,prediction) in enumerate(forecasts)
-        for edit in prediction.edits
-            if first(edit)==0 && timed(edit)
-                delete!(opposed[position],edit)
-                push!(common[position],edit)
-            end
-        end
-    end
+    common,targets,rivals,comparisons=distinguish(forecasts,unchanged,compare,timed)
     scores=NTuple{7,Int}[]
-    targets=Vector{Stroke}[]
     for (index,proposal) in enumerate(forecasts)
         command=commands[index]
         action=first(command)
@@ -164,8 +172,7 @@ function pursue!(track,memory,frame,allowed,compare)
         new=count(edit->!haskey(track.usage,site(Base.tail(edit))),active)
         # Use a precommitted local objective only where the competing
         # prediction is known and different. Exploration has no such claim.
-        target=sort!(collect(opposed[index]))
-        push!(targets,target)
+        target=targets[index]
         continuing=track.last==command && track.last_gain>1
         useful=get(track.effects,action,0)
         expectancy=div(1000*(useful+1),attempts+2)
@@ -178,29 +185,15 @@ function pursue!(track,memory,frame,allowed,compare)
     end
     index=argmax(scores)
     selected=forecasts[index]
-    # An explicit rival is used as a counterfactual only if it has
-    # a known different answer to every frozen target site.
-    target=targets[index]
-    rival=index
-    if !isempty(target)
-        best=Stroke[]
-        for (other,alternative) in enumerate(forecasts)
-            other==index && continue
-            known=Dict((edit[2],edit[3])=>edit[5] for edit in alternative.edits if edit[1]==0)
-            distinct=filter(edit->get(known,(edit[2],edit[3]),alternative.recurrent ? edit[4] : -1)≥0 &&
-                get(known,(edit[2],edit[3]),edit[4])!=edit[5],target)
-            if length(distinct)>length(best)
-                best=distinct
-                rival=other
-            end
-        end
-        isempty(best) && error("unwitnessed contrast")
-        target=best
-    end
+    target=sort!(targets[index])
+    rival=rivals[index]
+    unchanged_targets=count(edit->unchanged[rival][edit[3]+1,edit[2]+1],target)
+    local_unchanged_targets=forecasts[rival].recurrent ? 0 : unchanged_targets
     command=commands[index]
     clock=[edit for edit in selected.edits if first(edit)==0 && timed(edit)]
     route=(;clock,first_candidate=first(commands),overrode_first=index!=1,baseline=commands[rival],proposal=command,changed=rival!=index,
-        commands,target,scores,comparisons,shared=map(length,common),distinct=map(length,opposed),
+        commands,target,scores,comparisons,shared=map(length,common),distinct=map(length,targets),
+        unchanged_targets,local_unchanged_targets,
         prior_gain=track.last_gain,stalled=track.idle,continues=track.last==command,
         reads=sort!(unique!(reduce(vcat,[row.reads for row in forecasts]))))
     bump!(track.attempts,first(command))

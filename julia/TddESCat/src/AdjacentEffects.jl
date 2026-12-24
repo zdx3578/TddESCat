@@ -297,7 +297,7 @@ function proposals(memory,frame,command;training=false)
 end
 
 empty_signature()=(0,(0,0),(-2,-2,-2,-2))
-function freeze(memory,frame,command)
+function freeze(memory,frame,command;unchanged=nothing)
     previous=memory.previous
     output=NTuple{5,Int}[]
     reads=Set{String}()
@@ -351,7 +351,8 @@ function freeze(memory,frame,command)
             push!(proof,(;signature,scope,mask,rule.origin,rule.support,rule.confirmations,rule.refutations))
         end
     end
-    expects_empty,added,recurrent=complete_endpoint!(output,confirmed,reads,memory,command,frame,expects_empty,contested)
+    expects_empty,added,recurrent=complete_endpoint!(output,confirmed,reads,memory,command,frame,
+                                                     expects_empty,contested;unchanged)
     sort!(output)
     sort!(confirmed)
     count_net=count(row->first(row)==0,output)
