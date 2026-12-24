@@ -2,7 +2,6 @@
 from collections import Counter, defaultdict
 from dataclasses import dataclass
 from hashlib import sha256
-from itertools import combinations
 from pathlib import Path
 from operator import itemgetter
 import argparse
@@ -72,6 +71,7 @@ MASKS = sorted(range(16), key=lambda mask: (4 - mask.bit_count(), -mask))
 
 class Input:
     def __init__(self, number, old, width, height, command, previous):
+        self.masks = masks(old,width)
         self.number, self.old, self.width, self.height = number, old, width, height
         kind, column, row = command
         self.clicked = None if column is None else old[row * width + column]
@@ -224,6 +224,138 @@ class Program:
         return tuple(writes)
 
 
+def masks(frame, width):
+    # A padded bitset permits exact integer shifts without wrapping across rows.
+    result = defaultdict(int)
+    for address, color in enumerate(frame):
+        row, column = divmod(address,width)
+        result[color] |= 1 << (row*2*width+column)
+    return dict(result)
+
+
+def offset_read(bits, dx, dy, width):
+    amount = dx + 2*width*dy
+    return bits >> amount if amount >= 0 else bits << -amount
+
+
+def positions(mask, width):
+    while mask:
+        low = mask & -mask
+        row, column = divmod(low.bit_length()-1,2*width)
+        yield row*width+column
+        mask ^= low
+
+
+@dataclass(frozen=True)
+class SetProgram:
+    # A natural join at an inferred relative address, evaluated on all input members.
+    old: int
+    output: int
+    source: object
+    dx: int
+    dy: int
+
+    def select(self,event):
+        mask = event.masks.get(self.old,0)
+        if self.source is not None:
+            mask &= offset_read(event.masks.get(self.source,0),self.dx,self.dy,event.width)
+        return mask
+
+    def apply(self,event):
+        chosen = self.select(event)
+        if not chosen:
+            return None
+        return tuple((address,self.output) for address in positions(chosen,event.width))
+
+
+@dataclass(frozen=True)
+class AbstractRelation:
+    # One input role is variable. The output is literal, or bound to the variable read.
+    old: object
+    output: object
+    source: object
+    dx: int
+    dy: int
+
+    def apply(self,event):
+        width = event.width
+        dx,dy = self.dx,self.dy
+        roles = event.masks
+        if self.source is None:  # variable displaced foreground role
+            selected = roles.get(self.old,0)
+            source_set = 0
+            for pigment, mask in roles.items():
+                if pigment != self.old:
+                    source_set |= mask
+            selected &= offset_read(source_set,dx,dy,width)
+        else:  # variable destination pre-value, fixed source
+            selected = offset_read(roles.get(self.source,0),dx,dy,width)
+            allowed = 0
+            for pigment, mask in roles.items():
+                if pigment != self.output:
+                    allowed |= mask
+            selected &= allowed
+        if not selected:
+            return None
+        return tuple((index,event.old[index+dy*width+dx] if self.output is None else self.output)
+                     for index in positions(selected,width))
+
+
+def lift(left,right):
+    # One varying input slot. A simultaneous change in the result is legal only
+    # when reconstructed from the same observed input slot.
+    if left.old == right.old and left.source != right.source:
+        if left.output == left.source and right.output == right.source:
+            return AbstractRelation(left.old,None,None,left.dx,left.dy)
+        if left.output == right.output:
+            return AbstractRelation(left.old,left.output,None,left.dx,left.dy)
+    if left.source == right.source and left.old != right.old and left.output == right.output:
+        return AbstractRelation(None,left.output,left.source,left.dx,left.dy)
+    return None
+
+
+def infer_sets(event):
+    # Start with one concrete write per address. Try removing the address constraint
+    # entirely or replacing it by equality to a read at a derived offset.
+    joint = defaultdict(list)
+    for address in event.changed:
+        joint[event.old[address],event.new[address]].append(address)
+    made = {}
+    # Location differences originate in actual relations; there is no fixed list of strides.
+    centers = defaultdict(set)
+    for color, point in event.anchors.items():
+        if color >= 0:
+            centers[color].add(point)
+    for part in event.parts:
+        if part.before.count(part.before[0]) == len(part.before):
+            centers[part.before[0]].add((part.column,part.row))
+    width = event.width
+    for (old, output), indices in joint.items():
+        goal = sum(1 << ((point//width)*2*width + point%width) for point in indices)
+        if goal == event.masks[old]:
+            made[SetProgram(old,output,None,0,0)] = len(indices)
+            continue
+        middle_column = sum(point%width for point in indices)//len(indices)
+        middle_row = sum(point//width for point in indices)//len(indices)
+        for pigment, points in centers.items():
+            for column, row in sorted(points):
+                dx, dy = column-middle_column, row-middle_row
+                if dx==dy==0:
+                    continue
+                program = SetProgram(old,output,pigment,dx,dy)
+                if program.select(event) == goal:
+                    made[program] = len(indices)
+    return made
+
+
+def kind_of(program):
+    if isinstance(program,AbstractRelation):
+        return "lifted"
+    if isinstance(program,SetProgram):
+        return "set_join" if program.source is not None else "set_project"
+    return reader_name(program.reader[0])
+
+
 def fits(event, writes):
     return all(event.new[index] == value for index, value in writes)
 
@@ -258,6 +390,9 @@ class Concept:
         self.positive = []
         self.rules = {}
         self.tried = set()
+        self.concrete = set()
+        self.origins = {}
+        self.latest_failure = None
         for event in archive:
             writes = program.apply(event)
             if writes is not None:
@@ -268,28 +403,48 @@ class Concept:
             self.positive.append(event)
             return
         self.failures.append(event)
-        for guard in list(self.rules):
-            if guard_allows(guard, event):
-                metrics["guard_retired"] += 1
-                del self.rules[guard]
+        self.concrete.discard(event.features)
+        retired = [guard for guard in self.rules if guard_allows(guard,event)]
+        if not retired:
+            return
+        self.latest_failure = event.number
+        for guard in retired:
+            metrics["guard_retired"] += 1
+            del self.rules[guard]
+        # A discredited coarsening can expose a still usable stricter child.
+        # Reopen past pairs only after settling the old forecast. The new negative stays visible.
+        self.tried.clear()
+        for left,right in sorted(self.origins.values(), key=lambda pair:
+                (sum(first!=second for first,second in zip(pair[0].features,pair[1].features)),
+                 pair[1].number,pair[0].number)):
+            before = metrics["admitted"]
+            self.generalize(left,right,metrics)
+            metrics["readmitted"] += metrics["admitted"] - before
 
     def generalize(self, left, right, metrics):
         left_keys, right_keys = readings(left.features), readings(right.features)
         shared = tuple(field for field in left_keys if field in right_keys)
+        self.origins.setdefault(shared,(left,right))
+        if len(shared)==len(left_keys) and not any(prior.features==left.features for prior in self.failures):
+            self.concrete.add(left.features)
         if shared in self.tried:
             return
         self.tried.add(shared)
         if any(all(condition in shared for condition in guard) for guard in self.rules):
             return
         # Keep all negative cases, even holds. No condition may be removed if a false write enters.
-        blocked = [prior for prior in self.failures if guard_allows(shared, prior)]
-        if blocked:
+        removed = tuple(index for index, value in left_keys if (index, value) not in shared)
+        current = left_keys
+        for index in removed:
+            current = tuple(field for field in current if field[0] != index)
+            metrics["paired_guard_steps"] += 1
+            if any(guard_allows(current,prior) for prior in self.failures):
+                metrics["pair_blocked"] += 1
+                return
+        require(current == shared, "wrong common guard")
+        if not removed and any(guard_allows(shared,prior) for prior in self.failures):
             metrics["pair_blocked"] += 1
             return
-        # Each link removes one field. Since the final common guard excludes every negative,
-        # the intermediate (stronger) guards do too.
-        removed = tuple(index for index, value in left_keys if (index, value) not in shared)
-        metrics["paired_guard_steps"] += len(removed)
         # Continue through the partial order. A common read can go when history actually
         # contains another admissible value, or when it is auxiliary to the command.
         frontier, visited = [(shared, removed)], {shared}
@@ -323,6 +478,12 @@ def reader_name(source):
 
 
 def describe(program, guard, origin):
+    if isinstance(program, (SetProgram,AbstractRelation)):
+        first,second,path = origin
+        return dict(pair=[first,second], guard={FIELDS[index]: value for index,value in guard},
+                    stepwise_removed=[FIELDS[index] for index in path], kind=kind_of(program),
+                    input=program.old, output=program.output, source_value=program.source,
+                    offset=[program.dx,program.dy])
     source, horizontal, vertical, column, row = program.reader
     first, second, path = origin
     return dict(pair=[first,second], guard={FIELDS[index]: value for index,value in guard},
@@ -333,6 +494,26 @@ def describe(program, guard, origin):
                 members=len(program.shape), examples=[list(entry) for entry in
                     list(zip(program.shape,program.before,program.after))[:4]],
                 value_parameter=any(value<0 for value in program.after))
+
+
+def witness(concept, guard, origin, timeline):
+    first,second,path = origin
+    left,right = timeline[first],timeline[second]
+    current = readings(left.features)
+    steps = []
+    for index in path:
+        current = tuple(term for term in current if term[0]!=index)
+        steps.append(dict(remove=FIELDS[index],first=left.features[index],second=right.features[index],
+                          admitted_sources=sum(guard_allows(current,row) for row in concept.positive),
+                          blocked_sources=sum(guard_allows(current,row) for row in concept.failures)))
+    require(current==guard and not any(row["blocked_sources"] for row in steps),"unsafe guard")
+    necessary = {}
+    for index, value in guard:
+        weaker = tuple(term for term in guard if term[0]!=index)
+        prior = next((row.number for row in concept.failures if guard_allows(weaker,row)),None)
+        necessary[FIELDS[index]] = dict(counterexample=prior)
+    return dict(steps=steps,retained=necessary,latest_failure=concept.latest_failure,
+                source_commands=[left.features[:3],right.features[:3]])
 
 
 def measure(meter, guess, conflict, event):
@@ -361,16 +542,21 @@ class Learner:
         self.groups = defaultdict(list)
         self.concepts = {}
         self.stats = stats
+        self.sets = defaultdict(list)
+        self.parents, self.timeline = {}, {}
         self.raw = {}
         self.seen = set()
 
     def forecast(self, event):
         assessments, offered, unique = [], [], set()
+        event.concrete = []
         for concept in self.concepts.values():
             writes = concept.program.apply(event)
             if writes is None:
                 continue
             assessments.append((concept, writes))
+            if event.features in concept.concrete and not isinstance(concept.program,AbstractRelation):
+                event.concrete.append(writes)
             for guard, source in concept.rules.items():
                 if guard_allows(guard, event):
                     offered.append((concept.program, guard, source, writes))
@@ -378,6 +564,10 @@ class Learner:
                     break
         event.assessments, event.offered = assessments, offered
         event.guess, event.conflict = resolve(unique)
+        event.proofs = {program:witness(self.concepts[program],guard,origin,self.timeline)
+                        for program,guard,origin,writes in offered}
+        material = (event.number,event.features[:3],sorted(event.guess.items()),sorted(event.conflict))
+        event.frozen = sha256(json.dumps(material,separators=(",",":")).encode()).hexdigest()
         event.baseline = self.raw.get(event.features[:3], {})
         event.known = (event.features[:3],event.old) in self.seen
 
@@ -425,11 +615,56 @@ class Learner:
                         require(proposal is not None and fits(example,proposal), "invalid substitution")
                     metrics["programs"] += 1
                 concept.generalize(old, event, metrics)
+        self.timeline[event.number]=event
+        fresh=[]
+        for program, size in infer_sets(event).items():
+            candidates = self.sets[program]
+            for prior_size, old in sorted(candidates,key=lambda pair:
+                    (sum(pair[1].features[index]!=event.features[index] for index in range(3)),
+                     abs(pair[0]-size), pairs[pair[1].number][:2],pair[1].number)):
+                metrics["set_pairs"] += 1
+                metrics["unequal_set_pairs"] += int(prior_size!=size)
+                concept=self.concepts.get(program)
+                if concept is None:
+                    concept=self.concepts[program]=Concept(program, self.history)
+                    metrics["set_programs"] += 1
+                concept.generalize(old, event, metrics)
+            candidates.append((size,event))
+            if len(candidates)>1:
+                fresh.append(program)
+        # Anti-unify the already admitted relation programs, without using game identifiers.
+        self.parents = {parent: evidence for parent,evidence in self.parents.items()
+                        if self.concepts[parent].rules}
+        for program in fresh:
+            if program.source is None or program in self.parents:
+                continue
+            base = self.concepts[program]
+            if not base.rules:
+                continue
+            other = next(iter(base.rules.values()))[1]
+            right = self.timeline[other]
+            for parent, reference in self.parents.items():
+                if (parent.dx,parent.dy)!=(program.dx,program.dy) or reference == other:
+                    continue
+                left = self.timeline[reference]
+                candidate = lift(parent,program)
+                if candidate is None:
+                    continue
+                metrics["lift_pairs"] += 1
+                concept = self.concepts.get(candidate)
+                if concept is None:
+                    concept = self.concepts[candidate] = Concept(candidate,self.history)
+                    metrics["lift_programs"] += 1
+                if all(any(saved.number==source.number for saved in concept.positive)
+                       for source in (left,right)):
+                    concept.generalize(left,right,metrics)
+            self.parents[program] = other
+
         for part in event.parts:
             self.groups[part.shape].append(part)
         return min(pairs.items(), key=lambda item:item[1][:2]) if pairs else None
 
-def run_game(path):
+def run_game(path,through=None):
     counts, science, discovery = Counter(), defaultdict(Counter), Counter()
     examples, record = {}, []
     previous = None
@@ -437,6 +672,8 @@ def run_game(path):
     for item in episodes(path):
         if item[0] == "prepare":
             _, number, reset, old, width, height, action = item
+            if through is not None and number>through:
+                break
             if reset:
                 learner, previous = Learner(discovery), None
             event = Input(number,old,width,height,action,previous)
@@ -457,22 +694,39 @@ def run_game(path):
         measure(science["last_same_command"],baseline,(),event)
         measure(science["command_"+str(action[0])],event.guess,event.conflict,event)
         measure(science["seen" if event.known else "unseen"],event.guess,event.conflict,event)
+        measure(science["guards_intact"],*resolve(event.concrete),event)
+        for tag, mode in (("fixed_size",0),("set_size",1),("literal_only",2),("nonliteral",3),
+                          ("before_lifting",4),("lifted",5)):
+            subset_answers = [writes for program, guard, origin, writes in event.offered
+                              if (isinstance(program,Program),isinstance(program,SetProgram),
+                                  kind_of(program)=="absolute",kind_of(program)!="absolute",
+                                  not isinstance(program,AbstractRelation),isinstance(program,AbstractRelation))[mode]]
+            guess, conflicts = resolve(subset_answers)
+            measure(science[tag],guess,conflicts,event)
         passed = bool(truth) and event.guess == truth and not event.conflict
         effects = Counter()
         winners = set()
         for program, guard, origin, writes in event.offered:
-            kind = reader_name(program.reader[0])
+            kind = kind_of(program)
             hit = all(truth.get(index) == value for index,value in writes)
             effects[kind+"_tried"] += 1
             if hit:
                 effects[kind+"_confirmed"] += 1
                 winners.add(kind)
-            if hit and any(value<0 for value in program.after):
+            if hit and isinstance(program,Program) and any(value<0 for value in program.after):
                 winners.add("variable_value")
+            if isinstance(program,SetProgram) and hit:
+                recorded = [len(program.apply(old)) for old in learner.history if old.number in origin[:2]]
+                if len(set(recorded+[len(writes)])) > 1:
+                    winners.add("different_size")
+                    if "variable_count_example" not in examples:
+                        examples["variable_count_example"]=dict(step=number,counts=recorded+[len(writes)],
+                                      **describe(program,guard,origin))
             label = kind+("_hit" if hit else "_miss")
             if label not in examples or (passed and not examples[label]["full_exact"]):
                 examples[label] = dict(step=number, command=list(action), full_exact=passed,
                                        predicted=len(event.guess), correct=correct, changed=len(event.changed),
+                                       proof=event.proofs[program], proposed_cells=len(writes),
                                        **describe(program,guard,origin))
         for kind in winners:
             discovery["actions_with_" + kind + "_witness"] += 1
@@ -483,8 +737,8 @@ def run_game(path):
                 examples["nearest"] = dict(pair=[prior,number],cost=cost,
                          drops=minimal_masks(prior_event,event))
         record.append([number,len(truth),len(event.guess),correct,len(event.conflict),
-                       int(passed),int(event.known),nearest[0] if nearest else None,dict(effects)])
-        del event.offered, event.baseline, event.conflict, event.guess
+                       int(passed),int(event.known),nearest[0] if nearest else None,dict(effects),event.frozen])
+        del event.offered, event.baseline, event.conflict, event.guess, event.concrete, event.proofs
     return dict(game=path.stem[7:], sha256=sha256(path.read_bytes()).hexdigest(), coverage=counts,
                 scores=dict(science), discovery=discovery, examples=examples, actions=record)
 
