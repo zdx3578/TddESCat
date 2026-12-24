@@ -224,6 +224,72 @@ class Program:
         return tuple(writes)
 
 
+
+@dataclass(frozen=True)
+class CoordinateProgram:
+    """The same address expression can feed any subset of member coordinates."""
+    dependencies: tuple
+    coordinates: tuple
+    before: bytes
+    after: bytes
+
+    def apply(self, event):
+        inputs = []
+        for axis, alternatives in self.dependencies:
+            if not all(source in event.anchors for source, _ in alternatives):
+                return None
+            answers = {event.anchors[source][axis]+offset for source, offset in alternatives}
+            if len(answers) != 1:
+                return None
+            inputs.append(next(iter(answers)))
+        writes = []
+        previous = -1
+        for rank, (column, row) in enumerate(self.coordinates):
+            horizontal = column[1] if column[0] is None else inputs[column[0]]+column[1]
+            vertical = row[1] if row[0] is None else inputs[row[0]]+row[1]
+            if not (0 <= horizontal < event.width and 0 <= vertical < event.height):
+                return None
+            address = vertical*event.width + horizontal
+            if address <= previous or event.old[address] != self.before[rank]:
+                return None
+            writes.append((address,self.after[rank]))
+            previous = address
+        return tuple(writes)
+
+
+def parameterize_coordinates(left, right):
+    """One independent difference per edge. Literal coordinates cost no parameter."""
+    common = left.event.anchors.keys() & right.event.anchors.keys()
+    available = defaultdict(list)
+    for source in sorted(common):
+        for axis in range(2):
+            first = left.event.anchors[source][axis]
+            delta = right.event.anchors[source][axis]-first
+            if delta:
+                available[axis,delta].append((source,first))
+    bindings = {}
+    dependencies, coordinates = [], []
+    for first, second in zip(left.shape, right.shape, strict=True):
+        terms = []
+        for axis, (base, later) in enumerate(zip((left.column,left.row), (right.column,right.row))):
+            value = first[axis]+base
+            delta = second[axis]+later-value
+            if delta == 0:
+                terms.append((None,value))
+                continue
+            key = axis, delta
+            if key not in available:
+                return None
+            if key not in bindings:
+                bindings[key] = (len(dependencies),value)
+                dependencies.append((axis, tuple((source,value-read)
+                                    for source,read in available[key])))
+            slot, original = bindings[key]
+            terms.append((slot,value-original))
+        coordinates.append(tuple(terms))
+    return CoordinateProgram(tuple(dependencies),tuple(coordinates),left.before,left.after)
+
+
 def masks(frame, width):
     # A padded bitset permits exact integer shifts without wrapping across rows.
     result = defaultdict(int)
@@ -349,6 +415,8 @@ def infer_sets(event):
 
 
 def kind_of(program):
+    if isinstance(program,CoordinateProgram):
+        return "coordinate_terms"
     if isinstance(program,AbstractRelation):
         return "lifted"
     if isinstance(program,SetProgram):
@@ -478,6 +546,13 @@ def reader_name(source):
 
 
 def describe(program, guard, origin):
+    if isinstance(program,CoordinateProgram):
+        first,second,path = origin
+        return dict(pair=[first,second], guard={FIELDS[index]:value for index,value in guard},
+                    stepwise_removed=[FIELDS[index] for index in path], members=len(program.before),
+                    dependencies=[dict(axis=COLUMNS[axis], readers=readers)
+                                  for axis,readers in program.dependencies],
+                    examples=list(zip(program.coordinates,program.before,program.after))[:4])
     if isinstance(program, (SetProgram,AbstractRelation)):
         first,second,path = origin
         return dict(pair=[first,second], guard={FIELDS[index]: value for index,value in guard},
@@ -540,6 +615,7 @@ class Learner:
     def __init__(self, stats):
         self.history = []
         self.groups = defaultdict(list)
+        self.by_values = defaultdict(list)
         self.concepts = {}
         self.stats = stats
         self.sets = defaultdict(list)
@@ -595,10 +671,37 @@ class Learner:
                 unmatched = len(event.changed)+len(old.changed)-2*len(part.shape)
                 order = (removed, unmatched, *pairs[old.number][:2],old.number)
                 queue.append((order, prior, part))
+        # Same literal edits, different internal geometry. Try sharing one read per
+        # independent column or row difference, without introducing an object class.
+        for part in event.parts:
+            for prior in self.by_values.get((part.before,part.after), ()):
+                if prior.shape == part.shape:
+                    continue
+                metrics["coordinate_pairs"] += 1
+                program = parameterize_coordinates(prior,part)
+                if program is None:
+                    continue
+                old = prior.event
+                removed = len(program.dependencies) + sum(old.features[index]!=event.features[index]
+                                                         for index in range(3))
+                unmatched = len(event.changed)+len(old.changed)-2*len(part.shape)
+                order = (removed, unmatched, *pairs[old.number][:2],old.number)
+                queue.append((order, prior, program))
+                metrics["coordinate_bound"] += 1
         metrics["local_comparisons"] += len(queue)
         self.history.append(event)
         for order, prior, part in sorted(queue,key=itemgetter(0)):
             old = prior.event
+            if isinstance(part,CoordinateProgram):
+                concept = self.concepts.get(part)
+                if concept is None:
+                    concept = self.concepts[part] = Concept(part,self.history)
+                    for source in (old,event):
+                        writes = part.apply(source)
+                        require(writes is not None and fits(source,writes), "bad coordinate binding")
+                    metrics["coordinate_programs"] += 1
+                concept.generalize(old,event,metrics)
+                continue
             ready = None
             for reader in addresses(prior, part):
                 if ready is None:
@@ -662,9 +765,10 @@ class Learner:
 
         for part in event.parts:
             self.groups[part.shape].append(part)
+            self.by_values[part.before,part.after].append(part)
         return min(pairs.items(), key=lambda item:item[1][:2]) if pairs else None
 
-def run_game(path,through=None):
+def run_game(path,through=None,before_return=None,after_return=None):
     counts, science, discovery = Counter(), defaultdict(Counter), Counter()
     examples, record = {}, []
     previous = None
@@ -679,6 +783,8 @@ def run_game(path,through=None):
             event = Input(number,old,width,height,action,previous)
             if 1 <= action[0] <= 6:
                 learner.forecast(event)
+                if before_return is not None:
+                    before_return(event)
             continue
         _, reason, new = item
         counts[reason] += 1
@@ -696,13 +802,16 @@ def run_game(path,through=None):
         measure(science["seen" if event.known else "unseen"],event.guess,event.conflict,event)
         measure(science["guards_intact"],*resolve(event.concrete),event)
         for tag, mode in (("fixed_size",0),("set_size",1),("literal_only",2),("nonliteral",3),
-                          ("before_lifting",4),("lifted",5)):
+                          ("before_lifting",4),("lifted",5),("without_coordinates",6)):
             subset_answers = [writes for program, guard, origin, writes in event.offered
                               if (isinstance(program,Program),isinstance(program,SetProgram),
                                   kind_of(program)=="absolute",kind_of(program)!="absolute",
-                                  not isinstance(program,AbstractRelation),isinstance(program,AbstractRelation))[mode]]
+                                  not isinstance(program,AbstractRelation),isinstance(program,AbstractRelation),
+                                   not isinstance(program,CoordinateProgram))[mode]]
             guess, conflicts = resolve(subset_answers)
             measure(science[tag],guess,conflicts,event)
+        if after_return is not None:
+            after_return(event)
         passed = bool(truth) and event.guess == truth and not event.conflict
         effects = Counter()
         winners = set()
