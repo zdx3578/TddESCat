@@ -1,0 +1,1160 @@
+{
+  "distinct": 1864,
+  "games": {
+    "ar25": {
+      "available": 1850,
+      "multiple_source_rules": 2,
+      "scores": {
+        "multiple_sources": {
+          "actions": 245,
+          "actual": 58348,
+          "clean_partial": 0,
+          "conflict_cells": 0,
+          "correct": 0,
+          "exact": 0,
+          "issued": 0,
+          "nonempty": 245,
+          "some": 0,
+          "writes": 0
+        },
+        "retire_on_error": {
+          "actions": 245,
+          "actual": 58348,
+          "clean_partial": 101,
+          "conflict_cells": 97502,
+          "correct": 5156,
+          "exact": 0,
+          "issued": 236,
+          "nonempty": 245,
+          "some": 212,
+          "writes": 53049
+        },
+        "unchanged": {
+          "actions": 245,
+          "actual": 58348,
+          "clean_partial": 0,
+          "conflict_cells": 739900,
+          "correct": 3593,
+          "exact": 0,
+          "issued": 245,
+          "nonempty": 245,
+          "some": 86,
+          "writes": 206582
+        }
+      }
+    },
+    "bp35": {
+      "available": 1778,
+      "multiple_source_rules": 5,
+      "scores": {
+        "multiple_sources": {
+          "actions": 357,
+          "actual": 192039,
+          "clean_partial": 0,
+          "conflict_cells": 0,
+          "correct": 0,
+          "exact": 0,
+          "issued": 0,
+          "nonempty": 357,
+          "some": 0,
+          "writes": 0
+        },
+        "retire_on_error": {
+          "actions": 357,
+          "actual": 192039,
+          "clean_partial": 16,
+          "conflict_cells": 22854,
+          "correct": 481,
+          "exact": 0,
+          "issued": 190,
+          "nonempty": 357,
+          "some": 49,
+          "writes": 41501
+        },
+        "unchanged": {
+          "actions": 357,
+          "actual": 192039,
+          "clean_partial": 0,
+          "conflict_cells": 198601,
+          "correct": 1890,
+          "exact": 0,
+          "issued": 357,
+          "nonempty": 357,
+          "some": 84,
+          "writes": 441633
+        }
+      }
+    },
+    "cd82": {
+      "available": 1861,
+      "multiple_source_rules": 6,
+      "scores": {
+        "multiple_sources": {
+          "actions": 64,
+          "actual": 9922,
+          "clean_partial": 0,
+          "conflict_cells": 0,
+          "correct": 0,
+          "exact": 0,
+          "issued": 2,
+          "nonempty": 64,
+          "some": 0,
+          "writes": 18
+        },
+        "retire_on_error": {
+          "actions": 64,
+          "actual": 9922,
+          "clean_partial": 0,
+          "conflict_cells": 21616,
+          "correct": 766,
+          "exact": 0,
+          "issued": 50,
+          "nonempty": 64,
+          "some": 21,
+          "writes": 33441
+        },
+        "unchanged": {
+          "actions": 64,
+          "actual": 9922,
+          "clean_partial": 0,
+          "conflict_cells": 35851,
+          "correct": 1360,
+          "exact": 0,
+          "issued": 64,
+          "nonempty": 64,
+          "some": 34,
+          "writes": 70584
+        }
+      }
+    },
+    "cn04": {
+      "available": 1800,
+      "multiple_source_rules": 5,
+      "scores": {
+        "multiple_sources": {
+          "actions": 255,
+          "actual": 38494,
+          "clean_partial": 0,
+          "conflict_cells": 0,
+          "correct": 276,
+          "exact": 0,
+          "issued": 73,
+          "nonempty": 255,
+          "some": 6,
+          "writes": 950
+        },
+        "retire_on_error": {
+          "actions": 255,
+          "actual": 38494,
+          "clean_partial": 80,
+          "conflict_cells": 57059,
+          "correct": 6213,
+          "exact": 0,
+          "issued": 183,
+          "nonempty": 255,
+          "some": 137,
+          "writes": 63691
+        },
+        "unchanged": {
+          "actions": 255,
+          "actual": 38494,
+          "clean_partial": 0,
+          "conflict_cells": 591977,
+          "correct": 2969,
+          "exact": 0,
+          "issued": 244,
+          "nonempty": 255,
+          "some": 125,
+          "writes": 293212
+        }
+      }
+    },
+    "dc22": {
+      "available": 1738,
+      "multiple_source_rules": 6,
+      "scores": {
+        "multiple_sources": {
+          "actions": 1026,
+          "actual": 26573,
+          "clean_partial": 0,
+          "conflict_cells": 0,
+          "correct": 0,
+          "empty": 18,
+          "empty_false": 0,
+          "exact": 0,
+          "issued": 104,
+          "nonempty": 1008,
+          "some": 0,
+          "writes": 104
+        },
+        "retire_on_error": {
+          "actions": 1026,
+          "actual": 26573,
+          "clean_partial": 22,
+          "conflict_cells": 36240,
+          "correct": 104,
+          "empty": 18,
+          "empty_false": 0,
+          "exact": 0,
+          "issued": 377,
+          "nonempty": 1008,
+          "some": 52,
+          "writes": 108470
+        },
+        "unchanged": {
+          "actions": 1026,
+          "actual": 26573,
+          "clean_partial": 0,
+          "conflict_cells": 638762,
+          "correct": 786,
+          "empty": 18,
+          "empty_false": 18,
+          "exact": 0,
+          "issued": 1008,
+          "nonempty": 1008,
+          "some": 130,
+          "writes": 1821656
+        }
+      }
+    },
+    "ft09": {
+      "available": 1864,
+      "multiple_source_rules": 6,
+      "scores": {
+        "multiple_sources": {
+          "actions": 74,
+          "actual": 3244,
+          "clean_partial": 0,
+          "conflict_cells": 0,
+          "correct": 0,
+          "exact": 0,
+          "issued": 0,
+          "nonempty": 74,
+          "some": 0,
+          "writes": 0
+        },
+        "retire_on_error": {
+          "actions": 74,
+          "actual": 3244,
+          "clean_partial": 0,
+          "conflict_cells": 1930,
+          "correct": 0,
+          "exact": 0,
+          "issued": 11,
+          "nonempty": 74,
+          "some": 0,
+          "writes": 1698
+        },
+        "unchanged": {
+          "actions": 74,
+          "actual": 3244,
+          "clean_partial": 0,
+          "conflict_cells": 12762,
+          "correct": 0,
+          "exact": 0,
+          "issued": 69,
+          "nonempty": 74,
+          "some": 0,
+          "writes": 17764
+        }
+      }
+    },
+    "g50t": {
+      "available": 1809,
+      "multiple_source_rules": 6,
+      "scores": {
+        "multiple_sources": {
+          "actions": 280,
+          "actual": 26024,
+          "clean_partial": 0,
+          "conflict_cells": 0,
+          "correct": 0,
+          "exact": 0,
+          "issued": 267,
+          "nonempty": 280,
+          "some": 0,
+          "writes": 7491
+        },
+        "retire_on_error": {
+          "actions": 280,
+          "actual": 26024,
+          "clean_partial": 3,
+          "conflict_cells": 62180,
+          "correct": 161,
+          "exact": 0,
+          "issued": 135,
+          "nonempty": 280,
+          "some": 17,
+          "writes": 96803
+        },
+        "unchanged": {
+          "actions": 280,
+          "actual": 26024,
+          "clean_partial": 0,
+          "conflict_cells": 643628,
+          "correct": 172,
+          "exact": 0,
+          "issued": 280,
+          "nonempty": 280,
+          "some": 21,
+          "writes": 352050
+        }
+      }
+    },
+    "ka59": {
+      "available": 1824,
+      "multiple_source_rules": 6,
+      "scores": {
+        "multiple_sources": {
+          "actions": 414,
+          "actual": 14760,
+          "clean_partial": 0,
+          "conflict_cells": 0,
+          "correct": 0,
+          "exact": 0,
+          "issued": 0,
+          "nonempty": 414,
+          "some": 0,
+          "writes": 0
+        },
+        "retire_on_error": {
+          "actions": 414,
+          "actual": 14760,
+          "clean_partial": 64,
+          "conflict_cells": 5353,
+          "correct": 985,
+          "exact": 0,
+          "issued": 239,
+          "nonempty": 414,
+          "some": 151,
+          "writes": 34396
+        },
+        "unchanged": {
+          "actions": 414,
+          "actual": 14760,
+          "clean_partial": 0,
+          "conflict_cells": 94741,
+          "correct": 2417,
+          "exact": 0,
+          "issued": 414,
+          "nonempty": 414,
+          "some": 354,
+          "writes": 335190
+        }
+      }
+    },
+    "lf52": {
+      "available": 1637,
+      "multiple_source_rules": 6,
+      "scores": {
+        "multiple_sources": {
+          "actions": 894,
+          "actual": 165663,
+          "clean_partial": 31,
+          "conflict_cells": 0,
+          "correct": 276,
+          "exact": 0,
+          "issued": 475,
+          "nonempty": 894,
+          "some": 103,
+          "writes": 6402
+        },
+        "retire_on_error": {
+          "actions": 894,
+          "actual": 165663,
+          "clean_partial": 48,
+          "conflict_cells": 33056,
+          "correct": 3615,
+          "exact": 0,
+          "issued": 414,
+          "nonempty": 894,
+          "some": 242,
+          "writes": 145411
+        },
+        "unchanged": {
+          "actions": 894,
+          "actual": 165663,
+          "clean_partial": 0,
+          "conflict_cells": 463385,
+          "correct": 15417,
+          "exact": 0,
+          "issued": 894,
+          "nonempty": 894,
+          "some": 700,
+          "writes": 1784837
+        }
+      }
+    },
+    "lp85": {
+      "available": 1598,
+      "multiple_source_rules": 6,
+      "scores": {
+        "multiple_sources": {
+          "actions": 71,
+          "actual": 6966,
+          "clean_partial": 0,
+          "conflict_cells": 0,
+          "correct": 0,
+          "exact": 0,
+          "issued": 0,
+          "nonempty": 71,
+          "some": 0,
+          "writes": 0
+        },
+        "retire_on_error": {
+          "actions": 71,
+          "actual": 6966,
+          "clean_partial": 2,
+          "conflict_cells": 417,
+          "correct": 136,
+          "exact": 0,
+          "issued": 16,
+          "nonempty": 71,
+          "some": 8,
+          "writes": 11784
+        },
+        "unchanged": {
+          "actions": 71,
+          "actual": 6966,
+          "clean_partial": 0,
+          "conflict_cells": 3447,
+          "correct": 808,
+          "exact": 0,
+          "issued": 71,
+          "nonempty": 71,
+          "some": 54,
+          "writes": 98790
+        }
+      }
+    },
+    "ls20": {
+      "available": 1570,
+      "multiple_source_rules": 5,
+      "scores": {
+        "multiple_sources": {
+          "actions": 361,
+          "actual": 40792,
+          "clean_partial": 0,
+          "conflict_cells": 0,
+          "correct": 0,
+          "exact": 0,
+          "issued": 90,
+          "nonempty": 361,
+          "some": 0,
+          "writes": 351
+        },
+        "retire_on_error": {
+          "actions": 361,
+          "actual": 40792,
+          "clean_partial": 62,
+          "conflict_cells": 7385,
+          "correct": 428,
+          "exact": 0,
+          "issued": 215,
+          "nonempty": 361,
+          "some": 96,
+          "writes": 51259
+        },
+        "unchanged": {
+          "actions": 361,
+          "actual": 40792,
+          "clean_partial": 0,
+          "conflict_cells": 107081,
+          "correct": 141,
+          "exact": 0,
+          "issued": 361,
+          "nonempty": 361,
+          "some": 93,
+          "writes": 772419
+        }
+      }
+    },
+    "m0r0": {
+      "available": 1843,
+      "multiple_source_rules": 6,
+      "scores": {
+        "multiple_sources": {
+          "actions": 209,
+          "actual": 9496,
+          "clean_partial": 0,
+          "conflict_cells": 0,
+          "correct": 0,
+          "exact": 0,
+          "issued": 8,
+          "nonempty": 209,
+          "some": 0,
+          "writes": 128
+        },
+        "retire_on_error": {
+          "actions": 209,
+          "actual": 9496,
+          "clean_partial": 1,
+          "conflict_cells": 28135,
+          "correct": 84,
+          "exact": 0,
+          "issued": 96,
+          "nonempty": 209,
+          "some": 12,
+          "writes": 54578
+        },
+        "unchanged": {
+          "actions": 209,
+          "actual": 9496,
+          "clean_partial": 0,
+          "conflict_cells": 258993,
+          "correct": 55,
+          "exact": 0,
+          "issued": 209,
+          "nonempty": 209,
+          "some": 3,
+          "writes": 300714
+        }
+      }
+    },
+    "r11l": {
+      "available": 1864,
+      "multiple_source_rules": 6,
+      "scores": {
+        "multiple_sources": {
+          "actions": 75,
+          "actual": 6133,
+          "clean_partial": 0,
+          "conflict_cells": 0,
+          "correct": 0,
+          "exact": 0,
+          "issued": 0,
+          "nonempty": 75,
+          "some": 0,
+          "writes": 0
+        },
+        "retire_on_error": {
+          "actions": 75,
+          "actual": 6133,
+          "clean_partial": 0,
+          "conflict_cells": 92,
+          "correct": 0,
+          "exact": 0,
+          "issued": 18,
+          "nonempty": 75,
+          "some": 0,
+          "writes": 3703
+        },
+        "unchanged": {
+          "actions": 75,
+          "actual": 6133,
+          "clean_partial": 0,
+          "conflict_cells": 1194,
+          "correct": 58,
+          "exact": 0,
+          "issued": 75,
+          "nonempty": 75,
+          "some": 11,
+          "writes": 30799
+        }
+      }
+    },
+    "re86": {
+      "available": 1824,
+      "multiple_source_rules": 1,
+      "scores": {
+        "multiple_sources": {
+          "actions": 539,
+          "actual": 30010,
+          "clean_partial": 0,
+          "conflict_cells": 0,
+          "correct": 0,
+          "empty": 1,
+          "empty_false": 0,
+          "exact": 0,
+          "issued": 61,
+          "nonempty": 538,
+          "some": 0,
+          "writes": 362
+        },
+        "retire_on_error": {
+          "actions": 539,
+          "actual": 30010,
+          "clean_partial": 32,
+          "conflict_cells": 27522,
+          "correct": 295,
+          "empty": 1,
+          "empty_false": 1,
+          "exact": 0,
+          "issued": 263,
+          "nonempty": 538,
+          "some": 81,
+          "writes": 74271
+        },
+        "unchanged": {
+          "actions": 539,
+          "actual": 30010,
+          "clean_partial": 0,
+          "conflict_cells": 520535,
+          "correct": 2813,
+          "empty": 1,
+          "empty_false": 1,
+          "exact": 0,
+          "issued": 538,
+          "nonempty": 538,
+          "some": 175,
+          "writes": 1059497
+        }
+      }
+    },
+    "s5i5": {
+      "available": 1616,
+      "multiple_source_rules": 6,
+      "scores": {
+        "multiple_sources": {
+          "actions": 451,
+          "actual": 26549,
+          "clean_partial": 0,
+          "conflict_cells": 0,
+          "correct": 0,
+          "empty": 5,
+          "empty_false": 0,
+          "exact": 0,
+          "issued": 0,
+          "nonempty": 446,
+          "some": 0,
+          "writes": 0
+        },
+        "retire_on_error": {
+          "actions": 451,
+          "actual": 26549,
+          "clean_partial": 0,
+          "conflict_cells": 355,
+          "correct": 2,
+          "empty": 5,
+          "empty_false": 0,
+          "exact": 0,
+          "issued": 34,
+          "nonempty": 446,
+          "some": 2,
+          "writes": 2340
+        },
+        "unchanged": {
+          "actions": 451,
+          "actual": 26549,
+          "clean_partial": 0,
+          "conflict_cells": 19016,
+          "correct": 225,
+          "empty": 5,
+          "empty_false": 5,
+          "exact": 0,
+          "issued": 446,
+          "nonempty": 446,
+          "some": 192,
+          "writes": 83316
+        }
+      }
+    },
+    "sb26": {
+      "available": 1861,
+      "multiple_source_rules": 6,
+      "scores": {
+        "multiple_sources": {
+          "actions": 116,
+          "actual": 4234,
+          "clean_partial": 0,
+          "conflict_cells": 0,
+          "correct": 0,
+          "exact": 0,
+          "issued": 0,
+          "nonempty": 116,
+          "some": 0,
+          "writes": 0
+        },
+        "retire_on_error": {
+          "actions": 116,
+          "actual": 4234,
+          "clean_partial": 0,
+          "conflict_cells": 684,
+          "correct": 4,
+          "exact": 0,
+          "issued": 33,
+          "nonempty": 116,
+          "some": 1,
+          "writes": 2081
+        },
+        "unchanged": {
+          "actions": 116,
+          "actual": 4234,
+          "clean_partial": 0,
+          "conflict_cells": 10729,
+          "correct": 116,
+          "exact": 0,
+          "issued": 116,
+          "nonempty": 116,
+          "some": 11,
+          "writes": 16293
+        }
+      }
+    },
+    "sc25": {
+      "available": 1816,
+      "multiple_source_rules": 6,
+      "scores": {
+        "multiple_sources": {
+          "actions": 140,
+          "actual": 3303,
+          "clean_partial": 0,
+          "conflict_cells": 0,
+          "correct": 0,
+          "empty": 1,
+          "empty_false": 0,
+          "exact": 0,
+          "issued": 0,
+          "nonempty": 139,
+          "some": 0,
+          "writes": 0
+        },
+        "retire_on_error": {
+          "actions": 140,
+          "actual": 3303,
+          "clean_partial": 0,
+          "conflict_cells": 11443,
+          "correct": 23,
+          "empty": 1,
+          "empty_false": 1,
+          "exact": 0,
+          "issued": 51,
+          "nonempty": 139,
+          "some": 5,
+          "writes": 29069
+        },
+        "unchanged": {
+          "actions": 140,
+          "actual": 3303,
+          "clean_partial": 0,
+          "conflict_cells": 57112,
+          "correct": 21,
+          "empty": 1,
+          "empty_false": 1,
+          "exact": 0,
+          "issued": 139,
+          "nonempty": 139,
+          "some": 5,
+          "writes": 131525
+        }
+      }
+    },
+    "sk48": {
+      "available": 1763,
+      "multiple_source_rules": 6,
+      "scores": {
+        "multiple_sources": {
+          "actions": 255,
+          "actual": 21592,
+          "clean_partial": 0,
+          "conflict_cells": 0,
+          "correct": 80,
+          "exact": 0,
+          "issued": 39,
+          "nonempty": 255,
+          "some": 5,
+          "writes": 376
+        },
+        "retire_on_error": {
+          "actions": 255,
+          "actual": 21592,
+          "clean_partial": 0,
+          "conflict_cells": 15204,
+          "correct": 257,
+          "exact": 0,
+          "issued": 206,
+          "nonempty": 255,
+          "some": 47,
+          "writes": 84310
+        },
+        "unchanged": {
+          "actions": 255,
+          "actual": 21592,
+          "clean_partial": 0,
+          "conflict_cells": 142238,
+          "correct": 356,
+          "exact": 0,
+          "issued": 255,
+          "nonempty": 255,
+          "some": 117,
+          "writes": 705692
+        }
+      }
+    },
+    "sp80": {
+      "available": 1850,
+      "multiple_source_rules": 6,
+      "scores": {
+        "multiple_sources": {
+          "actions": 132,
+          "actual": 7492,
+          "clean_partial": 1,
+          "conflict_cells": 0,
+          "correct": 253,
+          "exact": 0,
+          "issued": 37,
+          "nonempty": 132,
+          "some": 25,
+          "writes": 907
+        },
+        "retire_on_error": {
+          "actions": 132,
+          "actual": 7492,
+          "clean_partial": 21,
+          "conflict_cells": 61711,
+          "correct": 1309,
+          "exact": 0,
+          "issued": 97,
+          "nonempty": 132,
+          "some": 44,
+          "writes": 47360
+        },
+        "unchanged": {
+          "actions": 132,
+          "actual": 7492,
+          "clean_partial": 0,
+          "conflict_cells": 327389,
+          "correct": 0,
+          "exact": 0,
+          "issued": 132,
+          "nonempty": 132,
+          "some": 0,
+          "writes": 121612
+        }
+      }
+    },
+    "su15": {
+      "available": 1862,
+      "multiple_source_rules": 6,
+      "scores": {
+        "multiple_sources": {
+          "actions": 81,
+          "actual": 4087,
+          "clean_partial": 0,
+          "conflict_cells": 0,
+          "correct": 0,
+          "exact": 0,
+          "issued": 0,
+          "nonempty": 81,
+          "some": 0,
+          "writes": 0
+        },
+        "retire_on_error": {
+          "actions": 81,
+          "actual": 4087,
+          "clean_partial": 0,
+          "conflict_cells": 1183,
+          "correct": 1,
+          "exact": 0,
+          "issued": 14,
+          "nonempty": 81,
+          "some": 1,
+          "writes": 373
+        },
+        "unchanged": {
+          "actions": 81,
+          "actual": 4087,
+          "clean_partial": 0,
+          "conflict_cells": 10444,
+          "correct": 0,
+          "exact": 0,
+          "issued": 81,
+          "nonempty": 81,
+          "some": 0,
+          "writes": 1840
+        }
+      }
+    },
+    "tn36": {
+      "available": 1863,
+      "multiple_source_rules": 6,
+      "scores": {
+        "multiple_sources": {
+          "actions": 118,
+          "actual": 476,
+          "clean_partial": 0,
+          "conflict_cells": 0,
+          "correct": 0,
+          "empty": 2,
+          "empty_false": 0,
+          "exact": 0,
+          "issued": 0,
+          "nonempty": 116,
+          "some": 0,
+          "writes": 0
+        },
+        "retire_on_error": {
+          "actions": 118,
+          "actual": 476,
+          "clean_partial": 0,
+          "conflict_cells": 1348,
+          "correct": 0,
+          "empty": 2,
+          "empty_false": 0,
+          "exact": 0,
+          "issued": 10,
+          "nonempty": 116,
+          "some": 0,
+          "writes": 6821
+        },
+        "unchanged": {
+          "actions": 118,
+          "actual": 476,
+          "clean_partial": 0,
+          "conflict_cells": 20676,
+          "correct": 0,
+          "empty": 2,
+          "empty_false": 2,
+          "exact": 0,
+          "issued": 116,
+          "nonempty": 116,
+          "some": 0,
+          "writes": 123421
+        }
+      }
+    },
+    "tr87": {
+      "available": 1861,
+      "multiple_source_rules": 6,
+      "scores": {
+        "multiple_sources": {
+          "actions": 113,
+          "actual": 2230,
+          "clean_partial": 0,
+          "conflict_cells": 0,
+          "correct": 0,
+          "exact": 0,
+          "issued": 0,
+          "nonempty": 113,
+          "some": 0,
+          "writes": 0
+        },
+        "retire_on_error": {
+          "actions": 113,
+          "actual": 2230,
+          "clean_partial": 14,
+          "conflict_cells": 6450,
+          "correct": 281,
+          "exact": 0,
+          "issued": 69,
+          "nonempty": 113,
+          "some": 24,
+          "writes": 21142
+        },
+        "unchanged": {
+          "actions": 113,
+          "actual": 2230,
+          "clean_partial": 0,
+          "conflict_cells": 77911,
+          "correct": 271,
+          "exact": 0,
+          "issued": 113,
+          "nonempty": 113,
+          "some": 42,
+          "writes": 94945
+        }
+      }
+    },
+    "tu93": {
+      "available": 1805,
+      "multiple_source_rules": 6,
+      "scores": {
+        "multiple_sources": {
+          "actions": 178,
+          "actual": 8592,
+          "clean_partial": 0,
+          "conflict_cells": 0,
+          "correct": 0,
+          "exact": 0,
+          "issued": 0,
+          "nonempty": 178,
+          "some": 0,
+          "writes": 0
+        },
+        "retire_on_error": {
+          "actions": 178,
+          "actual": 8592,
+          "clean_partial": 24,
+          "conflict_cells": 41008,
+          "correct": 478,
+          "exact": 0,
+          "issued": 156,
+          "nonempty": 178,
+          "some": 88,
+          "writes": 86528
+        },
+        "unchanged": {
+          "actions": 178,
+          "actual": 8592,
+          "clean_partial": 0,
+          "conflict_cells": 229471,
+          "correct": 125,
+          "exact": 0,
+          "issued": 178,
+          "nonempty": 178,
+          "some": 51,
+          "writes": 330714
+        }
+      }
+    },
+    "vc33": {
+      "available": 1823,
+      "multiple_source_rules": 6,
+      "scores": {
+        "multiple_sources": {
+          "actions": 160,
+          "actual": 15818,
+          "clean_partial": 0,
+          "conflict_cells": 0,
+          "correct": 0,
+          "exact": 0,
+          "issued": 0,
+          "nonempty": 160,
+          "some": 0,
+          "writes": 0
+        },
+        "retire_on_error": {
+          "actions": 160,
+          "actual": 15818,
+          "clean_partial": 0,
+          "conflict_cells": 441,
+          "correct": 21,
+          "exact": 0,
+          "issued": 19,
+          "nonempty": 160,
+          "some": 3,
+          "writes": 18175
+        },
+        "unchanged": {
+          "actions": 160,
+          "actual": 15818,
+          "clean_partial": 0,
+          "conflict_cells": 18330,
+          "correct": 969,
+          "exact": 0,
+          "issued": 160,
+          "nonempty": 160,
+          "some": 96,
+          "writes": 334731
+        }
+      }
+    },
+    "wa30": {
+      "available": 1762,
+      "multiple_source_rules": 6,
+      "scores": {
+        "multiple_sources": {
+          "actions": 640,
+          "actual": 50413,
+          "clean_partial": 9,
+          "conflict_cells": 0,
+          "correct": 88,
+          "exact": 0,
+          "issued": 114,
+          "nonempty": 640,
+          "some": 24,
+          "writes": 328
+        },
+        "retire_on_error": {
+          "actions": 640,
+          "actual": 50413,
+          "clean_partial": 157,
+          "conflict_cells": 8869,
+          "correct": 5871,
+          "exact": 0,
+          "issued": 507,
+          "nonempty": 640,
+          "some": 393,
+          "writes": 38724
+        },
+        "unchanged": {
+          "actions": 640,
+          "actual": 50413,
+          "clean_partial": 0,
+          "conflict_cells": 137637,
+          "correct": 3697,
+          "exact": 0,
+          "issued": 640,
+          "nonempty": 640,
+          "some": 504,
+          "writes": 491210
+        }
+      }
+    }
+  },
+  "occurrences": {
+    "1": 1858,
+    "2": 6
+  },
+  "source_counts": {
+    "ar25": 18,
+    "bp35": 87,
+    "cd82": 3,
+    "cn04": 65,
+    "dc22": 126,
+    "ft09": 0,
+    "g50t": 55,
+    "ka59": 40,
+    "lf52": 227,
+    "lp85": 266,
+    "ls20": 295,
+    "m0r0": 21,
+    "r11l": 0,
+    "re86": 45,
+    "s5i5": 248,
+    "sb26": 3,
+    "sc25": 48,
+    "sk48": 101,
+    "sp80": 14,
+    "su15": 2,
+    "tn36": 1,
+    "tr87": 3,
+    "tu93": 59,
+    "vc33": 41,
+    "wa30": 102
+  },
+  "totals": {
+    "multiple_sources": {
+      "actions": 7248,
+      "actual": 773250,
+      "clean_partial": 41,
+      "conflict_cells": 0,
+      "correct": 973,
+      "empty": 27,
+      "empty_false": 0,
+      "exact": 0,
+      "issued": 1270,
+      "nonempty": 7221,
+      "some": 163,
+      "writes": 17417
+    },
+    "retire_on_error": {
+      "actions": 7248,
+      "actual": 773250,
+      "clean_partial": 647,
+      "conflict_cells": 550037,
+      "correct": 26671,
+      "empty": 27,
+      "empty_false": 2,
+      "exact": 0,
+      "issued": 3639,
+      "nonempty": 7221,
+      "some": 1686,
+      "writes": 1110978
+    },
+    "unchanged": {
+      "actions": 7248,
+      "actual": 773250,
+      "clean_partial": 0,
+      "conflict_cells": 5361810,
+      "correct": 38259,
+      "empty": 27,
+      "empty_false": 27,
+      "exact": 0,
+      "issued": 7205,
+      "nonempty": 7221,
+      "some": 2888,
+      "writes": 10021026
+    }
+  }
+}

@@ -1,0 +1,2853 @@
+{
+  "games": {
+    "ar25": {
+      "example": {
+        "foreign_values": [
+          9,
+          0,
+          0,
+          -3,
+          2
+        ],
+        "local_pair": [
+          23,
+          24
+        ],
+        "local_values": [
+          9,
+          4,
+          0,
+          -3,
+          2
+        ],
+        "step": 25,
+        "structure": [
+          "SetProgram",
+          [
+            "value",
+            0
+          ],
+          [
+            "value",
+            1
+          ],
+          [
+            "value",
+            1
+          ],
+          [
+            "column_difference",
+            2
+          ],
+          [
+            "row_difference",
+            3
+          ],
+          [
+            "command",
+            [
+              "command",
+              4
+            ]
+          ],
+          [
+            "click_column",
+            [
+              "column",
+              "absent"
+            ]
+          ],
+          [
+            "click_row",
+            [
+              "row",
+              "absent"
+            ]
+          ]
+        ]
+      },
+      "offers": {
+        "0": 59,
+        "1": 43,
+        "2": 3,
+        "3": 35,
+        "4": 7,
+        "incompatible": 1
+      },
+      "original": {
+        "actions": 245,
+        "actual": 58348,
+        "clean_partial": 105,
+        "conflict_cells": 2,
+        "correct": 9706,
+        "exact": 1,
+        "issued": 160,
+        "nonempty": 245,
+        "some": 149,
+        "writes": 10653
+      },
+      "scores": {
+        "all_local_relations": {
+          "actions": 245,
+          "actual": 58348,
+          "clean_partial": 83,
+          "conflict_cells": 0,
+          "correct": 3623,
+          "exact": 0,
+          "issued": 94,
+          "nonempty": 245,
+          "some": 93,
+          "writes": 3890
+        },
+        "compatible_structure": {
+          "actions": 245,
+          "actual": 58348,
+          "clean_partial": 83,
+          "conflict_cells": 0,
+          "correct": 3618,
+          "exact": 0,
+          "issued": 93,
+          "nonempty": 245,
+          "some": 92,
+          "writes": 3882
+        },
+        "one_change_at_most": {
+          "actions": 245,
+          "actual": 58348,
+          "clean_partial": 70,
+          "conflict_cells": 0,
+          "correct": 3266,
+          "exact": 0,
+          "issued": 75,
+          "nonempty": 245,
+          "some": 75,
+          "writes": 3479
+        },
+        "same_literals": {
+          "actions": 245,
+          "actual": 58348,
+          "clean_partial": 58,
+          "conflict_cells": 0,
+          "correct": 569,
+          "exact": 0,
+          "issued": 59,
+          "nonempty": 245,
+          "some": 59,
+          "writes": 575
+        }
+      }
+    },
+    "bp35": {
+      "example": {
+        "foreign_values": [
+          9,
+          0
+        ],
+        "local_pair": [
+          9,
+          12
+        ],
+        "local_values": [
+          9,
+          10
+        ],
+        "step": 13,
+        "structure": [
+          "SetProgram",
+          [
+            "value",
+            0
+          ],
+          [
+            "value",
+            1
+          ],
+          [
+            "value",
+            "absent"
+          ],
+          [
+            "click_column",
+            [
+              "column",
+              "absent"
+            ]
+          ],
+          [
+            "click_row",
+            [
+              "row",
+              "absent"
+            ]
+          ]
+        ]
+      },
+      "offers": {
+        "0": 1,
+        "1": 179,
+        "2": 111,
+        "3": 125,
+        "4": 141,
+        "5": 85,
+        "6": 27,
+        "7": 3,
+        "incompatible": 59
+      },
+      "original": {
+        "actions": 357,
+        "actual": 192039,
+        "clean_partial": 133,
+        "conflict_cells": 47,
+        "correct": 10872,
+        "exact": 2,
+        "issued": 249,
+        "nonempty": 357,
+        "some": 228,
+        "writes": 14491
+      },
+      "scores": {
+        "all_local_relations": {
+          "actions": 357,
+          "actual": 192039,
+          "clean_partial": 128,
+          "conflict_cells": 2,
+          "correct": 4678,
+          "exact": 0,
+          "issued": 176,
+          "nonempty": 357,
+          "some": 165,
+          "writes": 6328
+        },
+        "compatible_structure": {
+          "actions": 357,
+          "actual": 192039,
+          "clean_partial": 128,
+          "conflict_cells": 2,
+          "correct": 4480,
+          "exact": 0,
+          "issued": 172,
+          "nonempty": 357,
+          "some": 161,
+          "writes": 5844
+        },
+        "one_change_at_most": {
+          "actions": 357,
+          "actual": 192039,
+          "clean_partial": 104,
+          "conflict_cells": 0,
+          "correct": 902,
+          "exact": 0,
+          "issued": 123,
+          "nonempty": 357,
+          "some": 119,
+          "writes": 1202
+        },
+        "same_literals": {
+          "actions": 357,
+          "actual": 192039,
+          "clean_partial": 1,
+          "conflict_cells": 0,
+          "correct": 2,
+          "exact": 0,
+          "issued": 1,
+          "nonempty": 357,
+          "some": 1,
+          "writes": 2
+        }
+      }
+    },
+    "cd82": {
+      "example": {},
+      "offers": {
+        "3": 3
+      },
+      "original": {
+        "actions": 64,
+        "actual": 9922,
+        "clean_partial": 8,
+        "conflict_cells": 0,
+        "correct": 44,
+        "exact": 0,
+        "issued": 11,
+        "nonempty": 64,
+        "some": 10,
+        "writes": 142
+      },
+      "scores": {
+        "all_local_relations": {
+          "actions": 64,
+          "actual": 9922,
+          "clean_partial": 1,
+          "conflict_cells": 0,
+          "correct": 2,
+          "exact": 0,
+          "issued": 1,
+          "nonempty": 64,
+          "some": 1,
+          "writes": 2
+        },
+        "compatible_structure": {
+          "actions": 64,
+          "actual": 9922,
+          "clean_partial": 1,
+          "conflict_cells": 0,
+          "correct": 2,
+          "exact": 0,
+          "issued": 1,
+          "nonempty": 64,
+          "some": 1,
+          "writes": 2
+        },
+        "one_change_at_most": {
+          "actions": 64,
+          "actual": 9922,
+          "clean_partial": 0,
+          "conflict_cells": 0,
+          "correct": 0,
+          "exact": 0,
+          "issued": 0,
+          "nonempty": 64,
+          "some": 0,
+          "writes": 0
+        },
+        "same_literals": {
+          "actions": 64,
+          "actual": 9922,
+          "clean_partial": 0,
+          "conflict_cells": 0,
+          "correct": 0,
+          "exact": 0,
+          "issued": 0,
+          "nonempty": 64,
+          "some": 0,
+          "writes": 0
+        }
+      }
+    },
+    "cn04": {
+      "example": {
+        "foreign_values": [
+          8,
+          0,
+          3,
+          0,
+          3
+        ],
+        "local_pair": [
+          24,
+          33
+        ],
+        "local_values": [
+          8,
+          0,
+          3,
+          9,
+          3
+        ],
+        "step": 34,
+        "structure": [
+          "SetProgram",
+          [
+            "value",
+            0
+          ],
+          [
+            "value",
+            1
+          ],
+          [
+            "value",
+            1
+          ],
+          [
+            "column_difference",
+            2
+          ],
+          [
+            "row_difference",
+            3
+          ],
+          [
+            "command",
+            [
+              "command",
+              4
+            ]
+          ],
+          [
+            "click_column",
+            [
+              "column",
+              "absent"
+            ]
+          ],
+          [
+            "click_row",
+            [
+              "row",
+              "absent"
+            ]
+          ]
+        ]
+      },
+      "offers": {
+        "0": 2,
+        "1": 168,
+        "2": 168,
+        "3": 67,
+        "4": 28,
+        "incompatible": 1
+      },
+      "original": {
+        "actions": 255,
+        "actual": 38494,
+        "clean_partial": 70,
+        "conflict_cells": 36,
+        "correct": 16587,
+        "exact": 61,
+        "issued": 182,
+        "nonempty": 255,
+        "some": 173,
+        "writes": 18840
+      },
+      "scores": {
+        "all_local_relations": {
+          "actions": 255,
+          "actual": 38494,
+          "clean_partial": 140,
+          "conflict_cells": 27,
+          "correct": 5283,
+          "exact": 2,
+          "issued": 161,
+          "nonempty": 255,
+          "some": 158,
+          "writes": 5484
+        },
+        "compatible_structure": {
+          "actions": 255,
+          "actual": 38494,
+          "clean_partial": 140,
+          "conflict_cells": 27,
+          "correct": 5283,
+          "exact": 2,
+          "issued": 161,
+          "nonempty": 255,
+          "some": 158,
+          "writes": 5475
+        },
+        "one_change_at_most": {
+          "actions": 255,
+          "actual": 38494,
+          "clean_partial": 113,
+          "conflict_cells": 0,
+          "correct": 3078,
+          "exact": 0,
+          "issued": 115,
+          "nonempty": 255,
+          "some": 115,
+          "writes": 3096
+        },
+        "same_literals": {
+          "actions": 255,
+          "actual": 38494,
+          "clean_partial": 2,
+          "conflict_cells": 0,
+          "correct": 18,
+          "exact": 0,
+          "issued": 2,
+          "nonempty": 255,
+          "some": 2,
+          "writes": 18
+        }
+      }
+    },
+    "dc22": {
+      "example": {
+        "foreign_values": [
+          8,
+          14,
+          -9,
+          0,
+          4
+        ],
+        "local_pair": [
+          10,
+          11
+        ],
+        "local_values": [
+          8,
+          14,
+          -2,
+          0,
+          4
+        ],
+        "step": 12,
+        "structure": [
+          "SetProgram",
+          [
+            "value",
+            0
+          ],
+          [
+            "value",
+            1
+          ],
+          [
+            "value",
+            1
+          ],
+          [
+            "column_difference",
+            2
+          ],
+          [
+            "row_difference",
+            3
+          ],
+          [
+            "command",
+            [
+              "command",
+              4
+            ]
+          ],
+          [
+            "click_column",
+            [
+              "column",
+              "absent"
+            ]
+          ],
+          [
+            "click_row",
+            [
+              "row",
+              "absent"
+            ]
+          ]
+        ]
+      },
+      "offers": {
+        "1": 158,
+        "2": 497,
+        "3": 112,
+        "4": 244,
+        "5": 247,
+        "6": 55,
+        "7": 8,
+        "incompatible": 36
+      },
+      "original": {
+        "actions": 1026,
+        "actual": 26573,
+        "clean_partial": 352,
+        "conflict_cells": 42,
+        "correct": 7423,
+        "empty": 18,
+        "empty_false": 2,
+        "exact": 134,
+        "issued": 629,
+        "nonempty": 1008,
+        "some": 597,
+        "writes": 8826
+      },
+      "scores": {
+        "all_local_relations": {
+          "actions": 1026,
+          "actual": 26573,
+          "clean_partial": 408,
+          "conflict_cells": 10,
+          "correct": 2740,
+          "empty": 18,
+          "empty_false": 0,
+          "exact": 70,
+          "issued": 541,
+          "nonempty": 1008,
+          "some": 522,
+          "writes": 3008
+        },
+        "compatible_structure": {
+          "actions": 1026,
+          "actual": 26573,
+          "clean_partial": 413,
+          "conflict_cells": 10,
+          "correct": 2727,
+          "empty": 18,
+          "empty_false": 0,
+          "exact": 70,
+          "issued": 540,
+          "nonempty": 1008,
+          "some": 521,
+          "writes": 2942
+        },
+        "one_change_at_most": {
+          "actions": 1026,
+          "actual": 26573,
+          "clean_partial": 132,
+          "conflict_cells": 0,
+          "correct": 525,
+          "empty": 18,
+          "empty_false": 0,
+          "exact": 4,
+          "issued": 149,
+          "nonempty": 1008,
+          "some": 138,
+          "writes": 565
+        },
+        "same_literals": {
+          "actions": 1026,
+          "actual": 26573,
+          "clean_partial": 0,
+          "conflict_cells": 0,
+          "correct": 0,
+          "empty": 18,
+          "empty_false": 0,
+          "exact": 0,
+          "issued": 0,
+          "nonempty": 1008,
+          "some": 0,
+          "writes": 0
+        }
+      }
+    },
+    "ft09": {
+      "example": {},
+      "offers": {
+        "3": 1
+      },
+      "original": {
+        "actions": 74,
+        "actual": 3244,
+        "clean_partial": 31,
+        "conflict_cells": 0,
+        "correct": 1753,
+        "exact": 16,
+        "issued": 48,
+        "nonempty": 74,
+        "some": 48,
+        "writes": 1754
+      },
+      "scores": {
+        "all_local_relations": {
+          "actions": 74,
+          "actual": 3244,
+          "clean_partial": 0,
+          "conflict_cells": 0,
+          "correct": 0,
+          "exact": 0,
+          "issued": 1,
+          "nonempty": 74,
+          "some": 0,
+          "writes": 1
+        },
+        "compatible_structure": {
+          "actions": 74,
+          "actual": 3244,
+          "clean_partial": 0,
+          "conflict_cells": 0,
+          "correct": 0,
+          "exact": 0,
+          "issued": 1,
+          "nonempty": 74,
+          "some": 0,
+          "writes": 1
+        },
+        "one_change_at_most": {
+          "actions": 74,
+          "actual": 3244,
+          "clean_partial": 0,
+          "conflict_cells": 0,
+          "correct": 0,
+          "exact": 0,
+          "issued": 0,
+          "nonempty": 74,
+          "some": 0,
+          "writes": 0
+        },
+        "same_literals": {
+          "actions": 74,
+          "actual": 3244,
+          "clean_partial": 0,
+          "conflict_cells": 0,
+          "correct": 0,
+          "exact": 0,
+          "issued": 0,
+          "nonempty": 74,
+          "some": 0,
+          "writes": 0
+        }
+      }
+    },
+    "g50t": {
+      "example": {
+        "foreign_values": [
+          5,
+          0,
+          -6,
+          0,
+          4
+        ],
+        "local_pair": [
+          156,
+          157
+        ],
+        "local_values": [
+          5,
+          2,
+          -6,
+          0,
+          4
+        ],
+        "step": 158,
+        "structure": [
+          "SetProgram",
+          [
+            "value",
+            0
+          ],
+          [
+            "value",
+            1
+          ],
+          [
+            "value",
+            1
+          ],
+          [
+            "column_difference",
+            2
+          ],
+          [
+            "row_difference",
+            3
+          ],
+          [
+            "command",
+            [
+              "command",
+              4
+            ]
+          ],
+          [
+            "click_column",
+            [
+              "column",
+              "absent"
+            ]
+          ],
+          [
+            "click_row",
+            [
+              "row",
+              "absent"
+            ]
+          ]
+        ]
+      },
+      "offers": {
+        "1": 64,
+        "2": 81,
+        "3": 145,
+        "4": 26,
+        "5": 8
+      },
+      "original": {
+        "actions": 280,
+        "actual": 26024,
+        "clean_partial": 67,
+        "conflict_cells": 28,
+        "correct": 5501,
+        "exact": 5,
+        "issued": 136,
+        "nonempty": 280,
+        "some": 117,
+        "writes": 7305
+      },
+      "scores": {
+        "all_local_relations": {
+          "actions": 280,
+          "actual": 26024,
+          "clean_partial": 57,
+          "conflict_cells": 0,
+          "correct": 4277,
+          "exact": 2,
+          "issued": 108,
+          "nonempty": 280,
+          "some": 90,
+          "writes": 5302
+        },
+        "compatible_structure": {
+          "actions": 280,
+          "actual": 26024,
+          "clean_partial": 57,
+          "conflict_cells": 0,
+          "correct": 4277,
+          "exact": 2,
+          "issued": 108,
+          "nonempty": 280,
+          "some": 90,
+          "writes": 5302
+        },
+        "one_change_at_most": {
+          "actions": 280,
+          "actual": 26024,
+          "clean_partial": 47,
+          "conflict_cells": 0,
+          "correct": 1360,
+          "exact": 0,
+          "issued": 57,
+          "nonempty": 280,
+          "some": 54,
+          "writes": 1491
+        },
+        "same_literals": {
+          "actions": 280,
+          "actual": 26024,
+          "clean_partial": 0,
+          "conflict_cells": 0,
+          "correct": 0,
+          "exact": 0,
+          "issued": 0,
+          "nonempty": 280,
+          "some": 0,
+          "writes": 0
+        }
+      }
+    },
+    "ka59": {
+      "example": {
+        "foreign_values": [
+          0,
+          14,
+          -2,
+          0,
+          4
+        ],
+        "local_pair": [
+          19,
+          20
+        ],
+        "local_values": [
+          0,
+          14,
+          -3,
+          0,
+          4
+        ],
+        "step": 21,
+        "structure": [
+          "SetProgram",
+          [
+            "value",
+            0
+          ],
+          [
+            "value",
+            1
+          ],
+          [
+            "value",
+            1
+          ],
+          [
+            "column_difference",
+            2
+          ],
+          [
+            "row_difference",
+            3
+          ],
+          [
+            "command",
+            [
+              "command",
+              4
+            ]
+          ],
+          [
+            "click_column",
+            [
+              "column",
+              "absent"
+            ]
+          ],
+          [
+            "click_row",
+            [
+              "row",
+              "absent"
+            ]
+          ]
+        ]
+      },
+      "offers": {
+        "0": 21,
+        "1": 336,
+        "2": 247,
+        "3": 186,
+        "4": 41,
+        "5": 3,
+        "incompatible": 2
+      },
+      "original": {
+        "actions": 414,
+        "actual": 14760,
+        "clean_partial": 215,
+        "conflict_cells": 15,
+        "correct": 3113,
+        "exact": 4,
+        "issued": 308,
+        "nonempty": 414,
+        "some": 284,
+        "writes": 3682
+      },
+      "scores": {
+        "all_local_relations": {
+          "actions": 414,
+          "actual": 14760,
+          "clean_partial": 199,
+          "conflict_cells": 9,
+          "correct": 1344,
+          "exact": 3,
+          "issued": 266,
+          "nonempty": 414,
+          "some": 241,
+          "writes": 1588
+        },
+        "compatible_structure": {
+          "actions": 414,
+          "actual": 14760,
+          "clean_partial": 199,
+          "conflict_cells": 9,
+          "correct": 1344,
+          "exact": 3,
+          "issued": 266,
+          "nonempty": 414,
+          "some": 241,
+          "writes": 1588
+        },
+        "one_change_at_most": {
+          "actions": 414,
+          "actual": 14760,
+          "clean_partial": 155,
+          "conflict_cells": 0,
+          "correct": 948,
+          "exact": 0,
+          "issued": 195,
+          "nonempty": 414,
+          "some": 181,
+          "writes": 1091
+        },
+        "same_literals": {
+          "actions": 414,
+          "actual": 14760,
+          "clean_partial": 18,
+          "conflict_cells": 0,
+          "correct": 152,
+          "exact": 0,
+          "issued": 21,
+          "nonempty": 414,
+          "some": 21,
+          "writes": 162
+        }
+      }
+    },
+    "lf52": {
+      "example": {
+        "foreign_values": [
+          5,
+          0,
+          -6,
+          0,
+          4
+        ],
+        "local_pair": [
+          13,
+          14
+        ],
+        "local_values": [
+          5,
+          11,
+          -6,
+          0,
+          4
+        ],
+        "step": 15,
+        "structure": [
+          "SetProgram",
+          [
+            "value",
+            0
+          ],
+          [
+            "value",
+            1
+          ],
+          [
+            "value",
+            1
+          ],
+          [
+            "column_difference",
+            2
+          ],
+          [
+            "row_difference",
+            3
+          ],
+          [
+            "command",
+            [
+              "command",
+              4
+            ]
+          ],
+          [
+            "click_column",
+            [
+              "column",
+              "absent"
+            ]
+          ],
+          [
+            "click_row",
+            [
+              "row",
+              "absent"
+            ]
+          ]
+        ]
+      },
+      "offers": {
+        "0": 76,
+        "1": 758,
+        "2": 525,
+        "3": 560,
+        "4": 254,
+        "5": 38,
+        "6": 2,
+        "incompatible": 73
+      },
+      "original": {
+        "actions": 894,
+        "actual": 165663,
+        "clean_partial": 308,
+        "conflict_cells": 509,
+        "correct": 27233,
+        "exact": 8,
+        "issued": 679,
+        "nonempty": 894,
+        "some": 607,
+        "writes": 36370
+      },
+      "scores": {
+        "all_local_relations": {
+          "actions": 894,
+          "actual": 165663,
+          "clean_partial": 328,
+          "conflict_cells": 91,
+          "correct": 9223,
+          "exact": 0,
+          "issued": 483,
+          "nonempty": 894,
+          "some": 433,
+          "writes": 11311
+        },
+        "compatible_structure": {
+          "actions": 894,
+          "actual": 165663,
+          "clean_partial": 321,
+          "conflict_cells": 91,
+          "correct": 9078,
+          "exact": 0,
+          "issued": 467,
+          "nonempty": 894,
+          "some": 419,
+          "writes": 11050
+        },
+        "one_change_at_most": {
+          "actions": 894,
+          "actual": 165663,
+          "clean_partial": 238,
+          "conflict_cells": 8,
+          "correct": 5510,
+          "exact": 0,
+          "issued": 290,
+          "nonempty": 894,
+          "some": 267,
+          "writes": 6223
+        },
+        "same_literals": {
+          "actions": 894,
+          "actual": 165663,
+          "clean_partial": 49,
+          "conflict_cells": 0,
+          "correct": 616,
+          "exact": 0,
+          "issued": 57,
+          "nonempty": 894,
+          "some": 53,
+          "writes": 682
+        }
+      }
+    },
+    "lp85": {
+      "example": {},
+      "offers": {
+        "2": 7,
+        "3": 62,
+        "4": 191,
+        "5": 281,
+        "6": 62,
+        "incompatible": 6
+      },
+      "original": {
+        "actions": 71,
+        "actual": 6966,
+        "clean_partial": 4,
+        "conflict_cells": 124,
+        "correct": 630,
+        "exact": 0,
+        "issued": 35,
+        "nonempty": 71,
+        "some": 21,
+        "writes": 1068
+      },
+      "scores": {
+        "all_local_relations": {
+          "actions": 71,
+          "actual": 6966,
+          "clean_partial": 8,
+          "conflict_cells": 112,
+          "correct": 620,
+          "exact": 0,
+          "issued": 30,
+          "nonempty": 71,
+          "some": 20,
+          "writes": 876
+        },
+        "compatible_structure": {
+          "actions": 71,
+          "actual": 6966,
+          "clean_partial": 8,
+          "conflict_cells": 112,
+          "correct": 620,
+          "exact": 0,
+          "issued": 30,
+          "nonempty": 71,
+          "some": 20,
+          "writes": 876
+        },
+        "one_change_at_most": {
+          "actions": 71,
+          "actual": 6966,
+          "clean_partial": 0,
+          "conflict_cells": 0,
+          "correct": 0,
+          "exact": 0,
+          "issued": 0,
+          "nonempty": 71,
+          "some": 0,
+          "writes": 0
+        },
+        "same_literals": {
+          "actions": 71,
+          "actual": 6966,
+          "clean_partial": 0,
+          "conflict_cells": 0,
+          "correct": 0,
+          "exact": 0,
+          "issued": 0,
+          "nonempty": 71,
+          "some": 0,
+          "writes": 0
+        }
+      }
+    },
+    "ls20": {
+      "example": {
+        "foreign_values": [
+          0,
+          3,
+          4
+        ],
+        "local_pair": [
+          8,
+          9
+        ],
+        "local_values": [
+          12,
+          3,
+          4
+        ],
+        "step": 10,
+        "structure": [
+          "SetProgram",
+          [
+            "value",
+            0
+          ],
+          [
+            "value",
+            1
+          ],
+          [
+            "value",
+            "absent"
+          ],
+          [
+            "command",
+            [
+              "command",
+              2
+            ]
+          ],
+          [
+            "click_column",
+            [
+              "column",
+              "absent"
+            ]
+          ],
+          [
+            "click_row",
+            [
+              "row",
+              "absent"
+            ]
+          ]
+        ]
+      },
+      "offers": {
+        "0": 3,
+        "1": 40,
+        "2": 999,
+        "3": 3669,
+        "4": 1058,
+        "5": 34,
+        "6": 17,
+        "incompatible": 2
+      },
+      "original": {
+        "actions": 361,
+        "actual": 40792,
+        "clean_partial": 217,
+        "conflict_cells": 31,
+        "correct": 11060,
+        "exact": 1,
+        "issued": 327,
+        "nonempty": 361,
+        "some": 322,
+        "writes": 12851
+      },
+      "scores": {
+        "all_local_relations": {
+          "actions": 361,
+          "actual": 40792,
+          "clean_partial": 258,
+          "conflict_cells": 12,
+          "correct": 7761,
+          "exact": 0,
+          "issued": 314,
+          "nonempty": 361,
+          "some": 310,
+          "writes": 8240
+        },
+        "compatible_structure": {
+          "actions": 361,
+          "actual": 40792,
+          "clean_partial": 258,
+          "conflict_cells": 12,
+          "correct": 7761,
+          "exact": 0,
+          "issued": 314,
+          "nonempty": 361,
+          "some": 310,
+          "writes": 8237
+        },
+        "one_change_at_most": {
+          "actions": 361,
+          "actual": 40792,
+          "clean_partial": 28,
+          "conflict_cells": 0,
+          "correct": 303,
+          "exact": 0,
+          "issued": 33,
+          "nonempty": 361,
+          "some": 33,
+          "writes": 315
+        },
+        "same_literals": {
+          "actions": 361,
+          "actual": 40792,
+          "clean_partial": 3,
+          "conflict_cells": 0,
+          "correct": 6,
+          "exact": 0,
+          "issued": 3,
+          "nonempty": 361,
+          "some": 3,
+          "writes": 6
+        }
+      }
+    },
+    "m0r0": {
+      "example": {
+        "foreign_values": [
+          0,
+          5,
+          4
+        ],
+        "local_pair": [
+          11,
+          12
+        ],
+        "local_values": [
+          10,
+          5,
+          4
+        ],
+        "step": 13,
+        "structure": [
+          "SetProgram",
+          [
+            "value",
+            0
+          ],
+          [
+            "value",
+            1
+          ],
+          [
+            "value",
+            "absent"
+          ],
+          [
+            "command",
+            [
+              "command",
+              2
+            ]
+          ],
+          [
+            "click_column",
+            [
+              "column",
+              "absent"
+            ]
+          ],
+          [
+            "click_row",
+            [
+              "row",
+              "absent"
+            ]
+          ]
+        ]
+      },
+      "offers": {
+        "1": 78,
+        "2": 123,
+        "3": 10,
+        "4": 2,
+        "incompatible": 1
+      },
+      "original": {
+        "actions": 209,
+        "actual": 9496,
+        "clean_partial": 71,
+        "conflict_cells": 0,
+        "correct": 3845,
+        "exact": 41,
+        "issued": 134,
+        "nonempty": 209,
+        "some": 132,
+        "writes": 4258
+      },
+      "scores": {
+        "all_local_relations": {
+          "actions": 209,
+          "actual": 9496,
+          "clean_partial": 77,
+          "conflict_cells": 0,
+          "correct": 3680,
+          "exact": 41,
+          "issued": 134,
+          "nonempty": 209,
+          "some": 132,
+          "writes": 3988
+        },
+        "compatible_structure": {
+          "actions": 209,
+          "actual": 9496,
+          "clean_partial": 77,
+          "conflict_cells": 0,
+          "correct": 3680,
+          "exact": 41,
+          "issued": 134,
+          "nonempty": 209,
+          "some": 132,
+          "writes": 3988
+        },
+        "one_change_at_most": {
+          "actions": 209,
+          "actual": 9496,
+          "clean_partial": 70,
+          "conflict_cells": 0,
+          "correct": 988,
+          "exact": 0,
+          "issued": 76,
+          "nonempty": 209,
+          "some": 75,
+          "writes": 1102
+        },
+        "same_literals": {
+          "actions": 209,
+          "actual": 9496,
+          "clean_partial": 0,
+          "conflict_cells": 0,
+          "correct": 0,
+          "exact": 0,
+          "issued": 0,
+          "nonempty": 209,
+          "some": 0,
+          "writes": 0
+        }
+      }
+    },
+    "r11l": {
+      "example": {},
+      "offers": {
+        "incompatible": 3
+      },
+      "original": {
+        "actions": 75,
+        "actual": 6133,
+        "clean_partial": 55,
+        "conflict_cells": 0,
+        "correct": 740,
+        "exact": 0,
+        "issued": 60,
+        "nonempty": 75,
+        "some": 60,
+        "writes": 752
+      },
+      "scores": {
+        "all_local_relations": {
+          "actions": 75,
+          "actual": 6133,
+          "clean_partial": 0,
+          "conflict_cells": 0,
+          "correct": 0,
+          "exact": 0,
+          "issued": 2,
+          "nonempty": 75,
+          "some": 0,
+          "writes": 5
+        },
+        "compatible_structure": {
+          "actions": 75,
+          "actual": 6133,
+          "clean_partial": 0,
+          "conflict_cells": 0,
+          "correct": 0,
+          "exact": 0,
+          "issued": 0,
+          "nonempty": 75,
+          "some": 0,
+          "writes": 0
+        },
+        "one_change_at_most": {
+          "actions": 75,
+          "actual": 6133,
+          "clean_partial": 0,
+          "conflict_cells": 0,
+          "correct": 0,
+          "exact": 0,
+          "issued": 0,
+          "nonempty": 75,
+          "some": 0,
+          "writes": 0
+        },
+        "same_literals": {
+          "actions": 75,
+          "actual": 6133,
+          "clean_partial": 0,
+          "conflict_cells": 0,
+          "correct": 0,
+          "exact": 0,
+          "issued": 0,
+          "nonempty": 75,
+          "some": 0,
+          "writes": 0
+        }
+      }
+    },
+    "re86": {
+      "example": {
+        "foreign_values": [
+          0,
+          9,
+          2
+        ],
+        "local_pair": [
+          1,
+          2
+        ],
+        "local_values": [
+          0,
+          9,
+          1
+        ],
+        "step": 3,
+        "structure": [
+          "SetProgram",
+          [
+            "value",
+            0
+          ],
+          [
+            "value",
+            1
+          ],
+          [
+            "value",
+            "absent"
+          ],
+          [
+            "command",
+            [
+              "command",
+              2
+            ]
+          ],
+          [
+            "click_column",
+            [
+              "column",
+              "absent"
+            ]
+          ],
+          [
+            "click_row",
+            [
+              "row",
+              "absent"
+            ]
+          ]
+        ]
+      },
+      "offers": {
+        "0": 18,
+        "1": 478,
+        "2": 157,
+        "3": 14,
+        "4": 10,
+        "5": 2
+      },
+      "original": {
+        "actions": 539,
+        "actual": 30010,
+        "clean_partial": 235,
+        "conflict_cells": 21,
+        "correct": 7912,
+        "empty": 1,
+        "empty_false": 1,
+        "exact": 75,
+        "issued": 449,
+        "nonempty": 538,
+        "some": 424,
+        "writes": 9197
+      },
+      "scores": {
+        "all_local_relations": {
+          "actions": 539,
+          "actual": 30010,
+          "clean_partial": 333,
+          "conflict_cells": 1,
+          "correct": 545,
+          "empty": 1,
+          "empty_false": 1,
+          "exact": 0,
+          "issued": 374,
+          "nonempty": 538,
+          "some": 346,
+          "writes": 588
+        },
+        "compatible_structure": {
+          "actions": 539,
+          "actual": 30010,
+          "clean_partial": 333,
+          "conflict_cells": 1,
+          "correct": 545,
+          "empty": 1,
+          "empty_false": 1,
+          "exact": 0,
+          "issued": 374,
+          "nonempty": 538,
+          "some": 346,
+          "writes": 588
+        },
+        "one_change_at_most": {
+          "actions": 539,
+          "actual": 30010,
+          "clean_partial": 326,
+          "conflict_cells": 1,
+          "correct": 426,
+          "empty": 1,
+          "empty_false": 0,
+          "exact": 0,
+          "issued": 343,
+          "nonempty": 538,
+          "some": 329,
+          "writes": 443
+        },
+        "same_literals": {
+          "actions": 539,
+          "actual": 30010,
+          "clean_partial": 17,
+          "conflict_cells": 0,
+          "correct": 17,
+          "empty": 1,
+          "empty_false": 0,
+          "exact": 0,
+          "issued": 17,
+          "nonempty": 538,
+          "some": 17,
+          "writes": 17
+        }
+      }
+    },
+    "s5i5": {
+      "example": {},
+      "offers": {
+        "2": 37,
+        "3": 156,
+        "4": 749,
+        "5": 512,
+        "6": 78,
+        "incompatible": 4
+      },
+      "original": {
+        "actions": 451,
+        "actual": 26549,
+        "clean_partial": 187,
+        "conflict_cells": 26,
+        "correct": 2947,
+        "empty": 5,
+        "empty_false": 2,
+        "exact": 2,
+        "issued": 248,
+        "nonempty": 446,
+        "some": 226,
+        "writes": 3307
+      },
+      "scores": {
+        "all_local_relations": {
+          "actions": 451,
+          "actual": 26549,
+          "clean_partial": 203,
+          "conflict_cells": 5,
+          "correct": 2174,
+          "empty": 5,
+          "empty_false": 2,
+          "exact": 0,
+          "issued": 233,
+          "nonempty": 446,
+          "some": 217,
+          "writes": 2390
+        },
+        "compatible_structure": {
+          "actions": 451,
+          "actual": 26549,
+          "clean_partial": 203,
+          "conflict_cells": 5,
+          "correct": 2174,
+          "empty": 5,
+          "empty_false": 2,
+          "exact": 0,
+          "issued": 232,
+          "nonempty": 446,
+          "some": 217,
+          "writes": 2389
+        },
+        "one_change_at_most": {
+          "actions": 451,
+          "actual": 26549,
+          "clean_partial": 0,
+          "conflict_cells": 0,
+          "correct": 0,
+          "empty": 5,
+          "empty_false": 0,
+          "exact": 0,
+          "issued": 0,
+          "nonempty": 446,
+          "some": 0,
+          "writes": 0
+        },
+        "same_literals": {
+          "actions": 451,
+          "actual": 26549,
+          "clean_partial": 0,
+          "conflict_cells": 0,
+          "correct": 0,
+          "empty": 5,
+          "empty_false": 0,
+          "exact": 0,
+          "issued": 0,
+          "nonempty": 446,
+          "some": 0,
+          "writes": 0
+        }
+      }
+    },
+    "sb26": {
+      "example": {},
+      "offers": {
+        "3": 8
+      },
+      "original": {
+        "actions": 116,
+        "actual": 4234,
+        "clean_partial": 10,
+        "conflict_cells": 0,
+        "correct": 854,
+        "exact": 42,
+        "issued": 54,
+        "nonempty": 116,
+        "some": 53,
+        "writes": 874
+      },
+      "scores": {
+        "all_local_relations": {
+          "actions": 116,
+          "actual": 4234,
+          "clean_partial": 8,
+          "conflict_cells": 0,
+          "correct": 8,
+          "exact": 0,
+          "issued": 8,
+          "nonempty": 116,
+          "some": 8,
+          "writes": 8
+        },
+        "compatible_structure": {
+          "actions": 116,
+          "actual": 4234,
+          "clean_partial": 8,
+          "conflict_cells": 0,
+          "correct": 8,
+          "exact": 0,
+          "issued": 8,
+          "nonempty": 116,
+          "some": 8,
+          "writes": 8
+        },
+        "one_change_at_most": {
+          "actions": 116,
+          "actual": 4234,
+          "clean_partial": 0,
+          "conflict_cells": 0,
+          "correct": 0,
+          "exact": 0,
+          "issued": 0,
+          "nonempty": 116,
+          "some": 0,
+          "writes": 0
+        },
+        "same_literals": {
+          "actions": 116,
+          "actual": 4234,
+          "clean_partial": 0,
+          "conflict_cells": 0,
+          "correct": 0,
+          "exact": 0,
+          "issued": 0,
+          "nonempty": 116,
+          "some": 0,
+          "writes": 0
+        }
+      }
+    },
+    "sc25": {
+      "example": {
+        "foreign_values": [
+          10,
+          5,
+          -4,
+          0,
+          3
+        ],
+        "local_pair": [
+          2,
+          3
+        ],
+        "local_values": [
+          10,
+          2,
+          -4,
+          0,
+          3
+        ],
+        "step": 4,
+        "structure": [
+          "SetProgram",
+          [
+            "value",
+            0
+          ],
+          [
+            "value",
+            1
+          ],
+          [
+            "value",
+            1
+          ],
+          [
+            "column_difference",
+            2
+          ],
+          [
+            "row_difference",
+            3
+          ],
+          [
+            "command",
+            [
+              "command",
+              4
+            ]
+          ],
+          [
+            "click_column",
+            [
+              "column",
+              "absent"
+            ]
+          ],
+          [
+            "click_row",
+            [
+              "row",
+              "absent"
+            ]
+          ],
+          [
+            "prior_command",
+            [
+              "command",
+              4
+            ]
+          ]
+        ]
+      },
+      "offers": {
+        "1": 15,
+        "2": 151,
+        "3": 47,
+        "4": 1,
+        "5": 2,
+        "6": 4
+      },
+      "original": {
+        "actions": 140,
+        "actual": 3303,
+        "clean_partial": 40,
+        "conflict_cells": 0,
+        "correct": 785,
+        "empty": 1,
+        "empty_false": 0,
+        "exact": 20,
+        "issued": 76,
+        "nonempty": 139,
+        "some": 70,
+        "writes": 898
+      },
+      "scores": {
+        "all_local_relations": {
+          "actions": 140,
+          "actual": 3303,
+          "clean_partial": 25,
+          "conflict_cells": 0,
+          "correct": 453,
+          "empty": 1,
+          "empty_false": 0,
+          "exact": 5,
+          "issued": 36,
+          "nonempty": 139,
+          "some": 35,
+          "writes": 478
+        },
+        "compatible_structure": {
+          "actions": 140,
+          "actual": 3303,
+          "clean_partial": 25,
+          "conflict_cells": 0,
+          "correct": 453,
+          "empty": 1,
+          "empty_false": 0,
+          "exact": 5,
+          "issued": 36,
+          "nonempty": 139,
+          "some": 35,
+          "writes": 478
+        },
+        "one_change_at_most": {
+          "actions": 140,
+          "actual": 3303,
+          "clean_partial": 11,
+          "conflict_cells": 0,
+          "correct": 68,
+          "empty": 1,
+          "empty_false": 0,
+          "exact": 0,
+          "issued": 12,
+          "nonempty": 139,
+          "some": 12,
+          "writes": 72
+        },
+        "same_literals": {
+          "actions": 140,
+          "actual": 3303,
+          "clean_partial": 0,
+          "conflict_cells": 0,
+          "correct": 0,
+          "empty": 1,
+          "empty_false": 0,
+          "exact": 0,
+          "issued": 0,
+          "nonempty": 139,
+          "some": 0,
+          "writes": 0
+        }
+      }
+    },
+    "sk48": {
+      "example": {
+        "foreign_values": [
+          7,
+          5,
+          0,
+          -5,
+          1
+        ],
+        "local_pair": [
+          1,
+          2
+        ],
+        "local_values": [
+          1,
+          5,
+          0,
+          -5,
+          1
+        ],
+        "step": 3,
+        "structure": [
+          "SetProgram",
+          [
+            "value",
+            0
+          ],
+          [
+            "value",
+            1
+          ],
+          [
+            "value",
+            1
+          ],
+          [
+            "column_difference",
+            2
+          ],
+          [
+            "row_difference",
+            3
+          ],
+          [
+            "command",
+            [
+              "command",
+              4
+            ]
+          ],
+          [
+            "click_column",
+            [
+              "column",
+              "absent"
+            ]
+          ],
+          [
+            "click_row",
+            [
+              "row",
+              "absent"
+            ]
+          ]
+        ]
+      },
+      "offers": {
+        "1": 166,
+        "2": 323,
+        "3": 170,
+        "4": 29,
+        "5": 1,
+        "incompatible": 2
+      },
+      "original": {
+        "actions": 255,
+        "actual": 21592,
+        "clean_partial": 58,
+        "conflict_cells": 21,
+        "correct": 3911,
+        "exact": 0,
+        "issued": 96,
+        "nonempty": 255,
+        "some": 85,
+        "writes": 4808
+      },
+      "scores": {
+        "all_local_relations": {
+          "actions": 255,
+          "actual": 21592,
+          "clean_partial": 69,
+          "conflict_cells": 5,
+          "correct": 3443,
+          "exact": 0,
+          "issued": 92,
+          "nonempty": 255,
+          "some": 85,
+          "writes": 3854
+        },
+        "compatible_structure": {
+          "actions": 255,
+          "actual": 21592,
+          "clean_partial": 69,
+          "conflict_cells": 5,
+          "correct": 3439,
+          "exact": 0,
+          "issued": 92,
+          "nonempty": 255,
+          "some": 85,
+          "writes": 3850
+        },
+        "one_change_at_most": {
+          "actions": 255,
+          "actual": 21592,
+          "clean_partial": 69,
+          "conflict_cells": 0,
+          "correct": 862,
+          "exact": 0,
+          "issued": 73,
+          "nonempty": 255,
+          "some": 72,
+          "writes": 938
+        },
+        "same_literals": {
+          "actions": 255,
+          "actual": 21592,
+          "clean_partial": 0,
+          "conflict_cells": 0,
+          "correct": 0,
+          "exact": 0,
+          "issued": 0,
+          "nonempty": 255,
+          "some": 0,
+          "writes": 0
+        }
+      }
+    },
+    "sp80": {
+      "example": {
+        "foreign_values": [
+          9,
+          11,
+          6
+        ],
+        "local_pair": [
+          14,
+          17
+        ],
+        "local_values": [
+          9,
+          8,
+          6
+        ],
+        "step": 20,
+        "structure": [
+          "SetProgram",
+          [
+            "value",
+            0
+          ],
+          [
+            "value",
+            1
+          ],
+          [
+            "value",
+            "absent"
+          ],
+          [
+            "command",
+            [
+              "click",
+              2
+            ]
+          ]
+        ]
+      },
+      "offers": {
+        "1": 63,
+        "2": 19,
+        "3": 3,
+        "4": 1
+      },
+      "original": {
+        "actions": 132,
+        "actual": 7492,
+        "clean_partial": 44,
+        "conflict_cells": 0,
+        "correct": 3574,
+        "exact": 14,
+        "issued": 83,
+        "nonempty": 132,
+        "some": 73,
+        "writes": 3925
+      },
+      "scores": {
+        "all_local_relations": {
+          "actions": 132,
+          "actual": 7492,
+          "clean_partial": 27,
+          "conflict_cells": 0,
+          "correct": 2959,
+          "exact": 11,
+          "issued": 44,
+          "nonempty": 132,
+          "some": 43,
+          "writes": 3031
+        },
+        "compatible_structure": {
+          "actions": 132,
+          "actual": 7492,
+          "clean_partial": 27,
+          "conflict_cells": 0,
+          "correct": 2959,
+          "exact": 11,
+          "issued": 44,
+          "nonempty": 132,
+          "some": 43,
+          "writes": 3031
+        },
+        "one_change_at_most": {
+          "actions": 132,
+          "actual": 7492,
+          "clean_partial": 36,
+          "conflict_cells": 0,
+          "correct": 2266,
+          "exact": 4,
+          "issued": 43,
+          "nonempty": 132,
+          "some": 43,
+          "writes": 2302
+        },
+        "same_literals": {
+          "actions": 132,
+          "actual": 7492,
+          "clean_partial": 0,
+          "conflict_cells": 0,
+          "correct": 0,
+          "exact": 0,
+          "issued": 0,
+          "nonempty": 132,
+          "some": 0,
+          "writes": 0
+        }
+      }
+    },
+    "su15": {
+      "example": {},
+      "offers": {
+        "2": 15,
+        "3": 5,
+        "incompatible": 2
+      },
+      "original": {
+        "actions": 81,
+        "actual": 4087,
+        "clean_partial": 14,
+        "conflict_cells": 0,
+        "correct": 235,
+        "exact": 0,
+        "issued": 27,
+        "nonempty": 81,
+        "some": 22,
+        "writes": 348
+      },
+      "scores": {
+        "all_local_relations": {
+          "actions": 81,
+          "actual": 4087,
+          "clean_partial": 13,
+          "conflict_cells": 0,
+          "correct": 160,
+          "exact": 0,
+          "issued": 15,
+          "nonempty": 81,
+          "some": 15,
+          "writes": 168
+        },
+        "compatible_structure": {
+          "actions": 81,
+          "actual": 4087,
+          "clean_partial": 14,
+          "conflict_cells": 0,
+          "correct": 155,
+          "exact": 0,
+          "issued": 15,
+          "nonempty": 81,
+          "some": 15,
+          "writes": 156
+        },
+        "one_change_at_most": {
+          "actions": 81,
+          "actual": 4087,
+          "clean_partial": 0,
+          "conflict_cells": 0,
+          "correct": 0,
+          "exact": 0,
+          "issued": 0,
+          "nonempty": 81,
+          "some": 0,
+          "writes": 0
+        },
+        "same_literals": {
+          "actions": 81,
+          "actual": 4087,
+          "clean_partial": 0,
+          "conflict_cells": 0,
+          "correct": 0,
+          "exact": 0,
+          "issued": 0,
+          "nonempty": 81,
+          "some": 0,
+          "writes": 0
+        }
+      }
+    },
+    "tn36": {
+      "example": {},
+      "offers": {
+        "2": 4
+      },
+      "original": {
+        "actions": 118,
+        "actual": 476,
+        "clean_partial": 49,
+        "conflict_cells": 0,
+        "correct": 216,
+        "empty": 2,
+        "empty_false": 0,
+        "exact": 23,
+        "issued": 72,
+        "nonempty": 116,
+        "some": 72,
+        "writes": 216
+      },
+      "scores": {
+        "all_local_relations": {
+          "actions": 118,
+          "actual": 476,
+          "clean_partial": 3,
+          "conflict_cells": 0,
+          "correct": 3,
+          "empty": 2,
+          "empty_false": 0,
+          "exact": 0,
+          "issued": 3,
+          "nonempty": 116,
+          "some": 3,
+          "writes": 3
+        },
+        "compatible_structure": {
+          "actions": 118,
+          "actual": 476,
+          "clean_partial": 3,
+          "conflict_cells": 0,
+          "correct": 3,
+          "empty": 2,
+          "empty_false": 0,
+          "exact": 0,
+          "issued": 3,
+          "nonempty": 116,
+          "some": 3,
+          "writes": 3
+        },
+        "one_change_at_most": {
+          "actions": 118,
+          "actual": 476,
+          "clean_partial": 0,
+          "conflict_cells": 0,
+          "correct": 0,
+          "empty": 2,
+          "empty_false": 0,
+          "exact": 0,
+          "issued": 0,
+          "nonempty": 116,
+          "some": 0,
+          "writes": 0
+        },
+        "same_literals": {
+          "actions": 118,
+          "actual": 476,
+          "clean_partial": 0,
+          "conflict_cells": 0,
+          "correct": 0,
+          "empty": 2,
+          "empty_false": 0,
+          "exact": 0,
+          "issued": 0,
+          "nonempty": 116,
+          "some": 0,
+          "writes": 0
+        }
+      }
+    },
+    "tr87": {
+      "example": {
+        "foreign_values": [
+          0,
+          5,
+          4
+        ],
+        "local_pair": [
+          3,
+          6
+        ],
+        "local_values": [
+          0,
+          3,
+          4
+        ],
+        "step": 10,
+        "structure": [
+          "SetProgram",
+          [
+            "value",
+            0
+          ],
+          [
+            "value",
+            1
+          ],
+          [
+            "value",
+            "absent"
+          ],
+          [
+            "command",
+            [
+              "command",
+              2
+            ]
+          ],
+          [
+            "click_column",
+            [
+              "column",
+              "absent"
+            ]
+          ],
+          [
+            "click_row",
+            [
+              "row",
+              "absent"
+            ]
+          ]
+        ]
+      },
+      "offers": {
+        "1": 42,
+        "2": 2,
+        "4": 1
+      },
+      "original": {
+        "actions": 113,
+        "actual": 2230,
+        "clean_partial": 24,
+        "conflict_cells": 0,
+        "correct": 691,
+        "exact": 5,
+        "issued": 32,
+        "nonempty": 113,
+        "some": 30,
+        "writes": 697
+      },
+      "scores": {
+        "all_local_relations": {
+          "actions": 113,
+          "actual": 2230,
+          "clean_partial": 24,
+          "conflict_cells": 0,
+          "correct": 645,
+          "exact": 4,
+          "issued": 30,
+          "nonempty": 113,
+          "some": 29,
+          "writes": 647
+        },
+        "compatible_structure": {
+          "actions": 113,
+          "actual": 2230,
+          "clean_partial": 24,
+          "conflict_cells": 0,
+          "correct": 645,
+          "exact": 4,
+          "issued": 30,
+          "nonempty": 113,
+          "some": 29,
+          "writes": 647
+        },
+        "one_change_at_most": {
+          "actions": 113,
+          "actual": 2230,
+          "clean_partial": 24,
+          "conflict_cells": 0,
+          "correct": 644,
+          "exact": 4,
+          "issued": 28,
+          "nonempty": 113,
+          "some": 28,
+          "writes": 644
+        },
+        "same_literals": {
+          "actions": 113,
+          "actual": 2230,
+          "clean_partial": 0,
+          "conflict_cells": 0,
+          "correct": 0,
+          "exact": 0,
+          "issued": 0,
+          "nonempty": 113,
+          "some": 0,
+          "writes": 0
+        }
+      }
+    },
+    "tu93": {
+      "example": {
+        "foreign_values": [
+          10,
+          9,
+          -6,
+          0,
+          4
+        ],
+        "local_pair": [
+          21,
+          24
+        ],
+        "local_values": [
+          0,
+          9,
+          -6,
+          0,
+          4
+        ],
+        "step": 27,
+        "structure": [
+          "SetProgram",
+          [
+            "value",
+            0
+          ],
+          [
+            "value",
+            1
+          ],
+          [
+            "value",
+            1
+          ],
+          [
+            "column_difference",
+            2
+          ],
+          [
+            "row_difference",
+            3
+          ],
+          [
+            "command",
+            [
+              "command",
+              4
+            ]
+          ],
+          [
+            "click_column",
+            [
+              "column",
+              "absent"
+            ]
+          ],
+          [
+            "click_row",
+            [
+              "row",
+              "absent"
+            ]
+          ],
+          [
+            "prior_command",
+            [
+              "command",
+              4
+            ]
+          ]
+        ]
+      },
+      "offers": {
+        "1": 88,
+        "2": 452,
+        "3": 60,
+        "4": 43,
+        "5": 17
+      },
+      "original": {
+        "actions": 178,
+        "actual": 8592,
+        "clean_partial": 98,
+        "conflict_cells": 33,
+        "correct": 3285,
+        "exact": 0,
+        "issued": 154,
+        "nonempty": 178,
+        "some": 154,
+        "writes": 3755
+      },
+      "scores": {
+        "all_local_relations": {
+          "actions": 178,
+          "actual": 8592,
+          "clean_partial": 128,
+          "conflict_cells": 4,
+          "correct": 2830,
+          "exact": 0,
+          "issued": 154,
+          "nonempty": 178,
+          "some": 154,
+          "writes": 2962
+        },
+        "compatible_structure": {
+          "actions": 178,
+          "actual": 8592,
+          "clean_partial": 128,
+          "conflict_cells": 4,
+          "correct": 2830,
+          "exact": 0,
+          "issued": 154,
+          "nonempty": 178,
+          "some": 154,
+          "writes": 2962
+        },
+        "one_change_at_most": {
+          "actions": 178,
+          "actual": 8592,
+          "clean_partial": 62,
+          "conflict_cells": 0,
+          "correct": 543,
+          "exact": 0,
+          "issued": 70,
+          "nonempty": 178,
+          "some": 69,
+          "writes": 583
+        },
+        "same_literals": {
+          "actions": 178,
+          "actual": 8592,
+          "clean_partial": 0,
+          "conflict_cells": 0,
+          "correct": 0,
+          "exact": 0,
+          "issued": 0,
+          "nonempty": 178,
+          "some": 0,
+          "writes": 0
+        }
+      }
+    },
+    "vc33": {
+      "example": {},
+      "offers": {
+        "2": 4,
+        "3": 75,
+        "4": 100,
+        "5": 22,
+        "6": 1
+      },
+      "original": {
+        "actions": 160,
+        "actual": 15818,
+        "clean_partial": 43,
+        "conflict_cells": 3,
+        "correct": 1346,
+        "exact": 0,
+        "issued": 65,
+        "nonempty": 160,
+        "some": 54,
+        "writes": 1682
+      },
+      "scores": {
+        "all_local_relations": {
+          "actions": 160,
+          "actual": 15818,
+          "clean_partial": 45,
+          "conflict_cells": 0,
+          "correct": 921,
+          "exact": 0,
+          "issued": 52,
+          "nonempty": 160,
+          "some": 47,
+          "writes": 1044
+        },
+        "compatible_structure": {
+          "actions": 160,
+          "actual": 15818,
+          "clean_partial": 45,
+          "conflict_cells": 0,
+          "correct": 921,
+          "exact": 0,
+          "issued": 52,
+          "nonempty": 160,
+          "some": 47,
+          "writes": 1044
+        },
+        "one_change_at_most": {
+          "actions": 160,
+          "actual": 15818,
+          "clean_partial": 0,
+          "conflict_cells": 0,
+          "correct": 0,
+          "exact": 0,
+          "issued": 0,
+          "nonempty": 160,
+          "some": 0,
+          "writes": 0
+        },
+        "same_literals": {
+          "actions": 160,
+          "actual": 15818,
+          "clean_partial": 0,
+          "conflict_cells": 0,
+          "correct": 0,
+          "exact": 0,
+          "issued": 0,
+          "nonempty": 160,
+          "some": 0,
+          "writes": 0
+        }
+      }
+    },
+    "wa30": {
+      "example": {
+        "foreign_values": [
+          0,
+          9,
+          1
+        ],
+        "local_pair": [
+          1,
+          2
+        ],
+        "local_values": [
+          0,
+          1,
+          1
+        ],
+        "step": 4,
+        "structure": [
+          "SetProgram",
+          [
+            "value",
+            0
+          ],
+          [
+            "value",
+            1
+          ],
+          [
+            "value",
+            "absent"
+          ],
+          [
+            "command",
+            [
+              "command",
+              2
+            ]
+          ],
+          [
+            "click_column",
+            [
+              "column",
+              "absent"
+            ]
+          ],
+          [
+            "click_row",
+            [
+              "row",
+              "absent"
+            ]
+          ]
+        ]
+      },
+      "offers": {
+        "0": 1,
+        "1": 723,
+        "2": 808,
+        "3": 288,
+        "4": 80,
+        "5": 16,
+        "incompatible": 4
+      },
+      "original": {
+        "actions": 640,
+        "actual": 50413,
+        "clean_partial": 246,
+        "conflict_cells": 627,
+        "correct": 20462,
+        "exact": 19,
+        "issued": 565,
+        "nonempty": 640,
+        "some": 524,
+        "writes": 27710
+      },
+      "scores": {
+        "all_local_relations": {
+          "actions": 640,
+          "actual": 50413,
+          "clean_partial": 358,
+          "conflict_cells": 59,
+          "correct": 14484,
+          "exact": 7,
+          "issued": 519,
+          "nonempty": 640,
+          "some": 485,
+          "writes": 16909
+        },
+        "compatible_structure": {
+          "actions": 640,
+          "actual": 50413,
+          "clean_partial": 359,
+          "conflict_cells": 47,
+          "correct": 14496,
+          "exact": 7,
+          "issued": 519,
+          "nonempty": 640,
+          "some": 485,
+          "writes": 16917
+        },
+        "one_change_at_most": {
+          "actions": 640,
+          "actual": 50413,
+          "clean_partial": 318,
+          "conflict_cells": 0,
+          "correct": 5641,
+          "exact": 0,
+          "issued": 369,
+          "nonempty": 640,
+          "some": 342,
+          "writes": 6168
+        },
+        "same_literals": {
+          "actions": 640,
+          "actual": 50413,
+          "clean_partial": 0,
+          "conflict_cells": 0,
+          "correct": 0,
+          "exact": 0,
+          "issued": 1,
+          "nonempty": 640,
+          "some": 0,
+          "writes": 12
+        }
+      }
+    }
+  },
+  "offers": {
+    "0": 181,
+    "1": 3399,
+    "2": 4733,
+    "3": 5801,
+    "4": 3006,
+    "5": 1268,
+    "6": 246,
+    "7": 11,
+    "incompatible": 196
+  },
+  "totals": {
+    "all_local_relations": {
+      "actions": 7248,
+      "actual": 773250,
+      "clean_partial": 2923,
+      "conflict_cells": 337,
+      "correct": 71856,
+      "empty": 27,
+      "empty_false": 3,
+      "exact": 145,
+      "issued": 3871,
+      "nonempty": 7221,
+      "some": 3632,
+      "writes": 82105
+    },
+    "compatible_structure": {
+      "actions": 7248,
+      "actual": 773250,
+      "clean_partial": 2923,
+      "conflict_cells": 325,
+      "correct": 71498,
+      "empty": 27,
+      "empty_false": 3,
+      "exact": 145,
+      "issued": 3846,
+      "nonempty": 7221,
+      "some": 3612,
+      "writes": 81260
+    },
+    "one_change_at_most": {
+      "actions": 7248,
+      "actual": 773250,
+      "clean_partial": 1803,
+      "conflict_cells": 9,
+      "correct": 27330,
+      "empty": 27,
+      "empty_false": 0,
+      "exact": 12,
+      "issued": 2051,
+      "nonempty": 7221,
+      "some": 1952,
+      "writes": 29714
+    },
+    "same_literals": {
+      "actions": 7248,
+      "actual": 773250,
+      "clean_partial": 148,
+      "conflict_cells": 0,
+      "correct": 1380,
+      "empty": 27,
+      "empty_false": 0,
+      "exact": 0,
+      "issued": 161,
+      "nonempty": 7221,
+      "some": 156,
+      "writes": 1474
+    }
+  }
+}
