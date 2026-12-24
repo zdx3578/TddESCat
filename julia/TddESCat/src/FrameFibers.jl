@@ -9,8 +9,12 @@ end
 mutable struct FrameFibers
     contexts::Dict{UInt128,SiteEvidence}
     reads::Set{String}
+    predecessor_counts::Dict{String,Int}
 end
-FrameFibers()=FrameFibers(Dict{UInt128,SiteEvidence}(),Set{String}())
+FrameFibers()=FrameFibers(Dict{UInt128,SiteEvidence}(),Set{String}(),Dict{String,Int}())
+
+# A missing predecessor is not an observed empty change.
+previous_count(memory)=isnothing(memory.previous) ? -1 : length(memory.previous.endpoint)
 
 # Collision-free base-257 encoding of the local public 3 x 3 readings.
 # No direction of movement, color role, or object partition is prescribed.
@@ -27,6 +31,10 @@ end
 function learn_sites!(memory,change,frame)
     fibers=get!(FrameFibers,memory.fibers,change.command)
     push!(fibers.reads,change.before,change.event)
+    if !isnothing(memory.previous)
+        push!(fibers.reads,memory.previous.before,memory.previous.event)
+    end
+    fibers.predecessor_counts[change.event]=previous_count(memory)
     result=copy(frame)
     for (column,row,prior,observed) in change.endpoint
         result[row+1,column+1]==prior || error("invalid preimage")
@@ -47,16 +55,25 @@ end
 
 function complete_endpoint!(output,confirmed,reads,memory,command,frame,expects_empty,contested)
     first(command)==7 && return (expects_empty,0,false)
+    fibers=get(memory.fibers,command,nothing)
+    isnothing(fibers) && return (expects_empty,0,false)
+    union!(reads,fibers.reads)
+    if !isnothing(memory.previous)
+        push!(reads,memory.previous.before,memory.previous.event)
+    end
     exact=get(memory.alternatives,String(copy(vec(frame))),nothing)
     if !isnothing(exact) && haskey(exact,command)
         sources=exact[command]
-        for source in sources
-            push!(reads,source.before,source.event)
-        end
-        # Whole-frame recurrence outranks a partial prediction only when
-        # every prior observation agrees on the complete endpoint.
-        endpoint=first(sources).endpoint
-        if all(source->source.endpoint==endpoint,sources)
+        # Exact temporal supports take precedence. Eliminate this one
+        # distinction only after distinct actual bindings agree. A known
+        # disagreement stays local to that screen, command and count.
+        count_before=previous_count(memory)
+        prior_counts=[fibers.predecessor_counts[source.event] for source in sources]
+        matching=findall(==(count_before),prior_counts)
+        supports=isempty(matching) ? sources : sources[matching]
+        can_bind=!isempty(matching) || length(unique(prior_counts))>1
+        endpoint=first(supports).endpoint
+        if can_bind && all(source->source.endpoint==endpoint,supports)
             filter!(entry->first(entry)!=0,output)
             append!(output,((0,edit...) for edit in endpoint))
             intersection=Set(output)
@@ -64,9 +81,6 @@ function complete_endpoint!(output,confirmed,reads,memory,command,frame,expects_
             return (isempty(endpoint),0,true)
         end
     end
-    fibers=get(memory.fibers,command,nothing)
-    isnothing(fibers) && return (expects_empty,0,false)
-    union!(reads,fibers.reads)
     present=Set((entry[2],entry[3]) for entry in output if first(entry)==0)
     added=0
     for column in axes(frame,2),row in axes(frame,1)

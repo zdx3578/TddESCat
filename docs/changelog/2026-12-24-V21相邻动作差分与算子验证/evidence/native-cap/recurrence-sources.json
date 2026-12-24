@@ -1,0 +1,1719 @@
+{
+  "counts": {
+    "pairs": 3308,
+    "different": 34,
+    "same_menu": 34,
+    "both_have_previous": 33,
+    "different_prior_command": 22,
+    "different_prior_changed": 33,
+    "different_prior_windows": 9
+  },
+  "disagreements": [
+    {
+      "capture": "cd82-fb555c5d.jsonl.gz",
+      "command": [
+        3,
+        -1,
+        -1
+      ],
+      "earlier": {
+        "step": 180,
+        "prior": {
+          "command": [
+            5,
+            -1,
+            -1
+          ],
+          "changed": 1,
+          "windows": 15
+        },
+        "menu": [
+          1,
+          2,
+          3,
+          4,
+          5,
+          6
+        ],
+        "changed": 0,
+        "windows": 1
+      },
+      "later": {
+        "step": 181,
+        "prior": {
+          "command": [
+            3,
+            -1,
+            -1
+          ],
+          "changed": 0,
+          "windows": 1
+        },
+        "menu": [
+          1,
+          2,
+          3,
+          4,
+          5,
+          6
+        ],
+        "changed": 1,
+        "windows": 1
+      }
+    },
+    {
+      "capture": "cn04-65d47d14.jsonl.gz",
+      "command": [
+        3,
+        -1,
+        -1
+      ],
+      "earlier": {
+        "step": 74,
+        "prior": {
+          "command": [
+            2,
+            -1,
+            -1
+          ],
+          "changed": 199,
+          "windows": 1
+        },
+        "menu": [
+          1,
+          2,
+          3,
+          4,
+          5,
+          6
+        ],
+        "changed": 144,
+        "windows": 1
+      },
+      "later": {
+        "step": 78,
+        "prior": {
+          "command": [
+            2,
+            -1,
+            -1
+          ],
+          "changed": 198,
+          "windows": 1
+        },
+        "menu": [
+          1,
+          2,
+          3,
+          4,
+          5,
+          6
+        ],
+        "changed": 145,
+        "windows": 1
+      }
+    },
+    {
+      "capture": "cn04-65d47d14.jsonl.gz",
+      "command": [
+        5,
+        -1,
+        -1
+      ],
+      "earlier": {
+        "step": 82,
+        "prior": {
+          "command": [
+            6,
+            14,
+            11
+          ],
+          "changed": 135,
+          "windows": 1
+        },
+        "menu": [
+          1,
+          2,
+          3,
+          4,
+          5,
+          6
+        ],
+        "changed": 0,
+        "windows": 1
+      },
+      "later": {
+        "step": 83,
+        "prior": {
+          "command": [
+            5,
+            -1,
+            -1
+          ],
+          "changed": 0,
+          "windows": 1
+        },
+        "menu": [
+          1,
+          2,
+          3,
+          4,
+          5,
+          6
+        ],
+        "changed": 1,
+        "windows": 1
+      }
+    },
+    {
+      "capture": "cn04-65d47d14.jsonl.gz",
+      "command": [
+        1,
+        -1,
+        -1
+      ],
+      "earlier": {
+        "step": 88,
+        "prior": {
+          "command": [
+            4,
+            -1,
+            -1
+          ],
+          "changed": 145,
+          "windows": 1
+        },
+        "menu": [
+          1,
+          2,
+          3,
+          4,
+          5,
+          6
+        ],
+        "changed": 198,
+        "windows": 1
+      },
+      "later": {
+        "step": 92,
+        "prior": {
+          "command": [
+            4,
+            -1,
+            -1
+          ],
+          "changed": 144,
+          "windows": 1
+        },
+        "menu": [
+          1,
+          2,
+          3,
+          4,
+          5,
+          6
+        ],
+        "changed": 199,
+        "windows": 1
+      }
+    },
+    {
+      "capture": "g50t-5849a774.jsonl.gz",
+      "command": [
+        3,
+        -1,
+        -1
+      ],
+      "earlier": {
+        "step": 35,
+        "prior": {
+          "command": [
+            2,
+            -1,
+            -1
+          ],
+          "changed": 49,
+          "windows": 7
+        },
+        "menu": [
+          1,
+          2,
+          3,
+          4,
+          5
+        ],
+        "changed": 0,
+        "windows": 1
+      },
+      "later": {
+        "step": 36,
+        "prior": {
+          "command": [
+            3,
+            -1,
+            -1
+          ],
+          "changed": 0,
+          "windows": 1
+        },
+        "menu": [
+          1,
+          2,
+          3,
+          4,
+          5
+        ],
+        "changed": 1,
+        "windows": 1
+      }
+    },
+    {
+      "capture": "g50t-5849a774.jsonl.gz",
+      "command": [
+        3,
+        -1,
+        -1
+      ],
+      "earlier": {
+        "step": 75,
+        "prior": {
+          "command": [
+            5,
+            -1,
+            -1
+          ],
+          "changed": 72,
+          "windows": 17
+        },
+        "menu": [
+          1,
+          2,
+          3,
+          4,
+          5
+        ],
+        "changed": 0,
+        "windows": 1
+      },
+      "later": {
+        "step": 76,
+        "prior": {
+          "command": [
+            3,
+            -1,
+            -1
+          ],
+          "changed": 0,
+          "windows": 1
+        },
+        "menu": [
+          1,
+          2,
+          3,
+          4,
+          5
+        ],
+        "changed": 1,
+        "windows": 1
+      }
+    },
+    {
+      "capture": "g50t-5849a774.jsonl.gz",
+      "command": [
+        3,
+        -1,
+        -1
+      ],
+      "earlier": {
+        "step": 99,
+        "prior": {
+          "command": [
+            5,
+            -1,
+            -1
+          ],
+          "changed": 72,
+          "windows": 17
+        },
+        "menu": [
+          1,
+          2,
+          3,
+          4,
+          5
+        ],
+        "changed": 0,
+        "windows": 1
+      },
+      "later": {
+        "step": 100,
+        "prior": {
+          "command": [
+            3,
+            -1,
+            -1
+          ],
+          "changed": 0,
+          "windows": 1
+        },
+        "menu": [
+          1,
+          2,
+          3,
+          4,
+          5
+        ],
+        "changed": 1,
+        "windows": 1
+      }
+    },
+    {
+      "capture": "g50t-5849a774.jsonl.gz",
+      "command": [
+        2,
+        -1,
+        -1
+      ],
+      "earlier": {
+        "step": 125,
+        "prior": {
+          "command": [
+            4,
+            -1,
+            -1
+          ],
+          "changed": 49,
+          "windows": 7
+        },
+        "menu": [
+          1,
+          2,
+          3,
+          4,
+          5
+        ],
+        "changed": 0,
+        "windows": 1
+      },
+      "later": {
+        "step": 126,
+        "prior": {
+          "command": [
+            2,
+            -1,
+            -1
+          ],
+          "changed": 0,
+          "windows": 1
+        },
+        "menu": [
+          1,
+          2,
+          3,
+          4,
+          5
+        ],
+        "changed": 1,
+        "windows": 1
+      }
+    },
+    {
+      "capture": "g50t-5849a774.jsonl.gz",
+      "command": [
+        3,
+        -1,
+        -1
+      ],
+      "earlier": {
+        "step": 155,
+        "prior": {
+          "command": [
+            4,
+            -1,
+            -1
+          ],
+          "changed": 1,
+          "windows": 1
+        },
+        "menu": [
+          1,
+          2,
+          3,
+          4,
+          5
+        ],
+        "changed": 0,
+        "windows": 1
+      },
+      "later": {
+        "step": 156,
+        "prior": {
+          "command": [
+            3,
+            -1,
+            -1
+          ],
+          "changed": 0,
+          "windows": 1
+        },
+        "menu": [
+          1,
+          2,
+          3,
+          4,
+          5
+        ],
+        "changed": 1,
+        "windows": 1
+      }
+    },
+    {
+      "capture": "g50t-5849a774.jsonl.gz",
+      "command": [
+        1,
+        -1,
+        -1
+      ],
+      "earlier": {
+        "step": 201,
+        "prior": {
+          "command": [
+            5,
+            -1,
+            -1
+          ],
+          "changed": 72,
+          "windows": 13
+        },
+        "menu": [
+          1,
+          2,
+          3,
+          4,
+          5
+        ],
+        "changed": 0,
+        "windows": 1
+      },
+      "later": {
+        "step": 202,
+        "prior": {
+          "command": [
+            1,
+            -1,
+            -1
+          ],
+          "changed": 0,
+          "windows": 1
+        },
+        "menu": [
+          1,
+          2,
+          3,
+          4,
+          5
+        ],
+        "changed": 1,
+        "windows": 1
+      }
+    },
+    {
+      "capture": "g50t-5849a774.jsonl.gz",
+      "command": [
+        1,
+        -1,
+        -1
+      ],
+      "earlier": {
+        "step": 227,
+        "prior": {
+          "command": [
+            5,
+            -1,
+            -1
+          ],
+          "changed": 72,
+          "windows": 13
+        },
+        "menu": [
+          1,
+          2,
+          3,
+          4,
+          5
+        ],
+        "changed": 0,
+        "windows": 1
+      },
+      "later": {
+        "step": 228,
+        "prior": {
+          "command": [
+            1,
+            -1,
+            -1
+          ],
+          "changed": 0,
+          "windows": 1
+        },
+        "menu": [
+          1,
+          2,
+          3,
+          4,
+          5
+        ],
+        "changed": 1,
+        "windows": 1
+      }
+    },
+    {
+      "capture": "g50t-5849a774.jsonl.gz",
+      "command": [
+        3,
+        -1,
+        -1
+      ],
+      "earlier": {
+        "step": 245,
+        "prior": {
+          "command": [
+            2,
+            -1,
+            -1
+          ],
+          "changed": 49,
+          "windows": 7
+        },
+        "menu": [
+          1,
+          2,
+          3,
+          4,
+          5
+        ],
+        "changed": 0,
+        "windows": 1
+      },
+      "later": {
+        "step": 246,
+        "prior": {
+          "command": [
+            3,
+            -1,
+            -1
+          ],
+          "changed": 0,
+          "windows": 1
+        },
+        "menu": [
+          1,
+          2,
+          3,
+          4,
+          5
+        ],
+        "changed": 1,
+        "windows": 1
+      }
+    },
+    {
+      "capture": "g50t-5849a774.jsonl.gz",
+      "command": [
+        3,
+        -1,
+        -1
+      ],
+      "earlier": {
+        "step": 255,
+        "prior": {
+          "command": [
+            1,
+            -1,
+            -1
+          ],
+          "changed": 1,
+          "windows": 1
+        },
+        "menu": [
+          1,
+          2,
+          3,
+          4,
+          5
+        ],
+        "changed": 0,
+        "windows": 1
+      },
+      "later": {
+        "step": 256,
+        "prior": {
+          "command": [
+            3,
+            -1,
+            -1
+          ],
+          "changed": 0,
+          "windows": 1
+        },
+        "menu": [
+          1,
+          2,
+          3,
+          4,
+          5
+        ],
+        "changed": 1,
+        "windows": 1
+      }
+    },
+    {
+      "capture": "g50t-5849a774.jsonl.gz",
+      "command": [
+        1,
+        -1,
+        -1
+      ],
+      "earlier": {
+        "step": 261,
+        "prior": null,
+        "menu": [
+          1,
+          2,
+          3,
+          4,
+          5
+        ],
+        "changed": 0,
+        "windows": 1
+      },
+      "later": {
+        "step": 262,
+        "prior": {
+          "command": [
+            1,
+            -1,
+            -1
+          ],
+          "changed": 0,
+          "windows": 1
+        },
+        "menu": [
+          1,
+          2,
+          3,
+          4,
+          5
+        ],
+        "changed": 1,
+        "windows": 1
+      }
+    },
+    {
+      "capture": "g50t-5849a774.jsonl.gz",
+      "command": [
+        1,
+        -1,
+        -1
+      ],
+      "earlier": {
+        "step": 275,
+        "prior": {
+          "command": [
+            5,
+            -1,
+            -1
+          ],
+          "changed": 96,
+          "windows": 9
+        },
+        "menu": [
+          1,
+          2,
+          3,
+          4,
+          5
+        ],
+        "changed": 0,
+        "windows": 1
+      },
+      "later": {
+        "step": 276,
+        "prior": {
+          "command": [
+            1,
+            -1,
+            -1
+          ],
+          "changed": 0,
+          "windows": 1
+        },
+        "menu": [
+          1,
+          2,
+          3,
+          4,
+          5
+        ],
+        "changed": 1,
+        "windows": 1
+      }
+    },
+    {
+      "capture": "g50t-5849a774.jsonl.gz",
+      "command": [
+        4,
+        -1,
+        -1
+      ],
+      "earlier": {
+        "step": 295,
+        "prior": {
+          "command": [
+            3,
+            -1,
+            -1
+          ],
+          "changed": 1,
+          "windows": 1
+        },
+        "menu": [
+          1,
+          2,
+          3,
+          4,
+          5
+        ],
+        "changed": 0,
+        "windows": 1
+      },
+      "later": {
+        "step": 296,
+        "prior": {
+          "command": [
+            4,
+            -1,
+            -1
+          ],
+          "changed": 0,
+          "windows": 1
+        },
+        "menu": [
+          1,
+          2,
+          3,
+          4,
+          5
+        ],
+        "changed": 1,
+        "windows": 1
+      }
+    },
+    {
+      "capture": "ka59-9f096b4a.jsonl.gz",
+      "command": [
+        2,
+        -1,
+        -1
+      ],
+      "earlier": {
+        "step": 235,
+        "prior": {
+          "command": [
+            4,
+            -1,
+            -1
+          ],
+          "changed": 19,
+          "windows": 1
+        },
+        "menu": [
+          1,
+          2,
+          3,
+          4,
+          6
+        ],
+        "changed": 0,
+        "windows": 1
+      },
+      "later": {
+        "step": 236,
+        "prior": {
+          "command": [
+            2,
+            -1,
+            -1
+          ],
+          "changed": 0,
+          "windows": 1
+        },
+        "menu": [
+          1,
+          2,
+          3,
+          4,
+          6
+        ],
+        "changed": 1,
+        "windows": 1
+      }
+    },
+    {
+      "capture": "m0r0-dadda488.jsonl.gz",
+      "command": [
+        5,
+        -1,
+        -1
+      ],
+      "earlier": {
+        "step": 92,
+        "prior": {
+          "command": [
+            2,
+            -1,
+            -1
+          ],
+          "changed": 102,
+          "windows": 1
+        },
+        "menu": [
+          1,
+          2,
+          3,
+          4,
+          5,
+          6
+        ],
+        "changed": 0,
+        "windows": 1
+      },
+      "later": {
+        "step": 93,
+        "prior": {
+          "command": [
+            5,
+            -1,
+            -1
+          ],
+          "changed": 0,
+          "windows": 1
+        },
+        "menu": [
+          1,
+          2,
+          3,
+          4,
+          5,
+          6
+        ],
+        "changed": 2,
+        "windows": 1
+      }
+    },
+    {
+      "capture": "m0r0-dadda488.jsonl.gz",
+      "command": [
+        5,
+        -1,
+        -1
+      ],
+      "earlier": {
+        "step": 122,
+        "prior": {
+          "command": [
+            3,
+            -1,
+            -1
+          ],
+          "changed": 102,
+          "windows": 1
+        },
+        "menu": [
+          1,
+          2,
+          3,
+          4,
+          5,
+          6
+        ],
+        "changed": 0,
+        "windows": 1
+      },
+      "later": {
+        "step": 124,
+        "prior": {
+          "command": [
+            6,
+            0,
+            1
+          ],
+          "changed": 0,
+          "windows": 1
+        },
+        "menu": [
+          1,
+          2,
+          3,
+          4,
+          5,
+          6
+        ],
+        "changed": 2,
+        "windows": 1
+      }
+    },
+    {
+      "capture": "sk48-41055498.jsonl.gz",
+      "command": [
+        2,
+        -1,
+        -1
+      ],
+      "earlier": {
+        "step": 204,
+        "prior": {
+          "command": [
+            4,
+            -1,
+            -1
+          ],
+          "changed": 13,
+          "windows": 2
+        },
+        "menu": [
+          1,
+          2,
+          3,
+          4,
+          6,
+          7
+        ],
+        "changed": 96,
+        "windows": 2
+      },
+      "later": {
+        "step": 207,
+        "prior": {
+          "command": [
+            1,
+            -1,
+            -1
+          ],
+          "changed": 96,
+          "windows": 2
+        },
+        "menu": [
+          1,
+          2,
+          3,
+          4,
+          6,
+          7
+        ],
+        "changed": 97,
+        "windows": 2
+      }
+    },
+    {
+      "capture": "wa30-ee6fef47.jsonl.gz",
+      "command": [
+        3,
+        -1,
+        -1
+      ],
+      "earlier": {
+        "step": 53,
+        "prior": {
+          "command": [
+            4,
+            -1,
+            -1
+          ],
+          "changed": 33,
+          "windows": 1
+        },
+        "menu": [
+          1,
+          2,
+          3,
+          4,
+          5
+        ],
+        "changed": 32,
+        "windows": 1
+      },
+      "later": {
+        "step": 55,
+        "prior": {
+          "command": [
+            4,
+            -1,
+            -1
+          ],
+          "changed": 32,
+          "windows": 1
+        },
+        "menu": [
+          1,
+          2,
+          3,
+          4,
+          5
+        ],
+        "changed": 33,
+        "windows": 1
+      }
+    },
+    {
+      "capture": "wa30-ee6fef47.jsonl.gz",
+      "command": [
+        3,
+        -1,
+        -1
+      ],
+      "earlier": {
+        "step": 84,
+        "prior": {
+          "command": [
+            4,
+            -1,
+            -1
+          ],
+          "changed": 33,
+          "windows": 1
+        },
+        "menu": [
+          1,
+          2,
+          3,
+          4,
+          5
+        ],
+        "changed": 32,
+        "windows": 1
+      },
+      "later": {
+        "step": 86,
+        "prior": {
+          "command": [
+            4,
+            -1,
+            -1
+          ],
+          "changed": 32,
+          "windows": 1
+        },
+        "menu": [
+          1,
+          2,
+          3,
+          4,
+          5
+        ],
+        "changed": 33,
+        "windows": 1
+      }
+    },
+    {
+      "capture": "wa30-ee6fef47.jsonl.gz",
+      "command": [
+        4,
+        -1,
+        -1
+      ],
+      "earlier": {
+        "step": 94,
+        "prior": {
+          "command": [
+            3,
+            -1,
+            -1
+          ],
+          "changed": 33,
+          "windows": 1
+        },
+        "menu": [
+          1,
+          2,
+          3,
+          4,
+          5
+        ],
+        "changed": 32,
+        "windows": 1
+      },
+      "later": {
+        "step": 96,
+        "prior": {
+          "command": [
+            3,
+            -1,
+            -1
+          ],
+          "changed": 32,
+          "windows": 1
+        },
+        "menu": [
+          1,
+          2,
+          3,
+          4,
+          5
+        ],
+        "changed": 33,
+        "windows": 1
+      }
+    },
+    {
+      "capture": "wa30-ee6fef47.jsonl.gz",
+      "command": [
+        1,
+        -1,
+        -1
+      ],
+      "earlier": {
+        "step": 106,
+        "prior": {
+          "command": [
+            2,
+            -1,
+            -1
+          ],
+          "changed": 33,
+          "windows": 1
+        },
+        "menu": [
+          1,
+          2,
+          3,
+          4,
+          5
+        ],
+        "changed": 32,
+        "windows": 1
+      },
+      "later": {
+        "step": 108,
+        "prior": {
+          "command": [
+            2,
+            -1,
+            -1
+          ],
+          "changed": 32,
+          "windows": 1
+        },
+        "menu": [
+          1,
+          2,
+          3,
+          4,
+          5
+        ],
+        "changed": 33,
+        "windows": 1
+      }
+    },
+    {
+      "capture": "wa30-ee6fef47.jsonl.gz",
+      "command": [
+        3,
+        -1,
+        -1
+      ],
+      "earlier": {
+        "step": 116,
+        "prior": {
+          "command": [
+            4,
+            -1,
+            -1
+          ],
+          "changed": 33,
+          "windows": 1
+        },
+        "menu": [
+          1,
+          2,
+          3,
+          4,
+          5
+        ],
+        "changed": 32,
+        "windows": 1
+      },
+      "later": {
+        "step": 118,
+        "prior": {
+          "command": [
+            4,
+            -1,
+            -1
+          ],
+          "changed": 32,
+          "windows": 1
+        },
+        "menu": [
+          1,
+          2,
+          3,
+          4,
+          5
+        ],
+        "changed": 33,
+        "windows": 1
+      }
+    },
+    {
+      "capture": "wa30-ee6fef47.jsonl.gz",
+      "command": [
+        1,
+        -1,
+        -1
+      ],
+      "earlier": {
+        "step": 122,
+        "prior": {
+          "command": [
+            2,
+            -1,
+            -1
+          ],
+          "changed": 33,
+          "windows": 1
+        },
+        "menu": [
+          1,
+          2,
+          3,
+          4,
+          5
+        ],
+        "changed": 32,
+        "windows": 1
+      },
+      "later": {
+        "step": 124,
+        "prior": {
+          "command": [
+            2,
+            -1,
+            -1
+          ],
+          "changed": 32,
+          "windows": 1
+        },
+        "menu": [
+          1,
+          2,
+          3,
+          4,
+          5
+        ],
+        "changed": 33,
+        "windows": 1
+      }
+    },
+    {
+      "capture": "wa30-ee6fef47.jsonl.gz",
+      "command": [
+        5,
+        -1,
+        -1
+      ],
+      "earlier": {
+        "step": 129,
+        "prior": {
+          "command": [
+            4,
+            -1,
+            -1
+          ],
+          "changed": 32,
+          "windows": 1
+        },
+        "menu": [
+          1,
+          2,
+          3,
+          4,
+          5
+        ],
+        "changed": 0,
+        "windows": 1
+      },
+      "later": {
+        "step": 130,
+        "prior": {
+          "command": [
+            5,
+            -1,
+            -1
+          ],
+          "changed": 0,
+          "windows": 1
+        },
+        "menu": [
+          1,
+          2,
+          3,
+          4,
+          5
+        ],
+        "changed": 1,
+        "windows": 1
+      }
+    },
+    {
+      "capture": "wa30-ee6fef47.jsonl.gz",
+      "command": [
+        3,
+        -1,
+        -1
+      ],
+      "earlier": {
+        "step": 131,
+        "prior": {
+          "command": [
+            5,
+            -1,
+            -1
+          ],
+          "changed": 1,
+          "windows": 1
+        },
+        "menu": [
+          1,
+          2,
+          3,
+          4,
+          5
+        ],
+        "changed": 32,
+        "windows": 1
+      },
+      "later": {
+        "step": 133,
+        "prior": {
+          "command": [
+            4,
+            -1,
+            -1
+          ],
+          "changed": 32,
+          "windows": 1
+        },
+        "menu": [
+          1,
+          2,
+          3,
+          4,
+          5
+        ],
+        "changed": 33,
+        "windows": 1
+      }
+    },
+    {
+      "capture": "wa30-ee6fef47.jsonl.gz",
+      "command": [
+        5,
+        -1,
+        -1
+      ],
+      "earlier": {
+        "step": 139,
+        "prior": {
+          "command": [
+            1,
+            -1,
+            -1
+          ],
+          "changed": 32,
+          "windows": 1
+        },
+        "menu": [
+          1,
+          2,
+          3,
+          4,
+          5
+        ],
+        "changed": 0,
+        "windows": 1
+      },
+      "later": {
+        "step": 140,
+        "prior": {
+          "command": [
+            5,
+            -1,
+            -1
+          ],
+          "changed": 0,
+          "windows": 1
+        },
+        "menu": [
+          1,
+          2,
+          3,
+          4,
+          5
+        ],
+        "changed": 1,
+        "windows": 1
+      }
+    },
+    {
+      "capture": "wa30-ee6fef47.jsonl.gz",
+      "command": [
+        3,
+        -1,
+        -1
+      ],
+      "earlier": {
+        "step": 156,
+        "prior": {
+          "command": [
+            4,
+            -1,
+            -1
+          ],
+          "changed": 33,
+          "windows": 1
+        },
+        "menu": [
+          1,
+          2,
+          3,
+          4,
+          5
+        ],
+        "changed": 32,
+        "windows": 1
+      },
+      "later": {
+        "step": 158,
+        "prior": {
+          "command": [
+            4,
+            -1,
+            -1
+          ],
+          "changed": 32,
+          "windows": 1
+        },
+        "menu": [
+          1,
+          2,
+          3,
+          4,
+          5
+        ],
+        "changed": 33,
+        "windows": 1
+      }
+    },
+    {
+      "capture": "wa30-ee6fef47.jsonl.gz",
+      "command": [
+        4,
+        -1,
+        -1
+      ],
+      "earlier": {
+        "step": 166,
+        "prior": {
+          "command": [
+            3,
+            -1,
+            -1
+          ],
+          "changed": 33,
+          "windows": 1
+        },
+        "menu": [
+          1,
+          2,
+          3,
+          4,
+          5
+        ],
+        "changed": 32,
+        "windows": 1
+      },
+      "later": {
+        "step": 168,
+        "prior": {
+          "command": [
+            3,
+            -1,
+            -1
+          ],
+          "changed": 32,
+          "windows": 1
+        },
+        "menu": [
+          1,
+          2,
+          3,
+          4,
+          5
+        ],
+        "changed": 33,
+        "windows": 1
+      }
+    },
+    {
+      "capture": "wa30-ee6fef47.jsonl.gz",
+      "command": [
+        4,
+        -1,
+        -1
+      ],
+      "earlier": {
+        "step": 172,
+        "prior": {
+          "command": [
+            3,
+            -1,
+            -1
+          ],
+          "changed": 33,
+          "windows": 1
+        },
+        "menu": [
+          1,
+          2,
+          3,
+          4,
+          5
+        ],
+        "changed": 32,
+        "windows": 1
+      },
+      "later": {
+        "step": 174,
+        "prior": {
+          "command": [
+            3,
+            -1,
+            -1
+          ],
+          "changed": 32,
+          "windows": 1
+        },
+        "menu": [
+          1,
+          2,
+          3,
+          4,
+          5
+        ],
+        "changed": 33,
+        "windows": 1
+      }
+    },
+    {
+      "capture": "wa30-ee6fef47.jsonl.gz",
+      "command": [
+        5,
+        -1,
+        -1
+      ],
+      "earlier": {
+        "step": 179,
+        "prior": {
+          "command": [
+            1,
+            -1,
+            -1
+          ],
+          "changed": 32,
+          "windows": 1
+        },
+        "menu": [
+          1,
+          2,
+          3,
+          4,
+          5
+        ],
+        "changed": 0,
+        "windows": 1
+      },
+      "later": {
+        "step": 180,
+        "prior": {
+          "command": [
+            5,
+            -1,
+            -1
+          ],
+          "changed": 0,
+          "windows": 1
+        },
+        "menu": [
+          1,
+          2,
+          3,
+          4,
+          5
+        ],
+        "changed": 1,
+        "windows": 1
+      }
+    },
+    {
+      "capture": "wa30-ee6fef47.jsonl.gz",
+      "command": [
+        5,
+        -1,
+        -1
+      ],
+      "earlier": {
+        "step": 189,
+        "prior": {
+          "command": [
+            1,
+            -1,
+            -1
+          ],
+          "changed": 32,
+          "windows": 1
+        },
+        "menu": [
+          1,
+          2,
+          3,
+          4,
+          5
+        ],
+        "changed": 0,
+        "windows": 1
+      },
+      "later": {
+        "step": 190,
+        "prior": {
+          "command": [
+            5,
+            -1,
+            -1
+          ],
+          "changed": 0,
+          "windows": 1
+        },
+        "menu": [
+          1,
+          2,
+          3,
+          4,
+          5
+        ],
+        "changed": 1,
+        "windows": 1
+      }
+    }
+  ]
+}
