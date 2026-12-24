@@ -2,7 +2,7 @@
 # loading the next response. Only the judge opens its confirmation record.
 include(joinpath(@__DIR__,"..","julia","audit_partial_public_queries.jl"))
 
-function replay_effect_invention(public,limit;verify=true,learn=false)
+function replay_effect_invention(public,limit;verify=true,learn=false,release=false)
     game=pinned_source(public)
     knowledge=(;trials=NamedTuple[],constructions=T.RelationConstructionBank(),dependencies=T.DependencyIndex())
     origins=Dict{String,Union{String,Nothing}}()
@@ -15,7 +15,8 @@ function replay_effect_invention(public,limit;verify=true,learn=false)
         isnothing(pending[]) && before.event["event_id"]==q.before || error("Changed effect predecessor")
         ranked=NamedTuple[(;action=Dict("id"=>i)) for i in before.observation.available_actions if 1<=i<=5]
         q.action["id"]==6 && push!(ranked,(;q.action))
-        result=@timed T.effect_menu(knowledge,before,ranked;verify)
+        result=@timed T.effect_menu(knowledge,before,ranked;verify,release)
+        release && T.check_release_calls(knowledge,before,result.value.menu)
         decision=T.bind_effect_menu(result.value.menu,q.action)
         pending[]=(;decision,eval_ns=round(Int,1e9*result.time),eval_bytes=result.bytes)
     end
@@ -58,7 +59,8 @@ function replay_effect_invention(public,limit;verify=true,learn=false)
 end
 
 function export_effect_invention(args)
-    boundary=first(args)=="--transport-boundary"
+    release=first(args)=="--transport-release"
+    boundary=release || first(args)=="--transport-boundary"
     motion=boundary || first(args)=="--transport-motion"
     departure=motion || first(args)=="--transport-departures"
     guard=departure || first(args)=="--transport-guards"
@@ -72,9 +74,9 @@ function export_effect_invention(args)
         report=Base.ScopedValues.with(T.EFFECT_TRANSPORT=>transport,T.EFFECT_TRANSPORT_GUARDS=>guard,
                                      T.EFFECT_DEPARTURES=>departure,T.EFFECT_MOTION=>motion,
                                      T.EFFECT_BOUNDARY=>boundary) do
-            replay_effect_invention(public,limit;learn)
+            replay_effect_invention(public,limit;learn,release)
         end
-        transport && (report=merge(report,(;effect_transport_version=boundary ? 5 : motion ? 4 : departure ? 3 : guard ? 2 : 1)))
+        transport && (report=merge(report,(;effect_transport_version=release ? 6 : boundary ? 5 : motion ? 4 : departure ? 3 : guard ? 2 : 1)))
         println((;report.game,actions=length(report.rows),
             images=sum(r->length(r.judgment.generation.accepted),report.rows),
             offers=sum(r->count(c->c.proposed,r.decision.menu.calls),report.rows)))

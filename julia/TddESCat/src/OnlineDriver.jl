@@ -1012,7 +1012,7 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
             push!(relation_offers,joint_trial.offer)
         end
         phase_methods=get(session_contract,"effect_invention_version",0)===EFFECT_CONSTRUCTION_VERSION ?
-            effect_menu(knowledge,entry,decision.ranked;frozen) : nothing
+            effect_menu(knowledge,entry,decision.ranked;frozen,release=get(session_contract,"effect_transport_version",0)===6) : nothing
         effect_offers=isnothing(phase_methods) ? () : phase_methods.offers
         arbitration = task_arbitration(item,spatial_choice,interventions,relation_offers,experiment_offers;
             contrast=contrast_rows,circuit=circuit_offers,distinguish_outputs,

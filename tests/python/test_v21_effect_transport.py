@@ -195,13 +195,13 @@ class TransportTests(unittest.TestCase):
         changes = ["direction", "selection", "moment", "support"]
         component_changes = ("adjacency", "component_summary", "fixed", "guard", "direction_proof")
         boundary_changes = ("schedule", "trial_arity", "observations", "operand")
-        if run.get("effect_transport_version") == 5:
+        if run.get("effect_transport_version") in (5, 6):
             self.assertGreater(review(root, run)["boundary_versions"], 0)
             changes.extend(boundary_changes)
-        if run.get("effect_transport_version") in (4, 5):
+        if run.get("effect_transport_version") in (4, 5, 6):
             self.assertGreater(review(root, run)["motion_versions"], 0)
             changes.extend(component_changes)
-        if run.get("effect_transport_version") in (3, 4, 5):
+        if run.get("effect_transport_version") in (3, 4, 5, 6):
             self.assertGreater(review(root, run)["departure_versions"], 0)
             changes.extend(("polarity", "source", "discarded", "replaced"))
         for change in changes:

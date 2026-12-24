@@ -12,6 +12,7 @@ import heapq
 from tests.bench.v14_computation_process import digest as wire_hash
 from scripts.v14_public_prefix import continuous_history, receipt_boundary
 from scripts import v21_effect_motion as motion
+from scripts import v21_effect_release as temporal
 from scripts import v21_effect_transport as transport
 from scripts.v21_effect_tasks import canonical, grade, phase, points, project, readings, require
 
@@ -188,6 +189,8 @@ def check_image(image, rows, command, binding, route, guards):
 def emitted_rows(frame, phase_index, entries):
     options = defaultdict(lambda: defaultdict(set))
     for p in entries:
+        for x, y, value, source in temporal.alternatives(p):
+            options[x, y][value].add(source)
         for x, y, proof in p["cells"]:
             options[x, y][p["value"]].add(f"{p['definition']}/{proof}")
     conflicts, writes, proofs = [], [], []
@@ -204,7 +207,7 @@ def emitted_rows(frame, phase_index, entries):
                 writes=writes, holds=[], conflicts=conflicts, proofs=proofs)
 
 
-def interpret(images, admitted, command, previous):
+def interpret(images, admitted, command, previous, history=None):
     event, prior = previous
     frame = prior["frame"][-1]
     pixels = bytes(frame[y][x] for x, y in points(frame))
@@ -244,6 +247,8 @@ def interpret(images, admitted, command, previous):
                       projected=projected, updates=updates)
         if boundary:
             result["boundary"] = boundary
+        if history is not None and cells and temporal.applies(p):
+            result["release"] = history.expect(image, cells)
         parts.append(result)
         by_phase[p["phase"]["index"]].append(result)
     relations = [emitted_rows(frame, i, by_phase[i]) for i in sorted(by_phase)]
@@ -280,7 +285,7 @@ class InventionAudit:
         self.live = {}
         self.admitted = {}
 
-    def prepare(self, decision, command, previous, frozen, arbitration=None):
+    def prepare(self, decision, command, previous, frozen, arbitration=None, *, release=False):
         menu = decision["menu"]
         legal = sorted(set(previous[1]["available_actions"]) & set(range(1, 7)))
         commands = list(map(tuple, menu["commands"]))
@@ -308,8 +313,10 @@ class InventionAudit:
         experiment = menu.get("experiment", True)
         require(type(experiment) is bool, "Bad experiment authorization")
         if not frozen:
+            history = temporal.History(self.history, previous) if release and any(
+                temporal.applies(im["program"]) for group in relevant.values() for im in group.values()) else None
             for key, images in sorted(relevant.items()):
-                response = interpret(images, self.admitted, key, previous)
+                response = interpret(images, self.admitted, key, previous, history)
                 defs = [p["definition"] for p in response["trace"]["parts"] if p["admission"] and p["cells"]]
                 proposed = bool(experiment and defs and key in commands
                                 and all(not r["conflicts"] for r in response["relations"]))
@@ -317,6 +324,8 @@ class InventionAudit:
                 if proposed:
                     refs = {s for d in defs for s in images[d]["path"]["sources"]}
                     refs |= {self.admitted[d][s] for d in defs for s in ("before", "event")}
+                    refs.update(source for part in response["trace"]["parts"] if "release" in part
+                                for source in part["release"]["sources"])
                     offers.append(dict(before=previous[0]["event_id"], command=list(key), seal=response["seal"],
                                        definitions=defs, reads=sorted(refs)))
                 if key == command:
@@ -327,6 +336,17 @@ class InventionAudit:
         # scored physical command is a subset, never an additional charge.
         for call in calls:
             for part in call["response"]["trace"]["parts"]:
+                if "release" in part:
+                    read = part["release"]
+                    for zone in (("menu", "sent") if tuple(call["command"]) == command else ("menu",)):
+                        prefix = "release_" + zone + "_"
+                        self.counts[prefix + "calls"] += 1
+                        self.counts[prefix + "links"] += len(read["sources"]) - 1
+                        self.counts[prefix + "inspected"] += read["inspected"]
+                        self.counts[prefix + "queries"] += len(read["reads"])
+                        self.counts[prefix + "absent"] += sum(not d for d, _ in read["reads"])
+                        self.counts[prefix + "contested"] += sum(1 for _ in temporal.alternatives(part))
+                        self.counts[prefix + "fit_" + read["fit"]["status"]] += 1
                 if "boundary" not in part:
                     continue
                 for zone in (("menu", "sent") if tuple(call["command"]) == command else ("menu",)):
@@ -368,7 +388,7 @@ class InventionAudit:
                 status = "no_targets"
             else:
                 wrong = [[x, y] for x, y, _ in part["cells"] if frames[i][y][x] != part["value"]]
-                status = "refuted" if wrong else "supported"
+                status = "refuted" if wrong else "unresolved" if temporal.unresolved(part) else "supported"
             parts.append(dict(definition=part["definition"], status=status, wrong=wrong))
         for v in graded["verdicts"]:
             if v["score"] is None:
@@ -547,7 +567,7 @@ class InventionAudit:
         key = "effect_invention"
         version = session.get(key + "_version", 0)
         transport_version = session.get("effect_transport_version", 0)
-        require(type(transport_version) is int and transport_version in (0, 1, 2, 3, 4, 5)
+        require(type(transport_version) is int and transport_version in (0, 1, 2, 3, 4, 5, 6)
                 and (not transport_version or version and session["frozen"] is False
                      and session.get("confirmation_source_version") == 2)
                 and type(decision.get("effect_transport_version", 0)) is int
@@ -570,7 +590,8 @@ class InventionAudit:
             return
         a, prior, frozen = event["action"], previous[1], session["frozen"]
         command = (a["id"], a.get("x", -1), a.get("y", -1))
-        selected = self.prepare(decision[key], command, previous, frozen, decision.get("task_arbitration"))
+        selected = self.prepare(decision[key], command, previous, frozen, decision.get("task_arbitration"),
+                                release=transport_version == 6)
         frame, frames = prior["frame"][-1], response["frame"]
         boundary = receipt_boundary(event, prior, response)
         observed = self.judge(selected, event, frame, frames, boundary)

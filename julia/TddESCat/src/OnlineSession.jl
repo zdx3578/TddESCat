@@ -1376,7 +1376,7 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
             error("Different transport protocol at settlement")
         Base.ScopedValues.with(EFFECT_TRANSPORT=>(transport>0),EFFECT_TRANSPORT_GUARDS=>(transport>=2),
                                EFFECT_DEPARTURES=>(transport>=3),EFFECT_MOTION=>(transport>=4),
-                               EFFECT_BOUNDARY=>(transport==5)) do
+                               EFFECT_BOUNDARY=>(transport>=5)) do
             settle_invented_response!(knowledge,decision_record["effect_invention"],entry,resulting,after_regions.pattern,
                 confirmations.seen;frozen,endpoint_view,read_generation)
         end
@@ -2015,7 +2015,8 @@ function raw_cognitive_experiment(rec,entry,state,coordinates,ready_at;session_c
     independent=filter(independent_action,view.actions)
     isempty(independent) && return nothing
     phase_methods=get(session_contract,"effect_invention_version",0)===EFFECT_CONSTRUCTION_VERSION ?
-        effect_menu(state.knowledge,entry,[(;action=a) for a in independent];frozen,experiment=false) : nothing
+        effect_menu(state.knowledge,entry,[(;action=a) for a in independent];frozen,experiment=false,
+            release=get(session_contract,"effect_transport_version",0)===6) : nothing
     action=argmin(a->(get(state.attempts,action_key(a),0),a==obs.action,action_key(a)),independent)
     item=(;action,chosen=nothing,reason="uncovered",forecasts=NamedTuple[],unvisited=true,experiment=nothing)
     offer=(;round=state.experiments.round,cursor=state.experiments.cursor,action,independent=true)
@@ -2117,13 +2118,13 @@ end
 
 # The sealed arbitration is the sole contract owner in a compact ticket.
 # Both restored and ordinary dispatch must use the same checked objects.
-function check_dispatch_permissions(index,ticket,action,before;obs=nothing,known=(),withhold_priority=nothing)
+function check_dispatch_permissions(index,ticket,action,before;obs=nothing,known=(),withhold_priority=nothing,context=nothing)
     arbitration=ticket.arbitration
     check_served_contracts(arbitration.served,arbitration.contracts,action,before)
     record=ticket.decision_record
     get(record,"scoped_use_version",0)>=2 && check_scoped_permission(index,record,arbitration.contracts;obs)
     get(record,"unclaimed_version",0)>=4 && check_role_permissions(index,arbitration.contracts)
-    check_effect_permissions(index,record,action,before)
+    check_effect_permissions(index,record,action,before;context)
     check_motion_priority(index,record,withhold_priority)
     check_member_permissions(index,record,action,before;obs,known)
     check_exact_permissions(index,obs,before,action,record)
@@ -2153,7 +2154,7 @@ function dispatch_cognitive_action!(rec,entry,state,ticket,prediction,config,res
             rebound_refinement_version=get(ticket,:rebound_refinement_version,0)) &&
             error("An isolated action would interrupt a continuation")
     end
-    check_dispatch_permissions(state.knowledge.dependencies,ticket,action,entry.event["event_id"];
+    check_dispatch_permissions(state.knowledge.dependencies,ticket,action,entry.event["event_id"];context=(;state.knowledge,entry),
         obs=entry.observation,known=keys(state.knowledge.role_language),
         withhold_priority=get(config.execution,"withhold_motion_priority_sequence",nothing))
     offer=get(ticket.decision_record,"goal_offer",nothing)

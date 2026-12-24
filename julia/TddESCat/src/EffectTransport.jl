@@ -1,8 +1,8 @@
 # Infer a partial translation from whole phase differences. X and Y are
 # colour fibres, not tracked objects. No object identity or child label
 # from Y is available to the resulting pre-action program.
-const EFFECT_TRANSPORT_VERSION=5
-supported_effect_transport(v)=v===1 || v===2 || v===3 || v===4 || v===EFFECT_TRANSPORT_VERSION
+const EFFECT_TRANSPORT_VERSION=6
+supported_effect_transport(v)=v===1 || v===2 || v===3 || v===4 || v===5 || v===EFFECT_TRANSPORT_VERSION
 const EFFECT_TRANSPORT=Base.ScopedValues.ScopedValue(false)
 
 function transport_difference(frame,delta,value)

@@ -181,7 +181,7 @@ def reconstruct(rows, index, old, value, cache, version=1):
         base["refinement"] = study
         if study["status"] == "candidate":
             base.update(origins=study["origins"], good=[list(direction)], costs=[study["cost"]], status="candidate")
-    if version in (3, 4, 5) and base["status"] in ("no_common_transport", "projection_conflict"):
+    if version in (3, 4, 5, 6) and base["status"] in ("no_common_transport", "projection_conflict"):
         prior = rebuild_departure(rows, n, old, value, base)
         if version >= 4:
             from scripts.v21_effect_motion import refine

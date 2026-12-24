@@ -646,7 +646,7 @@ end
 
 # A speculative consumer of an effect relation never sends actions. The
 # dispatcher issues one command even when several definitions agree.
-function freeze_invented_response(input,records;verify=false,d=derive_effect_decompositions())
+function freeze_invented_response(input,records;verify=false,d=derive_effect_decompositions(),history=nothing)
     parts=NamedTuple[]
     grouped=Dict{Int,Vector{Tuple{Int,Int,Int,String}}}()
     for row in sort!(collect(records);by=r->r.image.definition)
@@ -663,10 +663,20 @@ function freeze_invented_response(input,records;verify=false,d=derive_effect_dec
         contributions=get!(Vector{Tuple{Int,Int,Int,String}},grouped,something(p.phase.index,-1))
         for ((x,y,value),proof) in sort!(collect(out.table.rows);by=first)
             push!(cells,(x,y,parse(Int,proof)))
-            push!(contributions,(x,y,value,string(image.definition,"/",proof)))
+            value==p.value || error("Unbound generated value")
+        end
+        release=if !isnothing(history) && !isempty(cells) && release_program(p)
+            read_release(input,image,cells,history)
+        end
+        if isnothing(release) || release.fit.status!="blocked"
+            for (x,y,proof) in cells
+                push!(contributions,(x,y,p.value,string(image.definition,"/",proof)))
+            end
+            isnothing(release) || contribute_release!(contributions,cells,image,release)
         end
         occurrence=(;image.definition,admission=isnothing(admission) ? nothing : admission.id,
             p.phase,p.old,p.value,cells,out.filtered,out.projected,out.updates)
+        isnothing(release) || (occurrence=(;occurrence...,release))
         push!(parts,haskey(out,:boundary) ? (;occurrence...,out.boundary) : occurrence)
     end
     relations=[phase_write_relation(input,effect_phase(i==-1 ? nothing : i),grouped[i])
@@ -674,7 +684,7 @@ function freeze_invented_response(input,records;verify=false,d=derive_effect_dec
     return freeze_effect_contract(input,relations;trace=(;parts))
 end
 
-function effect_menu(knowledge,prior,ranked;frozen=false,verify=false,experiment=true)
+function effect_menu(knowledge,prior,ranked;frozen=false,verify=false,experiment=true,release=false)
     bank=knowledge.constructions
     index=knowledge.dependencies
     offers=NamedTuple[]
@@ -711,15 +721,20 @@ function effect_menu(knowledge,prior,ranked;frozen=false,verify=false,experiment
         for command in sort!(collect(keys(relevant)))
             action=actions[command]
             input=freeze_effect_input(prior,action)
-            response=freeze_invented_response(input,relevant[command];verify,d)
+            history=release ? (;knowledge.trials,index.invalid) : nothing
+            response=freeze_invented_response(input,relevant[command];verify,d,history)
             definitions=[p.definition for p in response.trace.parts if !isnothing(p.admission) && !isempty(p.cells)]
-            proposed=experiment && !isempty(definitions) && all(r->isempty(r.conflicts),response.relations) && command in commands
+            proposed=experiment && !isempty(definitions) && all(r->isempty(r.conflicts),response.relations) &&
+                command in commands && !any(release_open,response.trace.parts)
             push!(calls,(;command,response,proposed))
             proposed || continue
             reads=String[]
             for r in relevant[command]
                 r.image.definition in definitions || continue
                 union!(reads,r.image.path.sources,[r.admission.before,r.admission.event])
+            end
+            for part in response.trace.parts
+                haskey(part,:release) && union!(reads,part.release.sources)
             end
             probe=(;before=input.scope.before,command,response.seal,definitions,reads=sort!(reads))
             push!(offers,(;action,probe))
@@ -770,7 +785,7 @@ function settle_invented_response!(knowledge,decision,prior,entry,pattern,groups
                     frame[y+1,x+1]==p.old || error("Incorrect generated preimage")
                     actual[y+1,x+1]==p.value || push!(wrong,(x,y))
                 end
-                isempty(wrong) ? "supported" : "refuted"
+                !isempty(wrong) ? "refuted" : release_open(p) ? "unresolved" : "supported"
             end
             push!(parts,(;p.definition,status,wrong))
         end
@@ -779,16 +794,25 @@ function settle_invented_response!(knowledge,decision,prior,entry,pattern,groups
     return (;seal,judgment,parts,generation)
 end
 
-function check_effect_permissions(index,record,action,before)
+function check_effect_permissions(index,record,action,before;context=nothing)
     haskey(record,"effect_invention") || return
     decision=record["effect_invention"]
     decision.command==action_key(action) || error("Unbound invented effect")
+    release=get(record,"effect_transport_version",0)===6
+    if release && !isempty(decision.menu.calls)
+        isnothing(context) && error("Missing release archive")
+        context.knowledge.dependencies===index || error("Unbound release dependency graph")
+        check_release_calls(context.knowledge,context.entry,decision.menu)
+    end
     for call in decision.menu.calls
         contract=call.response
         contract.scope.before==before && contract.scope.command==call.command &&
             contract.seal==semantic_hash(Base.structdiff(contract,(;seal=nothing))) ||
             error("Invalid generated relation seal")
         for p in contract.trace.parts
+            if haskey(p,:release)
+                release && isdisjoint(p.release.sources,index.invalid) || error("Withdrawn release history")
+            end
             for ref in (p.definition,p.admission)
                 isnothing(ref) && continue
                 ref ∉ index.invalid && haskey(index.owners,ref) || error("Withdrawn effect relation")

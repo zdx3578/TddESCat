@@ -45,33 +45,52 @@ def diagnose(public, replay):
         decision = row["decision"]
         call = next((item for item in decision["menu"]["calls"] if item["command"] == decision["command"]), None)
         frozen = {}
+        contested = set()
         if call:
+            for relation in call["response"]["relations"]:
+                contested.update((relation["phase"]["index"], *conflict["point"]) for conflict in relation["conflicts"])
             for part in call["response"]["trace"]["parts"]:
                 if part["definition"] not in releases:
                     continue
-                for x, y, _ in part["cells"]:
-                    frozen[part["phase"]["index"], x, y] = (
-                        part["old"], part["value"], known.get((x, y)), part["admission"] is not None)
+                info = part.get("release")
+                for j, (x, y, _) in enumerate(part["cells"]):
+                    site = part["phase"]["index"], x, y
+                    require(site not in frozen, "Duplicated raw release")
+                    witness = known.get((x, y))
+                    if info:
+                        read = info["reads"][j]
+                        expected = [order - witness[1], witness[0]] if witness else [0, -1]
+                        require(read == expected, "Inconsistent pre-cover point")
+                    frozen[site] = (part["old"], part["value"], witness, part["admission"] is not None,
+                                    info["fit"]["status"] if info else "original")
         # Current frames become available only after the alternatives and
         # the set of relevant component commitments have been fixed.
         response = public_response(public, event)
         frames = response["frame"]
         seen = set()
-        for (i, x, y), (old, value, prior, admitted) in frozen.items():
+        for (i, x, y), (old, value, prior, admitted, fit) in frozen.items():
             phase = len(frames)-1 if i is None else i
             site = (order, phase, x, y)
-            if site not in grades:
+            disputed = (i, x, y) in contested
+            if site not in grades and (not disputed or phase >= len(frames)
+                                       or not continuous_history(event, previous, response)):
                 counts["ineligible"]["ungraded"] += 1
                 continue
             require(site not in seen, "Duplicate release at a resolved phase")
             seen.add(site)
             new = frames[phase][y][x]
             expected = grade_candidate(old, new, value)
-            require(before[y][x] == old and grades[site] == (expected, old, value), "Different issued release")
+            require(before[y][x] == old, "Different prior value")
+            if disputed:
+                require(site not in grades, "Contested cell was scored")
+                counts["contested"][expected] += 1
+            else:
+                require(grades[site] == (expected, old, value), "Different issued release")
+                counts["issued"][expected] += 1
             past = prior[0] if prior else None
             alternative = grade_candidate(old, new, past)
             vote = None if prior and past != value else value
-            counts["issued"][expected] += 1
+            counts["original"][expected] += 1
             counts["previous_value"][alternative] += 1
             counts["disagreement_open"][grade_candidate(old, new, vote)] += 1
             counts["joint"][expected + "_" + alternative] += 1
@@ -81,6 +100,7 @@ def diagnose(public, replay):
                 if past != value:
                     bucket = "admitted" if admitted else "pending"
                     counts["conflicts"][bucket + "_" + expected] += 1
+                    counts["fit"][fit + "_" + expected] += 1
                     first.setdefault(expected, dict(at=site, old=old, proposed=value, observed=new, prior=past,
                                                     last_cover=prior[1], source_event=prior[2], stage=bucket))
         if continuous_history(event, previous, response):
