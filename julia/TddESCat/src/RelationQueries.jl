@@ -2490,6 +2490,45 @@ end
 relation_sorted_range_digest(table,selected) = semantic_hash([table.columns,table.enumerated,
     table.domain_complete,table.witnesses_complete,selected])
 
+# The comparison key for a full row (including its proof) is exactly its
+# contribution to the canonical range. Form that byte string once, then move
+# either the keys alone or a permutation of the public rows. No continuation
+# or cache receives the transient encoded strings. The independent reference
+# above still serializes the structured range from scratch.
+function encode_relation_range(table::RelationTable,matches,materialize::Bool)
+    keys=String[]
+    rows=materialize ? Tuple{Tuple,String}[] : nothing
+    size=0
+    for (row,ref) in matches
+        item=(row,ref)
+        key=canonical_bytes(item)
+        size+=ncodeunits(key)
+        push!(keys,key)
+        isnothing(rows) || push!(rows,item)
+    end
+    order=if isnothing(rows)
+        sort!(keys)
+        eachindex(keys)
+    else
+        sortperm(keys)
+    end
+    io=IOBuffer(sizehint=size+length(keys)+96)
+    write(io,'[')
+    for field in (table.columns,table.enumerated,table.domain_complete,table.witnesses_complete)
+        canonical_write(io,field)
+        write(io,',')
+    end
+    write(io,'[')
+    for (i,k) in enumerate(order)
+        i==1 || write(io,',')
+        write(io,keys[k])
+    end
+    write(io,"]]")
+    bytes=take!(io)
+    result=(;digest=content_hash(bytes),rows=isnothing(rows) ? nothing : rows[order])
+    return (;result,encodings=length(keys),bytes=length(bytes))
+end
+
 # Count physical materializations separately from logical read occurrences.
 # A nested query owns its own sample. No per-row diagnostic log is allocated.
 mutable struct RelationRangeCost
@@ -2499,19 +2538,23 @@ mutable struct RelationRangeCost
     hits::Int
     sorted::Int
     columns::Int
+    encoded_bytes::Int
+    materialized::Int
 end
 const RELATION_RANGE_COST=Base.ScopedValues.ScopedValue{Union{Nothing,RelationRangeCost}}(nothing)
 
-function count_range_work!(source,pattern,role,rows;columns=0)
+function count_range_work!(source,pattern,role,encoding;columns=0)
     t=RELATION_RANGE_COST[]
     (isnothing(t) || t.owner!==current_task()) && return
     isnothing(t.first) && (t.first=(;source,pattern,role))
     t.probes+=1
     t.columns+=columns
-    if isnothing(rows)
+    if isnothing(encoding)
         t.hits+=1
     else
-        t.sorted+=length(rows)
+        t.sorted+=encoding.encodings
+        t.encoded_bytes+=encoding.bytes
+        isnothing(encoding.result.rows) || (t.materialized+=length(encoding.result.rows))
     end
     return nothing
 end
@@ -2527,11 +2570,9 @@ function indexed_relation_range(evaluation,table,pattern;materialize=false,sourc
     columns=isnothing(index) || isnothing(RELATION_RANGE_COST[]) ? 0 :
         count(i->!isnothing(pattern[i]) && !haskey(index.columns,i),eachindex(pattern))*length(table.rows)
     matches=relation_matching_rows(evaluation,table,pattern;indexed=!isnothing(index))
-    rows = Tuple{Tuple,String}[(row,ref) for (row,ref) in matches]
-    sort!(rows;by=canonical_bytes)
-    count_range_work!(source,pattern,role,rows;columns)
-    digest=relation_sorted_range_digest(table,rows)
-    result=(;digest,rows=materialize ? rows : nothing)
+    encoding=encode_relation_range(table,matches,materialize)
+    count_range_work!(source,pattern,role,encoding;columns)
+    result=encoding.result
     isnothing(index) || (index.ranges[pattern]=result)
     return result
 end

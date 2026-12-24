@@ -76,7 +76,7 @@ end
 const RELATION_REQUEST_TRACE=Base.ScopedValues.ScopedValue{Union{Nothing,Vector{NamedTuple}}}(nothing)
 function with_relation_range_cost(f)
     isnothing(ACTIVE_EXECUTION[]) && isnothing(RELATION_REQUEST_TRACE[]) && return f()
-    return Base.ScopedValues.with(f,RELATION_RANGE_COST=>RelationRangeCost(current_task(),nothing,0,0,0,0))
+    return Base.ScopedValues.with(f,RELATION_RANGE_COST=>RelationRangeCost(current_task(),nothing,0,0,0,0,0,0))
 end
 
 function record_relation_request!(request,route,answer,start,authorized;work=nothing)
@@ -93,7 +93,8 @@ function record_relation_request!(request,route,answer,start,authorized;work=not
         lock(trace.gate) do
             for (suffix,n) in (("",1),("_checks_ns",Int(authorized-start)),("_total_ns",Int(stop-start)),
                     ("_occurrences",length(request.site.reads)),("_ranges",t.probes),("_range_hits",t.hits),
-                    ("_sorted_rows",t.sorted),("_column_rows",t.columns))
+                    ("_sorted_rows",t.sorted),("_column_rows",t.columns),
+                    ("_range_bytes",t.encoded_bytes),("_materialized_rows",t.materialized))
                 key=name*suffix
                 trace.counters[key]=get(trace.counters,key,0)+n
             end

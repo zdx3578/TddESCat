@@ -127,6 +127,8 @@ end
         end
         @test trace.counters["member_request"]==3
         @test trace.counters["member_request_sorted_rows"]==2
+        @test trace.counters["member_request_range_bytes"]>0
+        @test trace.counters["member_request_materialized_rows"]==0
         @test trace.counters["output_request"]==1
     end
     mktempdir() do dir
