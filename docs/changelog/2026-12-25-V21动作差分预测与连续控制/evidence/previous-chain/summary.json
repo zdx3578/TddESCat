@@ -1,0 +1,233 @@
+{
+  "inputs": {
+    "ar25-e3c63847": "1c5b8d53ef57270d3b5d785c075aa17509513fed1c82244d5e19a26125bd5f5c",
+    "bp35-0a0ad940": "4d2a6b90003692e3f0b4f99a9a84f29e0bbf99fc401f63c27210106eb7550390",
+    "cd82-fb555c5d": "f41cbdbffe7960d6760779cc86f64c219c3f5d2440a4c2b98a65f2ea04216d33",
+    "cn04-65d47d14": "da311a636cfbba4d14308d9c717163bc13a58a5299011df66cd3c9d90f86af23",
+    "dc22-4c9bff3e": "7143f5cf225570600fc3e5ca55a428c6a5c0f7a201faafc1a989150e4f4c7faf",
+    "ft09-0d8bbf25": "4396e43d797605061e2575dd3d4834eea6b6a298b08b83f30d193ec5086ffb68",
+    "g50t-5849a774": "c2eecadde1673b4d5af1cf5da015242bbd8684991db7408fe0c2ce0c84614cfa",
+    "ka59-9f096b4a": "e6ca75cd7350fd4629dd170ae9ea90db731e976826920e24308504bbc53bb3ad",
+    "lf52-271a04aa": "d4ba789a458512ef514477a3a1e916b27e849e37010b784dcc6f6d414d26f520",
+    "lp85-305b61c3": "dfe7d4af89f3f313ecc567a71b51e630fcb6d12e4d4e132af3a702af653e738a",
+    "ls20-9607627b": "b7747e493a352e6911ab5ac700207c322611780d3e2afc14059f7f3c7c07c9f4",
+    "m0r0-dadda488": "b2db0a9e105249eac4aee231792fe466d5d86c2d7fd6089c248668643b80a4c3",
+    "r11l-aa269680": "89478ddfe4b26c650cc7e63b23165acd7580c69d5bb0200cdcb5c2c5654962da",
+    "re86-4e57566e": "30c250ac5f298590e98b08b2307ae1b48ba0974ae846923b5a346d439614deb3",
+    "s5i5-a48e4b1d": "a1930af099982030d3e04ecf58762d26b3fddec5efab93f1fa6d19dda97149b5",
+    "sb26-7fbdac44": "b60bb4ff49de9b60b2093356f20b11ef6596ab353a09debf6d94b943be91c42e",
+    "sc25-f9b21a2f": "bfd9aceaf9b087e1d7f9c5892307ba4a2f2421eb3bdf7a2188246af2c19c0581",
+    "sk48-41055498": "aa3b4d2ed9c5f421e4eb4aa05b4c36b037f7bd6aaf91cf68c149d79b348cfe3a",
+    "sp80-0ee2d095": "5071d01566e2742e0cc9b4a7fd61f6ca6fa04c3dca7c00a7c6603dabc923c344",
+    "su15-4c352900": "96fc0a1f8dcca867eb863801740159a6ab0f028ff66584b4150a3e1802adcbdf",
+    "tn36-ab4f63cc": "c723bdfc6008877adf01bebf08626f0b96259536b6cbb06d2987ebc55dd28152",
+    "tr87-cd924810": "be33cd51cd125a6ecc6a2c0ab42aceeeb1f3bf63898925eee7bc4febb272907b",
+    "tu93-2b534c15": "9c76a2ac1945d16fccee0af6d1479d1d0153fe961809335e21ca4009976d8bb4",
+    "vc33-9851e02b": "2b9d37114bb67d205db498c204e5a4d2b7e3f111686f865ee12e66d4241df82a",
+    "wa30-ee6fef47": "ecd12852777a44ff94032a334cfc1f4ebec8a66fcad2e5b5b7601b1bf7f4f1f7"
+  },
+  "sdk": {
+    "arc-agi": "0.9.10",
+    "arcengine": "0.9.3",
+    "numpy": "2.2.6"
+  },
+  "catalog_sha256": "3a0a5377d9bdf53ee0004b6ba12e7e2f4379189d591e3cb199d7603ac31649b6",
+  "source_issued": 7500,
+  "peak_levels": 1,
+  "costs": {
+    "sessions": 76,
+    "sdk_resets": 76,
+    "matched_receipts": 475,
+    "matched_frames": 477,
+    "sdk_actions": 950
+  },
+  "results": [
+    {
+      "game": "lp85-305b61c3",
+      "step": 21,
+      "level": 1,
+      "fixed_prefix_receipts": 1,
+      "initial_length": 21,
+      "trials": {
+        "reached": 28,
+        "below": 48
+      },
+      "original_deletions": [
+        {
+          "step": 1,
+          "status": "reached",
+          "trial": 2
+        },
+        {
+          "step": 2,
+          "status": "reached",
+          "trial": 3
+        },
+        {
+          "step": 3,
+          "status": "reached",
+          "trial": 4
+        },
+        {
+          "step": 4,
+          "status": "reached",
+          "trial": 5
+        },
+        {
+          "step": 5,
+          "status": "below",
+          "trial": 6
+        },
+        {
+          "step": 6,
+          "status": "below",
+          "trial": 7
+        },
+        {
+          "step": 7,
+          "status": "reached",
+          "trial": 8
+        },
+        {
+          "step": 8,
+          "status": "below",
+          "trial": 9
+        },
+        {
+          "step": 9,
+          "status": "reached",
+          "trial": 10
+        },
+        {
+          "step": 10,
+          "status": "reached",
+          "trial": 11
+        },
+        {
+          "step": 11,
+          "status": "reached",
+          "trial": 12
+        },
+        {
+          "step": 12,
+          "status": "reached",
+          "trial": 13
+        },
+        {
+          "step": 13,
+          "status": "reached",
+          "trial": 14
+        },
+        {
+          "step": 14,
+          "status": "below",
+          "trial": 15
+        },
+        {
+          "step": 15,
+          "status": "reached",
+          "trial": 16
+        },
+        {
+          "step": 16,
+          "status": "reached",
+          "trial": 17
+        },
+        {
+          "step": 17,
+          "status": "reached",
+          "trial": 18
+        },
+        {
+          "step": 18,
+          "status": "reached",
+          "trial": 19
+        },
+        {
+          "step": 19,
+          "status": "reached",
+          "trial": 20
+        },
+        {
+          "step": 20,
+          "status": "reached",
+          "trial": 21
+        },
+        {
+          "step": 21,
+          "status": "below",
+          "trial": 22
+        }
+      ],
+      "final_deletions": [
+        {
+          "step": 5,
+          "status": "below",
+          "trial": 71
+        },
+        {
+          "step": 6,
+          "status": "below",
+          "trial": 72
+        },
+        {
+          "step": 8,
+          "status": "below",
+          "trial": 73
+        },
+        {
+          "step": 14,
+          "status": "below",
+          "trial": 74
+        },
+        {
+          "step": 21,
+          "status": "below",
+          "trial": 75
+        }
+      ],
+      "final_steps": [
+        5,
+        6,
+        8,
+        14,
+        21
+      ],
+      "actions": [
+        [
+          6,
+          2,
+          31
+        ],
+        [
+          6,
+          2,
+          31
+        ],
+        [
+          6,
+          2,
+          31
+        ],
+        [
+          6,
+          2,
+          31
+        ],
+        [
+          6,
+          2,
+          31
+        ]
+      ],
+      "final_length": 5,
+      "confirmed": true,
+      "confirmation_trial": 76,
+      "result": "single_deletion_irreducible"
+    }
+  ],
+  "counts": {
+    "single_deletion_irreducible": 1
+  },
+  "ledger_sha256": "dea1c422df160e904e061c86b61977e7a6a89e2778d6aa3cfb7e0f73dded713f"
+}

@@ -44,7 +44,24 @@ function native_cover(worker,stats,decisions,location,problems)
     answers
 end
 
-function with_native_solver(action,gap,root,out)
+function overlap(worker,pairs)
+    request=IOBuffer()
+    println(request,"-2 ",length(pairs))
+    for block in Iterators.partition(pairs,64)
+        println(request,join(first.(block)," "))
+        println(request,join(last.(block)," "))
+    end
+    write(worker,take!(request))
+    flush(worker)
+    tokens=split(readline(worker))
+    first(tokens)=="same" || error("CAP overlap missing")
+    result=falses(length(pairs))
+    result[parse.(Int,tokens[2:end])].=true
+    result==[left==right for (left,right) in pairs] || error("overlap mismatch")
+    result
+end
+
+function with_native_solver(action,gap,root,out;dispatch=false)
     stats=Computations(0,0,0,0,0,0.0,0.0)
     program=joinpath(@__DIR__,"../tests/bench/v21_cap_fibers.g")
     worker=open(`$gap -l $root -b -q -r -A --quitonbreak --alwaystrace $program`,"r+")
@@ -56,7 +73,7 @@ function with_native_solver(action,gap,root,out)
             println(decisions,"capture\tstep\tquestion\tpositive\tnegative\tmask\tpairs\tunresolved")
             location=Ref(("",0))
             solve=problems->native_cover(worker,stats,decisions,location,problems)
-            action(solve,location)
+            dispatch ? action(solve,location,pairs->overlap(worker,pairs)) : action(solve,location)
         end
         close(worker.in)
         readline(worker)=="finished" || error("CAP missing completion")

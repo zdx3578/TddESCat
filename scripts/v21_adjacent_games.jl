@@ -37,62 +37,12 @@ function reply(value)
     flush(stdout)
 end
 
-function menu(frame,allowed,attempts,clicks,transitions,previous,uses)
-    # Use only screen coordinates. Test a new location and allow revisiting
-    # locations with actual observed effects. Never interpret a color as a role.
-    commands=Command[]
-    for action in allowed
-        if action==6
-            height,width=size(frame)
-            height==width==64 || error("screen coordinates are not aligned")
-            # Opportunity counts depend only on already issued commands.
-            # For a new reading spread the probes over the observed values.
-            density=zeros(Int,256)
-            for value in frame
-                density[Int(value)+1]+=1
-            end
-            function freshness(point)
-                value=Int(frame[point])+1
-                (get(clicks,point,0),uses[value],density[value])
-            end
-            next=findmin(freshness,CartesianIndices(frame))[2]
-            push!(commands,(action,next[2]-1,next[1]-1))
-            for point in keys(clicks)
-                push!(commands,(action,point[2]-1,point[1]-1))
-            end
-        else
-            push!(commands,(action,-1,-1))
-        end
-    end
-    # Compare legal successors after a common predecessor. Reserve first
-    # exposure for unobserved continuations, then let proven effects compete.
-    current=previous===nothing ? (-1,-1,-1) : previous.command
-    times(command)=get(transitions,(current,command),0)
-    total(command)=get(attempts,command[1],0)
-    frequency(command)=command[1]==6 ? get(clicks,CartesianIndex(command[3]+1,command[2]+1),0) : 0
-    sort!(unique!(commands);by=command->(total(command),times(command),frequency(command),command))
-    least=total(first(commands))
-    filter!(command->total(command)<=least+1,commands)
-    # At clicks, revisit previously bound points as well as seeking new ones.
-    # Counts of independent observations decide novelty versus rechecking.
-    if first(commands)[1]==6 && !isempty(clicks)
-        distinct=length(clicks)
-        if distinct*distinct>=total(first(commands))+1
-            sort!(commands;by=command->(total(command),frequency(command)==0 && command[1]==6,
-                                       times(command),frequency(command),command))
-        end
-    end
-    commands
-end
-
+include(joinpath(@__DIR__,"v21_progress.jl"))
 include(joinpath(@__DIR__,"v21_native_solver.jl"))
-function main(solve,location)
+function main(solve,location,compare)
     memory=Memory(;solve)
     capture=0
-    attempts=Dict{Int,Int}()
-    clicks=Dict{CartesianIndex{2},Int}()
-    transitions=Dict{Tuple{Command,Command},Int}()
-    uses=zeros(Int,256)
+    track=Exploration()
     pending=nothing
     frame=zeros(UInt8,0,0)
     allowed=Int[]
@@ -101,10 +51,7 @@ function main(solve,location)
         if line=="start"
             capture+=1
             boundary!(memory)
-            empty!(attempts)
-            empty!(clicks)
-            empty!(transitions)
-            fill!(uses,0)
+            track=Exploration()
             pending=nothing
             frame=zeros(UInt8,0,0)
             before="0"
@@ -112,17 +59,8 @@ function main(solve,location)
         end
         if line=="choose"
             isnothing(pending) || error("duplicate dispatch")
-            choices=menu(frame,allowed,attempts,clicks,transitions,memory.previous,uses)
-            pending=choose(memory,frame,choices)
+            pending=pursue!(track,memory,frame,allowed,compare)
             command=pending.forecast.command
-            context=isnothing(memory.previous) ? (-1,-1,-1) : memory.previous.command
-            transitions[(context,command)]=get(transitions,(context,command),0)+1
-            attempts[command[1]]=get(attempts,command[1],0)+1
-            if command[1]==6
-                point=CartesianIndex(command[3]+1,command[2]+1)
-                uses[Int(frame[point])+1]+=1
-                clicks[point]=get(clicks,point,0)+1
-            end
             reply((;action=command,pending.forecast,pending.route))
             continue
         end
@@ -134,6 +72,14 @@ function main(solve,location)
                 for phase in axes(buffer3,3)]
         allowed=available=="-" ? Int[] : parse.(Int,split(available,','))
         continuous=aligned=="1"
+        if parse(Int,level)!=track.level
+            track=Exploration(level=parse(Int,level))
+        end
+        if !continuous
+            track.last=nothing
+            track.last_gain=0
+            track.idle=0
+        end
         if isnothing(pending)
             continuous && error("missing predecessor")
             boundary!(memory)
@@ -148,6 +94,7 @@ function main(solve,location)
             score=settle(pending.forecast,change)
             location[]=(string(capture),parse(Int,number))
             detail=observe!(memory,change,frame)
+            learn_control!(track,change.command,frame,change.endpoint)
             actual=Set(change.endpoint)
             target_hit=!isempty(pending.route.target) && all(edit->Base.tail(edit) in actual,pending.route.target)
             reply((;continuous,score...,detail.pairs,detail.abstractions,detail.revisions,
@@ -159,4 +106,4 @@ function main(solve,location)
     end
 end
 length(ARGS)==3 || error("expected GAP binary, GAP root and evidence directory")
-with_native_solver(main,ARGS...)
+with_native_solver(main,ARGS...;dispatch=true)

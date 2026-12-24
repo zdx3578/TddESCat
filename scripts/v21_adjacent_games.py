@@ -222,12 +222,12 @@ def main():
                     "Game build differs from the pinned game")
     require(type(limit) is int and limit > 0, "Invalid diagnostic configuration")
     output.mkdir(parents=True, exist_ok=False)
-    identity = dict(experiment="adjacent_public_sdk_native_cap", games=games, ordinary_actions=limit,
+    identity = dict(experiment="public_progress_native_cap", games=games, ordinary_actions=limit,
                     catalog_sha256=pin["catalog_sha256"],
                     sdk={name: version(name) for name in ("arc-agi", "arcengine", "numpy")},
                     sources={str(path.relative_to(ROOT)): sha256(path.read_bytes()).hexdigest()
                              for path in (Path(__file__).resolve(), WORKER,
-                                          ROOT / 'scripts/v21_native_solver.jl',
+                                          ROOT / 'scripts/v21_native_solver.jl', ROOT / 'scripts/v21_progress.jl',
                                           ROOT / 'tests/bench/v21_cap_fibers.g', ROOT / 'julia/TddESCat/src/AdjacentEffects.jl',
                                           ROOT / 'julia/TddESCat/src/DistinctionCover.jl',
                                           ROOT / 'julia/TddESCat/src/FrameFibers.jl', PROFILE, SUITE)})

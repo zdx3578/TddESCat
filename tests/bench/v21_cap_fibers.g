@@ -120,6 +120,27 @@ V21Batch := function(stream,header)
     od;
 end;
 
+# Compute the common part of two finite, fully defined partial forecasts
+# on the overlap of their domains. The caller excludes missing readings.
+V21Overlap := function(stream,count)
+    local selected,other,domain,colors,legs,embedding,indices;
+    selected := [];
+    other := [];
+    while Length(selected)<count do
+        Append(selected,ReadV21Numbers(stream));
+        Append(other,ReadV21Numbers(stream));
+    od;
+    if Length(selected)<>Length(other) or IsEmpty(selected) then Error("invalid overlap"); fi;
+    domain := FinSet1(Length(selected));
+    colors := FinSet1(256);
+    legs := List([selected,other],values->MapOfFinSets(domain,values+1,colors));
+    embedding := EmbeddingOfEqualizer(legs);
+    indices := AsList(embedding);
+    Print("same");
+    for domain in indices do Print(" ",domain); od;
+    Print("\n");
+end;
+
 V21Run := function()
     local stream,header;
     stream := InputTextUser();
@@ -128,6 +149,7 @@ V21Run := function()
     while true do
         header := ReadV21Numbers(stream);
         if header=fail or header=[0] then break; fi;
+        if Length(header)=2 and header[1]=-2 then V21Overlap(stream,header[2]); continue; fi;
         if Length(header)<>1 or header[1]<1 then Error("bad request"); fi;
         V21Batch(stream,header);
     od;
