@@ -1,0 +1,45 @@
+{
+  "counts": {
+    "selected_only": 923,
+    "boundary": 11,
+    "both": 7,
+    "neither": 17
+  },
+  "by_action": {
+    "1": {
+      "selected_only": 227,
+      "boundary": 4,
+      "both": 2,
+      "neither": 6
+    },
+    "2": {
+      "selected_only": 258,
+      "both": 2,
+      "neither": 2,
+      "boundary": 3
+    },
+    "3": {
+      "selected_only": 177,
+      "boundary": 2,
+      "neither": 6,
+      "both": 1
+    },
+    "4": {
+      "selected_only": 260,
+      "both": 2,
+      "neither": 3,
+      "boundary": 2
+    },
+    "5": {
+      "selected_only": 1
+    }
+  },
+  "distinct": 948,
+  "disagreements": 0,
+  "unique": {
+    "selected_only": 913,
+    "boundary": 11,
+    "both": 7,
+    "neither": 17
+  }
+}

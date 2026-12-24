@@ -19,7 +19,7 @@ FrameFibers()=FrameFibers(PatchScale[],Set{String}(),Dict{String,Int}())
 previous_count(memory)=isnothing(memory.previous) ? -1 : length(memory.previous.endpoint)
 
 # Group exact small neighborhoods into labels. Expand only with public labels.
-# Per-command identity zero denotes a border and never an in-bounds context.
+# Per-action identity zero denotes a border and never an in-bounds context.
 function patch(frame,column,row,distance)
     ntuple(Val(9)) do index
         horizontal=column+((index-1)÷3-1)*distance
@@ -32,8 +32,14 @@ end
 # 1, 3, 7 and 15. Outside labels are 0, unmatched labels never interned.
 # The innermost abstraction alone needs replication across action events.
 const LAST_LOCAL_OFFSET=8
-function patch_scan!(fibers,frame,observed,event)
+function patch_scan!(fibers,frame,observed,event,command)
     codes=UInt32.(frame).+UInt32(1)
+    # A bound point is a second channel on the public input, not a color.
+    # UInt8 + 1 lies in 1..256. Marked values lie in 257..512.
+    _,column,row=command
+    if checkbounds(Bool,codes,row+1,column+1)
+        codes[row+1,column+1]+=UInt32(256)
+    end
     expanded=similar(codes)
     learning=!isnothing(observed)
     result=learning ? nothing : fill(-1,size(frame))
@@ -71,8 +77,10 @@ function patch_scan!(fibers,frame,observed,event)
     end
     result
 end
+# Local patches share parameters. Exact histories still require the full command.
+command_key(command)=(first(command),-1,-1)
 function learn_sites!(memory,change,frame)
-    fibers=get!(FrameFibers,memory.fibers,change.command)
+    fibers=get!(FrameFibers,memory.fibers,command_key(change.command))
     push!(fibers.reads,change.before,change.event)
     if !isnothing(memory.previous)
         push!(fibers.reads,memory.previous.before,memory.previous.event)
@@ -83,13 +91,13 @@ function learn_sites!(memory,change,frame)
         result[row+1,column+1]==prior || error("invalid preimage")
         result[row+1,column+1]=observed
     end
-    patch_scan!(fibers,frame,result,length(fibers.predecessor_counts))
+    patch_scan!(fibers,frame,result,length(fibers.predecessor_counts),change.command)
     nothing
 end
 
 function complete_endpoint!(output,confirmed,reads,memory,command,frame,expects_empty,contested)
     first(command)==7 && return (expects_empty,0,false)
-    fibers=get(memory.fibers,command,nothing)
+    fibers=get(memory.fibers,command_key(command),nothing)
     isnothing(fibers) && return (expects_empty,0,false)
     union!(reads,fibers.reads)
     if !isnothing(memory.previous)
@@ -118,7 +126,7 @@ function complete_endpoint!(output,confirmed,reads,memory,command,frame,expects_
     # A learned unchanged value is evidence against a projected write. Remove
     # stale control targets too. Intermediate window claims stay separate.
     added=0
-    values=patch_scan!(fibers,frame,nothing,nothing)
+    values=patch_scan!(fibers,frame,nothing,nothing,command)
     filter!(output) do edit
         phase,column,row,_,observed=edit
         phase!=0 && return true

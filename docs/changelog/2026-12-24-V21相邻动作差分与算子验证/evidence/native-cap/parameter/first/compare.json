@@ -1,0 +1,44 @@
+{
+  "unrestricted": {
+    "exact": 2451,
+    "hits": 154088,
+    "wrong": 3047,
+    "missed": 68092,
+    "added": 0,
+    "added_correct": 0,
+    "removed": 59,
+    "removed_correct": 22,
+    "continuous": 6951,
+    "full_gained": 9,
+    "full_lost": 22,
+    "changed_writes": 59
+  },
+  "veto": {
+    "exact": 2451,
+    "hits": 154088,
+    "wrong": 3047,
+    "missed": 68092,
+    "added": 0,
+    "added_correct": 0,
+    "removed": 59,
+    "removed_correct": 22,
+    "continuous": 6951,
+    "full_gained": 9,
+    "full_lost": 22,
+    "changed_writes": 59
+  },
+  "full": {
+    "exact": 2438,
+    "hits": 154066,
+    "wrong": 3010,
+    "missed": 68114,
+    "added": 0,
+    "added_correct": 0,
+    "removed": 0,
+    "removed_correct": 0,
+    "continuous": 6951,
+    "full_gained": 0,
+    "full_lost": 0,
+    "changed_writes": 0
+  }
+}

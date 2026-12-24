@@ -1,0 +1,48 @@
+{
+  "experiment": "adjacent_public_sdk_native_cap",
+  "games": [
+    "ar25-e3c63847",
+    "bp35-0a0ad940",
+    "cd82-fb555c5d",
+    "cn04-65d47d14",
+    "dc22-4c9bff3e",
+    "ft09-0d8bbf25",
+    "g50t-5849a774",
+    "ka59-9f096b4a",
+    "lf52-271a04aa",
+    "lp85-305b61c3",
+    "ls20-9607627b",
+    "m0r0-dadda488",
+    "r11l-aa269680",
+    "re86-4e57566e",
+    "s5i5-a48e4b1d",
+    "sb26-7fbdac44",
+    "sc25-f9b21a2f",
+    "sk48-41055498",
+    "sp80-0ee2d095",
+    "su15-4c352900",
+    "tn36-ab4f63cc",
+    "tr87-cd924810",
+    "tu93-2b534c15",
+    "vc33-9851e02b",
+    "wa30-ee6fef47"
+  ],
+  "ordinary_actions": 300,
+  "catalog_sha256": "3a0a5377d9bdf53ee0004b6ba12e7e2f4379189d591e3cb199d7603ac31649b6",
+  "sdk": {
+    "arc-agi": "0.9.10",
+    "arcengine": "0.9.3",
+    "numpy": "2.2.6"
+  },
+  "sources": {
+    "scripts/v21_adjacent_games.py": "38df96b515ab2005c7fdbcbaa7db129fa524c9b9bd25e14ed9ad3cd674e14290",
+    "scripts/v21_adjacent_games.jl": "de5c75405a5732a3ab299ce4f7961e1f82bc2e8019f2eead8660c84d9b944aa3",
+    "scripts/v21_native_solver.jl": "017faf3664adfb01a40d02abd70f9bd73d37cb6ddfc8efa48b33dbbf415c34b6",
+    "tests/bench/v21_cap_fibers.g": "3b1d76f7d93192de5c76a623074fa578cea564e2131870621517741fdb6351e0",
+    "julia/TddESCat/src/AdjacentEffects.jl": "15005a7c6d55839b453a7e0b150051a87e07322fb96c6c8a9639e127e7248ebc",
+    "julia/TddESCat/src/DistinctionCover.jl": "54fb446f8cbedf29b3a36dbcc81102ffdacaa44d50a157b606df337093d2cfd3",
+    "julia/TddESCat/src/FrameFibers.jl": "7a8f43c873e69cdd62f7a56b7995de95466172f3917fd6115ddee59af410fee2",
+    "config/v21_diagnostic.toml": "e9a287254c34fee1a1875893c02dec08dc500fecc607017d08dc70bf6e14deaf",
+    "config/acceptance/arc_public25.toml": "5541cd562cca0d7e6578c686b9624579f1c90b977e4130ff692bbdcb686c7a21"
+  }
+}

@@ -1,6 +1,6 @@
 # A resident process. Read decimal integers only. No EvalString or execution
-# of data. The left and right arrows classify distinct public readouts by
-# the projected rule producing them. Their pullback is the conflict relation.
+# of data. FinSetsForCAP finds all mixed projection fibers by an equalizer
+# on sorted polarity boundaries, without materializing the direct product.
 if LoadPackage("FinSetsForCAP", false) <> true then
     Error("FinSetsForCAP required");
 fi;
@@ -18,76 +18,105 @@ V21Subsets := List([0..127], mask -> Filtered([1..7],
     field -> RemInt(QuoInt(mask,2^(field-1)),2)=1));
 SortBy(V21Subsets, fields -> [Length(fields),Sum(fields,field->2^(field-1))]);
 
-V21Fiber := function(positive,negative,base,problems)
-    local leg, legs, pullback, firstProjection, secondProjection, leftRows,
-          rightRows, index, source, target, fields, problem;
-    leg := rows -> MapOfFinSets(FinSet1(Length(rows)),List(rows,row->row[1]),base);
-    legs := [leg(positive),leg(negative)];
-    pullback := FiberProduct(legs);
-    firstProjection := ProjectionInFactorOfFiberProduct(legs,1);
-    secondProjection := ProjectionInFactorOfFiberProduct(legs,2);
-    if Source(firstProjection) <> pullback or Source(secondProjection) <> pullback
-        or PreCompose(firstProjection,legs[1]) <> PreCompose(secondProjection,legs[2]) then
-        Error("pullback does not commute");
-    fi;
-    leftRows := AsList(firstProjection);
-    rightRows := AsList(secondProjection);
-    if Length(leftRows) <> Length(AsList(pullback)) or Length(rightRows) <> Length(leftRows)
-        or Length(Set(List([1..Length(leftRows)], position ->
-            [leftRows[position],rightRows[position]]))) <> Length(leftRows) then
-        Error("incomplete or repeated projection pair");
-    fi;
-    for index in [1..Length(leftRows)] do
-        source := positive[leftRows[index]];
-        target := negative[rightRows[index]];
-        if source[1] <> target[1] then Error("mixed rule scopes"); fi;
-        problem := problems[source[1]];
-        fields := Filtered([1..7], field -> source[field+1] <> target[field+1]);
-        problem.count := problem.count+1;
-        if IsEmpty(fields) then
-            problem.unresolved := problem.unresolved+1;
+# Sort by projected readout, then polarity. Each mixed fiber contributes
+# exactly one positive -> negative adjacency. Different fibers can also
+# produce such adjacencies. The CAP equalizer selects exactly the former.
+V21Probe := function(positive,negative,fields)
+    local rows, positions, labels, domain, base, legs, embedding, witnesses,
+          position, differences, left, right, difference, index;
+    rows := Concatenation(List(positive, row -> [row{fields},1,row]),
+                          List(negative, row -> [row{fields},2,row]));
+    Sort(rows);
+    labels := [1];
+    positions := [];
+    for index in [1..Length(rows)-1] do
+        if rows[index][2]=1 and rows[index+1][2]=2 then Add(positions,index); fi;
+        if rows[index][1] = rows[index+1][1] then
+            Add(labels,labels[index]);
         else
-            AddSet(problem.differences,fields);
+            Add(labels,labels[index]+1);
         fi;
     od;
+    domain := FinSet1(Length(positions));
+    base := FinSet1(Last(labels));
+    legs := List([0,1],offset -> MapOfFinSets(domain,
+        List(positions, index -> labels[index+offset]),base));
+    embedding := EmbeddingOfEqualizer(legs);
+    if Source(embedding) <> Equalizer(legs)
+        or PreCompose(embedding,legs[1]) <> PreCompose(embedding,legs[2]) then
+        Error("invalid boundary equalizer");
+    fi;
+    witnesses := positions{AsList(embedding)};
+    differences := [];
+    for position in witnesses do
+        left := rows[position][3];
+        right := rows[position+1][3];
+        # Distinct rows within each polarity are a protocol invariant. If
+        # the crossing is identical, one extra member on either side of this
+        # same fiber suffices to witness a separable disagreement.
+        if left=right then
+            if position>1 and labels[position-1]=labels[position] then
+                left := rows[position-1][3];
+            elif position+2<=Length(rows) and labels[position+2]=labels[position] then
+                right := rows[position+2][3];
+            else
+                continue;
+            fi;
+        fi;
+        difference := Filtered([1..7],field -> left[field]<>right[field]);
+        if IsEmpty(difference) then Error("duplicate polarity member"); fi;
+        AddSet(differences,difference);
+    od;
+    return rec(differences:=differences,mixed:=Length(witnesses));
+end;
+
+# Eliminate a candidate only by a real pair with no distinguishing field
+# in that candidate. The first surviving candidate in order is minimal.
+# At termination every mixed fiber is a singleton on BOTH sides with the
+# same full readout, so its count is exactly the inseparable-pair count.
+V21Solve := function(positive,negative)
+    local known, diagrams, fields, result, mask;
+    known := [];
+    diagrams := 0;
+    for fields in V21Subsets do
+        if ForAll(known,difference -> not IsEmpty(Intersection(fields,difference))) then
+            result := V21Probe(positive,negative,fields);
+            diagrams := diagrams+1;
+            if IsEmpty(result.differences) then
+                mask := Sum(fields,field->2^(field-1));
+                return [mask,Length(positive)*Length(negative),result.mixed,diagrams];
+            fi;
+            UniteSet(known,result.differences);
+        fi;
+    od;
+    Error("full projection failed to separate distinct inputs");
+end;
+
+V21Population := function(stream)
+    local entries, rows, row, index;
+    entries := ReadV21Numbers(stream);
+    if Length(entries) <> 1 or entries[1] < 1 then Error("missing witness"); fi;
+    rows := [];
+    for index in [1..entries[1]] do
+        row := ReadV21Numbers(stream);
+        if Length(row) <> 7 then Error("malformed readout"); fi;
+        Add(rows,row);
+    od;
+    if Length(Set(rows)) <> Length(rows) then Error("duplicate polarity member"); fi;
+    return rows;
 end;
 
 V21Batch := function(stream,header)
-    local problems,base,positive,negative,index,side,entries,readout,first,
-          otherStart,chunk,other,problem,fields,mask,products;
-    problems := List([1..header[1]], unused->rec(differences:=[],count:=0,unresolved:=0));
-    base := FinSet1(Length(problems));
-    positive := [];
-    negative := [];
+    local answers, index, positive, negative, answer;
+    answers := [];
     for index in [1..header[1]] do
-        for side in [positive,negative] do
-            entries := ReadV21Numbers(stream);
-            if Length(entries) <> 1 or entries[1] < 1 then Error("missing witness"); fi;
-            for first in [1..entries[1]] do
-                readout := ReadV21Numbers(stream);
-                if Length(readout) <> 7 then Error("malformed readout"); fi;
-                Add(side,Concatenation([index],readout));
-            od;
-        od;
+        positive := V21Population(stream);
+        negative := V21Population(stream);
+        Add(answers,V21Solve(positive,negative));
     od;
-    # Bound only the intermediate direct product. No evidence is discarded.
-    products := 0;
-    for first in [1,65..1+64*QuoInt(Length(positive)-1,64)] do
-        chunk := positive{[first..Minimum(first+63,Length(positive))]};
-        for otherStart in [1,65..1+64*QuoInt(Length(negative)-1,64)] do
-            other := negative{[otherStart..Minimum(otherStart+63,Length(negative))]};
-            if chunk[1][1] <= other[Length(other)][1] and other[1][1] <= chunk[Length(chunk)][1] then
-                V21Fiber(chunk,other,base,problems);
-                products := products+1;
-            fi;
-        od;
-    od;
-    Print("covers ",Length(problems)," ",products,"\n");
-    for problem in problems do
-        fields := First(V21Subsets, candidate -> ForAll(problem.differences,
-            difference -> not IsEmpty(Intersection(candidate,difference))));
-        mask := Sum(fields,field->2^(field-1));
-        Print(mask," ",problem.count," ",problem.unresolved,"\n");
+    Print("covers ",Length(answers)," ",Sum(answers,answer->answer[4]),"\n");
+    for answer in answers do
+        Print(answer[1]," ",answer[2]," ",answer[3],"\n");
     od;
 end;
 

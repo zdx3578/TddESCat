@@ -1,0 +1,77 @@
+{
+  "verified": {
+    "nonempty": 1194,
+    "missing": 263,
+    "paired": 931,
+    "ties": 61,
+    "comparable": 922,
+    "both": 782,
+    "target_cells": 3545,
+    "selected_cells": 2060,
+    "selected_full": 819,
+    "alternative_cells": 1472,
+    "alternative_full": 784,
+    "both_cells": 1385,
+    "neither": 101,
+    "selected_zero": 38,
+    "alternative_zero": 50,
+    "neither_cells": 1398,
+    "selected_partial": 65,
+    "selected_partial_targets": 999,
+    "selected_partial_hits": 303,
+    "selected_only_cells": 675,
+    "selected_only": 37,
+    "alternative_partial": 88,
+    "alternative_partial_targets": 1366,
+    "alternative_partial_hits": 270,
+    "alternative_only": 2,
+    "alternative_only_cells": 87,
+    "boundary": 9
+  },
+  "by_field": {
+    "2": {
+      "both": 453,
+      "neither": 53,
+      "selected_only": 17,
+      "alternative_only": 2
+    },
+    "1": {
+      "neither": 48,
+      "both": 329,
+      "selected_only": 20
+    }
+  },
+  "by_target_size": {
+    "single": {
+      "both": 730,
+      "neither": 15
+    },
+    "multiple": {
+      "neither": 86,
+      "both": 52,
+      "selected_only": 37,
+      "alternative_only": 2
+    }
+  },
+  "by_distance": {
+    "nonadjacent": {
+      "both": 265,
+      "neither": 51,
+      "selected_only": 31,
+      "alternative_only": 2
+    },
+    "adjacent": {
+      "both": 517,
+      "neither": 50,
+      "selected_only": 6
+    }
+  },
+  "distinct": 907,
+  "discordant": 0,
+  "unique": {
+    "both": 767,
+    "neither": 101,
+    "selected_only": 37,
+    "alternative_only": 2
+  }
+}

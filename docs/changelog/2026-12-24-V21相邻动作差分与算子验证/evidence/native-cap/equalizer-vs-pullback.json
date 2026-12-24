@@ -1,0 +1,98 @@
+{
+  "first": {
+    "pullback": {
+      "versions": "ready 4.16.1 2026.12-24 2026.12-05",
+      "batches": 72,
+      "diagrams": 72,
+      "questions": 144,
+      "pairs": 1338,
+      "unresolved": 0,
+      "elapsed": 0.10418160099999997,
+      "reference": 0.000134615
+    },
+    "equalizer": {
+      "versions": "ready 4.16.1 2026.12-24 2026.12-05",
+      "batches": 72,
+      "diagrams": 288,
+      "questions": 144,
+      "pairs": 1338,
+      "unresolved": 0,
+      "elapsed": 0.13974365600000002,
+      "reference": 0.00021105000000000012
+    },
+    "conflicts.tsv": {
+      "rows": 144,
+      "sha256": "4b41aa28a09f3960e5ddca4bd2a3828ffeefe8111aeb517dab80527e3a90885a",
+      "identical": true
+    },
+    "prefixes.tsv": {
+      "rows": 7500,
+      "sha256": "37e5120b2dd760d31a6d934c4847a77dff8fe734c4a2d318ba8be7c8991e019a",
+      "identical": true
+    }
+  },
+  "second": {
+    "pullback": {
+      "versions": "ready 4.16.1 2026.12-24 2026.12-05",
+      "batches": 277,
+      "diagrams": 3684,
+      "questions": 711,
+      "pairs": 9796882,
+      "unresolved": 570,
+      "elapsed": 156.1152277849999,
+      "reference": 0.11023927499999996
+    },
+    "equalizer": {
+      "versions": "ready 4.16.1 2026.12-24 2026.12-05",
+      "batches": 277,
+      "diagrams": 2516,
+      "questions": 711,
+      "pairs": 9796882,
+      "unresolved": 570,
+      "elapsed": 2.2073269289999993,
+      "reference": 0.11546393599999993
+    },
+    "conflicts.tsv": {
+      "rows": 711,
+      "sha256": "5e079c8e2eead0a621264fcf6bb24f430320bf4f01dd1c655f987ab12ebaee36",
+      "identical": true
+    },
+    "prefixes.tsv": {
+      "rows": 7500,
+      "sha256": "4d86c42d587d259ddf967444cbbdd13b1051143cc842a6bd18afa6a5aeedd041",
+      "identical": true
+    }
+  },
+  "third": {
+    "pullback": {
+      "versions": "ready 4.16.1 2026.12-24 2026.12-05",
+      "batches": 338,
+      "diagrams": 4305,
+      "questions": 827,
+      "pairs": 11250567,
+      "unresolved": 546,
+      "elapsed": 187.3237216620002,
+      "reference": 0.14147664800000004
+    },
+    "equalizer": {
+      "versions": "ready 4.16.1 2026.12-24 2026.12-05",
+      "batches": 338,
+      "diagrams": 2830,
+      "questions": 827,
+      "pairs": 11250567,
+      "unresolved": 546,
+      "elapsed": 2.842945395999998,
+      "reference": 0.09952328399999992
+    },
+    "conflicts.tsv": {
+      "rows": 827,
+      "sha256": "0802f7cce248bc0ece446238908e1690f6ca0373dfbabafcf0575bf174e7e2cd",
+      "identical": true
+    },
+    "prefixes.tsv": {
+      "rows": 7500,
+      "sha256": "68622f21dedabc92409ab010362c5928d584064f1be2cd2dbbf49c989eb84976",
+      "identical": true
+    }
+  }
+}
