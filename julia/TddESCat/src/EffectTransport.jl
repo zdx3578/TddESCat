@@ -1,8 +1,8 @@
 # Infer a partial translation from whole phase differences. X and Y are
 # colour fibres, not tracked objects. No object identity or child label
 # from Y is available to the resulting pre-action program.
-const EFFECT_TRANSPORT_VERSION=3
-supported_effect_transport(v)=v===1 || v===2 || v===EFFECT_TRANSPORT_VERSION
+const EFFECT_TRANSPORT_VERSION=4
+supported_effect_transport(v)=v===1 || v===2 || v===3 || v===EFFECT_TRANSPORT_VERSION
 const EFFECT_TRANSPORT=Base.ScopedValues.ScopedValue(false)
 
 function transport_difference(frame,delta,value)
@@ -91,7 +91,9 @@ end
 function transport_phase(rows,phase,deltas)
     task=(;rows,phase,deltas,fibres=Dict{Int,NamedTuple}(),
         projections=Dict{Tuple{Int,Pixel,Int},NamedTuple}())
-    return EFFECT_DEPARTURES[] ? (;task...,differences=Dict{Tuple{Int,Int},NamedTuple}()) : task
+    EFFECT_DEPARTURES[] || return task
+    signed=(;task...,differences=Dict{Tuple{Int,Int},NamedTuple}())
+    return EFFECT_MOTION[] ? (;signed...,partitions=Dict{Tuple{Int,Pixel},Vector{NamedTuple}}()) : signed
 end
 
 function transport_constraints(task,value)
@@ -149,7 +151,8 @@ end
 function infer_effect_transport(task,old,value;repair=EFFECT_TRANSPORT_GUARDS[])
     arrival=infer_effect_arrival(task,old,value;repair)
     haskey(task,:differences) || return arrival
-    return infer_effect_departure(task,old,value,arrival)
+    departure=infer_effect_departure(task,old,value,arrival)
+    return haskey(task,:partitions) ? refine_motion(task,old,value,departure) : departure
 end
 
 function infer_effect_arrival(task,old,value;repair)
@@ -191,6 +194,7 @@ end
 function transport_program(route,d)
     (;phase,old,value,transport)=route
     transport.status=="candidate" && length(transport.origins)>=2 || error("Missing transport evidence")
+    haskey(transport,:selection) && return motion_program(route,d)
     haskey(transport,:arrival) && return departure_program(route,d)
     (;pull,scatter)=only(transport.costs)
     direction=only(transport.good)
@@ -212,6 +216,7 @@ end
 function transport_table(input,image,frame,d;direct=false,chunk=length(frame))
     positive_integer(chunk) || throw(ArgumentError("Invalid transport slice"))
     p=image.program
+    p.transport_version===4 && return motion_table(input,image,frame,d;direct,chunk)
     p.transport_version===3 && return departure_table(input,image,frame,d;direct,chunk)
     reader=only(p.readers)
     dx,dy=reader.direction

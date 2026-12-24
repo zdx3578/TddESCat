@@ -301,9 +301,14 @@ struct EffectConstructionFrontier
     binding::NamedTuple
 end
 
+function effect_lowering(p)
+    haskey(p,:transport_version) || return "group_scatter_1"
+    return p.transport_version===4 ? "component_flow_1" :
+        p.transport_version===3 ? "fibre_difference_1" : "transport_1"
+end
+
 function construction_image(f::EffectConstructionFrontier,p,route)
-    lowering=get(p,:transport_version,0)===3 ? "fibre_difference_1" :
-        haskey(p,:transport_version) ? "transport_1" : "group_scatter_1"
+    lowering=effect_lowering(p)
     core=(;f.binding,program=p,interface="before_to_phase_writes",lowering)
     path=generation_path(f,core,route)
     return (;core...,f.sources,path=Base.structdiff(path,(;program=nothing)),
@@ -384,7 +389,7 @@ function check_effect_image(image,d)
         h,w=image.binding.extent
         x,y=only(p.readers).direction
         supported_effect_transport(p.transport_version) &&
-            image.lowering==(p.transport_version===3 ? "fibre_difference_1" : "transport_1") &&
+            image.lowering==effect_lowering(p) &&
             any(a->a.key==0,d.alternatives) && (x,y)!=(0,0) && abs(x)<w && abs(y)<h &&
             p==transport_program(route,d) && length(route.transport.samples)==length(f.sources) &&
             allunique(route.transport.origins) && all(i->1<=i<=length(f.sources),route.transport.origins) &&

@@ -58,7 +58,8 @@ function replay_effect_invention(public,limit;verify=true,learn=false)
 end
 
 function export_effect_invention(args)
-    departure=first(args)=="--transport-departures"
+    motion=first(args)=="--transport-motion"
+    departure=motion || first(args)=="--transport-departures"
     guard=departure || first(args)=="--transport-guards"
     transport=guard || first(args)=="--transport"
     transport && (args=args[2:end])
@@ -68,10 +69,10 @@ function export_effect_invention(args)
     !ispath(dest) && !isempty(paths) && limit>0 || error("Require new report, a positive bound and public paths")
     results=map(paths) do public
         report=Base.ScopedValues.with(T.EFFECT_TRANSPORT=>transport,T.EFFECT_TRANSPORT_GUARDS=>guard,
-                                     T.EFFECT_DEPARTURES=>departure) do
+                                     T.EFFECT_DEPARTURES=>departure,T.EFFECT_MOTION=>motion) do
             replay_effect_invention(public,limit;learn)
         end
-        transport && (report=merge(report,(;effect_transport_version=departure ? 3 : guard ? 2 : 1)))
+        transport && (report=merge(report,(;effect_transport_version=motion ? 4 : departure ? 3 : guard ? 2 : 1)))
         println((;report.game,actions=length(report.rows),
             images=sum(r->length(r.judgment.generation.accepted),report.rows),
             offers=sum(r->count(c->c.proposed,r.decision.menu.calls),report.rows)))

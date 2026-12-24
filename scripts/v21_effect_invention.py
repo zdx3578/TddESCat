@@ -11,6 +11,7 @@ import heapq
 
 from tests.bench.v14_computation_process import digest as wire_hash
 from scripts.v14_public_prefix import continuous_history, receipt_boundary
+from scripts import v21_effect_motion as motion
 from scripts import v21_effect_transport as transport
 from scripts.v21_effect_tasks import canonical, grade, phase, points, project, readings, require
 
@@ -144,7 +145,11 @@ def check_image(image, rows, command, binding, route, guards):
     sources = [pair for _, pair, _, _ in rows]
     p = dict(version=1, phase=route["phase"], old=route["old"], value=route["value"], guards=guards,
              output="phase_position_color", coverage="explicit")
-    if route.get("transport", {}).get("status") == "candidate":
+    if route.get("transport", {}).get("status") == "candidate" and "selection" in route["transport"]:
+        p.update(paths=[CATALOG["alternatives"][0]], split="component_flow", transport_version=4,
+                 readers=[motion.reader(route["transport"])])
+        lowering = "component_flow_1"
+    elif route.get("transport", {}).get("status") == "candidate":
         proof = route["transport"]
         costs, = proof["costs"]
         direction, = proof["good"]
@@ -206,7 +211,9 @@ def interpret(images, admitted, command, previous):
     parts, by_phase = [], defaultdict(list)
     for definition, image in sorted(images.items()):
         p = image["program"]
-        if "transport_version" in p:
+        if p.get("transport_version") == 4:
+            sites, cells, projected, updates = motion.evaluate(frame, p)
+        elif "transport_version" in p:
             r, = p["readers"]
             k = r["orientation"]
             seen = (transport.departure(frame, p["old"], r["direction"]) if p["transport_version"] == 3
@@ -360,7 +367,7 @@ class InventionAudit:
             image = self.live[definition]
             outcome = result["status"]
             decision = dict(definition=definition)
-            if outcome == "no_targets" and image["program"].get("transport_version") == 2:
+            if outcome == "no_targets" and image["program"].get("transport_version") in (2, 4):
                 p = image["program"]
                 i = p["phase"]["index"]
                 after = frames[-1 if i is None else i]
@@ -394,6 +401,8 @@ class InventionAudit:
                     self.counts["transport_guard_" + outcome] += 1
                 if image["program"]["transport_version"] == 3:
                     self.counts["departure_" + outcome] += 1
+                if image["program"]["transport_version"] == 4:
+                    self.counts["motion_" + outcome] += 1
             elif image["program"]["paths"]:
                 self.counts["recursive_" + outcome] += 1
             decisions.append(dict(**decision, status=outcome))
@@ -450,21 +459,32 @@ class InventionAudit:
                     require(canonical(witness) == canonical(route["transport"]), "Wrong transport reconstruction")
                     shifted = witness["status"] == "candidate"
                     self.counts["transport_trials"] += 1
-                    if "arrival" in witness:
+                    base = witness.get("base", witness)
+                    if "selection" in witness:
+                        study = witness["selection"]
+                        self.counts["motion_trials"] += 1
+                        self.counts["motion_fit_" + study["status"]] += 1
+                        for trial in study.get("trials", ()):
+                            self.counts["motion_partitions"] += 1
+                            self.counts["motion_groups"] += trial.get("groups", 0)
+                    if "arrival" in base:
                         self.counts["departure_trials"] += 1
-                        self.counts["departure_full_checks"] += sum(t["tested"] for t in witness["samples"])
-                        for sample in witness["samples"]:
+                        self.counts["departure_full_checks"] += sum(t["tested"] for t in base["samples"])
+                        for sample in base["samples"]:
                             if sample["status"] not in ("stationary", "constrained"):
                                 self.counts["departure_rejected_" + sample["status"]] += 1
                     if value not in attempted:
                         attempted.add(value)
                         self.counts["transport_fibres"] += 1
-                        study = witness.get("arrival", witness)
+                        study = base.get("arrival", base)
                         self.counts["transport_divisors"] += sum(t["tested"] for t in study["samples"])
                 if shifted:
                     require(set(route) == {"phase", "old", "value", "transport", "status"},
                             "Undeclared transported input")
-                    if "arrival" in witness:
+                    if "selection" in witness:
+                        guards = witness["selection"]["trials"][-1]["guards"]
+                        self.counts["motion_versions"] += 1
+                    elif "arrival" in witness:
                         guards = [dict(g=[False], origins=witness["origins"])]
                         self.counts["departure_versions"] += 1
                     elif "refinement" in witness:
@@ -499,7 +519,7 @@ class InventionAudit:
         key = "effect_invention"
         version = session.get(key + "_version", 0)
         transport_version = session.get("effect_transport_version", 0)
-        require(type(transport_version) is int and transport_version in (0, 1, 2, 3)
+        require(type(transport_version) is int and transport_version in (0, 1, 2, 3, 4)
                 and (not transport_version or version and session["frozen"] is False
                      and session.get("confirmation_source_version") == 2)
                 and type(decision.get("effect_transport_version", 0)) is int
