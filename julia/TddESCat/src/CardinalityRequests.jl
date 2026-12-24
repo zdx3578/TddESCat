@@ -26,11 +26,10 @@ function cardinality_support(observed,operand)
     cardinality_operand(observed,d,pigment)===operand || return nothing
     ctx=observed.context
     a,b="adjacent-$d","color-$d"
-    haskey(ctx.atoms,a) && haskey(ctx.atoms,b) || return nothing
-    edge=live_relation_table(ctx,ctx.atoms[a])
-    color=live_relation_table(ctx,ctx.atoms[b])
-    all(t->t.role===:observation && t.enumerated && t.domain_complete && t.witnesses_complete &&
-        !isnothing(t.completion_ref) && t.scope==ctx.scope,(edge,color)) || return nothing
+    edge=closed_guard_atom(ctx,a,BEFORE_ROLE_COLUMN)
+    isnothing(edge) && return nothing
+    color=closed_guard_atom(ctx,b,BEFORE_COLOR_COLUMN)
+    isnothing(color) && return nothing
     proofs=NamedTuple[]
     scanned=0
     for ((_,role),ref) in relation_matching_rows(ctx,edge,(who,nothing))

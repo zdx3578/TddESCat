@@ -1330,17 +1330,41 @@ function read_entry_directions!(observed,frame,binding,candidates)
     end
 end
 
+# A complete profile can license a negative as well as a positive. Inspect
+# the current proof of every participating table, including the colour side
+# of a join. An unavailable table is not an empty relation.
+function closed_guard_atom(e,name,column)
+    t=get(e.atoms,name,nothing)
+    isnothing(t) && return nothing
+    t.role===:observation && t.scope==e.scope && t.scope.phase=="before" &&
+        length(t.columns)==2 && t.columns[1]==BEFORE_ROLE_COLUMN && t.columns[2]==column ||
+        return nothing
+    live=live_relation_table(e,t)
+    live.enumerated && live.domain_complete && live.witnesses_complete &&
+        !isnothing(live.completion_ref) || return nothing
+    proof=get(e.witnesses,live.completion_ref,nothing)
+    !isnothing(proof) && proof["scope"]==scope_identity(e.scope) &&
+        all(ref->get(e.sequence_by_event,ref,e.cutoff)<e.cutoff,proof["event_reads"]) || return nothing
+    return live
+end
+
 function member_contact_pairs(ctx,connectivity)
     subject=ctx.subjects[connectivity]
-    atoms=ctx.context.atoms
-    edges=get(atoms,"member-"*string(connectivity),nothing)
-    (isnothing(edges) || isnothing(subject) || isempty(edges.rows)) && return nothing
-    colors=Dict{String,Vector{Int}}()
-    for (id,color) in keys(atoms["member-color-"*string(connectivity)].rows)
-        push!(get!(Vector{Int},colors,id),color)
-    end
+    isnothing(subject) && return nothing
+    suffix=string(connectivity)
+    edges=closed_guard_atom(ctx.context,"member-"*suffix,BEFORE_ROLE_COLUMN)
+    (isnothing(edges) || isempty(edges.rows)) && return nothing
+    pigments=closed_guard_atom(ctx.context,"member-color-"*suffix,BEFORE_COLOR_COLUMN)
+    isnothing(pigments) && return nothing
+    contacts=closed_guard_atom(ctx.context,"member-contact-"*suffix,BEFORE_COLOR_COLUMN)
+    isnothing(contacts) && return nothing
     members=Set(id for (parent,id) in keys(edges.rows) if parent==subject)
-    return Set((color,other) for (id,other) in keys(atoms["member-contact-"*string(connectivity)].rows)
+    colors=Dict{String,Vector{Int}}()
+    for (id,color) in keys(pigments.rows)
+        id in members && push!(get!(Vector{Int},colors,id),color)
+    end
+    all(haskey(colors,id) for id in members) || return nothing
+    return Set((color,other) for (id,other) in keys(contacts.rows)
         if id in members for color in colors[id])
 end
 
@@ -1392,8 +1416,10 @@ function observed_neighbor_profile(observed,connectivity;membership=false)
     isnothing(subject) && return nothing
     suffix = string(connectivity)
     graph = (membership ? "member-" : "adjacent-") * suffix
-    haskey(observed.context.atoms,graph) || return nothing
-    pigments = observed.context.atoms["color-" * suffix]
+    edges=closed_guard_atom(observed.context,graph,BEFORE_ROLE_COLUMN)
+    isnothing(edges) && return nothing
+    pigments=closed_guard_atom(observed.context,"color-"*suffix,BEFORE_COLOR_COLUMN)
+    isnothing(pigments) && return nothing
     colors = Dict{String,Vector{Int}}()
     for (role,pigment) in keys(pigments.rows)
         push!(get!(Vector{Int},colors,role),pigment)
@@ -1520,12 +1546,18 @@ function invent_path_conditions(contexts,examples,connectivity;max_depth=typemax
         suffix = string(connectivity)
         subject = observed.subjects[connectivity]
         isnothing(subject) && return NamedTuple[]
+        adjacent=closed_guard_atom(observed.context,"adjacent-"*suffix,BEFORE_ROLE_COLUMN)
+        palette=closed_guard_atom(observed.context,"color-"*suffix,BEFORE_COLOR_COLUMN)
+        if isnothing(adjacent) || isnothing(palette)
+            outstanding[]=true
+            return NamedTuple[]
+        end
         graph = Dict{String,Set{String}}()
         colors = Dict{String,Set{Int}}()
-        for (from,to) in keys(observed.context.atoms["adjacent-"*suffix].rows)
+        for (from,to) in keys(adjacent.rows)
             push!(get!(Set{String},graph,from),to)
         end
-        for (role,color) in keys(observed.context.atoms["color-"*suffix].rows)
+        for (role,color) in keys(palette.rows)
             push!(get!(Set{Int},colors,role),color)
         end
         push!(edges,graph)
@@ -2644,7 +2676,11 @@ function construct_relation(examples;index=AssociationIndex(),registered=false,o
         if published_only
             # A published path may bind an operator for a color observed beyond this role's neighbors.
             color_atom="color-"*string(connectivity)
-            pigments=Set(pigment for ctx in contexts for (_,pigment) in keys(ctx.context.atoms[color_atom].rows))
+            pigments=Set{Int}()
+            for ctx in contexts
+                palette=closed_guard_atom(ctx.context,color_atom,BEFORE_COLOR_COLUMN)
+                isnothing(palette) || union!(pigments,(pigment for (_,pigment) in keys(palette.rows)))
+            end
             for pigment in sort!(collect(pigments))
                 relation_condition!(signature,connectivity,pigment;count_subject)
             end
