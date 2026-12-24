@@ -13,6 +13,7 @@ from tests.bench.v14_numeric_process import term_text
 from tests.bench.v16_relation_evidence import guard_operand_rows, guard_registry
 from tests.bench.v21_join_replay import digest, source_table
 from tests.bench.v21_member_live import live_report
+from tests.bench.v21_paid_conditions import PaidConditions
 
 
 def parse_guard(text):
@@ -73,11 +74,13 @@ def member_dictionary(public, artifact, texts):
     return ops, definitions
 
 
-def tasks(public, artifact, rows):
+def tasks(public, artifact, rows, *, conditions=None):
     texts = {row["input"]["term"] for row in rows}
     programs = {t: parse_guard(t) for t in texts}
     ops, definitions = member_dictionary(public, artifact, texts)
-    bindings, seen, scopes, atoms = [], {}, set(), {}
+    if conditions is not None:
+        conditions.bind(texts, ops, definitions, parse_guard)
+    bindings, seen, scopes, atoms, supports = [], {}, set(), {}, {}
     for row in rows:
         src = row["input"]
         scope = tuple(src["scope"])
@@ -96,15 +99,21 @@ def tasks(public, artifact, rows):
                 original = json.loads((public / "events" / (scope[1]+".json")).read_bytes())
                 require(original["event_id"] == scope[1] and original["completion"] == "confirmed", "Unbound event")
                 frame = public_response(public, original)["frame"][-1]
-                _, edges, colors = source_table(frame, list(scope), d)
-                atoms[scope, d] = {f"adjacent-{d}": set(edges[0]), f"color-{d}": set(colors[0])}
-            tables = {k: atoms[scope, d][k] for k in names}
+                subject, edges, colors = source_table(frame, list(scope), d)
+                atoms[scope, d] = (subject, {f"adjacent-{d}": set(edges[0]), f"color-{d}": set(colors[0])})
+            subject, available = atoms[scope, d]
+            tables = {k: available[k] for k in names}
+            if conditions is not None:
+                supports[code] = (subject, tables)
             query = guard_operand_rows(programs[src["term"]], [None], ops, definitions, tables)
             verdict = "proven" if (src["target"],) in query else "disproven"
             seen[code] = (verdict, sum(map(len, tables.values())), row["demand_first"])
         verdict, amount, _ = seen[code]
         require(all(row[k]["result"]["verdict"] == verdict for k in ("direct", "pull"))
                 and src["input_size"] == amount, "Paid membership cost concerns another query")
+        if conditions is not None:
+            subject, tables = supports[code]
+            conditions.observe(src, subject, tables, verdict, row["order"])
     require(len(scopes) == artifact["contexts"] and len(texts) == artifact["programs"]
             and bindings == artifact["bindings"], "Lost a binding, call or issued term")
     return seen
@@ -159,9 +168,10 @@ def verify(public, artifact):
         rows = [r for line in stream if '"member_activity"' in line
                 for r in json.loads(line)["member_activity"] if r["kind"] == "comparison"]
     require(rows and len(rows) == report["counts"]["paid_pairs"], "Detached from paid requests")
-    seen = tasks(public, artifact, rows)
+    conditions = PaidConditions()
+    seen = tasks(public, artifact, rows, conditions=conditions)
     return dict(calls=len(rows), distinct=len(seen), programs=artifact["programs"], contexts=artifact["contexts"],
-                **verify_physical(artifact, seen))
+                conditions=conditions.summary(), **verify_physical(artifact, seen))
 
 
 if __name__ == "__main__":
