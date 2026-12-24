@@ -1,4 +1,4 @@
-"""Prefix-only analysis of native public receipts. No solver or environment calls.
+"""Prefix predictions and retrospective challenges on native public receipts.
 
 A colour-flow witness is conditional on a single colour-preserving translation.
 A site permutation is conditional on an invariant, closed set of locations.
@@ -10,6 +10,11 @@ from hashlib import sha256
 from itertools import combinations
 import json
 from pathlib import Path
+import sys
+
+if __name__ == "__main__":
+    root = Path(__file__).resolve().parents[2]
+    sys.path[:0] = [str(root / "python/src"), str(root)]
 
 from scripts.check_v13_process import check_command_binding, replay_matches
 from scripts.v14_click_binding import checked_click_binding
