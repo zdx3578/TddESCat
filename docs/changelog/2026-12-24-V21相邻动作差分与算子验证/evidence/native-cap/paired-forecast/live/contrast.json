@@ -1,0 +1,43 @@
+{
+  "cells": {
+    "shared": {
+      "both": 1308,
+      "neither": 1316,
+      "selected_only": 290,
+      "other_only": 82
+    },
+    "unknown": {
+      "neither": 75,
+      "selected_only": 131,
+      "both": 72,
+      "other_only": 3
+    },
+    "distinct": {
+      "selected_only": 254,
+      "neither": 7,
+      "both": 5,
+      "other_only": 2
+    }
+  },
+  "steps": {
+    "no_distinct": {
+      "both": 779,
+      "neither": 90,
+      "selected_only": 9,
+      "alternative_only": 2
+    },
+    "contains_distinct": {
+      "selected_only": 28,
+      "neither": 11,
+      "both": 3
+    }
+  },
+  "counts": {
+    "comparable": 922,
+    "boundary": 9
+  },
+  "files": {
+    "predictions.tsv": "b15d9a12b3928cb345f345760fb6f1f1acf26da3013ff43c1988351ab58e9bdd",
+    "kinds.txt": "6730d9a619e2fe33d3f5e1adc30276b068e8693a3a6f5c55bf5b2a1b76b6ec1a"
+  }
+}

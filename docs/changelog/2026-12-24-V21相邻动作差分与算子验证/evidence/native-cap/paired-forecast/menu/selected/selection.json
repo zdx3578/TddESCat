@@ -1,0 +1,10 @@
+{
+  "menus_with_claims": 2222,
+  "menus_with_distinctions": 657,
+  "prior_sites": 144504,
+  "retained_sites": 7414,
+  "sources": {
+    "predictions.tsv": "361a564365099696b45678e9fd934971ef58577828c7940ffbee1d8db79b60f8",
+    "kinds.txt": "3bf79124f73f53cb7298ef041aed82543690f349e60e180e3a29ded7c5feb747"
+  }
+}

@@ -1,0 +1,35 @@
+{
+  "reference_conditions": 934,
+  "batches": {
+    "live": {
+      "counts": {
+        "proposed": 657,
+        "proposed_cells": 7414,
+        "comparable": 400,
+        "cells": 4599,
+        "both_values_right": 3827,
+        "chosen_only": 3903,
+        "whole_chosen_only": 299,
+        "neither": 513,
+        "duplicate": 247,
+        "both": 169,
+        "boundary": 10,
+        "alternate_only": 14
+      },
+      "costs": {
+        "chosen_sessions": 410,
+        "chosen_resets": 1326,
+        "chosen_matched_receipts": 76051,
+        "chosen_actions": 75135,
+        "alternate_sessions": 410,
+        "alternate_resets": 1326,
+        "alternate_matched_receipts": 76051,
+        "alternate_actions": 75135
+      },
+      "frozen": {
+        "predictions.tsv": "5af69fdfc547d97d56850175fe51e8056f10562d6ce0e4e1c351ca1ff6e77a60",
+        "kinds.txt": "14420ffdfac56505d5ffd0c403fa9f51b895c2978548f97c21767a9630020fdd"
+      }
+    }
+  }
+}

@@ -18,7 +18,7 @@ def events(path):
             yield json.loads(line)
 
 
-def encode(path, output):
+def encode(path, output, *, include_issued=False):
     from v21_cap_stream import observation, command_from_dispatch, require
 
     print("start", path.name.removesuffix(".jsonl.gz"), file=output)
@@ -39,7 +39,8 @@ def encode(path, output):
             for item in menu:
                 command_from_dispatch({"action": item}, legal)
             require(pending in menu and len(set(map(tuple, menu))) == len(menu), "invalid menu")
-            print("choose", step, *(",".join(map(str, item)) for item in menu), file=output)
+            commands = [pending, *menu] if include_issued else menu
+            print("choose", step, *(",".join(map(str, item)) for item in commands), file=output)
         else:
             require(kind == "receipt" and pending and event["number"] == step, "misplaced receipt")
             prior, legal, aligned, pixels = observation(value, pending, prior)

@@ -1,0 +1,90 @@
+{
+  "versions": "ready 4.16.1 2026.12-24 2026.12-05",
+  "source_sha256": "3e198de6922b2cf23706cab0f604d49c03f822bc33c9f8710c5a052c61061083",
+  "totals": {
+    "steps": 400,
+    "all": 4599,
+    "exclusive": 3903,
+    "unchanged_both": 436,
+    "native_questions": 60,
+    "additional_prevented": 10,
+    "additional_lost": 11,
+    "exact_lost": 26,
+    "negative_only_lost": 3,
+    "boundary": 10,
+    "exact_prevented": 345,
+    "negative_only_prevented": 326
+  },
+  "by_game": {
+    "cn04-65d47d14": {
+      "steps": 28,
+      "all": 609,
+      "exclusive": 587,
+      "unchanged_both": 12,
+      "native_questions": 4,
+      "additional_prevented": 1,
+      "additional_lost": 1,
+      "exact_lost": 2,
+      "negative_only_lost": 1
+    },
+    "ka59-9f096b4a": {
+      "steps": 15,
+      "all": 15,
+      "exclusive": 15,
+      "unchanged_both": 0
+    },
+    "lf52-271a04aa": {
+      "steps": 7,
+      "all": 84,
+      "exclusive": 84,
+      "unchanged_both": 0
+    },
+    "lp85-305b61c3": {
+      "steps": 13,
+      "all": 95,
+      "exclusive": 80,
+      "unchanged_both": 15
+    },
+    "r11l-aa269680": {
+      "steps": 191,
+      "all": 2970,
+      "exclusive": 2731,
+      "unchanged_both": 24,
+      "exact_prevented": 138,
+      "negative_only_prevented": 119,
+      "native_questions": 56,
+      "exact_lost": 24,
+      "additional_lost": 10,
+      "negative_only_lost": 2,
+      "additional_prevented": 9
+    },
+    "s5i5-a48e4b1d": {
+      "steps": 2,
+      "all": 2,
+      "exclusive": 0,
+      "unchanged_both": 2
+    },
+    "sc25-f9b21a2f": {
+      "steps": 24,
+      "all": 211,
+      "exclusive": 211,
+      "unchanged_both": 0
+    },
+    "tn36-ab4f63cc": {
+      "steps": 107,
+      "all": 230,
+      "exclusive": 195,
+      "unchanged_both": 0,
+      "exact_prevented": 31,
+      "negative_only_prevented": 31
+    },
+    "vc33-9851e02b": {
+      "steps": 13,
+      "all": 383,
+      "exclusive": 0,
+      "unchanged_both": 383,
+      "exact_prevented": 176,
+      "negative_only_prevented": 176
+    }
+  }
+}

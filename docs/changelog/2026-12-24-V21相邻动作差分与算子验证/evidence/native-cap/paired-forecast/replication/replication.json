@@ -1,0 +1,57 @@
+{
+  "reference_conditions": 44,
+  "batches": {
+    "first": {
+      "counts": {
+        "proposed": 32,
+        "proposed_cells": 73,
+        "comparable": 31,
+        "cells": 72,
+        "both_values_right": 47,
+        "chosen_only": 47,
+        "whole_chosen_only": 17,
+        "neither": 2,
+        "both": 23,
+        "boundary": 1
+      },
+      "costs": {
+        "chosen_sessions": 32,
+        "chosen_resets": 81,
+        "chosen_matched_receipts": 4281,
+        "chosen_actions": 4232,
+        "alternate_sessions": 32,
+        "alternate_resets": 81,
+        "alternate_matched_receipts": 4281,
+        "alternate_actions": 4232
+      },
+      "frozen": {
+        "predictions.tsv": "3175a5fdaf430cee32bd4441e38544c17fdbe758e264b45f1a602e89382300bd",
+        "kinds.txt": "0db8dfa7cb09da4edabc3a1fdc1ae60db0b3f3ac510d86be60d42c91e29fdb55"
+      }
+    },
+    "second": {
+      "counts": {
+        "proposed": 43,
+        "proposed_cells": 270,
+        "duplicate": 43
+      },
+      "costs": {},
+      "frozen": {
+        "predictions.tsv": "cfff287cf7f7a7f590ac9a69920c846f80d848fcb455e2a39a862b7e48970e50",
+        "kinds.txt": "27710b4db0c7b0c31b694768222356a48f2655c76fdc8829d6da7293d78fb343"
+      }
+    },
+    "third": {
+      "counts": {
+        "proposed": 43,
+        "proposed_cells": 270,
+        "duplicate": 43
+      },
+      "costs": {},
+      "frozen": {
+        "predictions.tsv": "1642cd0bae45f3c0eec81ac3356957664113f6117f9eb7f8e7c3b3102db09518",
+        "kinds.txt": "84adb4e1051705762ad365d0266f5ea47842d3e59115e319e0253c5c8232ec7c"
+      }
+    }
+  }
+}
