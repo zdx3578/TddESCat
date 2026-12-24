@@ -1,7 +1,7 @@
 """Replay compressed public command chains from new sessions without their old prefixes.
 
-Each chain is issued three times. Each single deletion and each legal sampled
-substitution is issued twice. Counts refer to distinct interventions. Replays
+Each chain is issued three times. Stable, complete initial successes admit
+paired single deletions and substitutions. A closing trial rechecks the reference. Counts refer to distinct interventions. Replays
 of a deterministic SDK are checks of reproducibility, not independent games.
 """
 import argparse
@@ -19,6 +19,7 @@ from arc_agi import Arcade, OperationMode
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tests/bench"))
 from v21_progress_causes import digest, fingerprint
+from v21_transfer_audit import reference_issue, settle_chain
 from v21_adjacent_interventions import archive, issue, load, public_data, require, unpack
 
 
@@ -139,56 +140,29 @@ def assess(runner, case, history, archived):
                     old_prefix_receipts=case["fixed_prefix_receipts"])
     archive(runner.ledger, "chain", **identity, actions=chain)
     original = runner.run(game, level, chain, "fresh")
-    status, trace = original
     repeated = runner.run(game, level, chain, "repeat")
-    counts = Counter()
-    families = defaultdict(Counter)
-    steps = []
-    for offset, action in enumerate(chain):
-        record = dict(position=offset+1, action=action)
-        steps.append(record)
-        if offset+1 >= len(trace):
-            record["unavailable"] = True
-            counts["unavailable_positions"] += 1
-            continue
-        menu = runner.menus[trace[offset]]
-        variants = alternatives(action, menu, history)
-        if 6 in menu and not any(command[0] == 6 for command, _ in variants):
-            counts["unprobed_click_positions"] += 1
-        retained = Counter()
-        for alternate, family in [(None, "delete"), *variants]:
-            commands = chain[:offset] + ([] if alternate is None else [list(alternate)]) + chain[offset+1:]
-            variant = dict(position=offset+1, family=family, substitute=alternate)
-            first, second = [runner.run(game, level, commands, variant, trace, offset+1) for _ in range(2)]
-            category = first[0] if first == second else "unstable"
-            purpose = "delete" if alternate is None else "replace"
-            counts[purpose] += 1
-            counts[purpose+"_"+category] += 1
-            families[family][category] += 1
-            if alternate is None:
-                record["delete"] = category
-            else:
-                retained[category] += 1
-                if category == "reached":
-                    identical = (runner.screens[first[1][offset+1]] == runner.screens[trace[offset+1]])
-                    counts["successful_same_frames" if identical else "successful_other_frames"] += 1
-                    record.setdefault("successful", []).append(dict(action=alternate, same_frames=identical))
-        record["replacements"] = dict(retained)
-        if retained["reached"]:
-            counts["positions_with_substitute"] += 1
-        elif retained and retained["below"] == sum(retained.values()):
-            counts["positions_all_tested_below"] += 1
+    trace = original[1]
+    probes = []
+    unprobed = 0
+    # Do not try to remove a cause for a goal the unmodified chain cannot
+    # reproduce here. A later stage may need its earlier stages to be joined.
+    if reference_issue([original, repeated], len(chain)) is None:
+        for offset, action in enumerate(chain):
+            menu = runner.menus[trace[offset]]
+            variants = alternatives(action, menu, history)
+            if 6 in menu and not any(command[0] == 6 for command, _ in variants):
+                unprobed += 1
+            for alternate, family in [(None, "delete"), *variants]:
+                commands = chain[:offset] + ([] if alternate is None else [list(alternate)]) + chain[offset+1:]
+                variant = dict(position=offset+1, family=family, substitute=alternate)
+                pair = [runner.run(game, level, commands, variant, trace, offset+1) for _ in range(2)]
+                probes.append((variant, *pair))
     closing = runner.run(game, level, chain, "closing")
-    stable = original == repeated == closing and status in ("reached", "below")
-    successful = int(status == "reached") + int(repeated[0] == "reached") + int(closing[0] == "reached")
-    counts.update(chains=1, fresh_attempts=3, fresh_reached=successful,
-                  stable_success=int(stable and status == "reached"),
-                  stable_below=int(stable and status == "below"),
-                  exactly_as_archived=int(trace[1:] == archived),
-                  fresh_single_irreducible=int(stable and status == "reached" and
-                                               counts["delete_below"] == len(chain)))
-    result = dict(**identity, counts=counts, families=families, steps=steps,
-                  statuses=[status, repeated[0], closing[0]], stable=stable)
+    result = dict(**identity, **settle_chain(chain, [original, repeated, closing], probes, runner.screens))
+    counts = result["counts"]
+    counts["exactly_as_archived"] = int(trace[1:] == archived)
+    if unprobed and result["exclusion"] is None:
+        counts["unprobed_click_positions"] = unprobed
     archive(runner.ledger, "result", **result)
     print(game, level, result["statuses"], counts["replace_reached"], counts["replace"], flush=True)
     return result
@@ -220,7 +194,8 @@ def main():
         totals.update(result["counts"])
         for name, counts in result["families"].items():
             families[name].update(counts)
-    require(runner.costs["sessions"] == 3*len(results)+2*(totals["delete"]+totals["replace"]), "unmatched sessions")
+    require(runner.costs["sessions"] == 3*len(results)+2*(totals["attempted_delete"]+totals["attempted_replace"]),
+            "unmatched sessions")
     report = dict(causes_sha256=digest(args.causes / "summary.json"), transfers_sha256=digest(path),
                   sdk=summary["sdk"], catalog_sha256=summary["catalog_sha256"],
                   unconfirmed_source=len(summary["results"])-len(results), counts=totals,

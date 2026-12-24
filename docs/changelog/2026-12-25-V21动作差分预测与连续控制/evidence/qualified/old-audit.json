@@ -1,0 +1,229 @@
+{
+  "counts": {
+    "attempted_delete": 82,
+    "attempted_replace": 870,
+    "chains": 7,
+    "delete": 75,
+    "delete_below": 75,
+    "eligible_chains": 6,
+    "excluded_delete": 7,
+    "excluded_replace": 70,
+    "fresh_attempts": 21,
+    "fresh_reached": 18,
+    "fresh_single_irreducible": 6,
+    "positions_all_tested_below": 34,
+    "positions_with_substitute": 41,
+    "replace": 800,
+    "replace_below": 653,
+    "replace_reached": 147,
+    "stable_below": 1,
+    "stable_success": 6,
+    "successful_other_frames": 7,
+    "successful_same_frames": 140
+  },
+  "excluded": {
+    "reference_below": 77
+  },
+  "families": {
+    "delete": {
+      "below": 75
+    },
+    "discrete": {
+      "below": 186,
+      "reached": 6
+    },
+    "historical_click": {
+      "below": 459,
+      "reached": 1
+    },
+    "neighbor_click": {
+      "reached": 140
+    },
+    "undo": {
+      "below": 8
+    }
+  },
+  "reference_and_probes": {
+    "receipts": 29809,
+    "sessions": 1771,
+    "sha256": "c3733ae90e13df8c18a959eb3d4692ef8c789c2ec0b3edd05bccc393212494de"
+  },
+  "results": [
+    {
+      "counts": {
+        "attempted_delete": 21,
+        "attempted_replace": 84,
+        "chains": 1,
+        "delete": 21,
+        "delete_below": 21,
+        "eligible_chains": 1,
+        "fresh_attempts": 3,
+        "fresh_reached": 3,
+        "fresh_single_irreducible": 1,
+        "positions_all_tested_below": 19,
+        "positions_with_substitute": 2,
+        "replace": 84,
+        "replace_below": 82,
+        "replace_reached": 2,
+        "stable_below": 0,
+        "stable_success": 1,
+        "successful_other_frames": 2
+      },
+      "exclusion": null,
+      "game": "g50t-5849a774",
+      "start_level": 0,
+      "step": 37,
+      "target": 1
+    },
+    {
+      "counts": {
+        "attempted_delete": 8,
+        "attempted_replace": 168,
+        "chains": 1,
+        "delete": 8,
+        "delete_below": 8,
+        "eligible_chains": 1,
+        "fresh_attempts": 3,
+        "fresh_reached": 3,
+        "fresh_single_irreducible": 1,
+        "positions_with_substitute": 8,
+        "replace": 168,
+        "replace_below": 136,
+        "replace_reached": 32,
+        "stable_below": 0,
+        "stable_success": 1,
+        "successful_same_frames": 32
+      },
+      "exclusion": null,
+      "game": "lf52-271a04aa",
+      "start_level": 0,
+      "step": 201,
+      "target": 1
+    },
+    {
+      "counts": {
+        "attempted_delete": 5,
+        "attempted_replace": 30,
+        "chains": 1,
+        "delete": 5,
+        "delete_below": 5,
+        "eligible_chains": 1,
+        "fresh_attempts": 3,
+        "fresh_reached": 3,
+        "fresh_single_irreducible": 1,
+        "positions_with_substitute": 5,
+        "replace": 30,
+        "replace_below": 10,
+        "replace_reached": 20,
+        "stable_below": 0,
+        "stable_success": 1,
+        "successful_same_frames": 20
+      },
+      "exclusion": null,
+      "game": "lp85-305b61c3",
+      "start_level": 0,
+      "step": 7,
+      "target": 1
+    },
+    {
+      "counts": {
+        "attempted_delete": 19,
+        "attempted_replace": 152,
+        "chains": 1,
+        "delete": 19,
+        "delete_below": 19,
+        "eligible_chains": 1,
+        "fresh_attempts": 3,
+        "fresh_reached": 3,
+        "fresh_single_irreducible": 1,
+        "positions_all_tested_below": 15,
+        "positions_with_substitute": 4,
+        "replace": 152,
+        "replace_below": 148,
+        "replace_reached": 4,
+        "stable_below": 0,
+        "stable_success": 1,
+        "successful_other_frames": 4
+      },
+      "exclusion": null,
+      "game": "m0r0-dadda488",
+      "start_level": 0,
+      "step": 150,
+      "target": 1
+    },
+    {
+      "counts": {
+        "attempted_delete": 19,
+        "attempted_replace": 342,
+        "chains": 1,
+        "delete": 19,
+        "delete_below": 19,
+        "eligible_chains": 1,
+        "fresh_attempts": 3,
+        "fresh_reached": 3,
+        "fresh_single_irreducible": 1,
+        "positions_with_substitute": 19,
+        "replace": 342,
+        "replace_below": 265,
+        "replace_reached": 77,
+        "stable_below": 0,
+        "stable_success": 1,
+        "successful_other_frames": 1,
+        "successful_same_frames": 76
+      },
+      "exclusion": null,
+      "game": "tn36-ab4f63cc",
+      "start_level": 0,
+      "step": 27,
+      "target": 1
+    },
+    {
+      "counts": {
+        "attempted_delete": 3,
+        "attempted_replace": 24,
+        "chains": 1,
+        "delete": 3,
+        "delete_below": 3,
+        "eligible_chains": 1,
+        "fresh_attempts": 3,
+        "fresh_reached": 3,
+        "fresh_single_irreducible": 1,
+        "positions_with_substitute": 3,
+        "replace": 24,
+        "replace_below": 12,
+        "replace_reached": 12,
+        "stable_below": 0,
+        "stable_success": 1,
+        "successful_same_frames": 12
+      },
+      "exclusion": null,
+      "game": "vc33-9851e02b",
+      "start_level": 0,
+      "step": 14,
+      "target": 1
+    },
+    {
+      "counts": {
+        "attempted_delete": 7,
+        "attempted_replace": 70,
+        "chains": 1,
+        "eligible_chains": 0,
+        "excluded_delete": 7,
+        "excluded_replace": 70,
+        "fresh_attempts": 3,
+        "fresh_reached": 0,
+        "fresh_single_irreducible": 0,
+        "stable_below": 1,
+        "stable_success": 0
+      },
+      "exclusion": "reference_below",
+      "game": "vc33-9851e02b",
+      "start_level": 0,
+      "step": 36,
+      "target": 2
+    }
+  ],
+  "sessions": 1925,
+  "transfers_sha256": "b96227907ecadf9fe8fa0cc2f96b4022f23bc78bcd266fb1d2c8c05eeadd1e1f",
+  "unique_receipts": 1622
+}
