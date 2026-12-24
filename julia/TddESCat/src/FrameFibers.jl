@@ -1,33 +1,76 @@
 # Unequal cardinality, an empty predecessor, or no one-to-one alignment
 # must not block new writes. Index the response to the actual command at
 # each public preimage, including unchanged pixels as counterevidence.
-mutable struct SiteEvidence
-    result::Int
-    first_event::String
-    repeated::Bool
+const LocalPatch=NTuple{9,UInt32}
+struct LocalResult
+    identity::UInt32
+    result::Int16       # -1 after a disagreement, otherwise the actual color
+    first_event::Int32  # zero once at least two different actions support this key
 end
+const PatchScale=Dict{LocalPatch,LocalResult}
 mutable struct FrameFibers
-    contexts::Dict{UInt128,SiteEvidence}
+    scales::Vector{PatchScale}
     reads::Set{String}
     predecessor_counts::Dict{String,Int}
 end
-FrameFibers()=FrameFibers(Dict{UInt128,SiteEvidence}(),Set{String}(),Dict{String,Int}())
+FrameFibers()=FrameFibers(PatchScale[],Set{String}(),Dict{String,Int}())
 
 # A missing predecessor is not an observed empty change.
 previous_count(memory)=isnothing(memory.previous) ? -1 : length(memory.previous.endpoint)
 
-# Collision-free base-257 encoding of the local public 3 x 3 readings.
-# No direction of movement, color role, or object partition is prescribed.
-@inline function neighborhood(frame,column,row)
-    code=zero(UInt128)
-    for horizontal in (column-1):(column+1), vertical in (row-1):(row+1)
-        value=checkbounds(Bool,frame,vertical,horizontal) ?
-            Int(@inbounds frame[vertical,horizontal]) : 256
-        code=code*257+UInt128(value)
+# Group exact small neighborhoods into labels. Expand only with public labels.
+# Per-command identity zero denotes a border and never an in-bounds context.
+function patch(frame,column,row,distance)
+    ntuple(Val(9)) do index
+        horizontal=column+((index-1)÷3-1)*distance
+        vertical=row+((index-1)%3-1)*distance
+        checkbounds(Bool,frame,vertical,horizontal) ?
+            (@inbounds frame[vertical,horizontal]) : UInt32(0)
     end
-    code
 end
-
+# Doubling the offset yields nested, overlapping neighborhoods of radii
+# 1, 3, 7 and 15. Outside labels are 0, unmatched labels never interned.
+# The innermost abstraction alone needs replication across action events.
+const LAST_LOCAL_OFFSET=8
+function patch_scan!(fibers,frame,observed,event)
+    codes=UInt32.(frame).+UInt32(1)
+    expanded=similar(codes)
+    learning=!isnothing(observed)
+    result=learning ? nothing : fill(-1,size(frame))
+    distance=1
+    layer=0
+    while distance<=LAST_LOCAL_OFFSET
+        layer+=1
+        if layer>length(fibers.scales)
+            learning || break
+            push!(fibers.scales,PatchScale())
+        end
+        scale=fibers.scales[layer]
+        for column in axes(frame,2),row in axes(frame,1)
+            key=patch(codes,column,row,distance)
+            record=get(scale,key,nothing)
+            if learning
+                value=Int(observed[row,column])
+                if isnothing(record)
+                    length(scale)<typemax(UInt32)-1 || error("local label space exhausted")
+                    record=LocalResult(length(scale)+1,value,event)
+                    scale[key]=record
+                else
+                    outcome=record.result==value ? value : -1
+                    witness=record.first_event==event ? event : 0
+                    updated=LocalResult(record.identity,outcome,witness)
+                    record==updated || (scale[key]=updated)
+                end
+            elseif !isnothing(record) && record.result>=0 && (layer>1 || record.first_event==0)
+                result[row,column]=record.result
+            end
+            expanded[row,column]=isnothing(record) ? typemax(UInt32) : record.identity
+        end
+        codes,expanded=expanded,codes
+        distance*=2
+    end
+    result
+end
 function learn_sites!(memory,change,frame)
     fibers=get!(FrameFibers,memory.fibers,change.command)
     push!(fibers.reads,change.before,change.event)
@@ -40,17 +83,8 @@ function learn_sites!(memory,change,frame)
         result[row+1,column+1]==prior || error("invalid preimage")
         result[row+1,column+1]=observed
     end
-    for column in axes(frame,2), row in axes(frame,1)
-        key=neighborhood(frame,column,row)
-        value=Int(result[row,column])
-        record=get(fibers.contexts,key,nothing)
-        if isnothing(record)
-            fibers.contexts[key]=SiteEvidence(value,change.event,false)
-        else
-            record.result==value || (record.result=-1)
-            record.repeated |= record.first_event!=change.event
-        end
-    end
+    patch_scan!(fibers,frame,result,length(fibers.predecessor_counts))
+    nothing
 end
 
 function complete_endpoint!(output,confirmed,reads,memory,command,frame,expects_empty,contested)
@@ -81,14 +115,25 @@ function complete_endpoint!(output,confirmed,reads,memory,command,frame,expects_
             return (isempty(endpoint),0,true)
         end
     end
-    present=Set((entry[2],entry[3]) for entry in output if first(entry)==0)
+    # A learned unchanged value is evidence against a projected write. Remove
+    # stale control targets too. Intermediate window claims stay separate.
     added=0
+    values=patch_scan!(fibers,frame,nothing,nothing)
+    filter!(output) do edit
+        phase,column,row,_,observed=edit
+        phase!=0 && return true
+        value=values[row+1,column+1]
+        value<0 || value==observed
+    end
+    updated=Set(output)
+    filter!(in(updated),confirmed)
+    present=Set((entry[2],entry[3]) for entry in output if first(entry)==0)
     for column in axes(frame,2),row in axes(frame,1)
         ((column-1,row-1) in present || (column-1,row-1) in contested) && continue
-        record=get(fibers.contexts,neighborhood(frame,column,row),nothing)
+        value=values[row,column]
         prior=Int(frame[row,column])
-        if !isnothing(record) && record.repeated && record.result>=0 && record.result!=prior
-            push!(output,(0,column-1,row-1,prior,record.result))
+        if value>=0 && value!=prior
+            push!(output,(0,column-1,row-1,prior,value))
             added+=1
         end
     end

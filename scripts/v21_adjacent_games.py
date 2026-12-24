@@ -203,6 +203,8 @@ def main():
     parser.add_argument("--bundle", type=Path, required=True)
     parser.add_argument("--julia", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--gap", type=Path, required=True)
+    parser.add_argument("--gap-root", type=Path, required=True)
     options = parser.parse_args()
     games = tomllib.loads(SUITE.read_text())["game_ids"]
     limit = tomllib.loads(PROFILE.read_text())["ordinary_actions"]
@@ -220,11 +222,13 @@ def main():
                     "Game build differs from the pinned game")
     require(type(limit) is int and limit > 0, "Invalid diagnostic configuration")
     output.mkdir(parents=True, exist_ok=False)
-    identity = dict(experiment="adjacent_public_sdk", games=games, ordinary_actions=limit,
+    identity = dict(experiment="adjacent_public_sdk_native_cap", games=games, ordinary_actions=limit,
                     catalog_sha256=pin["catalog_sha256"],
                     sdk={name: version(name) for name in ("arc-agi", "arcengine", "numpy")},
                     sources={str(path.relative_to(ROOT)): sha256(path.read_bytes()).hexdigest()
-                             for path in (Path(__file__).resolve(), WORKER, ROOT / 'julia/TddESCat/src/AdjacentEffects.jl',
+                             for path in (Path(__file__).resolve(), WORKER,
+                                          ROOT / 'scripts/v21_native_solver.jl',
+                                          ROOT / 'tests/bench/v21_cap_fibers.g', ROOT / 'julia/TddESCat/src/AdjacentEffects.jl',
                                           ROOT / 'julia/TddESCat/src/DistinctionCover.jl',
                                           ROOT / 'julia/TddESCat/src/FrameFibers.jl', PROFILE, SUITE)})
     save(output / "identity.json", identity)
@@ -233,7 +237,8 @@ def main():
     require(arcade.operation_mode == OperationMode.OFFLINE, "Offline public SDK required")
     results = {}
     with (output / "julia.log").open("xb") as log, subprocess.Popen(
-        [str(options.julia.resolve()), "--startup-file=no", str(WORKER)], cwd=ROOT, text=True,
+        [str(options.julia.resolve()), "--startup-file=no", str(WORKER), str(options.gap.resolve()),
+         str(options.gap_root.resolve()), str(output)], cwd=ROOT, text=True,
         encoding="utf-8", stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=log,
     ) as worker:
         try:

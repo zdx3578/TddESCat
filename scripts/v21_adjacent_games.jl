@@ -85,8 +85,10 @@ function menu(frame,allowed,attempts,clicks,transitions,previous,uses)
     commands
 end
 
-function main()
-    memory=Memory()
+include(joinpath(@__DIR__,"v21_native_solver.jl"))
+function main(solve,location)
+    memory=Memory(;solve)
+    capture=0
     attempts=Dict{Int,Int}()
     clicks=Dict{CartesianIndex{2},Int}()
     transitions=Dict{Tuple{Command,Command},Int}()
@@ -97,6 +99,7 @@ function main()
     before="0"
     for line in eachline()
         if line=="start"
+            capture+=1
             boundary!(memory)
             empty!(attempts)
             empty!(clicks)
@@ -143,6 +146,7 @@ function main()
         else
             change=concrete(String(number),before,pending.forecast.command,frame,frames)
             score=settle(pending.forecast,change)
+            location[]=(string(capture),parse(Int,number))
             detail=observe!(memory,change,frame)
             actual=Set(change.endpoint)
             target_hit=!isempty(pending.route.target) && all(edit->Base.tail(edit) in actual,pending.route.target)
@@ -154,4 +158,5 @@ function main()
         pending=nothing
     end
 end
-main()
+length(ARGS)==3 || error("expected GAP binary, GAP root and evidence directory")
+with_native_solver(main,ARGS...)

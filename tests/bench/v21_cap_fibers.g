@@ -102,6 +102,7 @@ V21Run := function()
         if Length(header)<>1 or header[1]<1 then Error("bad request"); fi;
         V21Batch(stream,header);
     od;
+    Print("finished\n");
     CloseStream(stream);
 end;
 V21Run();
