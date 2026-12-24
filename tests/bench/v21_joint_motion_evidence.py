@@ -11,11 +11,13 @@ from itertools import combinations
 import json
 from pathlib import Path
 
-from scripts.check_v13_process import check_command_binding, public_response, replay_matches
+from scripts.check_v13_process import check_command_binding, replay_matches
 from scripts.v14_click_binding import checked_click_binding
 from scripts.v14_public_prefix import (
-    continuous_history, ordered_event_paths, read_public_check, receipt_boundary,
+    check_event_names, confirmed_public_response, continuous_history, ordered_event_paths,
+    read_public_check, read_public_file, receipt_boundary,
 )
+from scripts.v21_click_grid import check_grid_protocol
 from scripts.v21_effect_motion import components
 from scripts.v21_effect_tasks import canonical, delta, points, require
 from scripts.v21_effect_transport import colour, fibre, flow
@@ -237,8 +239,13 @@ class SitePermutation:
         if len(self.events) < 2:
             return dict(status="need_repetition", regions=[])
         sources, targets, linked = defaultdict(list), defaultdict(list), defaultdict(set)
-        for point in sorted(self.active):
+        # A historically unchanged site can be a rival source for a changed one.
+        # Such sites have identical left/right tags, so one closure step suffices.
+        reached = {side[p] for side in (self.inputs, self.outputs) for p in self.active}
+        for point in sorted(self.inputs):
             left, right = self.inputs[point], self.outputs[point]
+            if left not in reached and right not in reached:
+                continue
             sources[left].append(point)
             targets[right].append(point)
             linked[left].add(right)
@@ -278,6 +285,9 @@ def grade_motion(proposal, final, ink, witness):
     expected, observed = set(proposal["expected"]), colour(final, ink)
     # A fibre can be predicted correctly without identifying its moving members.
     comparable = witness is not None and witness["directions"] == [proposal["direction"]]
+    if comparable:
+        require((proposal["moving"] == witness["moving"]) == (expected == observed),
+                "Same-direction reconstruction disagrees with its own colour support")
     return dict(extra=sorted(expected - observed), missing=sorted(observed - expected),
                 exact_colour=expected == observed,
                 conditional_members=proposal["moving"] == witness["moving"] if comparable else None)
@@ -312,14 +322,31 @@ class PhaseHistory:
 
     def propose(self, before):
         visible = {ink for row in before for ink in row}
-        return dict(motion={ink: self.motions[ink].propose(before, ink)
-                            for ink in sorted(visible & self.motions.keys())},
-                    permutation=self.sites.propose(before))
+        motion = {ink: self.motions[ink].propose(before, ink)
+                  for ink in sorted(visible & self.motions.keys())}
+        occupancy = defaultdict(list)
+        for ink, proposal in motion.items():
+            for position in proposal.get("expected", ()):
+                occupancy[position].append(ink)
+        clashes = [(p, inks) for p, inks in sorted(occupancy.items()) if len(inks) > 1]
+        return dict(motion=motion, incompatible_colours=clashes, permutation=self.sites.propose(before))
 
     def learn(self, before, after, witnesses, event):
         for ink, witness in witnesses.items():
             self.motions[ink].learn(before, after, ink, witness, event)
         self.sites.learn(before, after, event)
+
+
+def classify_split(candidate, observed):
+    if candidate is None:
+        return "no_model"
+    if candidate["status"] != "forecast":
+        return "abstained"
+    if not candidate["split_four"]:
+        return "unsplit"
+    if [candidate["direction"]] != observed["directions"] or candidate["moving"] != observed["moving"]:
+        return "different"
+    return "same_conditional_mask"
 
 
 def evaluate(before, frames, history, plans, event, counts):
@@ -330,6 +357,7 @@ def evaluate(before, frames, history, plans, event, counts):
         aligned = aligned and list(map(len, frame)) == list(map(len, before))
         if not aligned:
             counts["unaligned_phases"] += 1
+            counts["plans_unaligned"] += int(index in plans)
             result.append(dict(index=index, status="unaligned"))
             continue
         adjacent = len(delta(previous, frame))
@@ -339,7 +367,14 @@ def evaluate(before, frames, history, plans, event, counts):
         witnesses, shared = transport_observations(before, frame, counts)
         plan = plans.get(index)
         graded = None
+        for ink, observed in witnesses.items():
+            if "mixed_4" not in observed:
+                continue
+            candidate = plan["motion"].get(ink) if plan else None
+            counts["observed_mixed_" + classify_split(candidate, observed)] += 1
         if plan is not None:
+            counts["plans_graded"] += 1
+            counts["phases_with_colour_clash"] += int(bool(plan["incompatible_colours"]))
             verdicts = {}
             for ink, proposal in plan["motion"].items():
                 counts["proposal_" + proposal["status"]] += 1
@@ -365,21 +400,179 @@ def evaluate(before, frames, history, plans, event, counts):
     return result
 
 
+def translated_supports(witnesses):
+    """All single-colour masks, same-direction unions and their spatial parts."""
+    by_step = defaultdict(list)
+    for ink, row in witnesses.items():
+        if "moving" in row:
+            by_step[row["directions"][0]].append((ink, row["moving"]))
+    for step, items in sorted(by_step.items()):
+        pigment = {point: ink for ink, support in items for point in support}
+        supports = {tuple(sorted(pigment))}
+        for support in [set(pigment)] + [set(part) for _, part in items]:
+            supports.add(tuple(sorted(support)))
+            supports.update(tuple(sorted(part)) for part in components(support, 4))
+        for part in sorted(supports):
+            if len(part) > 1:
+                yield step, part, tuple(pigment[position] for position in part)
+
+
+def distance_square(first, second):
+    return sum((left - right) ** 2 for left, right in zip(first, second, strict=True))
+
+
+def common_isometry(start, end):
+    """Equal distances to an affine basis suffice, also for collinear supports."""
+    first, second = start[:2]
+    basis = [0, 1]
+    for index, (x, y) in enumerate(start[2:], 2):
+        if (x - first[0]) * (second[1] - first[1]) != (y - first[1]) * (second[0] - first[0]):
+            basis.append(index)
+            break
+    return all(distance_square(old, start[index]) == distance_square(new, end[index])
+               for index in basis for old, new in zip(start, end, strict=True))
+
+
+def successor_test(hypothesis, witnesses, masks):
+    step, support, pigments = hypothesis
+    landing = tuple(shifted(point, step) for point in support)
+    offsets_seen = []
+    for point, ink in zip(landing, pigments, strict=True):
+        row = witnesses[ink]
+        if row["status"] == "stationary":
+            offsets_seen.append((0, 0))
+        elif "moving" in row:
+            offsets_seen.append(row["directions"][0] if point in masks[ink] else (0, 0))
+        else:
+            offsets_seen.append(None)
+    if None in offsets_seen:
+        status = "correspondence_open"
+    elif len(set(offsets_seen)) == 1:
+        status = "all_held" if offsets_seen[0] == (0, 0) else "shared_translation"
+    else:
+        final = tuple(shifted(point, move) for point, move in zip(landing, offsets_seen, strict=True))
+        status = "isometry_possible" if common_isometry(landing, final) else "rigid_conflict"
+    return status, tuple(offsets_seen)
+
+
+def typed_generalization(records):
+    """Anti-unify aligned ground fields. Share disagreements only at one sort.
+
+    The input members have a canonical order relative to the anchor. A pair
+    of unrelated variable columns may not be freely recombined: retain the
+    original substitutions together. This analysis is retrospective only.
+    """
+    names = ("first_command", "next_command", "anchor", "first_shift", "member_colours",
+             "next_offsets", "result")
+    sorts = ("command", "command", "point", "offset", "colour_vector", "offset_vector", "outcome")
+    fields, parameters, substitutions = {}, {}, [[] for _ in records]
+    for name, sort in zip(names, sorts, strict=True):
+        values = tuple(item[name] for item in records)
+        if len(set(values)) == 1:
+            fields[name] = dict(sort=sort, literal=values[0])
+            continue
+        token = (sort, values)
+        if token not in parameters:
+            parameters[token] = len(parameters)
+            for row, value in zip(substitutions, values, strict=True):
+                row.append(value)
+        fields[name] = dict(sort=sort, parameter=parameters[token])
+    for row, original in zip(substitutions, records, strict=True):
+        for name, field in fields.items():
+            value = field["literal"] if "literal" in field else row[field["parameter"]]
+            require(value == original[name], "Pattern failed source reconstruction")
+    return dict(fields=fields, bindings=substitutions)
+
+
+def distinguish_outcomes(records):
+    """Project pre-second-command attributes, retaining a joint displacement vector.
+
+    Subset order is on the input columns, not on the truth of a hypothesis.
+    A row with the same projection but a different response blocks that projection.
+    """
+    axes = ("first_command", "next_command", "first_shift", "member_colours")
+    answers, origins = {}, {}
+    for index, item in enumerate(records):
+        key = tuple(item[name] for name in axes)
+        response = item["next_offsets"]
+        if answers.setdefault(key, response) != response:
+            return dict(status="opposite_joint_answers", axes=axes, witnesses=(origins[key], index))
+        origins.setdefault(key, index)
+    solutions = minimal_columns(answers, len(axes))
+    result = []
+    for columns, _ in solutions:
+        by_key = defaultdict(list)
+        for index, item in enumerate(records):
+            by_key[tuple(item[axes[i]] for i in columns)].append(index)
+        # Rows are indices in the same list as the anti-unifier substitutions.
+        result.append(dict(inputs=[axes[i] for i in columns], blocks=list(by_key.values()),
+                           repeated_blocks=sum(len({records[j]["events"][0] for j in block}) > 1
+                                               for block in by_key.values())))
+    return dict(status="finite_projection_only", alternatives=result)
+
+
+def follow_supports(rows):
+    """Challenge the previous final support with the very next action.
+
+    Do not continue a track across a break or pool separate native sessions.
+    A disagreement is about a conditional correspondence, never a true ID.
+    """
+    families, counts = defaultdict(list), Counter()
+    for position, first in enumerate(rows):
+        second = rows[position + 1] if position + 1 < len(rows) else {}
+        left, right = first.get("phases"), second.get("phases")
+        if not left or left[-1]["status"] != "aligned":
+            continue
+        usable = (right and first["segment"] == second["segment"] and right[-1]["status"] == "aligned")
+        if usable:
+            witness = right[-1]["observations"]
+            masks = {ink: set(row.get("moving", ())) for ink, row in witness.items()}
+        for example in translated_supports(left[-1]["observations"]):
+            if not usable:
+                counts["interrupted"] += 1
+                continue
+            result, follow = successor_test(example, witness, masks)
+            counts[result] += 1
+            step, members, pigments = example
+            anchor = min(members)
+            shape = tuple((x - anchor[0], y - anchor[1]) for x, y in members)
+            item = dict(events=(first["event"], second["event"]), first_command=first["command"],
+                        next_command=second["command"], anchor=anchor, first_shift=step,
+                        member_colours=pigments, next_offsets=follow, result=result)
+            families[first["segment"], shape].append(item)
+    patterns = []
+    for (segment, shape), records in sorted(families.items()):
+        # Open records must not turn unknown displacements into learned constants.
+        known = [item for item in records if item["result"] != "correspondence_open"]
+        repeated = len({item["events"][0] for item in known}) >= 2
+        pattern = typed_generalization(known) if repeated else None
+        projection = distinguish_outcomes(known) if repeated else None
+        patterns.append(dict(segment=segment, relative_members=shape, occurrences=records,
+                             sources=[item["events"] for item in known], generalization=pattern,
+                             projection=projection))
+    return dict(scope="retrospective_conditional_correspondences", counts=counts, families=patterns)
+
+
 def analyse(public):
     """Use an already released, verified native capture. Never write into it."""
-    supervision = json.loads((public / "supervision.json").read_bytes())
+    supervision = json.loads(read_public_file(public, "supervision.json")[0])
     require(supervision["state"] == "FINISHED" and supervision["execution_mode"] == "native_host"
             and supervision["implementation_status"] == "verified", "Expected completed native run")
-    source = json.loads((public / "arc-source.json").read_bytes())
+    source_raw = read_public_file(public, "arc-source.json")[0]
+    require(sha256(source_raw).hexdigest() == supervision["arc_source_sha256"], "Replaced source record")
+    source = json.loads(source_raw)
     require(source["environment"] == "official_offline_http", "Expected official public capture")
     game = source["game_id"]
     counts, actions, chain = Counter(), Counter(), sha256()
     history, seen, rows, receipts = {}, set(), [], []
+    session = json.loads(read_public_file(public, "learning/session.json")[0])
     previous = None
+    segment = 0
     for path in ordered_event_paths(public):
-        raw = path.read_bytes()
+        raw = read_public_file(public, Path("events") / path.name)[0]
         chain.update(sha256(raw).digest())
         event = json.loads(raw)
+        check_event_names(event)
         ident = event["event_id"]
         require(path.stem == ident and ident not in seen and event["completion"] == "confirmed"
                 and event["before_ref"] == (previous[0]["event_id"] if previous else None)
@@ -398,25 +591,29 @@ def analyse(public):
         active = history.get(command, {})
         plans = {index: model.propose(before) for index, model in sorted(active.items())}
         seal = fingerprint(plans)
-        response = public_response(public, event)
+        record = read_public_file(public, Path("commands") / (event["command_ref"] + ".json"))[0]
+        response = confirmed_public_response(public, event, json.loads(record))
         require(response["game_id"] == game and len(response["frame"]) == event["frame_count"]
                 and response["frame"], "Mismatched response")
         receipts.append((ident, event["response_blob"], event["frame_count"]))
         boundary = receipt_boundary(event, prior, response)
-        entry = dict(event=ident, before=event["before_ref"], command=command, boundary=boundary,
-                     response=event["response_blob"], prefix_predictions=plans, prediction_digest=seal)
+        entry = dict(segment=segment, event=ident, before=event["before_ref"], command=command,
+                     boundary=boundary, response=event["response_blob"],
+                     prefix_predictions=plans, prediction_digest=seal)
         label = "RESET" if not number else "ACTION" + ":".join(map(str, command))
         actions[label] += 1
         if number == 6:
             require(len(command) == 3 and all(type(v) is int and 0 <= v < 64 for v in command[1:]),
                     "Invalid public click")
             name = event["command_ref"] + ".json"
-            decision = json.loads((public / "decisions" / name).read_bytes())
+            decision = json.loads(read_public_file(public, Path("decisions") / name)[0])
             check = read_public_check(public, name)
             require(check["event_ref"] == ident, "Wrong click receipt")
-            checked_click_binding(decision, check, event, prior, response, required=True)
-            entry["grid_mapping_recorded"] = "grid_to_screen" in decision["click_binding_domain"]
-        local = Counter()
+            check_grid_protocol(session, decision)
+            grid = {}
+            checked_click_binding(decision, check, event, prior, response, required=True, grid_report=grid)
+            entry["grid_mapping"] = grid["evidence"]
+        local = Counter(plans_emitted=len(plans))
         if number == 7:
             local["isolated"] += 1
         elif number and boundary == "continuous":
@@ -426,8 +623,10 @@ def analyse(public):
             entry["phases"] = evaluate(before, frames, history.setdefault(command, {}), plans, ident, local)
         else:
             local["boundary_" + boundary] += 1
+            local["plans_boundary"] += len(plans)
         if not continuous_history(event, prior, response):
             history.clear()
+            segment += 1
         require(fingerprint(plans) == seal, "History changed a pre-outcome prediction")
         counts.update(local)
         entry["counts"] = local
@@ -439,6 +638,10 @@ def analyse(public):
             "Unaccounted phase edits")
     require(counts["colour_phases"] == sum(counts[name] for name in
             ("unique", "ambiguous", "stationary", "unbalanced", "no_ray")), "Lost a colour witness")
+    require(counts["mixed_4"] == sum(value for name, value in counts.items()
+                                     if name.startswith("observed_mixed_")), "Lost a mixed observation")
+    require(counts["plans_emitted"] == sum(counts["plans_" + name] for name in
+            ("graded", "unaligned", "boundary")) + counts["absent_indices"], "Lost a phase plan")
     windows = []
     ordinary = []
 
@@ -458,7 +661,7 @@ def analyse(public):
     flush()
     return dict(scope="offline_conditional_evidence_only", game=game,
                 commit=supervision["implementation_commit"], chain=chain.hexdigest(),
-                actions=actions, counts=counts, windows=windows, rows=rows)
+                actions=actions, counts=counts, windows=windows, rows=rows, links=follow_supports(rows))
 
 
 if __name__ == "__main__":
