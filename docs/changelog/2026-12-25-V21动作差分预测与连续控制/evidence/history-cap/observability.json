@@ -1,0 +1,322 @@
+{
+  "implementation": "829beaf3c11594236a269b00b79ff30067bdb05e",
+  "experiment": "6453b9c34acc2913729725022607b1acbb672bda",
+  "protocol_sha256": "ba47b7495489219f5d4821a9f7e8dd7d098b807a7cddc3e6c0dc05effdf61bf6",
+  "counts": {
+    "first": {
+      "continuous": 6951,
+      "windows": 18779,
+      "nonempty": 5664,
+      "multi_frame": 1609,
+      "unequal_windows": 10701,
+      "adjacent_edits": 671280,
+      "unequal_actions": 1609,
+      "changed_cells": 222180,
+      "fully_restored": 381,
+      "unchanged": 906
+    },
+    "second": {
+      "continuous": 6954,
+      "windows": 19601,
+      "nonempty": 5752,
+      "multi_frame": 1783,
+      "unequal_windows": 11615,
+      "adjacent_edits": 703601,
+      "unequal_actions": 1783,
+      "changed_cells": 239138,
+      "fully_restored": 381,
+      "unchanged": 821
+    },
+    "third": {
+      "continuous": 6954,
+      "windows": 19381,
+      "nonempty": 5753,
+      "multi_frame": 1755,
+      "unequal_windows": 11436,
+      "adjacent_edits": 703932,
+      "unequal_actions": 1755,
+      "changed_cells": 237899,
+      "fully_restored": 371,
+      "unchanged": 830
+    },
+    "joint": {
+      "continuous": 7263,
+      "windows": 18314,
+      "nonempty": 6385,
+      "multi_frame": 1866,
+      "unequal_windows": 10398,
+      "adjacent_edits": 712669,
+      "unequal_actions": 1866,
+      "changed_cells": 330220,
+      "fully_restored": 221,
+      "unchanged": 657
+    }
+  },
+  "totals": {
+    "continuous": 28122,
+    "windows": 76075,
+    "nonempty": 23554,
+    "multi_frame": 7013,
+    "unequal_windows": 44150,
+    "adjacent_edits": 2791482,
+    "unequal_actions": 7013,
+    "changed_cells": 1029437,
+    "fully_restored": 1354,
+    "unchanged": 3214
+  },
+  "projections": {
+    "family": {
+      "keys": 16756,
+      "actions": 28122,
+      "repeated": 4420,
+      "repeated_actions": 15786,
+      "incompatible_endpoints": 652,
+      "incompatible_paths": 697,
+      "incompatible_lengths": 101,
+      "same_end_different_path": 72,
+      "endpoint_errors_at_least": 976,
+      "path_errors_at_least": 1115
+    },
+    "bound": {
+      "keys": 20580,
+      "actions": 28122,
+      "repeated": 4677,
+      "repeated_actions": 12219,
+      "incompatible_endpoints": 329,
+      "incompatible_paths": 336,
+      "incompatible_lengths": 9,
+      "same_end_different_path": 7,
+      "endpoint_errors_at_least": 361,
+      "path_errors_at_least": 369
+    },
+    "previous_command": {
+      "keys": 22136,
+      "actions": 28122,
+      "repeated": 4757,
+      "repeated_actions": 10743,
+      "incompatible_endpoints": 144,
+      "incompatible_paths": 144,
+      "incompatible_lengths": 0,
+      "same_end_different_path": 0,
+      "endpoint_errors_at_least": 149,
+      "path_errors_at_least": 149
+    },
+    "previous_1": {
+      "keys": 22370,
+      "actions": 28122,
+      "repeated": 4610,
+      "repeated_actions": 10362,
+      "incompatible_endpoints": 13,
+      "incompatible_paths": 13,
+      "incompatible_lengths": 0,
+      "same_end_different_path": 0,
+      "endpoint_errors_at_least": 13,
+      "path_errors_at_least": 13
+    },
+    "previous_2": {
+      "keys": 22688,
+      "actions": 28122,
+      "repeated": 4436,
+      "repeated_actions": 9870,
+      "incompatible_endpoints": 0,
+      "incompatible_paths": 0,
+      "incompatible_lengths": 0,
+      "same_end_different_path": 0,
+      "endpoint_errors_at_least": 0,
+      "path_errors_at_least": 0
+    },
+    "previous_4": {
+      "keys": 23040,
+      "actions": 28122,
+      "repeated": 4262,
+      "repeated_actions": 9344,
+      "incompatible_endpoints": 0,
+      "incompatible_paths": 0,
+      "incompatible_lengths": 0,
+      "same_end_different_path": 0,
+      "endpoint_errors_at_least": 0,
+      "path_errors_at_least": 0
+    },
+    "previous_8": {
+      "keys": 23123,
+      "actions": 28122,
+      "repeated": 4207,
+      "repeated_actions": 9206,
+      "incompatible_endpoints": 0,
+      "incompatible_paths": 0,
+      "incompatible_lengths": 0,
+      "same_end_different_path": 0,
+      "endpoint_errors_at_least": 0,
+      "path_errors_at_least": 0
+    }
+  },
+  "within_capture": {
+    "family": {
+      "cases": 28122,
+      "answered": 6819,
+      "exact_path": 6216,
+      "exact_end": 6272,
+      "nonempty_correct": 3890,
+      "false_hold": 206,
+      "false_change": 43
+    },
+    "bound": {
+      "cases": 28122,
+      "answered": 3225,
+      "exact_path": 3076,
+      "exact_end": 3080,
+      "nonempty_correct": 2012,
+      "false_hold": 55,
+      "false_change": 8
+    },
+    "previous_command": {
+      "cases": 28122,
+      "answered": 1778,
+      "exact_path": 1735,
+      "exact_end": 1735,
+      "nonempty_correct": 1618,
+      "false_hold": 2,
+      "false_change": 0
+    },
+    "previous_1": {
+      "cases": 28122,
+      "answered": 1750,
+      "exact_path": 1750,
+      "exact_end": 1750,
+      "nonempty_correct": 1634,
+      "false_hold": 0,
+      "false_change": 0
+    },
+    "previous_2": {
+      "cases": 28122,
+      "answered": 1580,
+      "exact_path": 1580,
+      "exact_end": 1580,
+      "nonempty_correct": 1465,
+      "false_hold": 0,
+      "false_change": 0
+    },
+    "previous_4": {
+      "cases": 28122,
+      "answered": 1302,
+      "exact_path": 1302,
+      "exact_end": 1302,
+      "nonempty_correct": 1188,
+      "false_hold": 0,
+      "false_change": 0
+    },
+    "previous_8": {
+      "cases": 28122,
+      "answered": 1242,
+      "exact_path": 1242,
+      "exact_end": 1242,
+      "nonempty_correct": 1128,
+      "false_hold": 0,
+      "false_change": 0
+    },
+    "refine_after_conflict": {
+      "cases": 28122,
+      "answered": 3262,
+      "exact_path": 3113,
+      "exact_end": 3117,
+      "nonempty_correct": 2046,
+      "false_hold": 55,
+      "false_change": 8
+    }
+  },
+  "samples": {
+    "adjacent_vs_cumulative": {
+      "location": [
+        "first",
+        "bp35-0a0ad940.jsonl.gz",
+        1
+      ],
+      "return_number": 2,
+      "column": 16,
+      "row": 37,
+      "initial": 10,
+      "previous": 5,
+      "actual": 5
+    },
+    "family_path_conflict": [
+      [
+        "second",
+        "bp35-0a0ad940.jsonl.gz",
+        47
+      ],
+      [
+        "second",
+        "bp35-0a0ad940.jsonl.gz",
+        239
+      ]
+    ],
+    "family_endpoint_conflict": [
+      [
+        "first",
+        "bp35-0a0ad940.jsonl.gz",
+        7
+      ],
+      [
+        "second",
+        "bp35-0a0ad940.jsonl.gz",
+        241
+      ]
+    ],
+    "bound_path_conflict": [
+      [
+        "second",
+        "bp35-0a0ad940.jsonl.gz",
+        47
+      ],
+      [
+        "second",
+        "bp35-0a0ad940.jsonl.gz",
+        239
+      ]
+    ],
+    "bound_endpoint_conflict": [
+      [
+        "first",
+        "bp35-0a0ad940.jsonl.gz",
+        10
+      ],
+      [
+        "joint",
+        "bp35-0a0ad940.jsonl.gz",
+        188
+      ]
+    ],
+    "previous_command_endpoint_conflict": [
+      [
+        "first",
+        "bp35-0a0ad940.jsonl.gz",
+        10
+      ],
+      [
+        "joint",
+        "bp35-0a0ad940.jsonl.gz",
+        188
+      ]
+    ],
+    "previous_1_endpoint_conflict": [
+      [
+        "first",
+        "bp35-0a0ad940.jsonl.gz",
+        10
+      ],
+      [
+        "joint",
+        "bp35-0a0ad940.jsonl.gz",
+        188
+      ]
+    ],
+    "fully_restored": {
+      "location": [
+        "first",
+        "cd82-fb555c5d.jsonl.gz",
+        35
+      ],
+      "returns": 15
+    }
+  }
+}
