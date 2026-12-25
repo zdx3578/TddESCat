@@ -236,8 +236,10 @@ include("FacingSupports.jl")
 include("WidgetSupports.jl")
 include("TransitSupports.jl")
 include("AlignmentSupports.jl")
+include("RouteSupports.jl")
 
 mutable struct RebindMemory
+    route::Union{Nothing,RebindRoute}
     alignments::Vector{RebindAlignment}
     transit::Union{Nothing,RebindTransit}
     catalog::Vector{RebindBasis}
@@ -263,7 +265,7 @@ mutable struct RebindMemory
     observed::Matrix{UInt8}
     roles::Vector{Tuple{RebindBody,RebindClass}}
 end
-RebindMemory()=RebindMemory(RebindAlignment[],nothing,RebindBasis[],nothing,nothing,nothing,nothing,nothing,nothing,nothing,nothing,RebindConvergence(),RebindTransport(),nothing,Dict(),0,RebindEvent[],nothing,Dict(),Dict(),Dict(),Dict(),zeros(UInt8,0,0),Tuple{RebindBody,RebindClass}[])
+RebindMemory()=RebindMemory(nothing,RebindAlignment[],nothing,RebindBasis[],nothing,nothing,nothing,nothing,nothing,nothing,nothing,nothing,RebindConvergence(),RebindTransport(),nothing,Dict(),0,RebindEvent[],nothing,Dict(),Dict(),Dict(),Dict(),zeros(UInt8,0,0),Tuple{RebindBody,RebindClass}[])
 function rebind_break!(memory::RebindMemory)
     memory.shift=nothing
     rebound_archive!(memory)
@@ -514,7 +516,7 @@ function rebind_note!(trace,kind,status,rows;body=nothing,motion=nothing,source=
     members=isnothing(body) ? nothing : (body.column,body.row,body.width,body.height,length(body.form))
     edits=isnothing(proposal) ? RebindWrite[] :
         sort!(RebindWrite[(0,x,y,frame[y+1,x+1],v) for ((x,y),v) in proposal if frame[y+1,x+1]!=v])
-    held=kind ∉ (:linked,:convergence,:rigid,:indexed,:track,:contact,:transfer,:extension,:facing,:widget,:occlusion,:transit,:transit_panel,:alignment) || isnothing(proposal) ? RebindWrite[] :
+    held=kind ∉ (:linked,:convergence,:rigid,:indexed,:track,:contact,:transfer,:extension,:facing,:widget,:occlusion,:transit,:transit_panel,:alignment,:route) || isnothing(proposal) ? RebindWrite[] :
         sort!(RebindWrite[(0,x,y,v,v) for ((x,y),v) in proposal if frame[y+1,x+1]==v])
     push!(trace,(;kind,status,members,motion,edits,held,reads=unique!(reads),
         support=unique!(String[r.event for r in support]),counterexamples=unique!(String[r.event for r in conflict])))
@@ -732,6 +734,7 @@ function rebind_learn!(mem::RebindMemory,before,command::Command,frames;event=no
     widget_remember!(mem,last(mem.records))
     transit_remember!(mem,last(mem.records))
     alignment_remember!(mem,last(mem.records))
+    route_remember!(mem,last(mem.records))
     nothing
 end
 
@@ -861,6 +864,7 @@ function rebind_predict(mem::RebindMemory,frame,command::Command;trace=nothing,e
     isempty(mem.index) && return writes
     taken=(;writes=Dict{Tuple{Int,Int},UInt8}(),equalize)
     roles=adjacent ? mem.roles : rebind_roles(rebind_bodies(frame))
+    adjacent && route_predict!(taken,mem,frame,command,trace,held,requested,clock)
     command[1]==6 && alignment_predict!(taken,mem,frame,command,trace,held,requested,clock)
     command[1]==6 && widget_predict!(taken,mem,frame,command,trace,held,clock)
     adjacent && command[1]==6 && transfer_predict!(taken,mem,frame,command,trace,held,requested,clock)
