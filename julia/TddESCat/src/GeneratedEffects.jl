@@ -9,6 +9,7 @@ include("ContactPrograms.jl")
 include("OrientedPrograms.jl")
 include("Coupled.jl")
 include("HeadingPrograms.jl")
+include("CommonTransfer.jl")
 
 mutable struct GeneratedEffects
     archive::EffectArchive
@@ -97,7 +98,7 @@ function apply_rebinding(frame,body,proposal,equalize;held=RebindWrite[])
     joint,(;overlap=length(pairs),agreed=count(shared),opposed=common[.!shared])
 end
 
-function generated_endpoint(state,frame,command,body;equalize=local_equalizer)
+function generated_endpoint(state,frame,command,body;equalize=local_equalizer,history=nothing)
     values,sweeps=sweep_predict(state.sweeps,frame,command,body;equalize)
     projected=projected_effect(state.sweeps.history,frame,command,values)
     bindings=NamedTuple[]
@@ -155,7 +156,15 @@ function generated_endpoint(state,frame,command,body;equalize=local_equalizer)
             isnothing(pair) && isnothing(orient) && isnothing(footprint) && isnothing(exterior) && isnothing(block)
         body,heading=heading_effect(state.heading,state.sweeps.history,frame,command,values,body;equalize,section,bank=state.sections)
     end
-    sweep_apply(frame,body,values),(;sweeps,bindings,reconciliation,exterior,section,block,footprint,contact,orient,pair,heading,projected=sources)
+    endpoint=sweep_apply(frame,body,values)
+    transfer=nothing
+    # Unchanged projection evidence excludes the sweep itself. Reconcile
+    # that external prediction with the action-specific residual evidence.
+    if all(isnothing,(exterior,section,block,footprint,contact,orient,pair,heading))
+        endpoint,transfer=common_transfer(history,frame,command,endpoint;equalize)
+    end
+    endpoint,(;sweeps,bindings,reconciliation,exterior,section,block,footprint,
+        contact,orient,pair,heading,transfer,projected=sources)
 end
 
 # Keep the original phase predictions and their paid evidence. Only a
@@ -166,7 +175,7 @@ function generated_forecast(state,memory,frame,command,common;equalize=local_equ
     combination=joint_prediction(context.prediction,common)
     combined=apply_common(context.prediction,common;decision=combination)
     body=Edit[Base.tail(e) for e in combined.edits if first(e)==0]
-    endpoint,programs=generated_endpoint(state,frame,command,body;equalize)
+    endpoint,programs=generated_endpoint(state,frame,command,body;equalize,history=memory.history)
     net=Set((0,e...) for e in endpoint)
     retained=filter(e->e in net,combined.confirmed)
     combined_net=Set((0,e...) for e in body)
