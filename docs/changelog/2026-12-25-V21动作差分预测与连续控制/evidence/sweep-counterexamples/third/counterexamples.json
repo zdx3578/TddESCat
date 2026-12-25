@@ -1,0 +1,319 @@
+{
+  "by_capture": {
+    "ar25-e3c63847": {
+      "absent": 1529,
+      "broken": 0,
+      "fixed": 112,
+      "lost_hits": 0,
+      "missing": 1405,
+      "new_hits": 124,
+      "only_wrong_values": 7,
+      "repaired": 124,
+      "wrong_colour": 7
+    },
+    "bp35-0a0ad940": {
+      "absent": 8183,
+      "broken": 0,
+      "fixed": 65,
+      "lost_hits": 0,
+      "missing": 8110,
+      "new_hits": 73,
+      "only_wrong_values": 86,
+      "repaired": 73,
+      "wrong_colour": 86
+    },
+    "cd82-fb555c5d": {
+      "absent": 3189,
+      "broken": 2,
+      "fixed": 12,
+      "lost_hits": 3,
+      "missing": 3176,
+      "new_hits": 13,
+      "only_wrong_values": 22,
+      "repaired": 13,
+      "wrong_colour": 22
+    },
+    "cn04-65d47d14": {
+      "absent": 6338,
+      "broken": 0,
+      "fixed": 0,
+      "lost_hits": 0,
+      "missing": 6338,
+      "new_hits": 0,
+      "only_wrong_values": 522,
+      "wrong_colour": 522
+    },
+    "dc22-4c9bff3e": {
+      "absent": 44,
+      "broken": 0,
+      "fixed": 10,
+      "lost_hits": 0,
+      "missing": 33,
+      "new_hits": 11,
+      "repaired": 11
+    },
+    "ft09-0d8bbf25": {
+      "broken": 0,
+      "fixed": 0,
+      "lost_hits": 0,
+      "new_hits": 0
+    },
+    "g50t-5849a774": {
+      "absent": 1305,
+      "broken": 0,
+      "fixed": 11,
+      "lost_hits": 0,
+      "missing": 1295,
+      "new_hits": 33,
+      "only_wrong_values": 88,
+      "repaired": 10,
+      "wrong_colour": 88
+    },
+    "ka59-9f096b4a": {
+      "absent": 331,
+      "broken": 2,
+      "fixed": 14,
+      "lost_hits": 3,
+      "missing": 318,
+      "new_hits": 13,
+      "only_wrong_values": 41,
+      "repaired": 13,
+      "wrong_colour": 41
+    },
+    "lf52-271a04aa": {
+      "absent": 282,
+      "broken": 0,
+      "fixed": 148,
+      "lost_hits": 0,
+      "missing": 130,
+      "new_hits": 152,
+      "repaired": 152
+    },
+    "lp85-305b61c3": {
+      "absent": 1254,
+      "broken": 0,
+      "fixed": 12,
+      "lost_hits": 0,
+      "missing": 1229,
+      "new_hits": 217,
+      "repaired": 25
+    },
+    "ls20-9607627b": {
+      "absent": 747,
+      "broken": 0,
+      "fixed": 16,
+      "lost_hits": 0,
+      "missing": 733,
+      "new_hits": 14,
+      "repaired": 14
+    },
+    "m0r0-dadda488": {
+      "absent": 1236,
+      "broken": 5,
+      "fixed": 5,
+      "lost_hits": 10,
+      "missing": 1222,
+      "new_hits": 14,
+      "repaired": 14
+    },
+    "r11l-aa269680": {
+      "absent": 5106,
+      "broken": 7,
+      "fixed": 2,
+      "lost_hits": 0,
+      "missing": 5103,
+      "new_hits": 3,
+      "only_wrong_values": 476,
+      "repaired": 3,
+      "wrong_colour": 476
+    },
+    "re86-4e57566e": {
+      "absent": 768,
+      "broken": 2,
+      "fixed": 13,
+      "lost_hits": 3,
+      "missing": 757,
+      "new_hits": 13,
+      "only_wrong_values": 27,
+      "repaired": 11,
+      "wrong_colour": 27
+    },
+    "s5i5-a48e4b1d": {
+      "absent": 66,
+      "broken": 5,
+      "fixed": 23,
+      "lost_hits": 2,
+      "missing": 54,
+      "new_hits": 12,
+      "repaired": 12
+    },
+    "sb26-7fbdac44": {
+      "absent": 63,
+      "broken": 0,
+      "fixed": 3,
+      "lost_hits": 0,
+      "missing": 61,
+      "new_hits": 2,
+      "repaired": 2
+    },
+    "sc25-f9b21a2f": {
+      "absent": 711,
+      "broken": 20,
+      "fixed": 94,
+      "lost_hits": 46,
+      "missing": 399,
+      "new_hits": 312,
+      "only_wrong_values": 24,
+      "repaired": 312,
+      "wrong_colour": 24
+    },
+    "sk48-41055498": {
+      "absent": 632,
+      "broken": 5,
+      "fixed": 9,
+      "lost_hits": 1,
+      "missing": 628,
+      "new_hits": 4,
+      "only_wrong_values": 12,
+      "repaired": 4,
+      "wrong_colour": 12
+    },
+    "sp80-0ee2d095": {
+      "absent": 494,
+      "broken": 4,
+      "fixed": 47,
+      "lost_hits": 0,
+      "missing": 416,
+      "new_hits": 78,
+      "repaired": 78
+    },
+    "su15-4c352900": {
+      "absent": 256,
+      "broken": 0,
+      "fixed": 69,
+      "lost_hits": 0,
+      "missing": 103,
+      "new_hits": 153,
+      "repaired": 153
+    },
+    "tn36-ab4f63cc": {
+      "absent": 31,
+      "broken": 0,
+      "fixed": 5,
+      "lost_hits": 0,
+      "missing": 26,
+      "new_hits": 5,
+      "repaired": 5
+    },
+    "tr87-cd924810": {
+      "absent": 605,
+      "broken": 0,
+      "fixed": 5,
+      "lost_hits": 0,
+      "missing": 596,
+      "new_hits": 9,
+      "repaired": 9
+    },
+    "tu93-2b534c15": {
+      "absent": 224,
+      "broken": 4,
+      "fixed": 35,
+      "lost_hits": 2,
+      "missing": 194,
+      "new_hits": 30,
+      "only_wrong_values": 3,
+      "repaired": 30,
+      "wrong_colour": 3
+    },
+    "vc33-9851e02b": {
+      "absent": 793,
+      "broken": 4,
+      "fixed": 29,
+      "lost_hits": 2,
+      "missing": 779,
+      "new_hits": 14,
+      "repaired": 14
+    },
+    "wa30-ee6fef47": {
+      "absent": 363,
+      "broken": 4,
+      "fixed": 8,
+      "lost_hits": 4,
+      "missing": 356,
+      "new_hits": 7,
+      "only_wrong_values": 28,
+      "repaired": 7,
+      "wrong_colour": 28
+    }
+  },
+  "by_origin": {
+    "bound_elsewhere": {
+      "absent": 13702,
+      "missing": 13031,
+      "only_wrong_values": 600,
+      "repaired": 671,
+      "wrong_colour": 600
+    },
+    "bound_site": {
+      "absent": 9495,
+      "missing": 9279,
+      "only_wrong_values": 301,
+      "repaired": 216,
+      "wrong_colour": 301
+    },
+    "family_elsewhere": {
+      "absent": 864,
+      "missing": 843,
+      "only_wrong_values": 103,
+      "repaired": 21,
+      "wrong_colour": 103
+    },
+    "family_site": {
+      "absent": 2662,
+      "missing": 2526,
+      "only_wrong_values": 209,
+      "repaired": 136,
+      "wrong_colour": 209
+    },
+    "first_pair": {
+      "absent": 3675,
+      "missing": 3675,
+      "only_wrong_values": 20,
+      "wrong_colour": 20
+    },
+    "other_action": {
+      "absent": 4152,
+      "missing": 4107,
+      "only_wrong_values": 103,
+      "repaired": 45,
+      "wrong_colour": 103
+    }
+  },
+  "frozen": "4da3153f29e5d53cfa2e33fb3feef2a0a1208ce986a88f97589b71ffb27eea66",
+  "sha256": {
+    "cells.tsv.gz": "fcc2d7133c7e45948d6b48eff5b1d0b3e452e9abf92d7cd2d1b68af5e8ea1484",
+    "steps.tsv.gz": "b3f2845379503466a1783f00112a954abd370f5513e7b1c7969e8c167585a920"
+  },
+  "totals": {
+    "absent": 34550,
+    "bound_elsewhere": 14302,
+    "bound_site": 9796,
+    "broken": 64,
+    "cleared_steps": 641,
+    "exact_from_gaps": 615,
+    "family_elsewhere": 967,
+    "family_site": 2871,
+    "first_pair": 3695,
+    "fixed": 747,
+    "lost_hits": 76,
+    "missing": 33461,
+    "new_hits": 1306,
+    "only_wrong_values": 1336,
+    "other_action": 4255,
+    "remaining_steps": 844,
+    "repaired": 1089,
+    "unavailable": 35886,
+    "unavailable_steps": 1485,
+    "wrong_colour": 1336
+  }
+}
