@@ -316,6 +316,69 @@ def check_primitive_contract(session, config):
     require(type(session.get(key)) is int and session[key] == int(allowed), "Primitive experiment plan changed")
 
 
+def check_common_admission(decision, prior, deadlines):
+    """Reconstruct the menu available when the common operator was attached."""
+    ticket = decision.get("adjacent_effect") or {}
+    control = ticket.get("control")
+    if ticket.get("version", 0) < 5 or not control or control["status"] == "locked":
+        return
+    arb = decision["task_arbitration"]
+    level, ordinal = prior["levels_completed"], arb["service_index"]
+    initial = (decision.get("primitive_menu") or {}).get("presented", ())
+    eligible, deferred = [], []
+    for aid in sorted(set(prior["available_actions"]).intersection(range(1, 6))):
+        repeats, due = deadlines.get((level, aid), (0, 0))
+        if ordinal < due:
+            # A mixed click menu may add a contact later. Only the independently
+            # reconstructed primitive menu existed before this service ran.
+            released = aid in initial and 6 not in prior["available_actions"]
+            deferred.append(dict(id=aid, repeats=repeats, due=due, released=released))
+            if not released:
+                continue
+        eligible.append(aid)
+    expected = dict(level=level, ordinal=ordinal, eligible=eligible, deferred=deferred)
+    require(encoded(expected) == encoded(control.get("admission")), "Incorrect primitive admission cutoff")
+    allowed = set(eligible) | ({6} & set(prior["available_actions"]))
+    data = (control.get("backend") or {}).get("input") or {}
+    bindings = list(data.get("actions", ()))
+    proof = data.get("proof")
+    if proof:
+        # A continuation keeps the original dictionary for reconstructing the
+        # prefix. Its unused keys are no longer proposed commands.
+        if control.get("purpose") == "continue":
+            bindings.extend(proof["bindings"][key-1] for path in proof["paths"] for key in path)
+        else:
+            bindings.extend(proof["bindings"])
+    if control["status"] == "offered":
+        bindings.append(control["command"])
+    require(all(key[0] in allowed for key in bindings), "Deferred action reached a common worker")
+
+
+def ordinary_primitive_offers(decision, presented, scheduled):
+    """Do not let an extra offer buy a primitive witness or displace one."""
+    ticket = decision.get("adjacent_effect") or {}
+    control = ticket.get("control") or {}
+    offers = []
+    attached = 0
+    for p in decision["task_arbitration"]["candidates"]:
+        if p["source"] != "intervention":
+            continue
+        require(motion_offer(p) and p["action"] == {"id": p["action"]["id"]}, "Illegal primitive binding")
+        if "common_probe" in p:
+            attached += 1
+            probe, aid = p["common_probe"], p["action"]["id"]
+            require(attached == 1 and ticket.get("version", 0) >= 2 and control.get("status") == "offered"
+                    and probe == control.get("probe") and probe["before"] == control["before"] == ticket["before"]
+                    and probe["command"] == control["command"] == [aid, -1, -1] and probe["id"] == control["id"]
+                    and probe["supplied"] is (aid not in presented), "Unbound common primitive")
+            if probe["supplied"]:
+                require(aid in scheduled and not {"operator_probe", "motion_probe"} & p.keys(),
+                        "Unscheduled or borrowed common primitive")
+                continue
+        offers.append(p)
+    return offers
+
+
 def verify_primitive_menu(decision, prior, trace, deadlines, ordinal, *, timing=None):
     """Rebuild all permitted proposals, even if the producer dropped the whole comparison."""
     ids = sorted(set(prior["available_actions"]).intersection(range(1, 6)))
@@ -334,9 +397,8 @@ def verify_primitive_menu(decision, prior, trace, deadlines, ordinal, *, timing=
     presented = sorted(offered)
     proof = dict(version=1 if timing is None else 2, ordinal=ordinal, menu=ids, scheduled=scheduled, presented=presented)
     require(encoded(proof) == encoded(decision.get("primitive_menu")), "Primitive opportunity or schedule missing")
-    offers = [p for p in decision["task_arbitration"]["candidates"] if p["source"] == "intervention"]
-    require(all(motion_offer(p) and p["action"] == {"id": p["action"]["id"]} for p in offers)
-            and sorted(p["action"]["id"] for p in offers) == presented,
+    offers = ordinary_primitive_offers(decision, presented, scheduled)
+    require(sorted(p["action"]["id"] for p in offers) == presented,
             "Primitive comparison removed a witness or used an ineligible action")
     return motions, sweeps
 
@@ -384,6 +446,7 @@ class OperatorMonitorAudit:
             sweeps = (sweep_probes(*trace, candidates, forks=session["response_operator_version"] >= 30,
                                    contacts=session["response_operator_version"] >= 37)
                       if active and session["response_operator_version"] >= 24 else {})
+        check_common_admission(decision, prior, self.deadlines)
         for p in candidates:
             match = matches.get(position(p)) if matches and ordinary(p) else None
             require(("form_probe" in p) == bool(match) and encoded(match) == encoded(p.get("form_probe")),

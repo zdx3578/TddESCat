@@ -1,0 +1,1931 @@
+{
+  "game": "ls20-9607627b",
+  "protocol": 3,
+  "totals": {
+    "actions": 30,
+    "ordinary": 30,
+    "scheduled_updates": 20,
+    "proposed": 29,
+    "supplied": 24,
+    "adopted": 16,
+    "matched": 18,
+    "released": 0,
+    "premature": 17,
+    "compared": 29,
+    "changed": 16,
+    "premature_adopted": 15,
+    "premature_changed": 15,
+    "premature_changed_adopted": 15
+  },
+  "rows": [
+    {
+      "event": "e-6690a6b6a8197697-c000000003",
+      "before": "e-6690a6b6a8197697-c000000002",
+      "command": [
+        1,
+        -1,
+        -1
+      ],
+      "sequence": 3,
+      "level": 0,
+      "legal": [
+        1,
+        2,
+        3,
+        4
+      ],
+      "decision": "ea993210059c6bc03bbc1914065fb08dea728bf985ca03f400f8c6ff85370fba",
+      "status": "need_history",
+      "version": 3,
+      "ordinal": 0,
+      "menu": {
+        "version": 2,
+        "ordinal": 0,
+        "menu": [
+          1,
+          2,
+          3,
+          4
+        ],
+        "scheduled": [
+          1,
+          2,
+          3,
+          4
+        ],
+        "presented": []
+      },
+      "response": "9c18e650f74541fc2286d7b9274a33eac71d47a0bd878d1e9b3bcf9854ae9502",
+      "check": "f6bdbef3557be429a0d48458aaee73f1695eb1ccc8e9c5f4cf9e9d5c3d68eeb7"
+    },
+    {
+      "event": "e-6690a6b6a8197697-c000000004",
+      "before": "e-6690a6b6a8197697-c000000003",
+      "command": [
+        2,
+        -1,
+        -1
+      ],
+      "sequence": 4,
+      "level": 0,
+      "legal": [
+        1,
+        2,
+        3,
+        4
+      ],
+      "decision": "9867f679ef15c22769e54bacdf4bcc6cbbc066a4615b355447dc1b229d92de00",
+      "status": "offered",
+      "version": 3,
+      "ordinal": 1,
+      "menu": {
+        "version": 2,
+        "ordinal": 1,
+        "menu": [
+          1,
+          2,
+          3,
+          4
+        ],
+        "scheduled": [
+          1,
+          2,
+          3,
+          4
+        ],
+        "presented": []
+      },
+      "proposal": [
+        1,
+        -1,
+        -1
+      ],
+      "purpose": "second_reading",
+      "supplied": true,
+      "adopted": false,
+      "matched": false,
+      "repeats": 0,
+      "due": 0,
+      "released": false,
+      "premature": false,
+      "without": [
+        2,
+        -1,
+        -1
+      ],
+      "changed": false,
+      "response": "c2218972c4728ca01a24bf1d009eea81f2ac4ee224f19c39479f53bd7abab775",
+      "check": "931fcad039aabdf7966b9b9734f56b42c73b87e05cf818eafe7c7ba0a37ad271"
+    },
+    {
+      "event": "e-6690a6b6a8197697-c000000005",
+      "before": "e-6690a6b6a8197697-c000000004",
+      "command": [
+        3,
+        -1,
+        -1
+      ],
+      "sequence": 5,
+      "level": 0,
+      "legal": [
+        1,
+        2,
+        3,
+        4
+      ],
+      "decision": "b70afb27ffe7cc7296c8c4bcabe93ee4fe95280096494b6382782522fd3aaced",
+      "status": "offered",
+      "version": 3,
+      "ordinal": 2,
+      "menu": {
+        "version": 2,
+        "ordinal": 2,
+        "menu": [
+          1,
+          2,
+          3,
+          4
+        ],
+        "scheduled": [
+          1,
+          2,
+          3,
+          4
+        ],
+        "presented": []
+      },
+      "proposal": [
+        2,
+        -1,
+        -1
+      ],
+      "purpose": "second_reading",
+      "supplied": true,
+      "adopted": false,
+      "matched": false,
+      "repeats": 0,
+      "due": 0,
+      "released": false,
+      "premature": false,
+      "without": [
+        3,
+        -1,
+        -1
+      ],
+      "changed": false,
+      "response": "4b35199b096684aad4db5d4232f008a4dbe5c7491de2f3a1360682a33a4d34de",
+      "check": "346b657d801044d146ace255421a54c3601389a91c632233505a0e0c17a698d3"
+    },
+    {
+      "event": "e-6690a6b6a8197697-c000000006",
+      "before": "e-6690a6b6a8197697-c000000005",
+      "command": [
+        4,
+        -1,
+        -1
+      ],
+      "sequence": 6,
+      "level": 0,
+      "legal": [
+        1,
+        2,
+        3,
+        4
+      ],
+      "decision": "60c0e32975626ec5e8209fbbe35ee41593b67e32b611d660cae72b54b3498cf4",
+      "status": "offered",
+      "version": 3,
+      "ordinal": 3,
+      "menu": {
+        "version": 2,
+        "ordinal": 3,
+        "menu": [
+          1,
+          2,
+          3,
+          4
+        ],
+        "scheduled": [
+          1,
+          2,
+          3,
+          4
+        ],
+        "presented": []
+      },
+      "proposal": [
+        3,
+        -1,
+        -1
+      ],
+      "purpose": "second_reading",
+      "supplied": true,
+      "adopted": false,
+      "matched": false,
+      "repeats": 0,
+      "due": 0,
+      "released": false,
+      "premature": false,
+      "without": [
+        4,
+        -1,
+        -1
+      ],
+      "changed": false,
+      "response": "548703a0ed30200f8e63c8d57b1b7c4c96313fe0f1b217ca049973871d1d55d4",
+      "check": "4d544f647f9dd22f2d624037ffd31dd8e99e462102d1ab35172c60211e1e9b00"
+    },
+    {
+      "event": "e-6690a6b6a8197697-c000000007",
+      "before": "e-6690a6b6a8197697-c000000006",
+      "command": [
+        1,
+        -1,
+        -1
+      ],
+      "sequence": 7,
+      "level": 0,
+      "legal": [
+        1,
+        2,
+        3,
+        4
+      ],
+      "decision": "bd0fbb5d843d414c97fd255f5f3dbc342c7d76f279d41d09876e73f04749325a",
+      "status": "offered",
+      "version": 3,
+      "ordinal": 4,
+      "menu": {
+        "version": 2,
+        "ordinal": 4,
+        "menu": [
+          1,
+          2,
+          3,
+          4
+        ],
+        "scheduled": [
+          1,
+          2,
+          3,
+          4
+        ],
+        "presented": [
+          1,
+          3,
+          4
+        ]
+      },
+      "proposal": [
+        4,
+        -1,
+        -1
+      ],
+      "purpose": "second_reading",
+      "supplied": false,
+      "adopted": false,
+      "matched": false,
+      "repeats": 0,
+      "due": 0,
+      "released": false,
+      "premature": false,
+      "without": [
+        1,
+        -1,
+        -1
+      ],
+      "changed": false,
+      "schedule": {
+        "outcome": "new_observation",
+        "eligible_at": 7,
+        "repeats": 0,
+        "earlier": null
+      },
+      "response": "3b9bc0a311702a5c4ca647d7bf504282e56ee6d5fb971d16991b08704cfe1ebf",
+      "check": "9ca35efa7fe9c94ae590cb1c66b68ba10326c3b4d7e07cbba1a22e24c67a7a0a"
+    },
+    {
+      "event": "e-6690a6b6a8197697-c000000008",
+      "before": "e-6690a6b6a8197697-c000000007",
+      "command": [
+        1,
+        -1,
+        -1
+      ],
+      "sequence": 8,
+      "level": 0,
+      "legal": [
+        1,
+        2,
+        3,
+        4
+      ],
+      "decision": "e74ee4ce7c297e93c2a532e4aecbce4a9098fac79fa1afd77527bd574e22f2c5",
+      "status": "offered",
+      "version": 3,
+      "ordinal": 5,
+      "menu": {
+        "version": 2,
+        "ordinal": 5,
+        "menu": [
+          1,
+          2,
+          3,
+          4
+        ],
+        "scheduled": [
+          2,
+          3,
+          4
+        ],
+        "presented": [
+          2,
+          4
+        ]
+      },
+      "proposal": [
+        4,
+        -1,
+        -1
+      ],
+      "purpose": "second_reading",
+      "supplied": false,
+      "adopted": false,
+      "matched": false,
+      "repeats": 0,
+      "due": 0,
+      "released": false,
+      "premature": false,
+      "without": [
+        1,
+        -1,
+        -1
+      ],
+      "changed": false,
+      "response": "6b28baa74ac475ac63daefbfc42ee583bd9ff450bf18e4981998577784fa69e0",
+      "check": "dcf2602285c8df5e192902a375d70e94cd868d28af851958c7e718a8e0825c46"
+    },
+    {
+      "event": "e-6690a6b6a8197697-c000000009",
+      "before": "e-6690a6b6a8197697-c000000008",
+      "command": [
+        1,
+        -1,
+        -1
+      ],
+      "sequence": 9,
+      "level": 0,
+      "legal": [
+        1,
+        2,
+        3,
+        4
+      ],
+      "decision": "11568425353ff08660c8964ad48a90256bc3eaa3a53b9b31e65bf390f0f815d0",
+      "status": "offered",
+      "version": 3,
+      "ordinal": 6,
+      "menu": {
+        "version": 2,
+        "ordinal": 6,
+        "menu": [
+          1,
+          2,
+          3,
+          4
+        ],
+        "scheduled": [
+          2,
+          3,
+          4
+        ],
+        "presented": [
+          2,
+          4
+        ]
+      },
+      "proposal": [
+        4,
+        -1,
+        -1
+      ],
+      "purpose": "second_reading",
+      "supplied": false,
+      "adopted": false,
+      "matched": false,
+      "repeats": 0,
+      "due": 0,
+      "released": false,
+      "premature": false,
+      "without": [
+        1,
+        -1,
+        -1
+      ],
+      "changed": false,
+      "response": "379753e9079d63a025342f10b1ca0c91305023bc4182035574ba82dc37f4fdbe",
+      "check": "e3924571253bf83f3a801c78a5e8c3a811b2463774550404bcfb35ad2ab430dd"
+    },
+    {
+      "event": "e-6690a6b6a8197697-c000000010",
+      "before": "e-6690a6b6a8197697-c000000009",
+      "command": [
+        1,
+        -1,
+        -1
+      ],
+      "sequence": 10,
+      "level": 0,
+      "legal": [
+        1,
+        2,
+        3,
+        4
+      ],
+      "decision": "2415adffa33b8a2ab6b0d074706d8ba7e49a8ce13bc7ce0a8eccf5a9f59f0611",
+      "status": "offered",
+      "version": 3,
+      "ordinal": 7,
+      "menu": {
+        "version": 2,
+        "ordinal": 7,
+        "menu": [
+          1,
+          2,
+          3,
+          4
+        ],
+        "scheduled": [
+          1,
+          2,
+          3,
+          4
+        ],
+        "presented": [
+          1,
+          2,
+          4
+        ]
+      },
+      "proposal": [
+        4,
+        -1,
+        -1
+      ],
+      "purpose": "second_reading",
+      "supplied": false,
+      "adopted": false,
+      "matched": false,
+      "repeats": 0,
+      "due": 0,
+      "released": false,
+      "premature": false,
+      "without": [
+        1,
+        -1,
+        -1
+      ],
+      "changed": false,
+      "response": "68f3b56ab095485cc5db53e8e236522ec6ed1f05872416e9d532937158841bd6",
+      "check": "362822f4a341b86f2cae82170c584d28bc3e8284bab50c5a2855f8d353d5496f"
+    },
+    {
+      "event": "e-6690a6b6a8197697-c000000011",
+      "before": "e-6690a6b6a8197697-c000000010",
+      "command": [
+        1,
+        -1,
+        -1
+      ],
+      "sequence": 11,
+      "level": 0,
+      "legal": [
+        1,
+        2,
+        3,
+        4
+      ],
+      "decision": "eedeb172e58b59b2eeb8c5cafb669093856521641e26f33f59e89ca09a602eaa",
+      "status": "offered",
+      "version": 3,
+      "ordinal": 8,
+      "menu": {
+        "version": 2,
+        "ordinal": 8,
+        "menu": [
+          1,
+          2,
+          3,
+          4
+        ],
+        "scheduled": [
+          1,
+          2,
+          3,
+          4
+        ],
+        "presented": [
+          1,
+          2,
+          3,
+          4
+        ]
+      },
+      "proposal": [
+        4,
+        -1,
+        -1
+      ],
+      "purpose": "second_reading",
+      "supplied": false,
+      "adopted": false,
+      "matched": false,
+      "repeats": 0,
+      "due": 0,
+      "released": false,
+      "premature": false,
+      "without": [
+        1,
+        -1,
+        -1
+      ],
+      "changed": false,
+      "response": "c56b130b12d675c6deac8c0634671f651641aeba167c4537091e490c86f11336",
+      "check": "58d84c4933d1451f0538e6fd8e3df9ab913ba042caed0d197a49bc39cc9fbbac"
+    },
+    {
+      "event": "e-6690a6b6a8197697-c000000012",
+      "before": "e-6690a6b6a8197697-c000000011",
+      "command": [
+        1,
+        -1,
+        -1
+      ],
+      "sequence": 12,
+      "level": 0,
+      "legal": [
+        1,
+        2,
+        3,
+        4
+      ],
+      "decision": "a9592dba53b6d8adbc961c540f3977a48cefd3aeea77800f908e637c4f587412",
+      "status": "offered",
+      "version": 3,
+      "ordinal": 9,
+      "menu": {
+        "version": 2,
+        "ordinal": 9,
+        "menu": [
+          1,
+          2,
+          3,
+          4
+        ],
+        "scheduled": [
+          1,
+          2,
+          3,
+          4
+        ],
+        "presented": [
+          1,
+          2
+        ]
+      },
+      "proposal": [
+        4,
+        -1,
+        -1
+      ],
+      "purpose": "second_reading",
+      "supplied": true,
+      "adopted": false,
+      "matched": false,
+      "repeats": 0,
+      "due": 0,
+      "released": false,
+      "premature": false,
+      "without": [
+        1,
+        -1,
+        -1
+      ],
+      "changed": false,
+      "response": "b65db24b1e40230ffee7919e2cb6958055e509b392969785680cdef904681ef8",
+      "check": "c7b826cfa7d7c35698e88aef60e82268609c89115d9e6b8b7a4a890745c1c822"
+    },
+    {
+      "event": "e-6690a6b6a8197697-c000000013",
+      "before": "e-6690a6b6a8197697-c000000012",
+      "command": [
+        4,
+        -1,
+        -1
+      ],
+      "sequence": 13,
+      "level": 0,
+      "legal": [
+        1,
+        2,
+        3,
+        4
+      ],
+      "decision": "84b348f62f6ae62f1e2c0ae1281c230c6cad3fc9f6e112b89beab89da35dfc93",
+      "status": "offered",
+      "version": 3,
+      "ordinal": 10,
+      "menu": {
+        "version": 2,
+        "ordinal": 10,
+        "menu": [
+          1,
+          2,
+          3,
+          4
+        ],
+        "scheduled": [
+          1,
+          2,
+          3,
+          4
+        ],
+        "presented": []
+      },
+      "proposal": [
+        4,
+        -1,
+        -1
+      ],
+      "purpose": "second_reading",
+      "supplied": true,
+      "adopted": true,
+      "matched": true,
+      "repeats": 0,
+      "due": 0,
+      "released": false,
+      "premature": false,
+      "without": [
+        1,
+        -1,
+        -1
+      ],
+      "changed": true,
+      "schedule": {
+        "outcome": "new_observation",
+        "eligible_at": 13,
+        "repeats": 0,
+        "earlier": null
+      },
+      "response": "1d82680511b8f7acc522ab30072f801cfffb2a449d7412f3368b0e2b094bc27d",
+      "check": "0acfda9be5e7c4e2a455fc5ae31f8a060b631a0510676491d0b946502e21c9d5"
+    },
+    {
+      "event": "e-6690a6b6a8197697-c000000014",
+      "before": "e-6690a6b6a8197697-c000000013",
+      "command": [
+        3,
+        -1,
+        -1
+      ],
+      "sequence": 14,
+      "level": 0,
+      "legal": [
+        1,
+        2,
+        3,
+        4
+      ],
+      "decision": "72b138294312d1cfc86c838845b7bac1acf78e432f36a2b587e859bf834ceaa0",
+      "status": "offered",
+      "version": 3,
+      "ordinal": 11,
+      "menu": {
+        "version": 2,
+        "ordinal": 11,
+        "menu": [
+          1,
+          2,
+          3,
+          4
+        ],
+        "scheduled": [
+          1,
+          2,
+          3
+        ],
+        "presented": []
+      },
+      "proposal": [
+        3,
+        -1,
+        -1
+      ],
+      "purpose": "second_reading",
+      "supplied": true,
+      "adopted": false,
+      "matched": true,
+      "repeats": 0,
+      "due": 0,
+      "released": false,
+      "premature": false,
+      "without": [
+        3,
+        -1,
+        -1
+      ],
+      "changed": false,
+      "schedule": {
+        "outcome": "new_observation",
+        "eligible_at": 14,
+        "repeats": 0,
+        "earlier": null
+      },
+      "response": "1cddb5c7a82bc1c5d6b510264042872daf2ab3ffb09cbca178308b78967d4a85",
+      "check": "64038751ce2ea5ccdbafd3bf39904e41bf19438025a1233b6cc61f627e19cd05"
+    },
+    {
+      "event": "e-6690a6b6a8197697-c000000015",
+      "before": "e-6690a6b6a8197697-c000000014",
+      "command": [
+        2,
+        -1,
+        -1
+      ],
+      "sequence": 15,
+      "level": 0,
+      "legal": [
+        1,
+        2,
+        3,
+        4
+      ],
+      "decision": "6c6b7277d89cf9e3df735e23f7c5a4cc4be92f27bdbfcb5512268f6159039cd7",
+      "status": "offered",
+      "version": 3,
+      "ordinal": 12,
+      "menu": {
+        "version": 2,
+        "ordinal": 12,
+        "menu": [
+          1,
+          2,
+          3,
+          4
+        ],
+        "scheduled": [
+          1,
+          2
+        ],
+        "presented": []
+      },
+      "proposal": [
+        2,
+        -1,
+        -1
+      ],
+      "purpose": "second_reading",
+      "supplied": true,
+      "adopted": false,
+      "matched": true,
+      "repeats": 0,
+      "due": 0,
+      "released": false,
+      "premature": false,
+      "without": [
+        2,
+        -1,
+        -1
+      ],
+      "changed": false,
+      "schedule": {
+        "outcome": "new_observation",
+        "eligible_at": 15,
+        "repeats": 0,
+        "earlier": null
+      },
+      "response": "18b08a3c81ddcc8a8a5904ce57f5893a922dd6683f0a7f9351a9d1882db1481d",
+      "check": "a6cf77058acd8f1b6fa1e5e97eb411b31b0b42f76ad3cb87c17f5a92e112b2ae"
+    },
+    {
+      "event": "e-6690a6b6a8197697-c000000016",
+      "before": "e-6690a6b6a8197697-c000000015",
+      "command": [
+        4,
+        -1,
+        -1
+      ],
+      "sequence": 16,
+      "level": 0,
+      "legal": [
+        1,
+        2,
+        3,
+        4
+      ],
+      "decision": "37cd633188c0d3da28c6a7f2579a6c32f40a1faf8b7256c3f5706717189f60d4",
+      "status": "offered",
+      "version": 3,
+      "ordinal": 13,
+      "menu": {
+        "version": 2,
+        "ordinal": 13,
+        "menu": [
+          1,
+          2,
+          3,
+          4
+        ],
+        "scheduled": [
+          1,
+          4
+        ],
+        "presented": []
+      },
+      "proposal": [
+        2,
+        -1,
+        -1
+      ],
+      "purpose": "distinguish_sources",
+      "supplied": true,
+      "adopted": false,
+      "matched": false,
+      "repeats": 0,
+      "due": 15,
+      "released": false,
+      "premature": true,
+      "without": [
+        4,
+        -1,
+        -1
+      ],
+      "changed": false,
+      "response": "e3470b63d25f885c6f59863e2628f6b1c0d744d26d6f6ec4d51ed16fccf0bb42",
+      "check": "bb492d6dfaf1e85fb6ec0a5c805fcc4c6b91ca1006768a2832cc61471be53632"
+    },
+    {
+      "event": "e-6690a6b6a8197697-c000000017",
+      "before": "e-6690a6b6a8197697-c000000016",
+      "command": [
+        2,
+        -1,
+        -1
+      ],
+      "sequence": 17,
+      "level": 0,
+      "legal": [
+        1,
+        2,
+        3,
+        4
+      ],
+      "decision": "9c5214d3576768719f868b5a1ca9fa0cf94582e2d92221cec063f61445e44607",
+      "status": "offered",
+      "version": 3,
+      "ordinal": 14,
+      "menu": {
+        "version": 2,
+        "ordinal": 14,
+        "menu": [
+          1,
+          2,
+          3,
+          4
+        ],
+        "scheduled": [
+          1,
+          3,
+          4
+        ],
+        "presented": []
+      },
+      "proposal": [
+        2,
+        -1,
+        -1
+      ],
+      "purpose": "distinguish_sources",
+      "supplied": true,
+      "adopted": true,
+      "matched": true,
+      "repeats": 0,
+      "due": 15,
+      "released": false,
+      "premature": true,
+      "without": [
+        3,
+        -1,
+        -1
+      ],
+      "changed": true,
+      "schedule": {
+        "outcome": "new_observation",
+        "eligible_at": 17,
+        "repeats": 0,
+        "earlier": null
+      },
+      "response": "0eca4451b6e6d36d7fa751bc94b0933f6799a31179b35b2b2c175ebe28abc3dd",
+      "check": "b77ef3aa62adff9712a059a23309030c7bac677e36985216a497c9bc7530b7b7"
+    },
+    {
+      "event": "e-6690a6b6a8197697-c000000018",
+      "before": "e-6690a6b6a8197697-c000000017",
+      "command": [
+        3,
+        -1,
+        -1
+      ],
+      "sequence": 18,
+      "level": 0,
+      "legal": [
+        1,
+        2,
+        3,
+        4
+      ],
+      "decision": "7692ed93a6fec304695eb1daa79518c3c8420878faa944b2b551974305fe7cbc",
+      "status": "offered",
+      "version": 3,
+      "ordinal": 15,
+      "menu": {
+        "version": 2,
+        "ordinal": 15,
+        "menu": [
+          1,
+          2,
+          3,
+          4
+        ],
+        "scheduled": [
+          1,
+          3,
+          4
+        ],
+        "presented": [
+          1,
+          3,
+          4
+        ]
+      },
+      "proposal": [
+        2,
+        -1,
+        -1
+      ],
+      "purpose": "distinguish_sources",
+      "supplied": true,
+      "adopted": false,
+      "matched": false,
+      "repeats": 0,
+      "due": 17,
+      "released": false,
+      "premature": true,
+      "without": [
+        3,
+        -1,
+        -1
+      ],
+      "changed": false,
+      "schedule": {
+        "outcome": "new_observation",
+        "eligible_at": 18,
+        "repeats": 0,
+        "earlier": null
+      },
+      "response": "893e325f5e14a99548effbd24ab19f19b6b176d7ee0c1f32a8913f909334ed03",
+      "check": "39ccdc384d62bf85db57c87ded219c601856aaf10f097183a7e974ef48a9a424"
+    },
+    {
+      "event": "e-6690a6b6a8197697-c000000019",
+      "before": "e-6690a6b6a8197697-c000000018",
+      "command": [
+        3,
+        -1,
+        -1
+      ],
+      "sequence": 19,
+      "level": 0,
+      "legal": [
+        1,
+        2,
+        3,
+        4
+      ],
+      "decision": "3991fd2318c5f02a8f73a48402b7b63f108eb6bb60a8fbb4743561b09c7ff10d",
+      "status": "offered",
+      "version": 3,
+      "ordinal": 16,
+      "menu": {
+        "version": 2,
+        "ordinal": 16,
+        "menu": [
+          1,
+          2,
+          3,
+          4
+        ],
+        "scheduled": [
+          1,
+          4
+        ],
+        "presented": []
+      },
+      "proposal": [
+        3,
+        -1,
+        -1
+      ],
+      "purpose": "distinguish_sources",
+      "supplied": true,
+      "adopted": true,
+      "matched": true,
+      "repeats": 0,
+      "due": 18,
+      "released": false,
+      "premature": true,
+      "without": [
+        4,
+        -1,
+        -1
+      ],
+      "changed": true,
+      "schedule": {
+        "outcome": "new_observation",
+        "eligible_at": 19,
+        "repeats": 0,
+        "earlier": null
+      },
+      "response": "28d802f9b1b67a2c767672bcda9c465def3b4d67106b3401bfc7fc606921949a",
+      "check": "a755f2815c9e09355df86ba14ac0daa9c3b987c1cf3803402f220936a8063efa"
+    },
+    {
+      "event": "e-6690a6b6a8197697-c000000020",
+      "before": "e-6690a6b6a8197697-c000000019",
+      "command": [
+        3,
+        -1,
+        -1
+      ],
+      "sequence": 20,
+      "level": 0,
+      "legal": [
+        1,
+        2,
+        3,
+        4
+      ],
+      "decision": "98e32bf996521a9e394e993c43f5ba9413465ed0e31a72f5b615e55b2f581269",
+      "status": "offered",
+      "version": 3,
+      "ordinal": 17,
+      "menu": {
+        "version": 2,
+        "ordinal": 17,
+        "menu": [
+          1,
+          2,
+          3,
+          4
+        ],
+        "scheduled": [
+          1,
+          2,
+          4
+        ],
+        "presented": [
+          2,
+          4
+        ]
+      },
+      "proposal": [
+        3,
+        -1,
+        -1
+      ],
+      "purpose": "distinguish_sources",
+      "supplied": true,
+      "adopted": true,
+      "matched": true,
+      "repeats": 0,
+      "due": 19,
+      "released": false,
+      "premature": true,
+      "without": [
+        4,
+        -1,
+        -1
+      ],
+      "changed": true,
+      "schedule": {
+        "outcome": "new_observation",
+        "eligible_at": 20,
+        "repeats": 0,
+        "earlier": null
+      },
+      "response": "f49d449e5a137e07b02ccd4876a6abd7b129fdf9d8795128c247fa5db6841537",
+      "check": "5987666637db9e0320ea82b3acc820fabecdb0d662490ec320f70145aa139f2b"
+    },
+    {
+      "event": "e-6690a6b6a8197697-c000000021",
+      "before": "e-6690a6b6a8197697-c000000020",
+      "command": [
+        3,
+        -1,
+        -1
+      ],
+      "sequence": 21,
+      "level": 0,
+      "legal": [
+        1,
+        2,
+        3,
+        4
+      ],
+      "decision": "980756ceb40df257d5b1023ab663b3d48b33b921512c11c1a4259864ce86c205",
+      "status": "offered",
+      "version": 3,
+      "ordinal": 18,
+      "menu": {
+        "version": 2,
+        "ordinal": 18,
+        "menu": [
+          1,
+          2,
+          3,
+          4
+        ],
+        "scheduled": [
+          1,
+          2,
+          4
+        ],
+        "presented": []
+      },
+      "proposal": [
+        3,
+        -1,
+        -1
+      ],
+      "purpose": "distinguish_sources",
+      "supplied": true,
+      "adopted": true,
+      "matched": true,
+      "repeats": 0,
+      "due": 20,
+      "released": false,
+      "premature": true,
+      "without": [
+        4,
+        -1,
+        -1
+      ],
+      "changed": true,
+      "schedule": {
+        "outcome": "new_observation",
+        "eligible_at": 21,
+        "repeats": 0,
+        "earlier": null
+      },
+      "response": "d67719338d6cd3d89484c07140ff101bed4958c6d54f5f46d9399e7ed17471ac",
+      "check": "da7efb5e27b9fa010146d449f7803d0ff6148b2b1406f0a74bee4bc52b30add9"
+    },
+    {
+      "event": "e-6690a6b6a8197697-c000000022",
+      "before": "e-6690a6b6a8197697-c000000021",
+      "command": [
+        3,
+        -1,
+        -1
+      ],
+      "sequence": 22,
+      "level": 0,
+      "legal": [
+        1,
+        2,
+        3,
+        4
+      ],
+      "decision": "97db0cc0662f7132c2c705a42690ecac6382e0f6fdcd26b0a00231ad310af376",
+      "status": "offered",
+      "version": 3,
+      "ordinal": 19,
+      "menu": {
+        "version": 2,
+        "ordinal": 19,
+        "menu": [
+          1,
+          2,
+          3,
+          4
+        ],
+        "scheduled": [
+          1,
+          2,
+          4
+        ],
+        "presented": [
+          2,
+          4
+        ]
+      },
+      "proposal": [
+        3,
+        -1,
+        -1
+      ],
+      "purpose": "distinguish_sources",
+      "supplied": true,
+      "adopted": true,
+      "matched": true,
+      "repeats": 0,
+      "due": 21,
+      "released": false,
+      "premature": true,
+      "without": [
+        4,
+        -1,
+        -1
+      ],
+      "changed": true,
+      "schedule": {
+        "outcome": "new_observation",
+        "eligible_at": 22,
+        "repeats": 0,
+        "earlier": null
+      },
+      "response": "c900442007457f7cbbf09da7ef89de35f25eddb7e5fbe9d24f0b8d73ad34d0f7",
+      "check": "aff992289641b69a39b7f7a21857d2cce15b2bba955e3b4ff601c0f2a66de3db"
+    },
+    {
+      "event": "e-6690a6b6a8197697-c000000023",
+      "before": "e-6690a6b6a8197697-c000000022",
+      "command": [
+        3,
+        -1,
+        -1
+      ],
+      "sequence": 23,
+      "level": 0,
+      "legal": [
+        1,
+        2,
+        3,
+        4
+      ],
+      "decision": "172dffc069e7ae1e2bfad242795607d2d6d8c25f2900467a30435ca1c1bde7b2",
+      "status": "offered",
+      "version": 3,
+      "ordinal": 20,
+      "menu": {
+        "version": 2,
+        "ordinal": 20,
+        "menu": [
+          1,
+          2,
+          3,
+          4
+        ],
+        "scheduled": [
+          1,
+          2,
+          4
+        ],
+        "presented": [
+          2,
+          4
+        ]
+      },
+      "proposal": [
+        3,
+        -1,
+        -1
+      ],
+      "purpose": "distinguish_sources",
+      "supplied": true,
+      "adopted": true,
+      "matched": true,
+      "repeats": 0,
+      "due": 22,
+      "released": false,
+      "premature": true,
+      "without": [
+        4,
+        -1,
+        -1
+      ],
+      "changed": true,
+      "schedule": {
+        "outcome": "new_observation",
+        "eligible_at": 23,
+        "repeats": 0,
+        "earlier": null
+      },
+      "response": "0cdd868a8230a02c78ff37e6d72bdd6e6b467609ac23fca240615910a95bbc61",
+      "check": "958a4d1c514af348ca260a781c6b4293afb4771efc3056a07ca5077c4924dba9"
+    },
+    {
+      "event": "e-6690a6b6a8197697-c000000024",
+      "before": "e-6690a6b6a8197697-c000000023",
+      "command": [
+        3,
+        -1,
+        -1
+      ],
+      "sequence": 24,
+      "level": 0,
+      "legal": [
+        1,
+        2,
+        3,
+        4
+      ],
+      "decision": "e75452b91d4a3d67e2776a979d3883dd692416aaefb77c27b2adae1f497777f0",
+      "status": "offered",
+      "version": 3,
+      "ordinal": 21,
+      "menu": {
+        "version": 2,
+        "ordinal": 21,
+        "menu": [
+          1,
+          2,
+          3,
+          4
+        ],
+        "scheduled": [
+          1,
+          2,
+          4
+        ],
+        "presented": [
+          2,
+          4
+        ]
+      },
+      "proposal": [
+        3,
+        -1,
+        -1
+      ],
+      "purpose": "distinguish_sources",
+      "supplied": true,
+      "adopted": true,
+      "matched": true,
+      "repeats": 0,
+      "due": 23,
+      "released": false,
+      "premature": true,
+      "without": [
+        4,
+        -1,
+        -1
+      ],
+      "changed": true,
+      "schedule": {
+        "outcome": "new_observation",
+        "eligible_at": 24,
+        "repeats": 0,
+        "earlier": null
+      },
+      "response": "451855ee1c95f18ee81e7e1d67a1256f3b4754da138b971bb1abba1c94df5e7e",
+      "check": "c97a0dc397a6de83312f320eafc84fc89a71f0a4d0aabc2ff644fb32d4f6cef8"
+    },
+    {
+      "event": "e-6690a6b6a8197697-c000000025",
+      "before": "e-6690a6b6a8197697-c000000024",
+      "command": [
+        3,
+        -1,
+        -1
+      ],
+      "sequence": 25,
+      "level": 0,
+      "legal": [
+        1,
+        2,
+        3,
+        4
+      ],
+      "decision": "e00d869b37b0aa8d1302f1bc74904d4c88532b187bd8cffa96b57ec2f127de3e",
+      "status": "offered",
+      "version": 3,
+      "ordinal": 22,
+      "menu": {
+        "version": 2,
+        "ordinal": 22,
+        "menu": [
+          1,
+          2,
+          3,
+          4
+        ],
+        "scheduled": [
+          1,
+          2,
+          4
+        ],
+        "presented": [
+          2,
+          4
+        ]
+      },
+      "proposal": [
+        3,
+        -1,
+        -1
+      ],
+      "purpose": "distinguish_sources",
+      "supplied": true,
+      "adopted": true,
+      "matched": true,
+      "repeats": 0,
+      "due": 24,
+      "released": false,
+      "premature": true,
+      "without": [
+        4,
+        -1,
+        -1
+      ],
+      "changed": true,
+      "schedule": {
+        "outcome": "new_observation",
+        "eligible_at": 25,
+        "repeats": 0,
+        "earlier": null
+      },
+      "response": "55c4ae6f45cd6484d8fce15a380f2591aa71b87ecfdf0d8ac8cdad11c504fd9f",
+      "check": "8b197c72c7bb8a40c5754e5f951e47401877a36f0b07ee70ed6b65f03d68b3bf"
+    },
+    {
+      "event": "e-6690a6b6a8197697-c000000026",
+      "before": "e-6690a6b6a8197697-c000000025",
+      "command": [
+        3,
+        -1,
+        -1
+      ],
+      "sequence": 26,
+      "level": 0,
+      "legal": [
+        1,
+        2,
+        3,
+        4
+      ],
+      "decision": "2b895eeb7ea771427a92e434580346476dce4ea3f51472582f692e9b0fd0620d",
+      "status": "offered",
+      "version": 3,
+      "ordinal": 23,
+      "menu": {
+        "version": 2,
+        "ordinal": 23,
+        "menu": [
+          1,
+          2,
+          3,
+          4
+        ],
+        "scheduled": [
+          1,
+          2,
+          4
+        ],
+        "presented": [
+          2,
+          4
+        ]
+      },
+      "proposal": [
+        3,
+        -1,
+        -1
+      ],
+      "purpose": "distinguish_sources",
+      "supplied": true,
+      "adopted": true,
+      "matched": true,
+      "repeats": 0,
+      "due": 25,
+      "released": false,
+      "premature": true,
+      "without": [
+        4,
+        -1,
+        -1
+      ],
+      "changed": true,
+      "schedule": {
+        "outcome": "new_observation",
+        "eligible_at": 26,
+        "repeats": 0,
+        "earlier": null
+      },
+      "response": "744d43a0653efb22ab0880ea850c6e358cb9f14a2683f39c1e8e7b86839fa8a0",
+      "check": "fba87482bcfed028d0bc75a2d6043eb928b3ab651b5ae3d006ecb273f52595f0"
+    },
+    {
+      "event": "e-6690a6b6a8197697-c000000027",
+      "before": "e-6690a6b6a8197697-c000000026",
+      "command": [
+        3,
+        -1,
+        -1
+      ],
+      "sequence": 27,
+      "level": 0,
+      "legal": [
+        1,
+        2,
+        3,
+        4
+      ],
+      "decision": "1a9184620518d0d727365610e50da5fcb4b674a8372524a65670a7bec3687a5e",
+      "status": "offered",
+      "version": 3,
+      "ordinal": 24,
+      "menu": {
+        "version": 2,
+        "ordinal": 24,
+        "menu": [
+          1,
+          2,
+          3,
+          4
+        ],
+        "scheduled": [
+          1,
+          2,
+          4
+        ],
+        "presented": [
+          2,
+          4
+        ]
+      },
+      "proposal": [
+        3,
+        -1,
+        -1
+      ],
+      "purpose": "distinguish_sources",
+      "supplied": true,
+      "adopted": true,
+      "matched": true,
+      "repeats": 0,
+      "due": 26,
+      "released": false,
+      "premature": true,
+      "without": [
+        4,
+        -1,
+        -1
+      ],
+      "changed": true,
+      "schedule": {
+        "outcome": "new_observation",
+        "eligible_at": 27,
+        "repeats": 0,
+        "earlier": null
+      },
+      "response": "cbc05317557301db38b1b320bca5679dc3fc2e0f0c0de3f8641eb292603f912a",
+      "check": "1170c7a596d18fc962218868164fd86aafb517a746348badf9860c6dcf8c3066"
+    },
+    {
+      "event": "e-6690a6b6a8197697-c000000028",
+      "before": "e-6690a6b6a8197697-c000000027",
+      "command": [
+        3,
+        -1,
+        -1
+      ],
+      "sequence": 28,
+      "level": 0,
+      "legal": [
+        1,
+        2,
+        3,
+        4
+      ],
+      "decision": "fa658b3e9ef7d9c29a8c1fe1868b59017bd2ef7c331870e5022c8d7a964d923f",
+      "status": "offered",
+      "version": 3,
+      "ordinal": 25,
+      "menu": {
+        "version": 2,
+        "ordinal": 25,
+        "menu": [
+          1,
+          2,
+          3,
+          4
+        ],
+        "scheduled": [
+          1,
+          2,
+          4
+        ],
+        "presented": [
+          2,
+          4
+        ]
+      },
+      "proposal": [
+        3,
+        -1,
+        -1
+      ],
+      "purpose": "distinguish_sources",
+      "supplied": true,
+      "adopted": true,
+      "matched": true,
+      "repeats": 0,
+      "due": 27,
+      "released": false,
+      "premature": true,
+      "without": [
+        4,
+        -1,
+        -1
+      ],
+      "changed": true,
+      "schedule": {
+        "outcome": "new_observation",
+        "eligible_at": 28,
+        "repeats": 0,
+        "earlier": null
+      },
+      "response": "3e5f9039a6747c2425f333a07248bc5440e55311fb071d7db17a8703b880dc7b",
+      "check": "62927a5238c8730cc4de0e40edbf5f497cedcca9de3f8275a3ae2f41295d4e78"
+    },
+    {
+      "event": "e-6690a6b6a8197697-c000000029",
+      "before": "e-6690a6b6a8197697-c000000028",
+      "command": [
+        3,
+        -1,
+        -1
+      ],
+      "sequence": 29,
+      "level": 0,
+      "legal": [
+        1,
+        2,
+        3,
+        4
+      ],
+      "decision": "8666b3094fe6b874a9213cdc3bb7487babcc82756deb398ee00d2b8399b31011",
+      "status": "offered",
+      "version": 3,
+      "ordinal": 26,
+      "menu": {
+        "version": 2,
+        "ordinal": 26,
+        "menu": [
+          1,
+          2,
+          3,
+          4
+        ],
+        "scheduled": [
+          1,
+          2,
+          4
+        ],
+        "presented": [
+          2,
+          4
+        ]
+      },
+      "proposal": [
+        3,
+        -1,
+        -1
+      ],
+      "purpose": "distinguish_sources",
+      "supplied": true,
+      "adopted": true,
+      "matched": true,
+      "repeats": 0,
+      "due": 28,
+      "released": false,
+      "premature": true,
+      "without": [
+        4,
+        -1,
+        -1
+      ],
+      "changed": true,
+      "schedule": {
+        "outcome": "new_observation",
+        "eligible_at": 29,
+        "repeats": 0,
+        "earlier": null
+      },
+      "response": "1c88f5b4d7bd3385a347542d1544745047f7bf50dc8195ca8c6aac9713793d0e",
+      "check": "3c9d5316c9e64b8e0fb4759979f330ecf301cb2aadcc4100c53e48a623474f06"
+    },
+    {
+      "event": "e-6690a6b6a8197697-c000000030",
+      "before": "e-6690a6b6a8197697-c000000029",
+      "command": [
+        3,
+        -1,
+        -1
+      ],
+      "sequence": 30,
+      "level": 0,
+      "legal": [
+        1,
+        2,
+        3,
+        4
+      ],
+      "decision": "1c22e964a9b0fb704cd771d6051e45829bcfc7110663b9f54cf410d8a3ae6ea9",
+      "status": "offered",
+      "version": 3,
+      "ordinal": 27,
+      "menu": {
+        "version": 2,
+        "ordinal": 27,
+        "menu": [
+          1,
+          2,
+          3,
+          4
+        ],
+        "scheduled": [
+          1,
+          2,
+          4
+        ],
+        "presented": [
+          2,
+          4
+        ]
+      },
+      "proposal": [
+        3,
+        -1,
+        -1
+      ],
+      "purpose": "distinguish_sources",
+      "supplied": true,
+      "adopted": true,
+      "matched": true,
+      "repeats": 0,
+      "due": 29,
+      "released": false,
+      "premature": true,
+      "without": [
+        4,
+        -1,
+        -1
+      ],
+      "changed": true,
+      "schedule": {
+        "outcome": "new_observation",
+        "eligible_at": 30,
+        "repeats": 0,
+        "earlier": null
+      },
+      "response": "229d8b4b0df3c272cc27bb3412f9ce6684c35686d624687c7c11b5c9e2ca82ac",
+      "check": "ace630fb42271d6d021a5454589bdf23d84019b944eb167b031299045233548c"
+    },
+    {
+      "event": "e-6690a6b6a8197697-c000000031",
+      "before": "e-6690a6b6a8197697-c000000030",
+      "command": [
+        3,
+        -1,
+        -1
+      ],
+      "sequence": 31,
+      "level": 0,
+      "legal": [
+        1,
+        2,
+        3,
+        4
+      ],
+      "decision": "9a8037123a25ab45ce440edafba906f35b8c1bdf864de6c9697a4d670bcd17ea",
+      "status": "offered",
+      "version": 3,
+      "ordinal": 28,
+      "menu": {
+        "version": 2,
+        "ordinal": 28,
+        "menu": [
+          1,
+          2,
+          3,
+          4
+        ],
+        "scheduled": [
+          1,
+          2,
+          4
+        ],
+        "presented": [
+          2,
+          4
+        ]
+      },
+      "proposal": [
+        3,
+        -1,
+        -1
+      ],
+      "purpose": "distinguish_sources",
+      "supplied": true,
+      "adopted": true,
+      "matched": true,
+      "repeats": 0,
+      "due": 30,
+      "released": false,
+      "premature": true,
+      "without": [
+        4,
+        -1,
+        -1
+      ],
+      "changed": true,
+      "schedule": {
+        "outcome": "new_observation",
+        "eligible_at": 31,
+        "repeats": 0,
+        "earlier": null
+      },
+      "response": "41abcb720dc8f67bb7394d7f41fd1f6f91ca19c36e4f2cedc7e74eeb919e0759",
+      "check": "e2e8f11b93677d130bd93f619f54d9632d8a22d6050823da8ad64b3686537111"
+    },
+    {
+      "event": "e-6690a6b6a8197697-c000000032",
+      "before": "e-6690a6b6a8197697-c000000031",
+      "command": [
+        3,
+        -1,
+        -1
+      ],
+      "sequence": 32,
+      "level": 0,
+      "legal": [
+        1,
+        2,
+        3,
+        4
+      ],
+      "decision": "18caff90dd31e5a504da6a54fd1e0ce2c5b05cdb3a433df8cb7dfa92a141b983",
+      "status": "offered",
+      "version": 3,
+      "ordinal": 29,
+      "menu": {
+        "version": 2,
+        "ordinal": 29,
+        "menu": [
+          1,
+          2,
+          3,
+          4
+        ],
+        "scheduled": [
+          1,
+          2,
+          4
+        ],
+        "presented": [
+          2,
+          4
+        ]
+      },
+      "proposal": [
+        3,
+        -1,
+        -1
+      ],
+      "purpose": "distinguish_sources",
+      "supplied": true,
+      "adopted": true,
+      "matched": true,
+      "repeats": 0,
+      "due": 31,
+      "released": false,
+      "premature": true,
+      "without": [
+        4,
+        -1,
+        -1
+      ],
+      "changed": true,
+      "schedule": {
+        "outcome": "new_observation",
+        "eligible_at": 32,
+        "repeats": 0,
+        "earlier": null
+      },
+      "response": "5c8862f399b579648eebc658a1f4e392d0ca9a25dfabbb4b206b728505566da9",
+      "check": "fe98d26f8ddecfe942702605933b9f8f064cf7f45267ff5a8be84a47a7e1f29e"
+    }
+  ]
+}

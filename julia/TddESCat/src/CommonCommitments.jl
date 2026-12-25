@@ -1,6 +1,33 @@
+# The ordinary menu is assembled before this service. Reconstruct the schedule
+# even when a primitive has no measured motion alternative in that menu.
+function primitive_admission(offers,menu,level,schedule,ordinal)
+    eligible=Int[]
+    deferred=NamedTuple[]
+    for id in sort!(unique([k for k in menu if 1<=k<=5]))
+        repeats,due=get(schedule,(level,id),(0,0))
+        if ordinal<due
+            # Only a contact already attested by the primitive service may
+            # release a deferred command. A common hypothesis cannot do so.
+            released=any(offers) do option
+                option.reason=="sample_action_alternative" && isnothing(option.goal) &&
+                    option.action["id"]==id || return false
+                probe=get(option,:operator_probe,nothing)
+                !isnothing(probe) && get(probe,:version,0)==4 &&
+                    get(probe,:release,nothing)==(;repeats,due,ordinal) &&
+                    !isempty(probe.sweeps) && all(p->hasproperty(p,:contact),probe.sweeps)
+            end
+            push!(deferred,(;id,repeats,due,released))
+            released || continue
+        end
+        push!(eligible,id)
+    end
+    (;level,ordinal,eligible,deferred)
+end
+
 # One proposal may be superseded before dispatch. Only the final issued
 # binding can be settled. All other paths retain their pre-action record.
-function attach!(offers,book,history,obs,scene,before,worker,invalid;locked=false)
+function attach!(offers,book,history,obs,scene,before,worker,invalid;locked=false,
+                 schedule=Dict{Tuple{Int,Int},Tuple{Int,Int}}(),ordinal=0)
     if book.level!=obs.levels_completed
         book.live=nothing
         empty!(book.failures)
@@ -22,7 +49,9 @@ function attach!(offers,book,history,obs,scene,before,worker,invalid;locked=fals
     end
     frame=last(obs.frames)
     started=time_ns()
-    bindings=legal_bindings(obs.available_actions,scene)
+    admission=primitive_admission(offers,obs.available_actions,obs.levels_completed,schedule,ordinal)
+    menu=filter(k->k==6 || k in admission.eligible,obs.available_actions)
+    bindings=legal_bindings(menu,scene)
     result=propose(book,history,frame,obs.available_actions,bindings,worker,before,invalid)
     if result.status==:offered
         key=result.command
@@ -43,7 +72,7 @@ function attach!(offers,book,history,obs,scene,before,worker,invalid;locked=fals
         offers[index]=merge(offers[index],(;common_probe=probe))
         result=merge(result,(;probe))
     end
-    merge(result,(;before,elapsed_ns=Int(time_ns()-started)))
+    merge(result,(;before,admission,elapsed_ns=Int(time_ns()-started)))
 end
 
 function expected_at(plan,distance)
@@ -90,6 +119,7 @@ function commitment(proposal,choice,command)
     # was persisted at distance one and is not re-issued as a shorter win.
     (;proposal.status,proposal.purpose,proposal.id,proposal.step,proposal.before,proposal.sources,
         proposal.command,proposal.elapsed_ns,proposal.backend,proposal.debate,proposal.trial,
+        admission=get(proposal,:admission,nothing),
         proposal.reports,probe=proposal.probe,interrupted=get(proposal,:interrupted,nothing),
         options=get(proposal,:options,nothing),plan=step==1 ? plan : nothing,
         current,issued=command,adopted,matched=proposal.command==command)
