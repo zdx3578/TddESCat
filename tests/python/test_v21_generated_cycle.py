@@ -260,7 +260,7 @@ class GeneratedMembership(unittest.TestCase):
         check_group_claim(dict(proposal, kind="contact"), 19)
         refusal = dict(proposal, kind="contact", status="counterexample", support=[], held=[], counterexamples=["b"])
         check_group_claim(refusal, 19)
-        for kind, version in (("transit", 30),):
+        for kind, version in (("transit", 30), ("transit_panel", 31)):
             issued = dict(proposal, kind=kind, support=["b"], motion=[[0, 3], [0, 0]])
             check_group_claim(issued, version)
             check_group_claim(dict(refusal, kind=kind), version)
