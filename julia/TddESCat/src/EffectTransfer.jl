@@ -6,13 +6,17 @@ struct EffectCase
     event::String
     before::String
     transferable::Set{Edit}
+    outcome::Matrix{UInt8}
+    support::Vector{Edit}
+    timed::Set{Tuple{Int,Int}}
 end
 
 struct EffectArchive
     cases::Dict{Int,Vector{EffectCase}}
     events::Set{String}
+    local_index::Dict{Int,FrameFibers}
 end
-EffectArchive()=EffectArchive(Dict{Int,Vector{EffectCase}}(),Set{String}())
+EffectArchive()=EffectArchive(Dict{Int,Vector{EffectCase}}(),Set{String}(),Dict{Int,FrameFibers}())
 
 function remember_effect!(archive,frame,change,clock)
     action=first(change.command)
@@ -21,7 +25,17 @@ function remember_effect!(archive,frame,change,clock)
     change.event in archive.events && error("duplicate effect event")
     push!(archive.events,change.event)
     edits=setdiff(Set(change.endpoint),Set(Base.tail(edit) for edit in clock))
-    record=EffectCase(copy(frame),change.command,change.event,change.before,edits)
+    outcome=copy(frame)
+    for (column,row,prior,value) in change.endpoint
+        outcome[row+1,column+1]==prior || error("unaligned observation")
+        outcome[row+1,column+1]=value
+    end
+    timed=Set{Tuple{Int,Int}}((column,row) for (phase,column,row,prior,value) in clock
+                             if phase==0 && outcome[row+1,column+1]==value && frame[row+1,column+1]==prior)
+    index=get!(FrameFibers,archive.local_index,action)
+    patch_scan!(index,frame,outcome,length(archive.events),change.command;timed)
+    record=EffectCase(copy(frame),change.command,change.event,change.before,edits,
+                      outcome,spatial_support(change,frame,timed),timed)
     push!(get!(Vector{EffectCase},archive.cases,action),record)
     nothing
 end

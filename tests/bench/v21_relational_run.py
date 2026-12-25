@@ -43,6 +43,6 @@ def prepare(source, destination):
 if __name__ == "__main__":
     parser = ArgumentParser(description=__doc__)
     parser.add_argument("destination", type=Path)
-    parser.add_argument("--source", type=Path, default=ROOT)
+    parser.add_argument("--source", type=Path, required=True)
     args = parser.parse_args()
     prepare(args.source, args.destination)

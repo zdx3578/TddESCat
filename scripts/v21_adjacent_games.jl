@@ -97,10 +97,11 @@ function main(solve,location,compare)
             AdjacentEffects.remember_effect!(track.archive,frame,change,pending.route.clock)
             excluded=Set(Base.tail(edit) for edit in pending.route.clock)
             learn_control!(track,change.command,frame,filter(edit->edit ∉ excluded,change.endpoint))
+            relation=RelationalGoals.settle!(track.relations,change.command,pending.route.relation,frame,last(frames))
             actual=Set(change.endpoint)
             target_hit=!isempty(pending.route.target) && all(edit->Base.tail(edit) in actual,pending.route.target)
             reply((;continuous,score...,detail.pairs,detail.abstractions,detail.revisions,
-                   adopted=pending.route.changed,target_hit,detail))
+                   adopted=pending.route.changed,target_hit,relation,detail))
         end
         frame=last(frames)
         before=String(number)

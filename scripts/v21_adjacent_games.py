@@ -226,12 +226,13 @@ def main():
                     catalog_sha256=pin["catalog_sha256"],
                     sdk={name: version(name) for name in ("arc-agi", "arcengine", "numpy")},
                     sources={str(path.relative_to(ROOT)): sha256(path.read_bytes()).hexdigest()
-                             for path in (Path(__file__).resolve(), WORKER,
+                             for path in (Path(__file__).resolve(), WORKER, ROOT / 'scripts/v21_relational_goals.jl',
                                           ROOT / 'scripts/v21_native_solver.jl', ROOT / 'scripts/v21_progress.jl',
                                           ROOT / 'tests/bench/v21_cap_fibers.g', ROOT / 'julia/TddESCat/src/AdjacentEffects.jl',
                                           ROOT / 'julia/TddESCat/src/DistinctionCover.jl',
                                           ROOT / 'julia/TddESCat/src/FrameFibers.jl',
-                                          ROOT / 'julia/TddESCat/src/EffectTransfer.jl', PROFILE, SUITE)})
+                                          ROOT / 'julia/TddESCat/src/EffectTransfer.jl',
+                                          ROOT / 'julia/TddESCat/src/ContextEffects.jl', PROFILE, SUITE)})
     save(output / "identity.json", identity)
     arcade = Arcade(operation_mode=OperationMode.OFFLINE, environments_dir=str(bundle / "environment_files"),
                     recordings_dir=str(output / "sdk"))

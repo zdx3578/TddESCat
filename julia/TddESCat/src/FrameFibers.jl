@@ -136,7 +136,7 @@ end
 # 1, 3, 7 and 15. Outside labels are 0, unmatched labels never interned.
 # The innermost abstraction alone needs replication across action events.
 const LAST_LOCAL_OFFSET=8
-function patch_scan!(fibers,frame,observed,event,command)
+function patch_scan!(fibers,frame,observed,event,command;require_repeated=false,timed=nothing)
     codes=UInt32.(frame).+UInt32(1)
     # A bound point is a second channel on the public input, not a color.
     # UInt8 + 1 lies in 1..256. Marked values lie in 257..512.
@@ -160,7 +160,9 @@ function patch_scan!(fibers,frame,observed,event,command)
             key=patch(codes,column,row,distance)
             record=get(scale,key,nothing)
             if learning
-                value=Int(observed[row,column])
+                # A known clock write has an observed value but carries no
+                # evidence of the command-specific value, including a hold.
+                value=!isnothing(timed) && (column-1,row-1) in timed ? -1 : Int(observed[row,column])
                 if isnothing(record)
                     length(scale)<typemax(UInt32)-1 || error("local label space exhausted")
                     record=LocalResult(length(scale)+1,value,event)
@@ -171,7 +173,7 @@ function patch_scan!(fibers,frame,observed,event,command)
                     updated=LocalResult(record.identity,outcome,witness)
                     record==updated || (scale[key]=updated)
                 end
-            elseif !isnothing(record) && record.result>=0 && (layer>1 || record.first_event==0)
+            elseif !isnothing(record) && record.result>=0 && ((layer>1 && !require_repeated) || record.first_event==0)
                 result[row,column]=record.result
             end
             expanded[row,column]=isnothing(record) ? typemax(UInt32) : record.identity

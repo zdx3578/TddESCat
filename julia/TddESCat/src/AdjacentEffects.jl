@@ -180,6 +180,7 @@ end
 include("DistinctionCover.jl")
 include("FrameFibers.jl")
 include("EffectTransfer.jl")
+include("ContextEffects.jl")
 mutable struct Memory
     previous::Union{Nothing,Change}
     rules::Dict{Tuple{Command,Command},Bank}

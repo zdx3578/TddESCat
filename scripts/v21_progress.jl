@@ -3,7 +3,9 @@
 const SiteWrite=NTuple{3,Int}
 const Stroke=NTuple{5,Int}
 const ScreenPoint=CartesianIndex{2}
+include(joinpath(@__DIR__,"v21_relational_goals.jl"))
 Base.@kwdef mutable struct Exploration
+    relations::RelationalGoals.Evidence=RelationalGoals.Evidence()
     last::Union{Nothing,Command}=nothing
     attempts::Dict{Int,Int}=Dict()
     bindings::Dict{Command,Int}=Dict()
@@ -157,7 +159,7 @@ function pursue!(track,memory,frame,allowed,compare)
     end
     isempty(commands) && error("public menu empty")
     unchanged=[falses(size(frame)) for _ in commands]
-    bindings=[AdjacentEffects.effect_forecast(track.archive,memory,frame,command,unchanged[index])
+    bindings=[AdjacentEffects.context_forecast(track.archive,memory,frame,command,unchanged[index])
               for (index,command) in enumerate(commands)]
     forecasts=[binding.prediction for binding in bindings]
     screen=String(copy(vec(frame)))
@@ -185,7 +187,8 @@ function pursue!(track,memory,frame,allowed,compare)
         push!(scores,(Int(attempts==0),-repeated,Int(continuing),utility,
                       -get(track.bindings,command,0),-attempts,-index))
     end
-    index=argmax(scores)
+    relation=RelationalGoals.rank(track.relations,frame,forecasts,targets,scores)
+    index=relation.selected
     selected=forecasts[index]
     target=sort!(targets[index])
     rival=rivals[index]
@@ -194,8 +197,8 @@ function pursue!(track,memory,frame,allowed,compare)
     command=commands[index]
     clock=[edit for edit in selected.edits if first(edit)==0 && timed(edit)]
     route=(;clock,first_candidate=first(commands),overrode_first=index!=1,baseline=commands[rival],proposal=command,changed=rival!=index,
-        commands,target,scores,comparisons,shared=map(length,common),distinct=map(length,targets),
-        unchanged_targets,local_unchanged_targets,transfer=bindings[index].transfer,
+        commands,target,scores,relation,comparisons,shared=map(length,common),distinct=map(length,targets),
+        unchanged_targets,local_unchanged_targets,transfer=bindings[index].transfer,context=bindings[index].context,
         prior_gain=track.last_gain,stalled=track.idle,continues=track.last==command,
         reads=sort!(unique!(reduce(vcat,[row.reads for row in forecasts]))))
     bump!(track.attempts,first(command))
