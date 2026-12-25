@@ -33,19 +33,26 @@ def read_dimensions(event, prior, response):
     def difference(a, b):
         return sum(v != w for x, y in zip(a, b, strict=True) for v, w in zip(x, y, strict=True))
 
-    changes = final = start = end = returned = None
+    changes = final = None
     if visible:
         changes = [difference(left, right) for left, right in zip(frames[:-1], frames[1:], strict=True)]
         final = difference(baseline, frames[-1])
+    return receipt_values(prior, response, comparable, changes, final)
+
+
+def receipt_values(prior, response, comparable, changes, final):
+    """Use the same port meanings when independent window counts are already available."""
+    start = end = returned = None
+    if changes is not None:
         indices = [i for i, v in enumerate(changes) if v]
         start, end = (indices[0], indices[-1]) if indices else (-1, -1)
         returned = bool(indices) and final == 0
-    a, b = set(prior["available_actions"]), set(response["available_actions"])
+    a, b = set(prior["available_actions"]) if comparable else set(), set(response["available_actions"])
     return dict(state=response["state"],
                 progress=response["levels_completed"] - prior["levels_completed"] if comparable else None,
                 enabled=sorted(b - a) if comparable else None, disabled=sorted(a - b) if comparable else None,
                 final_changes=final, onset=start, last_edit=end, returned=returned,
-                phases=len(frames)-1, phase_changes=changes)
+                phases=len(response["frame"]), phase_changes=changes)
 
 
 def classify(rows, event, actual):

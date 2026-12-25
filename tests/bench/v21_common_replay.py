@@ -83,7 +83,7 @@ def check_motion(claim, history, frame, command):
             and unknown == set(map(tuple, claim["suppressed"])), "non-consensus prediction")
 
 
-def audit(source, path):
+def audit(source, path, *, on_receipt=None):
     records = (row for row in rows(source) if row["kind"] in ("dispatch", "receipt"))
     totals = Counter()
     prior = issued = None
@@ -199,6 +199,8 @@ def audit(source, path):
             history[str(n)] = (command, prior, current)
             totals.update({k: logged[k] for k in ("maintenance", "allocated", "candidates",
                                                    "frontier", "evaluated", "corrections", "splits")})
+        if on_receipt is not None:
+            on_receipt(actual, issued, logged, prior, frames, menu)
         prior = current
         menu = value["available_actions"]
         levels = value["levels_completed"]

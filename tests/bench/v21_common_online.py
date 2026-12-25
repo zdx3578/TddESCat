@@ -226,7 +226,7 @@ def grade_prefix(plans, active, control, actual, frames, initial_frame, boundary
         state["abort"] = actual["relation"] if boundary == "continuous" else boundary
 
 
-def audit(public, *, partial=False):
+def audit(public, *, partial=False, on_receipt=None):
     prior = active = None
     history = {}
     seen = set()
@@ -250,6 +250,8 @@ def audit(public, *, partial=False):
         data = json.loads(public_blob(public, event["response_blob"]))
         command = binding(event["action"])
         if not command[0]:
+            if on_receipt is not None:
+                on_receipt(event, None, None, prior, data)
             peak = max(peak, data["levels_completed"])
             if active:
                 plans[active]["abort"] = "reset"
@@ -286,6 +288,8 @@ def audit(public, *, partial=False):
         ticket = decision.get("adjacent_effect")
         if not ticket:
             require(command[0] == 7 or decision.get("isolated_probe") is not None, "missing receipt commitment")
+            if on_receipt is not None:
+                on_receipt(event, decision, check, prior, data)
             history.clear()
             prior = data
             totals["isolated_unbound"] += 1
@@ -384,6 +388,8 @@ def audit(public, *, partial=False):
             history.clear()
         rows.append(dict(event=key, command=command, level=data["levels_completed"], boundary=boundary,
                          members=settled["motion"]["members"] if claim else 0, combination=ticket["combination"]))
+        if on_receipt is not None:
+            on_receipt(event, decision, check, prior, data)
         seen.add(key)
         prior = data
     lengths = defaultdict(Counter)
