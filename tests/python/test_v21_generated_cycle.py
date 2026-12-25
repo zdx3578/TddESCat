@@ -34,3 +34,30 @@ class FrozenColumns(unittest.TestCase):
             other.write_text('include("../Other.jl")\n')
             with self.assertRaisesRegex(ValueError, "Unexpected include"):
                 julia_sources(root)
+
+class GeneratedMembership(unittest.TestCase):
+    def test_checked_member_reconciliation_and_scope(self):
+        from copy import deepcopy
+
+        import numpy as np
+        from tests.bench.v21_common_online import check_generation
+
+        img = np.zeros((2, 3), dtype=np.uint8)
+        key = [2, -1, -1]
+        new, old = [0, 1, 0, 0, 7], [0, 1, 0, 0, 3]
+        member = dict(status="issued", support=["a"], reads=["a"], counterexamples=[], edits=[new])
+        programs = dict(projected=[], sweeps=[], bindings=[member],
+                        reconciliation=dict(overlap=1, agreed=0, opposed=[old[1:]]))
+        ticket = dict(reads=["a"], forecast=dict(command=key, edits=[new], proven=0, confirmed=[]),
+                      generation=dict(version=2, proposed=[new], removed=[old], programs=programs))
+        self.assertEqual(check_generation(ticket, img, key)["member_proposals"], 1)
+        for change in (
+                lambda t: t["forecast"].update(proven=1, confirmed=[new]),
+                lambda t: t["generation"]["programs"]["reconciliation"].update(agreed=1),
+                lambda t: t["generation"]["programs"]["bindings"][0].update(support=["future"]),
+                lambda t: t["generation"]["programs"].update(projected=["a"]),
+                lambda t: t["generation"]["removed"][0].__setitem__(1, -1)):
+            bad = deepcopy(ticket)
+            change(bad)
+            with self.assertRaises(ValueError):
+                check_generation(bad, img, key)
