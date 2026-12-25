@@ -5,6 +5,7 @@ include("RebindEffects.jl")
 include("PhaseRegions.jl")
 include("FrontierBlocks.jl")
 include("FootprintPrograms.jl")
+include("ContactPrograms.jl")
 
 mutable struct GeneratedEffects
     archive::EffectArchive
@@ -13,9 +14,10 @@ mutable struct GeneratedEffects
     sections::SectionHistory
     blocks::BlockHistory
     footprints::FootprintIndex
+    contact::ContactIndex
     reads::Set{String}
 end
-GeneratedEffects()=GeneratedEffects(EffectArchive(),SweepBank(),RebindMemory(),SectionHistory(),BlockHistory(),FootprintIndex(),Set{String}())
+GeneratedEffects()=GeneratedEffects(EffectArchive(),SweepBank(),RebindMemory(),SectionHistory(),BlockHistory(),FootprintIndex(),ContactIndex(),Set{String}())
 
 function interrupt_generated!(state::GeneratedEffects)
     state.sweeps.segment+=1
@@ -123,7 +125,12 @@ function generated_endpoint(state,frame,command,body;equalize=local_equalizer)
     if isnothing(section) && isnothing(block) && isnothing(exterior)
         body,footprint=footprint_effect(state.footprints,state.sweeps,frame,command,values,body;equalize)
     end
-    sweep_apply(frame,body,values),(;sweeps,bindings,reconciliation,exterior,section,block,footprint,projected=sources)
+    contact=nothing
+    if isnothing(section) && isnothing(block) && isnothing(exterior) && isnothing(footprint)
+        body,contact=contact_effect(state.contact,state.sweeps,frame,command,values,body;equalize)
+        !isnothing(contact) && contact.mode==:idle && empty!(values)
+    end
+    sweep_apply(frame,body,values),(;sweeps,bindings,reconciliation,exterior,section,block,footprint,contact,projected=sources)
 end
 
 # Keep the original phase predictions and their paid evidence. Only a

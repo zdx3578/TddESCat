@@ -197,3 +197,24 @@ class GeneratedMembership(unittest.TestCase):
             check_footprint(programs, *args, {(1, 1, 7, 3)})
         check_footprint(dict(programs, footprint=dict(model, mode="stopped", counterexample="c")), *args, set())
         check_footprint(dict(programs, footprint=dict(model, mode="edge", dx=2)), *args, set())
+
+    def test_contact_binding_refusal_and_destination(self):
+        import numpy as np
+        from tests.bench.v21_common_online import check_contact
+        before = np.array([[1]*6, [1, 4, 4, 1, 1, 1]])
+        proof = dict(mode="placed", src=[1, 1], dst=[2, 1], w=2, h=1, ink=4, offset=[0, 0],
+                     threshold=2, maxpos=1, negative=4, failure="c", sources=["a", "b"], near=[])
+        programs = dict(sweeps=[dict(axis=[0, 0, 1, 0, 6, 1, 3])], contact=proof, footprint=None,
+                        section=None, block=None, exterior=None)
+        args = [{"a", "b", "c"}, before, [6, 2, 1], {(3, 1, 1, 4)}]
+        check_contact(programs, *args)
+        for change in (dict(mode="idle"), dict(mode="far"), dict(offset=[1, 0]), dict(dst=[1, 1]),
+                       dict(negative=1), dict(failure="future"), dict(near=["future"]), dict(threshold=3)):
+            with self.assertRaises(ValueError):
+                check_contact(dict(programs, contact=dict(proof, **change)), *args)
+        with self.assertRaises(ValueError):
+            check_contact(programs, *args[:3], set())
+        check_contact(dict(programs, contact=dict(proof, mode="far", dst=[4, 1])),
+                      *args[:2], [6, 5, 1], set())
+        check_contact(dict(programs, contact=dict(proof, mode="idle", dst=[2, 0])),
+                      *args[:2], [6, 2, 0], set())
