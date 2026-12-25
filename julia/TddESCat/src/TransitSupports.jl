@@ -10,7 +10,10 @@ struct TransitShape
     starts::Vector{RebindPoint}
 end
 
+include("TransitPanels.jl")
+
 mutable struct RebindTransit
+    panels::TransitPanels
     shape::TransitShape
     evidence::Vector{RebindEvent}
     accepted::Vector{RebindEvent}
@@ -200,7 +203,8 @@ function transit_fit!(model,row)
     end
     steps=get!(Dict{Int,RebindPoint},model.moves,command)
     alarms=transit_absent(model,row.before)
-    if length(alarms)==1 && after==shape.starts && only(alarms) in row.after
+    restart=length(alarms)==1 && after==shape.starts && only(alarms) in row.after
+    if restart
         model.resets[only(alarms)]=row
     else
         for (i,(p,q)) in enumerate(zip(before,after))
@@ -229,6 +233,7 @@ function transit_fit!(model,row)
         transit_substrate!(model,row,q,row.before)
     end
     push!(model.accepted,row)
+    transit_panel_learn!(model,row,before,after,restart)
 end
 
 function transit_remember!(mem,row)
@@ -237,7 +242,7 @@ function transit_remember!(mem,row)
         row.before==row.after && return
         shape=transit_discover(row)
         isnothing(shape) && return
-        model=RebindTransit(shape,RebindEvent[],RebindEvent[],Dict(),Dict(),Dict(),Dict(),Dict(),Dict(),
+        model=RebindTransit(TransitPanels(),shape,RebindEvent[],RebindEvent[],Dict(),Dict(),Dict(),Dict(),Dict(),Dict(),
             BitSet(),BitSet(row.before),Dict(),Dict(),nothing)
         for prior in mem.records
             transit_fit!(model,prior)
@@ -318,7 +323,7 @@ function transit_forecast(model,frame,command,before)
             dst[(q[1]+x,q[2]+y)]=v
         end
     end
-    (;dst,attempted,after)
+    (;dst,attempted,after,restart=!isempty(alarms))
 end
 
 function transit_predict!(taken,mem,frame,command,trace,held,requested,clock)
@@ -355,5 +360,12 @@ function transit_predict!(taken,mem,frame,command,trace,held,requested,clock)
         dst[point]=a
     end
     motion=[q .- p for (p,q) in zip(before,forecast.after)]
-    rebind_commit!(taken,dst,trace,:transit,frame,rows;motion,held,support=model.accepted)
+    panel=transit_panel_predict(model,frame,before,forecast,trace,requested,clock)
+    kind=:transit
+    if !isnothing(panel)
+        # Entry and its dependent response share one conflict decision.
+        merge!(dst,panel)
+        kind=:transit_panel
+    end
+    rebind_commit!(taken,dst,trace,kind,frame,rows;motion,held,support=model.accepted)
 end
