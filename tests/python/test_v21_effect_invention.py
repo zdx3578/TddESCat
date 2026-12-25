@@ -10,6 +10,43 @@ from scripts.v21_effect_invention import (
 
 
 class GeneratedPhaseTests(unittest.TestCase):
+    def test_boundary_retains_only_the_checked_predecessor_group(self):
+        from scripts.v21_read_generation import source_scope
+
+        session = dict(frozen=False, effect_invention_version=1, confirmation_source_version=2)
+        screen = dict(game_id="game", guid="run", available_actions=[1, 2], levels_completed=0,
+                      state="NOT_FINISHED", frame=[[[0]]])
+        after = dict(screen, levels_completed=1)
+        audit = InventionAudit()
+        audit.history.append(("old", {}, [], []))
+        audit.groups.update(old="old", start="start")
+        audit.admitted["old"] = {}
+
+        def observe(before, event, command, prior, group, confirmed):
+            e = dict(before_ref=before, event_id=event, action=dict(id=command))
+            menu = dict(commands=[], legal=[1, 2], calls=[], excluded=[])
+            d = dict(menu=menu, command=[command, -1, -1], participation="no_method")
+            answer = dict(parts=[], seal=None, judgment=None,
+                          generation=dict(decisions=[], paths=[], accepted=[], missing=[]))
+            c = dict(effect_invention=answer, repeat_confirmation=dict(group=group, origin=confirmed))
+            audit.verify(session, dict(effect_invention=d), c, e, (None, prior), after,
+                         confirmed_groups={event: "start" if event == "boundary" else event})
+
+        with self.assertRaisesRegex(ValueError, "confirmation origin"):
+            observe("old", "boundary", 1, screen, "wrong", "start")
+        with self.assertRaisesRegex(ValueError, "confirmation origin"):
+            observe("old", "boundary", 1, screen, "wrong", "wrong")
+        observe("old", "boundary", 1, screen, "start", "start")
+        self.assertEqual(audit.groups, {"boundary": "start"})
+        self.assertFalse(audit.history or audit.admitted)
+        observe("boundary", "first", 1, after, "first", "first")
+        observe("first", "next", 2, after, "next", "next")
+        scope = source_scope([row[1] for row in audit.history], audit.groups)
+        self.assertEqual(scope["events"], ["first", "next"])
+        self.assertEqual(scope["support"], ["boundary", "first", "next", "start"])
+        audit.reset()
+        self.assertFalse(audit.groups or audit.history)
+
     def test_shared_cost_and_partition(self):
         self.assertEqual(least_cover(((5, 10), (6, 13))), [5, 6])
         sites, rows = columns([[1, 2, 1], [0, 1, 1]], 1, [p["p"] for p in PORTS[4:]])
