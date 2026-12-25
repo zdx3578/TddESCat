@@ -58,10 +58,14 @@ function projected_effect(history,frame,command,values)
     isnothing(result) ? nothing : (;edits=result,support)
 end
 
-function apply_rebinding(frame,body,proposal,equalize)
+function apply_rebinding(frame,body,proposal,equalize;held=RebindWrite[])
     # Opposed outputs are alternative models. Only compatible writes can
     # be considered shared support. Keep the prior and the final decision.
     claims=Dict((x,y)=>v for (_,x,y,_,v) in proposal)
+    for (_,x,y,u,v) in held
+        u==v==frame[y+1,x+1] && !haskey(claims,(x,y)) || error("inconsistent held member")
+        claims[x,y]=v
+    end
     common=Edit[e for e in body if haskey(claims,e[1:2])]
     pairs=Tuple{Int,Int}[(e[4],claims[e[1:2]]) for e in common]
     shared=isempty(pairs) ? BitVector() : equalize(pairs)
@@ -83,17 +87,27 @@ function generated_endpoint(state,frame,command,body;equalize=local_equalizer)
     projected=projected_effect(state.sweeps.history,frame,command,values)
     bindings=NamedTuple[]
     reconciliation=nothing
+    exterior=nothing
     sources=String[]
     if !isnothing(projected)
         body=projected.edits
         sources=projected.support
     else
-        proposal=rebind_predict(state.rebindings,frame,command;trace=bindings,equalize)
-        if !isempty(proposal)
-            body,reconciliation=apply_rebinding(frame,body,proposal,equalize)
+        held=RebindWrite[]
+        proposal=rebind_predict(state.rebindings,frame,command;trace=bindings,equalize,held)
+        if !isempty(proposal) || !isempty(held)
+            body,reconciliation=apply_rebinding(frame,body,proposal,equalize;held)
+            exterior=link_exterior(state.rebindings,frame,command,values,bindings)
+            if !isnothing(exterior)
+                # Repeatedly observed closed effects are an alternative to
+                # inherited hypotheses about unrelated parts of the screen.
+                # Preserve the master group's entire joint decision.
+                body=Edit[Base.tail(e) for b in bindings if b.kind==:linked &&
+                    b.status==:issued for e in b.edits]
+            end
         end
     end
-    sweep_apply(frame,body,values),(;sweeps,bindings,reconciliation,projected=sources)
+    sweep_apply(frame,body,values),(;sweeps,bindings,reconciliation,exterior,projected=sources)
 end
 
 # Keep the original phase predictions and their paid evidence. Only a

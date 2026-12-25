@@ -42,6 +42,20 @@ end
     @test isnothing(A.sweep_rate([0,0,3]))
     @test isnothing(A.sweep_rate(Int[]))
     @test_throws ErrorException sample!(A.SweepBank(),0,1;key=(7,-1,-1))
+    bank=A.SweepBank()
+    for i in 0:4
+        sample!(bank,i,i+1)
+    end
+    a=wave(5)
+    b=wave(6)
+    b[4,2]=13
+    changes=A.edits(a,b)
+    A.sweep_learn!(bank,A.EffectTrial(a,b,(2,-1,-1),"6","5",length(changes),bank.segment),changes)
+    @test isempty(first(A.sweep_predict(bank,b,(2,-1,-1),A.Edit[])))
+    bank.segment+=1
+    sample!(bank,0,1)
+    vals,_=A.sweep_predict(bank,wave(1),(2,-1,-1),A.Edit[])
+    @test A.sweep_apply(wave(1),A.Edit[],vals)==A.edits(wave(1),wave(2))
 end
 
 function public_entry(label,prev,frame,id=1)
