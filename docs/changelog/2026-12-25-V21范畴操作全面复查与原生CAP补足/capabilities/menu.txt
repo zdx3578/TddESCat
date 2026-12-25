@@ -1,0 +1,7 @@
+states 80 commands 3 pairs 240
+retained 84 changed 178 both 22
+power_object_size 8 observed_masks 4 empty_masks 58
+adjunction_roundtrip 240 extracted_pairs 22
+projection_naturality_entries 240
+classifier_compiler_tree true
+compiled_classifiers_verified 3

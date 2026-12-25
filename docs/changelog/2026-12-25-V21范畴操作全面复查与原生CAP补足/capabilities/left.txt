@@ -1,0 +1,5 @@
+Error, no method found! For debugging hints type ?Recovery from NoMethodFound
+Error, no 1st choice method found for `IsAdditiveCategory' on 1 arguments
+*[1] IsAdditiveCategory( underlying_monoidal_category )
+/gap/ActionsCategory.gi:47
+/gap/ActionsCategory.gi:23

@@ -1,0 +1,23 @@
+{
+  "result": {
+    "class_matches": 240,
+    "matched_path_lengths": 240,
+    "test_steps": 5091,
+    "first_pixel_errors": 0,
+    "multi": 18,
+    "other_advanced_after_one": 0,
+    "chosen": 18,
+    "chosen_advanced": 18,
+    "chosen_preserved": 18,
+    "suffix_actions": 90,
+    "new_layouts": 80,
+    "trials": 240
+  },
+  "totals": {
+    "prefix_sessions": 240,
+    "prefix_resets": 240,
+    "prefix_matched_receipts": 1920,
+    "prefix_actions": 1680,
+    "test_actions": 5091
+  }
+}

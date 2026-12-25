@@ -1,0 +1,65 @@
+GAP 4.16.1
+load FinSetsForCAP 2026.12-05
+load CAP 2026.12-24
+load Toposes 2026.12-03
+load CartesianCategories 2026.12-06
+load MonoidalCategories 2026.12-02
+load CompilerForCAP 2026.12-04
+load ActionsForCAP 2026.12-02
+#I  lazycategories package is not available. Check that the name is correct
+#I  and it is present in one of the GAP root directories (see '??RootPaths')
+load LazyCategories fail candidates 0
+#I  functorcategories package is not available. Check that the name is correct
+#I  and it is present in one of the GAP root directories (see '??RootPaths')
+load FunctorCategories fail candidates 0
+#I  slicecategories package is not available. Check that the name is correct
+#I  and it is present in one of the GAP root directories (see '??RootPaths')
+load SliceCategories fail candidates 0
+#I  localesforcap package is not available. Check that the name is correct
+#I  and it is present in one of the GAP root directories (see '??RootPaths')
+load LocalesForCAP fail candidates 0
+load GroupsAsCategoriesForCAP 2026.12-04
+load AttributeCategoryForCAP 2026.12-02
+load GeneralizedMorphismsForCAP 2026.12-02
+bound CapFunctor true
+bound ApplyFunctor true
+bound NaturalTransformation true
+bound IdentityFunctor true
+bound ApplyNaturalTransformation true
+bound LeftActionsCategory true
+bound CapJitPrecompileCategory true
+bound CapJitCompiledCAPOperationAsEnhancedSyntaxTree true
+bound CapJitCompiledFunction true
+bound CapJitCompiledFunctionAsEnhancedSyntaxTree true
+bound FunctorCategory false
+bound LazyCategory false
+bound SliceCategory false
+bound PosetOfCategory false
+can SubobjectClassifier true
+can ClassifyingMorphismOfSubobject true
+can SubobjectOfClassifyingMorphism true
+can TruthMorphismOfAnd true
+can TruthMorphismOfOr true
+can TruthMorphismOfImplies true
+can TruthMorphismOfNot true
+can PowerObject true
+can PowerObjectFunctorial true
+can ExponentialOnObjects true
+can ExponentialOnMorphisms true
+can DirectProduct true
+can DirectProductToExponentialLeftAdjunctMorphism true
+can ExponentialToDirectProductLeftAdjunctMorphism true
+can CartesianLambdaIntroduction true
+can CartesianLambdaElimination true
+can CartesianLeftEvaluationMorphism true
+can IsMonomorphism true
+can ImageObject true
+can PushoutComplement true
+can EmbeddingOfEqualizer true
+can FiberProduct true
+can Pushout true
+can Coequalizer true
+can KernelObject false
+finalized true
+monoidal true
+additive-determined false
