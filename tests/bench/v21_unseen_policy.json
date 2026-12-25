@@ -1,0 +1,33 @@
+{
+  "format": 1,
+  "stage": "V21 member generation, fresh Public25, one sealed attempt",
+  "suite_sha256": "5541cd562cca0d7e6578c686b9624579f1c90b977e4130ff692bbdcb686c7a21",
+  "inventory_sha256": "3a0a5377d9bdf53ee0004b6ba12e7e2f4379189d591e3cb199d7603ac31649b6",
+  "development": {
+    "first": "095c2f9751e1c5387563aa8af469a82c59f328d12215b3ce15e06cdb4afbc2f2",
+    "second": "4f6027968c824fb60db9c9a587088e07fdafcc20b21bd1d567a1a109e42072ae",
+    "third": "9d30c35a373420b91f1b2d17e0ec34b5c8d8b7009d3839f8489693b3cd15dbc0",
+    "joint": "118241bee5ee59b1f138db27bd2db6dce239936505785683412d93aea9bfa0bc"
+  },
+  "route_sha256": "c858e8bb443c8a145bcac957ba07b465f9a1fb43102fa2d7d1047274f84c1121",
+  "marker_sha256": "c184f71d46cf66aca8c977bb5d0595f888208322fb7ccf168cdd458332c153b5",
+  "main_includes": ["ForegroundSupports.jl", "MarkerSupports.jl", "PanelExchange.jl"],
+  "main_revision": "74850b2fed4fbc076edf3d6dc5dae4e1c483eabf",
+  "main_sha256": "ef54caa283b86223eff380fccda6d3b1ba21e5438c961deefda51ff3a3959070",
+  "panel_width": 2,
+  "arms": ["route", "marker", "masked", "injected", "main"],
+  "input": "Before each SDK call all arms sign on the same public prefix. No arm selects the command.",
+  "policy": "Shuffle each ordinary menu once per cycle. Use keyboard bursts. Click an equal-colour component or a random pixel with equal probability. Use isolated ACTION7 only if it is the sole legal action.",
+  "seed": "c7d0d51008c25fe3b873531d87ddf2ef9c0605d0b114b400a9b612b813fd658e",
+  "run_lengths": [1, 1, 2, 3, 5, 8],
+  "commands": 300,
+  "games": 25,
+  "termination": "300 dispatches per game or public WIN. A short capture is retained and cannot pass the fixed budget gate.",
+  "scopes": ["all", "new_prefix", "new_input", "novel_family"],
+  "novel_family": "First occurrence with unseen public root action, prefix and input against all four development batches. Reset or level change restarts the prefix.",
+  "pairing": "Child minus parent, by whole game family. Keep votes, holds, omissions and terminal receipts distinct.",
+  "pairs": [["marker", "route"], ["marker", "masked"], ["marker", "injected"], ["main", "route"]],
+  "bootstrap": {"draws": 2000, "lower": 0.05, "seed": 20261225},
+  "percent": 95,
+  "development_reuse": "No target receipts in rule extraction. All aliases and descendant branches of this holdout stay on the same side. Retire the entire batch on first use for development."
+}
