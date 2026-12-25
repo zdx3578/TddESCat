@@ -224,8 +224,12 @@ function rebind_boundary!(taken,memory,frame,command,trace)
 end
 
 include("LinkedMembers.jl")
+include("CarriedMembers.jl")
+include("ConvergentEffects.jl")
 
 mutable struct RebindMemory
+    convergence::RebindConvergence
+    transport::RebindTransport
     link::Union{Nothing,RebindLink}
     boundaries::Dict{Command,Vector{RebindBoundary}}
     serial::Int
@@ -238,11 +242,13 @@ mutable struct RebindMemory
     observed::Matrix{UInt8}
     roles::Vector{Tuple{RebindBody,RebindClass}}
 end
-RebindMemory()=RebindMemory(nothing,Dict(),0,RebindEvent[],nothing,Dict(),Dict(),Dict(),Dict(),zeros(UInt8,0,0),Tuple{RebindBody,RebindClass}[])
+RebindMemory()=RebindMemory(RebindConvergence(),RebindTransport(),nothing,Dict(),0,RebindEvent[],nothing,Dict(),Dict(),Dict(),Dict(),zeros(UInt8,0,0),Tuple{RebindBody,RebindClass}[])
 function rebind_break!(memory::RebindMemory)
     memory.shift=nothing
     isnothing(memory.link) || (memory.link.pose=nothing)
     empty!(memory.covered)
+    fill!(memory.convergence.active,false)
+    empty!(memory.transport.under)
     memory.observed=zeros(UInt8,0,0)
     empty!(memory.roles)
     nothing
@@ -484,7 +490,7 @@ function rebind_note!(trace,kind,status,rows;body=nothing,motion=nothing,source=
     members=isnothing(body) ? nothing : (body.column,body.row,body.width,body.height,length(body.form))
     edits=isnothing(proposal) ? RebindWrite[] :
         sort!(RebindWrite[(0,x,y,frame[y+1,x+1],v) for ((x,y),v) in proposal if frame[y+1,x+1]!=v])
-    held=kind!=:linked || isnothing(proposal) ? RebindWrite[] :
+    held=kind ∉ (:linked,:convergence) || isnothing(proposal) ? RebindWrite[] :
         sort!(RebindWrite[(0,x,y,v,v) for ((x,y),v) in proposal if frame[y+1,x+1]==v])
     push!(trace,(;kind,status,members,motion,edits,held,reads=unique!(reads),
         support=unique!(String[r.event for r in support]),counterexamples=unique!(String[r.event for r in conflict])))
@@ -639,6 +645,7 @@ function rebind_learn!(mem::RebindMemory,before,command::Command,frames;event=no
         (x,y),(top,_)=entry
         after[y+1,x+1]==top
     end
+    filter!(entry->after[first(entry)[2]+1,first(entry)[1]+1]==last(entry)[1],mem.transport.under)
     moved=before!=after
     targets=moved ? rebind_bodies(after) : RebindBody[]
     if command[1]==6
@@ -647,10 +654,14 @@ function rebind_learn!(mem::RebindMemory,before,command::Command,frames;event=no
     elseif !isnothing(mem.link)
         mem.link.pose=nothing
     end
+    carried=Set{Tuple{RebindPoint,RebindPoint}}()
     joined=Set{Tuple{Int,Int}}()
     for (body,key) in roles
         outcome=moved && any(p->after[body.row+p[2]+1,body.column+p[1]+1]!=p[3],body.form) ?
             rebind_moved(body,targets) : nothing
+        if !isnothing(outcome) && !body.mixed && length(body.form)>1 && command[1]!=6
+            rebind_collect!(mem.transport,body,key,outcome,before,after,command,label,carried)
+        end
         if !body.mixed && any(p->(body.column+p[1],body.row+p[2]) in joined,body.form)
             outcome=nothing
         end
@@ -685,6 +696,7 @@ function rebind_learn!(mem::RebindMemory,before,command::Command,frames;event=no
     mem.roles=moved ? rebind_roles(targets) : roles
     mem.serial+=1
     push!(mem.records,RebindEvent(label,command,prior,mem.observed,adjacent))
+    rebind_record_return!(mem,last(mem.records))
     nothing
 end
 
@@ -814,9 +826,16 @@ function rebind_predict(mem::RebindMemory,frame,command::Command;trace=nothing,e
     taken=(;writes=Dict{Tuple{Int,Int},UInt8}(),equalize)
     roles=adjacent ? mem.roles : rebind_roles(rebind_bodies(frame))
     command[1]==6 && rebind_link!(taken,mem,frame,command,trace,adjacent,roles,held)
+    adjacent && command[1]!=6 && rebind_return!(taken,mem,frame,command,trace,held)
     rebind_boundary!(taken,mem,frame,command,trace)
     command[1]==6 && rebind_select!(taken,mem,roles,frame,command,trace)
+    # Preserve prior whole-form evidence before trying a carried subset.
+    pending=command[1]!=6
     for (body,key) in roles
+        if pending && !body.mixed
+            rebind_transport!(taken,mem,roles,frame,command,trace,adjacent)
+            pending=false
+        end
         rows=get(mem.index,(command[1],key),nothing)
         isnothing(rows) && continue
         hypothesis=rebind_alternative(rows,body,command,frame,trace)

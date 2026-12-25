@@ -96,7 +96,10 @@ def check_generation(ticket, before, command):
             linked |= claim.get("kind") == "linked"
             for phase, x, y, old, new in claim.get("held", []):
                 require(phase == 0 and 0 <= x < width and 0 <= y < height and old == before[y, x] == new
-                        and claim["kind"] == "linked", "invalid held member")
+                        and claim["kind"] in ("linked", "convergence"), "invalid held member")
+                if claim["kind"] == "convergence":
+                    require(ticket.get("version", 10) >= 10 and len(set(claim["support"])) >= 2,
+                            "unbound convergent hold")
                 retained.add((x, y))
     outside = programs.get("exterior")
     if outside is not None:
@@ -344,7 +347,7 @@ def audit(public, *, partial=False, on_receipt=None):
     peak = 0
     session = json.loads((public/"learning/session.json").read_bytes())
     version = session.get("common_action_version")
-    require(version in (2, 3, 4, 5, 6, 7, 8, 9), "not a common control run")
+    require(version in (2, 3, 4, 5, 6, 7, 8, 9, 10), "not a common control run")
     for path in ordered_event_paths(public):
         event = json.loads(path.read_bytes())
         key = event["event_id"]

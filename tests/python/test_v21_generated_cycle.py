@@ -80,6 +80,18 @@ class GeneratedMembership(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "exterior"):
             check_generation(ticket, img, key)
         programs["exterior"] = None
+        claim["kind"] = "convergence"
+        ticket["version"] = 10
+        programs["section"] = None
+        self.assertEqual(check_generation(ticket, img, key)["member_holds"], 1)
+        ticket["version"] = 9
+        with self.assertRaisesRegex(ValueError, "convergent"):
+            check_generation(ticket, img, key)
+        ticket["version"] = 10
+        claim["support"] = ["a", "a"]
+        with self.assertRaisesRegex(ValueError, "convergent"):
+            check_generation(ticket, img, key)
+        claim["support"] = ["a", "b"]
         claim["edits"] = [prior]
         with self.assertRaisesRegex(ValueError, "held member"):
             check_generation(ticket, img, key)
