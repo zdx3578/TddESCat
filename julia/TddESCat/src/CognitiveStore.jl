@@ -405,6 +405,43 @@ function same_scalar_edges(rows::Vector{T},edges::Vector{Int},owners::Vector{Any
     true
 end
 
+# An unchanged container still has mutable children. Match every scalar
+# and reference in storage order, then visit the old edges individually.
+const CheckedWireContainer = Union{Dict{String,Any},Vector{Any},Vector{Dict{String,Any}},Vector{NamedTuple}}
+
+function same_wire_child(@nospecialize(v),@nospecialize(row),owners,edges,k)
+    if v isa Union{Nothing,Bool,Int,String}
+        return v===row ? k : -1
+    end
+    k<length(edges) && row isa AbstractVector && length(row)==2 && row[1]=="ref" || return -1
+    i=edges[k+1]
+    row[2]===i && owners[i]===v ? k+1 : -1
+end
+function same_wire_container(x::Dict{String,Any},entry,edges,owners)
+    entry[1]=="dict" && length(x)==length(entry[3]) || return false
+    k=0
+    rows=entry[3]
+    i=0
+    for (name,v) in x
+        i+=1
+        old=rows[i]
+        old[1]===name || return false
+        k=same_wire_child(v,old[2],owners,edges,k)
+        k>=0 || return false
+    end
+    k==length(edges)
+end
+function same_wire_container(x::Vector,entry,edges,owners)
+    entry[1]=="array" && length(x)==length(entry[4]) || return false
+    k=0
+    rows=entry[4]
+    for i in eachindex(x)
+        k=same_wire_child(x[i],rows[i],owners,edges,k)
+        k>=0 || return false
+    end
+    k==length(edges)
+end
+
 Base.@nospecializeinfer function pack_cognition(@nospecialize(value);store=nothing,epoch=nothing,stable_owners=nothing,
                                              dispatch_forecasts=nothing,
                                              full_walk=false,canonical_claim_index=nothing)
@@ -435,7 +472,7 @@ Base.@nospecializeinfer function pack_cognition(@nospecialize(value);store=nothi
             length(types)
         end
     end
-    function pack(@nospecialize(x))
+    function pack(@nospecialize(x),via_edge=false)
         (isnothing(x) || x isa Bool || x isa String || x isa Int) && return x
         x isa Char && return Any["char",Int(x)]
         x isa Rational && return Any["ratio",typeid(typeof(x)),string(numerator(x)),string(denominator(x))]
@@ -469,7 +506,7 @@ Base.@nospecializeinfer function pack_cognition(@nospecialize(value);store=nothi
                 objects[x] = slot
                 push!(epoch.live,slot)
             end
-            isempty(enclosing) || push!(epoch.edges[last(enclosing)],slot)
+            via_edge || isempty(enclosing) || push!(epoch.edges[last(enclosing)],slot)
             slot in seen && return Any["ref",slot]
             # Observations, historical samples, and owned receipt claims are sealed.
             # Scalar records cannot reach mutable owners, even if they carry strings.
@@ -502,6 +539,20 @@ Base.@nospecializeinfer function pack_cognition(@nospecialize(value);store=nothi
                 union!(reused,epoch.edges[slot])
                 sealed[]+=length(x)
                 unchanged_vectors[]+=1
+                return Any["ref",slot]
+            end
+            # A tuple cannot replace its fields in place. Recheck children
+            # through the recorded slots, without duplicating parent edges.
+            if !full_walk && !isnothing(nodes[slot]) && (
+                    (x isa Tuple && nodes[slot][1]=="tuple") ||
+                    (x isa NamedTuple && x!==inspected_state && nodes[slot][1]=="named" &&
+                        (length(x)<4 || !isempty(epoch.edges[slot]) &&
+                         epoch.by_slot[first(epoch.edges[slot])]===keys(x))) ||
+                    (x isa CheckedWireContainer &&
+                        same_wire_container(x,nodes[slot],epoch.edges[slot],epoch.by_slot)))
+                for child in epoch.edges[slot]
+                    child in seen || pack(epoch.by_slot[child],true)
+                end
                 return Any["ref",slot]
             end
             empty!(epoch.edges[slot])
