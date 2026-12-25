@@ -132,3 +132,25 @@ class GeneratedMembership(unittest.TestCase):
                 check_block(dict(model, **change), *args)
         frame[1:3, 3] = 5
         check_block(dict(model, mode="barrier", location=[3, 1], w=3, dx=3), *args)
+
+    def test_dwell_refuses_mismatched_phase_and_advance(self):
+        import numpy as np
+        from tests.bench.v21_common_online import check_dwell
+        proof = dict(active=[1, 2], idle=[4], cost=4, paid=3, durations=[4, 3, 3, 4, 3, 3, 0],
+                     sources=list("abcdef"))
+        frame = np.array([[7, 7, 7, 7, 7, 7, 6, 6]])
+        sweep = dict(axis=[0, 0, 1, 0, 8, 6, 7], q=6, delta=1, stride=1, active=6,
+                     observations=26, dwell=proof)
+        args = [set("abcdef"), frame, [1, -1, -1]]
+        check_dwell(sweep, *args)
+        check_dwell(dict(sweep, delta=0), *args[:2], [4, -1, -1])
+        for change in (dict(idle=[1]), dict(paid=2), dict(cost=3), dict(sources=list("abcdeX")),
+                       dict(durations=[3, 4, 3, 4, 3, 3, 0])):
+            with self.assertRaises(ValueError):
+                check_dwell(dict(sweep, dwell=dict(proof, **change)), *args)
+        for change in (dict(q=7), dict(delta=0), dict(stride=2)):
+            with self.assertRaises(ValueError):
+                check_dwell(dict(sweep, **change), *args)
+        frame[0, 4] = 6
+        with self.assertRaises(ValueError):
+            check_dwell(sweep, *args)
