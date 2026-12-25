@@ -94,6 +94,7 @@ function rebind_step(part,motion)
 end
 
 include("ReboundSupports.jl")
+include("ForegroundSupports.jl")
 
 function rebind_transform(part,targets)
     isempty(part.on) && return nothing
@@ -593,4 +594,5 @@ function rebind_layer!(taken,memory,frame,command,trace,held,requested,clock)
         end
     end
     rebind_commit!(taken,dst,trace,:rigid,frame,sources;held,support,motion=plan.motion)
+    foreground_begin!(taken,layer,frame,command,trace,held,clock,old,new,plan,rows,sources,support)
 end

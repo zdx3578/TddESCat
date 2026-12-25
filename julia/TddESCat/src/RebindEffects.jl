@@ -519,7 +519,7 @@ function rebind_note!(trace,kind,status,rows;body=nothing,motion=nothing,source=
     members=isnothing(body) ? nothing : (body.column,body.row,body.width,body.height,length(body.form))
     edits=isnothing(proposal) ? RebindWrite[] :
         sort!(RebindWrite[(0,x,y,frame[y+1,x+1],v) for ((x,y),v) in proposal if frame[y+1,x+1]!=v])
-    held=kind ∉ (:linked,:convergence,:rigid,:indexed,:track,:contact,:transfer,:extension,:facing,:widget,:occlusion,:transit,:transit_panel,:alignment,:route,:marker) || isnothing(proposal) ? RebindWrite[] :
+    held=kind ∉ (:linked,:convergence,:rigid,:indexed,:track,:contact,:transfer,:extension,:facing,:widget,:occlusion,:transit,:transit_panel,:alignment,:route,:marker,:foreground) || isnothing(proposal) ? RebindWrite[] :
         sort!(RebindWrite[(0,x,y,v,v) for ((x,y),v) in proposal if frame[y+1,x+1]==v])
     push!(trace,(;kind,status,members,motion,edits,held,reads=unique!(reads),
         support=unique!(String[r.event for r in support]),counterexamples=unique!(String[r.event for r in conflict])))
@@ -879,7 +879,7 @@ function rebind_predict(mem::RebindMemory,frame,command::Command;trace=nothing,e
     adjacent && contact_predict!(taken,mem,frame,command,trace,held,requested,clock)
     adjacent && track_predict!(taken,mem,frame,command,trace,held,requested,clock)
     adjacent && patch_predict!(taken,mem,frame,command,trace,held,requested,clock)
-    adjacent && rebind_layer!(taken,mem,frame,command,trace,held,requested,clock)
+    foreground=adjacent ? rebind_layer!(taken,mem,frame,command,trace,held,requested,clock) : nothing
     command[1]==6 && rebind_link!(taken,mem,frame,command,trace,adjacent,roles,held)
     adjacent && command[1]!=6 && rebind_return!(taken,mem,frame,command,trace,held)
     rebind_boundary!(taken,mem,frame,command,trace)
@@ -923,6 +923,8 @@ function rebind_predict(mem::RebindMemory,frame,command::Command;trace=nothing,e
                 isnothing(trace) || push!(source,prior[3])
             end
         end
+        isnothing(foreground) ||
+            foreground_exterior!(taken,foreground,frame,body,hypothesis,dst,trace,held,clock)
         rebind_commit!(taken,dst,trace,:motion,frame,cases;body,motion,support,source)
     end
     adjacent && rebind_restore!(taken,mem,frame,command,trace)
