@@ -1,0 +1,17 @@
+# Minimum percentages are checked separately, with no rounding.
+[entry]
+recall = 90
+precision = 90
+exact = 90
+[effect]
+recall = 95
+precision = 95
+exact = 90
+[robust]
+recall = 95
+precision = 95
+exact = 95
+[stretch]
+recall = 99
+precision = 99
+exact = 99

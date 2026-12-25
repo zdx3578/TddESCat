@@ -1,0 +1,104 @@
+{
+  "formal_source_old": "74467274c1f745e2319283f95c0e4ce1b2ce45e1",
+  "formal_source_new": "da851469d513a067f0bdb852fd82dab2a0058e25",
+  "bridge_and_receipts": "a6ca869b7fb1e08f10fad12127b463d31bb70eb7",
+  "batches": {
+    "first": {
+      "identical_sha256": {
+        "frozen.tsv": "4f18d03c888b18c5fb36a443cbe32f724a95c2737ea3ba2f6442886a2c855760",
+        "rebuild.tsv": "9fe00244a60efe7d600a37ae70d813c5362106b03e2c7e7ac12c2bd91065bada",
+        "conflicts.tsv": "4b41aa28a09f3960e5ddca4bd2a3828ffeefe8111aeb517dab80527e3a90885a",
+        "gaps.json": "a2076b81be4825facbb339858f8c87b905d28f4a055b8a130051a7d7b76c2f17"
+      },
+      "new_native": [
+        "ready 4.16.1 2026.12-24 2026.12-05",
+        "batches 72",
+        "diagrams 288",
+        "questions 144",
+        "pairs 1338",
+        "unresolved 0",
+        "elapsed 0.06047911099999999",
+        "reference 0.00021071700000000005"
+      ],
+      "identical_error_rows": true
+    },
+    "second": {
+      "identical_sha256": {
+        "frozen.tsv": "d5c2ea9b9dfe6f757c95505c690fa485a2c4288c3d343f16178becf536a947a0",
+        "rebuild.tsv": "d9c29e318ee916632d36d03e487fccaa12941f9c3eb4c8927d96c296d22aed6d",
+        "conflicts.tsv": "5e079c8e2eead0a621264fcf6bb24f430320bf4f01dd1c655f987ab12ebaee36",
+        "gaps.json": "3730db080639d3158c6f03fd6c9cd8a63a23682b3b61f00546f9e0c9873da1cb"
+      },
+      "new_native": [
+        "ready 4.16.1 2026.12-24 2026.12-05",
+        "batches 277",
+        "diagrams 2516",
+        "questions 711",
+        "pairs 9796882",
+        "unresolved 570",
+        "elapsed 1.51636845",
+        "reference 0.3396860429999995"
+      ],
+      "identical_error_rows": true
+    },
+    "third": {
+      "identical_sha256": {
+        "frozen.tsv": "857cb96cc7e7dec4e0a18fd11fa4d780c835a766a57afe03c91bba05203a3cea",
+        "rebuild.tsv": "10665074e589dd1e7b564f491fd4471c900525402f6438802ccd5f286a0aa0e5",
+        "conflicts.tsv": "0802f7cce248bc0ece446238908e1690f6ca0373dfbabafcf0575bf174e7e2cd",
+        "gaps.json": "73ab9e987fcf65224e47b15b4784bf33189fd3fda2cd9e5bfdf02223919cf4f2"
+      },
+      "new_native": [
+        "ready 4.16.1 2026.12-24 2026.12-05",
+        "batches 338",
+        "diagrams 2830",
+        "questions 827",
+        "pairs 11250567",
+        "unresolved 546",
+        "elapsed 1.7712109999999992",
+        "reference 0.3822260340000002"
+      ],
+      "identical_error_rows": true
+    },
+    "joint": {
+      "identical_sha256": {
+        "frozen.tsv": "2e1a0ef0ed096ac56da02e60d631033e16f874a95bb6e188f0a7abe9231c62c8",
+        "rebuild.tsv": "5b93de299f2c02ef1c614ffa8dba60a0ce91242fd304be6aad7d828db7dccd3b",
+        "conflicts.tsv": "7a47e28b01fe69f7ce525fb3a7fb9ae4b569a046a9effdcd9a8dbf32972138b5",
+        "gaps.json": "ac73d540c1aad9dbd322a1795a26beaf6b5158e46e5c7030190f27c312341a5e"
+      },
+      "new_native": [
+        "ready 4.16.1 2026.12-24 2026.12-05",
+        "batches 259",
+        "diagrams 2100",
+        "questions 583",
+        "pairs 5849777",
+        "unresolved 0",
+        "elapsed 1.2142811299999998",
+        "reference 0.2018678870000001"
+      ],
+      "identical_error_rows": true
+    }
+  },
+  "new_code": {
+    "AdjacentEffects.jl": "c11433c1000fcad6855a42820a9fc7c181ffb7df27c667f603dfbd1d8a13eb26",
+    "FrameFibers.jl": "be8e78e64b0052914180232c65d4560a6d6f95ebf0636c806300971a7f31eae0",
+    "EffectTransfer.jl": "d75f5d12f1298ab10c34090a2cece97f83108b7e197ac00ddd7d6e0260bd5a3b",
+    "DistinctionCover.jl": "54fb446f8cbedf29b3a36dbcc81102ffdacaa44d50a157b606df337093d2cfd3",
+    "ActionFrameDiff.jl": "7dd6d1dc4cab49fc43c6153ee45fcbde7e515b2e416268649e10c5e481e162c1",
+    "ContextEffects.jl": "b2966c468484f745971fa43defe8171bff127f4bedcb66e26b7b26f5bf3be3e2",
+    "CommonActions.jl": "88288e9c97288ae65d2ec0fb464d5b1ebad68b6caf5e7e597bdd9636e30c751a",
+    "MemberRelations.jl": "7502bc6b89bd5763d7d440ee2c10de0dee479ffeedc14a5aaf8e75c9fc3fd1f9",
+    "CommonMatching.jl": "0ef68ed8c030946ad359f9df0b623e499c8414ebdf985ce78bc58b7c60a6edfc",
+    "v21_native_solver.jl": "ccfeec16fd820ebe0b8ffead981073025fc801690326ffad82293d930e41b02d",
+    "v21_cap_fibers.g": "122c0b1a267b1082fc87f97bac73dbe0d22edffb2ce9e4ad4c09cd541cf7d1d8",
+    "v21_cap_stream.py": "ba47b7495489219f5d4821a9f7e8dd7d098b807a7cddc3e6c0dc05effdf61bf6",
+    "capture.py": "2d5701a453bf9baa0028af2a4124cd0f0bb287989ee831de8db0c6c205b6b161",
+    "freeze.jl": "c1cc9c723de1d63b675713879d9f2f41789895259e50ee595527a0a150a243bb"
+  },
+  "changed_code": [
+    "ActionFrameDiff.jl",
+    "CommonActions.jl",
+    "CommonMatching.jl"
+  ]
+}
