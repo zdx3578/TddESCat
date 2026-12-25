@@ -260,6 +260,15 @@ class GeneratedMembership(unittest.TestCase):
         check_group_claim(dict(proposal, kind="contact"), 19)
         refusal = dict(proposal, kind="contact", status="counterexample", support=[], held=[], counterexamples=["b"])
         check_group_claim(refusal, 19)
+        aligned = dict(proposal, kind="alignment", support=["b"])
+        check_group_claim(aligned, 35)
+        check_group_claim(dict(aligned, status="ambiguous", held=[]), 35)
+        check_group_claim(dict(aligned, status="counterexample", held=[], counterexamples=["a"]), 35)
+        for invalid in (dict(support=["x"]), dict(status="ambiguous"), dict(status="counterexample")):
+            with self.assertRaises(ValueError):
+                check_group_claim(dict(aligned, **invalid), 35)
+        with self.assertRaises(ValueError):
+            check_group_claim(aligned, 34)
         for kind, version in (("transit", 30), ("transit_panel", 31)):
             issued = dict(proposal, kind=kind, support=["b"], motion=[[0, 3], [0, 0]])
             check_group_claim(issued, version)
