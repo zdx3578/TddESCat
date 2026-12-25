@@ -7,6 +7,7 @@ include("FrontierBlocks.jl")
 include("FootprintPrograms.jl")
 include("ContactPrograms.jl")
 include("OrientedPrograms.jl")
+include("Coupled.jl")
 
 mutable struct GeneratedEffects
     archive::EffectArchive
@@ -17,9 +18,10 @@ mutable struct GeneratedEffects
     footprints::FootprintIndex
     contact::ContactIndex
     orient::OrientationBank
+    pair::CoupledBank
     reads::Set{String}
 end
-GeneratedEffects()=GeneratedEffects(EffectArchive(),SweepBank(),RebindMemory(),SectionHistory(),BlockHistory(),FootprintIndex(),ContactIndex(),OrientationBank(),Set{String}())
+GeneratedEffects()=GeneratedEffects(EffectArchive(),SweepBank(),RebindMemory(),SectionHistory(),BlockHistory(),FootprintIndex(),ContactIndex(),OrientationBank(),CoupledBank(),Set{String}())
 
 function interrupt_generated!(state::GeneratedEffects)
     state.sweeps.segment+=1
@@ -136,7 +138,12 @@ function generated_endpoint(state,frame,command,body;equalize=local_equalizer)
     if isnothing(contact) && isnothing(footprint) && isnothing(section) && isnothing(block) && isnothing(exterior)
         body,orient=orientation_effect(state.orient,state.sweeps.history,frame,command,values,body;equalize)
     end
-    sweep_apply(frame,body,values),(;sweeps,bindings,reconciliation,exterior,section,block,footprint,contact,orient,projected=sources)
+    pair=nothing
+    if isnothing(orient) && isnothing(footprint) && isnothing(section) && isnothing(exterior) && isnothing(block)
+        body,pair=coupled_effect(state.pair,state.sweeps.history,frame,command,values,body;equalize)
+        !isnothing(pair) && !isnothing(pair.pause) && empty!(values)
+    end
+    sweep_apply(frame,body,values),(;sweeps,bindings,reconciliation,exterior,section,block,footprint,contact,orient,pair,projected=sources)
 end
 
 # Keep the original phase predictions and their paid evidence. Only a
