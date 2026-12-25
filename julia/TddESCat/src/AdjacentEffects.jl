@@ -32,10 +32,7 @@ function transition(event,before,command,initial,windows)
     isempty(windows) && error("absent public frame")
     current=copy(initial)
     for window in windows
-        for (column,row,prior,observed) in window
-            current[row+1,column+1]==prior || error("noncontiguous edit")
-            current[row+1,column+1]=observed
-        end
+        write_edits!(current,window)
     end
     Change(event,before,command,size(initial),windows,edits(initial,current)),current
 end
@@ -181,6 +178,9 @@ include("DistinctionCover.jl")
 include("FrameFibers.jl")
 include("EffectTransfer.jl")
 include("ContextEffects.jl")
+include("ActionFrameDiff.jl")
+include("CommonMatching.jl")
+include("CommonActions.jl")
 mutable struct Memory
     previous::Union{Nothing,Change}
     rules::Dict{Tuple{Command,Command},Bank}
@@ -191,10 +191,11 @@ mutable struct Memory
     revisions::Dict{Projection,Revision}
     fibers::Dict{Command,FrameFibers}
     solve::Function
+    history::CommonHistory
 end
 Memory(;solve=julia_cover)=Memory(nothing,Dict{Context,Bank}(),Set{String}(),(;),
     Dict{Projection,Tuple{Context,NTuple{3,String},Vector{Readout}}}(),Dict{String,Dict{Command,Vector{Change}}}(),
-    Dict{Projection,Revision}(),Dict{Command,FrameFibers}(),solve)
+    Dict{Projection,Revision}(),Dict{Command,FrameFibers}(),solve,CommonHistory())
 function lift!(memory,context,signature,origin,promotions,rows,frame)
     for (field,coarser) in command_projections(context)
         identity=(coarser,signature)
@@ -239,6 +240,7 @@ function applicable(memory,context)
     isempty(bank) ? nothing : bank
 end
 function boundary!(memory)
+    memory.history=CommonHistory()
     memory.previous=nothing
     empty!(memory.rules)
     empty!(memory.seen)
@@ -439,7 +441,7 @@ function revise!(memory,frame,change)
     end
     changes
 end
-function observe!(memory,change::Change,frame)
+function observe!(memory,change::Change,frame;menu=Int[])
     previous=memory.previous
     if !isnothing(previous) && (previous.event!=change.before || previous.extent!=change.extent)
         boundary!(memory)
@@ -491,6 +493,7 @@ function observe!(memory,change::Change,frame)
         end
     end
     learn_sites!(memory,change,frame)
+    index_change!(memory.history,change,frame;menu)
     memory.previous=change
     memory.last_report=(;promotions,pairs=Int(!isnothing(previous)),chained,
         abstractions=count(row->row.field!="residual" && row.field!="same",summaries),
