@@ -1,7 +1,7 @@
 # Public trial history is the durable log. The local index is a derived view,
 # never checkpointed or shared across runs. A restart rebuilds it from the exact
 # predecessor chain, before any action/color/component training projection.
-const COMMON_ACTION_VERSION=20
+const COMMON_ACTION_VERSION=21
 
 function adjacent_trial_continuous(trial)
     sample=trial.sample

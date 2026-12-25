@@ -1,0 +1,133 @@
+{
+  "target": "robust",
+  "thresholds": {
+    "recall": 95,
+    "precision": 95,
+    "exact": 95
+  },
+  "fixed_history_pass": false,
+  "batches": {
+    "first": {
+      "failures": [],
+      "passed": true,
+      "minimum_hits": 211071,
+      "minimum_exact": 5381,
+      "max_wrong_at_minimum_hits": 11109,
+      "need_hits": 0,
+      "need_exact": 0,
+      "need_novel_correct_cells": 0,
+      "need_novel_whole_steps": 0,
+      "error_distance": {
+        "one": {
+          "steps": 89,
+          "missed": 55,
+          "wrong": 34
+        },
+        "two_to_five": {
+          "steps": 38,
+          "missed": 69,
+          "wrong": 29
+        },
+        "above_five": {
+          "steps": 86,
+          "missed": 6576,
+          "wrong": 217
+        }
+      }
+    },
+    "second": {
+      "failures": [
+        "exact_below"
+      ],
+      "passed": false,
+      "minimum_hits": 227182,
+      "minimum_exact": 5465,
+      "max_wrong_at_minimum_hits": 11956,
+      "need_hits": 0,
+      "need_exact": 93,
+      "need_novel_correct_cells": 0,
+      "need_novel_whole_steps": 0,
+      "error_distance": {
+        "one": {
+          "steps": 101,
+          "missed": 63,
+          "wrong": 39
+        },
+        "two_to_five": {
+          "steps": 47,
+          "missed": 87,
+          "wrong": 69
+        },
+        "above_five": {
+          "steps": 232,
+          "missed": 10407,
+          "wrong": 1468
+        }
+      }
+    },
+    "third": {
+      "failures": [
+        "exact_below"
+      ],
+      "passed": false,
+      "minimum_hits": 226005,
+      "minimum_exact": 5466,
+      "max_wrong_at_minimum_hits": 11895,
+      "need_hits": 0,
+      "need_exact": 108,
+      "need_novel_correct_cells": 0,
+      "need_novel_whole_steps": 0,
+      "error_distance": {
+        "one": {
+          "steps": 94,
+          "missed": 61,
+          "wrong": 34
+        },
+        "two_to_five": {
+          "steps": 59,
+          "missed": 92,
+          "wrong": 91
+        },
+        "above_five": {
+          "steps": 242,
+          "missed": 10560,
+          "wrong": 1852
+        }
+      }
+    },
+    "joint": {
+      "failures": [
+        "recall_below",
+        "exact_below"
+      ],
+      "passed": false,
+      "minimum_hits": 313709,
+      "minimum_exact": 6066,
+      "max_wrong_at_minimum_hits": 16511,
+      "need_hits": 2302,
+      "need_exact": 523,
+      "need_novel_correct_cells": 2016,
+      "need_novel_whole_steps": 223,
+      "error_distance": {
+        "one": {
+          "steps": 118,
+          "missed": 80,
+          "wrong": 41
+        },
+        "two_to_five": {
+          "steps": 131,
+          "missed": 265,
+          "wrong": 211
+        },
+        "above_five": {
+          "steps": 593,
+          "missed": 18468,
+          "wrong": 8254
+        }
+      }
+    }
+  },
+  "live_control": "untested",
+  "independent_generalization": "untested",
+  "generator_transfer": "untested"
+}
