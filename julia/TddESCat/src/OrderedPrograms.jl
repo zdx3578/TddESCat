@@ -279,8 +279,8 @@ end
 # A deterministic trajectory must answer identically on a repeated
 # command and input. A disagreement may only be resolved by a reading
 # available before the issue. Keep the original endpoint forecast separate.
-function ordered_predict(bank::OrderedBank,frame,command,net,hold,defs)
-    q=ordered_candidate(bank,frame,command,net,hold,defs)
+function ordered_predict(bank::OrderedBank,frame,command,net,hold,defs;candidate=nothing)
+    q=isnothing(candidate) ? ordered_candidate(bank,frame,command,net,hold,defs) : candidate
     disputed=String[]
     if !isempty(q.windows)
         for r in bank.cases

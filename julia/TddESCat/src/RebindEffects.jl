@@ -224,6 +224,7 @@ function rebind_boundary!(taken,memory,frame,command,trace)
 end
 
 include("LinkedMembers.jl")
+include("MemberFamilies.jl")
 include("CarriedMembers.jl")
 include("ConvergentEffects.jl")
 include("RigidSupports.jl")
@@ -257,6 +258,7 @@ mutable struct RebindMemory
     convergence::RebindConvergence
     transport::RebindTransport
     link::Union{Nothing,RebindLink}
+    family::Union{Nothing,FamilyModel}
     boundaries::Dict{Command,Vector{RebindBoundary}}
     serial::Int
     records::Vector{RebindEvent}
@@ -268,8 +270,9 @@ mutable struct RebindMemory
     observed::Matrix{UInt8}
     roles::Vector{Tuple{RebindBody,RebindClass}}
 end
-RebindMemory()=RebindMemory(RebindMarkers(MarkerBasis[],MarkerRejection[]),nothing,RebindAlignment[],nothing,RebindBasis[],nothing,nothing,nothing,nothing,nothing,nothing,nothing,nothing,RebindConvergence(),RebindTransport(),nothing,Dict(),0,RebindEvent[],nothing,Dict(),Dict(),Dict(),Dict(),zeros(UInt8,0,0),Tuple{RebindBody,RebindClass}[])
+RebindMemory()=RebindMemory(RebindMarkers(MarkerBasis[],MarkerRejection[]),nothing,RebindAlignment[],nothing,RebindBasis[],nothing,nothing,nothing,nothing,nothing,nothing,nothing,nothing,RebindConvergence(),RebindTransport(),nothing,nothing,Dict(),0,RebindEvent[],nothing,Dict(),Dict(),Dict(),Dict(),zeros(UInt8,0,0),Tuple{RebindBody,RebindClass}[])
 function rebind_break!(memory::RebindMemory)
+    isnothing(memory.family) || (memory.family.attached=false)
     memory.shift=nothing
     marker_archive!(memory)
     rebound_archive!(memory)
@@ -520,7 +523,7 @@ function rebind_note!(trace,kind,status,rows;body=nothing,motion=nothing,source=
     members=isnothing(body) ? nothing : (body.column,body.row,body.width,body.height,length(body.form))
     edits=isnothing(proposal) ? RebindWrite[] :
         sort!(RebindWrite[(0,x,y,frame[y+1,x+1],v) for ((x,y),v) in proposal if frame[y+1,x+1]!=v])
-    held=kind ∉ (:linked,:convergence,:rigid,:indexed,:track,:contact,:transfer,:extension,:facing,:widget,:occlusion,:transit,:transit_panel,:alignment,:route,:marker,:foreground) || isnothing(proposal) ? RebindWrite[] :
+    held=kind ∉ (:family,:linked,:convergence,:rigid,:indexed,:track,:contact,:transfer,:extension,:facing,:widget,:occlusion,:transit,:transit_panel,:alignment,:route,:marker,:foreground) || isnothing(proposal) ? RebindWrite[] :
         sort!(RebindWrite[(0,x,y,v,v) for ((x,y),v) in proposal if frame[y+1,x+1]==v])
     push!(trace,(;kind,status,members,motion,edits,held,reads=unique!(reads),
         support=unique!(String[r.event for r in support]),counterexamples=unique!(String[r.event for r in conflict])))
@@ -682,11 +685,13 @@ function rebind_learn!(mem::RebindMemory,before,command::Command,frames;event=no
     marker_check!(mem,before,command,roles,after,label)
     rebind_learn_layer!(mem,roles,targets,before,after,command,label)
     if command[1]==6
+        family_observe!(mem,roles,before,command,after,label,adjacent)
         rebind_track_link!(mem,roles,targets,before,after,command,label,adjacent)
         rebind_switches!(mem,roles,targets,before,command,after,label)
     elseif !isnothing(mem.link)
         mem.link.pose=nothing
     end
+    command[1]==6 || isnothing(mem.family) || (mem.family.attached=false)
     carried=Set{Tuple{RebindPoint,RebindPoint}}()
     joined=Set{Tuple{Int,Int}}()
     for (body,key) in roles

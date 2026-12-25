@@ -2,6 +2,9 @@
 The issued command is fixed. A new proposal is measured but never dispatched.
 Neither the old forecast nor its success label is an input or a correctness oracle.
 Usage: julia --project=julia/TddESCat tests/bench/v21_adjacent_receipts.jl <capture>
+For a sealed cohort with no menu log, use --issued-only <public.jsonl.gz> ...
+This mode verifies the actual public action and emits its forecast before settlement.
+It does not evaluate proposal choice.
 =#
 using TddESCat
 import TddESCat: AdjacentEffects, PublicObservation, PublicTrial, OnlineKnowledge, matrix_frame,
@@ -94,7 +97,7 @@ function prefix_ticket(memory,knowledge,prior,commands,command)
     ticket
 end
 
-function check_file(path)
+function check_file(path;issued_only=false)
     game=first(split(basename(path),"."))
     memory=AdjacentEffects.Memory()
     knowledge=OnlineKnowledge()
@@ -123,7 +126,11 @@ function check_file(path)
                     error("wrong action order")
                 menu=prior.observation.available_actions
                 command=legal_command(value["action"],menu)
-                commands=AdjacentEffects.Command[legal_command(key,menu) for key in value["route"]["commands"]]
+                if issued_only
+                    haskey(value,"sealed") && !haskey(value,"route") || error("unexpected sealed dispatch")
+                end
+                recorded=issued_only ? [value["action"]] : value["route"]["commands"]
+                commands=AdjacentEffects.Command[legal_command(key,menu) for key in recorded]
                 command in commands && allunique(commands) || error("invalid recorded menu")
                 # Nothing after this dispatch has been parsed. Recreate the same
                 # truncated prefix from trials with no live index or future labels.
@@ -140,6 +147,12 @@ function check_file(path)
                     memory=fresh
                     rebuilt+=1
                     restored_active|=active
+                end
+                if issued_only
+                    image=last(prior.observation.frames)
+                    wire=(;version=ticket.version,reads=ticket.reads,forecast=ticket.forecast,generation=ticket.generation)
+                    println(JSON.json((;game,number,command,shape=size(image),screen=bytes2hex(vec(image)),ticket=wire)))
+                    flush(stdout)
                 end
                 forecasts+=1
                 stage=:receipt
@@ -204,7 +217,8 @@ function check_file(path)
             elseif kind=="settlement"
                 stage==:settlement && number==forecasts || error("missing or duplicate settlement")
                 if first(command)!=0
-                    (last_score.status=="settled")==value["continuous"] || error("boundary mismatch")
+                    aligned=value[issued_only ? "aligned" : "continuous"]
+                    (last_score.status=="settled")==aligned || error("boundary mismatch")
                     checked+=1
                 end
                 ticket=nothing
@@ -241,4 +255,9 @@ function check_directory(directory)
         isolated=sum(row.isolated for row in rows),proposed_different=sum(row.proposed_different for row in rows),
         totals)))
 end
-check_directory(only(ARGS))
+if !isempty(ARGS) && first(ARGS)=="--issued-only"
+    length(ARGS)>1 || error("missing public receipts")
+    foreach(path->check_file(path;issued_only=true),ARGS[2:end])
+else
+    check_directory(only(ARGS))
+end

@@ -58,6 +58,9 @@ function effect_catalogue()
     add(:scale,:spatial,(:offset,:number),:offset;when=:checked)
     add(:sites_of,:domain,(:image,:colour),:sites)
     add(:single,:domain,(:site,),:sites)
+    for op in SiteAggregates
+        add(op,:aggregation,(:sites,),:site;when=:nonempty)
+    end
     add(:size,:aggregation,(:sites,),:count)
     add(:contains,:membership,(:sites,:site),:truth)
     add(:subset,:quantifier,(:sites,:sites),:truth)
@@ -238,6 +241,7 @@ function eval_primitive(op,a,b,limit)
         return sites
     end
     op==:single && return Set{Address}((a,))
+    op in SiteAggregates && return member_centre(op,a)
     op in (:size,:span) && return length(a)
     op==:contains && return b in a
     op==:subset && return issubset(a,b)

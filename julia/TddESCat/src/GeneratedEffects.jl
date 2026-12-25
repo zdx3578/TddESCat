@@ -11,6 +11,7 @@ include("Coupled.jl")
 include("HeadingPrograms.jl")
 include("CommonTransfer.jl")
 include("OrderedPrograms.jl")
+include("FamilyWindows.jl")
 include("OrderedSettlement.jl")
 
 mutable struct GeneratedEffects
@@ -110,7 +111,10 @@ function generated_endpoint(state,frame,command,body;equalize=local_equalizer,hi
     reconciliation=nothing
     exterior=nothing
     sources=String[]
-    if !isnothing(projected)
+    family=isnothing(projected) ? family_prediction(state.rebindings,frame,command,values) : nothing
+    if !isnothing(family)
+        body,reconciliation,exterior=family_commit(frame,family,body,values,bindings,equalize,state.rebindings.records)
+    elseif !isnothing(projected)
         body=projected.edits
         sources=projected.support
     else
@@ -191,7 +195,8 @@ function generated_forecast(state,memory,frame,command,common;equalize=local_equ
     reads=first(command)==7 ? combined.reads : sort!(collect(union(state.reads,combined.reads)))
     prediction=merge(combined,(;edits=changes,reads,confirmed=retained,
         predicted=length(net),proven=length(retained),expects_empty=isempty(net) && combined.expects_empty))
-    ordered=ordered_predict(state.ordered,frame,command,endpoint,prediction.expects_empty,programs.sweeps)
+    candidate=family_order(state,frame,command,endpoint,programs)
+    ordered=ordered_predict(state.ordered,frame,command,endpoint,prediction.expects_empty,programs.sweeps;candidate)
     trace=(;version=2,combination,programs,ordered,proposed,removed,
         witnesses=context.transfer.witnesses,spatial=context.context.spatial.sources,
         added=length(context.context.spatial.added),disputed=context.context.disputed)
