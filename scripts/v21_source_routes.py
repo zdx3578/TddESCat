@@ -72,7 +72,7 @@ def domain(arb, offers, previous, continued):
     starts = set()
     if not committed and not history:
         if not branches:
-            ready.update(p["question"] for p in offers if "endpoint_repetition" in p)
+            ready.update(p["question"] for p in offers if "endpoint_repetition" in p or "common_probe" in p)
         starts.update(p["question"] for p in offers if (h := prospective_history_offer(p))
                       and not h["continuation"] and (h.get("window", 0) > 1 or h.get("controlled_requirement")))
     return ready, active, dict(arb, candidates=offers, history_starts=sorted(starts),

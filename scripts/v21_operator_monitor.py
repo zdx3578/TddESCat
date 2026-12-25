@@ -167,7 +167,7 @@ def reopen(arb, offers, ranked, priority, resumed):
     def ordinary(p):
         return (p["source"] == "intervention" and not p["control"] and p["action"]["id"] == 6
                 and p["reason"] == "probe_visible_object"
-                and not {"permutation_probe", "slot_probes", "pulse_probe"} & p.keys())
+                and not {"common_probe", "permutation_probe", "slot_probes", "pulse_probe"} & p.keys())
 
     if not domain:
         return []
@@ -225,7 +225,7 @@ def review_forecasts(rows, arb, selected, trace, *, domain_excluded=()):
             slots[original] = len(alternatives)
         decisions.append(dict(cause=key, question=before["question"], selected=choice["question"], slot=slots[original]))
 
-    for cause in ("permutation_experiment", "slot_experiment", "pulse_experiment", "form_experiment", "placement_experiment"):
+    for cause in ("common_experiment", "permutation_experiment", "slot_experiment", "pulse_experiment", "form_experiment", "placement_experiment"):
         if cause in comparison:
             experiment = comparison[cause]
             consider(cause, experiment["without"], experiment)

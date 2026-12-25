@@ -1,0 +1,400 @@
+"""Independent receipt-level audit. This reads the public directory only."""
+import argparse
+from collections import Counter, defaultdict
+from hashlib import sha256
+import json
+from pathlib import Path
+
+import numpy as np
+
+from scripts.v14_public_prefix import ordered_event_paths, public_blob, read_public_check, receipt_boundary
+from scripts.v21_common_actions import binding, require, verify_selection
+from tests.bench.v21_common_replay import check_motion, edits, grade
+from tests.bench.v21_common_sdk import evaluate, initial
+
+
+def classify(prior, event, response):
+    status = receipt_boundary(event, prior, response)
+    if status == "continuous":
+        if event["action"]["id"] == 7:
+            return "isolated"
+        if response["state"] != "NOT_FINISHED":
+            return "terminal"
+        if any(np.shape(x) != np.shape(prior["frame"][-1]) for x in response["frame"]):
+            return "frame_domain_changed"
+    return status
+
+
+def image(raw):
+    return np.asarray(raw, dtype=np.uint8)
+
+
+def role_rows(group):
+    domain = set(map(tuple, group))
+    require(len(domain) == len(group) > 0, "invalid membership")
+    for x, y in group:
+        for dx, dy in ((-1, 0), (1, 0), (0, -1), (0, 1)):
+            if (x+dx, y+dy) in domain:
+                yield (x, y), (x+dx, y+dy), (dx, dy)
+
+
+def check_basis(rule):
+    occupied = set()
+    templates = {}
+    rows = 0
+    for role, group in zip(rule["sites"], rule["members"], strict=True):
+        require(role == group[0] and not occupied.intersection(map(tuple, group)), "duplicate or lost member")
+        occupied.update(map(tuple, group))
+        x, y = role
+        offsets = tuple((a-x, b-y) for a, b in group)
+        count = sum(1 for _ in role_rows(group))
+        templates[offsets] = count
+        rows += count
+    require(rule["structure"] == dict(version=1, roles=len(rule["sites"]), vertices=len(occupied),
+                                      templates=len(templates), rows=rows, template_rows=sum(templates.values()),
+                                      generators=4, status="commutes" if rows else "no_edges",
+                                      bindings="unique" if int(rule["alternatives"]) == 1 else "ambiguous",
+                                      first_conflict=None), "invalid transport certificate")
+    if rule["move"]:
+        require(sorted(rule["move"]) == list(range(1, len(rule["sites"])+1)), "non-bijective transport")
+        for b in rule["blocks"]:
+            targets = set(b["targets"])
+            require(all(rule["move"][i-1] in targets for i in b["sources"]), "invalid role transport")
+
+
+def check_edges(groups, frame, read):
+    rows = broken = 0
+    first = None
+    split = []
+    for i, group in enumerate(groups, 1):
+        start = broken
+        for p, q, d in role_rows(group):
+            rows += 1
+            a, b = int(frame[p[1], p[0]]), int(frame[q[1], q[0]])
+            if a != b:
+                broken += 1
+                first = first or dict(role=i, p=list(p), q=list(q), d=list(d), a=a, b=b)
+        if start != broken:
+            split.append(i)
+    status = "no_edges" if not rows else "split" if broken else "preserved"
+    require(read == dict(status=status, rows=rows, broken=broken, split=split, first_conflict=first),
+            "lost internal relation or counterexample")
+
+
+def evaluate_prefix(plan, i, ctrl, result, frames, goal_index):
+    current = ctrl["current"]
+    expected = initial(plan)
+    source = list(range(1, len(plan["members"])+1))
+    for key, step in zip(plan["path"][:i], plan["steps"][:i], strict=True):
+        require(plan["bindings"][key-1] == step["command"], "wrong concrete binding")
+        move = plan["moves"][key-1]
+        moved = [None] * len(source)
+        for j, destination in enumerate(move):
+            moved[destination-1] = source[j]
+        source = moved
+        require(step["source"] == source, "reassigned content in a frozen prefix")
+        for x, y, old, new in step["writes"]:
+            require(expected[y, x] == old and old != new, "stale prefix prediction")
+            expected[y, x] = new
+    step = plan["steps"][i-1]
+    require(ctrl["issued"] == step["command"] == current["command"]
+            and ctrl["id"] == result["id"] == plan["id"] and current["origin"] == plan["origin"]
+            and i == result["step"] and current["values"] == step["values"]
+            and current["positions"] == plan["trace"][i-1]
+            and current["members"] == plan["members"] and current["question"] == plan["question"]
+            and expected.ravel(order="F").tolist() == current["expected"], "replanned prefix counted as original")
+    require(result["index"] == goal_index + 1 and len(result["windows"]) == len(frames),
+            "switched grading endpoint")
+    for frame, outcome in zip(frames, result["windows"], strict=True):
+        if frame.shape != expected.shape:
+            require(outcome["status"] == "incomparable", "incomparable board counted")
+        else:
+            if "structure" in outcome:
+                check_edges(plan["members"], frame, outcome["structure"])
+            measured = evaluate(frame, expected, plan, step, current["positions"])
+            require(measured["members"] == outcome["missed"] and measured["goal"] == outcome["goal"]
+                    and all(measured[k] == outcome[k] for k in ("projected", "complete", "references", "screen",
+                                                              "covered", "outside", "observed")), "wrong prefix result")
+    verdict = result["windows"][goal_index]
+    if verdict["status"] == "compared":
+        require(result["reached"] is verdict["goal"], "control claim does not match content")
+    return verdict
+
+
+def check_structure(claim, frames, actual, before, version):
+    support = {tuple(p) for group in claim["rule"]["members"] for p in group}
+    writes = {tuple(row) for row in claim["writes"]}
+    unknown = {tuple(p) for p in claim["suppressed"]}
+    if version >= 3 or "structure" in claim["rule"]:
+        check_basis(claim["rule"])
+    require(actual["members"] == len(support) and len(actual["frames"]) == len(frames),
+            "missing membership checks")
+    for frame, read in zip(frames, actual["frames"], strict=True):
+        if frame.shape != before.shape:
+            require(read["status"] == "incomparable", "wrong window domain")
+            continue
+        if version >= 3 or "structure" in read:
+            check_edges(claim["rule"]["members"], frame, read["structure"])
+        delta = edits(before, frame)
+        changed = {r for r in delta if r[:2] in support - unknown}
+        touched = {r[:2] for r in writes}
+        require(len(writes & delta) == read["correct"] and len(writes-delta) == read["wrong"]
+                and len(unknown) == read["unknown"]
+                and sum(e[:2] not in touched for e in changed) == read["missed"]
+                and sum(e[:2] not in support for e in delta) == read["outside"], "wrong motion coverage")
+
+
+def grade_prefix(plans, active, control, actual, frames, initial_frame, boundary, steps, totals):
+    if control is None:
+        totals["no_service"] += 1
+        return
+    require(actual["command"] == control["issued"], "another action used for control")
+    if control["status"] != "offered":
+        totals["service_" + control["status"]] += 1
+        require(actual["status"] == control["status"], "false dispatch")
+        if active:
+            plans[active]["abort"] = control["status"]
+        return
+    totals["offered"] += 1
+    totals["adopted"] += control["adopted"]
+    totals["worker_ns"] += control["backend"]["elapsed_ns"]
+    totals["worker_bytes"] += control["backend"]["input_bytes"] + control["backend"]["result_bytes"]
+    totals["worker_known_pairs"] += sum(control["backend"]["result"]["separated"])
+    totals["worker_unknown"] += sum(control["backend"]["result"]["unknown"])
+    proposed = control["id"]
+    plan = control["plan"]
+    if active and active != proposed:
+        plans[active]["abort"] = (control.get("interrupted") or {}).get("reason", "superseded")
+    if plan:
+        require(proposed not in plans and np.array_equal(initial(plan), initial_frame), "stale or duplicate origin")
+        plans[proposed] = dict(length=len(plan["path"]), seen=0, exact=True, member_exact=True,
+                               origin=plan["origin"], abort=None, plan=plan)
+    if not control["adopted"]:
+        require(actual["status"] == "not_dispatched" and "windows" not in actual, "credit to a replacement")
+        totals["unissued"] += 1
+        if proposed in plans:
+            plans[proposed]["abort"] = "not_dispatched"
+        return
+    if not control["current"]:
+        require(actual["status"] == "measured", "probe counted as proof")
+        totals["measurements"] += 1
+        return
+    require(actual["status"] == "checked" and proposed in plans, "missing original multi-step prediction")
+    state = plans[proposed]
+    step = control["step"]
+    require(state["seen"]+1 == step and (step == 1 or active == proposed), "nonconsecutive plan")
+    graded = evaluate_prefix(state["plan"], step, control, actual, frames,
+                             0 if boundary == "level_boundary" else len(frames)-1)
+    state["seen"] += 1
+    stat = steps[step]
+    stat["issued"] += 1
+    if graded["status"] == "compared":
+        member = graded["missed"] == 0
+        exact = graded["covered"] and graded["screen"] == 0
+        state["member_exact"] &= member
+        state["exact"] &= exact
+        stat["members"] += member
+        stat["exact"] += exact
+        stat["prefix_exact"] += state["exact"]
+        stat["boundaries"] += boundary != "continuous"
+        stat["multi_frame"] += len(frames) > 1
+        stat["all_windows"] += all(w["status"] == "compared" and w["covered"] and w["screen"] == 0
+                                    for w in actual["windows"])
+        stat["goal"] += graded["goal"]
+        stat["advanced"] += actual["advanced"]
+    else:
+        state["member_exact"] = state["exact"] = False
+        stat["incomparable"] += 1
+    totals[actual["relation"]] += 1
+    if actual["continuation"]:
+        require(step < state["length"] and boundary == "continuous" and not actual["reached"]
+                and not graded.get("missed", True), "unjustified continuation")
+        return proposed
+    if step != state["length"]:
+        state["abort"] = actual["relation"] if boundary == "continuous" else boundary
+
+
+def audit(public, *, partial=False):
+    prior = active = None
+    history = {}
+    seen = set()
+    plans = {}
+    totals = Counter()
+    by_action = defaultdict(Counter)
+    steps = defaultdict(Counter)
+    examples = []
+    rows = []
+    worker_calls = set()
+    digest = sha256()
+    peak = 0
+    session = json.loads((public/"learning/session.json").read_bytes())
+    version = session.get("common_action_version")
+    require(version in (2, 3), "not a common control run")
+    for path in ordered_event_paths(public):
+        event = json.loads(path.read_bytes())
+        key = event["event_id"]
+        require(key not in seen and path.stem == key and event["completion"] == "confirmed", "invalid receipt")
+        data = json.loads(public_blob(public, event["response_blob"]))
+        command = binding(event["action"])
+        if not command[0]:
+            peak = max(peak, data["levels_completed"])
+            if active:
+                plans[active]["abort"] = "reset"
+            active = None
+            prior = data
+            history.clear()
+            totals["reset"] += 1
+            seen.add(key)
+            continue
+        name = event["command_ref"]+".json"
+        if partial and not (public/"checks"/name).exists():
+            break
+        peak = max(peak, data["levels_completed"])
+        decision_bytes = (public/"decisions"/name).read_bytes()
+        require(sha256(decision_bytes).hexdigest() == event["dispatch"]["decision_sha256"], "unsealed dispatch")
+        digest.update(bytes.fromhex(event["dispatch"]["decision_sha256"]))
+        decision = json.loads(decision_bytes)
+        check = read_public_check(public, name)
+        header = data["action_input"]
+        require(header["id"] == command[0] and command[0] in prior["available_actions"] and
+                (command[0] != 6 or [header["data"]["x"], header["data"]["y"]] == command[1:]),
+                "wrong public echo")
+        totals["actions"] += 1
+        totals["ordinary_1_to_6"] += 1 <= command[0] <= 6
+        totals["action7"] += command[0] == 7
+        for action in prior["available_actions"]:
+            by_action[action]["available"] += 1
+        stats = by_action[command[0]]
+        stats["issued"] += 1
+        ticket = decision.get("adjacent_effect")
+        if not ticket:
+            require(command[0] == 7 or decision.get("isolated_probe") is not None, "missing receipt commitment")
+            history.clear()
+            prior = data
+            totals["isolated_unbound"] += 1
+            if active:
+                plans[active]["abort"] = "isolated"
+            active = None
+            seen.add(key)
+            continue
+        settled = check["adjacent_effect"]
+        require(ticket["version"] == version, "mixed dispatch protocol")
+        require(ticket["before"] == event["before_ref"] and set(ticket["reads"]) <= seen, "future dependency")
+        verify_selection(decision, event)
+        before = image(prior["frame"][-1])
+        frames = list(map(image, data["frame"]))
+        boundary = classify(prior, event, data)
+        evidence = settled["evidence"]
+        require(evidence["event"] == key and boundary == evidence["boundary"]
+                and evidence["progress"] == [prior["levels_completed"], data["levels_completed"]], "wrong boundary")
+        cursor = before
+        counts = []
+        touched = set()
+        for frame in frames:
+            if cursor.shape != frame.shape or (not counts and boundary in ("reset", "different_game", "different_session")):
+                counts.append(None)
+            else:
+                delta = edits(cursor, frame)
+                counts.append(len(delta))
+                touched.update(row[:2] for row in delta)
+            cursor = frame
+        require(evidence["counts"] == counts, "incomplete windows")
+        totals["windows"] += len(counts)
+        totals["incomparable"] += counts.count(None)
+        if None not in counts:
+            delta = edits(before, frames[-1])
+            require(evidence["net"] == len(delta) and evidence["restored"] == len(touched)-len(delta)
+                    and evidence["held"] == before.size-len(touched), "lost hold or restoration")
+        if boundary == "continuous":
+            forecast = ticket["forecast"]
+            score, _ = grade(forecast["edits"], forecast["expects_empty"], before, delta)
+            require(all(settled[k] == v for k, v in score.items()), "score differs from issued commitment")
+            for target in (stats, totals):
+                target.update(score)
+                target["nonempty"] += bool(delta)
+                target["nonempty_exact"] += score["exact"] and bool(delta)
+                target["empty"] += not delta
+                target["abstain"] += not score["covered"]
+        totals[boundary] += 1
+        claim = ticket["common"]
+        if claim:
+            check_motion(claim, history, before, command)
+            check_structure(claim, frames, settled["motion"], before, version)
+            frame = settled["motion"]["frames"][0 if boundary == "level_boundary" else -1]
+            for target in (stats, totals):
+                target["motion"] += 1
+                target["conditional"] += claim["rule"]["condition"] is not None
+                target["motion_validated"] += claim["validation"] is not None
+                target["motion_uncertain"] += bool(claim["suppressed"])
+                if frame["status"] == "compared":
+                    if "structure" in frame:
+                        structure = frame["structure"]
+                        target["structure_"+structure["status"]] += 1
+                        target["directed_rows"] += structure["rows"]
+                        target["broken_rows"] += structure["broken"]
+                    target["motion_wrong"] += frame["wrong"] > 0 or frame["missed"] > 0
+                    target["motion_correct"] += not claim["suppressed"] and not (frame["wrong"] or frame["missed"])
+                    target["member_pixels"] += settled["motion"]["members"]
+                    target["unknown_pixels"] += len(claim["suppressed"])
+        else:
+            stats["uncovered_motion"] += 1
+        ctrl = ticket.get("control")
+        actual = settled.get("control")
+        if ctrl:
+            if version >= 3 and ctrl.get("adopted") and ctrl.get("current"):
+                require(all(w["status"] == "incomparable" or "structure" in w for w in actual["windows"]),
+                        "missing control structure check")
+            require(actual["event"] == key and actual["progress"] == evidence["progress"]
+                    and actual["advanced"] == (data["levels_completed"] > prior["levels_completed"]),
+                    "detached progress claim")
+            totals["julia_plan_ns"] += ctrl["elapsed_ns"]
+        active = grade_prefix(plans, active, ctrl, actual, frames, before, boundary, steps, totals)
+        route = (decision.get("task_arbitration") or {}).get("common_route")
+        if route:
+            totals["compared"] += 1
+            totals["changed_command"] += route["changed_command"]
+        if ctrl and ctrl["status"] == "offered":
+            ref = (ctrl["backend"]["generation"], ctrl["backend"]["scope"]["request_id"])
+            require(ref not in worker_calls, "worker result reused across decisions")
+            worker_calls.add(ref)
+            examples.append(dict(event=key, id=ctrl["id"], action=command, proposed=ctrl["command"],
+                                 step=ctrl["step"], purpose=ctrl["purpose"], result=actual["status"],
+                                 relation=actual.get("relation"), adopted=ctrl["adopted"],
+                                 changed=None if not route else route["changed_command"]))
+        if boundary == "continuous":
+            history[key] = (command, before, frames[-1])
+        else:
+            history.clear()
+        rows.append(dict(event=key, command=command, level=data["levels_completed"], boundary=boundary,
+                         members=settled["motion"]["members"] if claim else 0, combination=ticket["combination"]))
+        seen.add(key)
+        prior = data
+    lengths = defaultdict(Counter)
+    for uid, row in plans.items():
+        row.pop("plan")
+        if active == uid:
+            row["abort"] = "open" if partial else "end_of_capture"
+        amount = lengths[row["length"]]
+        amount["proposed"] += 1
+        amount["started"] += row["seen"] > 0
+        amount["unissued"] += row["seen"] == 0
+        amount["open"] += row["abort"] == "open"
+        amount["interrupted"] += 0 < row["seen"] < row["length"] and row["abort"] != "open"
+        complete = row["seen"] == row["length"]
+        amount["completed"] += complete
+        amount["exact"] += complete and row["exact"]
+        amount["members"] += complete and row["member_exact"]
+    return dict(game=prior["game_id"], version=version, through=len(seen), peak=peak, totals=totals, partial=partial,
+                by_action=by_action, distances=steps, lengths=lengths, plans=plans, interventions=examples,
+                commitment_sha256=digest.hexdigest(), events=rows)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("public", type=Path)
+    parser.add_argument("output", type=Path)
+    parser.add_argument("--partial", action="store_true")
+    args = parser.parse_args()
+    result = audit(args.public, partial=args.partial)
+    args.output.write_text(json.dumps(result, indent=2)+"\n")
+    print(json.dumps({k: result[k] for k in ("game", "peak", "totals", "lengths")}))

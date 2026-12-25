@@ -264,7 +264,7 @@ function contact_reopen(offers,ready,ordinal;scope_rotation_version=0)
             p.comparison_scope!=current || return String[]
             isnothing(trigger) || trigger==p.action["id"] || return String[]
             trigger=p.action["id"]
-        elseif !ordinary_click(p)
+        elseif hasproperty(p,:common_probe) || !ordinary_click(p)
             return String[]
         end
     end
@@ -293,7 +293,7 @@ function operator_reopen(offers,ready;ordinal=nothing,scope_rotation_version=0)
     directed=String[]
     for p in offers
         if p.question in ready
-            if !ordinary_click(p)
+            if hasproperty(p,:common_probe) || !ordinary_click(p)
                 p.source==:endpoint && p.reason=="test_endpoint_transform" || return String[]
                 return contact_reopen(offers,ready,ordinal;scope_rotation_version)
             end
@@ -352,7 +352,7 @@ function review_forecasts(memory,contract,arb,trials,frame,index;previous_repain
         push!(decisions,(;cause,question,selected,slot))
     end
     if !isnothing(comparison)
-        for cause in (:permutation_experiment,:slot_experiment,:pulse_experiment,:form_experiment,:placement_experiment)
+        for cause in (:common_experiment,:permutation_experiment,:slot_experiment,:pulse_experiment,:form_experiment,:placement_experiment)
             experiment=response_field(comparison,cause)
             isnothing(experiment) || consider(string(cause),response_field(experiment,:without),experiment)
         end

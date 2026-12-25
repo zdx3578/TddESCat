@@ -1049,7 +1049,11 @@ def frozen_offer_ranking(offers, ready, index, *, priority=(), compatible=False,
                 admissible = reopened
             elif not ((arbitration or {}).get("branch_continuations")
                       or (arbitration or {}).get("history_continuations")):
-                tests = [p for p in eligible_round if "endpoint_repetition" in p]
+                tests = [p for p in eligible_round if "common_probe" in p]
+                if tests:
+                    experiment = "common_probe", "common_experiment"
+                else:
+                    tests = [p for p in eligible_round if "endpoint_repetition" in p]
                 if not tests and prefer_permutation:
                     tests = [p for p in eligible_round if "permutation_probe" in p]
                     if tests:

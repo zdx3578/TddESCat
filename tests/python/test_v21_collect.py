@@ -2,11 +2,21 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from scripts.v21_collect import AGENT, BUDGET, arguments, collect, collect_one, plan
+from scripts.v21_collect import AGENT, BUDGET, COMMON_PROFILE, arguments, budget, collect, collect_one, plan
 from scripts.v21_scoped_claims import check_scoped_withdrawal, parse_withdrawal
 
 
 class NativeSuite(unittest.TestCase):
+    def test_isolation_margin_only_changes_budget(self):
+        ids, bundle = plan()
+        game = ids[0]
+        limit = budget(COMMON_PROFILE)
+        self.assertGreater(limit, 300)
+        default = arguments("diagnostic", game, Path("case"), Path("audit"), bundle=bundle)
+        extended = arguments("diagnostic", game, Path("case"), Path("audit"), bundle=bundle, limit=limit)
+        self.assertEqual([(a, b) for a, b in zip(default, extended, strict=True) if a != b],
+                         [("300", str(limit))])
+
     def test_unchanged_native_public_entry(self):
         ids, bundle = plan()
         self.assertEqual(25, len(set(ids)))

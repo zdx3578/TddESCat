@@ -1,0 +1,4 @@
+# 全部游戏采用同一预算。另核对每款实际 ACTION1 至 ACTION6 的数量。
+schema_version = 1
+scope = "bounded_diagnostics"
+ordinary_actions = 375

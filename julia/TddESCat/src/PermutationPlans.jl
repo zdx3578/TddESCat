@@ -33,7 +33,8 @@ end
 # Cartesian product. Bound very large orbits and distinguish a paused search
 # from a proof that the objective is unreachable under the current operators.
 const SLOT_SEARCH_LIMIT=65536
-function shortest_slot_path(start,targets,laws;limit=SLOT_SEARCH_LIMIT,classes=nothing)
+function shortest_slot_path(start,targets,laws;limit=SLOT_SEARCH_LIMIT,classes=nothing,
+                            measured=false,context=nothing)
     length(start)==length(targets) && allunique(start) && allunique(targets) ||
         throw(ArgumentError("A site cannot bind two marked pieces"))
     # Only sites within one witnessed pigment class are interchangeable.
@@ -53,39 +54,107 @@ function shortest_slot_path(start,targets,laws;limit=SLOT_SEARCH_LIMIT,classes=n
         end
         return positions
     end
-    sites=sort!(unique([start;targets;reduce(vcat,(law.ring for law in laws);init=Pixel[])]))
+    members(law)=hasproperty(law,:move) ? law.sites : law.ring
+    sites=sort!(unique([start;targets;reduce(vcat,(members(law) for law in laws);init=Pixel[])]))
     labels=Dict(p=>i for (i,p) in pairs(sites))
     moves=map(laws) do law
         permutation=collect(eachindex(sites))
-        for (i,p) in pairs(law.ring)
-            permutation[labels[p]]=labels[law.ring[mod1(i+law.shift,length(law.ring))]]
+        if hasproperty(law,:move)
+            length(law.sites)==length(law.move) && allunique(law.sites) && isperm(law.move) ||
+                throw(ArgumentError("incomplete or inconsistent shared action"))
+            for (i,p) in pairs(law.sites)
+                permutation[labels[p]]=labels[law.sites[law.move[i]]]
+            end
+        else
+            for (i,p) in pairs(law.ring)
+                permutation[labels[p]]=labels[law.ring[mod1(i+law.shift,length(law.ring))]]
+            end
         end
         permutation
     end
     occupied=canonicalize!([labels[p] for p in start])
     goal=canonicalize!([labels[p] for p in targets])
+    marked=length(occupied)
+    isnothing(context) || append!(occupied,context.initial)
     queue=[occupied]
-    seen=Set(queue)
+    seen=Dict(occupied=>1)
     parent=Tuple{Int,Int}[(0,0)]
+    depth=Int[0]
+    other=Dict{Int,Vector{Tuple{Int,Int}}}()
     path=Int[]
+    expanded=generated=blocked=0
+    function finish(status,stop=0)
+        result=(;status,path,states=length(seen))
+        measured || return result
+        paths=Vector{Int}[]
+        # Only retain predecessors on a shortest chain. One witness per
+        # first command suffices; no enumeration of every path permutation.
+        if stop>1
+            next_step=Dict{Int,Tuple{Int,Int}}()
+            work=Int[stop]
+            first_steps=Dict{Int,Int}()
+            for at in work
+                for (prev,key) in Iterators.flatten(((parent[at],),get(other,at,())))
+                    if prev==1
+                        first_steps[key]=at
+                    elseif !haskey(next_step,prev)
+                        next_step[prev]=(at,key)
+                        push!(work,prev)
+                    end
+                end
+            end
+            for key in sort!(collect(keys(first_steps)))
+                cursor=first_steps[key]
+                steps=[key]
+                while cursor!=stop
+                    cursor,k=next_step[cursor]
+                    push!(steps,k)
+                end
+                push!(paths,steps)
+            end
+        end
+        merge(result,(;expanded,generated,blocked,paths,
+            state_bytes=length(occupied)*length(seen)*sizeof(Int)))
+    end
     for (head,state) in enumerate(queue)
-        if state==goal
+        if isnothing(context) ? state==goal : view(state,1:marked)==goal
+            stop=head
             while head!=1
                 head,i=parent[head]
                 push!(path,i)
             end
-            return (;status="reached",path=reverse!(path),states=length(seen))
+            reverse!(path)
+            return finish("reached",stop)
         end
+        expanded+=1
         for (i,p) in pairs(moves)
-            next=canonicalize!(p[state])
-            next in seen && continue
-            length(seen)<limit || return (;status="limited",path,states=length(seen))
-            push!(seen,next)
+            if isnothing(context)
+                next=canonicalize!(p[state])
+            else
+                carried=context.advance(i,view(state,marked+1:length(state)))
+                if isnothing(carried)
+                    blocked+=1
+                    continue
+                end
+                next=canonicalize!(p[view(state,1:marked)])
+                append!(next,carried)
+            end
+            generated+=1
+            prior=get(seen,next,0)
+            if prior!=0
+                if measured && depth[prior]==depth[head]+1
+                    push!(get!(Vector{Tuple{Int,Int}},other,prior),(head,i))
+                end
+                continue
+            end
+            length(seen)<limit || return finish("limited")
             push!(queue,next)
+            seen[next]=length(queue)
             push!(parent,(head,i))
+            push!(depth,depth[head]+1)
         end
     end
-    return (;status="unreachable",path,states=length(seen))
+    finish(blocked==0 ? "unreachable" : "guard_pending")
 end
 
 function aligned_goal(source,shape,boxes)

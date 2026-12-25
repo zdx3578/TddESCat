@@ -1651,6 +1651,11 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
     entry = resulting
     count += 1
     policy_needs_review |= !isnothing(contact_feedback) || !isempty(site_transitions)
+    if !frozen && hasproperty(state,:common_control)
+        issued=get(get(decision_record,"adjacent_effect",(;)),:control,nothing)
+        verdict=isnothing(adjacent_verdict) ? nothing : adjacent_verdict.control
+        CommonControl.feedback!(state.common_control,issued,verdict)
+    end
     return (;entry,count,continuation,goal_pending,contact_pending,program_cursor,policy_needs_review,
         pending_policy,policy_counterexample,relation_policy_cursor,policy_experiment_after,spatial,
         spatial_origin,consumed_depth,fit)

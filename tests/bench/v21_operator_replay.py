@@ -12,7 +12,8 @@ from tests.bench.v14_computation_process import digest
 def reviewed_arbitration(arb):
     """Retain the actual comparison and exactly the public operands needed to check it."""
     comp = arb.get("comparison") or {}
-    causes = ("permutation_experiment", "slot_experiment", "pulse_experiment", "form_experiment", "placement_experiment")
+    causes = ("common_experiment", "permutation_experiment", "slot_experiment", "pulse_experiment",
+              "form_experiment", "placement_experiment")
     selected = dict(choice=arb.get("choice"), window_history_review=arb.get("window_history_review"),
                     comparison={k: comp[k] for k in causes if k in comp})
     if "form_experiment" in comp or "placement_experiment" in comp:

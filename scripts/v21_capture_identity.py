@@ -16,11 +16,12 @@ ROOT = Path(__file__).resolve().parents[1]
 AGENT = ROOT / "config/v14_public25.toml"
 SUITE = ROOT / "config/acceptance/arc_public25.toml"
 PROFILE = ROOT / "config/v21_diagnostic.toml"
+COMMON_PROFILE = ROOT / "config/v21_common_diagnostic.toml"
 STAGES = ("diagnostic", "verify-diagnostic", "windows", "action-categories")
 
 
-def budget():
-    settings = tomllib.loads(PROFILE.read_text())
+def budget(profile=None):
+    settings = tomllib.loads((profile or PROFILE).read_text())
     if (set(settings) != {"schema_version", "scope", "ordinary_actions"}
             or type(settings["schema_version"]) is not int or settings["schema_version"] != 1
             or settings["scope"] != "bounded_diagnostics"
@@ -45,7 +46,9 @@ def verifier_identity():
                     "v14_public_validation.py", "v14_public_windows.py")})
 
 
-def capture_identity(source, games):
+def capture_identity(source, games, *, profile=PROFILE):
+    if profile not in (PROFILE, COMMON_PROFILE):
+        raise ValueError("Unknown diagnostic profile")
     review = verifier_identity()
     if review["dirty"]:
         raise RuntimeError("Capture requires a pinned clean build")
@@ -56,8 +59,8 @@ def capture_identity(source, games):
     paths = compute_paths(AGENT, tomllib.loads(AGENT.read_text()))
     build = learning_build_identity(ROOT, runtime_paths(ROOT), compute_paths=paths)
     return dict(schema=1, scope="bounded_diagnostics", commit=review["commit"], games=games,
-                budget=budget(), budget_source=str(PROFILE.relative_to(ROOT)) + "#ordinary_actions",
-                profile=file_digest(PROFILE), suite=file_digest(SUITE), unused_suite_cap=suite["actions_per_game"],
+                budget=budget(profile), budget_source=str(profile.relative_to(ROOT)) + "#ordinary_actions",
+                profile=file_digest(profile), suite=file_digest(SUITE), unused_suite_cap=suite["actions_per_game"],
                 bundle=str(source), official=official, agent=file_digest(AGENT), launch_build=build,
                 verifier=review, build_root=str(ROOT))
 

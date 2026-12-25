@@ -1,3 +1,4 @@
+mod common;
 mod diagram;
 mod rational;
 
@@ -31,6 +32,7 @@ struct Lease {
 )]
 enum Operation {
     Capabilities,
+    CommonExperiment(common::Request),
     ContractRational(rational::Marginal),
     CompileBool {
         layout: Layout,
@@ -179,13 +181,14 @@ impl Session {
                 "algebra":"finite_complete_bool", "algebras":["finite_complete_bool","rational_sum_product"], "numeric":"exact_rational",
                 "tree_conversion":"checked_local_rotation",
                 "operations":[
-                    "capabilities","contract_rational","compile_bool","apply_bool","negate_bool",
+                    "capabilities","common_experiment","contract_rational","compile_bool","apply_bool","negate_bool",
                     "condition_bool","project_bool","count_models","count_literals","evaluate_bool",
                     "evaluate_bool_batch","equal_bool","entails_bool","rotate_bool",
                     "describe","export_canonical","import_canonical","acquire","release"
                 ],
                 "artifact_schema":1
             }),
+            CommonExperiment(query) => query.solve().map_err(input_error)?,
             ContractRational(query) => {
                 let value = query.contract().map_err(input_error)?;
                 json!({"numerator": value.numer().to_string(), "denominator": value.denom().to_string()})
@@ -440,7 +443,7 @@ fn outcome(
         "count_models" => "Integer",
         "contract_rational" => "Rational",
         "entails_bool" | "evaluate_bool" | "equal_bool" => "Boolean",
-        "evaluate_bool_batch" | "count_literals" | "describe" => "Relation",
+        "evaluate_bool_batch" | "count_literals" | "describe" | "common_experiment" => "Relation",
         "export_canonical" => "Artifact",
         "compile_bool" | "apply_bool" | "negate_bool" | "condition_bool" | "project_bool"
         | "rotate_bool" | "import_canonical" | "acquire" => "Handle",

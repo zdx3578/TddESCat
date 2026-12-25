@@ -16,7 +16,8 @@ EditSequence()=EditSequence(0,Dict{NTuple{4,Int},Occurrences}(),
 # pair of prefixes the count discrepancy must lie strictly between -1 and 1.
 # Midpoints select one feasible hypothesis. A later violation retires only
 # this projection. The original observations and all other views remain.
-function inferred_increment(counts)
+function fitted_increment(counts)
+    isempty(counts) && return nothing
     accumulated=cumsum([0;counts])
     lower=0.0
     upper=Inf
@@ -30,7 +31,12 @@ function inferred_increment(counts)
     slope=(lower+upper)/2
     residual=accumulated.-slope.*(0:length(counts))
     phase=(maximum(residual)+minimum(residual)+1)/2
-    floor(Int,slope*(length(counts)+1)+phase)-last(accumulated)
+    (;slope,phase)
+end
+function inferred_increment(counts)
+    fit=fitted_increment(counts)
+    isnothing(fit) && return nothing
+    floor(Int,fit.slope*(length(counts)+1)+fit.phase)-sum(counts)
 end
 
 function predict_sequence!(series,key,events)

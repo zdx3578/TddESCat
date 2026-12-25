@@ -16,7 +16,8 @@ if __name__ == "__main__":
 from scripts.v14_public_validation import diagnostic_report_path, read_diagnostic_report
 from scripts.v18_public_pair import selected_public
 from scripts.v21_capture_identity import (
-    AGENT, ROOT, STAGES, SUITE, attempt_ledger, budget, capture_identity, original_case, require_original,
+    AGENT, COMMON_PROFILE, PROFILE, ROOT, STAGES, SUITE, attempt_ledger, budget, capture_identity,
+    original_case, require_original,
 )
 from scripts.v21_public25 import batch
 from tddesc_tools.resource_watch import watch_resources
@@ -37,10 +38,10 @@ def plan():
     return games, source
 
 
-def arguments(stage, game, capture, reports, *, bundle=None, public=None):
+def arguments(stage, game, capture, reports, *, bundle=None, public=None, limit=BUDGET):
     common = [sys.executable, "-B", "-u", "-m", "scripts.v14_public_validation", stage]
     if stage == "diagnostic" and bundle is not None:
-        return [*common, "--game", game, "--budget", str(BUDGET), "--agent", str(AGENT),
+        return [*common, "--game", game, "--budget", str(limit), "--agent", str(AGENT),
                 "--bundle", str(bundle), "--output", str(capture)]
     dest = str(reports / f"{stage}.json")
     if stage == "verify-diagnostic":
@@ -73,7 +74,8 @@ def collect_one(game, directory, report, bundle, *, execute=invoke, seal=None):
     capture = directory / game
     out = report / game
     out.mkdir()
-    row = dict(game=game, capture=str(capture), budget=BUDGET, stages={})
+    limit = seal["budget"] if seal is not None else BUDGET
+    row = dict(game=game, capture=str(capture), budget=limit, stages={})
     receipt = out / "status.json"
 
     def run(stage, public=None):
@@ -81,7 +83,7 @@ def collect_one(game, directory, report, bundle, *, execute=invoke, seal=None):
             raise FileExistsError("Retain existing capture without sending commands")
         row.update(status="running", stage=stage)
         save(receipt, row)
-        cmd = arguments(stage, game, capture, out, bundle=bundle, public=public)
+        cmd = arguments(stage, game, capture, out, bundle=bundle, public=public, limit=limit)
         code = execute(stage, cmd, out)
         row["stages"][stage] = code
         save(receipt, row)
@@ -99,7 +101,7 @@ def collect_one(game, directory, report, bundle, *, execute=invoke, seal=None):
                 row.update(status="failed", failure=data.get("v18_origin"))
             else:
                 identity = json.loads((capture / "identity.json").read_bytes())
-                if (identity["game"] != game or identity["ordinary_action_budget"] != BUDGET
+                if (identity["game"] != game or identity["ordinary_action_budget"] != limit
                         or identity.get("diagnostic_overrides")):
                     raise ValueError("Wrong game, altered profile or budget")
                 public = selected_public(capture, identity, env)
@@ -109,7 +111,7 @@ def collect_one(game, directory, report, bundle, *, execute=invoke, seal=None):
                     run(stage, public)
                 row["status"] = "failed" if any(row["stages"].values()) else "audited"
                 if row["status"] == "audited":
-                    require_original(original_case(capture, game, seal), game, BUDGET, row)
+                    require_original(original_case(capture, game, seal), game, limit, row)
     except (OSError, ValueError, TypeError, KeyError, RuntimeError, AssertionError, EOFError, zlib.error,
             subprocess.SubprocessError) as exc:
         row.update(status="failed", failure=f"{type(exc).__name__}: {exc}")
@@ -123,7 +125,7 @@ def collect_one(game, directory, report, bundle, *, execute=invoke, seal=None):
     return row
 
 
-def collect(directory, report, bundle=None, jobs=1):
+def collect(directory, report, bundle=None, jobs=1, *, profile=PROFILE):
     games, default_bundle = plan()
     if jobs < 1 or jobs > len(games):
         raise ValueError("Invalid worker count")
@@ -133,8 +135,9 @@ def collect(directory, report, bundle=None, jobs=1):
     source = (bundle or default_bundle).resolve()
     if not (source / "offline_public_games_manifest.json").is_file():
         raise FileNotFoundError(source)
-    seal = capture_identity(source, games)
-    if seal["budget"] != BUDGET:
+    limit = budget(profile)
+    seal = capture_identity(source, games, profile=profile)
+    if seal["budget"] != limit:
         raise ValueError("Budget changed during startup")
     report.mkdir(parents=True)
     directory.mkdir(parents=True)
@@ -143,7 +146,7 @@ def collect(directory, report, bundle=None, jobs=1):
     with ThreadPoolExecutor(max_workers=jobs) as pool:
         rows = list(pool.map(lambda game: collect_one(game, directory, report, source, seal=seal), games))
     save(report / "collection.json", rows)
-    ending = capture_identity(source, games)
+    ending = capture_identity(source, games, profile=profile)
     save(directory / "collection-end.json", dict(ending=ending, rows=rows))
     if ending != seal:
         raise ValueError("Native collection identity changed before aggregation")
@@ -156,5 +159,8 @@ if __name__ == "__main__":
     parser.add_argument("report", type=Path)
     parser.add_argument("--bundle", type=Path)
     parser.add_argument("--jobs", type=int, default=1)
+    parser.add_argument("--common-actions", action="store_true",
+                        help="Use the shared longer budget including room for isolated actions")
     args = parser.parse_args()
-    raise SystemExit(0 if collect(args.directory, args.report, args.bundle, args.jobs) else 1)
+    selected = COMMON_PROFILE if args.common_actions else PROFILE
+    raise SystemExit(0 if collect(args.directory, args.report, args.bundle, args.jobs, profile=selected) else 1)
