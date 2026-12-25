@@ -1,0 +1,758 @@
+{
+  "game": "lp85-305b61c3",
+  "source_sha256": "d43c071e2390a2d1c50837b5ab9a7927932f2b03a2a16bb87c4c3ece582f7c26",
+  "trial_sha256": "4fe3ca17530d62246d429183a4798648ece4f1cd377b9e3f4927761145c1a8f9",
+  "costs": {
+    "prefix_sessions": 9,
+    "prefix_resets": 9,
+    "prefix_matched_receipts": 301,
+    "prefix_actions": 292,
+    "test_actions": 39
+  },
+  "results": [
+    {
+      "name": "goal",
+      "anchor": 4,
+      "path": [
+        0,
+        0,
+        0
+      ],
+      "states": 4,
+      "classes": [
+        {
+          "color": 11,
+          "start": [
+            [
+              30,
+              19
+            ]
+          ],
+          "goal": [
+            [
+              12,
+              19
+            ]
+          ]
+        }
+      ],
+      "goal_steps": [
+        3
+      ],
+      "scores": [
+        {
+          "level": 0,
+          "frames": 1,
+          "whole_errors": [
+            0
+          ],
+          "slot_errors": [
+            0
+          ]
+        },
+        {
+          "level": 0,
+          "frames": 1,
+          "whole_errors": [
+            0
+          ],
+          "slot_errors": [
+            0
+          ]
+        },
+        {
+          "level": 1,
+          "frames": 2,
+          "whole_errors": [
+            5,
+            1496
+          ],
+          "slot_errors": [
+            0,
+            304
+          ]
+        }
+      ]
+    },
+    {
+      "name": "goal",
+      "anchor": 36,
+      "path": [
+        2,
+        2,
+        0,
+        0,
+        0,
+        0,
+        0,
+        2,
+        2,
+        2,
+        0
+      ],
+      "states": 106,
+      "classes": [
+        {
+          "color": 11,
+          "start": [
+            [
+              23,
+              20
+            ],
+            [
+              29,
+              44
+            ]
+          ],
+          "goal": [
+            [
+              35,
+              26
+            ],
+            [
+              35,
+              35
+            ]
+          ]
+        }
+      ],
+      "goal_steps": [
+        11
+      ],
+      "scores": [
+        {
+          "level": 1,
+          "frames": 1,
+          "whole_errors": [
+            0
+          ],
+          "slot_errors": [
+            0
+          ]
+        },
+        {
+          "level": 1,
+          "frames": 1,
+          "whole_errors": [
+            0
+          ],
+          "slot_errors": [
+            0
+          ]
+        },
+        {
+          "level": 1,
+          "frames": 1,
+          "whole_errors": [
+            0
+          ],
+          "slot_errors": [
+            0
+          ]
+        },
+        {
+          "level": 1,
+          "frames": 1,
+          "whole_errors": [
+            0
+          ],
+          "slot_errors": [
+            0
+          ]
+        },
+        {
+          "level": 1,
+          "frames": 1,
+          "whole_errors": [
+            0
+          ],
+          "slot_errors": [
+            0
+          ]
+        },
+        {
+          "level": 1,
+          "frames": 1,
+          "whole_errors": [
+            0
+          ],
+          "slot_errors": [
+            0
+          ]
+        },
+        {
+          "level": 1,
+          "frames": 1,
+          "whole_errors": [
+            0
+          ],
+          "slot_errors": [
+            0
+          ]
+        },
+        {
+          "level": 1,
+          "frames": 1,
+          "whole_errors": [
+            0
+          ],
+          "slot_errors": [
+            0
+          ]
+        },
+        {
+          "level": 1,
+          "frames": 1,
+          "whole_errors": [
+            0
+          ],
+          "slot_errors": [
+            0
+          ]
+        },
+        {
+          "level": 1,
+          "frames": 1,
+          "whole_errors": [
+            0
+          ],
+          "slot_errors": [
+            0
+          ]
+        },
+        {
+          "level": 2,
+          "frames": 2,
+          "whole_errors": [
+            1,
+            886
+          ],
+          "slot_errors": [
+            0,
+            166
+          ]
+        }
+      ]
+    },
+    {
+      "name": "forward",
+      "anchor": 36,
+      "path": [
+        0,
+        1
+      ],
+      "states": 106,
+      "classes": [
+        {
+          "color": 11,
+          "start": [
+            [
+              23,
+              20
+            ],
+            [
+              29,
+              44
+            ]
+          ],
+          "goal": [
+            [
+              35,
+              26
+            ],
+            [
+              35,
+              35
+            ]
+          ]
+        }
+      ],
+      "goal_steps": [],
+      "scores": [
+        {
+          "level": 1,
+          "frames": 1,
+          "whole_errors": [
+            0
+          ],
+          "slot_errors": [
+            0
+          ]
+        },
+        {
+          "level": 1,
+          "frames": 1,
+          "whole_errors": [
+            0
+          ],
+          "slot_errors": [
+            0
+          ]
+        }
+      ]
+    },
+    {
+      "name": "reverse",
+      "anchor": 36,
+      "path": [
+        1,
+        0
+      ],
+      "states": 106,
+      "classes": [
+        {
+          "color": 11,
+          "start": [
+            [
+              23,
+              20
+            ],
+            [
+              29,
+              44
+            ]
+          ],
+          "goal": [
+            [
+              35,
+              26
+            ],
+            [
+              35,
+              35
+            ]
+          ]
+        }
+      ],
+      "goal_steps": [],
+      "scores": [
+        {
+          "level": 1,
+          "frames": 1,
+          "whole_errors": [
+            0
+          ],
+          "slot_errors": [
+            0
+          ]
+        },
+        {
+          "level": 1,
+          "frames": 1,
+          "whole_errors": [
+            0
+          ],
+          "slot_errors": [
+            0
+          ]
+        }
+      ]
+    },
+    {
+      "name": "forward",
+      "anchor": 36,
+      "path": [
+        0,
+        2
+      ],
+      "states": 106,
+      "classes": [
+        {
+          "color": 11,
+          "start": [
+            [
+              23,
+              20
+            ],
+            [
+              29,
+              44
+            ]
+          ],
+          "goal": [
+            [
+              35,
+              26
+            ],
+            [
+              35,
+              35
+            ]
+          ]
+        }
+      ],
+      "goal_steps": [],
+      "scores": [
+        {
+          "level": 1,
+          "frames": 1,
+          "whole_errors": [
+            0
+          ],
+          "slot_errors": [
+            0
+          ]
+        },
+        {
+          "level": 1,
+          "frames": 1,
+          "whole_errors": [
+            0
+          ],
+          "slot_errors": [
+            0
+          ]
+        }
+      ]
+    },
+    {
+      "name": "reverse",
+      "anchor": 36,
+      "path": [
+        2,
+        0
+      ],
+      "states": 106,
+      "classes": [
+        {
+          "color": 11,
+          "start": [
+            [
+              23,
+              20
+            ],
+            [
+              29,
+              44
+            ]
+          ],
+          "goal": [
+            [
+              35,
+              26
+            ],
+            [
+              35,
+              35
+            ]
+          ]
+        }
+      ],
+      "goal_steps": [],
+      "scores": [
+        {
+          "level": 1,
+          "frames": 1,
+          "whole_errors": [
+            0
+          ],
+          "slot_errors": [
+            0
+          ]
+        },
+        {
+          "level": 1,
+          "frames": 1,
+          "whole_errors": [
+            0
+          ],
+          "slot_errors": [
+            0
+          ]
+        }
+      ]
+    },
+    {
+      "name": "forward",
+      "anchor": 36,
+      "path": [
+        1,
+        2
+      ],
+      "states": 106,
+      "classes": [
+        {
+          "color": 11,
+          "start": [
+            [
+              23,
+              20
+            ],
+            [
+              29,
+              44
+            ]
+          ],
+          "goal": [
+            [
+              35,
+              26
+            ],
+            [
+              35,
+              35
+            ]
+          ]
+        }
+      ],
+      "goal_steps": [],
+      "scores": [
+        {
+          "level": 1,
+          "frames": 1,
+          "whole_errors": [
+            0
+          ],
+          "slot_errors": [
+            0
+          ]
+        },
+        {
+          "level": 1,
+          "frames": 1,
+          "whole_errors": [
+            0
+          ],
+          "slot_errors": [
+            0
+          ]
+        }
+      ]
+    },
+    {
+      "name": "reverse",
+      "anchor": 36,
+      "path": [
+        2,
+        1
+      ],
+      "states": 106,
+      "classes": [
+        {
+          "color": 11,
+          "start": [
+            [
+              23,
+              20
+            ],
+            [
+              29,
+              44
+            ]
+          ],
+          "goal": [
+            [
+              35,
+              26
+            ],
+            [
+              35,
+              35
+            ]
+          ]
+        }
+      ],
+      "goal_steps": [],
+      "scores": [
+        {
+          "level": 1,
+          "frames": 1,
+          "whole_errors": [
+            0
+          ],
+          "slot_errors": [
+            0
+          ]
+        },
+        {
+          "level": 1,
+          "frames": 1,
+          "whole_errors": [
+            0
+          ],
+          "slot_errors": [
+            0
+          ]
+        }
+      ]
+    },
+    {
+      "name": "repeated",
+      "anchor": 36,
+      "path": [
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2
+      ],
+      "states": 106,
+      "classes": [
+        {
+          "color": 11,
+          "start": [
+            [
+              23,
+              20
+            ],
+            [
+              29,
+              44
+            ]
+          ],
+          "goal": [
+            [
+              35,
+              26
+            ],
+            [
+              35,
+              35
+            ]
+          ]
+        }
+      ],
+      "goal_steps": [],
+      "scores": [
+        {
+          "level": 1,
+          "frames": 1,
+          "whole_errors": [
+            0
+          ],
+          "slot_errors": [
+            0
+          ]
+        },
+        {
+          "level": 1,
+          "frames": 1,
+          "whole_errors": [
+            0
+          ],
+          "slot_errors": [
+            0
+          ]
+        },
+        {
+          "level": 1,
+          "frames": 1,
+          "whole_errors": [
+            0
+          ],
+          "slot_errors": [
+            0
+          ]
+        },
+        {
+          "level": 1,
+          "frames": 1,
+          "whole_errors": [
+            0
+          ],
+          "slot_errors": [
+            0
+          ]
+        },
+        {
+          "level": 1,
+          "frames": 1,
+          "whole_errors": [
+            0
+          ],
+          "slot_errors": [
+            0
+          ]
+        },
+        {
+          "level": 1,
+          "frames": 1,
+          "whole_errors": [
+            0
+          ],
+          "slot_errors": [
+            0
+          ]
+        },
+        {
+          "level": 1,
+          "frames": 1,
+          "whole_errors": [
+            0
+          ],
+          "slot_errors": [
+            0
+          ]
+        },
+        {
+          "level": 1,
+          "frames": 1,
+          "whole_errors": [
+            0
+          ],
+          "slot_errors": [
+            0
+          ]
+        },
+        {
+          "level": 1,
+          "frames": 1,
+          "whole_errors": [
+            0
+          ],
+          "slot_errors": [
+            0
+          ]
+        },
+        {
+          "level": 1,
+          "frames": 1,
+          "whole_errors": [
+            0
+          ],
+          "slot_errors": [
+            0
+          ]
+        },
+        {
+          "level": 1,
+          "frames": 1,
+          "whole_errors": [
+            0
+          ],
+          "slot_errors": [
+            0
+          ]
+        },
+        {
+          "level": 1,
+          "frames": 1,
+          "whole_errors": [
+            0
+          ],
+          "slot_errors": [
+            0
+          ]
+        },
+        {
+          "level": 1,
+          "frames": 1,
+          "whole_errors": [
+            0
+          ],
+          "slot_errors": [
+            0
+          ]
+        }
+      ]
+    }
+  ]
+}

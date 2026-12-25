@@ -1,0 +1,1474 @@
+{
+  "game": "lp85-305b61c3",
+  "source_sha256": "d43c071e2390a2d1c50837b5ab9a7927932f2b03a2a16bb87c4c3ece582f7c26",
+  "trial_sha256": "e279edab64d430379530b484e19d1b82bc9e2765e1f072799f11792e3de5d62e",
+  "costs": {
+    "prefix_sessions": 3,
+    "prefix_resets": 3,
+    "prefix_matched_receipts": 111,
+    "prefix_actions": 108,
+    "test_actions": 33,
+    "chain_sessions": 3,
+    "transfer_actions": 60
+  },
+  "controls": [
+    {
+      "name": "swap",
+      "anchor": 36,
+      "path": [
+        2,
+        0,
+        2,
+        0,
+        0,
+        0,
+        0,
+        2,
+        2,
+        2,
+        0
+      ],
+      "states": 106,
+      "classes": [
+        {
+          "color": 11,
+          "start": [
+            [
+              23,
+              20
+            ],
+            [
+              29,
+              44
+            ]
+          ],
+          "goal": [
+            [
+              35,
+              26
+            ],
+            [
+              35,
+              35
+            ]
+          ]
+        }
+      ],
+      "goal_steps": [],
+      "scores": [
+        {
+          "level": 1,
+          "frames": 1,
+          "whole_errors": [
+            0
+          ],
+          "slot_errors": [
+            0
+          ]
+        },
+        {
+          "level": 1,
+          "frames": 1,
+          "whole_errors": [
+            0
+          ],
+          "slot_errors": [
+            0
+          ]
+        },
+        {
+          "level": 1,
+          "frames": 1,
+          "whole_errors": [
+            0
+          ],
+          "slot_errors": [
+            0
+          ]
+        },
+        {
+          "level": 1,
+          "frames": 1,
+          "whole_errors": [
+            0
+          ],
+          "slot_errors": [
+            0
+          ]
+        },
+        {
+          "level": 1,
+          "frames": 1,
+          "whole_errors": [
+            0
+          ],
+          "slot_errors": [
+            0
+          ]
+        },
+        {
+          "level": 1,
+          "frames": 1,
+          "whole_errors": [
+            0
+          ],
+          "slot_errors": [
+            0
+          ]
+        },
+        {
+          "level": 1,
+          "frames": 1,
+          "whole_errors": [
+            0
+          ],
+          "slot_errors": [
+            0
+          ]
+        },
+        {
+          "level": 1,
+          "frames": 1,
+          "whole_errors": [
+            0
+          ],
+          "slot_errors": [
+            0
+          ]
+        },
+        {
+          "level": 1,
+          "frames": 1,
+          "whole_errors": [
+            0
+          ],
+          "slot_errors": [
+            0
+          ]
+        },
+        {
+          "level": 1,
+          "frames": 1,
+          "whole_errors": [
+            0
+          ],
+          "slot_errors": [
+            0
+          ]
+        },
+        {
+          "level": 1,
+          "frames": 1,
+          "whole_errors": [
+            0
+          ],
+          "slot_errors": [
+            0
+          ]
+        }
+      ]
+    },
+    {
+      "name": "swap",
+      "anchor": 36,
+      "path": [
+        2,
+        2,
+        0,
+        0,
+        0,
+        0,
+        2,
+        0,
+        2,
+        2,
+        0
+      ],
+      "states": 106,
+      "classes": [
+        {
+          "color": 11,
+          "start": [
+            [
+              23,
+              20
+            ],
+            [
+              29,
+              44
+            ]
+          ],
+          "goal": [
+            [
+              35,
+              26
+            ],
+            [
+              35,
+              35
+            ]
+          ]
+        }
+      ],
+      "goal_steps": [
+        11
+      ],
+      "scores": [
+        {
+          "level": 1,
+          "frames": 1,
+          "whole_errors": [
+            0
+          ],
+          "slot_errors": [
+            0
+          ]
+        },
+        {
+          "level": 1,
+          "frames": 1,
+          "whole_errors": [
+            0
+          ],
+          "slot_errors": [
+            0
+          ]
+        },
+        {
+          "level": 1,
+          "frames": 1,
+          "whole_errors": [
+            0
+          ],
+          "slot_errors": [
+            0
+          ]
+        },
+        {
+          "level": 1,
+          "frames": 1,
+          "whole_errors": [
+            0
+          ],
+          "slot_errors": [
+            0
+          ]
+        },
+        {
+          "level": 1,
+          "frames": 1,
+          "whole_errors": [
+            0
+          ],
+          "slot_errors": [
+            0
+          ]
+        },
+        {
+          "level": 1,
+          "frames": 1,
+          "whole_errors": [
+            0
+          ],
+          "slot_errors": [
+            0
+          ]
+        },
+        {
+          "level": 1,
+          "frames": 1,
+          "whole_errors": [
+            0
+          ],
+          "slot_errors": [
+            0
+          ]
+        },
+        {
+          "level": 1,
+          "frames": 1,
+          "whole_errors": [
+            0
+          ],
+          "slot_errors": [
+            0
+          ]
+        },
+        {
+          "level": 1,
+          "frames": 1,
+          "whole_errors": [
+            0
+          ],
+          "slot_errors": [
+            0
+          ]
+        },
+        {
+          "level": 1,
+          "frames": 1,
+          "whole_errors": [
+            0
+          ],
+          "slot_errors": [
+            0
+          ]
+        },
+        {
+          "level": 2,
+          "frames": 2,
+          "whole_errors": [
+            1,
+            887
+          ],
+          "slot_errors": [
+            0,
+            167
+          ]
+        }
+      ]
+    },
+    {
+      "name": "swap",
+      "anchor": 36,
+      "path": [
+        2,
+        2,
+        0,
+        0,
+        0,
+        0,
+        0,
+        2,
+        2,
+        0,
+        2
+      ],
+      "states": 106,
+      "classes": [
+        {
+          "color": 11,
+          "start": [
+            [
+              23,
+              20
+            ],
+            [
+              29,
+              44
+            ]
+          ],
+          "goal": [
+            [
+              35,
+              26
+            ],
+            [
+              35,
+              35
+            ]
+          ]
+        }
+      ],
+      "goal_steps": [],
+      "scores": [
+        {
+          "level": 1,
+          "frames": 1,
+          "whole_errors": [
+            0
+          ],
+          "slot_errors": [
+            0
+          ]
+        },
+        {
+          "level": 1,
+          "frames": 1,
+          "whole_errors": [
+            0
+          ],
+          "slot_errors": [
+            0
+          ]
+        },
+        {
+          "level": 1,
+          "frames": 1,
+          "whole_errors": [
+            0
+          ],
+          "slot_errors": [
+            0
+          ]
+        },
+        {
+          "level": 1,
+          "frames": 1,
+          "whole_errors": [
+            0
+          ],
+          "slot_errors": [
+            0
+          ]
+        },
+        {
+          "level": 1,
+          "frames": 1,
+          "whole_errors": [
+            0
+          ],
+          "slot_errors": [
+            0
+          ]
+        },
+        {
+          "level": 1,
+          "frames": 1,
+          "whole_errors": [
+            0
+          ],
+          "slot_errors": [
+            0
+          ]
+        },
+        {
+          "level": 1,
+          "frames": 1,
+          "whole_errors": [
+            0
+          ],
+          "slot_errors": [
+            0
+          ]
+        },
+        {
+          "level": 1,
+          "frames": 1,
+          "whole_errors": [
+            0
+          ],
+          "slot_errors": [
+            0
+          ]
+        },
+        {
+          "level": 1,
+          "frames": 1,
+          "whole_errors": [
+            0
+          ],
+          "slot_errors": [
+            0
+          ]
+        },
+        {
+          "level": 1,
+          "frames": 1,
+          "whole_errors": [
+            0
+          ],
+          "slot_errors": [
+            0
+          ]
+        },
+        {
+          "level": 1,
+          "frames": 1,
+          "whole_errors": [
+            0
+          ],
+          "slot_errors": [
+            0
+          ]
+        }
+      ]
+    }
+  ],
+  "chains": [
+    [
+      {
+        "anchor": 0,
+        "planned": 5,
+        "states": 6,
+        "start": 0,
+        "end": 1,
+        "commands": [
+          [
+            6,
+            5,
+            32
+          ],
+          [
+            6,
+            5,
+            32
+          ],
+          [
+            6,
+            5,
+            32
+          ],
+          [
+            6,
+            5,
+            32
+          ],
+          [
+            6,
+            5,
+            32
+          ]
+        ],
+        "scores": [
+          {
+            "level": 0,
+            "frames": 1,
+            "whole_errors": [
+              0
+            ],
+            "slot_errors": [
+              0
+            ]
+          },
+          {
+            "level": 0,
+            "frames": 1,
+            "whole_errors": [
+              0
+            ],
+            "slot_errors": [
+              0
+            ]
+          },
+          {
+            "level": 0,
+            "frames": 1,
+            "whole_errors": [
+              0
+            ],
+            "slot_errors": [
+              0
+            ]
+          },
+          {
+            "level": 0,
+            "frames": 1,
+            "whole_errors": [
+              0
+            ],
+            "slot_errors": [
+              0
+            ]
+          },
+          {
+            "level": 1,
+            "frames": 2,
+            "whole_errors": [
+              5,
+              1496
+            ],
+            "slot_errors": [
+              0,
+              304
+            ]
+          }
+        ]
+      },
+      {
+        "anchor": 7,
+        "planned": 15,
+        "states": 110,
+        "start": 1,
+        "end": 2,
+        "commands": [
+          [
+            6,
+            20,
+            17
+          ],
+          [
+            6,
+            20,
+            17
+          ],
+          [
+            6,
+            20,
+            17
+          ],
+          [
+            6,
+            20,
+            17
+          ],
+          [
+            6,
+            20,
+            17
+          ],
+          [
+            6,
+            20,
+            17
+          ],
+          [
+            6,
+            14,
+            26
+          ],
+          [
+            6,
+            14,
+            26
+          ],
+          [
+            6,
+            14,
+            26
+          ],
+          [
+            6,
+            14,
+            26
+          ],
+          [
+            6,
+            14,
+            26
+          ],
+          [
+            6,
+            20,
+            17
+          ],
+          [
+            6,
+            20,
+            17
+          ],
+          [
+            6,
+            20,
+            17
+          ],
+          [
+            6,
+            14,
+            26
+          ]
+        ],
+        "scores": [
+          {
+            "level": 1,
+            "frames": 1,
+            "whole_errors": [
+              0
+            ],
+            "slot_errors": [
+              0
+            ]
+          },
+          {
+            "level": 1,
+            "frames": 1,
+            "whole_errors": [
+              0
+            ],
+            "slot_errors": [
+              0
+            ]
+          },
+          {
+            "level": 1,
+            "frames": 1,
+            "whole_errors": [
+              0
+            ],
+            "slot_errors": [
+              0
+            ]
+          },
+          {
+            "level": 1,
+            "frames": 1,
+            "whole_errors": [
+              0
+            ],
+            "slot_errors": [
+              0
+            ]
+          },
+          {
+            "level": 1,
+            "frames": 1,
+            "whole_errors": [
+              0
+            ],
+            "slot_errors": [
+              0
+            ]
+          },
+          {
+            "level": 1,
+            "frames": 1,
+            "whole_errors": [
+              0
+            ],
+            "slot_errors": [
+              0
+            ]
+          },
+          {
+            "level": 1,
+            "frames": 1,
+            "whole_errors": [
+              0
+            ],
+            "slot_errors": [
+              0
+            ]
+          },
+          {
+            "level": 1,
+            "frames": 1,
+            "whole_errors": [
+              0
+            ],
+            "slot_errors": [
+              0
+            ]
+          },
+          {
+            "level": 1,
+            "frames": 1,
+            "whole_errors": [
+              0
+            ],
+            "slot_errors": [
+              0
+            ]
+          },
+          {
+            "level": 1,
+            "frames": 1,
+            "whole_errors": [
+              0
+            ],
+            "slot_errors": [
+              0
+            ]
+          },
+          {
+            "level": 1,
+            "frames": 1,
+            "whole_errors": [
+              0
+            ],
+            "slot_errors": [
+              0
+            ]
+          },
+          {
+            "level": 1,
+            "frames": 1,
+            "whole_errors": [
+              0
+            ],
+            "slot_errors": [
+              0
+            ]
+          },
+          {
+            "level": 1,
+            "frames": 1,
+            "whole_errors": [
+              0
+            ],
+            "slot_errors": [
+              0
+            ]
+          },
+          {
+            "level": 1,
+            "frames": 1,
+            "whole_errors": [
+              0
+            ],
+            "slot_errors": [
+              0
+            ]
+          },
+          {
+            "level": 2,
+            "frames": 2,
+            "whole_errors": [
+              1,
+              864
+            ],
+            "slot_errors": [
+              0,
+              167
+            ]
+          }
+        ]
+      }
+    ],
+    [
+      {
+        "anchor": 0,
+        "planned": 5,
+        "states": 6,
+        "start": 0,
+        "end": 1,
+        "commands": [
+          [
+            6,
+            5,
+            32
+          ],
+          [
+            6,
+            5,
+            32
+          ],
+          [
+            6,
+            5,
+            32
+          ],
+          [
+            6,
+            5,
+            32
+          ],
+          [
+            6,
+            5,
+            32
+          ]
+        ],
+        "scores": [
+          {
+            "level": 0,
+            "frames": 1,
+            "whole_errors": [
+              0
+            ],
+            "slot_errors": [
+              0
+            ]
+          },
+          {
+            "level": 0,
+            "frames": 1,
+            "whole_errors": [
+              0
+            ],
+            "slot_errors": [
+              0
+            ]
+          },
+          {
+            "level": 0,
+            "frames": 1,
+            "whole_errors": [
+              0
+            ],
+            "slot_errors": [
+              0
+            ]
+          },
+          {
+            "level": 0,
+            "frames": 1,
+            "whole_errors": [
+              0
+            ],
+            "slot_errors": [
+              0
+            ]
+          },
+          {
+            "level": 1,
+            "frames": 2,
+            "whole_errors": [
+              5,
+              1496
+            ],
+            "slot_errors": [
+              0,
+              304
+            ]
+          }
+        ]
+      },
+      {
+        "anchor": 7,
+        "planned": 15,
+        "states": 110,
+        "start": 1,
+        "end": 2,
+        "commands": [
+          [
+            6,
+            20,
+            17
+          ],
+          [
+            6,
+            20,
+            17
+          ],
+          [
+            6,
+            20,
+            17
+          ],
+          [
+            6,
+            20,
+            17
+          ],
+          [
+            6,
+            20,
+            17
+          ],
+          [
+            6,
+            20,
+            17
+          ],
+          [
+            6,
+            14,
+            26
+          ],
+          [
+            6,
+            14,
+            26
+          ],
+          [
+            6,
+            14,
+            26
+          ],
+          [
+            6,
+            14,
+            26
+          ],
+          [
+            6,
+            14,
+            26
+          ],
+          [
+            6,
+            20,
+            17
+          ],
+          [
+            6,
+            20,
+            17
+          ],
+          [
+            6,
+            20,
+            17
+          ],
+          [
+            6,
+            14,
+            26
+          ]
+        ],
+        "scores": [
+          {
+            "level": 1,
+            "frames": 1,
+            "whole_errors": [
+              0
+            ],
+            "slot_errors": [
+              0
+            ]
+          },
+          {
+            "level": 1,
+            "frames": 1,
+            "whole_errors": [
+              0
+            ],
+            "slot_errors": [
+              0
+            ]
+          },
+          {
+            "level": 1,
+            "frames": 1,
+            "whole_errors": [
+              0
+            ],
+            "slot_errors": [
+              0
+            ]
+          },
+          {
+            "level": 1,
+            "frames": 1,
+            "whole_errors": [
+              0
+            ],
+            "slot_errors": [
+              0
+            ]
+          },
+          {
+            "level": 1,
+            "frames": 1,
+            "whole_errors": [
+              0
+            ],
+            "slot_errors": [
+              0
+            ]
+          },
+          {
+            "level": 1,
+            "frames": 1,
+            "whole_errors": [
+              0
+            ],
+            "slot_errors": [
+              0
+            ]
+          },
+          {
+            "level": 1,
+            "frames": 1,
+            "whole_errors": [
+              0
+            ],
+            "slot_errors": [
+              0
+            ]
+          },
+          {
+            "level": 1,
+            "frames": 1,
+            "whole_errors": [
+              0
+            ],
+            "slot_errors": [
+              0
+            ]
+          },
+          {
+            "level": 1,
+            "frames": 1,
+            "whole_errors": [
+              0
+            ],
+            "slot_errors": [
+              0
+            ]
+          },
+          {
+            "level": 1,
+            "frames": 1,
+            "whole_errors": [
+              0
+            ],
+            "slot_errors": [
+              0
+            ]
+          },
+          {
+            "level": 1,
+            "frames": 1,
+            "whole_errors": [
+              0
+            ],
+            "slot_errors": [
+              0
+            ]
+          },
+          {
+            "level": 1,
+            "frames": 1,
+            "whole_errors": [
+              0
+            ],
+            "slot_errors": [
+              0
+            ]
+          },
+          {
+            "level": 1,
+            "frames": 1,
+            "whole_errors": [
+              0
+            ],
+            "slot_errors": [
+              0
+            ]
+          },
+          {
+            "level": 1,
+            "frames": 1,
+            "whole_errors": [
+              0
+            ],
+            "slot_errors": [
+              0
+            ]
+          },
+          {
+            "level": 2,
+            "frames": 2,
+            "whole_errors": [
+              1,
+              864
+            ],
+            "slot_errors": [
+              0,
+              167
+            ]
+          }
+        ]
+      }
+    ],
+    [
+      {
+        "anchor": 0,
+        "planned": 5,
+        "states": 6,
+        "start": 0,
+        "end": 1,
+        "commands": [
+          [
+            6,
+            5,
+            32
+          ],
+          [
+            6,
+            5,
+            32
+          ],
+          [
+            6,
+            5,
+            32
+          ],
+          [
+            6,
+            5,
+            32
+          ],
+          [
+            6,
+            5,
+            32
+          ]
+        ],
+        "scores": [
+          {
+            "level": 0,
+            "frames": 1,
+            "whole_errors": [
+              0
+            ],
+            "slot_errors": [
+              0
+            ]
+          },
+          {
+            "level": 0,
+            "frames": 1,
+            "whole_errors": [
+              0
+            ],
+            "slot_errors": [
+              0
+            ]
+          },
+          {
+            "level": 0,
+            "frames": 1,
+            "whole_errors": [
+              0
+            ],
+            "slot_errors": [
+              0
+            ]
+          },
+          {
+            "level": 0,
+            "frames": 1,
+            "whole_errors": [
+              0
+            ],
+            "slot_errors": [
+              0
+            ]
+          },
+          {
+            "level": 1,
+            "frames": 2,
+            "whole_errors": [
+              5,
+              1496
+            ],
+            "slot_errors": [
+              0,
+              304
+            ]
+          }
+        ]
+      },
+      {
+        "anchor": 7,
+        "planned": 15,
+        "states": 110,
+        "start": 1,
+        "end": 2,
+        "commands": [
+          [
+            6,
+            20,
+            17
+          ],
+          [
+            6,
+            20,
+            17
+          ],
+          [
+            6,
+            20,
+            17
+          ],
+          [
+            6,
+            20,
+            17
+          ],
+          [
+            6,
+            20,
+            17
+          ],
+          [
+            6,
+            20,
+            17
+          ],
+          [
+            6,
+            14,
+            26
+          ],
+          [
+            6,
+            14,
+            26
+          ],
+          [
+            6,
+            14,
+            26
+          ],
+          [
+            6,
+            14,
+            26
+          ],
+          [
+            6,
+            14,
+            26
+          ],
+          [
+            6,
+            20,
+            17
+          ],
+          [
+            6,
+            20,
+            17
+          ],
+          [
+            6,
+            20,
+            17
+          ],
+          [
+            6,
+            14,
+            26
+          ]
+        ],
+        "scores": [
+          {
+            "level": 1,
+            "frames": 1,
+            "whole_errors": [
+              0
+            ],
+            "slot_errors": [
+              0
+            ]
+          },
+          {
+            "level": 1,
+            "frames": 1,
+            "whole_errors": [
+              0
+            ],
+            "slot_errors": [
+              0
+            ]
+          },
+          {
+            "level": 1,
+            "frames": 1,
+            "whole_errors": [
+              0
+            ],
+            "slot_errors": [
+              0
+            ]
+          },
+          {
+            "level": 1,
+            "frames": 1,
+            "whole_errors": [
+              0
+            ],
+            "slot_errors": [
+              0
+            ]
+          },
+          {
+            "level": 1,
+            "frames": 1,
+            "whole_errors": [
+              0
+            ],
+            "slot_errors": [
+              0
+            ]
+          },
+          {
+            "level": 1,
+            "frames": 1,
+            "whole_errors": [
+              0
+            ],
+            "slot_errors": [
+              0
+            ]
+          },
+          {
+            "level": 1,
+            "frames": 1,
+            "whole_errors": [
+              0
+            ],
+            "slot_errors": [
+              0
+            ]
+          },
+          {
+            "level": 1,
+            "frames": 1,
+            "whole_errors": [
+              0
+            ],
+            "slot_errors": [
+              0
+            ]
+          },
+          {
+            "level": 1,
+            "frames": 1,
+            "whole_errors": [
+              0
+            ],
+            "slot_errors": [
+              0
+            ]
+          },
+          {
+            "level": 1,
+            "frames": 1,
+            "whole_errors": [
+              0
+            ],
+            "slot_errors": [
+              0
+            ]
+          },
+          {
+            "level": 1,
+            "frames": 1,
+            "whole_errors": [
+              0
+            ],
+            "slot_errors": [
+              0
+            ]
+          },
+          {
+            "level": 1,
+            "frames": 1,
+            "whole_errors": [
+              0
+            ],
+            "slot_errors": [
+              0
+            ]
+          },
+          {
+            "level": 1,
+            "frames": 1,
+            "whole_errors": [
+              0
+            ],
+            "slot_errors": [
+              0
+            ]
+          },
+          {
+            "level": 1,
+            "frames": 1,
+            "whole_errors": [
+              0
+            ],
+            "slot_errors": [
+              0
+            ]
+          },
+          {
+            "level": 2,
+            "frames": 2,
+            "whole_errors": [
+              1,
+              864
+            ],
+            "slot_errors": [
+              0,
+              167
+            ]
+          }
+        ]
+      }
+    ]
+  ]
+}

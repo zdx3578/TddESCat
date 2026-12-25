@@ -1,0 +1,578 @@
+[
+  {
+    "control": {
+      "consistent": 48,
+      "achieving": 24,
+      "shortest_geometry": 720,
+      "minimum_count": 1,
+      "achieving_at_minimum": 1
+    },
+    "matches_independently": true,
+    "cycles": [
+      [
+        [
+          12,
+          19
+        ],
+        [
+          12,
+          25
+        ],
+        [
+          12,
+          31
+        ],
+        [
+          12,
+          37
+        ],
+        [
+          12,
+          43
+        ],
+        [
+          18,
+          43
+        ],
+        [
+          24,
+          43
+        ],
+        [
+          30,
+          43
+        ],
+        [
+          36,
+          43
+        ],
+        [
+          42,
+          43
+        ],
+        [
+          48,
+          43
+        ],
+        [
+          48,
+          37
+        ],
+        [
+          48,
+          31
+        ],
+        [
+          48,
+          25
+        ],
+        [
+          48,
+          19
+        ],
+        [
+          42,
+          19
+        ],
+        [
+          36,
+          19
+        ],
+        [
+          30,
+          19
+        ],
+        [
+          24,
+          19
+        ],
+        [
+          18,
+          19
+        ]
+      ]
+    ],
+    "learned_through": 4,
+    "command": [
+      6,
+      5,
+      32
+    ],
+    "conditional_on_sites": 20,
+    "counts": [
+      {
+        "events": 1,
+        "forced": 1,
+        "choices": 1990656
+      },
+      {
+        "events": 2,
+        "forced": 11,
+        "choices": 48
+      }
+    ],
+    "ambiguous": [
+      {
+        "sources": [
+          [
+            12,
+            19
+          ],
+          [
+            12,
+            43
+          ]
+        ],
+        "destinations": [
+          [
+            12,
+            25
+          ],
+          [
+            18,
+            43
+          ]
+        ]
+      },
+      {
+        "sources": [
+          [
+            12,
+            31
+          ],
+          [
+            42,
+            43
+          ]
+        ],
+        "destinations": [
+          [
+            12,
+            37
+          ],
+          [
+            48,
+            43
+          ]
+        ]
+      },
+      {
+        "sources": [
+          [
+            12,
+            37
+          ],
+          [
+            48,
+            19
+          ],
+          [
+            48,
+            43
+          ]
+        ],
+        "destinations": [
+          [
+            12,
+            43
+          ],
+          [
+            42,
+            19
+          ],
+          [
+            48,
+            37
+          ]
+        ]
+      },
+      {
+        "sources": [
+          [
+            24,
+            19
+          ],
+          [
+            36,
+            43
+          ]
+        ],
+        "destinations": [
+          [
+            18,
+            19
+          ],
+          [
+            42,
+            43
+          ]
+        ]
+      }
+    ]
+  },
+  {
+    "matches_independently": true,
+    "cycles": [
+      [
+        [
+          17,
+          26
+        ],
+        [
+          44,
+          26
+        ],
+        [
+          41,
+          26
+        ],
+        [
+          38,
+          26
+        ],
+        [
+          35,
+          26
+        ],
+        [
+          32,
+          26
+        ],
+        [
+          29,
+          26
+        ],
+        [
+          26,
+          26
+        ],
+        [
+          23,
+          26
+        ],
+        [
+          20,
+          26
+        ]
+      ]
+    ],
+    "learned_through": 36,
+    "command": [
+      6,
+      14,
+      26
+    ],
+    "conditional_on_sites": 10,
+    "counts": [
+      {
+        "events": 1,
+        "forced": 1,
+        "choices": 48
+      },
+      {
+        "events": 2,
+        "forced": 10,
+        "choices": 1
+      },
+      {
+        "events": 3,
+        "forced": 10,
+        "choices": 1
+      },
+      {
+        "events": 4,
+        "forced": 10,
+        "choices": 1
+      },
+      {
+        "events": 5,
+        "forced": 10,
+        "choices": 1
+      },
+      {
+        "events": 6,
+        "forced": 10,
+        "choices": 1
+      },
+      {
+        "events": 7,
+        "forced": 10,
+        "choices": 1
+      },
+      {
+        "events": 8,
+        "forced": 10,
+        "choices": 1
+      },
+      {
+        "events": 9,
+        "forced": 10,
+        "choices": 1
+      },
+      {
+        "events": 10,
+        "forced": 10,
+        "choices": 1
+      },
+      {
+        "events": 11,
+        "forced": 10,
+        "choices": 1
+      }
+    ],
+    "ambiguous": []
+  },
+  {
+    "matches_independently": true,
+    "cycles": [
+      [
+        [
+          17,
+          35
+        ],
+        [
+          44,
+          35
+        ],
+        [
+          41,
+          35
+        ],
+        [
+          38,
+          35
+        ],
+        [
+          35,
+          35
+        ],
+        [
+          32,
+          35
+        ],
+        [
+          29,
+          35
+        ],
+        [
+          26,
+          35
+        ],
+        [
+          23,
+          35
+        ],
+        [
+          20,
+          35
+        ]
+      ]
+    ],
+    "learned_through": 36,
+    "command": [
+      6,
+      14,
+      35
+    ],
+    "conditional_on_sites": 10,
+    "counts": [
+      {
+        "events": 1,
+        "forced": 2,
+        "choices": 72
+      },
+      {
+        "events": 2,
+        "forced": 10,
+        "choices": 1
+      },
+      {
+        "events": 3,
+        "forced": 10,
+        "choices": 1
+      },
+      {
+        "events": 4,
+        "forced": 10,
+        "choices": 1
+      },
+      {
+        "events": 5,
+        "forced": 10,
+        "choices": 1
+      },
+      {
+        "events": 6,
+        "forced": 10,
+        "choices": 1
+      },
+      {
+        "events": 7,
+        "forced": 10,
+        "choices": 1
+      },
+      {
+        "events": 8,
+        "forced": 10,
+        "choices": 1
+      },
+      {
+        "events": 9,
+        "forced": 10,
+        "choices": 1
+      },
+      {
+        "events": 10,
+        "forced": 10,
+        "choices": 1
+      },
+      {
+        "events": 11,
+        "forced": 10,
+        "choices": 1
+      }
+    ],
+    "ambiguous": []
+  },
+  {
+    "matches_independently": true,
+    "cycles": [
+      [
+        [
+          23,
+          17
+        ],
+        [
+          23,
+          20
+        ],
+        [
+          23,
+          23
+        ],
+        [
+          23,
+          26
+        ],
+        [
+          23,
+          29
+        ],
+        [
+          23,
+          32
+        ],
+        [
+          23,
+          35
+        ],
+        [
+          23,
+          38
+        ],
+        [
+          23,
+          41
+        ],
+        [
+          23,
+          44
+        ],
+        [
+          26,
+          44
+        ],
+        [
+          29,
+          44
+        ],
+        [
+          32,
+          44
+        ],
+        [
+          35,
+          44
+        ],
+        [
+          35,
+          41
+        ],
+        [
+          35,
+          38
+        ],
+        [
+          35,
+          35
+        ],
+        [
+          35,
+          32
+        ],
+        [
+          35,
+          29
+        ],
+        [
+          35,
+          26
+        ],
+        [
+          35,
+          23
+        ],
+        [
+          35,
+          20
+        ],
+        [
+          35,
+          17
+        ],
+        [
+          32,
+          17
+        ],
+        [
+          29,
+          17
+        ],
+        [
+          26,
+          17
+        ]
+      ]
+    ],
+    "learned_through": 36,
+    "command": [
+      6,
+      20,
+      17
+    ],
+    "conditional_on_sites": 26,
+    "counts": [
+      {
+        "events": 1,
+        "forced": 0,
+        "choices": 11943936000
+      },
+      {
+        "events": 2,
+        "forced": 15,
+        "choices": 96
+      },
+      {
+        "events": 3,
+        "forced": 24,
+        "choices": 2
+      },
+      {
+        "events": 4,
+        "forced": 26,
+        "choices": 1
+      }
+    ],
+    "ambiguous": []
+  }
+]

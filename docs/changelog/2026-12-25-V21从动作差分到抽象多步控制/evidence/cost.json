@@ -1,0 +1,60 @@
+{
+  "anchor": 36,
+  "positions": 42,
+  "tracked": 2,
+  "full": {
+    "path": [
+      2,
+      2,
+      0,
+      0,
+      0,
+      0,
+      0,
+      2,
+      2,
+      2,
+      0
+    ],
+    "depth": 11,
+    "discovered": 173715,
+    "expanded": 66461,
+    "generated": 199383
+  },
+  "projected": {
+    "path": [
+      2,
+      2,
+      0,
+      0,
+      0,
+      0,
+      0,
+      2,
+      2,
+      2,
+      0
+    ],
+    "depth": 11,
+    "discovered": 106,
+    "expanded": 76,
+    "generated": 228
+  },
+  "changes": [
+    81,
+    81,
+    81,
+    81,
+    81,
+    81,
+    81,
+    81,
+    81,
+    81,
+    81,
+    82,
+    81
+  ],
+  "changed_sum": 1054,
+  "endpoint_changes": 102
+}
