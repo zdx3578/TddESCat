@@ -279,9 +279,12 @@ class InventionAudit:
         self.reader = None
         self.reset()
 
-    def reset(self):
+    def reset(self, *, anchor=None, group=None):
         self.history = []
-        self.groups = {}
+        # A boundary ends the old learning suffix. Its returned frame is
+        # still the predecessor of the next action. Preserve that one
+        # receipt's confirmation origin, never any earlier teaching rows.
+        self.groups = {anchor: group} if anchor is not None and group is not None else {}
         self.live = {}
         self.admitted = {}
 
@@ -563,7 +566,7 @@ class InventionAudit:
         if read_version:
             self.reader.verify(generation["read_generation"], [r[1] for r in rows], self.groups, routes)
 
-    def verify(self, session, decision, check, event, previous, response):
+    def verify(self, session, decision, check, event, previous, response, *, confirmed_groups=None):
         key = "effect_invention"
         version = session.get(key + "_version", 0)
         transport_version = session.get("effect_transport_version", 0)
@@ -613,13 +616,20 @@ class InventionAudit:
         if frozen:
             require(generation is None, "Frozen run trained a phase program")
             return
+        ref = event["event_id"]
+        confirmation = check.get("repeat_confirmation") or {}
+        group = confirmation.get("group")
+        if session.get("confirmation_source_version") == 2:
+            require(confirmation.get("origin", group) == group and
+                    (confirmed_groups is None or ref in confirmed_groups and confirmed_groups[ref] == group),
+                    "Phase generation used another confirmation origin")
         if not continuous_history(event, prior, response):
             expected = [dict(definition=d, status="boundary") for d in sorted(self.live)]
             require(generation == dict(decisions=expected, paths=[], accepted=[], missing=[]),
                     "Carried a generated phase program beyond its boundary")
-            self.reset()
+            self.reset(anchor=ref, group=group)
             return
-        self.groups[event["event_id"]] = (check.get("repeat_confirmation") or {}).get("group")
+        self.groups[ref] = group
         expected = self.graduate(event, observed["parts"], frame, frames)
         require(generation["decisions"] == expected, "Unpaid or overlapping admission")
         self.history.append((command, dict(before=event["before_ref"], event=event["event_id"]), frame, frames))

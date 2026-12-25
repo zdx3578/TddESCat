@@ -14099,7 +14099,8 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
             check_protocol(closure_session, decision, raw_dispatch)
             receipt_dimensions.verify(closure_session, decision, check, event, prior, response)
             action_effect_tasks.verify(closure_session, decision, check, event, previous, response)
-            effect_invention.verify(closure_session, decision, check, event, previous, response)
+            effect_invention.verify(closure_session, decision, check, event, previous, response,
+                                    confirmed_groups=control_groups)
             member_observer.verify(event, decision.get("member_observer"), control_groups.get(event["before_ref"]),
                                    previous[0])
             response_operator.verify(closure_session, decision, check, event, prior, response, groups=control_groups)
