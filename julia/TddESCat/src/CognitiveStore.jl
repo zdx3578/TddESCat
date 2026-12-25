@@ -394,6 +394,17 @@ function restore_scalar_answers(entry,unpack)
     return answers
 end
 
+# A scalar tuple has one slot and cannot point at a mutable owner. A vector
+# of them can still change in place. Check every old edge in order before
+# using it as the encoding of the current vector, including repeated edges.
+function same_scalar_edges(rows::Vector{T},edges::Vector{Int},owners::Vector{Any}) where T<:CognitiveScalarFields
+    isconcretetype(T) && length(rows)==length(edges) || return false
+    @inbounds for i in eachindex(rows)
+        rows[i]===owners[edges[i]] || return false
+    end
+    true
+end
+
 Base.@nospecializeinfer function pack_cognition(@nospecialize(value);store=nothing,epoch=nothing,stable_owners=nothing,
                                              dispatch_forecasts=nothing,
                                              full_walk=false,canonical_claim_index=nothing)
@@ -483,6 +494,13 @@ Base.@nospecializeinfer function pack_cognition(@nospecialize(value);store=nothi
             # copy. Identity alone would miss an in-place edit or a resize.
             if !full_walk && x isa Union{Vector{Int},Vector{String}} && !isnothing(nodes[slot]) &&
                     isempty(epoch.edges[slot]) && isequal(x,nodes[slot][4])
+                unchanged_vectors[]+=1
+                return Any["ref",slot]
+            end
+            if !full_walk && x isa Vector{<:CognitiveScalarFields} && !isnothing(nodes[slot]) &&
+                    same_scalar_edges(x,epoch.edges[slot],epoch.by_slot)
+                union!(reused,epoch.edges[slot])
+                sealed[]+=length(x)
                 unchanged_vectors[]+=1
                 return Any["ref",slot]
             end
