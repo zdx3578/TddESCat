@@ -1,7 +1,7 @@
 # Public trial history is the durable log. The local index is a derived view,
 # never checkpointed or shared across runs. A restart rebuilds it from the exact
 # predecessor chain, before any action/color/component training projection.
-const COMMON_ACTION_VERSION=41
+const COMMON_ACTION_VERSION=42
 
 function adjacent_trial_continuous(trial)
     sample=trial.sample
@@ -117,10 +117,11 @@ function adjacent_settlement(frozen,entry,resulting,pattern,boundary)
         progress=(entry.observation.levels_completed,resulting.observation.levels_completed))
     AdjacentEffects.replay(concrete;visit=(k,image)->image==frames[k] || error("lost public window"))
     evidence=AdjacentEffects.pattern_counts(concrete)
+    ordered=AdjacentEffects.settle_ordered(frozen.generation.ordered,prior,frames,concrete)
     motion=AdjacentEffects.settle_motion(get(frozen,:common,nothing),prior,frames)
     control=CommonControl.settle(get(frozen,:control,nothing),concrete,frames)
     if boundary.history!=:continuous
-        return (;status=String(boundary.history),counts,frozen.adopted,target_hit=nothing,evidence,motion,control)
+        return (;status=String(boundary.history),counts,frozen.adopted,target_hit=nothing,evidence,motion,control,ordered)
     end
     change=adjacent_from_receipt(pattern,command,prior,last(resulting.observation.frames))
     earlier=prior
@@ -133,5 +134,5 @@ function adjacent_settlement(frozen,entry,resulting,pattern,boundary)
     actual=Set(change.endpoint)
     target_hit=frozen.adopted && !isempty(frozen.route.target) &&
         all(row->Base.tail(row) in actual,frozen.route.target)
-    (;status="settled",counts,score...,frozen.adopted,target_hit,evidence,motion,control)
+    (;status="settled",counts,score...,frozen.adopted,target_hit,evidence,motion,control,ordered)
 end

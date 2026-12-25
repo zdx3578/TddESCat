@@ -77,7 +77,7 @@ function log_programs(io,name,step,payload,development=())
     flush(io)
 end
 function drive(solve,location,overlap,programs,output;
-        prepare=identity,commit=nothing,development=())
+        prepare=identity,commit=nothing,settle=nothing,development=())
     memory=Effects.Memory(;solve)
     state=Effects.GeneratedEffects()
     frame=nothing
@@ -138,6 +138,9 @@ function drive(solve,location,overlap,programs,output;
                 pattern=Effects.action_frame_diff(string(number),before,command,frame,frames;
                             boundary,menu,progress=(level,current))
                 Effects.replay(pattern;visit=(index,image)->image==frames[index] || error("reconstruction"))==last(frames) || error("endpoint")
+                if !isnothing(settle) && !isnothing(payload)
+                    settle(name,number,payload,pattern,frames)
+                end
                 receipts+=1
                 windows+=count(delta->delta isa Vector{Effects.Edit},pattern.windows)
                 endpoints+=!isnothing(pattern.endpoint)
@@ -165,11 +168,47 @@ function drive(solve,location,overlap,programs,output;
     write(joinpath(output,"member-cap.txt"),"elapsed_ns "*string(elapsed)*"\n")
     write(joinpath(output,"rebuild.tsv"),"receipts\tendpoints\twindows\tanchors\n"*join((receipts,endpoints,windows,anchors),'\t')*"\n")
 end
+function log_order(io,name,step,command,frame,payload)
+    q=payload.generated.trace.ordered
+    known=Set(payload.generated.prediction.reads)
+    all(s->s in known && parse(Int,s)<step,Iterators.flatten((q.sources,q.counterexamples))) ||
+        error("future phase source")
+    q.version==1 || error("unsupported ordered program")
+    phase(w)=isempty(w) ? "." : join((join(e,',') for e in w),' ')
+    data=isempty(q.windows) ? "-" : join(phase.(q.windows),'|')
+    println(io,join((name,step,q.version,q.status,q.unknown,something(q.count,0),
+                     join(q.sources,','),join(q.counterexamples,','),data),'\t'))
+    flush(io)
+end
+
+function log_order_score(io,name,step,payload,pattern,frames)
+    q=payload.generated.trace.ordered
+    score=Effects.settle_ordered(q,pattern.initial,frames,pattern)
+    value(v)=isnothing(v) ? "-" : v isa Tuple ? join(v,',') : v
+    println(io,join((name,step,(string(k,'=',value(v)) for (k,v) in pairs(score))...),'\t'))
+    flush(io)
+end
+
+function replay_orders(solve,location,overlap,programs,output)
+    open(joinpath(output,"ordered.tsv"),"w") do orders
+        println(orders,"capture\tstep\tversion\tstatus\tunknown\tcount\tsources\tcounterexamples\twindows")
+        open(joinpath(output,"order-scores.tsv"),"w") do scores
+            commit=(args...)->log_order(orders,args...)
+            settle=(args...)->log_order_score(scores,args...)
+            drive(solve,location,overlap,programs,output;commit,settle)
+        end
+    end
+end
+
 function main()
     source,experiment,gap,root,output=ARGS
     with_native_solver(gap,root,output;dispatch=true) do solve,location,overlap
         open(joinpath(output,"programs.tsv"),"w") do programs
-            drive(solve,location,overlap,programs,output)
+            if isdefined(Effects,:settle_ordered)
+                replay_orders(solve,location,overlap,programs,output)
+            else
+                drive(solve,location,overlap,programs,output)
+            end
         end
     end
 end

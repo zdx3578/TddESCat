@@ -490,7 +490,8 @@ def check_heading(programs, available, before, command, final):
                 continue
             require(result.get((i, j), before[j, i]) == expected[j, i], "inconsistent heading output")
 
-def check_generation(ticket, before, command, *, history=None, clock_history=None):
+def check_generation(ticket, before, command, *, history=None, clock_history=None,
+                     order_history=None, phase_predictions=None):
     forecast = ticket["forecast"]
     trace = ticket["generation"]
     available = set(ticket["reads"])
@@ -532,6 +533,13 @@ def check_generation(ticket, before, command, *, history=None, clock_history=Non
         return writes
 
     final = domain([e for e in forecast["edits"] if e[0] == 0])
+    if ticket.get("version", 0) >= 42:
+        from scripts.v21_ordered import check_order
+        require("ordered" in trace, "missing ordered commitment")
+        result = check_order(trace["ordered"], before, final, forecast["expects_empty"],
+                             available, command, order_history)
+        if phase_predictions is not None:
+            phase_predictions.extend(result)
     if ticket.get("version", 0) >= 34:
         require("transfer" in programs, "missing common transfer trace")
     if programs.get("transfer") is not None:
@@ -852,6 +860,7 @@ def audit(public, *, partial=False, on_receipt=None):
     prior = active = None
     history = {}
     clock_history = {}
+    order_history = {}
     seen = set()
     plans = {}
     totals = Counter()
@@ -865,7 +874,7 @@ def audit(public, *, partial=False, on_receipt=None):
     peak = 0
     session = json.loads((public/"learning/session.json").read_bytes())
     version = session.get("common_action_version")
-    require(version in range(2, 42), "not a common control run")
+    require(version in range(2, 43), "not a common control run")
     for path in ordered_event_paths(public):
         event = json.loads(path.read_bytes())
         key = event["event_id"]
@@ -874,6 +883,7 @@ def audit(public, *, partial=False, on_receipt=None):
         command = binding(event["action"])
         if prior is not None and prior["levels_completed"] != data["levels_completed"] and not command[0]:
             clock_history.clear()
+            order_history.clear()
         if not command[0]:
             if on_receipt is not None:
                 on_receipt(event, None, None, prior, data)
@@ -928,10 +938,25 @@ def audit(public, *, partial=False, on_receipt=None):
         require(ticket["before"] == event["before_ref"] and set(ticket["reads"]) <= seen, "future dependency")
         verify_selection(decision, event)
         before = image(prior["frame"][-1])
+        predictions = []
         if version >= 7:
-            totals.update(check_generation(ticket, before, command, history=history, clock_history=clock_history))
+            totals.update(check_generation(ticket, before, command, history=history, clock_history=clock_history,
+                                           order_history=order_history, phase_predictions=predictions))
         frames = list(map(image, data["frame"]))
         boundary = classify(prior, event, data)
+        if version >= 42:
+            from scripts.v21_ordered import settle_order
+            issued = ticket["generation"]["ordered"]
+            score = settle_order(issued, before, predictions, frames, boundary == "continuous")
+            require(settled.get("ordered") == score, "ordered differences disagree with receipt")
+            if boundary == "continuous":
+                totals["ordered_windows"] += score["actual"]
+                totals["ordered_known"] += int(score["status"] == "scored")
+                totals["ordered_exact"] += int(score.get("exact", False))
+                totals["ordered_matching"] += score.get("matched", 0)
+                order_history[key] = (command, before, frames)
+            elif prior["levels_completed"] != data["levels_completed"]:
+                order_history.clear()
         evidence = settled["evidence"]
         require(evidence["event"] == key and boundary == evidence["boundary"]
                 and evidence["progress"] == [prior["levels_completed"], data["levels_completed"]], "wrong boundary")
