@@ -1,0 +1,11 @@
+INFO:arc_agi.scorecard:Initialized ScorecardManager with idle_for=0:15:00 and max_open_for=3 days, 0:00:00
+arrivals 40 {'sessions': 40, 'resets': 40, 'verified_prefix_receipts': 310, 'test_actions': 584, 'prefix_actions': 270}
+arrivals 80 {'sessions': 80, 'resets': 80, 'verified_prefix_receipts': 1529, 'test_actions': 1058, 'prefix_actions': 1449}
+complete arrivals {'sessions': 96, 'resets': 96, 'verified_prefix_receipts': 2121, 'test_actions': 1238, 'prefix_actions': 2025}
+held 40 {'sessions': 40, 'resets': 40, 'verified_prefix_receipts': 320, 'prefix_actions': 280, 'test_actions': 836}
+held 80 {'sessions': 80, 'resets': 80, 'verified_prefix_receipts': 640, 'prefix_actions': 560, 'test_actions': 1616}
+held 120 {'sessions': 120, 'resets': 120, 'verified_prefix_receipts': 960, 'prefix_actions': 840, 'test_actions': 2464}
+held 160 {'sessions': 160, 'resets': 160, 'verified_prefix_receipts': 1280, 'prefix_actions': 1120, 'test_actions': 3331}
+held 200 {'sessions': 200, 'resets': 200, 'verified_prefix_receipts': 1600, 'prefix_actions': 1400, 'test_actions': 4018}
+held 240 {'sessions': 240, 'resets': 240, 'verified_prefix_receipts': 1920, 'prefix_actions': 1680, 'test_actions': 4851}
+complete held {'sessions': 240, 'resets': 240, 'verified_prefix_receipts': 1920, 'prefix_actions': 1680, 'test_actions': 4851}

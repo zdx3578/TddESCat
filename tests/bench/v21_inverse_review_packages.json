@@ -1,0 +1,60 @@
+{
+  "assets": [
+    {
+      "name": "CAP-2026.12-24.tar.gz",
+      "release": "CAP-2026.12-24",
+      "url": "https://github.com/homalg-project/CAP_project/releases/download/CAP-2026.12-24/CAP-2026.12-24.tar.gz",
+      "sha256": "e4cebae09c0518afe83f0164cb6b277af089e1749966ddbba6824044e7789d69",
+      "bytes": 1648490
+    },
+    {
+      "name": "CartesianCategories-2026.12-06.tar.gz",
+      "release": "CartesianCategories-2026.12-06",
+      "url": "https://github.com/homalg-project/CAP_project/releases/download/CartesianCategories-2026.12-06/CartesianCategories-2026.12-06.tar.gz",
+      "sha256": "34487d9308d668183f4580a7d37254515b0dee49fb6d34f9f6bc434771de6779",
+      "bytes": 704405
+    },
+    {
+      "name": "FinSetsForCAP-2026.12-05.tar.gz",
+      "release": "FinSetsForCAP-2026.12-05",
+      "url": "https://github.com/homalg-project/CAP_project/releases/download/FinSetsForCAP-2026.12-05/FinSetsForCAP-2026.12-05.tar.gz",
+      "sha256": "d922b27a0e7e7de98de22463d58e13484e1895ee0d39bf2e2ab56715abdb85a3",
+      "bytes": 496700
+    },
+    {
+      "name": "MonoidalCategories-2026.12-02.tar.gz",
+      "release": "MonoidalCategories-2026.12-02",
+      "url": "https://github.com/homalg-project/CAP_project/releases/download/MonoidalCategories-2026.12-02/MonoidalCategories-2026.12-02.tar.gz",
+      "sha256": "65f03c3219c41f24302e481e857c8327a01585dcfc8d4d56cd08198cd9b5de5d",
+      "bytes": 829176
+    },
+    {
+      "name": "ToolsForHomalg-2026.12-02.tar.gz",
+      "release": "ToolsForHomalg-2026.12-02",
+      "url": "https://github.com/homalg-project/homalg_project/releases/download/ToolsForHomalg-2026.12-02/ToolsForHomalg-2026.12-02.tar.gz",
+      "sha256": "dd7d3a85b658066e19f55906e63e445c0c8f495346cbcab800af4748516063c6",
+      "bytes": 335471
+    },
+    {
+      "name": "Toposes-2026.12-03.tar.gz",
+      "release": "Toposes-2026.12-03",
+      "url": "https://github.com/homalg-project/CAP_project/releases/download/Toposes-2026.12-03/Toposes-2026.12-03.tar.gz",
+      "sha256": "7ab1f384105fbc7443de147e11bf949767451de6ea02b63b89ba0b423d2ee0d5",
+      "bytes": 412667
+    },
+    {
+      "name": "gap-4.16.1-core.tar.gz",
+      "release": "v4.16.1",
+      "url": "https://github.com/gap-system/gap/releases/download/v4.16.1/gap-4.16.1-core.tar.gz",
+      "sha256": "b4433a540a2f746d14b1645a0e95b3d499afb180aa421ebfd62b427f2b0cf74f",
+      "bytes": 39077885
+    },
+    {
+      "name": "packages-required-v4.16.1.tar.gz",
+      "release": "v4.16.1",
+      "url": "https://github.com/gap-system/gap/releases/download/v4.16.1/packages-required-v4.16.1.tar.gz",
+      "sha256": "fb9350f66ec4febf09858f5475abe31dd91a97e827477e1da9eb393d07f311a8",
+      "bytes": 101823003
+    }
+  ]
+}
