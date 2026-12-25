@@ -74,31 +74,50 @@ function rebind_ratio(a,b,c,d,e)
     nothing
 end
 
+# Resolve the visible output on the full fiber of contributors.
+# An unknown order below a known covering member does not affect the
+# colour of the result. Equal colours alone never witness an identity.
 function rebind_nodes(nodes,ratios,pose,above;observe=nothing)
     a,b,swap=pose
     points=RebindPoint[rebind_between(a,b,r) for r in ratios]
     dots=Dict{RebindPoint,UInt8}()
     owner=Dict{RebindPoint,Int}()
     unknown=Set{RebindPoint}()
+    layers=Dict{RebindPoint,Vector{Tuple{Int,UInt8}}}()
     for (i,(x,y)) in pairs(points)
         node=nodes[swap && i<=2 ? 3-i : i]
         for (dx,dy,v) in node.stamp
             p=(x+dx,y+dy)
-            if haskey(dots,p) && v!=dots[p]
-                j=owner[p]
-                if !isnothing(observe) && checkbounds(Bool,observe,p[2]+1,p[1]+1)
-                    value=observe[p[2]+1,p[1]+1]
-                    value==v && (above[i,j]=true)
-                    value==dots[p] && (above[j,i]=true)
+            if haskey(dots,p)
+                group=get!(layers,p) do
+                    Tuple{Int,UInt8}[(owner[p],dots[p])]
                 end
-                if above[i,j]==above[j,i]
-                    push!(unknown,p)
-                elseif above[j,i]
-                    continue
-                end
+                push!(group,(i,v))
             end
             dots[p]=v
             owner[p]=i
+        end
+    end
+    if !isnothing(observe)
+        for ((x,y),group) in layers
+            checkbounds(Bool,observe,y+1,x+1) || continue
+            value=observe[y+1,x+1]
+            visible=[i for (i,v) in group if value==v]
+            length(visible)==1 || continue
+            for (j,v) in group
+                v!=value && (above[only(visible),j]=true)
+            end
+        end
+    end
+    for (p,group) in layers
+        maxima=filter(group) do (i,_)
+            !any(above[j,i] && !above[i,j] for (j,_) in group)
+        end
+        if isempty(maxima) || any(r->last(r)!=last(first(maxima)),maxima)
+            push!(unknown,p)
+        else
+            dots[p]=last(first(maxima))
+            owner[p]=length(maxima)==1 ? first(only(maxima)) : 0
         end
     end
     (;points,dots,owner,unknown)
