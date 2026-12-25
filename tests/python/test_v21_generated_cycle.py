@@ -265,3 +265,26 @@ class GeneratedMembership(unittest.TestCase):
                 check_orient(dict(programs, orient=dict(proof, **change)), *args, edits)
         with self.assertRaises(ValueError):
             check_orient(programs, *args, set())
+
+    def test_coupled_member_motion_and_overlap(self):
+        import numpy as np
+        from tests.bench.v21_common_online import check_pair
+        before = np.array([[0]*6, [2, 2, 0, 7, 7, 0]])
+        proof = dict(origins=[[0, 1], [3, 1]], before=[[0, 1], [3, 1]], positions=[[1, 1], [2, 1]],
+                     direction=[-1, 1, False], shift=[[1, 0], [-1, 0]], support=["a", "b"],
+                     source="b", forms=[[[0, 0, v], [1, 0, v]] for v in (2, 7)], mode="step",
+                     layers=[[i, 1, 0, v] for i, v in enumerate([0, 2, 7, 7, 0])], pause=None)
+        programs = dict(pair=proof, sweeps=[dict(axis=[0, 0, 1, 0, 6, 1, 3])])
+        args = [{"a", "b", "c"}, before, [4, -1, -1]]
+        edits = {(0, 1, 2, 0), (2, 1, 0, 7), (4, 1, 7, 0)}
+        check_pair(programs, *args, edits)
+        for bad in (dict(source="c"), dict(direction=[1, 1, False]), dict(layers=proof["layers"][:-1]),
+                    dict(shift=[[1, 0], [1, 0]]), dict(positions=[[1, 1], [3, 1]]),
+                    dict(pause="c"), dict(layers=proof["layers"][1:] + [[0, 1, 0, 6]])):
+            with self.assertRaises(ValueError):
+                check_pair(dict(programs, pair=dict(proof, **bad)), *args, edits)
+        with self.assertRaises(ValueError):
+            check_pair(programs, *args, set())
+        stop = dict(proof, mode="held", pause="c", positions=[[-1, 1], [4, 1]], shift=[[-1, 0], [1, 0]],
+                    layers=[[i, 1, 0, v] for i, v in enumerate(before[1]) if v])
+        check_pair(dict(programs, pair=stop), *args, set())

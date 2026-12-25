@@ -180,6 +180,58 @@ def check_contact(programs, available, before, command, final):
                         for i in range(u, u+w) for j in range(v, v+h)), "missing contact member")
 
 
+def check_pair(programs, available, before, command, final):
+    proof = programs["pair"]
+    support = set(proof["support"])
+    require(command[0] in range(1, 6) and proof["source"] in support and support <= available
+            and programs["sweeps"] and all(programs.get(k) is None for k in
+            ("section", "block", "footprint", "exterior", "contact", "orient")), "invalid pair evidence")
+    a, b, swap = proof["direction"]
+    require(a in (-1, 1) and b in (-1, 1) and type(swap) is bool, "invalid paired axes")
+
+    def transform(x, y):
+        return (a*y, b*x) if swap else (a*x, b*y)
+
+    origins, src, dst, shifts, forms = (proof[k] for k in ("origins", "before", "positions", "shift", "forms"))
+    require(all(len(v) == 2 for v in (origins, src, dst, shifts, forms)), "incomplete pair")
+    first, second = shifts
+    require(tuple(second) == transform(*first) and first != [0, 0], "inconsistent pair motion")
+    for points in (src, dst):
+        delta = [(x-u, y-v) for (x, y), (u, v) in zip(points, origins)]
+        require(delta[1] == transform(*delta[0]), "inconsistent paired positions")
+    require(all((u-x, v-y) == tuple(step) for (x, y), (u, v), step in zip(src, dst, shifts)),
+            "incorrect pair shift")
+    height, width = before.shape
+    clock = independent_mask(programs)
+    paint = [{}, {}]
+    for points, layers in zip((src, dst), paint):
+        for (x, y), form in zip(points, forms):
+            require(len(form) > 1 and len(form) == len({(i, j) for i, j, z in form})
+                    and min(i for i, j, z in form) == min(j for i, j, z in form) == 0, "invalid pair form")
+            for i, j, value in form:
+                layers.setdefault((x+i, y+j), set()).add(value)
+
+    def interior(p):
+        return 0 <= p[0] < width and 0 <= p[1] < height
+
+    old, new = paint
+    require(all(map(interior, old)), "paired input outside frame")
+    step = all(interior(p) and p not in clock for p in new)
+    require(proof["mode"] == ("step" if step else "held"), "incorrect pair stop")
+    pause = proof["pause"]
+    require(pause is None or not step and pause in available - support and not final, "unknown pair rejection")
+    members = old.keys() | new.keys() if step else set(old)
+    rows = proof["layers"]
+    require(len(rows) == len(members) and {(x, y) for x, y, bg, v in rows} == members, "missing pair layers")
+    after = before.copy()
+    for x, y, bg, value in rows:
+        require(before[y, x] in old.get((x, y), set()) | {bg} and
+                (value in new.get((x, y), set()) | {bg} if step else value == before[y, x]),
+                "incorrect pair composition")
+        after[y, x] = value
+    check_object_writes(programs, before, after, final)
+
+
 def check_group_claim(claim, version):
     minimum = {"track": 17, "contact": 19}
     kind = claim["kind"]
@@ -299,6 +351,11 @@ def check_generation(ticket, before, command):
         return writes
 
     final = domain([e for e in forecast["edits"] if e[0] == 0])
+    if ticket.get("version", 0) >= 20:
+        require("pair" in programs, "missing pair trace")
+    if programs.get("pair") is not None:
+        require(ticket.get("version", 0) >= 20, "incorrect pair protocol")
+        check_pair(programs, available, before, command, final)
     if ticket.get("version", 0) >= 18:
         require("orient" in programs, "missing orientation trace")
     if programs.get("orient") is not None:
@@ -604,7 +661,7 @@ def audit(public, *, partial=False, on_receipt=None):
     peak = 0
     session = json.loads((public/"learning/session.json").read_bytes())
     version = session.get("common_action_version")
-    require(version in range(2, 20), "not a common control run")
+    require(version in range(2, 21), "not a common control run")
     for path in ordered_event_paths(public):
         event = json.loads(path.read_bytes())
         key = event["event_id"]
