@@ -1,7 +1,7 @@
 # Public trial history is the durable log. The local index is a derived view,
 # never checkpointed or shared across runs. A restart rebuilds it from the exact
 # predecessor chain, before any action/color/component training projection.
-const COMMON_ACTION_VERSION=5
+const COMMON_ACTION_VERSION=6
 
 function adjacent_trial_continuous(trial)
     sample=trial.sample
@@ -29,32 +29,46 @@ function adjacent_from_receipt(pattern,command,prior,observed)
     change
 end
 
+# Knowledge owns a separate trial vector for each public level and extent.
+# Retain independent trials in that domain across a discontinuity. Reconstruct
+# temporal edges only when the next public predecessor is an exact match.
 function refresh_adjacent!(memory,knowledge,before)
     invalid=knowledge.dependencies.invalid
-    (isnothing(memory.previous) || !isdisjoint(memory.seen,invalid)) && AdjacentEffects.boundary!(memory)
-    cursor=before
-    pending=PublicTrial[]
-    for trial in Iterators.reverse(knowledge.trials)
-        !isnothing(memory.previous) && memory.previous.event==cursor && break
-        trial.sample.event_id==cursor && adjacent_trial_continuous(trial) || break
-        push!(pending,trial)
-        cursor=trial.sample.before_id
-    end
-    if !isnothing(memory.previous) && memory.previous.event!=cursor
-        AdjacentEffects.boundary!(memory)
-    end
-    for trial in Iterators.reverse(pending)
+    rows=memory.generated.sweeps.history
+    trials=knowledge.trials
+    lastrow=findlast(trial->trial.sample.event_id==before,trials)
+    eligible=PublicTrial[]
+    for i in firstindex(trials):something(lastrow,lastindex(trials))
+        trial=trials[i]
         sample=trial.sample
-        if sample.event_id in invalid || sample.before_id in invalid
-            # Omit only the withdrawn source and its incident edges. Keep
-            # disjoint banks from this continuous segment. Never bridge a hole.
-            memory.previous=nothing
-            memory.history=AdjacentEffects.CommonHistory()
-            memory.last_report=(;)
-            continue
+        (sample.event_id in invalid || sample.before_id in invalid) && continue
+        adjacent_trial_continuous(trial) && push!(eligible,trial)
+    end
+    # The replay cursor is an event edge, not a count. A restored or
+    # withdrawn edge can affect the learned guards of all its successors.
+    saved=length(rows)
+    if saved>length(eligible) || any(i->begin
+            sample=eligible[i].sample
+            sample.event_id!=rows[i].event || sample.before_id!=rows[i].before
+        end,1:saved)
+        AdjacentEffects.boundary!(memory)
+        saved=0
+    end
+    for i in saved+1:length(eligible)
+        trial=eligible[i]
+        sample=trial.sample
+        if !isnothing(memory.previous) && memory.previous.event!=sample.before_id
+            AdjacentEffects.boundary!(memory;retain_level=true)
         end
-        change=adjacent_from_receipt(trial.effects.pattern,action_key(trial.action),sample.before,sample.after)
+        command=action_key(trial.action)
+        change=adjacent_from_receipt(trial.effects.pattern,command,sample.before,sample.after)
+        state=memory.generated
+        context=AdjacentEffects.context_forecast(state.archive,memory,sample.before,command,falses(size(sample.before)))
+        AdjacentEffects.remember_generated!(state,memory,sample.before,change,context.prediction)
         AdjacentEffects.observe!(memory,change,sample.before;menu=trial.effects.pattern.public_before.available_actions)
+    end
+    if !isnothing(memory.previous) && memory.previous.event!=before
+        AdjacentEffects.boundary!(memory;retain_level=true)
     end
     memory
 end
@@ -75,10 +89,10 @@ function adjacent_commitment(memory,entry,action,proposal,source;control=nothing
     # Other services can supersede our proposal. Always forecast the final
     # command on its own prefix; never score the unissued action.
     frame=last(entry.observation.frames)
-    base=AdjacentEffects.freeze(memory,frame,command)
     common=AdjacentEffects.common_forecast(memory.history,frame,command,entry.observation.available_actions)
-    combination=AdjacentEffects.joint_prediction(base,common)
-    forecast=AdjacentEffects.apply_common(base,common;decision=combination)
+    generated=AdjacentEffects.generated_forecast(memory.generated,memory,frame,command,common)
+    forecast=generated.prediction
+    combination=generated.trace.combination
     route=proposal.route
     adopted=route.changed && route.proposal==command && source==:base
     reads=union(route.reads,forecast.reads)
@@ -88,7 +102,7 @@ function adjacent_commitment(memory,entry,action,proposal,source;control=nothing
         isnothing(common.rule.condition) || union!(reads,common.rule.condition.rejected)
     end
     (;version=COMMON_ACTION_VERSION,before=entry.event["event_id"],forecast,route,adopted,
-        common,combination,control,history=memory.history.last,derived_from=memory.last_report,reads=sort!(reads))
+        common,combination,control,generation=generated.trace,history=memory.history.last,derived_from=memory.last_report,reads=sort!(reads))
 end
 
 function adjacent_settlement(frozen,entry,resulting,pattern,boundary)

@@ -87,7 +87,7 @@ function prefix_ticket(memory,knowledge,prior,commands,command)
         error("proposal binding differs")
     ticket=adjacent_commitment(memory,prior,public_action(command),proposal,:sdk_stream)
     ticket.forecast.command==command && !ticket.adopted || error("replay changed the issued command")
-    all(source->source in memory.seen,ticket.reads) || error("read outside the observed prefix")
+    all(source->source in memory.seen || source in memory.generated.reads,ticket.reads) || error("read outside the observed prefix")
     if first(command)==7
         isempty(ticket.forecast.edits) && !ticket.forecast.expects_empty || error("unisolated ACTION7")
     end
@@ -99,6 +99,7 @@ function check_file(path)
     memory=AdjacentEffects.Memory()
     knowledge=OnlineKnowledge()
     prior=ticket=last_score=nothing
+    level=nothing
     stage=:start
     forecasts=checked=rebuilt=windows=resets=clicks=isolated=proposed_different=0
     restored_active=false
@@ -112,8 +113,7 @@ function check_file(path)
             if kind=="reset"
                 (stage==:start || (stage==:ready && prior.observation.state=="GAME_OVER")) &&
                     number==checked || error("misplaced reset")
-                empty!(knowledge.trials)
-                AdjacentEffects.boundary!(memory)
+                AdjacentEffects.boundary!(memory;retain_level=true)
                 command=(0,-1,-1)
                 prior=nothing
                 resets+=1
@@ -162,6 +162,10 @@ function check_file(path)
                 pattern=receipt_pattern(prior,entry)
                 if isnothing(prior)
                     pattern.boundary==:reset && first(command)==0 || error("missing reset boundary")
+                    if observation.levels_completed!=level
+                        empty!(knowledge.trials)
+                        AdjacentEffects.boundary!(memory)
+                    end
                     verify_windows(pattern,nothing,observation.frames)
                 else
                     initial=last(prior.observation.frames)
@@ -188,10 +192,13 @@ function check_file(path)
                     else
                         last_score.status==String(boundary.history) && isnothing(last_score.target_hit) ||
                             error("boundary was scored")
-                        empty!(knowledge.trials)
-                        AdjacentEffects.boundary!(memory)
+                        same_level=level==observation.levels_completed &&
+                            size(initial)==size(last(observation.frames))
+                        same_level || empty!(knowledge.trials)
+                        AdjacentEffects.boundary!(memory;retain_level=same_level)
                     end
                 end
+                level=observation.levels_completed
                 prior=entry
                 stage=:settlement
             elseif kind=="settlement"
