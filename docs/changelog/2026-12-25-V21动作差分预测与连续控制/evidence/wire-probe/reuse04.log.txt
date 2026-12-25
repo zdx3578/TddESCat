@@ -1,0 +1,25 @@
+rid = "027fabf51f11c787a3805e69473757463cdee9093f2165aab9cd825ec553bb5b"
+m["sequence"] = 90
+(m["graph"])["nodes"] = 517564
+110.853836 seconds (134.72 M allocations: 7.067 GiB, 13.09% gc time, 64.10% compilation time: <1% of which was recompilation)
+keys(run.state) = (:knowledge, :relations, :generator, :operator_monitor, :membership, :read_generation, :unified_cognition_version, :prefix_history_version, :endpoint_history_version, :transfer_version, :slot_seal, :target_withdrawals, :binding_methods, :joint_methods, :attempts, :history, :pairs, :experiments, :service, :intervention_memory, :common_control, :numeric_history_version, :meter_goal_version, :temporal_input_version, :confirmations, :effect_comparisons, :exploration_frontier, :intervention_closure, :count, :continuation, :goal_pending, :contact_pending, :program_cursor, :program_attempts, :program_frontier, :program_refutations, :sequence_events, :measurement, :policy_needs_review, :policy_refutations, :pending_policy, :policy_counterexample, :relation_policy_cursor, :attempted_relation_policies, :policy_experiment_after, :spatial, :spatial_origin, :visual, :consumed_depth, :goal)
+pack_cognition
+ 92.384249 seconds (74.16 M allocations: 3.450 GiB, 2.40% gc time, 84.73% compilation time)
+q.incremental.changed_slots = 20383
+q.incremental.new_slots = 7
+q.examined = 472393
+altpack
+ 29.333560 seconds (21.99 M allocations: 988.794 MiB, 69.58% compilation time)
+q.incremental.changed_slots = 0
+q.incremental.new_slots = 0
+q.examined = 472390
+pack_cognition
+ 13.568552 seconds (13.32 M allocations: 532.514 MiB, 0.25% compilation time)
+q.incremental.changed_slots = 0
+q.incremental.new_slots = 0
+q.examined = 472390
+altpack
+  8.344522 seconds (7.34 M allocations: 273.651 MiB)
+q.incremental.changed_slots = 0
+q.incremental.new_slots = 0
+q.examined = 472390
