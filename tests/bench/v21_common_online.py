@@ -141,6 +141,45 @@ def check_footprint(programs, available, before, command, final):
             "incorrect footprint edits")
 
 
+def check_contact(programs, available, before, command, final):
+    contact = programs["contact"]
+    rows, cols = before.shape
+    x, y = contact["src"]
+    u, v = contact["dst"]
+    w, h, ink = contact["w"], contact["h"], contact["ink"]
+    i, j = contact["offset"]
+    _, a, b = command
+    sources, near = set(contact["sources"]), set(contact["near"])
+    require(command[0] == 6 and len(sources) >= 2 and (sources | near) <= available
+            and programs["sweeps"] and all(programs[name] is None for name in (
+                "section", "block", "exterior", "footprint")), "invalid contact source")
+    require(w*h > 1 and 0 <= i < w and 0 <= j < h and 0 <= a < cols and 0 <= b < rows
+            and 0 <= x <= cols-w and 0 <= y <= rows-h and (before[y:y+h, x:x+w] == ink).all()
+            and (u, v) == (min(cols-w, max(0, a-i)), min(rows-h, max(0, b-j))), "invalid contact offset")
+    clock = set()
+    for sweep in programs["sweeps"]:
+        cx, cy, dx, dy, length = sweep["axis"][:5]
+        clock.update((cx+k*dx, cy+k*dy) for k in range(length))
+    d, n, threshold = contact["maxpos"], contact["negative"], contact["threshold"]
+    witness = contact["failure"]
+    require(d >= 0 and ((n is None and witness is None) or
+            (n is not None and n > d and witness in available - sources)), "invalid contact refusal")
+    expected = w*h*d if n is None else min(w*h*d, d - (d-n)//(w*h))
+    require(threshold == expected, "bad contact distance")
+    mode = contact["mode"]
+    if mode == "idle":
+        require(not final and (near or (a, b) in clock), "missing pause evidence")
+    else:
+        distance = (x+i-a)**2 + (y+j-b)**2
+        require(mode == ("far" if distance > threshold else "placed"), "bad contact mode")
+        if mode == "far":
+            require(all(e[:2] in clock for e in final), "out-of-range edit")
+        else:
+            writes = {(i, j): value for i, j, old, value in final}
+            require(all((i, j) in clock or writes.get((i, j), before[j, i]) == ink
+                        for i in range(u, u+w) for j in range(v, v+h)), "missing contact member")
+
+
 def check_generation(ticket, before, command):
     forecast = ticket["forecast"]
     trace = ticket["generation"]
@@ -175,6 +214,11 @@ def check_generation(ticket, before, command):
         return writes
 
     final = domain([e for e in forecast["edits"] if e[0] == 0])
+    if ticket.get("version", 0) >= 16:
+        require("contact" in programs, "missing contact trace")
+    if programs.get("contact") is not None:
+        require(ticket.get("version", 0) >= 16, "incorrect contact protocol")
+        check_contact(programs, available, before, command, final)
     if ticket.get("version", 0) >= 14:
         require("footprint" in programs, "missing footprint trace")
     if programs.get("footprint") is not None:
@@ -234,6 +278,7 @@ def check_generation(ticket, before, command):
                 and shared - issued == set(map(tuple, proof["opposed"])), "wrong member intersection")
     return dict(member_proposals=len(issued), member_holds=len(retained), closed=int(outside is not None),
                 blocks=int(block is not None), footprints=int(programs.get("footprint") is not None),
+                contacts=int(programs.get("contact") is not None),
                 sections=int(section is not None), displaced=int(bool(section and section["offset"])),
                 projected=int(bool(programs["projected"])),
                 generated_added=len(added), generated_removed=len(removed))
@@ -466,7 +511,7 @@ def audit(public, *, partial=False, on_receipt=None):
     peak = 0
     session = json.loads((public/"learning/session.json").read_bytes())
     version = session.get("common_action_version")
-    require(version in (2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15), "not a common control run")
+    require(version in (2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16), "not a common control run")
     for path in ordered_event_paths(public):
         event = json.loads(path.read_bytes())
         key = event["event_id"]
