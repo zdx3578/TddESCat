@@ -5,6 +5,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet};
+mod inverse;
 
 type Prediction = Option<[usize; 2]>;
 
@@ -24,6 +25,7 @@ pub(super) struct Request {
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Projection {
+    inverse: Option<inverse::Inverse>,
     #[serde(default)]
     sizes: Option<Vec<usize>>,
     moves: Vec<Vec<usize>>,
@@ -123,6 +125,10 @@ impl Request {
             .as_ref()
             .map(|p| p.verify(&self.actions, &self.costs))
             .transpose()?;
+        let timing = match (&self.proof, &traces) {
+            (Some(p), Some(t)) => p.inverse.as_ref().map(|g| g.verify(p, t)).transpose()?,
+            _ => None,
+        };
         let classes: HashSet<_> = self.predictions.iter().collect();
         let mut separated = Vec::with_capacity(n);
         let mut unknown = Vec::with_capacity(n);
@@ -150,10 +156,13 @@ impl Request {
             unknown.push(absent);
         }
         let score = |i: usize| {
+            let at = timing.as_ref().map_or(0, |v| v.at[i]);
             (
                 if self.supported { self.costs[i] } else { 0 },
+                if self.supported { at } else { 0 },
                 Reverse(separated[i]),
                 self.costs[i],
+                at,
                 self.changes[i],
             )
         };
@@ -162,10 +171,14 @@ impl Request {
             .filter(|&i| score(i) == best)
             .map(|i| i + 1)
             .collect();
-        Ok(json!({
+        let mut result = json!({
             "selected":tied[0], "tied":tied, "separated":separated,
             "unknown":unknown,"classes":classes.len(),"traces":traces
-        }))
+        });
+        if let Some(timing) = timing {
+            result["timing"] = json!(timing);
+        }
+        Ok(result)
     }
 }
 
@@ -193,6 +206,7 @@ mod tests {
     #[test]
     fn only_equal_roles_may_exchange_positions() {
         let mut p = Projection {
+            inverse: None,
             sizes: Some(vec![1, 1]),
             moves: vec![vec![2, 1]],
             bindings: vec![[1, -1, -1]],
@@ -224,9 +238,44 @@ mod tests {
     }
 
     #[test]
+    fn holding_is_recomputed_on_all_shortest_edges() {
+        let mut request = query();
+        request.costs = vec![2, 2];
+        request.changes = vec![1, 0];
+        request.predictions.clear();
+        request.proof = Some(
+            serde_json::from_value(json!({
+                "moves":[[3,2,1,4],[1,4,3,2]], "initial":[1,2],"targets":[3,4],
+                "bindings":request.actions,"paths":[[1,2],[2,1]],
+                "inverse":{"root":4,"used":[1,2],"rows":[
+                    {"id":4,"state":[1,2],"distance":2,"count":"2","edges":[[1,2],[2,3]]},
+                    {"id":3,"state":[1,4],"distance":1,"count":"1","edges":[[1,1]]},
+                    {"id":2,"state":[2,3],"distance":1,"count":"1","edges":[[2,1]]},
+                    {"id":1,"state":[3,4],"distance":0,"count":"1","edges":[]}
+                ]}
+            }))
+            .unwrap(),
+        );
+        let answer = request.solve().unwrap();
+        assert_eq!(answer["selected"], 1);
+        assert_eq!(
+            answer["timing"],
+            json!({"role":1,"site":3,"best":1,"count":"1","at":[1,2]})
+        );
+        let proof = request.proof.as_mut().unwrap();
+        let mut domain = proof.inverse.take();
+        assert_eq!(request.solve().unwrap()["selected"], 2);
+        request.proof.as_mut().unwrap().inverse = domain.take();
+        request.proof.as_mut().unwrap().paths.swap(0, 1);
+        request.actions.swap(0, 1);
+        assert!(request.solve().is_err());
+    }
+
+    #[test]
     fn checks_every_prefix_and_linked_permutation() {
         let mut q = query();
         q.proof = Some(Projection {
+            inverse: None,
             sizes: None,
             moves: vec![vec![2, 3, 1, 5, 4], vec![3, 1, 2, 4, 5]],
             initial: vec![4, 1],

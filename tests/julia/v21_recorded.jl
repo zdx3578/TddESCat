@@ -23,7 +23,7 @@ function v21_suites(paths)
             "endpoint_repetition","endpoint_outcomes","order_invalidation","order_relations",
             "order_domains","order_programs","order_context","order_transfer","role_vectors","role_functions","planning_partitions","dimensions",
             "count_settlement","count_comparisons","count_recovery","common_policy","slot_progress",
-            "progress","progress_archive","control","queries",
+            "inverse_control","progress","progress_archive","control","queries",
             "query_endpoints","synthesis",
         )
             empty!(ARGS)

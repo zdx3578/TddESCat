@@ -3,6 +3,7 @@ from collections import Counter
 from math import comb
 
 from scripts.v21_permutation_routes import replay
+from scripts.v21_inverse_actions import verify_inverse, verify_purpose
 from scripts.v21_source_routes import domain
 
 
@@ -51,6 +52,7 @@ def verify_worker(backend, before):
     require(len(classes) == answer["classes"] and all(len(r) == len(actions) for r in classes), "Class drift")
     require(len({tuple(a) for a in actions}) == len(actions) == len(data["costs"]) == len(data["changes"]),
             "Repeated or unpriced command")
+    timing = answer.get("timing")
     ranks = []
     for i, cost in enumerate(data["costs"]):
         known = [r[i] for r in classes if r[i] is not None]
@@ -61,7 +63,9 @@ def verify_worker(backend, before):
                  - sum(comb(n, 2) for n in follow.values()) + sum(comb(n, 2) for n in within.values()))
         require(pairs == answer["separated"][i] and len(classes)-len(known) == answer["unknown"][i],
                 "Unmeasured class counted as a separation")
-        ranks.append((cost if data["supported"] else 0, -pairs, cost, data["changes"][i]))
+        stable = timing["at"][i] if timing else 0
+        ranks.append((cost if data["supported"] else 0, stable if data["supported"] else 0,
+                      -pairs, cost, stable, data["changes"][i]))
     tied = [i+1 for i, rank in enumerate(ranks) if rank == min(ranks)]
     require(tied == answer["tied"] and tied[0] == answer["selected"], "Changed worker choice")
     proof = data.get("proof")
@@ -95,8 +99,9 @@ def verify_worker(backend, before):
                 positions = canonical([proof["moves"][key-1][j-1] for j in positions])
                 require(positions == answer["traces"][i][step] and
                         (positions == canonical(proof["targets"])) == (step == len(path)-1), "Bad projected path")
+        require(timing == verify_inverse(proof, answer["traces"]), "unverified timing")
     else:
-        require(answer["traces"] is None, "Unmeasured trace without a frozen proof")
+        require(answer["traces"] is None and timing is None, "Unmeasured trace without a frozen proof")
     return actions[answer["selected"]-1]
 
 
@@ -127,6 +132,8 @@ def verify_selection(decision, event):
     require(set(control["sources"]) <= set(ticket["reads"]), "Missing action dependencies")
     if control["plan"]:
         plan = control["plan"]
+        if ticket.get("version", 0) >= 4:
+            verify_purpose(control)
         require(control["step"] == 1 and plan["origin"] == ticket["before"] and plan["id"] == control["id"],
                 "Attempt to replace an initial commitment")
         proof = control["backend"]["input"]["proof"]

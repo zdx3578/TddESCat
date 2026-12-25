@@ -55,6 +55,22 @@ function expected_at(plan,distance)
     expected
 end
 
+function commitments_at(plan,step)
+    previous=step==1 ? plan.question.start : plan.trace[step-1]
+    move=plan.moves[plan.path[step]]
+    stable=plan.purpose.stable
+    map(role_targets(plan.question)) do test
+        before=covers(previous,test)
+        after=covers(plan.trace[step],test)
+        scheduled=!isnothing(stable) && stable.role==test.role && stable.site==test.site &&
+            step>=stable.at
+        # Exchange is a prediction about a fixed map, not an observed
+        # identity. It can be refuted by coverage without proving identity.
+        (;test.role,test.site,before,after,scheduled,
+            exchange_model=before && after && move[test.site]!=test.site)
+    end
+end
+
 function commitment(proposal,choice,command)
     isnothing(proposal) && return nothing
     proposal.status==:offered || return merge(proposal,(;issued=command,adopted=false))
@@ -68,7 +84,7 @@ function commitment(proposal,choice,command)
         image=expected_at(plan,step)
         (;step,length=length(plan.steps),plan.origin,plan.sites,plan.members,plan.question,
             plan.extent,values=scheduled.values,side=scheduled.side,expected=copy(vec(image)),
-            positions=plan.trace[step],scheduled.command)
+            positions=plan.trace[step],scheduled.command,relations=commitments_at(plan,step))
     end
     # A resumed prefix retains the original ID. Its full frozen sequence
     # was persisted at distance one and is not re-issued as a shorter win.
@@ -77,6 +93,27 @@ function commitment(proposal,choice,command)
         proposal.reports,probe=proposal.probe,interrupted=get(proposal,:interrupted,nothing),
         options=get(proposal,:options,nothing),plan=step==1 ? plan : nothing,
         current,issued=command,adopted,matched=proposal.command==command)
+end
+
+function assess_rivals(frozen,window)
+    isnothing(frozen.debate) && return nothing
+    debate=frozen.debate
+    selected=frozen.backend.result.selected
+    retained=Int[]
+    rejected=Int[]
+    pending=Int[]
+    usable=window.status==:compared && window.complete && window.references
+    for (index,row) in pairs(debate.classes)
+        prediction=row[selected]
+        if !usable || isnothing(prediction)
+            push!(pending,index)
+        elseif debate.reads[first(prediction)].positions==window.observed
+            push!(retained,index)
+        else
+            push!(rejected,index)
+        end
+    end
+    (;retained,rejected,pending,scope=debate.scope)
 end
 
 function settle(frozen,concrete,frames)
@@ -111,14 +148,25 @@ function settle(frozen,concrete,frames)
                 isnothing(first_error) && (first_error=(;i,p,observed,predicted))
             end
         end
-        observed=projected_occupancy(now.question,[A.pixel(image,p) for p in now.sites])
+        values=[A.pixel(image,p) for p in now.sites]
+        readings=[findall(==(c.color),values) for c in components(now.question)]
+        observed=reduce(vcat,readings)
+        assigned=all(length(s)==length(c.start) for (s,c) in zip(readings,components(now.question)))
         references=reference_present(image,now.question)
         complete=all(group->all(p->A.pixel(image,p)==A.pixel(image,first(group)),group),now.members)
         screen=count(image .!= expected)
         structure=A.inspect_relations(now.members,image)
-        (;status=:compared,members=length(region),missed,first_error,screen,structure,
+        relations=map(now.relations) do r
+            covered=r.site in readings[r.role]
+            observed_relation=complete && references ? covered : nothing
+            (;r.role,r.site,observed=observed_relation,
+                contact=covered && !r.before,retained=covered && r.before,
+                lost=!covered && r.before,scheduled=r.scheduled)
+        end
+        (;status=:compared,members=length(region),missed,first_error,screen,structure,relations,assigned,
             outside=screen-missed,covered=now.side!=:unknown,observed,references,complete,
-            projected=observed==now.positions,goal=complete && observed==now.question.targets && references)
+            projected=assigned && observed==now.positions,
+            goal=assigned && complete && observed==now.question.targets && references)
     end
     windows=inspect.(frames)
     # On advancement the first public image may still be the previous
@@ -143,7 +191,8 @@ function settle(frozen,concrete,frames)
         :in_transit
     end
     continuation=valid && !reached && now.step<now.length && concrete.boundary==:continuous
-    merge(record,(;status=:checked,now.origin,now.length,windows,index,reached,
+    debate=assess_rivals(frozen,checked)
+    merge(record,(;status=:checked,now.origin,now.length,windows,index,reached,debate,
         relation,continuation,residual_only=valid && checked.outside>0))
 end
 

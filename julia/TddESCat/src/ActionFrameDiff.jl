@@ -119,15 +119,15 @@ function edit_features(change)
         length.(change.windows),relative,[row[3] for row in rows],[row[4] for row in rows],origin)
 end
 
-function frontiers!(index::SimilarityIndex,change,n)
+function comparable_frontiers(index::SimilarityIndex,features,sources)
     # Each bucket contains references with exactly the same known and
     # differing fields. Unknown values have their own incomparable scope.
-    buckets=Dict((0,0)=>BitSet(1:n-1))
-    for (i,value) in pairs(edit_features(change))
+    buckets=Dict((0,0)=>BitSet(sources))
+    for (i,value) in pairs(features)
         isnothing(value) && continue
         bit=1<<(i-1)
         known=index.known[i]
-        equal=get!(BitSet,index.postings[i],value)
+        equal=get(index.postings[i],value,BitSet())
         next=Dict{Tuple{Int,Int},BitSet}()
         for ((scope,diff),ids) in buckets
             comparable=intersect(ids,known)
@@ -138,8 +138,6 @@ function frontiers!(index::SimilarityIndex,change,n)
             isempty(same) || (next[scope|bit,diff]=same)
             isempty(other) || (next[scope|bit,diff|bit]=other)
         end
-        push!(equal,n)
-        push!(known,n)
         buckets=next
     end
     result=NamedTuple[]
@@ -149,6 +147,17 @@ function frontiers!(index::SimilarityIndex,change,n)
         push!(result,(;scope,diff,ids))
     end
     sort!(result;by=r->(count_ones(r.diff),-count_ones(r.scope),-last(r.ids)))
+end
+
+function frontiers!(index::SimilarityIndex,change,n)
+    features=edit_features(change)
+    result=comparable_frontiers(index,features,1:n-1)
+    for (i,value) in pairs(features)
+        isnothing(value) && continue
+        push!(get!(BitSet,index.postings[i],value),n)
+        push!(index.known[i],n)
+    end
+    result
 end
 
 # A shared parameter is derived once per group and is substituted into

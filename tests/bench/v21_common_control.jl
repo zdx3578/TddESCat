@@ -83,7 +83,8 @@ function freeze_stage(prefix,worker;reset=false)
     timeline=advance(history,model,reference,question,plan.path;series)
     @assert timeline.goal && timeline.steps==plan.steps && timeline.trace==plan.trace
     result=(;before,reset,menu,model.sites,model.members,question,plan.bindings,plan.moves,
-        reference=copy(vec(reference)),extent=size(reference),p.report,p.backend,p.debate,plan.id,
+        reference=copy(vec(reference)),extent=size(reference),p.report,p.backend,p.debate,plan.id,plan.purpose,
+        plan.answer,plan.projection,
         timing=(;timed.time,timed.bytes,compile=timed.compile_time),timeline...)
     (;result,model,question,series,reference)
 end
@@ -120,6 +121,7 @@ function main(file,output,binary)
         end
         base=joint.path
         trial(:goal,"selected",base)
+        trial(:without_holding,"without-holding",joint.purpose.baseline)
         trial(:repeat,"repeat",fill(first(base),13))
         for i in eachindex(model.rules),j in eachindex(model.rules)
             i==j && continue
