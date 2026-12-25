@@ -156,6 +156,7 @@ function generated_endpoint(state,frame,command,body;equalize=local_equalizer,hi
             isnothing(pair) && isnothing(orient) && isnothing(footprint) && isnothing(exterior) && isnothing(block)
         body,heading=heading_effect(state.heading,state.sweeps.history,frame,command,values,body;equalize,section,bank=state.sections)
     end
+    command[1]==6 && exchange_meter!(values,sweeps,frame,bindings,body)
     endpoint=sweep_apply(frame,body,values)
     transfer=nothing
     # Unchanged projection evidence excludes the sweep itself. Reconcile

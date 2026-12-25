@@ -49,7 +49,7 @@ function quantized_cohort(active,bank,frame,command,body,equalize)
     u>1 && s.length%u==q%u==0 && t.active>=3 || return nothing
     extent=s.length÷u
     width=length(active)
-    0<q<s.length || return nothing
+    0<=q<s.length || return nothing
     all(active) do (a,b,v)
         a.length==s.length && a.step==s.step && a.old==s.old && a.new==s.new &&
             v==q && b.stride==u && b.rows==t.rows
