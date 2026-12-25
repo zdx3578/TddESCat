@@ -7,10 +7,12 @@ from hashlib import sha256
 from pathlib import Path
 import gzip
 import io
+import tarfile
 import tempfile
 import unittest
 
 from tests.bench.v21_unseen_audit import family, verify_dispatch
+from tests.bench.v21_unseen_archive import compare_rows, extract
 from tests.bench.v21_unseen_metrics import Families, Novelty, Totals, score, summary
 from tests.bench.v21_unseen_protocol import (
     ARMS, RESET, Issue, Lineage, Reply, Sampler, canonical, check_members, events, parse_prediction, validate_reply,
@@ -287,6 +289,30 @@ class ProtocolTests(unittest.TestCase):
         self.assertEqual(data["methods"]["marker"]["point_gate"], True)
         self.assertEqual(data["uncertainty"]["rates"]["marker"]["exact_rate"]["lower"], 100)
         self.assertIsNone(data["uncertainty"]["rates"]["route"]["precision"]["lower"])
+
+
+class PortableCapture(unittest.TestCase):
+    def test_repacked_rows_and_lost_tail(self):
+        with tempfile.TemporaryDirectory() as temp:
+            a, b = Path(temp) / "one", Path(temp) / "two"
+            a.write_bytes(gzip.compress(b"1\n2\n", mtime=1))
+            b.write_bytes(gzip.compress(b"1\n2\n", mtime=2))
+            compare_rows(a, b)
+            for raw in (b"1\n", b"1\n3\n"):
+                b.write_bytes(gzip.compress(raw))
+                with self.assertRaises(ValueError):
+                    compare_rows(a, b)
+
+    def test_archive_does_not_follow_links_or_replace_sources(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "pack.tar.xz"
+            for flag in (tarfile.SYMTYPE, tarfile.REGTYPE):
+                with tarfile.open(path, mode="w:xz") as archive:
+                    record = tarfile.TarInfo("pack.tar.xz")
+                    record.type = flag
+                    archive.addfile(record)
+                with self.assertRaises(ValueError):
+                    extract(path, Path(temp))
 
 
 if __name__ == "__main__":
