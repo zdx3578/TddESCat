@@ -16,12 +16,23 @@ function encode(forecast)
     isempty(rows) ? (forecast.expects_empty ? "hold" : "unknown") : join(rows,' ')
 end
 
-function predict(memory,state,frame,command,menu)
+function predict(memory,state,frame,command,menu,overlap)
     adjacent=Effects.freeze(memory,frame,command)
     common=Effects.common_forecast(memory.history,frame,command,menu)
     standalone=Effects.joint_prediction(adjacent,common)
     formal=Effects.apply_common(adjacent,common;decision=standalone)
-    generated=Effects.generated_forecast(state,memory,frame,command,common)
+    calls=questions=matches=0
+    elapsed=0
+    function equalize(pairs)
+        started=time_ns()
+        result=overlap(pairs)
+        elapsed+=Int(time_ns()-started)
+        calls+=1
+        questions+=length(pairs)
+        matches+=count(result)
+        result
+    end
+    generated=Effects.generated_forecast(state,memory,frame,command,common;equalize)
     context=generated.context
     enriched=generated.trace.combination
     combined=generated.combined
@@ -30,9 +41,22 @@ function predict(memory,state,frame,command,menu)
     extra=(standalone,enriched,spatial.tested,spatial.opposed,spatial.mixed,spatial.separated,
            spatial.recovered,length(spatial.ambiguous),context.context.conflicts,
            context.context.disputed,Int(adjacent.recurrent),length(spatial.added),length(context.context.local_edits))
-    (;readouts,extra,generated)
+    (;readouts,extra,generated,calls,questions,matches,elapsed)
 end
-function drive(solve,location,output)
+function log_programs(io,name,step,payload)
+    trace=payload.generated.trace
+    p=trace.programs
+    for binding in p.bindings
+        all(s->parse(Int,s)<step,vcat(binding.reads,binding.support,binding.counterexamples)) ||
+            error("future member binding")
+    end
+    all(s->parse(Int,s)<step,p.projected) || error("future projection")
+    labels=sort!([string(b.kind,".",b.status) for b in p.bindings])
+    println(io,join((name,step,payload.calls,payload.questions,payload.matches,length(p.sweeps),
+        length(p.projected),length(trace.proposed),length(trace.removed),isempty(labels) ? "-" : join(labels,",")),'\t'))
+    flush(io)
+end
+function drive(solve,location,overlap,programs,output)
     memory=Effects.Memory(;solve)
     state=Effects.GeneratedEffects()
     frame=nothing
@@ -42,6 +66,8 @@ function drive(solve,location,output)
     before=nothing
     name=""
     windows=endpoints=anchors=receipts=0
+    elapsed=0
+    println(programs,"capture\tstep\tequalizers\tpositions\tmatches\tsweeps\tprojected\tproposed\tremoved\tbindings")
     open(joinpath(output,"frozen.tsv"),"w") do frozen
         println(frozen,"capture\tstep\taction\tcolumn\trow\tadjacent\tformal\ttransfer\tcontext\tcombined\tstandalone\tenriched\ttested\topposed\tmixed\tseparated\trecovered\tambiguous\tconflicts\tdisputed\trecurrent\tspatial\tlocal\tgenerated")
         for line in eachline()
@@ -62,7 +88,9 @@ function drive(solve,location,output)
                 payload=nothing
                 if first(command)!=0
                     first(command) in menu || error("illegal command")
-                    payload=predict(memory,state,frame,command,menu)
+                    payload=predict(memory,state,frame,command,menu,overlap)
+                    log_programs(programs,name,step,payload)
+                    elapsed+=payload.elapsed
                     for forecast in (payload.readouts...,payload.generated.prediction)
                         all(label->parse(Int,label)<step,forecast.reads) || error("future read")
                     end
@@ -111,12 +139,15 @@ function drive(solve,location,output)
         end
     end
     isnothing(active) || error("unsettled")
+    write(joinpath(output,"member-cap.txt"),"elapsed_ns "*string(elapsed)*"\n")
     write(joinpath(output,"rebuild.tsv"),"receipts\tendpoints\twindows\tanchors\n"*join((receipts,endpoints,windows,anchors),'\t')*"\n")
 end
 function main()
     source,experiment,gap,root,output=ARGS
-    with_native_solver(gap,root,output) do solve,location
-        drive(solve,location,output)
+    with_native_solver(gap,root,output;dispatch=true) do solve,location,overlap
+        open(joinpath(output,"programs.tsv"),"w") do programs
+            drive(solve,location,overlap,programs,output)
+        end
     end
 end
 main()

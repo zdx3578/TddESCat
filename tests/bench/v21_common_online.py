@@ -15,6 +15,54 @@ from tests.bench.v21_common_replay import check_motion, edits, grade
 from tests.bench.v21_common_sdk import evaluate, initial
 
 
+def check_generation(ticket, before, command):
+    forecast = ticket["forecast"]
+    trace = ticket["generation"]
+    available = set(ticket["reads"])
+    require(tuple(forecast["command"]) == tuple(command), "incorrect generated command")
+    require(trace["version"] == 2, "unknown generation format")
+    programs = trace["programs"]
+    height, width = before.shape
+
+    def domain(rows):
+        writes = set()
+        for phase, x, y, old, new in rows:
+            require(phase == 0 and 0 <= x < width and 0 <= y < height and old == before[y, x]
+                    and old != new and 0 <= new <= 255, "invalid generated site")
+            writes.add((x, y, old, new))
+        require(len({e[:2] for e in writes}) == len(rows), "repeated generated site")
+        return writes
+
+    final = domain([e for e in forecast["edits"] if e[0] == 0])
+    added, removed = domain(trace["proposed"]), domain(trace["removed"])
+    certified = domain(forecast["confirmed"])
+    require(added <= final and not removed & final, "broken generation delta")
+    require(certified <= final - added and len(certified) == forecast["proven"], "unproven generated write")
+    prior = (final - added) | removed
+    require(len({e[:2] for e in prior}) == len(prior), "ambiguous prior forecast")
+    require(set(programs["projected"]) <= available, "unbound projection")
+    require(not programs["projected"] or programs["sweeps"] and not programs["bindings"],
+            "projection without independent sweep")
+    issued = set()
+    for claim in programs["bindings"]:
+        for name in ("support", "reads", "counterexamples"):
+            require(set(claim[name]) <= available, "unbound member claim")
+        proposals = domain(claim["edits"])
+        if claim["status"] == "issued":
+            require(claim["support"], "member without support")
+            issued.update(proposals)
+    require(len({e[:2] for e in issued}) == len(issued), "conflicting issued groups")
+    proof = programs["reconciliation"]
+    require(bool(issued) == (proof is not None), "missing member reconciliation")
+    if proof is not None:
+        positions = {e[:2] for e in issued}
+        shared = {e for e in prior if e[:2] in positions}
+        require(len(shared) == proof["overlap"] and len(shared & issued) == proof["agreed"]
+                and shared - issued == set(map(tuple, proof["opposed"])), "wrong member intersection")
+    return dict(member_proposals=len(issued), projected=int(bool(programs["projected"])),
+                generated_added=len(added), generated_removed=len(removed))
+
+
 def classify(prior, event, response):
     status = receipt_boundary(event, prior, response)
     if status == "continuous":
@@ -242,7 +290,7 @@ def audit(public, *, partial=False, on_receipt=None):
     peak = 0
     session = json.loads((public/"learning/session.json").read_bytes())
     version = session.get("common_action_version")
-    require(version in (2, 3, 4, 5, 6), "not a common control run")
+    require(version in (2, 3, 4, 5, 6, 7), "not a common control run")
     for path in ordered_event_paths(public):
         event = json.loads(path.read_bytes())
         key = event["event_id"]
@@ -303,6 +351,8 @@ def audit(public, *, partial=False, on_receipt=None):
         require(ticket["before"] == event["before_ref"] and set(ticket["reads"]) <= seen, "future dependency")
         verify_selection(decision, event)
         before = image(prior["frame"][-1])
+        if version >= 7:
+            totals.update(check_generation(ticket, before, command))
         frames = list(map(image, data["frame"]))
         boundary = classify(prior, event, data)
         evidence = settled["evidence"]
