@@ -82,7 +82,9 @@ def capture(args, history, dest):
             raise
     require(code == {p.name: digest(p) for p in inputs}, "Source changed during freeze")
     require(receipts == {p.name: digest(p) for p in archives}, "Public records changed")
-    (dest / "manifest.json").write_text(json.dumps(dict(code=code, captures=receipts, counts=counts,
+    phases = {name: digest(dest / name) for name in ("ordered.tsv", "order-scores.tsv") if (dest / name).exists()}
+    require(len(phases) in (0, 2), "incomplete ordered commitment")
+    (dest / "manifest.json").write_text(json.dumps(dict(code=code, captures=receipts, counts=counts, phases=phases,
                                                        frozen=digest(dest / "frozen.tsv")), indent=2)+"\n")
 
 

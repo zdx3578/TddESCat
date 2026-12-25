@@ -10,6 +10,8 @@ include("OrientedPrograms.jl")
 include("Coupled.jl")
 include("HeadingPrograms.jl")
 include("CommonTransfer.jl")
+include("OrderedPrograms.jl")
+include("OrderedSettlement.jl")
 
 mutable struct GeneratedEffects
     archive::EffectArchive
@@ -22,13 +24,15 @@ mutable struct GeneratedEffects
     orient::OrientationBank
     pair::CoupledBank
     heading::HeadingMemory
+    ordered::OrderedBank
     reads::Set{String}
 end
-GeneratedEffects()=GeneratedEffects(EffectArchive(),SweepBank(),RebindMemory(),SectionHistory(),BlockHistory(),FootprintIndex(),ContactIndex(),OrientationBank(),CoupledBank(),HeadingMemory(),Set{String}())
+GeneratedEffects()=GeneratedEffects(EffectArchive(),SweepBank(),RebindMemory(),SectionHistory(),BlockHistory(),FootprintIndex(),ContactIndex(),OrientationBank(),CoupledBank(),HeadingMemory(),OrderedBank(),Set{String}())
 
 function interrupt_generated!(state::GeneratedEffects)
     state.sweeps.segment+=1
     rebind_break!(state.rebindings)
+    ordered_break!(state.ordered)
     nothing
 end
 
@@ -48,6 +52,7 @@ function remember_generated!(state,memory,frame,change,context)
     sweep_learn!(state.sweeps,sample,change.endpoint)
     section_changes!(state.sections,state.sweeps,change.endpoint)
     rebind_learn!(state.rebindings,record.frame,change.command,(record.outcome,);event=change.event)
+    ordered_learn!(state.ordered,record.frame,change)
     push!(state.reads,change.event,change.before)
     nothing
 end
@@ -186,7 +191,8 @@ function generated_forecast(state,memory,frame,command,common;equalize=local_equ
     reads=first(command)==7 ? combined.reads : sort!(collect(union(state.reads,combined.reads)))
     prediction=merge(combined,(;edits=changes,reads,confirmed=retained,
         predicted=length(net),proven=length(retained),expects_empty=isempty(net) && combined.expects_empty))
-    trace=(;version=2,combination,programs,proposed,removed,
+    ordered=ordered_predict(state.ordered,frame,command,endpoint,prediction.expects_empty,programs.sweeps)
+    trace=(;version=2,combination,programs,ordered,proposed,removed,
         witnesses=context.transfer.witnesses,spatial=context.context.spatial.sources,
         added=length(context.context.spatial.added),disputed=context.context.disputed)
     (;prediction,trace,context,combined)

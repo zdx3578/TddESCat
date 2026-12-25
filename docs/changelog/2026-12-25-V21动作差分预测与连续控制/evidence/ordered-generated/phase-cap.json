@@ -1,0 +1,97 @@
+{
+  "answers": "3657b1cb1d4afdd69a336507bd157c14247550ad920be124fe6161a54386ee35",
+  "batches": {
+    "first": {
+      "abstained": 1393,
+      "first_return_phase_sum": 1166210,
+      "frozen": "4737a7b45049167ca69484ff5b034ef8a8cf796b753ecfc5eec7cd6a645e530d",
+      "issued": 6107,
+      "joins": 1008450,
+      "members": 324264,
+      "ordered": "fcadb254fd33f06d1da28b6e5e66af5326632a9cdc113cab4e025c967034bd16",
+      "returns": 108617
+    },
+    "joint": {
+      "abstained": 1098,
+      "first_return_phase_sum": 418162,
+      "frozen": "3816a0e92b902edd191f9bee3f3e51465d4e70c09b2e07ca1d5f7caa8998369a",
+      "issued": 6402,
+      "joins": 887224,
+      "members": 356170,
+      "ordered": "8f472f6f1e177fe89381b57057115da040b4e8482852753a30367e916d53bb46",
+      "returns": 64385
+    },
+    "second": {
+      "abstained": 1232,
+      "first_return_phase_sum": 1015851,
+      "frozen": "c492acb7c3dc6aa82e87923a7c710ad74e0d293300d91602abbeb633e3f73d18",
+      "issued": 6268,
+      "joins": 933737,
+      "members": 309092,
+      "ordered": "c9643e999e41d4a5852af475565d5967888ada9201614880184f324844b4bebd",
+      "returns": 86921
+    },
+    "third": {
+      "abstained": 1249,
+      "first_return_phase_sum": 954473,
+      "frozen": "7b5004eed60d2e548cd6092d9cbbc2a8651b0e362da3ed413201f466503eae32",
+      "issued": 6251,
+      "joins": 902905,
+      "members": 303559,
+      "ordered": "f044689ec789500399c7c2358dddae3599348b9189fd60a36abc39851b85edbe",
+      "returns": 82229
+    }
+  },
+  "driver": "65a4e93ec773bd48f618e987f1951fb1cbe122f601385d3ecd61cff470b12099",
+  "members": 1293085,
+  "native": "native 4.16.1 2026.12-24 2026.12-05",
+  "probes": 465,
+  "requests": "a99abd66cd9842ab283eb2188c498d8df31c7b4f555ec992c408a77a0686be1c",
+  "signatures": 465,
+  "witness": {
+    "accepted": [
+      5,
+      2
+    ],
+    "altered": [
+      0,
+      0,
+      0,
+      8,
+      8,
+      0,
+      0,
+      8,
+      9,
+      0
+    ],
+    "count": 4419,
+    "key": [
+      0,
+      0,
+      0,
+      8,
+      8,
+      0,
+      0,
+      8,
+      8,
+      0
+    ],
+    "refused": [
+      4,
+      2,
+      4
+    ],
+    "sample": [
+      "sc25-f9b21a2f",
+      "10",
+      [
+        2,
+        5,
+        8,
+        11
+      ]
+    ]
+  }
+}
