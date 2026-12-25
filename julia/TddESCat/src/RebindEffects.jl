@@ -262,6 +262,7 @@ RebindMemory()=RebindMemory(nothing,nothing,nothing,nothing,nothing,nothing,noth
 function rebind_break!(memory::RebindMemory)
     memory.shift=nothing
     memory.layer=nothing
+    isnothing(memory.facing) || (memory.facing.overlay.active=nothing)
     isnothing(memory.link) || (memory.link.pose=nothing)
     empty!(memory.covered)
     fill!(memory.convergence.active,false)
@@ -507,7 +508,7 @@ function rebind_note!(trace,kind,status,rows;body=nothing,motion=nothing,source=
     members=isnothing(body) ? nothing : (body.column,body.row,body.width,body.height,length(body.form))
     edits=isnothing(proposal) ? RebindWrite[] :
         sort!(RebindWrite[(0,x,y,frame[y+1,x+1],v) for ((x,y),v) in proposal if frame[y+1,x+1]!=v])
-    held=kind ∉ (:linked,:convergence,:rigid,:indexed,:track,:contact,:transfer,:extension,:facing,:widget) || isnothing(proposal) ? RebindWrite[] :
+    held=kind ∉ (:linked,:convergence,:rigid,:indexed,:track,:contact,:transfer,:extension,:facing,:widget,:occlusion) || isnothing(proposal) ? RebindWrite[] :
         sort!(RebindWrite[(0,x,y,v,v) for ((x,y),v) in proposal if frame[y+1,x+1]==v])
     push!(trace,(;kind,status,members,motion,edits,held,reads=unique!(reads),
         support=unique!(String[r.event for r in support]),counterexamples=unique!(String[r.event for r in conflict])))

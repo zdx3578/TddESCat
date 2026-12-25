@@ -262,19 +262,23 @@ def check_pair(programs, available, before, command, final):
 
 
 def check_group_claim(claim, version):
-    minimum = {"track": 17, "contact": 19, "transfer": 21, "extension": 22, "facing": 24, "widget": 25}
+    minimum = {"track": 17, "contact": 19, "transfer": 21, "extension": 22, "facing": 24, "widget": 25, "occlusion": 26}
     kind = claim["kind"]
     require(kind in minimum and version >= minimum[kind], "unknown group binding")
-    if kind == "widget":
+    if kind in ("widget", "occlusion"):
         require(claim["support"] and set(claim["support"]) <= set(claim["reads"])
-                and len(set(claim["support"])) == len(claim["support"]), "unbound click evidence")
+                and len(set(claim["support"])) == len(claim["support"]), "unbound group evidence")
+    if kind == "occlusion" and claim["status"] == "unconfirmed":
+        require(not claim["edits"] and not claim["held"] and not claim["counterexamples"]
+                and claim.get("motion") is None, "unconfirmed cover cannot write")
+        return
     if claim["status"] == "counterexample":
-        require(kind in ("contact", "transfer", "extension", "facing", "widget")
-                and (kind == "widget" or not claim["support"]) and not claim["held"]
+        require(kind in ("contact", "transfer", "extension", "facing", "widget", "occlusion")
+                and (kind in ("widget", "occlusion") or not claim["support"]) and not claim["held"]
                 and not claim["edits"] and claim["counterexamples"]
                 and set(claim["counterexamples"]) <= set(claim["reads"]), "invalid group refusal")
         return
-    if kind == "facing":
+    if kind in ("facing", "occlusion"):
         motion = claim.get("motion")
         require(motion is not None and len(motion) == 2 and all(type(v) is int for v in motion)
                 and set(claim["support"]) <= set(claim["reads"]), "unbound direction")
@@ -429,7 +433,7 @@ def check_generation(ticket, before, command):
         for name in ("support", "reads", "counterexamples"):
             require(set(claim[name]) <= available, "unbound member claim")
         proposals = domain(claim["edits"])
-        if claim.get("kind") in ("track", "contact", "transfer", "extension", "facing", "widget"):
+        if claim.get("kind") in ("track", "contact", "transfer", "extension", "facing", "widget", "occlusion"):
             check_group_claim(claim, ticket.get("version", 0))
         if claim.get("kind") == "indexed":
             require(ticket.get("version", 0) >= 15
@@ -450,7 +454,7 @@ def check_generation(ticket, before, command):
             linked |= claim.get("kind") == "linked"
             for phase, x, y, old, new in claim.get("held", []):
                 require(phase == 0 and 0 <= x < width and 0 <= y < height and old == before[y, x] == new
-                        and claim["kind"] in ("linked", "convergence", "rigid", "indexed", "track", "contact", "transfer", "extension", "facing", "widget"),
+                        and claim["kind"] in ("linked", "convergence", "rigid", "indexed", "track", "contact", "transfer", "extension", "facing", "widget", "occlusion"),
                         "invalid held member")
                 if claim["kind"] == "convergence":
                     require(ticket.get("version", 10) >= 10 and len(set(claim["support"])) >= 2,
@@ -704,7 +708,7 @@ def audit(public, *, partial=False, on_receipt=None):
     peak = 0
     session = json.loads((public/"learning/session.json").read_bytes())
     version = session.get("common_action_version")
-    require(version in range(2, 26), "not a common control run")
+    require(version in range(2, 27), "not a common control run")
     for path in ordered_event_paths(public):
         event = json.loads(path.read_bytes())
         key = event["event_id"]
