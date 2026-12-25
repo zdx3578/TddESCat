@@ -226,8 +226,10 @@ end
 include("LinkedMembers.jl")
 include("CarriedMembers.jl")
 include("ConvergentEffects.jl")
+include("RigidSupports.jl")
 
 mutable struct RebindMemory
+    layer::Union{Nothing,RebindLayer}
     convergence::RebindConvergence
     transport::RebindTransport
     link::Union{Nothing,RebindLink}
@@ -242,9 +244,10 @@ mutable struct RebindMemory
     observed::Matrix{UInt8}
     roles::Vector{Tuple{RebindBody,RebindClass}}
 end
-RebindMemory()=RebindMemory(RebindConvergence(),RebindTransport(),nothing,Dict(),0,RebindEvent[],nothing,Dict(),Dict(),Dict(),Dict(),zeros(UInt8,0,0),Tuple{RebindBody,RebindClass}[])
+RebindMemory()=RebindMemory(nothing,RebindConvergence(),RebindTransport(),nothing,Dict(),0,RebindEvent[],nothing,Dict(),Dict(),Dict(),Dict(),zeros(UInt8,0,0),Tuple{RebindBody,RebindClass}[])
 function rebind_break!(memory::RebindMemory)
     memory.shift=nothing
+    memory.layer=nothing
     isnothing(memory.link) || (memory.link.pose=nothing)
     empty!(memory.covered)
     fill!(memory.convergence.active,false)
@@ -490,7 +493,7 @@ function rebind_note!(trace,kind,status,rows;body=nothing,motion=nothing,source=
     members=isnothing(body) ? nothing : (body.column,body.row,body.width,body.height,length(body.form))
     edits=isnothing(proposal) ? RebindWrite[] :
         sort!(RebindWrite[(0,x,y,frame[y+1,x+1],v) for ((x,y),v) in proposal if frame[y+1,x+1]!=v])
-    held=kind ∉ (:linked,:convergence) || isnothing(proposal) ? RebindWrite[] :
+    held=kind ∉ (:linked,:convergence,:rigid) || isnothing(proposal) ? RebindWrite[] :
         sort!(RebindWrite[(0,x,y,v,v) for ((x,y),v) in proposal if frame[y+1,x+1]==v])
     push!(trace,(;kind,status,members,motion,edits,held,reads=unique!(reads),
         support=unique!(String[r.event for r in support]),counterexamples=unique!(String[r.event for r in conflict])))
@@ -648,6 +651,7 @@ function rebind_learn!(mem::RebindMemory,before,command::Command,frames;event=no
     filter!(entry->after[first(entry)[2]+1,first(entry)[1]+1]==last(entry)[1],mem.transport.under)
     moved=before!=after
     targets=moved ? rebind_bodies(after) : RebindBody[]
+    rebind_learn_layer!(mem,roles,targets,before,after,command,label)
     if command[1]==6
         rebind_track_link!(mem,roles,targets,before,after,command,label,adjacent)
         rebind_switches!(mem,roles,targets,before,command,after,label)
@@ -817,7 +821,8 @@ function rebind_alternative(rows,body,command,frame,trace)
     (;motion,entering,restored,stencil=nothing,cases,support)
 end
 
-function rebind_predict(mem::RebindMemory,frame,command::Command;trace=nothing,equalize=local_equalizer,held=nothing)
+function rebind_predict(mem::RebindMemory,frame,command::Command;trace=nothing,equalize=local_equalizer,
+        held=nothing,requested=(),clock=Dict{Int,Int}())
     writes=RebindWrite[]
     1<=command[1]<=6 || return writes
     command[1]==6 && !(0<=command[2]<size(frame,2) && 0<=command[3]<size(frame,1)) && return writes
@@ -825,6 +830,7 @@ function rebind_predict(mem::RebindMemory,frame,command::Command;trace=nothing,e
     isempty(mem.index) && return writes
     taken=(;writes=Dict{Tuple{Int,Int},UInt8}(),equalize)
     roles=adjacent ? mem.roles : rebind_roles(rebind_bodies(frame))
+    adjacent && rebind_layer!(taken,mem,frame,command,trace,held,requested,clock)
     command[1]==6 && rebind_link!(taken,mem,frame,command,trace,adjacent,roles,held)
     adjacent && command[1]!=6 && rebind_return!(taken,mem,frame,command,trace,held)
     rebind_boundary!(taken,mem,frame,command,trace)
