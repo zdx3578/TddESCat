@@ -1,0 +1,219 @@
+{
+  "before": "829beaf3c11594236a269b00b79ff30067bdb05e",
+  "after": "1bf02f8e484951c67748c7b063f4ff8cdaefccfe",
+  "groups": {
+    "first": {
+      "counts": {
+        "continuous": 6951,
+        "nonempty": 5664,
+        "changed": 222180,
+        "hits": 215142,
+        "written": 217272,
+        "missed": 7038,
+        "wrong": 2130,
+        "wrong_value": 9,
+        "exact": 5342,
+        "certified_empty": 0,
+        "empty_false_write": 47,
+        "unknown": 1329,
+        "empty_unknown": 1240,
+        "silent_nonempty": 89,
+        "edit_distance": 9159,
+        "recall": 96.8323,
+        "precision": 99.01966,
+        "exact_rate": 94.31497
+      },
+      "errors": {
+        "other_whole": 58,
+        "per_site": 58,
+        "need_new": 206
+      },
+      "missing_sites": 6974,
+      "gain": 0,
+      "thresholds": {
+        "90": {
+          "need_hits": 0,
+          "need_exact": 0,
+          "missing_after_oracle_hits": 0,
+          "missing_after_oracle_exact": 0,
+          "precision_ok": true
+        },
+        "95": {
+          "need_hits": 0,
+          "need_exact": 39,
+          "missing_after_oracle_hits": 0,
+          "missing_after_oracle_exact": 0,
+          "precision_ok": true
+        },
+        "99": {
+          "need_hits": 4817,
+          "need_exact": 266,
+          "missing_after_oracle_hits": 4753,
+          "missing_after_oracle_exact": 150,
+          "precision_ok": true
+        }
+      }
+    },
+    "second": {
+      "counts": {
+        "continuous": 6954,
+        "nonempty": 5752,
+        "changed": 239138,
+        "hits": 224731,
+        "written": 232274,
+        "missed": 14407,
+        "wrong": 7543,
+        "wrong_value": 200,
+        "exact": 4963,
+        "certified_empty": 454,
+        "empty_false_write": 53,
+        "unknown": 789,
+        "empty_unknown": 695,
+        "silent_nonempty": 94,
+        "edit_distance": 21750,
+        "recall": 93.97545,
+        "precision": 96.75254,
+        "exact_rate": 86.28303
+      },
+      "errors": {
+        "other_whole": 63,
+        "per_site": 287,
+        "need_new": 439
+      },
+      "missing_sites": 14288,
+      "gain": 2,
+      "thresholds": {
+        "90": {
+          "need_hits": 0,
+          "need_exact": 214,
+          "missing_after_oracle_hits": 0,
+          "missing_after_oracle_exact": 0,
+          "precision_ok": true
+        },
+        "95": {
+          "need_hits": 2451,
+          "need_exact": 502,
+          "missing_after_oracle_hits": 2332,
+          "missing_after_oracle_exact": 152,
+          "precision_ok": true
+        },
+        "99": {
+          "need_hits": 12016,
+          "need_exact": 732,
+          "missing_after_oracle_hits": 11897,
+          "missing_after_oracle_exact": 382,
+          "precision_ok": false
+        }
+      }
+    },
+    "third": {
+      "counts": {
+        "continuous": 6954,
+        "nonempty": 5753,
+        "changed": 237899,
+        "hits": 222945,
+        "written": 231347,
+        "missed": 14954,
+        "wrong": 8402,
+        "wrong_value": 271,
+        "exact": 4978,
+        "certified_empty": 458,
+        "empty_false_write": 65,
+        "unknown": 771,
+        "empty_unknown": 678,
+        "silent_nonempty": 93,
+        "edit_distance": 23085,
+        "recall": 93.71414,
+        "precision": 96.36823,
+        "exact_rate": 86.52877
+      },
+      "errors": {
+        "other_whole": 61,
+        "per_site": 296,
+        "need_new": 418
+      },
+      "missing_sites": 14839,
+      "gain": 2,
+      "thresholds": {
+        "90": {
+          "need_hits": 0,
+          "need_exact": 200,
+          "missing_after_oracle_hits": 0,
+          "missing_after_oracle_exact": 0,
+          "precision_ok": true
+        },
+        "95": {
+          "need_hits": 3060,
+          "need_exact": 488,
+          "missing_after_oracle_hits": 2945,
+          "missing_after_oracle_exact": 131,
+          "precision_ok": true
+        },
+        "99": {
+          "need_hits": 12576,
+          "need_exact": 718,
+          "missing_after_oracle_hits": 12461,
+          "missing_after_oracle_exact": 361,
+          "precision_ok": false
+        }
+      }
+    },
+    "joint": {
+      "counts": {
+        "continuous": 7263,
+        "nonempty": 6385,
+        "changed": 330220,
+        "hits": 301489,
+        "written": 327240,
+        "missed": 28731,
+        "wrong": 25751,
+        "wrong_value": 2284,
+        "exact": 4896,
+        "certified_empty": 5,
+        "empty_false_write": 150,
+        "unknown": 865,
+        "empty_unknown": 723,
+        "silent_nonempty": 142,
+        "edit_distance": 52198,
+        "recall": 91.29944,
+        "precision": 92.13085,
+        "exact_rate": 76.67972
+      },
+      "errors": {
+        "other_whole": 90,
+        "per_site": 434,
+        "need_new": 965
+      },
+      "missing_sites": 28431,
+      "gain": 72,
+      "thresholds": {
+        "90": {
+          "need_hits": 0,
+          "need_exact": 851,
+          "missing_after_oracle_hits": 0,
+          "missing_after_oracle_exact": 327,
+          "precision_ok": true
+        },
+        "95": {
+          "need_hits": 12220,
+          "need_exact": 1170,
+          "missing_after_oracle_hits": 11920,
+          "missing_after_oracle_exact": 646,
+          "precision_ok": false
+        },
+        "99": {
+          "need_hits": 25429,
+          "need_exact": 1426,
+          "missing_after_oracle_hits": 25129,
+          "missing_after_oracle_exact": 902,
+          "precision_ok": false
+        }
+      }
+    }
+  },
+  "third_formal_phase_counts": {
+    "claims": 150548,
+    "hits": 124990,
+    "observed": 703932
+  }
+}
