@@ -98,3 +98,40 @@ end
         end
     end
 end
+
+@testset "标量元组向量复用核对全部有序成员和引用" begin
+    T=TddESCat
+    for rows in ([(1,2,UInt8(5)),(3,4,UInt8(6)),(1,2,UInt8(5))],
+                 [("甲",1,2),("乙",3,4),("甲",1,2)],[(0.0,),(-0.0,),(NaN,)])
+        epoch=T.CognitiveEpoch()
+        owners=(;rows,alias=rows)
+        pack()=T.pack_cognition(owners;epoch)
+        function compare()
+            fast=pack()
+            snap=deepcopy((epoch.nodes,epoch.edges,epoch.live))
+            wire=Dict("schema_version"=>1,"nodes"=>epoch.nodes,"types"=>epoch.types,"root"=>fast.root)
+            replica=T.unpack_cognition(wire)
+            @test isequal(replica.rows,rows)
+            @test replica.rows===replica.alias
+            slow=T.pack_cognition(owners;epoch,full_walk=true)
+            @test isequal((epoch.nodes,epoch.edges,epoch.live),snap)
+            @test slow.root==fast.root && slow.reachable==fast.reachable
+            @test slow.incremental.changed_slots==0
+            fast
+        end
+        pack()
+        @test compare().unchanged_vectors==1
+        rows[1],rows[2]=rows[2],rows[1]
+        @test compare().incremental.changed_slots==1
+        push!(rows,first(rows))
+        @test compare().incremental.changed_slots==1
+        empty!(rows)
+        @test compare().incremental.changed_slots==1
+        @test compare().unchanged_vectors==1
+    end
+    epoch=T.CognitiveEpoch()
+    unsafe=[([1],)]
+    T.pack_cognition(unsafe;epoch)
+    push!(first(first(unsafe)),2)
+    @test T.pack_cognition(unsafe;epoch).incremental.changed_slots==1
+end
