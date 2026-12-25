@@ -77,6 +77,39 @@ def check_block(block, available, before, programs):
                 "incorrect block barrier")
 
 
+def check_dwell(sweep, available, before, command):
+    proof = sweep["dwell"]
+    levels, stride, q = proof["durations"], sweep["stride"], sweep["q"]
+    x, y, dx, dy, length, old, new = sweep["axis"]
+    require(stride > 0 and q == stride * (len(levels) - 1) and len(levels) >= 4
+            and q < length and abs(dx) + abs(dy) == 1 and old != new, "bad dwell phase")
+    require(all(0 <= y + k*dy < before.shape[0] and 0 <= x + k*dx < before.shape[1]
+                and before[y + k*dy, x + k*dx] == (new if k < q else old)
+                for k in range(length)), "wrong visible frontier")
+    active, idle = set(proof["active"]), set(proof["idle"])
+    sources = set(proof["sources"])
+    require(len(active) >= 2 and idle and not active & idle and len(sources) >= sum(bool(n) for n in levels)
+            and sources <= available and len(sources) == len(proof["sources"])
+            and sweep["active"] >= len(sources), "unbound dwell sample")
+    past = levels[:-1]
+    cost = min(past)
+    require(cost >= 2 and max(past) <= cost + 1 and levels[-1] >= 0, "invalid durations")
+    if past.count(cost + 1) >= 2:
+        # Independently enumerate cumulative crossings under the two adjacent rates.
+        for den in range(1, len(levels)):
+            num = min(den * sum(past[:k]) // k for k in range(1, len(levels)))
+            if all(-(-k * num // den) == sum(past[:k]) for k in range(1, len(levels))):
+                cost = -(-len(levels) * num // den) - sum(past)
+                break
+        else:
+            raise ValueError("incompatible crossing rate")
+    cost = levels[-1] or cost
+    paid = proof["paid"]
+    require(proof["cost"] == cost and 0 <= paid <= sweep["observations"] - sum(levels)
+            and sweep["delta"] == (min(stride, length - q) if command[0] in active and paid + 1 >= cost else 0),
+            "invalid dwell advance")
+
+
 def check_generation(ticket, before, command):
     forecast = ticket["forecast"]
     trace = ticket["generation"]
@@ -84,6 +117,11 @@ def check_generation(ticket, before, command):
     require(tuple(forecast["command"]) == tuple(command), "incorrect generated command")
     require(trace["version"] == 2, "unknown generation format")
     programs = trace["programs"]
+    for sweep in programs["sweeps"]:
+        if sweep.get("mode") == "dwell" or "dwell" in sweep:
+            require(ticket.get("version", 0) >= 12 and sweep.get("mode") == "dwell"
+                    and "dwell" in sweep, "invalid dwell protocol")
+            check_dwell(sweep, available, before, command)
     if ticket.get("version", 0) >= 9:
         require("section" in programs, "missing section trace")
     section = programs.get("section")
@@ -379,7 +417,7 @@ def audit(public, *, partial=False, on_receipt=None):
     peak = 0
     session = json.loads((public/"learning/session.json").read_bytes())
     version = session.get("common_action_version")
-    require(version in (2, 3, 4, 5, 6, 7, 8, 9, 10, 11), "not a common control run")
+    require(version in (2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12), "not a common control run")
     for path in ordered_event_paths(public):
         event = json.loads(path.read_bytes())
         key = event["event_id"]

@@ -188,6 +188,7 @@ end
 
 
 include("GatedRates.jl")
+include("DwellPrograms.jl")
 
 function sweep_delta(s,t,history,frame,command,q,segment,body)
     counts=sweep_model(t,history)
@@ -198,7 +199,9 @@ function sweep_delta(s,t,history,frame,command,q,segment,body)
         v=sweep_rate(counts.reference,len)
         isnothing(v) || return (:uniform,v*t.stride)
     end
-if now
+    dwell=dwell_forecast(t,history,command,q)
+    !isnothing(dwell) && return dwell
+    if now
         out=sweep_gated(t,history,command,counts)
         !isnothing(out) && return out
     end
@@ -284,7 +287,8 @@ function sweep_predict(bank::SweepBank,frame,command,body)
         # in the public, zero-based (x,y) convention.
         h=size(frame,1)
         axis=((s.start-1)÷h,(s.start-1)%h,s.step÷h,rem(s.step,h),s.length,Int(s.old),Int(s.new))
-        push!(defs,(;axis,q,delta,mode,t.stride,t.active,distinct=best,observations=length(t.rows)))
+        proof=(;axis,q,delta,mode,t.stride,t.active,distinct=best,observations=length(t.rows))
+        push!(defs,mode==:dwell ? merge(proof,(;dwell=answer[3])) : proof)
         for k in 0:s.length-1
             i=s.start+k*s.step
             target=Int(k<q+delta ? s.new : s.old)
