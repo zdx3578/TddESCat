@@ -1,0 +1,149 @@
+{
+  "costs": {
+    "original_actions": 5375,
+    "original_matched_receipts": 5433,
+    "original_resets": 114,
+    "original_sessions": 28
+  },
+  "games": {
+    "ar25-e3c63847": {
+      "any_change_neither": 2,
+      "any_change_selected_only": 1,
+      "comparable": 3,
+      "issued": 3,
+      "no_contact": 13,
+      "original_progress": 0,
+      "reranked": 16,
+      "selected_progress": 0,
+      "third_value_neither": 3
+    },
+    "bp35-0a0ad940": {
+      "no_contact": 1,
+      "reranked": 1
+    },
+    "cd82-fb555c5d": {},
+    "cn04-65d47d14": {
+      "any_change_neither": 6,
+      "any_change_original_only": 1,
+      "any_change_selected_only": 2,
+      "comparable": 9,
+      "different_initial_reference": 4,
+      "issued": 9,
+      "no_contact": 36,
+      "occluded": 37,
+      "original_progress": 0,
+      "reranked": 86,
+      "selected_progress": 0,
+      "third_value_neither": 8,
+      "third_value_original_only": 1
+    },
+    "dc22-4c9bff3e": {
+      "any_change_neither": 4,
+      "comparable": 4,
+      "issued": 4,
+      "no_contact": 9,
+      "original_progress": 0,
+      "reranked": 13,
+      "selected_progress": 0,
+      "third_value_neither": 4
+    },
+    "ft09-0d8bbf25": {},
+    "g50t-5849a774": {
+      "no_contact": 6,
+      "occluded": 4,
+      "reranked": 10
+    },
+    "ka59-9f096b4a": {
+      "different_initial_reference": 1,
+      "no_contact": 10,
+      "occluded": 1,
+      "reranked": 12
+    },
+    "lf52-271a04aa": {
+      "no_contact": 16,
+      "reranked": 16
+    },
+    "lp85-305b61c3": {},
+    "ls20-9607627b": {
+      "no_contact": 11,
+      "occluded": 7,
+      "reranked": 18
+    },
+    "m0r0-dadda488": {
+      "different_initial_reference": 1,
+      "no_contact": 1,
+      "reranked": 2
+    },
+    "r11l-aa269680": {
+      "no_contact": 9,
+      "reranked": 9
+    },
+    "re86-4e57566e": {
+      "any_change_neither": 1,
+      "boundary": 2,
+      "comparable": 1,
+      "issued": 1,
+      "no_contact": 100,
+      "original_progress": 0,
+      "reranked": 103,
+      "selected_progress": 0,
+      "third_value_neither": 1
+    },
+    "s5i5-a48e4b1d": {},
+    "sb26-7fbdac44": {},
+    "sc25-f9b21a2f": {
+      "boundary": 1,
+      "different_initial_reference": 1,
+      "no_contact": 1,
+      "occluded": 8,
+      "reranked": 11
+    },
+    "sk48-41055498": {
+      "no_contact": 34,
+      "reranked": 34
+    },
+    "sp80-0ee2d095": {
+      "any_change_neither": 5,
+      "any_change_selected_only": 6,
+      "boundary": 1,
+      "comparable": 11,
+      "issued": 11,
+      "no_contact": 16,
+      "occluded": 3,
+      "original_progress": 0,
+      "reranked": 31,
+      "selected_progress": 0,
+      "third_value_neither": 11
+    },
+    "su15-4c352900": {
+      "no_contact": 29,
+      "occluded": 1,
+      "reranked": 30
+    },
+    "tn36-ab4f63cc": {},
+    "tr87-cd924810": {},
+    "tu93-2b534c15": {},
+    "vc33-9851e02b": {},
+    "wa30-ee6fef47": {
+      "no_contact": 15,
+      "reranked": 15
+    }
+  },
+  "ledger_sha256": "0886af4c69536b79262a009d10a23df8da88199bb938ed607599313aac874bdd",
+  "totals": {
+    "any_change_neither": 18,
+    "any_change_original_only": 1,
+    "any_change_selected_only": 9,
+    "boundary": 4,
+    "comparable": 28,
+    "different_initial_reference": 7,
+    "issued": 28,
+    "no_contact": 307,
+    "occluded": 61,
+    "original_progress": 0,
+    "reranked": 407,
+    "selected_progress": 0,
+    "third_value_neither": 27,
+    "third_value_original_only": 1
+  }
+}

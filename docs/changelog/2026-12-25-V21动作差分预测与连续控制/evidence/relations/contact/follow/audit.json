@@ -1,0 +1,24 @@
+{
+  "costs": {
+    "original_actions": 5375,
+    "original_matched_receipts": 5433,
+    "original_resets": 114,
+    "original_sessions": 28
+  },
+  "totals": {
+    "any_change_neither": 18,
+    "any_change_original_only": 1,
+    "any_change_selected_only": 9,
+    "boundary": 4,
+    "comparable": 28,
+    "different_initial_reference": 7,
+    "issued": 28,
+    "no_contact": 307,
+    "occluded": 61,
+    "original_progress": 0,
+    "reranked": 407,
+    "selected_progress": 0,
+    "third_value_neither": 27,
+    "third_value_original_only": 1
+  }
+}
