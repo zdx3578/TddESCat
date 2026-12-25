@@ -232,8 +232,10 @@ include("TrajectoryEffects.jl")
 include("ContactSupports.jl")
 include("TransferSupports.jl")
 include("ExtensionSupports.jl")
+include("FacingSupports.jl")
 
 mutable struct RebindMemory
+    facing::Union{Nothing,RebindFacing}
     extension::Union{Nothing,RebindExtension}
     transfer::Union{Nothing,RebindTransfer}
     contacts::Union{Nothing,RebindContacts}
@@ -254,7 +256,7 @@ mutable struct RebindMemory
     observed::Matrix{UInt8}
     roles::Vector{Tuple{RebindBody,RebindClass}}
 end
-RebindMemory()=RebindMemory(nothing,nothing,nothing,nothing,nothing,nothing,RebindConvergence(),RebindTransport(),nothing,Dict(),0,RebindEvent[],nothing,Dict(),Dict(),Dict(),Dict(),zeros(UInt8,0,0),Tuple{RebindBody,RebindClass}[])
+RebindMemory()=RebindMemory(nothing,nothing,nothing,nothing,nothing,nothing,nothing,RebindConvergence(),RebindTransport(),nothing,Dict(),0,RebindEvent[],nothing,Dict(),Dict(),Dict(),Dict(),zeros(UInt8,0,0),Tuple{RebindBody,RebindClass}[])
 function rebind_break!(memory::RebindMemory)
     memory.shift=nothing
     memory.layer=nothing
@@ -503,7 +505,7 @@ function rebind_note!(trace,kind,status,rows;body=nothing,motion=nothing,source=
     members=isnothing(body) ? nothing : (body.column,body.row,body.width,body.height,length(body.form))
     edits=isnothing(proposal) ? RebindWrite[] :
         sort!(RebindWrite[(0,x,y,frame[y+1,x+1],v) for ((x,y),v) in proposal if frame[y+1,x+1]!=v])
-    held=kind ∉ (:linked,:convergence,:rigid,:indexed,:track,:contact,:transfer,:extension) || isnothing(proposal) ? RebindWrite[] :
+    held=kind ∉ (:linked,:convergence,:rigid,:indexed,:track,:contact,:transfer,:extension,:facing) || isnothing(proposal) ? RebindWrite[] :
         sort!(RebindWrite[(0,x,y,v,v) for ((x,y),v) in proposal if frame[y+1,x+1]==v])
     push!(trace,(;kind,status,members,motion,edits,held,reads=unique!(reads),
         support=unique!(String[r.event for r in support]),counterexamples=unique!(String[r.event for r in conflict])))
@@ -716,6 +718,7 @@ function rebind_learn!(mem::RebindMemory,before,command::Command,frames;event=no
     contact_remember!(mem,last(mem.records),roles)
     transfer_remember!(mem,last(mem.records),roles)
     extension_remember!(mem,last(mem.records))
+    facing_remember!(mem,last(mem.records))
     nothing
 end
 
@@ -846,6 +849,7 @@ function rebind_predict(mem::RebindMemory,frame,command::Command;trace=nothing,e
     taken=(;writes=Dict{Tuple{Int,Int},UInt8}(),equalize)
     roles=adjacent ? mem.roles : rebind_roles(rebind_bodies(frame))
     adjacent && command[1]==6 && transfer_predict!(taken,mem,frame,command,trace,held,requested,clock)
+    command[1]!=6 && facing_predict!(taken,mem,frame,command,trace,held,requested,clock)
     command[1]!=6 && extension_predict!(taken,mem,frame,command,trace,held,requested,clock)
     adjacent && contact_predict!(taken,mem,frame,command,trace,held,requested,clock)
     adjacent && track_predict!(taken,mem,frame,command,trace,held,requested,clock)
