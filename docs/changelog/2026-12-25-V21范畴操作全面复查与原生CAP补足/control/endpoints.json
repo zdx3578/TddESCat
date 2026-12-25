@@ -1,0 +1,20 @@
+{
+  "results": {
+    "pixel_errors": 0,
+    "path_steps": 1050,
+    "matched_prefixes": 80,
+    "full_lengths": 80,
+    "lost_occupancy": 62,
+    "matched_loss_steps": 80,
+    "target": 80,
+    "advanced": 80,
+    "lost_then_advanced": 62
+  },
+  "totals": {
+    "prefix_sessions": 80,
+    "prefix_resets": 80,
+    "prefix_matched_receipts": 640,
+    "prefix_actions": 560,
+    "test_actions": 2643
+  }
+}

@@ -1,0 +1,1184 @@
+[
+  {
+    "held": 29,
+    "training": 120,
+    "training_positive": 9,
+    "test": 120,
+    "test_positive": 9,
+    "candidates": [
+      {
+        "fields": [],
+        "example": [
+          [
+            [
+              [
+                0,
+                29
+              ],
+              0
+            ],
+            [
+              [
+                1,
+                29
+              ],
+              1
+            ]
+          ]
+        ],
+        "legal": false
+      },
+      {
+        "fields": [
+          "difference(occupied,targets)"
+        ],
+        "example": [
+          [
+            [
+              [
+                0,
+                29
+              ],
+              0
+            ],
+            [
+              [
+                1,
+                29
+              ],
+              1
+            ]
+          ]
+        ],
+        "legal": false
+      },
+      {
+        "fields": [
+          "difference(targets,occupied)"
+        ],
+        "example": [
+          [
+            [
+              [
+                0,
+                29
+              ],
+              1
+            ],
+            [
+              [
+                1,
+                29
+              ],
+              1
+            ]
+          ]
+        ],
+        "legal": false
+      },
+      {
+        "fields": [
+          "intersection(occupied,targets)"
+        ],
+        "example": [
+          [
+            [
+              [
+                0,
+                29
+              ],
+              1
+            ],
+            [
+              [
+                1,
+                29
+              ],
+              1
+            ]
+          ]
+        ],
+        "legal": false
+      },
+      {
+        "fields": [
+          "occupied"
+        ],
+        "example": [
+          [
+            [
+              [
+                0,
+                29
+              ],
+              0
+            ],
+            [
+              [
+                1,
+                29
+              ],
+              1
+            ]
+          ]
+        ],
+        "legal": false
+      },
+      {
+        "fields": [
+          "targets"
+        ],
+        "example": [
+          [
+            [
+              [
+                0,
+                29
+              ],
+              0
+            ],
+            [
+              [
+                1,
+                29
+              ],
+              1
+            ]
+          ]
+        ],
+        "legal": false
+      },
+      {
+        "fields": [
+          "union(occupied,targets)"
+        ],
+        "example": [
+          [
+            [
+              [
+                0,
+                29
+              ],
+              0
+            ],
+            [
+              [
+                1,
+                29
+              ],
+              1
+            ]
+          ]
+        ],
+        "legal": false
+      },
+      {
+        "fields": [
+          "difference(occupied,targets)",
+          "difference(targets,occupied)"
+        ],
+        "example": [
+          [
+            [
+              [
+                4,
+                29
+              ],
+              2
+            ],
+            [
+              [
+                1,
+                29
+              ],
+              1
+            ]
+          ]
+        ],
+        "legal": false
+      },
+      {
+        "fields": [
+          "difference(occupied,targets)",
+          "intersection(occupied,targets)"
+        ],
+        "example": [],
+        "legal": true,
+        "classes": 4
+      },
+      {
+        "fields": [
+          "difference(occupied,targets)",
+          "occupied"
+        ],
+        "example": [
+          [
+            [
+              [
+                0,
+                29
+              ],
+              0
+            ],
+            [
+              [
+                1,
+                29
+              ],
+              1
+            ]
+          ]
+        ],
+        "legal": false
+      },
+      {
+        "fields": [
+          "difference(occupied,targets)",
+          "targets"
+        ],
+        "example": [
+          [
+            [
+              [
+                0,
+                29
+              ],
+              0
+            ],
+            [
+              [
+                1,
+                29
+              ],
+              1
+            ]
+          ]
+        ],
+        "legal": false
+      },
+      {
+        "fields": [
+          "difference(occupied,targets)",
+          "union(occupied,targets)"
+        ],
+        "example": [
+          [
+            [
+              [
+                0,
+                29
+              ],
+              0
+            ],
+            [
+              [
+                1,
+                29
+              ],
+              1
+            ]
+          ]
+        ],
+        "legal": false
+      },
+      {
+        "fields": [
+          "difference(targets,occupied)",
+          "intersection(occupied,targets)"
+        ],
+        "example": [
+          [
+            [
+              [
+                0,
+                29
+              ],
+              1
+            ],
+            [
+              [
+                1,
+                29
+              ],
+              1
+            ]
+          ]
+        ],
+        "legal": false
+      },
+      {
+        "fields": [
+          "difference(targets,occupied)",
+          "occupied"
+        ],
+        "example": [
+          [
+            [
+              [
+                0,
+                29
+              ],
+              2
+            ],
+            [
+              [
+                1,
+                29
+              ],
+              1
+            ]
+          ]
+        ],
+        "legal": false
+      },
+      {
+        "fields": [
+          "difference(targets,occupied)",
+          "targets"
+        ],
+        "example": [
+          [
+            [
+              [
+                0,
+                29
+              ],
+              1
+            ],
+            [
+              [
+                1,
+                29
+              ],
+              1
+            ]
+          ]
+        ],
+        "legal": false
+      },
+      {
+        "fields": [
+          "difference(targets,occupied)",
+          "union(occupied,targets)"
+        ],
+        "example": [
+          [
+            [
+              [
+                0,
+                29
+              ],
+              1
+            ],
+            [
+              [
+                1,
+                29
+              ],
+              1
+            ]
+          ]
+        ],
+        "legal": false
+      },
+      {
+        "fields": [
+          "intersection(occupied,targets)",
+          "occupied"
+        ],
+        "example": [],
+        "legal": true,
+        "classes": 3
+      },
+      {
+        "fields": [
+          "intersection(occupied,targets)",
+          "targets"
+        ],
+        "example": [
+          [
+            [
+              [
+                0,
+                29
+              ],
+              1
+            ],
+            [
+              [
+                1,
+                29
+              ],
+              1
+            ]
+          ]
+        ],
+        "legal": false
+      },
+      {
+        "fields": [
+          "intersection(occupied,targets)",
+          "union(occupied,targets)"
+        ],
+        "example": [
+          [
+            [
+              [
+                0,
+                29
+              ],
+              1
+            ],
+            [
+              [
+                1,
+                29
+              ],
+              1
+            ]
+          ]
+        ],
+        "legal": false
+      },
+      {
+        "fields": [
+          "occupied",
+          "targets"
+        ],
+        "example": [
+          [
+            [
+              [
+                0,
+                29
+              ],
+              0
+            ],
+            [
+              [
+                1,
+                29
+              ],
+              1
+            ]
+          ]
+        ],
+        "legal": false
+      },
+      {
+        "fields": [
+          "occupied",
+          "union(occupied,targets)"
+        ],
+        "example": [
+          [
+            [
+              [
+                0,
+                29
+              ],
+              0
+            ],
+            [
+              [
+                1,
+                29
+              ],
+              1
+            ]
+          ]
+        ],
+        "legal": false
+      },
+      {
+        "fields": [
+          "targets",
+          "union(occupied,targets)"
+        ],
+        "example": [
+          [
+            [
+              [
+                0,
+                29
+              ],
+              0
+            ],
+            [
+              [
+                1,
+                29
+              ],
+              1
+            ]
+          ]
+        ],
+        "legal": false
+      }
+    ],
+    "minimal": [
+      {
+        "fields": [
+          "difference(occupied,targets)",
+          "intersection(occupied,targets)"
+        ],
+        "table": [
+          [
+            [
+              1,
+              1
+            ],
+            0
+          ],
+          [
+            [
+              0,
+              0
+            ],
+            0
+          ],
+          [
+            [
+              0,
+              1
+            ],
+            0
+          ],
+          [
+            [
+              1,
+              0
+            ],
+            1
+          ]
+        ],
+        "test": {
+          "hit": 120
+        }
+      },
+      {
+        "fields": [
+          "intersection(occupied,targets)",
+          "occupied"
+        ],
+        "table": [
+          [
+            [
+              1,
+              1
+            ],
+            0
+          ],
+          [
+            [
+              0,
+              0
+            ],
+            0
+          ],
+          [
+            [
+              0,
+              1
+            ],
+            1
+          ]
+        ],
+        "test": {
+          "hit": 120
+        }
+      }
+    ]
+  },
+  {
+    "held": 32,
+    "training": 120,
+    "training_positive": 9,
+    "test": 120,
+    "test_positive": 9,
+    "candidates": [
+      {
+        "fields": [],
+        "example": [
+          [
+            [
+              [
+                0,
+                32
+              ],
+              1
+            ],
+            [
+              [
+                0,
+                32
+              ],
+              0
+            ]
+          ]
+        ],
+        "legal": false
+      },
+      {
+        "fields": [
+          "difference(occupied,targets)"
+        ],
+        "example": [
+          [
+            [
+              [
+                1,
+                32
+              ],
+              1
+            ],
+            [
+              [
+                0,
+                32
+              ],
+              0
+            ]
+          ]
+        ],
+        "legal": false
+      },
+      {
+        "fields": [
+          "difference(targets,occupied)"
+        ],
+        "example": [
+          [
+            [
+              [
+                0,
+                32
+              ],
+              2
+            ],
+            [
+              [
+                0,
+                32
+              ],
+              0
+            ]
+          ]
+        ],
+        "legal": false
+      },
+      {
+        "fields": [
+          "intersection(occupied,targets)"
+        ],
+        "example": [
+          [
+            [
+              [
+                1,
+                32
+              ],
+              0
+            ],
+            [
+              [
+                0,
+                32
+              ],
+              0
+            ]
+          ]
+        ],
+        "legal": false
+      },
+      {
+        "fields": [
+          "occupied"
+        ],
+        "example": [
+          [
+            [
+              [
+                0,
+                32
+              ],
+              1
+            ],
+            [
+              [
+                0,
+                32
+              ],
+              0
+            ]
+          ]
+        ],
+        "legal": false
+      },
+      {
+        "fields": [
+          "targets"
+        ],
+        "example": [
+          [
+            [
+              [
+                0,
+                32
+              ],
+              1
+            ],
+            [
+              [
+                0,
+                32
+              ],
+              0
+            ]
+          ]
+        ],
+        "legal": false
+      },
+      {
+        "fields": [
+          "union(occupied,targets)"
+        ],
+        "example": [
+          [
+            [
+              [
+                0,
+                32
+              ],
+              1
+            ],
+            [
+              [
+                0,
+                32
+              ],
+              0
+            ]
+          ]
+        ],
+        "legal": false
+      },
+      {
+        "fields": [
+          "difference(occupied,targets)",
+          "difference(targets,occupied)"
+        ],
+        "example": [
+          [
+            [
+              [
+                4,
+                32
+              ],
+              2
+            ],
+            [
+              [
+                0,
+                32
+              ],
+              0
+            ]
+          ]
+        ],
+        "legal": false
+      },
+      {
+        "fields": [
+          "difference(occupied,targets)",
+          "intersection(occupied,targets)"
+        ],
+        "example": [],
+        "legal": true,
+        "classes": 4
+      },
+      {
+        "fields": [
+          "difference(occupied,targets)",
+          "occupied"
+        ],
+        "example": [
+          [
+            [
+              [
+                1,
+                32
+              ],
+              1
+            ],
+            [
+              [
+                0,
+                32
+              ],
+              0
+            ]
+          ]
+        ],
+        "legal": false
+      },
+      {
+        "fields": [
+          "difference(occupied,targets)",
+          "targets"
+        ],
+        "example": [
+          [
+            [
+              [
+                1,
+                32
+              ],
+              1
+            ],
+            [
+              [
+                0,
+                32
+              ],
+              0
+            ]
+          ]
+        ],
+        "legal": false
+      },
+      {
+        "fields": [
+          "difference(occupied,targets)",
+          "union(occupied,targets)"
+        ],
+        "example": [
+          [
+            [
+              [
+                1,
+                32
+              ],
+              1
+            ],
+            [
+              [
+                0,
+                32
+              ],
+              0
+            ]
+          ]
+        ],
+        "legal": false
+      },
+      {
+        "fields": [
+          "difference(targets,occupied)",
+          "intersection(occupied,targets)"
+        ],
+        "example": [
+          [
+            [
+              [
+                1,
+                32
+              ],
+              0
+            ],
+            [
+              [
+                0,
+                32
+              ],
+              0
+            ]
+          ]
+        ],
+        "legal": false
+      },
+      {
+        "fields": [
+          "difference(targets,occupied)",
+          "occupied"
+        ],
+        "example": [
+          [
+            [
+              [
+                0,
+                32
+              ],
+              2
+            ],
+            [
+              [
+                0,
+                32
+              ],
+              0
+            ]
+          ]
+        ],
+        "legal": false
+      },
+      {
+        "fields": [
+          "difference(targets,occupied)",
+          "targets"
+        ],
+        "example": [
+          [
+            [
+              [
+                0,
+                32
+              ],
+              2
+            ],
+            [
+              [
+                0,
+                32
+              ],
+              0
+            ]
+          ]
+        ],
+        "legal": false
+      },
+      {
+        "fields": [
+          "difference(targets,occupied)",
+          "union(occupied,targets)"
+        ],
+        "example": [
+          [
+            [
+              [
+                0,
+                32
+              ],
+              2
+            ],
+            [
+              [
+                0,
+                32
+              ],
+              0
+            ]
+          ]
+        ],
+        "legal": false
+      },
+      {
+        "fields": [
+          "intersection(occupied,targets)",
+          "occupied"
+        ],
+        "example": [],
+        "legal": true,
+        "classes": 3
+      },
+      {
+        "fields": [
+          "intersection(occupied,targets)",
+          "targets"
+        ],
+        "example": [
+          [
+            [
+              [
+                1,
+                32
+              ],
+              0
+            ],
+            [
+              [
+                0,
+                32
+              ],
+              0
+            ]
+          ]
+        ],
+        "legal": false
+      },
+      {
+        "fields": [
+          "intersection(occupied,targets)",
+          "union(occupied,targets)"
+        ],
+        "example": [
+          [
+            [
+              [
+                1,
+                32
+              ],
+              0
+            ],
+            [
+              [
+                0,
+                32
+              ],
+              0
+            ]
+          ]
+        ],
+        "legal": false
+      },
+      {
+        "fields": [
+          "occupied",
+          "targets"
+        ],
+        "example": [
+          [
+            [
+              [
+                0,
+                32
+              ],
+              1
+            ],
+            [
+              [
+                0,
+                32
+              ],
+              0
+            ]
+          ]
+        ],
+        "legal": false
+      },
+      {
+        "fields": [
+          "occupied",
+          "union(occupied,targets)"
+        ],
+        "example": [
+          [
+            [
+              [
+                0,
+                32
+              ],
+              1
+            ],
+            [
+              [
+                0,
+                32
+              ],
+              0
+            ]
+          ]
+        ],
+        "legal": false
+      },
+      {
+        "fields": [
+          "targets",
+          "union(occupied,targets)"
+        ],
+        "example": [
+          [
+            [
+              [
+                0,
+                32
+              ],
+              1
+            ],
+            [
+              [
+                0,
+                32
+              ],
+              0
+            ]
+          ]
+        ],
+        "legal": false
+      }
+    ],
+    "minimal": [
+      {
+        "fields": [
+          "difference(occupied,targets)",
+          "intersection(occupied,targets)"
+        ],
+        "table": [
+          [
+            [
+              1,
+              0
+            ],
+            1
+          ],
+          [
+            [
+              0,
+              1
+            ],
+            0
+          ],
+          [
+            [
+              0,
+              0
+            ],
+            0
+          ],
+          [
+            [
+              1,
+              1
+            ],
+            0
+          ]
+        ],
+        "test": {
+          "hit": 120
+        }
+      },
+      {
+        "fields": [
+          "intersection(occupied,targets)",
+          "occupied"
+        ],
+        "table": [
+          [
+            [
+              0,
+              1
+            ],
+            1
+          ],
+          [
+            [
+              1,
+              1
+            ],
+            0
+          ],
+          [
+            [
+              0,
+              0
+            ],
+            0
+          ]
+        ],
+        "test": {
+          "hit": 120
+        }
+      }
+    ]
+  }
+]
