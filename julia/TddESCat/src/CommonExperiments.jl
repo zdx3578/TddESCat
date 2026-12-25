@@ -63,7 +63,12 @@ end
 function project_plan(history,model,frame,menu,question;limit=SLOT_SEARCH_LIMIT)
     projection=dependency_projection(history,model,frame,menu,question)
     context=guard_context(history,model,frame,menu,projection)
-    search=answer_path(model,question;context,limit)
+    width=length(question.start)+(isnothing(context) ? 0 : length(context.initial))
+    cap=max(1,min(limit,div(SLOT_SEARCH_LIMIT,width)))
+    started=time_ns()
+    result=solve_inverse(model,question,context;limit=cap)
+    footprint=result.status=="reached" ? sum(length,model.members)*length(result.path) : 0
+    search=merge(result,(;cap,width,footprint,elapsed_ns=Int(time_ns()-started)))
     (;projection,search)
 end
 
@@ -72,15 +77,17 @@ end
 # The partial matching search settles unanimity separately. A sample of
 # rivals is a lower bound on the number of distinguishable policies.
 function rival_bindings(model,question;limit=16)
-    start=BitSet(question.start)
+    start=Dict(i=>role for (role,group) in enumerate(components(question)) for i in group.start)
     result=NamedTuple[]
     for (index,op) in pairs(model.maps)
         op.alternatives==1 && continue
         for b in op.blocks
-            unmarked=findfirst(i->i ∉ start,b.sources)
-            marked=findfirst(in(start),b.sources)
-            (isnothing(unmarked) || isnothing(marked)) && continue
-            a,c=b.sources[unmarked],b.sources[marked]
+            marked=findfirst(i->haskey(start,i),b.sources)
+            isnothing(marked) && continue
+            c=b.sources[marked]
+            unmarked=findfirst(i->get(start,i,0)!=start[c],b.sources)
+            isnothing(unmarked) && continue
+            a=b.sources[unmarked]
             other=copy(op.move)
             other[a],other[c]=other[c],other[a]
             push!(result,(;index,a,c,move=other))
@@ -131,13 +138,24 @@ function discriminations(model,question,paths,projection;limit=2048)
     end
     moves=getproperty.(model.maps,:move)
     register(moves,nothing)
+    variants=[moves]
     for alt in rival_bindings(model,question)
         other=copy(moves)
         other[alt.index]=alt.move
         register(other,alt)
+        push!(variants,other)
     end
     reads=sort!([(;id,positions) for (positions,id) in identifiers];by=r->r.id)
-    (;classes,reads,evidence,work,scope=:tested_bindings)
+    control=if length(variants)>1 && isempty(projection.fields) &&
+            any(row->row!=first(classes),classes)
+        # Guarantees below are scoped to the named competitors. They are
+        # not a substitute for an exact test over every matching.
+        budget=max(1,div(limit,3))
+        (;possible=scope_answer(binding_control(variants,question;mode=:possible,limit=budget)),
+            feedback=scope_answer(binding_control(variants,question;mode=:feedback,limit=budget)),
+            frozen=scope_answer(binding_control(variants,question;mode=:frozen,limit=budget)))
+    end
+    (;classes,reads,evidence,work,scope=:tested_bindings,control)
 end
 
 function worker_selection(worker,before,input)
@@ -149,8 +167,13 @@ function worker_selection(worker,before,input)
     available=compute_has_value(reply)
     result=if available
         raw=reply.value
+        timing=if haskey(raw,"timing")
+            data=raw["timing"]
+            (;role=Int(data["role"]),site=Int(data["site"]),best=Int(data["best"]),
+                count=String(data["count"]),at=Int.(data["at"]))
+        end
         (;selected=Int(raw["selected"]),tied=Int.(raw["tied"]),classes=Int(raw["classes"]),
-          separated=Int.(raw["separated"]),unknown=Int.(raw["unknown"]),
+          separated=Int.(raw["separated"]),unknown=Int.(raw["unknown"]),timing,
           traces=isnothing(raw["traces"]) ? nothing :
             [[Int.(state) for state in trace] for trace in raw["traces"]])
     end
@@ -160,15 +183,45 @@ function worker_selection(worker,before,input)
         input_bytes=sizeof(JSON.json(input)),result_bytes=sizeof(JSON.json(result)))
 end
 
-function reach_request(model,question,paths,projection,prior)
+function reach_request(model,question,search,projection,prior)
+    paths=search.paths
     debate=discriminations(model,question,paths,projection)
     bindings=getproperty.(model.rules,:command)
     actions=bindings[first.(paths)]
     proof=(;moves=getproperty.(model.maps,:move),initial=question.start,question.targets,bindings,paths,
         sizes=role_sizes(question))
+    if search.method==:inverse && !isnothing(search.preference)
+        proof=merge(proof,(;inverse=search.frontier))
+    end
     input=(;actions,costs=length.(paths),changes=[count(i->action[i]!=prior[i],1:3) for action in actions],
         predictions=debate.classes,supported=!isempty(question.supported) && isempty(question.negatives),proof)
     (;input,debate)
+end
+
+function selected_purpose(question,search,backend,trace)
+    (;input,result)=backend
+    i=result.selected
+    timing=result.timing
+    without=argmin(j->(input.supported ? input.costs[j] : 0,-result.separated[j],
+        input.costs[j],input.changes[j],j),eachindex(input.costs))
+    stable=if !isnothing(timing)
+        (;role,site)=timing
+        relation=only(r for r in search.relations if r.site==site && r.role==role)
+        (timing.best,timing.count)==(relation.stable.at,relation.stable.count) ||
+            error("worker and inverse graph disagree about earliest stable coverage")
+        test=only(t for t in role_targets(question) if t.site==site && t.role==role)
+        t=timing.at[i]
+        state=iszero(t) ? question.start : trace[t]
+        covers(state,test) && all(s->covers(s,test),view(trace,t+1:length(trace))) ||
+            error("lost stable coverage in selected prefix")
+        (;role,site,at=t,state,remaining=length(trace)-t,first=relation.first,
+            best=timing.best,earliest_count=timing.count,from=:preferred_model,
+            requirement=:soft,window=:endpoint)
+    end
+    (;method=search.method,search.scope,search.count,search.distance,stable,
+        without=input.actions[without],changed_first=without!=i,
+        baseline=search.baseline,changed_order=input.proof.paths[i]!=search.baseline,
+        unit=:public_command)
 end
 
 function check_projection(model,question,steps,trace)
@@ -200,7 +253,7 @@ function legal_bindings(menu,scene)
 end
 
 function representative_model(history,frame,menu,bindings)
-    model=A.common_model(history,frame,menu;bindings,include_ties=true)
+    model=A.common_model(history,frame,menu;bindings,include_ties=true,delayed=true)
     for (i,op) in pairs(model.maps)
         isempty(op.move) || continue
         # A concrete extension permits asking a reachability question.
@@ -272,13 +325,14 @@ function measurement_plan(book,history,frame,bindings,worker,before,reports)
 end
 
 function plan_for_question(history,model,frame,menu,question,before,worker;
-        limit=SLOT_SEARCH_LIMIT,residual=nothing)
-    (;projection,search)=project_plan(history,model,frame,menu,question;limit)
+        limit=SLOT_SEARCH_LIMIT,residual=nothing,prepared=nothing)
+    (;projection,search)=isnothing(prepared) ? project_plan(history,model,frame,menu,question;limit) : prepared
     report=(;question,projection,search)
     search.status=="reached" && !isempty(search.path) || return (;status=:not_reached,report)
+    search.footprint<=SLOT_SEARCH_LIMIT || return (;status=:concretization_budget,report)
     paths=search.paths
     prior=isempty(history.events) ? (0,-1,-1) : last(history.events).change.command
-    (;input,debate)=reach_request(model,question,paths,projection,prior)
+    (;input,debate)=reach_request(model,question,search,projection,prior)
     backend=worker_selection(worker,before,input)
     isnothing(backend.result) && return (;status=:worker_unknown,report,backend)
     index=backend.result.selected
@@ -292,6 +346,15 @@ function plan_for_question(history,model,frame,menu,question,before,worker;
     steps=A.freeze_path(history,model,frame,path;residual=series)
     trace=backend.result.traces[index]
     check_projection(model,question,steps,trace)
+    purpose=selected_purpose(question,search,backend,trace)
+    guarantee=trace_guarantee(model,question,path,trace,answer,projection)
+    if guarantee.status!=:unanimous && any(i->model.maps[i].preference==:example,path)
+        return (;status=:unresolved_matching,report=merge(report,(;guarantee)),backend)
+    end
+    holding=if search.method==:inverse && length(question.targets)>1
+        hold_policy(hold_view!(history,model,question;limit),question,trace,path)
+    end
+    purpose=merge(purpose,(;holding,guarantee))
     bindings=getproperty.(model.rules,:command)
     # Retain input members and the single shared move for all prefixes.
     # History equality and inactive pixels are part of the dependency.
@@ -306,7 +369,7 @@ function plan_for_question(history,model,frame,menu,question,before,worker;
     rules=[A.motion_record(history,r) for r in model.rules]
     plan=(;id=identity,origin=before,menu=sort(collect(menu)),model.sites,model.members,
         bindings,moves=getproperty.(model.maps,:move),rules,steps,trace,path,projection,
-        question,answer,sources,residual=series,reference=copy(vec(frame)),extent=size(frame))
+        question,answer,sources,purpose,residual=series,reference=copy(vec(frame)),extent=size(frame))
     (;status=:offered,report,plan,step=1,id=identity,command=first(steps).command,
         sources,backend,debate,trial=nothing,purpose=:reach)
 end
@@ -332,6 +395,9 @@ function continue_plan(live,history,model,frame,menu,bindings,invalid,before,wor
     for j in unique(plan.path[step:end])
         index=findfirst(r->r.command==plan.bindings[j],model.rules)
         isnothing(index) && return :condition_changed
+        if j==plan.path[step] && !isnothing(model.rules[index].guard)
+            A.applicable_motion(history,model.rules[index],frame,menu) || return :condition_changed
+        end
         operation=plan.moves[j]
         current=model.maps[index]
         covered=BitSet()
@@ -376,14 +442,46 @@ function propose(book,history,frame,menu,bindings,worker,before,invalid;
         # A bounded failed query is not a negative. Retain its witnesses
         # and let the next observation wake it without expanding all goals.
         remaining=limit
-        for q in questions
-            q.start==q.targets && continue
+        eligible=filter(q->q.start!=q.targets && isempty(q.negatives),questions)
+        supported=filter(q->!isempty(q.supported),eligible)
+        trials=filter(q->isempty(q.supported),eligible)
+        prepared=NamedTuple[]
+        # Compare multiple supported purposes by issued cost before
+        # concretizing any one of them. Speculative questions retain
+        # separate scopes; their class counts cannot be pooled.
+        for q in supported
             remaining>0 || break
-            !isempty(q.negatives) && continue
-            bound=max(1,min(remaining,div(SLOT_SEARCH_LIMIT,max(1,length(q.start)))))
-            chosen=plan_for_question(history,model,frame,menu,q,before,worker;limit=bound)
-            remaining-=chosen.report.search.states
-            push!(reports,merge(chosen.report,(;chosen.status)))
+            work=project_plan(history,model,frame,menu,q;limit=remaining)
+            search=work.search
+            remaining-=max(1,search.states)*search.width
+            if search.status!="reached"
+                push!(reports,(;question=q,work.projection,search,status=:not_reached))
+                continue
+            end
+            preference=get(search,:preference,nothing)
+            cost=(search.distance,isnothing(preference) ? search.distance : preference.at)
+            push!(prepared,(;question=q,work,cost))
+        end
+        sort!(prepared;by=x->x.cost)
+        for i in 1:length(prepared)+length(trials)
+            ready=i<=length(prepared)
+            !ready && remaining<=0 && break
+            q=ready ? prepared[i].question : trials[i-length(prepared)]
+            work=ready ? prepared[i].work : project_plan(history,model,frame,menu,q;limit=remaining)
+            ready || (remaining-=max(1,work.search.states)*work.search.width)
+            chosen=plan_for_question(history,model,frame,menu,q,before,worker;
+                limit=work.search.cap,prepared=work)
+            report=merge(chosen.report,(;chosen.status))
+            if chosen.status==:unresolved_matching
+                report=merge(report,(;chosen.backend))
+            end
+            push!(reports,report)
+            if ready && chosen.status in (:offered,:worker_unknown)
+                for pending in @view prepared[i+1:end]
+                    push!(reports,(;pending.question,pending.work.projection,
+                        search=pending.work.search,status=:deferred))
+                end
+            end
             chosen.status==:offered && return merge(chosen,(;reports,interrupted))
             chosen.status==:worker_unknown && return merge(chosen,(;reports,interrupted))
         end

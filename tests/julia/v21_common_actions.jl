@@ -46,6 +46,8 @@ end
         A.frontiers!(index,change,i)
     end
     front=A.frontiers!(index,s,4)
+    @test A.comparable_frontiers(index,A.edit_features(s),1:3)==front
+    @test only(A.comparable_frontiers(index,A.edit_features(s),[2])).ids==BitSet([2])
     @test sort!([i for b in front for i in b.ids])==[1,3]
     @test length(unique(b.scope for b in front))==2
     program=A.common_program(p,s,0)
@@ -57,6 +59,19 @@ end
 function assignments(n)
     n==1 && return [[1]]
     [insert!(copy(a),j,n) for a in assignments(n-1) for j in 1:n]
+end
+
+@testset "按投影分组求最少区别，不把同键矛盾并入许可" begin
+    inputs=[ntuple(k->(i>>(k-1))&1,7) for i in 0:127]
+    for width in (1,2,4,8,16,32,64,128), offset in (0,1,3,6,11)
+        r=A.Revision()
+        union!(r.accepted,inputs[1:width])
+        union!(r.rejected,inputs[(1+offset):3:end])
+        answer=A.grouped_cover(r)
+        @test answer==only(A.julia_cover([r]))
+        A.install_cover!(r,answer)
+        @test all(t->!A.permits(r,t),r.rejected)
+    end
 end
 
 @testset "最小位移、并列与有限双射的可反驳性" begin

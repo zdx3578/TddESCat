@@ -43,8 +43,10 @@ def initial(stage):
 def evaluate(image, prediction, stage, step, positions):
     model = stage["members"]
     roles = stage["question"].get("components", [stage["question"]])
-    observed = [i for role in roles for i, (x, y) in enumerate(stage["sites"], start=1)
-                if image[y, x] == role["color"]]
+    by_role = [[i for i, (x, y) in enumerate(stage["sites"], start=1)
+                if image[y, x] == role["color"]] for role in roles]
+    observed = [i for part in by_role for i in part]
+    assigned = "purpose" not in stage or all(len(s) == len(c["start"]) for s, c in zip(by_role, roles))
     complete = True
     mismatches = 0
     for cells, value in zip(model, step["values"], strict=True):
@@ -54,12 +56,12 @@ def evaluate(image, prediction, stage, step, positions):
             values.add(int(image[y, x]))
             mismatches += int(image[y, x] != value)
         complete &= len(values) == 1
-    refs = all(image[y, x] == role["color"]
+    refs = all(image[y, x] == row.get("color", role["color"])
                for role in roles for row in role["refs"] for x, y in row["pixels"])
-    goal = bool(refs and complete and observed == stage["question"]["targets"])
+    goal = bool(assigned and refs and complete and observed == stage["question"]["targets"])
     screen = int(np.count_nonzero(image != prediction))
     return dict(observed=observed, goal=goal, references=refs, complete=complete,
-                projected=observed == positions, members=mismatches,
+                projected=assigned and observed == positions, members=mismatches,
                 screen=screen, outside=screen - mismatches, covered=step["side"] != "unknown")
 
 

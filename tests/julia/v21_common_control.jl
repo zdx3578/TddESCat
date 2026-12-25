@@ -118,7 +118,12 @@ end
         offers=NamedTuple[]
         offer=G.attach!(offers,book,t.history,obs,scene,"36",worker,empty)
         @test offer.status==:offered && offer.purpose==:reach
-        @test offer.plan.path==[3,3,1,1,1,1,1,3,3,3,1]
+        @test offer.plan.purpose.baseline==[3,3,1,1,1,1,1,3,3,3,1]
+        @test offer.plan.path==[3,3,1,3,3,3,1,1,1,1,1]
+        @test offer.plan.purpose.changed_order && !offer.plan.purpose.changed_first
+        @test offer.plan.purpose.count=="35"
+        @test offer.backend.result.timing.best==offer.plan.purpose.stable.at==6
+        @test offer.backend.result.timing.count=="1"
         @test offer.plan.projection.occupied==2 && offer.plan.projection.sites==42
         @test offer.plan.answer.status==:yes
         @test offer.backend.result.traces[1]==offer.plan.trace
@@ -134,6 +139,8 @@ end
         evidence=A.action_frame_diff("37","36",row.command,t.frame,row.frames;progress=(1,1))
         score=G.settle(restored,evidence,row.frames)
         @test score.continuation && only(score.windows).screen==0
+        @test length(only(score.windows).relations)==2
+        @test score.debate.retained==[1] && isempty(score.debate.rejected)
         @test score.relation==:in_transit && !score.advanced
         G.feedback!(book,restored,score)
         @test book.live.step==2

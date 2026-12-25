@@ -9,6 +9,7 @@ import numpy as np
 
 from scripts.v14_public_prefix import ordered_event_paths, public_blob, read_public_check, receipt_boundary
 from scripts.v21_common_actions import binding, require, verify_selection
+from scripts.v21_inverse_actions import verify_relation_windows
 from tests.bench.v21_common_replay import check_motion, edits, grade
 from tests.bench.v21_common_sdk import evaluate, initial
 
@@ -185,6 +186,16 @@ def grade_prefix(plans, active, control, actual, frames, initial_frame, boundary
     require(state["seen"]+1 == step and (step == 1 or active == proposed), "nonconsecutive plan")
     graded = evaluate_prefix(state["plan"], step, control, actual, frames,
                              0 if boundary == "level_boundary" else len(frames)-1)
+    if "purpose" in state["plan"]:
+        purpose = state["plan"]["purpose"]
+        verify_relation_windows(state["plan"], step, control, actual, frames, totals)
+        if step == 1:
+            totals["inverse_" + purpose["method"]] += 1
+            totals["stable_plans"] += purpose["stable"] is not None
+            totals["stable_first"] += purpose["changed_first"]
+            totals["stable_order"] += purpose["changed_order"]
+        if purpose["changed_order"] and purpose["baseline"][step-1] != state["plan"]["path"][step-1]:
+            totals["different_from_baseline"] += 1
     state["seen"] += 1
     stat = steps[step]
     stat["issued"] += 1
@@ -229,7 +240,7 @@ def audit(public, *, partial=False):
     peak = 0
     session = json.loads((public/"learning/session.json").read_bytes())
     version = session.get("common_action_version")
-    require(version in (2, 3), "not a common control run")
+    require(version in (2, 3, 4), "not a common control run")
     for path in ordered_event_paths(public):
         event = json.loads(path.read_bytes())
         key = event["event_id"]

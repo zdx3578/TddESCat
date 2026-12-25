@@ -193,7 +193,8 @@ function canonical_roles(occupied,sizes)
     result
 end
 
-function path_answers(maps::Vector{PositionMap},path,start,targets;limit=65536,sizes=nothing)
+function path_answers(maps::Vector{PositionMap},path,start,targets;limit=65536,sizes=nothing,expected=nothing)
+    isnothing(expected) || length(expected)==length(path) || throw(ArgumentError("short prediction"))
     length(start)==length(targets) && allunique(start) && allunique(targets) ||
         throw(ArgumentError("invalid occupancy"))
     goal=canonical_roles(targets,sizes)
@@ -215,6 +216,10 @@ function path_answers(maps::Vector{PositionMap},path,start,targets;limit=65536,s
             return
         end
         if k>length(occupied)
+            if !isnothing(expected) && canonical_roles(next,sizes)!=expected[t]
+                no+=count
+                return
+            end
             visit(t+1,1,next,similar(next),count)
             return
         end

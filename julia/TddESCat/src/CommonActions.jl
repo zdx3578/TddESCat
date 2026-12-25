@@ -39,6 +39,7 @@ Base.@kwdef mutable struct CommonHistory
     validated::Dict{Command,Int}=Dict()
     dirty::Set{Command}=Set()
     reports::Dict{Command,NamedTuple}=Dict()
+    holding::Union{Nothing,NamedTuple}=nothing
     previous::Union{Nothing,PublicImage}=nothing
     last::NamedTuple=(;)
 end
@@ -182,6 +183,31 @@ function rule_error(rule,event)
     nothing
 end
 
+# A projected positive and negative may share a key only if both sets
+# contain a single identical full row at that key. Such a row is unknown.
+# Check this by grouping, without making all positive-negative pairs.
+function grouped_cover(revision)
+    positive,negative=revision.accepted,revision.rejected
+    shared=count(in(positive),negative)
+    function separates(mask)
+        keys=Dict{NTuple{7,Int},NTuple{7,Int}}()
+        collisions=Set{NTuple{7,Int}}()
+        for row in positive
+            key=project_readout(row,mask)
+            haskey(keys,key) && push!(collisions,key)
+            keys[key]=row
+        end
+        for row in negative
+            key=project_readout(row,mask)
+            key in collisions && return false
+            haskey(keys,key) && keys[key]!=row && return false
+        end
+        true
+    end
+    mask=first(k for k in COVER_ORDER if separates(k))
+    (mask,length(positive)*length(negative),shared)
+end
+
 function distinguish_condition(history,rule,indices)
     positives=Int[]
     negatives=Int[]
@@ -193,24 +219,38 @@ function distinguish_condition(history,rule,indices)
     # many *still indistinguishable* conflicts as possible.
     frame=history.events[first(positives)].frame
     points=Address[]
+    contrasts=NamedTuple[]
     function read(i)
         event=history.events[i]
         condition_values(history,i,event.frame,event.menu,points)
     end
     for _ in 1:2
+        # Keep the established positive as the anchor while choosing
+        # opponents on the minimal difference frontier. A later rival
+        # does not, by itself, replace successful earlier bindings.
         bad=Set(read(i) for i in negatives)
-        remaining=filter(i->read(i) in bad,positives)
-        isempty(remaining) && break
-        pos=history.events[first(remaining)].frame
-        rivals=[i for i in negatives if read(i)==read(first(remaining))]
-        best=0
+        unresolved=findfirst(i->read(i) in bad,positives)
+        isnothing(unresolved) && break
+        positive=positives[unresolved]
+        key=read(positive)
+        rivals=filter(i->read(i)==key,negatives)
+        features=edit_features(history.events[positive].change)
+        frontier=comparable_frontiers(history.retrieval,features,rivals)
+        nearest=first(frontier)
+        negative=first(nearest.ids)
+        pos=history.events[positive].frame
+        push!(contrasts,(;positive,negative,nearest.scope,nearest.diff,
+            eligible=length(rivals),tied=length(nearest.ids),minimal=length(frontier)))
+        best=(0,0)
         chosen=nothing
         for col in axes(frame,2),row in axes(frame,1)
-            score=count(i->history.events[i].frame[row,col]!=pos[row,col],rivals)
+            differs(i)=history.events[i].frame[row,col]!=pos[row,col]
+            score=(count(differs,rivals),count(differs,nearest.ids))
             if score>best
                 best=score
                 chosen=(col-1,row-1)
             end
+            first(best)==length(rivals) && break
         end
         isnothing(chosen) && break
         push!(points,chosen)
@@ -218,7 +258,7 @@ function distinguish_condition(history,rule,indices)
     revision=Revision()
     union!(revision.accepted,read.(positives))
     union!(revision.rejected,read.(negatives))
-    solution=only(julia_cover([revision]))
+    solution=grouped_cover(revision)
     install_cover!(revision,solution)
     witnesses=NamedTuple[]
     for field in 1:7
@@ -234,7 +274,7 @@ function distinguish_condition(history,rule,indices)
             break
         end
     end
-    (;revision,points,positives,negatives,witnesses,unresolved=last(solution))
+    (;revision,points,positives,negatives,witnesses,contrasts,unresolved=last(solution))
 end
 
 function applicable_motion(history,rule,frame,menu)
@@ -400,6 +440,8 @@ function motion_record(history,rule)
     condition=isnothing(guard) ? nothing :
         (;guard.points,guard.revision.mask,guard.unresolved,
             accepted=source_ids(guard.positives),rejected=source_ids(guard.negatives),
+            contrasts=[merge(w,(;positive=history.events[w.positive].change.event,
+                negative=history.events[w.negative].change.event)) for w in guard.contrasts],
             deletion=[(;w.field,positive=history.events[w.positive].change.event,
                 negative=history.events[w.negative].change.event) for w in guard.witnesses])
     (;command,sites,members,rule.structure,sources=source_ids(sources),condition,counts=string.(counts),
@@ -407,14 +449,16 @@ function motion_record(history,rule)
         blocks=[(;b.sources,b.targets) for b in map.blocks])
 end
 
-function common_model(history,frame,menu;include_ties=false,bindings=nothing)
+function common_model(history,frame,menu;include_ties=false,bindings=nothing,delayed=false)
     rules=MotionRule[]
     for key in sort!(collect(keys(history.rules)))
         first(key) in menu || continue
         isnothing(bindings) || key in bindings || continue
         rule=history.rules[key]
         if !applicable_motion(history,rule,frame,menu)
-            include_ties && isnothing(rule.guard) && isempty(rule.map.move) || continue
+            tentative=include_ties && isnothing(rule.guard) && isempty(rule.map.move)
+            later=delayed && !isnothing(rule.guard) && !isempty(rule.map.move)
+            tentative || later || continue
         end
         all(group->all(p->pixel(frame,p)==pixel(frame,first(group)),group),rule.members) || continue
         push!(rules,rule)

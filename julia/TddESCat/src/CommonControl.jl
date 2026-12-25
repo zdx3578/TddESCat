@@ -4,11 +4,11 @@ All persistent records are ordinary receipt data, never executable closures.
 module CommonControl
 
 using ..TddESCat: AdjacentEffects, shortest_slot_path, SLOT_SEARCH_LIMIT, Pixel,
-    action_key, click_action, compute_request!, compute_has_value, semantic_hash, JSON
+    action_key, click_action, compute_request!, compute_has_value, semantic_hash, color_components, JSON
 
 const A=AdjacentEffects
 const Command=A.Command
-const Relations=(:center,:same_shape,:aligned,:contact,:same_color)
+const Relations=(:center,:same_shape,:aligned,:contact,:same_color,:shape_contact,:shape_alignment)
 const Direction8=[(x,y) for x in -1:1 for y in -1:1 if x!=0 || y!=0]
 
 Base.@kwdef mutable struct CommonActionJournal
@@ -65,7 +65,8 @@ function projected_occupancy(q,values)
 end
 
 function reference_present(frame,question)
-    all(A.pixel(frame,p)==c.color for c in components(question) for ref in c.refs for p in ref.pixels)
+    all(A.pixel(frame,p)==get(ref,:color,c.color)
+        for c in components(question) for ref in c.refs for p in ref.pixels)
 end
 
 function site_classes(model,q,positions)
@@ -111,6 +112,8 @@ function refine_goals!(questions,book)
     questions
 end
 
+include("ShapeQuestions.jl")
+
 # Query templates share the same static neighbours and occupancy. Preserve
 # all descriptions, while one actual target never gains several votes.
 function goals(history,model,frame;book=Memory())
@@ -151,6 +154,9 @@ function goals(history,model,frame;book=Memory())
             rare=length(start)==rare,overlap=length(intersect(start,targets)),
             negatives=copy(negatives),signature))
         seen[key]=length(proposals)
+    end
+    if !any(q->isempty(q.negatives) && q.start!=q.targets,proposals)
+        shape_questions!(proposals,history,model,frame,moving,rare,book,seen)
     end
     proposals=map(proposals) do q
         supported=sort!(unique([id for name in q.relations for id in get(book.successes,name,String[])]))
@@ -260,6 +266,10 @@ function prefix_proof(model,question,path;limit=65536)
         remaining=string(evidence.remaining))
 end
 
+include("InverseTiming.jl")
+include("GoalPreimages.jl")
+include("ControlRelations.jl")
+include("ConditionalPlanning.jl")
 include("CommonExperiments.jl")
 include("CommonCommitments.jl")
 end
