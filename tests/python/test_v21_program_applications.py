@@ -14,6 +14,34 @@ from scripts.v21_scoped_claims import digest
 
 
 class EffectSites(unittest.TestCase):
+    def test_nullary_library_call_expands_inside_each_bound_relation(self):
+        from tests.bench.v14_numeric_process import term_text, unpack_term
+        vector = dict(kind="Call", operator="vec",
+                      args=[dict(kind="Const", sort="Integer", value=x) for x in (4, 0)])
+        literal = dict(kind="Call", operator="common", args=[])
+        wrapper = dict(kind="Call", operator="link", args=[dict(kind="Param", index=0),
+                       dict(kind="Param", index=1), literal])
+        definitions = dict(common=dict(body=vector, arity=0), move=dict(body=wrapper, arity=2))
+        self.assertEqual(term_text(literal), "common")
+        expected = "(pair (link $0 $1 (vec i4 i0)) (link $2 $3 (vec i4 i0)))"
+        for text in ("(pair (move $0 $1) (move $2 $3))",
+                     "(pair (link $0 $1 common) (link $2 $3 (common)))"):
+            self.assertEqual(unpack_term(text, definitions), expected)
+        self.assertEqual(unpack_term("common", definitions), "(vec i4 i0)")
+        self.assertEqual(unpack_term("other", definitions), "other")
+        self.assertNotEqual(unpack_term("(pair (move $0 $1) (move $3 $2))", definitions), expected)
+        vector["args"][0]["value"] = 7
+        self.assertNotEqual(unpack_term("(pair (move $0 $1) (move $2 $3))", definitions), expected)
+
+    def test_invalid_nullary_expansions_fail_closed(self):
+        from tests.bench.v14_numeric_process import unpack_term
+        definitions = dict(a=dict(arity=0, body=dict(kind="Call", operator="b", args=[])),
+                           b=dict(arity=0, body=dict(kind="Call", operator="a", args=[])),
+                           c=dict(arity=1, body=dict(kind="Param", index=0)))
+        for text in ("a", "(a)", "(a x)", "c", "(c)", "(c 2 3)", "(x 2", "x y", "?#1", "()", ""):
+            with self.subTest(text=text), self.assertRaises(ValueError):
+                unpack_term(text, definitions)
+
     def test_repeated_parameter_and_nested_reader(self):
         slot = dict(kind="Slot", index=0)
         param = dict(kind="Param", index=0)

@@ -225,26 +225,53 @@ def term_text(term, args=None):
 
 
 def unpack_term(text, definitions):
-    stream=iter(re.findall(r"[^()\s]+|[()]",text))
-    def visit(token, scope):
-        if token.startswith("?#"):
-            return scope[int(token[2:])]
-        if token!="(":
-            return token
-        name=next(stream)
-        args=[]
-        for t in stream:
-            if t==")":
-                break
-            args.append(visit(t,scope))
-        if name in definitions:
-            return unpack_term(term_text(definitions[name]["body"],args),definitions)
-        return "("+" ".join([name,*args])+")"
-    value=visit(next(stream),[])
-    if next(stream,None) is not None:
-        raise ValueError("Definition has trailing source terms")
-    return value
+    """Expand both bare nullary definitions and parenthesized calls."""
+    active = set()
+    closed = {}
 
+    def expand(name, args):
+        definition = definitions[name]
+        if name in active or definition.get("arity", len(args)) != len(args):
+            raise ValueError("Cyclic definition or wrong argument count")
+        if not args and name in closed:
+            return closed[name]
+        active.add(name)
+        try:
+            result = parse(term_text(definition["body"], args))
+        finally:
+            active.remove(name)
+        if not args:
+            closed[name] = result
+        return result
+
+    def parse(source):
+        stream = iter(re.findall(r"[^()\s]+|[()]", source))
+
+        def visit(token):
+            if token is None or token == ")" or token.startswith("?#"):
+                raise ValueError("Incomplete term or unbound definition parameter")
+            if token != "(":
+                return expand(token, []) if token in definitions else token
+            name = next(stream, None)
+            if not name or name in ("(", ")"):
+                raise ValueError("Missing term operator")
+            args = []
+            for t in stream:
+                if t == ")":
+                    break
+                args.append(visit(t))
+            else:
+                raise ValueError("Unclosed term")
+            if name in definitions:
+                return expand(name, args)
+            return "(" + " ".join([name, *args]) + ")"
+
+        value = visit(next(stream, None))
+        if next(stream, None) is not None:
+            raise ValueError("Definition has trailing source terms")
+        return value
+
+    return parse(text)
 
 def grounded_relation(effect,slots):
     pre,post=("$"+str(x) for x in slots)
