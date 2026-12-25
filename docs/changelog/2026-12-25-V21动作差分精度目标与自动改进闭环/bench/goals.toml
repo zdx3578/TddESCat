@@ -1,0 +1,5 @@
+# Nonempty endpoint gate. Every denominator is recomputed from public receipts.
+[replay]
+expected_captures = 25
+commands_per_capture = 300
+checkpoints_percent = [90, 95, 99]

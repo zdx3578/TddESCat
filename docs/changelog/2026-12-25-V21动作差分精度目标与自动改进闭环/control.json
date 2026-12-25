@@ -1,0 +1,303 @@
+{
+  "comparison_size": {
+    "multiple": {
+      "baseline_hits": 3471,
+      "baseline_only": 5,
+      "both": 6,
+      "boundary": 57,
+      "comparable": 4055,
+      "groups": 4112,
+      "local_unchanged_targets": 144272,
+      "neither": 653,
+      "selected_all": 3397,
+      "selected_hits": 137397,
+      "selected_only": 3391,
+      "selected_only_sites": 134036,
+      "sites": 151518,
+      "strict_unique": 3290,
+      "unchanged_targets": 144304
+    },
+    "single": {
+      "baseline_hits": 7,
+      "both": 7,
+      "boundary": 2,
+      "comparable": 165,
+      "groups": 167,
+      "local_unchanged_targets": 151,
+      "neither": 43,
+      "selected_all": 122,
+      "selected_hits": 122,
+      "selected_only": 115,
+      "selected_only_sites": 115,
+      "sites": 165,
+      "strict_unique": 115,
+      "unchanged_targets": 151
+    }
+  },
+  "contrast": {
+    "different_action": {
+      "baseline_hits": 3382,
+      "baseline_only": 5,
+      "both": 8,
+      "boundary": 55,
+      "comparable": 3872,
+      "groups": 3927,
+      "local_unchanged_targets": 140707,
+      "neither": 630,
+      "selected_all": 3237,
+      "selected_hits": 134138,
+      "selected_only": 3229,
+      "selected_only_sites": 130852,
+      "sites": 147840,
+      "strict_unique": 3139,
+      "unchanged_targets": 140739
+    },
+    "one_coordinate": {
+      "baseline_hits": 68,
+      "both": 5,
+      "boundary": 4,
+      "comparable": 230,
+      "groups": 234,
+      "local_unchanged_targets": 2278,
+      "neither": 30,
+      "selected_all": 200,
+      "selected_hits": 2180,
+      "selected_only": 195,
+      "selected_only_sites": 2117,
+      "sites": 2355,
+      "strict_unique": 185,
+      "unchanged_targets": 2278
+    },
+    "two_coordinates": {
+      "baseline_hits": 28,
+      "comparable": 118,
+      "groups": 118,
+      "local_unchanged_targets": 1438,
+      "neither": 36,
+      "selected_all": 82,
+      "selected_hits": 1201,
+      "selected_only": 82,
+      "selected_only_sites": 1182,
+      "sites": 1488,
+      "strict_unique": 81,
+      "unchanged_targets": 1438
+    }
+  },
+  "cross_tab": {
+    "ACTION1": {
+      "alternative_sites": 6,
+      "boundary": 8,
+      "common_sites": 34,
+      "comparable": 786,
+      "continuous": 983,
+      "empty_actual": 13,
+      "exact_not_strict": 2,
+      "exact_strict": 500,
+      "inexact_not_strict": 137,
+      "inexact_strict": 147,
+      "issued": 993,
+      "neither_sites": 2516,
+      "proposed": 794,
+      "sites": 26067,
+      "strict": 647,
+      "unique_sites": 23511,
+      "unpaired_continuous": 197
+    },
+    "ACTION2": {
+      "alternative_sites": 30,
+      "boundary": 13,
+      "common_sites": 192,
+      "comparable": 826,
+      "continuous": 1061,
+      "empty_actual": 24,
+      "exact_not_strict": 17,
+      "exact_strict": 527,
+      "inexact_not_strict": 149,
+      "inexact_strict": 133,
+      "issued": 1071,
+      "neither_sites": 2244,
+      "proposed": 839,
+      "sites": 27003,
+      "strict": 660,
+      "unique_sites": 24537,
+      "unpaired_continuous": 231
+    },
+    "ACTION3": {
+      "alternative_sites": 11,
+      "boundary": 14,
+      "common_sites": 2234,
+      "comparable": 1065,
+      "continuous": 1282,
+      "empty_actual": 18,
+      "exact_not_strict": 21,
+      "exact_strict": 653,
+      "inexact_not_strict": 185,
+      "inexact_strict": 206,
+      "issued": 1301,
+      "neither_sites": 2739,
+      "proposed": 1079,
+      "sites": 47881,
+      "strict": 859,
+      "unique_sites": 42897,
+      "unpaired_continuous": 217
+    },
+    "ACTION4": {
+      "alternative_sites": 49,
+      "boundary": 19,
+      "common_sites": 825,
+      "comparable": 990,
+      "continuous": 1255,
+      "empty_actual": 15,
+      "exact_not_strict": 24,
+      "exact_strict": 589,
+      "inexact_not_strict": 157,
+      "inexact_strict": 220,
+      "issued": 1276,
+      "neither_sites": 5207,
+      "proposed": 1009,
+      "sites": 42204,
+      "strict": 809,
+      "unique_sites": 36123,
+      "unpaired_continuous": 263
+    },
+    "ACTION5": {
+      "alternative_sites": 0,
+      "common_sites": 1,
+      "comparable": 180,
+      "continuous": 244,
+      "empty_actual": 2,
+      "exact_strict": 128,
+      "inexact_not_strict": 36,
+      "inexact_strict": 16,
+      "issued": 245,
+      "neither_sites": 877,
+      "proposed": 180,
+      "sites": 4169,
+      "strict": 144,
+      "unique_sites": 3291,
+      "unpaired_continuous": 64
+    },
+    "ACTION6": {
+      "alternative_sites": 14,
+      "boundary": 5,
+      "common_sites": 82,
+      "comparable": 373,
+      "continuous": 2438,
+      "empty_actual": 4,
+      "exact_not_strict": 3,
+      "exact_strict": 157,
+      "inexact_not_strict": 84,
+      "inexact_strict": 129,
+      "issued": 2472,
+      "neither_sites": 471,
+      "proposed": 378,
+      "sites": 4359,
+      "strict": 286,
+      "unique_sites": 3792,
+      "unpaired_continuous": 2065
+    },
+    "ACTION7": {
+      "continuous": 0,
+      "issued": 142,
+      "proposed": 0,
+      "unpaired_continuous": 0
+    },
+    "total": {
+      "alternative_sites": 110,
+      "boundary": 59,
+      "common_sites": 3368,
+      "comparable": 4220,
+      "continuous": 7263,
+      "empty_actual": 76,
+      "exact_not_strict": 67,
+      "exact_strict": 2554,
+      "inexact_not_strict": 748,
+      "inexact_strict": 851,
+      "issued": 7500,
+      "neither_sites": 14054,
+      "proposed": 4279,
+      "sites": 151683,
+      "strict": 3405,
+      "unique_sites": 134151,
+      "unpaired_continuous": 3037
+    }
+  },
+  "first_witness": {
+    "exact_not_strict": {
+      "alternative": [
+        3,
+        -1,
+        -1
+      ],
+      "game": "ar25-e3c63847",
+      "hits": 57,
+      "missed": 0,
+      "rival_hits": 3,
+      "selected": [
+        4,
+        -1,
+        -1
+      ],
+      "step": 110,
+      "targets": 57,
+      "wrong": 0
+    },
+    "exact_strict": {
+      "alternative": [
+        1,
+        -1,
+        -1
+      ],
+      "game": "ar25-e3c63847",
+      "hits": 58,
+      "missed": 0,
+      "rival_hits": 0,
+      "selected": [
+        4,
+        -1,
+        -1
+      ],
+      "step": 21,
+      "targets": 58,
+      "wrong": 0
+    },
+    "inexact_not_strict": {
+      "alternative": [
+        1,
+        -1,
+        -1
+      ],
+      "game": "ar25-e3c63847",
+      "hits": 31,
+      "missed": 48,
+      "rival_hits": 0,
+      "selected": [
+        4,
+        -1,
+        -1
+      ],
+      "step": 17,
+      "targets": 34,
+      "wrong": 20
+    },
+    "inexact_strict": {
+      "alternative": [
+        1,
+        -1,
+        -1
+      ],
+      "game": "ar25-e3c63847",
+      "hits": 58,
+      "missed": 0,
+      "rival_hits": 0,
+      "selected": [
+        4,
+        -1,
+        -1
+      ],
+      "step": 13,
+      "targets": 58,
+      "wrong": 18
+    }
+  }
+}

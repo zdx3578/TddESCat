@@ -1,0 +1,1458 @@
+{
+  "coverage": {
+    "reset": 105,
+    "dispatch": 7500,
+    "continuous": 7263
+  },
+  "reconstructed": {
+    "receipts": 7605,
+    "anchors": 105,
+    "windows": 18827,
+    "endpoints": 7500
+  },
+  "methods": {
+    "adjacent": {
+      "continuous": 7263,
+      "nonempty": 6385,
+      "changed": 330220,
+      "hits": 225919,
+      "written": 250019,
+      "missed": 104301,
+      "wrong": 24100,
+      "wrong_value": 2406,
+      "exact": 3110,
+      "certified_empty": 5,
+      "empty_false_write": 169,
+      "unknown": 1369,
+      "empty_unknown": 704,
+      "silent_nonempty": 665,
+      "edit_distance": 125995,
+      "recall": 68.41469,
+      "precision": 90.36073,
+      "exact_rate": 48.70791
+    },
+    "formal": {
+      "continuous": 7263,
+      "nonempty": 6385,
+      "changed": 330220,
+      "hits": 226214,
+      "written": 250389,
+      "missed": 104006,
+      "wrong": 24175,
+      "wrong_value": 2408,
+      "exact": 3151,
+      "certified_empty": 5,
+      "empty_false_write": 169,
+      "unknown": 1369,
+      "empty_unknown": 704,
+      "silent_nonempty": 665,
+      "edit_distance": 125773,
+      "recall": 68.50403,
+      "precision": 90.34502,
+      "exact_rate": 49.35004
+    },
+    "transfer": {
+      "continuous": 7263,
+      "nonempty": 6385,
+      "changed": 330220,
+      "hits": 249472,
+      "written": 282345,
+      "missed": 80748,
+      "wrong": 32873,
+      "wrong_value": 2508,
+      "exact": 3308,
+      "certified_empty": 5,
+      "empty_false_write": 170,
+      "unknown": 1196,
+      "empty_unknown": 703,
+      "silent_nonempty": 493,
+      "edit_distance": 111113,
+      "recall": 75.54721,
+      "precision": 88.35715,
+      "exact_rate": 51.80893
+    },
+    "context": {
+      "continuous": 7263,
+      "nonempty": 6385,
+      "changed": 330220,
+      "hits": 268769,
+      "written": 306435,
+      "missed": 61451,
+      "wrong": 37666,
+      "wrong_value": 2695,
+      "exact": 3817,
+      "certified_empty": 5,
+      "empty_false_write": 176,
+      "unknown": 1038,
+      "empty_unknown": 697,
+      "silent_nonempty": 341,
+      "edit_distance": 96422,
+      "recall": 81.39089,
+      "precision": 87.70832,
+      "exact_rate": 59.78074
+    },
+    "combined": {
+      "continuous": 7263,
+      "nonempty": 6385,
+      "changed": 330220,
+      "hits": 268842,
+      "written": 306564,
+      "missed": 61378,
+      "wrong": 37722,
+      "wrong_value": 2697,
+      "exact": 3827,
+      "certified_empty": 5,
+      "empty_false_write": 176,
+      "unknown": 1038,
+      "empty_unknown": 697,
+      "silent_nonempty": 341,
+      "edit_distance": 96403,
+      "recall": 81.413,
+      "precision": 87.69523,
+      "exact_rate": 59.93735
+    },
+    "baseline": {
+      "continuous": 7263,
+      "nonempty": 6385,
+      "changed": 330220,
+      "hits": 268769,
+      "written": 306435,
+      "missed": 61451,
+      "wrong": 37666,
+      "wrong_value": 2695,
+      "exact": 3817,
+      "certified_empty": 5,
+      "empty_false_write": 176,
+      "unknown": 1038,
+      "empty_unknown": 697,
+      "silent_nonempty": 341,
+      "edit_distance": 96422,
+      "recall": 81.39089,
+      "precision": 87.70832,
+      "exact_rate": 59.78074
+    }
+  },
+  "candidate": "combined",
+  "baseline": "context",
+  "reference_checked": false,
+  "compared_frozen": [
+    "2e1a0ef0ed096ac56da02e60d631033e16f874a95bb6e188f0a7abe9231c62c8",
+    "2e1a0ef0ed096ac56da02e60d631033e16f874a95bb6e188f0a7abe9231c62c8"
+  ],
+  "pairs": {
+    "neither": 2558,
+    "any_whole": 3882,
+    "all_true_edits_available": 4438,
+    "unavailable_true_edits": 61378,
+    "at_least_one_missing": 1947,
+    "new_hits": 73,
+    "lost_hits": 0,
+    "new_wrong": 56,
+    "removed_wrong": 0,
+    "both": 3817,
+    "fixed": 10
+  },
+  "gates": {
+    "90": {
+      "min_hits": 297198,
+      "min_exact": 5747,
+      "need_hits": 28356,
+      "need_exact": 1920,
+      "wrong_limit_at_min_hits": 33022,
+      "wrong_limit_at_real_hits": 29871,
+      "pass_prediction": false
+    },
+    "95": {
+      "min_hits": 313709,
+      "min_exact": 6066,
+      "need_hits": 44867,
+      "need_exact": 2239,
+      "wrong_limit_at_min_hits": 16511,
+      "wrong_limit_at_real_hits": 14149,
+      "pass_prediction": false
+    },
+    "99": {
+      "min_hits": 326918,
+      "min_exact": 6322,
+      "need_hits": 58076,
+      "need_exact": 2495,
+      "wrong_limit_at_min_hits": 3302,
+      "wrong_limit_at_real_hits": 2715,
+      "pass_prediction": false
+    }
+  },
+  "by_action": {
+    "1": {
+      "continuous": 983,
+      "nonempty": 944,
+      "changed": 52849,
+      "hits": 47894,
+      "written": 53893,
+      "missed": 4955,
+      "wrong": 5999,
+      "wrong_value": 383,
+      "exact": 569,
+      "certified_empty": 0,
+      "empty_false_write": 32,
+      "unknown": 51,
+      "empty_unknown": 7,
+      "silent_nonempty": 44,
+      "edit_distance": 10571,
+      "recall": 90.62423,
+      "precision": 88.86868,
+      "exact_rate": 60.27542
+    },
+    "2": {
+      "continuous": 1061,
+      "nonempty": 1021,
+      "changed": 62607,
+      "hits": 56907,
+      "written": 62648,
+      "missed": 5700,
+      "wrong": 5741,
+      "wrong_value": 474,
+      "exact": 652,
+      "certified_empty": 0,
+      "empty_false_write": 32,
+      "unknown": 55,
+      "empty_unknown": 8,
+      "silent_nonempty": 47,
+      "edit_distance": 10967,
+      "recall": 90.89559,
+      "precision": 90.8361,
+      "exact_rate": 63.85896
+    },
+    "3": {
+      "continuous": 1282,
+      "nonempty": 1246,
+      "changed": 82570,
+      "hits": 71748,
+      "written": 79907,
+      "missed": 10822,
+      "wrong": 8159,
+      "wrong_value": 565,
+      "exact": 748,
+      "certified_empty": 0,
+      "empty_false_write": 30,
+      "unknown": 49,
+      "empty_unknown": 6,
+      "silent_nonempty": 43,
+      "edit_distance": 18416,
+      "recall": 86.89354,
+      "precision": 89.78938,
+      "exact_rate": 60.0321
+    },
+    "4": {
+      "continuous": 1255,
+      "nonempty": 1219,
+      "changed": 90270,
+      "hits": 70180,
+      "written": 82963,
+      "missed": 20090,
+      "wrong": 12783,
+      "wrong_value": 781,
+      "exact": 715,
+      "certified_empty": 0,
+      "empty_false_write": 29,
+      "unknown": 51,
+      "empty_unknown": 7,
+      "silent_nonempty": 44,
+      "edit_distance": 32092,
+      "recall": 77.74454,
+      "precision": 84.59193,
+      "exact_rate": 58.65463
+    },
+    "5": {
+      "continuous": 244,
+      "nonempty": 230,
+      "changed": 12042,
+      "hits": 7876,
+      "written": 9463,
+      "missed": 4166,
+      "wrong": 1587,
+      "wrong_value": 191,
+      "exact": 143,
+      "certified_empty": 0,
+      "empty_false_write": 3,
+      "unknown": 27,
+      "empty_unknown": 11,
+      "silent_nonempty": 16,
+      "edit_distance": 5562,
+      "recall": 65.40442,
+      "precision": 83.22942,
+      "exact_rate": 62.17391
+    },
+    "6": {
+      "continuous": 2438,
+      "nonempty": 1725,
+      "changed": 29882,
+      "hits": 14237,
+      "written": 17690,
+      "missed": 15645,
+      "wrong": 3453,
+      "wrong_value": 303,
+      "exact": 1000,
+      "certified_empty": 5,
+      "empty_false_write": 50,
+      "unknown": 805,
+      "empty_unknown": 658,
+      "silent_nonempty": 147,
+      "edit_distance": 18795,
+      "recall": 47.64407,
+      "precision": 80.4805,
+      "exact_rate": 57.97101
+    }
+  },
+  "failures": {
+    "silent": {
+      "continuous": 341,
+      "nonempty": 341,
+      "changed": 9475,
+      "hits": 0,
+      "written": 0,
+      "missed": 9475,
+      "wrong": 0,
+      "wrong_value": 0,
+      "exact": 0,
+      "certified_empty": 0,
+      "empty_false_write": 0,
+      "unknown": 341,
+      "empty_unknown": 0,
+      "silent_nonempty": 341,
+      "edit_distance": 9475
+    },
+    "exact": {
+      "continuous": 3827,
+      "nonempty": 3827,
+      "changed": 180735,
+      "hits": 180735,
+      "written": 180735,
+      "missed": 0,
+      "wrong": 0,
+      "wrong_value": 0,
+      "exact": 3827,
+      "certified_empty": 0,
+      "empty_false_write": 0,
+      "unknown": 0,
+      "empty_unknown": 0,
+      "silent_nonempty": 0,
+      "edit_distance": 0
+    },
+    "empty_false_write": {
+      "continuous": 176,
+      "nonempty": 0,
+      "changed": 0,
+      "hits": 0,
+      "written": 5415,
+      "missed": 0,
+      "wrong": 5415,
+      "wrong_value": 0,
+      "exact": 0,
+      "certified_empty": 0,
+      "empty_false_write": 176,
+      "unknown": 0,
+      "empty_unknown": 0,
+      "silent_nonempty": 0,
+      "edit_distance": 5415
+    },
+    "excess_only": {
+      "continuous": 611,
+      "nonempty": 611,
+      "changed": 21076,
+      "hits": 21076,
+      "written": 39634,
+      "missed": 0,
+      "wrong": 18558,
+      "wrong_value": 0,
+      "exact": 0,
+      "certified_empty": 0,
+      "empty_false_write": 0,
+      "unknown": 0,
+      "empty_unknown": 0,
+      "silent_nonempty": 0,
+      "edit_distance": 18558
+    },
+    "missing_and_excess": {
+      "continuous": 304,
+      "nonempty": 304,
+      "changed": 15882,
+      "hits": 9514,
+      "written": 16928,
+      "missed": 6368,
+      "wrong": 7414,
+      "wrong_value": 0,
+      "exact": 0,
+      "certified_empty": 0,
+      "empty_false_write": 0,
+      "unknown": 0,
+      "empty_unknown": 0,
+      "silent_nonempty": 0,
+      "edit_distance": 13782
+    },
+    "missing_only": {
+      "continuous": 1011,
+      "nonempty": 1011,
+      "changed": 71904,
+      "hits": 39098,
+      "written": 39098,
+      "missed": 32806,
+      "wrong": 0,
+      "wrong_value": 0,
+      "exact": 0,
+      "certified_empty": 0,
+      "empty_false_write": 0,
+      "unknown": 0,
+      "empty_unknown": 0,
+      "silent_nonempty": 0,
+      "edit_distance": 32806
+    },
+    "wrong_value_involved": {
+      "continuous": 291,
+      "nonempty": 291,
+      "changed": 31148,
+      "hits": 18419,
+      "written": 24754,
+      "missed": 12729,
+      "wrong": 6335,
+      "wrong_value": 2697,
+      "exact": 0,
+      "certified_empty": 0,
+      "empty_false_write": 0,
+      "unknown": 0,
+      "empty_unknown": 0,
+      "silent_nonempty": 0,
+      "edit_distance": 16367
+    },
+    "empty_unknown": {
+      "continuous": 697,
+      "nonempty": 0,
+      "changed": 0,
+      "hits": 0,
+      "written": 0,
+      "missed": 0,
+      "wrong": 0,
+      "wrong_value": 0,
+      "exact": 0,
+      "certified_empty": 0,
+      "empty_false_write": 0,
+      "unknown": 697,
+      "empty_unknown": 697,
+      "silent_nonempty": 0,
+      "edit_distance": 0
+    },
+    "empty_certified": {
+      "continuous": 5,
+      "nonempty": 0,
+      "changed": 0,
+      "hits": 0,
+      "written": 0,
+      "missed": 0,
+      "wrong": 0,
+      "wrong_value": 0,
+      "exact": 0,
+      "certified_empty": 5,
+      "empty_false_write": 0,
+      "unknown": 0,
+      "empty_unknown": 0,
+      "silent_nonempty": 0,
+      "edit_distance": 0
+    }
+  },
+  "error_distance": {
+    "0": {
+      "steps": 3827,
+      "missed": 0,
+      "wrong": 0
+    },
+    "1": {
+      "steps": 568,
+      "missed": 425,
+      "wrong": 153
+    },
+    "2": {
+      "steps": 187,
+      "missed": 221,
+      "wrong": 169
+    },
+    "3": {
+      "steps": 86,
+      "missed": 177,
+      "wrong": 135
+    },
+    "4": {
+      "steps": 153,
+      "missed": 399,
+      "wrong": 241
+    },
+    "5": {
+      "steps": 33,
+      "missed": 120,
+      "wrong": 93
+    },
+    "6": {
+      "steps": 55,
+      "missed": 226,
+      "wrong": 131
+    },
+    "7": {
+      "steps": 35,
+      "missed": 175,
+      "wrong": 87
+    },
+    "8": {
+      "steps": 64,
+      "missed": 332,
+      "wrong": 239
+    },
+    "9": {
+      "steps": 111,
+      "missed": 747,
+      "wrong": 328
+    },
+    "10": {
+      "steps": 35,
+      "missed": 270,
+      "wrong": 153
+    },
+    "11": {
+      "steps": 24,
+      "missed": 199,
+      "wrong": 67
+    },
+    "12": {
+      "steps": 64,
+      "missed": 445,
+      "wrong": 339
+    },
+    "13": {
+      "steps": 38,
+      "missed": 328,
+      "wrong": 197
+    },
+    "14": {
+      "steps": 37,
+      "missed": 347,
+      "wrong": 217
+    },
+    "15": {
+      "steps": 21,
+      "missed": 272,
+      "wrong": 76
+    },
+    "16": {
+      "steps": 55,
+      "missed": 477,
+      "wrong": 520
+    },
+    "17": {
+      "steps": 39,
+      "missed": 341,
+      "wrong": 349
+    },
+    "18": {
+      "steps": 69,
+      "missed": 783,
+      "wrong": 562
+    },
+    "19": {
+      "steps": 34,
+      "missed": 368,
+      "wrong": 314
+    },
+    "20": {
+      "steps": 47,
+      "missed": 766,
+      "wrong": 209
+    },
+    "21": {
+      "steps": 5,
+      "missed": 75,
+      "wrong": 50
+    },
+    "22": {
+      "steps": 24,
+      "missed": 281,
+      "wrong": 268
+    },
+    "23": {
+      "steps": 13,
+      "missed": 156,
+      "wrong": 171
+    },
+    "24": {
+      "steps": 44,
+      "missed": 673,
+      "wrong": 465
+    },
+    "25": {
+      "steps": 28,
+      "missed": 280,
+      "wrong": 463
+    },
+    "26": {
+      "steps": 21,
+      "missed": 272,
+      "wrong": 300
+    },
+    "27": {
+      "steps": 16,
+      "missed": 191,
+      "wrong": 241
+    },
+    "28": {
+      "steps": 18,
+      "missed": 444,
+      "wrong": 64
+    },
+    "29": {
+      "steps": 14,
+      "missed": 297,
+      "wrong": 114
+    },
+    "30": {
+      "steps": 15,
+      "missed": 330,
+      "wrong": 126
+    },
+    "31": {
+      "steps": 6,
+      "missed": 113,
+      "wrong": 77
+    },
+    "32": {
+      "steps": 19,
+      "missed": 526,
+      "wrong": 161
+    },
+    "33": {
+      "steps": 16,
+      "missed": 511,
+      "wrong": 20
+    },
+    "34": {
+      "steps": 6,
+      "missed": 201,
+      "wrong": 20
+    },
+    "35": {
+      "steps": 13,
+      "missed": 337,
+      "wrong": 156
+    },
+    "36": {
+      "steps": 31,
+      "missed": 887,
+      "wrong": 344
+    },
+    "37": {
+      "steps": 8,
+      "missed": 176,
+      "wrong": 127
+    },
+    "38": {
+      "steps": 14,
+      "missed": 467,
+      "wrong": 92
+    },
+    "39": {
+      "steps": 6,
+      "missed": 204,
+      "wrong": 49
+    },
+    "40": {
+      "steps": 5,
+      "missed": 199,
+      "wrong": 1
+    },
+    "41": {
+      "steps": 7,
+      "missed": 195,
+      "wrong": 106
+    },
+    "42": {
+      "steps": 6,
+      "missed": 86,
+      "wrong": 166
+    },
+    "43": {
+      "steps": 3,
+      "missed": 129,
+      "wrong": 0
+    },
+    "44": {
+      "steps": 13,
+      "missed": 501,
+      "wrong": 107
+    },
+    "45": {
+      "steps": 6,
+      "missed": 220,
+      "wrong": 95
+    },
+    "46": {
+      "steps": 6,
+      "missed": 236,
+      "wrong": 87
+    },
+    "47": {
+      "steps": 5,
+      "missed": 231,
+      "wrong": 4
+    },
+    "48": {
+      "steps": 25,
+      "missed": 620,
+      "wrong": 624
+    },
+    "49": {
+      "steps": 11,
+      "missed": 481,
+      "wrong": 69
+    },
+    "50": {
+      "steps": 12,
+      "missed": 406,
+      "wrong": 208
+    },
+    "51": {
+      "steps": 7,
+      "missed": 356,
+      "wrong": 1
+    },
+    "52": {
+      "steps": 7,
+      "missed": 355,
+      "wrong": 17
+    },
+    "53": {
+      "steps": 2,
+      "missed": 90,
+      "wrong": 54
+    },
+    "54": {
+      "steps": 13,
+      "missed": 600,
+      "wrong": 209
+    },
+    "55": {
+      "steps": 4,
+      "missed": 166,
+      "wrong": 64
+    },
+    "56": {
+      "steps": 4,
+      "missed": 206,
+      "wrong": 40
+    },
+    "57": {
+      "steps": 2,
+      "missed": 85,
+      "wrong": 45
+    },
+    "58": {
+      "steps": 5,
+      "missed": 202,
+      "wrong": 89
+    },
+    "59": {
+      "steps": 5,
+      "missed": 292,
+      "wrong": 6
+    },
+    "60": {
+      "steps": 7,
+      "missed": 178,
+      "wrong": 248
+    },
+    "61": {
+      "steps": 5,
+      "missed": 259,
+      "wrong": 47
+    },
+    "62": {
+      "steps": 5,
+      "missed": 234,
+      "wrong": 96
+    },
+    "63": {
+      "steps": 6,
+      "missed": 232,
+      "wrong": 271
+    },
+    "64": {
+      "steps": 3,
+      "missed": 96,
+      "wrong": 96
+    },
+    "65": {
+      "steps": 3,
+      "missed": 130,
+      "wrong": 65
+    },
+    "66": {
+      "steps": 2,
+      "missed": 132,
+      "wrong": 9
+    },
+    "67": {
+      "steps": 2,
+      "missed": 88,
+      "wrong": 58
+    },
+    "68": {
+      "steps": 3,
+      "missed": 197,
+      "wrong": 52
+    },
+    "69": {
+      "steps": 4,
+      "missed": 252,
+      "wrong": 24
+    },
+    "70": {
+      "steps": 1,
+      "missed": 38,
+      "wrong": 32
+    },
+    "71": {
+      "steps": 6,
+      "missed": 284,
+      "wrong": 146
+    },
+    "72": {
+      "steps": 4,
+      "missed": 216,
+      "wrong": 87
+    },
+    "73": {
+      "steps": 3,
+      "missed": 146,
+      "wrong": 73
+    },
+    "74": {
+      "steps": 2,
+      "missed": 74,
+      "wrong": 74
+    },
+    "75": {
+      "steps": 8,
+      "missed": 484,
+      "wrong": 127
+    },
+    "76": {
+      "steps": 1,
+      "missed": 76,
+      "wrong": 0
+    },
+    "77": {
+      "steps": 4,
+      "missed": 262,
+      "wrong": 50
+    },
+    "78": {
+      "steps": 5,
+      "missed": 156,
+      "wrong": 234
+    },
+    "80": {
+      "steps": 2,
+      "missed": 160,
+      "wrong": 0
+    },
+    "81": {
+      "steps": 9,
+      "missed": 670,
+      "wrong": 59
+    },
+    "84": {
+      "steps": 2,
+      "missed": 161,
+      "wrong": 33
+    },
+    "85": {
+      "steps": 1,
+      "missed": 0,
+      "wrong": 85
+    },
+    "86": {
+      "steps": 9,
+      "missed": 526,
+      "wrong": 322
+    },
+    "87": {
+      "steps": 2,
+      "missed": 174,
+      "wrong": 35
+    },
+    "89": {
+      "steps": 1,
+      "missed": 89,
+      "wrong": 0
+    },
+    "90": {
+      "steps": 7,
+      "missed": 526,
+      "wrong": 145
+    },
+    "91": {
+      "steps": 1,
+      "missed": 85,
+      "wrong": 6
+    },
+    "92": {
+      "steps": 2,
+      "missed": 184,
+      "wrong": 0
+    },
+    "94": {
+      "steps": 4,
+      "missed": 94,
+      "wrong": 282
+    },
+    "96": {
+      "steps": 4,
+      "missed": 240,
+      "wrong": 144
+    },
+    "99": {
+      "steps": 4,
+      "missed": 320,
+      "wrong": 85
+    },
+    "100": {
+      "steps": 3,
+      "missed": 229,
+      "wrong": 75
+    },
+    "101": {
+      "steps": 1,
+      "missed": 38,
+      "wrong": 76
+    },
+    "102": {
+      "steps": 4,
+      "missed": 317,
+      "wrong": 102
+    },
+    "104": {
+      "steps": 7,
+      "missed": 728,
+      "wrong": 0
+    },
+    "105": {
+      "steps": 1,
+      "missed": 105,
+      "wrong": 0
+    },
+    "107": {
+      "steps": 3,
+      "missed": 109,
+      "wrong": 212
+    },
+    "108": {
+      "steps": 5,
+      "missed": 218,
+      "wrong": 323
+    },
+    "109": {
+      "steps": 8,
+      "missed": 655,
+      "wrong": 217
+    },
+    "112": {
+      "steps": 1,
+      "missed": 112,
+      "wrong": 0
+    },
+    "113": {
+      "steps": 2,
+      "missed": 152,
+      "wrong": 87
+    },
+    "114": {
+      "steps": 1,
+      "missed": 114,
+      "wrong": 0
+    },
+    "115": {
+      "steps": 3,
+      "missed": 221,
+      "wrong": 128
+    },
+    "117": {
+      "steps": 2,
+      "missed": 234,
+      "wrong": 0
+    },
+    "118": {
+      "steps": 1,
+      "missed": 93,
+      "wrong": 25
+    },
+    "120": {
+      "steps": 2,
+      "missed": 240,
+      "wrong": 0
+    },
+    "122": {
+      "steps": 2,
+      "missed": 244,
+      "wrong": 0
+    },
+    "123": {
+      "steps": 1,
+      "missed": 1,
+      "wrong": 122
+    },
+    "125": {
+      "steps": 1,
+      "missed": 0,
+      "wrong": 125
+    },
+    "126": {
+      "steps": 3,
+      "missed": 343,
+      "wrong": 53
+    },
+    "127": {
+      "steps": 1,
+      "missed": 0,
+      "wrong": 127
+    },
+    "128": {
+      "steps": 3,
+      "missed": 256,
+      "wrong": 128
+    },
+    "136": {
+      "steps": 2,
+      "missed": 136,
+      "wrong": 136
+    },
+    "137": {
+      "steps": 3,
+      "missed": 165,
+      "wrong": 247
+    },
+    "140": {
+      "steps": 1,
+      "missed": 140,
+      "wrong": 0
+    },
+    "141": {
+      "steps": 2,
+      "missed": 282,
+      "wrong": 0
+    },
+    "142": {
+      "steps": 1,
+      "missed": 0,
+      "wrong": 142
+    },
+    "144": {
+      "steps": 3,
+      "missed": 432,
+      "wrong": 9
+    },
+    "145": {
+      "steps": 1,
+      "missed": 145,
+      "wrong": 0
+    },
+    "146": {
+      "steps": 3,
+      "missed": 242,
+      "wrong": 196
+    },
+    "148": {
+      "steps": 1,
+      "missed": 0,
+      "wrong": 148
+    },
+    "149": {
+      "steps": 1,
+      "missed": 0,
+      "wrong": 149
+    },
+    "152": {
+      "steps": 2,
+      "missed": 142,
+      "wrong": 162
+    },
+    "153": {
+      "steps": 1,
+      "missed": 153,
+      "wrong": 0
+    },
+    "157": {
+      "steps": 1,
+      "missed": 1,
+      "wrong": 156
+    },
+    "160": {
+      "steps": 18,
+      "missed": 0,
+      "wrong": 2880
+    },
+    "161": {
+      "steps": 2,
+      "missed": 2,
+      "wrong": 320
+    },
+    "162": {
+      "steps": 5,
+      "missed": 810,
+      "wrong": 18
+    },
+    "165": {
+      "steps": 1,
+      "missed": 164,
+      "wrong": 1
+    },
+    "167": {
+      "steps": 2,
+      "missed": 334,
+      "wrong": 0
+    },
+    "168": {
+      "steps": 1,
+      "missed": 158,
+      "wrong": 10
+    },
+    "171": {
+      "steps": 3,
+      "missed": 513,
+      "wrong": 0
+    },
+    "172": {
+      "steps": 1,
+      "missed": 172,
+      "wrong": 0
+    },
+    "174": {
+      "steps": 1,
+      "missed": 174,
+      "wrong": 1
+    },
+    "176": {
+      "steps": 2,
+      "missed": 0,
+      "wrong": 352
+    },
+    "177": {
+      "steps": 1,
+      "missed": 177,
+      "wrong": 0
+    },
+    "186": {
+      "steps": 2,
+      "missed": 179,
+      "wrong": 200
+    },
+    "188": {
+      "steps": 1,
+      "missed": 177,
+      "wrong": 12
+    },
+    "189": {
+      "steps": 1,
+      "missed": 187,
+      "wrong": 12
+    },
+    "192": {
+      "steps": 2,
+      "missed": 192,
+      "wrong": 192
+    },
+    "198": {
+      "steps": 2,
+      "missed": 396,
+      "wrong": 0
+    },
+    "200": {
+      "steps": 5,
+      "missed": 911,
+      "wrong": 105
+    },
+    "201": {
+      "steps": 3,
+      "missed": 603,
+      "wrong": 0
+    },
+    "202": {
+      "steps": 1,
+      "missed": 200,
+      "wrong": 2
+    },
+    "207": {
+      "steps": 2,
+      "missed": 270,
+      "wrong": 162
+    },
+    "208": {
+      "steps": 1,
+      "missed": 208,
+      "wrong": 9
+    },
+    "209": {
+      "steps": 1,
+      "missed": 0,
+      "wrong": 209
+    },
+    "215": {
+      "steps": 1,
+      "missed": 171,
+      "wrong": 61
+    },
+    "223": {
+      "steps": 1,
+      "missed": 1,
+      "wrong": 222
+    },
+    "225": {
+      "steps": 2,
+      "missed": 225,
+      "wrong": 225
+    },
+    "229": {
+      "steps": 1,
+      "missed": 120,
+      "wrong": 110
+    },
+    "232": {
+      "steps": 1,
+      "missed": 222,
+      "wrong": 12
+    },
+    "234": {
+      "steps": 1,
+      "missed": 144,
+      "wrong": 90
+    },
+    "236": {
+      "steps": 1,
+      "missed": 172,
+      "wrong": 64
+    },
+    "242": {
+      "steps": 1,
+      "missed": 128,
+      "wrong": 139
+    },
+    "243": {
+      "steps": 2,
+      "missed": 296,
+      "wrong": 204
+    },
+    "249": {
+      "steps": 1,
+      "missed": 249,
+      "wrong": 0
+    },
+    "252": {
+      "steps": 1,
+      "missed": 178,
+      "wrong": 74
+    },
+    "256": {
+      "steps": 1,
+      "missed": 0,
+      "wrong": 256
+    },
+    "257": {
+      "steps": 1,
+      "missed": 1,
+      "wrong": 256
+    },
+    "258": {
+      "steps": 1,
+      "missed": 154,
+      "wrong": 115
+    },
+    "264": {
+      "steps": 1,
+      "missed": 264,
+      "wrong": 0
+    },
+    "265": {
+      "steps": 1,
+      "missed": 265,
+      "wrong": 0
+    },
+    "274": {
+      "steps": 1,
+      "missed": 274,
+      "wrong": 0
+    },
+    "293": {
+      "steps": 2,
+      "missed": 586,
+      "wrong": 0
+    },
+    "310": {
+      "steps": 8,
+      "missed": 1860,
+      "wrong": 620
+    },
+    "311": {
+      "steps": 4,
+      "missed": 1244,
+      "wrong": 0
+    },
+    "312": {
+      "steps": 2,
+      "missed": 2,
+      "wrong": 622
+    },
+    "313": {
+      "steps": 1,
+      "missed": 310,
+      "wrong": 3
+    },
+    "315": {
+      "steps": 1,
+      "missed": 159,
+      "wrong": 160
+    },
+    "319": {
+      "steps": 1,
+      "missed": 313,
+      "wrong": 18
+    },
+    "343": {
+      "steps": 1,
+      "missed": 343,
+      "wrong": 0
+    },
+    "344": {
+      "steps": 2,
+      "missed": 345,
+      "wrong": 343
+    },
+    "366": {
+      "steps": 1,
+      "missed": 343,
+      "wrong": 23
+    },
+    "367": {
+      "steps": 2,
+      "missed": 0,
+      "wrong": 734
+    },
+    "373": {
+      "steps": 1,
+      "missed": 373,
+      "wrong": 0
+    },
+    "374": {
+      "steps": 2,
+      "missed": 742,
+      "wrong": 17
+    },
+    "379": {
+      "steps": 1,
+      "missed": 373,
+      "wrong": 13
+    },
+    "380": {
+      "steps": 1,
+      "missed": 0,
+      "wrong": 380
+    },
+    "394": {
+      "steps": 2,
+      "missed": 769,
+      "wrong": 45
+    },
+    "395": {
+      "steps": 1,
+      "missed": 395,
+      "wrong": 0
+    },
+    "397": {
+      "steps": 1,
+      "missed": 397,
+      "wrong": 0
+    },
+    "398": {
+      "steps": 1,
+      "missed": 398,
+      "wrong": 0
+    },
+    "402": {
+      "steps": 1,
+      "missed": 4,
+      "wrong": 402
+    },
+    "409": {
+      "steps": 2,
+      "missed": 426,
+      "wrong": 402
+    },
+    "410": {
+      "steps": 2,
+      "missed": 808,
+      "wrong": 36
+    },
+    "415": {
+      "steps": 4,
+      "missed": 830,
+      "wrong": 830
+    },
+    "416": {
+      "steps": 8,
+      "missed": 2082,
+      "wrong": 1246
+    },
+    "421": {
+      "steps": 1,
+      "missed": 415,
+      "wrong": 6
+    },
+    "426": {
+      "steps": 1,
+      "missed": 264,
+      "wrong": 181
+    },
+    "439": {
+      "steps": 1,
+      "missed": 0,
+      "wrong": 439
+    },
+    "498": {
+      "steps": 1,
+      "missed": 0,
+      "wrong": 498
+    },
+    "767": {
+      "steps": 1,
+      "missed": 1,
+      "wrong": 766
+    },
+    "1094": {
+      "steps": 1,
+      "missed": 1094,
+      "wrong": 0
+    },
+    "1759": {
+      "steps": 1,
+      "missed": 1593,
+      "wrong": 271
+    },
+    "1793": {
+      "steps": 1,
+      "missed": 1793,
+      "wrong": 0
+    },
+    "1920": {
+      "steps": 1,
+      "missed": 1920,
+      "wrong": 0
+    },
+    "1930": {
+      "steps": 1,
+      "missed": 0,
+      "wrong": 1930
+    }
+  }
+}
