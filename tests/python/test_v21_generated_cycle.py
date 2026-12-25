@@ -80,6 +80,20 @@ class GeneratedMembership(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "exterior"):
             check_generation(ticket, img, key)
         programs["exterior"] = None
+        claim["kind"] = "rigid"
+        programs["block"] = None
+        programs["section"] = None
+        ticket["version"] = 13
+        claim["motion"] = [1, 0, 0]
+        self.assertEqual(check_generation(ticket, img, key)["member_holds"], 1)
+        for change in (dict(reads=["a"]), dict(motion=[4, 0, 0]), dict(counterexamples=["b"])):
+            programs["bindings"] = [dict(claim, **change)]
+            with self.assertRaisesRegex(ValueError, "rigid"):
+                check_generation(ticket, img, key)
+        programs["bindings"] = [claim]
+        ticket["version"] = 12
+        with self.assertRaisesRegex(ValueError, "rigid"):
+            check_generation(ticket, img, key)
         claim["kind"] = "convergence"
         ticket["version"] = 10
         programs["section"] = None

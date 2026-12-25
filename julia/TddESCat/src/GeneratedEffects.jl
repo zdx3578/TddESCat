@@ -99,7 +99,7 @@ function generated_endpoint(state,frame,command,body;equalize=local_equalizer)
         sources=projected.support
     else
         held=RebindWrite[]
-        proposal=rebind_predict(state.rebindings,frame,command;trace=bindings,equalize,held)
+        proposal=rebind_predict(state.rebindings,frame,command;trace=bindings,equalize,held,requested=body,clock=values)
         if !isempty(proposal) || !isempty(held)
             body,reconciliation=apply_rebinding(frame,body,proposal,equalize;held)
             exterior=link_exterior(state.rebindings,frame,command,values,bindings)

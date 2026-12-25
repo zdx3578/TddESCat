@@ -159,13 +159,19 @@ def check_generation(ticket, before, command):
         for name in ("support", "reads", "counterexamples"):
             require(set(claim[name]) <= available, "unbound member claim")
         proposals = domain(claim["edits"])
+        if claim.get("kind") == "rigid":
+            motion = claim.get("motion")
+            require(ticket.get("version", 0) >= 13 and set(claim["support"]) <= set(claim["reads"])
+                    and not set(claim["counterexamples"]) & set(claim["support"]), "unbound rigid support")
+            require(motion is None or len(motion) == 3 and all(type(n) is int for n in motion)
+                    and 0 <= motion[0] < 4, "invalid rigid motion")
         if claim["status"] == "issued":
             require(claim["support"], "member without support")
             issued.update(proposals)
             linked |= claim.get("kind") == "linked"
             for phase, x, y, old, new in claim.get("held", []):
                 require(phase == 0 and 0 <= x < width and 0 <= y < height and old == before[y, x] == new
-                        and claim["kind"] in ("linked", "convergence"), "invalid held member")
+                        and claim["kind"] in ("linked", "convergence", "rigid"), "invalid held member")
                 if claim["kind"] == "convergence":
                     require(ticket.get("version", 10) >= 10 and len(set(claim["support"])) >= 2,
                             "unbound convergent hold")
@@ -417,7 +423,7 @@ def audit(public, *, partial=False, on_receipt=None):
     peak = 0
     session = json.loads((public/"learning/session.json").read_bytes())
     version = session.get("common_action_version")
-    require(version in (2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12), "not a common control run")
+    require(version in (2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13), "not a common control run")
     for path in ordered_event_paths(public):
         event = json.loads(path.read_bytes())
         key = event["event_id"]
