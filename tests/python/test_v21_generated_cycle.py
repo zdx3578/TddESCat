@@ -83,3 +83,23 @@ class GeneratedMembership(unittest.TestCase):
         claim["edits"] = [prior]
         with self.assertRaisesRegex(ValueError, "held member"):
             check_generation(ticket, img, key)
+
+    def test_section_clock_must_be_bound_before_issue(self):
+        import numpy as np
+        from tests.bench.v21_common_online import check_section
+
+        img = np.zeros((4, 6), dtype=np.uint8)
+        img[0, :2] = 2
+        clock = dict(axis=[0, 0, 1, 0, 6, 0, 2], q=2, delta=1)
+        phase = dict(period=2, phase=1, active=True, tick=5, age=3, onset=1, exceptions=[])
+        info = dict(axis=1, value=0, advance=True, occupancy=18, base=0, commands=[1], phase=phase,
+                    source="a", sources=["a", "b"], offset=1, mode="bound")
+        args = [info, [clock], {"a", "b"}, img, [1, -1, -1]]
+        check_section(*args)
+        for target, key, wrong in ((phase, "tick", 6), (info, "occupancy", 19), (clock, "q", 3),
+                                   (info, "source", "future"), (info, "advance", False)):
+            prior = target[key]
+            target[key] = wrong
+            with self.assertRaises(ValueError):
+                check_section(*args)
+            target[key] = prior
