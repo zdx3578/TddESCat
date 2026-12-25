@@ -43,11 +43,12 @@ function predict(memory,state,frame,command,menu,overlap)
            context.context.disputed,Int(adjacent.recurrent),length(spatial.added),length(context.context.local_edits))
     (;readouts,extra,generated,calls,questions,matches,elapsed)
 end
-function log_programs(io,name,step,payload)
+function log_programs(io,name,step,payload,development=())
     trace=payload.generated.trace
     p=trace.programs
     for binding in p.bindings
-        all(s->parse(Int,s)<step,vcat(binding.reads,binding.support,binding.counterexamples)) ||
+        all(s->parse(Int,s)<step,binding.reads) &&
+            all(s->s in development || parse(Int,s)<step,vcat(binding.support,binding.counterexamples)) ||
             error("future member binding")
     end
     all(s->parse(Int,s)<step,p.projected) || error("future projection")
@@ -75,7 +76,8 @@ function log_programs(io,name,step,payload)
             p.block.w,p.block.h,something(p.block.counterexample,"-")),",")),'\t'))
     flush(io)
 end
-function drive(solve,location,overlap,programs,output)
+function drive(solve,location,overlap,programs,output;
+        prepare=identity,commit=nothing,development=())
     memory=Effects.Memory(;solve)
     state=Effects.GeneratedEffects()
     frame=nothing
@@ -107,14 +109,16 @@ function drive(solve,location,overlap,programs,output)
                 payload=nothing
                 if first(command)!=0
                     first(command) in menu || error("illegal command")
+                    prepare(state)
                     payload=predict(memory,state,frame,command,menu,overlap)
-                    log_programs(programs,name,step,payload)
+                    log_programs(programs,name,step,payload,development)
                     elapsed+=payload.elapsed
                     for forecast in (payload.readouts...,payload.generated.prediction)
                         all(label->parse(Int,label)<step,forecast.reads) || error("future read")
                     end
                     println(frozen,join((name,step,command...,map(encode,payload.readouts)...,payload.extra...,encode(payload.generated.prediction)),'\t'))
                     flush(frozen)
+                    isnothing(commit) || commit(name,step,command,frame,payload)
                 end
                 active=(;step,command,payload)
                 println("ready ",step)
@@ -169,4 +173,6 @@ function main()
         end
     end
 end
-main()
+if abspath(PROGRAM_FILE)==@__FILE__
+    main()
+end
