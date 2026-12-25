@@ -158,6 +158,7 @@ end
 # start may reuse an earlier fitted rate, but never a previous clock tick.
 function sweep_model(t,history)
     reference=Int[]
+    witnesses=Int[]
     current=Int[]
     events=Int[]
     steps=0
@@ -177,25 +178,63 @@ function sweep_model(t,history)
             push!(events,r.row)
             if length(reference)<length(current)
                 push!(reference,last(current))
+                push!(witnesses,r.row)
             elseif reference[length(current)]!=last(current)
                 inconsistent=true
             end
         end
         steps=r.stop
     end
-    (;reference,current,events,inconsistent)
+    (;reference,current,events,inconsistent,witnesses)
 end
 
 
 include("GatedRates.jl")
 include("DwellPrograms.jl")
 
-function sweep_delta(s,t,history,frame,command,q,segment,body)
+# A finite uniform track may be a rounded display of a whole
+# number of successful ticks. Intersect denominator bounds directly.
+function endpoint_rate(counts,extent)
+    isempty(counts) && return nothing
+    extent>0 || return nothing
+    lower=1
+    upper=extent
+    total=0
+    for (k,v) in pairs(counts)
+        v>=1 || return nothing
+        total+=v
+        total<=extent || return nothing
+        lower=max(lower,fld(2k*extent,2total+1)+1)
+        upper=min(upper,fld(2k*extent,2total-1))
+        lower<=upper || return nothing
+    end
+    lower==upper ? lower : nothing
+end
+
+function sweep_delta(s,t,history,frame,command,q,segment,body;equalize=local_equalizer)
     counts=sweep_model(t,history)
     lastobs=last(t.rows)
     now=lastobs.row==length(history) && history[lastobs.row].segment==segment && lastobs.stop==q
     len=now ? length(counts.current) : 0
     if !counts.inconsistent && !isempty(counts.reference) && q%t.stride==0 && (q==0 || len>0)
+        if s.length%t.stride==0 && !all(==(first(counts.reference)),counts.reference)
+            extent=s.length÷t.stride
+            ticks=endpoint_rate(counts.reference,extent)
+            if !isnothing(ticks)
+                at(k)=fld(2k*extent+ticks,2ticks)
+                # A numerical intersection only proposes a period. Check
+                # its graph on the entire prefix, including the new binding.
+                readings=Tuple{Int,Int}[(v,at(k)-at(k-1)) for (k,v) in pairs(counts.reference)]
+                push!(readings,(q,at(len)*t.stride))
+                shared=equalize(readings)
+                length(shared)==length(readings) || error("incomplete period equalizer")
+                if all(shared)
+                    sources=[history[k].event for k in counts.witnesses]
+                    proof=(;ticks,phase=len,sources,advances=counts.reference)
+                    return (:endpoint,(at(len+1)-at(len))*t.stride,proof)
+                end
+            end
+        end
         v=sweep_rate(counts.reference,len)
         isnothing(v) || return (:uniform,v*t.stride)
     end
@@ -256,7 +295,7 @@ function on_sweep(s,frame,e)
     residue==0 && 0<=k<s.length
 end
 
-function sweep_predict(bank::SweepBank,frame,command,body)
+function sweep_predict(bank::SweepBank,frame,command,body;equalize=local_equalizer)
     values=Dict{Int,Int}()
     defs=NamedTuple[]
     first(command)==7 && return values,defs
@@ -279,7 +318,7 @@ function sweep_predict(bank::SweepBank,frame,command,body)
     for (s,t,q) in active
         d=abs(s.step)==1 ? size(frame,1) : size(frame,2)
         s.length!=d && (best<3 || 2t.active<length(t.rows)) && continue
-        answer=sweep_delta(s,t,bank.history,frame,command,q,bank.segment,body)
+        answer=sweep_delta(s,t,bank.history,frame,command,q,bank.segment,body;equalize)
         isnothing(answer) && continue
         mode,v=answer
         delta=clamp(v,0,s.length-q)
@@ -288,7 +327,9 @@ function sweep_predict(bank::SweepBank,frame,command,body)
         h=size(frame,1)
         axis=((s.start-1)÷h,(s.start-1)%h,s.step÷h,rem(s.step,h),s.length,Int(s.old),Int(s.new))
         proof=(;axis,q,delta,mode,t.stride,t.active,distinct=best,observations=length(t.rows))
-        push!(defs,mode==:dwell ? merge(proof,(;dwell=answer[3])) : proof)
+        mode==:dwell && (proof=merge(proof,(;dwell=answer[3])))
+        mode==:endpoint && (proof=merge(proof,(;endpoint=answer[3])))
+        push!(defs,proof)
         for k in 0:s.length-1
             i=s.start+k*s.step
             target=Int(k<q+delta ? s.new : s.old)

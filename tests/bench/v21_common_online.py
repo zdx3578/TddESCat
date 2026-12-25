@@ -110,6 +110,35 @@ def check_dwell(sweep, available, before, command):
             "invalid dwell advance")
 
 
+def check_endpoint(sweep, available, before):
+    data = sweep["endpoint"]
+    x, y, dx, dy, length, old, new = sweep["axis"]
+    sources, series = data["sources"], data["advances"]
+    q, stride, phase = sweep["q"], sweep["stride"], data["phase"]
+    require(stride > 0 and length > 0 and length % stride == 0 and 0 <= q < length and old != new
+            and abs(dx)+abs(dy) == 1 and len(set(sources)) == len(sources) == len(series)
+            and set(sources) <= available and len(series) <= sweep["active"] <= sweep["observations"]
+            and len(set(series)) > 1 and 0 <= phase <= len(series) and all(type(k) is int and k > 0 for k in series),
+            "invalid finite clock evidence")
+    rows, cols = before.shape
+    for k in range(length):
+        i, j = x+k*dx, y+k*dy
+        require(0 <= i < cols and 0 <= j < rows and before[j, i] == (new if k < q else old),
+                "incorrect finite clock binding")
+    # Independent finite search, using division with remainder instead
+    # of the integer interval intersection used by the generator.
+    extent = length // stride
+
+    def position(k, duration):
+        value, remaining = divmod(k*extent, duration)
+        return value + int(2*remaining >= duration)
+
+    fits = [d for d in range(len(series), extent+1)
+            if all(position(k+1, d)-position(k, d) == v for k, v in enumerate(series))]
+    require(fits == [data["ticks"]] and q == stride*position(phase, data["ticks"])
+            and q+sweep["delta"] == stride*position(phase+1, data["ticks"]), "invalid finite clock inverse")
+
+
 def check_footprint(programs, available, before, command, final):
     model = programs["footprint"]
     support = set(model["support"])
@@ -325,6 +354,10 @@ def check_generation(ticket, before, command):
     require(trace["version"] == 2, "unknown generation format")
     programs = trace["programs"]
     for sweep in programs["sweeps"]:
+        if sweep.get("mode") == "endpoint" or "endpoint" in sweep:
+            require(ticket.get("version", 0) >= 23 and sweep.get("mode") == "endpoint"
+                    and "endpoint" in sweep, "invalid endpoint protocol")
+            check_endpoint(sweep, available, before)
         if sweep.get("mode") == "dwell" or "dwell" in sweep:
             require(ticket.get("version", 0) >= 12 and sweep.get("mode") == "dwell"
                     and "dwell" in sweep, "invalid dwell protocol")
@@ -661,7 +694,7 @@ def audit(public, *, partial=False, on_receipt=None):
     peak = 0
     session = json.loads((public/"learning/session.json").read_bytes())
     version = session.get("common_action_version")
-    require(version in range(2, 23), "not a common control run")
+    require(version in range(2, 24), "not a common control run")
     for path in ordered_event_paths(public):
         event = json.loads(path.read_bytes())
         key = event["event_id"]

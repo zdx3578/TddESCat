@@ -96,7 +96,7 @@ function apply_rebinding(frame,body,proposal,equalize;held=RebindWrite[])
 end
 
 function generated_endpoint(state,frame,command,body;equalize=local_equalizer)
-    values,sweeps=sweep_predict(state.sweeps,frame,command,body)
+    values,sweeps=sweep_predict(state.sweeps,frame,command,body;equalize)
     projected=projected_effect(state.sweeps.history,frame,command,values)
     bindings=NamedTuple[]
     reconciliation=nothing
