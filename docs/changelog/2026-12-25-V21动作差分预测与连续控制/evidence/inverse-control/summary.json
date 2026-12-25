@@ -1,0 +1,4045 @@
+{
+  "game": "lp85-305b61c3",
+  "sdk": {
+    "arc-agi": "0.9.10",
+    "arcengine": "0.9.3",
+    "numpy": "2.2.6"
+  },
+  "catalog": "3a0a5377d9bdf53ee0004b6ba12e7e2f4379189d591e3cb199d7603ac31649b6",
+  "sealed": "e9cf6167f9cca5cb4cd9a415b654f539a9e43338f02deb5adb33bd9fc7c94126",
+  "commit": "da851469d513a067f0bdb852fd82dab2a0058e25",
+  "script": "328509d010548ad830ece278c620870671d1e423a4fe7dc8b3160ca3218e2ed2",
+  "ledger": "84ddb48a50d382179a7cdedec55864632ee46d91620b52e81d554a1c6f4f86e8",
+  "costs": {
+    "sessions": 18,
+    "verified_prefix_receipts": 526,
+    "prefix_actions": 508,
+    "tested_actions": 165
+  },
+  "elapsed": 1.1257283020531759,
+  "trials": {
+    "first": [
+      {
+        "start_level": 0,
+        "actions": 3,
+        "scores": [
+          {
+            "distance": 1,
+            "windows": [
+              {
+                "observed": [
+                  8
+                ],
+                "goal": false,
+                "references": true,
+                "complete": true,
+                "projected": true,
+                "members": 0,
+                "screen": 0,
+                "outside": 0,
+                "covered": true
+              }
+            ],
+            "checked": 0,
+            "progress": 0,
+            "advanced": false
+          },
+          {
+            "distance": 2,
+            "windows": [
+              {
+                "observed": [
+                  6
+                ],
+                "goal": false,
+                "references": true,
+                "complete": true,
+                "projected": true,
+                "members": 0,
+                "screen": 0,
+                "outside": 0,
+                "covered": true
+              }
+            ],
+            "checked": 0,
+            "progress": 0,
+            "advanced": false
+          },
+          {
+            "distance": 3,
+            "windows": [
+              {
+                "observed": [
+                  1
+                ],
+                "goal": true,
+                "references": true,
+                "complete": true,
+                "projected": true,
+                "members": 0,
+                "screen": 5,
+                "outside": 5,
+                "covered": true
+              },
+              {
+                "observed": [],
+                "goal": false,
+                "references": false,
+                "complete": false,
+                "projected": false,
+                "members": 304,
+                "screen": 1496,
+                "outside": 1192,
+                "covered": true
+              }
+            ],
+            "checked": 0,
+            "progress": 1,
+            "advanced": true
+          }
+        ],
+        "forecast": true,
+        "reached": true,
+        "advanced": true,
+        "edits": 874,
+        "net": 282
+      }
+    ],
+    "selected": [
+      {
+        "start_level": 1,
+        "actions": 11,
+        "scores": [
+          {
+            "distance": 1,
+            "windows": [
+              {
+                "observed": [
+                  7,
+                  26
+                ],
+                "goal": false,
+                "references": true,
+                "complete": true,
+                "projected": true,
+                "members": 0,
+                "screen": 0,
+                "outside": 0,
+                "covered": true
+              }
+            ],
+            "checked": 0,
+            "progress": 1,
+            "advanced": false
+          },
+          {
+            "distance": 2,
+            "windows": [
+              {
+                "observed": [
+                  8,
+                  36
+                ],
+                "goal": false,
+                "references": true,
+                "complete": true,
+                "projected": true,
+                "members": 0,
+                "screen": 0,
+                "outside": 0,
+                "covered": true
+              }
+            ],
+            "checked": 0,
+            "progress": 1,
+            "advanced": false
+          },
+          {
+            "distance": 3,
+            "windows": [
+              {
+                "observed": [
+                  3,
+                  36
+                ],
+                "goal": false,
+                "references": true,
+                "complete": true,
+                "projected": true,
+                "members": 0,
+                "screen": 0,
+                "outside": 0,
+                "covered": true
+              }
+            ],
+            "checked": 0,
+            "progress": 1,
+            "advanced": false
+          },
+          {
+            "distance": 4,
+            "windows": [
+              {
+                "observed": [
+                  3,
+                  35
+                ],
+                "goal": false,
+                "references": true,
+                "complete": true,
+                "projected": true,
+                "members": 0,
+                "screen": 0,
+                "outside": 0,
+                "covered": true
+              }
+            ],
+            "checked": 0,
+            "progress": 1,
+            "advanced": false
+          },
+          {
+            "distance": 5,
+            "windows": [
+              {
+                "observed": [
+                  3,
+                  34
+                ],
+                "goal": false,
+                "references": true,
+                "complete": true,
+                "projected": true,
+                "members": 0,
+                "screen": 0,
+                "outside": 0,
+                "covered": true
+              }
+            ],
+            "checked": 0,
+            "progress": 1,
+            "advanced": false
+          },
+          {
+            "distance": 6,
+            "windows": [
+              {
+                "observed": [
+                  3,
+                  33
+                ],
+                "goal": false,
+                "references": true,
+                "complete": true,
+                "projected": true,
+                "members": 0,
+                "screen": 0,
+                "outside": 0,
+                "covered": true
+              }
+            ],
+            "checked": 0,
+            "progress": 1,
+            "advanced": false
+          },
+          {
+            "distance": 7,
+            "windows": [
+              {
+                "observed": [
+                  1,
+                  33
+                ],
+                "goal": false,
+                "references": true,
+                "complete": true,
+                "projected": true,
+                "members": 0,
+                "screen": 0,
+                "outside": 0,
+                "covered": true
+              }
+            ],
+            "checked": 0,
+            "progress": 1,
+            "advanced": false
+          },
+          {
+            "distance": 8,
+            "windows": [
+              {
+                "observed": [
+                  33,
+                  41
+                ],
+                "goal": false,
+                "references": true,
+                "complete": true,
+                "projected": true,
+                "members": 0,
+                "screen": 0,
+                "outside": 0,
+                "covered": true
+              }
+            ],
+            "checked": 0,
+            "progress": 1,
+            "advanced": false
+          },
+          {
+            "distance": 9,
+            "windows": [
+              {
+                "observed": [
+                  33,
+                  39
+                ],
+                "goal": false,
+                "references": true,
+                "complete": true,
+                "projected": true,
+                "members": 0,
+                "screen": 0,
+                "outside": 0,
+                "covered": true
+              }
+            ],
+            "checked": 0,
+            "progress": 1,
+            "advanced": false
+          },
+          {
+            "distance": 10,
+            "windows": [
+              {
+                "observed": [
+                  33,
+                  37
+                ],
+                "goal": false,
+                "references": true,
+                "complete": true,
+                "projected": true,
+                "members": 0,
+                "screen": 0,
+                "outside": 0,
+                "covered": true
+              }
+            ],
+            "checked": 0,
+            "progress": 1,
+            "advanced": false
+          },
+          {
+            "distance": 11,
+            "windows": [
+              {
+                "observed": [
+                  30,
+                  33
+                ],
+                "goal": true,
+                "references": true,
+                "complete": true,
+                "projected": true,
+                "members": 0,
+                "screen": 1,
+                "outside": 1,
+                "covered": true
+              },
+              {
+                "observed": [],
+                "goal": false,
+                "references": false,
+                "complete": false,
+                "projected": false,
+                "members": 166,
+                "screen": 886,
+                "outside": 720,
+                "covered": true
+              }
+            ],
+            "checked": 0,
+            "progress": 2,
+            "advanced": true
+          }
+        ],
+        "forecast": true,
+        "reached": true,
+        "advanced": true,
+        "edits": 594,
+        "net": 134
+      }
+    ],
+    "without-holding": [
+      {
+        "start_level": 1,
+        "actions": 11,
+        "scores": [
+          {
+            "distance": 1,
+            "windows": [
+              {
+                "observed": [
+                  7,
+                  26
+                ],
+                "goal": false,
+                "references": true,
+                "complete": true,
+                "projected": true,
+                "members": 0,
+                "screen": 0,
+                "outside": 0,
+                "covered": true
+              }
+            ],
+            "checked": 0,
+            "progress": 1,
+            "advanced": false
+          },
+          {
+            "distance": 2,
+            "windows": [
+              {
+                "observed": [
+                  8,
+                  36
+                ],
+                "goal": false,
+                "references": true,
+                "complete": true,
+                "projected": true,
+                "members": 0,
+                "screen": 0,
+                "outside": 0,
+                "covered": true
+              }
+            ],
+            "checked": 0,
+            "progress": 1,
+            "advanced": false
+          },
+          {
+            "distance": 3,
+            "windows": [
+              {
+                "observed": [
+                  3,
+                  36
+                ],
+                "goal": false,
+                "references": true,
+                "complete": true,
+                "projected": true,
+                "members": 0,
+                "screen": 0,
+                "outside": 0,
+                "covered": true
+              }
+            ],
+            "checked": 0,
+            "progress": 1,
+            "advanced": false
+          },
+          {
+            "distance": 4,
+            "windows": [
+              {
+                "observed": [
+                  1,
+                  36
+                ],
+                "goal": false,
+                "references": true,
+                "complete": true,
+                "projected": true,
+                "members": 0,
+                "screen": 0,
+                "outside": 0,
+                "covered": true
+              }
+            ],
+            "checked": 0,
+            "progress": 1,
+            "advanced": false
+          },
+          {
+            "distance": 5,
+            "windows": [
+              {
+                "observed": [
+                  36,
+                  41
+                ],
+                "goal": false,
+                "references": true,
+                "complete": true,
+                "projected": true,
+                "members": 0,
+                "screen": 0,
+                "outside": 0,
+                "covered": true
+              }
+            ],
+            "checked": 0,
+            "progress": 1,
+            "advanced": false
+          },
+          {
+            "distance": 6,
+            "windows": [
+              {
+                "observed": [
+                  36,
+                  39
+                ],
+                "goal": false,
+                "references": true,
+                "complete": true,
+                "projected": true,
+                "members": 0,
+                "screen": 0,
+                "outside": 0,
+                "covered": true
+              }
+            ],
+            "checked": 0,
+            "progress": 1,
+            "advanced": false
+          },
+          {
+            "distance": 7,
+            "windows": [
+              {
+                "observed": [
+                  36,
+                  37
+                ],
+                "goal": false,
+                "references": true,
+                "complete": true,
+                "projected": true,
+                "members": 0,
+                "screen": 0,
+                "outside": 0,
+                "covered": true
+              }
+            ],
+            "checked": 0,
+            "progress": 1,
+            "advanced": false
+          },
+          {
+            "distance": 8,
+            "windows": [
+              {
+                "observed": [
+                  35,
+                  37
+                ],
+                "goal": false,
+                "references": true,
+                "complete": true,
+                "projected": true,
+                "members": 0,
+                "screen": 0,
+                "outside": 0,
+                "covered": true
+              }
+            ],
+            "checked": 0,
+            "progress": 1,
+            "advanced": false
+          },
+          {
+            "distance": 9,
+            "windows": [
+              {
+                "observed": [
+                  34,
+                  37
+                ],
+                "goal": false,
+                "references": true,
+                "complete": true,
+                "projected": true,
+                "members": 0,
+                "screen": 0,
+                "outside": 0,
+                "covered": true
+              }
+            ],
+            "checked": 0,
+            "progress": 1,
+            "advanced": false
+          },
+          {
+            "distance": 10,
+            "windows": [
+              {
+                "observed": [
+                  33,
+                  37
+                ],
+                "goal": false,
+                "references": true,
+                "complete": true,
+                "projected": true,
+                "members": 0,
+                "screen": 0,
+                "outside": 0,
+                "covered": true
+              }
+            ],
+            "checked": 0,
+            "progress": 1,
+            "advanced": false
+          },
+          {
+            "distance": 11,
+            "windows": [
+              {
+                "observed": [
+                  30,
+                  33
+                ],
+                "goal": true,
+                "references": true,
+                "complete": true,
+                "projected": true,
+                "members": 0,
+                "screen": 1,
+                "outside": 1,
+                "covered": true
+              },
+              {
+                "observed": [],
+                "goal": false,
+                "references": false,
+                "complete": false,
+                "projected": false,
+                "members": 166,
+                "screen": 886,
+                "outside": 720,
+                "covered": true
+              }
+            ],
+            "checked": 0,
+            "progress": 2,
+            "advanced": true
+          }
+        ],
+        "forecast": true,
+        "reached": true,
+        "advanced": true,
+        "edits": 554,
+        "net": 130
+      }
+    ],
+    "repeat": [
+      {
+        "start_level": 1,
+        "actions": 13,
+        "scores": [
+          {
+            "distance": 1,
+            "windows": [
+              {
+                "observed": [
+                  7,
+                  26
+                ],
+                "goal": false,
+                "references": true,
+                "complete": true,
+                "projected": true,
+                "members": 0,
+                "screen": 0,
+                "outside": 0,
+                "covered": true
+              }
+            ],
+            "checked": 0,
+            "progress": 1,
+            "advanced": false
+          },
+          {
+            "distance": 2,
+            "windows": [
+              {
+                "observed": [
+                  8,
+                  36
+                ],
+                "goal": false,
+                "references": true,
+                "complete": true,
+                "projected": true,
+                "members": 0,
+                "screen": 0,
+                "outside": 0,
+                "covered": true
+              }
+            ],
+            "checked": 0,
+            "progress": 1,
+            "advanced": false
+          },
+          {
+            "distance": 3,
+            "windows": [
+              {
+                "observed": [
+                  9,
+                  35
+                ],
+                "goal": false,
+                "references": true,
+                "complete": true,
+                "projected": true,
+                "members": 0,
+                "screen": 0,
+                "outside": 0,
+                "covered": true
+              }
+            ],
+            "checked": 0,
+            "progress": 1,
+            "advanced": false
+          },
+          {
+            "distance": 4,
+            "windows": [
+              {
+                "observed": [
+                  10,
+                  34
+                ],
+                "goal": false,
+                "references": true,
+                "complete": true,
+                "projected": true,
+                "members": 0,
+                "screen": 0,
+                "outside": 0,
+                "covered": true
+              }
+            ],
+            "checked": 0,
+            "progress": 1,
+            "advanced": false
+          },
+          {
+            "distance": 5,
+            "windows": [
+              {
+                "observed": [
+                  11,
+                  33
+                ],
+                "goal": false,
+                "references": true,
+                "complete": true,
+                "projected": true,
+                "members": 0,
+                "screen": 0,
+                "outside": 0,
+                "covered": true
+              }
+            ],
+            "checked": 0,
+            "progress": 1,
+            "advanced": false
+          },
+          {
+            "distance": 6,
+            "windows": [
+              {
+                "observed": [
+                  12,
+                  32
+                ],
+                "goal": false,
+                "references": true,
+                "complete": true,
+                "projected": true,
+                "members": 0,
+                "screen": 0,
+                "outside": 0,
+                "covered": true
+              }
+            ],
+            "checked": 0,
+            "progress": 1,
+            "advanced": false
+          },
+          {
+            "distance": 7,
+            "windows": [
+              {
+                "observed": [
+                  13,
+                  31
+                ],
+                "goal": false,
+                "references": true,
+                "complete": true,
+                "projected": true,
+                "members": 0,
+                "screen": 0,
+                "outside": 0,
+                "covered": true
+              }
+            ],
+            "checked": 0,
+            "progress": 1,
+            "advanced": false
+          },
+          {
+            "distance": 8,
+            "windows": [
+              {
+                "observed": [
+                  14,
+                  30
+                ],
+                "goal": false,
+                "references": true,
+                "complete": true,
+                "projected": true,
+                "members": 0,
+                "screen": 0,
+                "outside": 0,
+                "covered": true
+              }
+            ],
+            "checked": 0,
+            "progress": 1,
+            "advanced": false
+          },
+          {
+            "distance": 9,
+            "windows": [
+              {
+                "observed": [
+                  18,
+                  29
+                ],
+                "goal": false,
+                "references": true,
+                "complete": true,
+                "projected": true,
+                "members": 0,
+                "screen": 0,
+                "outside": 0,
+                "covered": true
+              }
+            ],
+            "checked": 0,
+            "progress": 1,
+            "advanced": false
+          },
+          {
+            "distance": 10,
+            "windows": [
+              {
+                "observed": [
+                  22,
+                  28
+                ],
+                "goal": false,
+                "references": true,
+                "complete": true,
+                "projected": true,
+                "members": 0,
+                "screen": 0,
+                "outside": 0,
+                "covered": true
+              }
+            ],
+            "checked": 0,
+            "progress": 1,
+            "advanced": false
+          },
+          {
+            "distance": 11,
+            "windows": [
+              {
+                "observed": [
+                  26,
+                  27
+                ],
+                "goal": false,
+                "references": true,
+                "complete": true,
+                "projected": true,
+                "members": 0,
+                "screen": 0,
+                "outside": 0,
+                "covered": true
+              }
+            ],
+            "checked": 0,
+            "progress": 1,
+            "advanced": false
+          },
+          {
+            "distance": 12,
+            "windows": [
+              {
+                "observed": [
+                  23,
+                  36
+                ],
+                "goal": false,
+                "references": true,
+                "complete": true,
+                "projected": true,
+                "members": 0,
+                "screen": 0,
+                "outside": 0,
+                "covered": true
+              }
+            ],
+            "checked": 0,
+            "progress": 1,
+            "advanced": false
+          },
+          {
+            "distance": 13,
+            "windows": [
+              {
+                "observed": [
+                  19,
+                  35
+                ],
+                "goal": false,
+                "references": true,
+                "complete": true,
+                "projected": true,
+                "members": 0,
+                "screen": 0,
+                "outside": 0,
+                "covered": true
+              }
+            ],
+            "checked": 0,
+            "progress": 1,
+            "advanced": false
+          }
+        ],
+        "forecast": false,
+        "reached": false,
+        "advanced": false,
+        "edits": 1054,
+        "net": 102
+      }
+    ],
+    "pair-1-2": [
+      {
+        "start_level": 1,
+        "actions": 2,
+        "scores": [
+          {
+            "distance": 1,
+            "windows": [
+              {
+                "observed": [
+                  6,
+                  22
+                ],
+                "goal": false,
+                "references": true,
+                "complete": true,
+                "projected": true,
+                "members": 0,
+                "screen": 0,
+                "outside": 0,
+                "covered": true
+              }
+            ],
+            "checked": 0,
+            "progress": 1,
+            "advanced": false
+          },
+          {
+            "distance": 2,
+            "windows": [
+              {
+                "observed": [
+                  6,
+                  22
+                ],
+                "goal": false,
+                "references": true,
+                "complete": true,
+                "projected": true,
+                "members": 0,
+                "screen": 0,
+                "outside": 0,
+                "covered": true
+              }
+            ],
+            "checked": 0,
+            "progress": 1,
+            "advanced": false
+          }
+        ],
+        "forecast": false,
+        "reached": false,
+        "advanced": false,
+        "edits": 66,
+        "net": 66
+      }
+    ],
+    "pair-1-3": [
+      {
+        "start_level": 1,
+        "actions": 2,
+        "scores": [
+          {
+            "distance": 1,
+            "windows": [
+              {
+                "observed": [
+                  6,
+                  22
+                ],
+                "goal": false,
+                "references": true,
+                "complete": true,
+                "projected": true,
+                "members": 0,
+                "screen": 0,
+                "outside": 0,
+                "covered": true
+              }
+            ],
+            "checked": 0,
+            "progress": 1,
+            "advanced": false
+          },
+          {
+            "distance": 2,
+            "windows": [
+              {
+                "observed": [
+                  7,
+                  26
+                ],
+                "goal": false,
+                "references": true,
+                "complete": true,
+                "projected": true,
+                "members": 0,
+                "screen": 0,
+                "outside": 0,
+                "covered": true
+              }
+            ],
+            "checked": 0,
+            "progress": 1,
+            "advanced": false
+          }
+        ],
+        "forecast": false,
+        "reached": false,
+        "advanced": false,
+        "edits": 106,
+        "net": 98
+      }
+    ],
+    "pair-2-1": [
+      {
+        "start_level": 1,
+        "actions": 2,
+        "scores": [
+          {
+            "distance": 1,
+            "windows": [
+              {
+                "observed": [
+                  6,
+                  22
+                ],
+                "goal": false,
+                "references": true,
+                "complete": true,
+                "projected": true,
+                "members": 0,
+                "screen": 0,
+                "outside": 0,
+                "covered": true
+              }
+            ],
+            "checked": 0,
+            "progress": 1,
+            "advanced": false
+          },
+          {
+            "distance": 2,
+            "windows": [
+              {
+                "observed": [
+                  6,
+                  22
+                ],
+                "goal": false,
+                "references": true,
+                "complete": true,
+                "projected": true,
+                "members": 0,
+                "screen": 0,
+                "outside": 0,
+                "covered": true
+              }
+            ],
+            "checked": 0,
+            "progress": 1,
+            "advanced": false
+          }
+        ],
+        "forecast": false,
+        "reached": false,
+        "advanced": false,
+        "edits": 66,
+        "net": 66
+      }
+    ],
+    "pair-2-3": [
+      {
+        "start_level": 1,
+        "actions": 2,
+        "scores": [
+          {
+            "distance": 1,
+            "windows": [
+              {
+                "observed": [
+                  6,
+                  22
+                ],
+                "goal": false,
+                "references": true,
+                "complete": true,
+                "projected": true,
+                "members": 0,
+                "screen": 0,
+                "outside": 0,
+                "covered": true
+              }
+            ],
+            "checked": 0,
+            "progress": 1,
+            "advanced": false
+          },
+          {
+            "distance": 2,
+            "windows": [
+              {
+                "observed": [
+                  7,
+                  26
+                ],
+                "goal": false,
+                "references": true,
+                "complete": true,
+                "projected": true,
+                "members": 0,
+                "screen": 0,
+                "outside": 0,
+                "covered": true
+              }
+            ],
+            "checked": 0,
+            "progress": 1,
+            "advanced": false
+          }
+        ],
+        "forecast": false,
+        "reached": false,
+        "advanced": false,
+        "edits": 118,
+        "net": 106
+      }
+    ],
+    "pair-3-1": [
+      {
+        "start_level": 1,
+        "actions": 2,
+        "scores": [
+          {
+            "distance": 1,
+            "windows": [
+              {
+                "observed": [
+                  7,
+                  26
+                ],
+                "goal": false,
+                "references": true,
+                "complete": true,
+                "projected": true,
+                "members": 0,
+                "screen": 0,
+                "outside": 0,
+                "covered": true
+              }
+            ],
+            "checked": 0,
+            "progress": 1,
+            "advanced": false
+          },
+          {
+            "distance": 2,
+            "windows": [
+              {
+                "observed": [
+                  7,
+                  26
+                ],
+                "goal": false,
+                "references": true,
+                "complete": true,
+                "projected": true,
+                "members": 0,
+                "screen": 0,
+                "outside": 0,
+                "covered": true
+              }
+            ],
+            "checked": 0,
+            "progress": 1,
+            "advanced": false
+          }
+        ],
+        "forecast": false,
+        "reached": false,
+        "advanced": false,
+        "edits": 114,
+        "net": 106
+      }
+    ],
+    "pair-3-2": [
+      {
+        "start_level": 1,
+        "actions": 2,
+        "scores": [
+          {
+            "distance": 1,
+            "windows": [
+              {
+                "observed": [
+                  7,
+                  26
+                ],
+                "goal": false,
+                "references": true,
+                "complete": true,
+                "projected": true,
+                "members": 0,
+                "screen": 0,
+                "outside": 0,
+                "covered": true
+              }
+            ],
+            "checked": 0,
+            "progress": 1,
+            "advanced": false
+          },
+          {
+            "distance": 2,
+            "windows": [
+              {
+                "observed": [
+                  7,
+                  26
+                ],
+                "goal": false,
+                "references": true,
+                "complete": true,
+                "projected": true,
+                "members": 0,
+                "screen": 0,
+                "outside": 0,
+                "covered": true
+              }
+            ],
+            "checked": 0,
+            "progress": 1,
+            "advanced": false
+          }
+        ],
+        "forecast": false,
+        "reached": false,
+        "advanced": false,
+        "edits": 118,
+        "net": 114
+      }
+    ],
+    "swap-2-3": [
+      {
+        "start_level": 1,
+        "actions": 11,
+        "scores": [
+          {
+            "distance": 1,
+            "windows": [
+              {
+                "observed": [
+                  7,
+                  26
+                ],
+                "goal": false,
+                "references": true,
+                "complete": true,
+                "projected": true,
+                "members": 0,
+                "screen": 0,
+                "outside": 0,
+                "covered": true
+              }
+            ],
+            "checked": 0,
+            "progress": 1,
+            "advanced": false
+          },
+          {
+            "distance": 2,
+            "windows": [
+              {
+                "observed": [
+                  7,
+                  26
+                ],
+                "goal": false,
+                "references": true,
+                "complete": true,
+                "projected": true,
+                "members": 0,
+                "screen": 0,
+                "outside": 0,
+                "covered": true
+              }
+            ],
+            "checked": 0,
+            "progress": 1,
+            "advanced": false
+          },
+          {
+            "distance": 3,
+            "windows": [
+              {
+                "observed": [
+                  8,
+                  36
+                ],
+                "goal": false,
+                "references": true,
+                "complete": true,
+                "projected": true,
+                "members": 0,
+                "screen": 0,
+                "outside": 0,
+                "covered": true
+              }
+            ],
+            "checked": 0,
+            "progress": 1,
+            "advanced": false
+          },
+          {
+            "distance": 4,
+            "windows": [
+              {
+                "observed": [
+                  9,
+                  35
+                ],
+                "goal": false,
+                "references": true,
+                "complete": true,
+                "projected": true,
+                "members": 0,
+                "screen": 0,
+                "outside": 0,
+                "covered": true
+              }
+            ],
+            "checked": 0,
+            "progress": 1,
+            "advanced": false
+          },
+          {
+            "distance": 5,
+            "windows": [
+              {
+                "observed": [
+                  10,
+                  34
+                ],
+                "goal": false,
+                "references": true,
+                "complete": true,
+                "projected": true,
+                "members": 0,
+                "screen": 0,
+                "outside": 0,
+                "covered": true
+              }
+            ],
+            "checked": 0,
+            "progress": 1,
+            "advanced": false
+          },
+          {
+            "distance": 6,
+            "windows": [
+              {
+                "observed": [
+                  11,
+                  33
+                ],
+                "goal": false,
+                "references": true,
+                "complete": true,
+                "projected": true,
+                "members": 0,
+                "screen": 0,
+                "outside": 0,
+                "covered": true
+              }
+            ],
+            "checked": 0,
+            "progress": 1,
+            "advanced": false
+          },
+          {
+            "distance": 7,
+            "windows": [
+              {
+                "observed": [
+                  11,
+                  33
+                ],
+                "goal": false,
+                "references": true,
+                "complete": true,
+                "projected": true,
+                "members": 0,
+                "screen": 0,
+                "outside": 0,
+                "covered": true
+              }
+            ],
+            "checked": 0,
+            "progress": 1,
+            "advanced": false
+          },
+          {
+            "distance": 8,
+            "windows": [
+              {
+                "observed": [
+                  11,
+                  33
+                ],
+                "goal": false,
+                "references": true,
+                "complete": true,
+                "projected": true,
+                "members": 0,
+                "screen": 0,
+                "outside": 0,
+                "covered": true
+              }
+            ],
+            "checked": 0,
+            "progress": 1,
+            "advanced": false
+          },
+          {
+            "distance": 9,
+            "windows": [
+              {
+                "observed": [
+                  11,
+                  33
+                ],
+                "goal": false,
+                "references": true,
+                "complete": true,
+                "projected": true,
+                "members": 0,
+                "screen": 0,
+                "outside": 0,
+                "covered": true
+              }
+            ],
+            "checked": 0,
+            "progress": 1,
+            "advanced": false
+          },
+          {
+            "distance": 10,
+            "windows": [
+              {
+                "observed": [
+                  11,
+                  33
+                ],
+                "goal": false,
+                "references": true,
+                "complete": true,
+                "projected": true,
+                "members": 0,
+                "screen": 0,
+                "outside": 0,
+                "covered": true
+              }
+            ],
+            "checked": 0,
+            "progress": 1,
+            "advanced": false
+          },
+          {
+            "distance": 11,
+            "windows": [
+              {
+                "observed": [
+                  11,
+                  33
+                ],
+                "goal": false,
+                "references": true,
+                "complete": true,
+                "projected": true,
+                "members": 0,
+                "screen": 0,
+                "outside": 0,
+                "covered": true
+              }
+            ],
+            "checked": 0,
+            "progress": 1,
+            "advanced": false
+          }
+        ],
+        "forecast": false,
+        "reached": false,
+        "advanced": false,
+        "edits": 607,
+        "net": 131
+      }
+    ],
+    "swap-3-4": [
+      {
+        "start_level": 1,
+        "actions": 11,
+        "scores": [
+          {
+            "distance": 1,
+            "windows": [
+              {
+                "observed": [
+                  7,
+                  26
+                ],
+                "goal": false,
+                "references": true,
+                "complete": true,
+                "projected": true,
+                "members": 0,
+                "screen": 0,
+                "outside": 0,
+                "covered": true
+              }
+            ],
+            "checked": 0,
+            "progress": 1,
+            "advanced": false
+          },
+          {
+            "distance": 2,
+            "windows": [
+              {
+                "observed": [
+                  8,
+                  36
+                ],
+                "goal": false,
+                "references": true,
+                "complete": true,
+                "projected": true,
+                "members": 0,
+                "screen": 0,
+                "outside": 0,
+                "covered": true
+              }
+            ],
+            "checked": 0,
+            "progress": 1,
+            "advanced": false
+          },
+          {
+            "distance": 3,
+            "windows": [
+              {
+                "observed": [
+                  9,
+                  35
+                ],
+                "goal": false,
+                "references": true,
+                "complete": true,
+                "projected": true,
+                "members": 0,
+                "screen": 0,
+                "outside": 0,
+                "covered": true
+              }
+            ],
+            "checked": 0,
+            "progress": 1,
+            "advanced": false
+          },
+          {
+            "distance": 4,
+            "windows": [
+              {
+                "observed": [
+                  9,
+                  35
+                ],
+                "goal": false,
+                "references": true,
+                "complete": true,
+                "projected": true,
+                "members": 0,
+                "screen": 0,
+                "outside": 0,
+                "covered": true
+              }
+            ],
+            "checked": 0,
+            "progress": 1,
+            "advanced": false
+          },
+          {
+            "distance": 5,
+            "windows": [
+              {
+                "observed": [
+                  10,
+                  34
+                ],
+                "goal": false,
+                "references": true,
+                "complete": true,
+                "projected": true,
+                "members": 0,
+                "screen": 0,
+                "outside": 0,
+                "covered": true
+              }
+            ],
+            "checked": 0,
+            "progress": 1,
+            "advanced": false
+          },
+          {
+            "distance": 6,
+            "windows": [
+              {
+                "observed": [
+                  11,
+                  33
+                ],
+                "goal": false,
+                "references": true,
+                "complete": true,
+                "projected": true,
+                "members": 0,
+                "screen": 0,
+                "outside": 0,
+                "covered": true
+              }
+            ],
+            "checked": 0,
+            "progress": 1,
+            "advanced": false
+          },
+          {
+            "distance": 7,
+            "windows": [
+              {
+                "observed": [
+                  11,
+                  33
+                ],
+                "goal": false,
+                "references": true,
+                "complete": true,
+                "projected": true,
+                "members": 0,
+                "screen": 0,
+                "outside": 0,
+                "covered": true
+              }
+            ],
+            "checked": 0,
+            "progress": 1,
+            "advanced": false
+          },
+          {
+            "distance": 8,
+            "windows": [
+              {
+                "observed": [
+                  11,
+                  33
+                ],
+                "goal": false,
+                "references": true,
+                "complete": true,
+                "projected": true,
+                "members": 0,
+                "screen": 0,
+                "outside": 0,
+                "covered": true
+              }
+            ],
+            "checked": 0,
+            "progress": 1,
+            "advanced": false
+          },
+          {
+            "distance": 9,
+            "windows": [
+              {
+                "observed": [
+                  11,
+                  33
+                ],
+                "goal": false,
+                "references": true,
+                "complete": true,
+                "projected": true,
+                "members": 0,
+                "screen": 0,
+                "outside": 0,
+                "covered": true
+              }
+            ],
+            "checked": 0,
+            "progress": 1,
+            "advanced": false
+          },
+          {
+            "distance": 10,
+            "windows": [
+              {
+                "observed": [
+                  11,
+                  33
+                ],
+                "goal": false,
+                "references": true,
+                "complete": true,
+                "projected": true,
+                "members": 0,
+                "screen": 0,
+                "outside": 0,
+                "covered": true
+              }
+            ],
+            "checked": 0,
+            "progress": 1,
+            "advanced": false
+          },
+          {
+            "distance": 11,
+            "windows": [
+              {
+                "observed": [
+                  11,
+                  33
+                ],
+                "goal": false,
+                "references": true,
+                "complete": true,
+                "projected": true,
+                "members": 0,
+                "screen": 0,
+                "outside": 0,
+                "covered": true
+              }
+            ],
+            "checked": 0,
+            "progress": 1,
+            "advanced": false
+          }
+        ],
+        "forecast": false,
+        "reached": false,
+        "advanced": false,
+        "edits": 623,
+        "net": 135
+      }
+    ],
+    "swap-6-7": [
+      {
+        "start_level": 1,
+        "actions": 11,
+        "scores": [
+          {
+            "distance": 1,
+            "windows": [
+              {
+                "observed": [
+                  7,
+                  26
+                ],
+                "goal": false,
+                "references": true,
+                "complete": true,
+                "projected": true,
+                "members": 0,
+                "screen": 0,
+                "outside": 0,
+                "covered": true
+              }
+            ],
+            "checked": 0,
+            "progress": 1,
+            "advanced": false
+          },
+          {
+            "distance": 2,
+            "windows": [
+              {
+                "observed": [
+                  8,
+                  36
+                ],
+                "goal": false,
+                "references": true,
+                "complete": true,
+                "projected": true,
+                "members": 0,
+                "screen": 0,
+                "outside": 0,
+                "covered": true
+              }
+            ],
+            "checked": 0,
+            "progress": 1,
+            "advanced": false
+          },
+          {
+            "distance": 3,
+            "windows": [
+              {
+                "observed": [
+                  3,
+                  36
+                ],
+                "goal": false,
+                "references": true,
+                "complete": true,
+                "projected": true,
+                "members": 0,
+                "screen": 0,
+                "outside": 0,
+                "covered": true
+              }
+            ],
+            "checked": 0,
+            "progress": 1,
+            "advanced": false
+          },
+          {
+            "distance": 4,
+            "windows": [
+              {
+                "observed": [
+                  3,
+                  35
+                ],
+                "goal": false,
+                "references": true,
+                "complete": true,
+                "projected": true,
+                "members": 0,
+                "screen": 0,
+                "outside": 0,
+                "covered": true
+              }
+            ],
+            "checked": 0,
+            "progress": 1,
+            "advanced": false
+          },
+          {
+            "distance": 5,
+            "windows": [
+              {
+                "observed": [
+                  3,
+                  34
+                ],
+                "goal": false,
+                "references": true,
+                "complete": true,
+                "projected": true,
+                "members": 0,
+                "screen": 0,
+                "outside": 0,
+                "covered": true
+              }
+            ],
+            "checked": 0,
+            "progress": 1,
+            "advanced": false
+          },
+          {
+            "distance": 6,
+            "windows": [
+              {
+                "observed": [
+                  1,
+                  34
+                ],
+                "goal": false,
+                "references": true,
+                "complete": true,
+                "projected": true,
+                "members": 0,
+                "screen": 0,
+                "outside": 0,
+                "covered": true
+              }
+            ],
+            "checked": 0,
+            "progress": 1,
+            "advanced": false
+          },
+          {
+            "distance": 7,
+            "windows": [
+              {
+                "observed": [
+                  1,
+                  33
+                ],
+                "goal": false,
+                "references": true,
+                "complete": true,
+                "projected": true,
+                "members": 0,
+                "screen": 0,
+                "outside": 0,
+                "covered": true
+              }
+            ],
+            "checked": 0,
+            "progress": 1,
+            "advanced": false
+          },
+          {
+            "distance": 8,
+            "windows": [
+              {
+                "observed": [
+                  33,
+                  41
+                ],
+                "goal": false,
+                "references": true,
+                "complete": true,
+                "projected": true,
+                "members": 0,
+                "screen": 0,
+                "outside": 0,
+                "covered": true
+              }
+            ],
+            "checked": 0,
+            "progress": 1,
+            "advanced": false
+          },
+          {
+            "distance": 9,
+            "windows": [
+              {
+                "observed": [
+                  33,
+                  39
+                ],
+                "goal": false,
+                "references": true,
+                "complete": true,
+                "projected": true,
+                "members": 0,
+                "screen": 0,
+                "outside": 0,
+                "covered": true
+              }
+            ],
+            "checked": 0,
+            "progress": 1,
+            "advanced": false
+          },
+          {
+            "distance": 10,
+            "windows": [
+              {
+                "observed": [
+                  33,
+                  37
+                ],
+                "goal": false,
+                "references": true,
+                "complete": true,
+                "projected": true,
+                "members": 0,
+                "screen": 0,
+                "outside": 0,
+                "covered": true
+              }
+            ],
+            "checked": 0,
+            "progress": 1,
+            "advanced": false
+          },
+          {
+            "distance": 11,
+            "windows": [
+              {
+                "observed": [
+                  30,
+                  33
+                ],
+                "goal": true,
+                "references": true,
+                "complete": true,
+                "projected": true,
+                "members": 0,
+                "screen": 1,
+                "outside": 1,
+                "covered": true
+              },
+              {
+                "observed": [],
+                "goal": false,
+                "references": false,
+                "complete": false,
+                "projected": false,
+                "members": 166,
+                "screen": 886,
+                "outside": 720,
+                "covered": true
+              }
+            ],
+            "checked": 0,
+            "progress": 2,
+            "advanced": true
+          }
+        ],
+        "forecast": true,
+        "reached": true,
+        "advanced": true,
+        "edits": 594,
+        "net": 134
+      }
+    ],
+    "replace-first-1": [
+      {
+        "start_level": 1,
+        "actions": 11,
+        "scores": [
+          {
+            "distance": 1,
+            "windows": [
+              {
+                "observed": [
+                  6,
+                  22
+                ],
+                "goal": false,
+                "references": true,
+                "complete": true,
+                "projected": true,
+                "members": 0,
+                "screen": 0,
+                "outside": 0,
+                "covered": true
+              }
+            ],
+            "checked": 0,
+            "progress": 1,
+            "advanced": false
+          },
+          {
+            "distance": 2,
+            "windows": [
+              {
+                "observed": [
+                  7,
+                  26
+                ],
+                "goal": false,
+                "references": true,
+                "complete": true,
+                "projected": true,
+                "members": 0,
+                "screen": 0,
+                "outside": 0,
+                "covered": true
+              }
+            ],
+            "checked": 0,
+            "progress": 1,
+            "advanced": false
+          },
+          {
+            "distance": 3,
+            "windows": [
+              {
+                "observed": [
+                  7,
+                  26
+                ],
+                "goal": false,
+                "references": true,
+                "complete": true,
+                "projected": true,
+                "members": 0,
+                "screen": 0,
+                "outside": 0,
+                "covered": true
+              }
+            ],
+            "checked": 0,
+            "progress": 1,
+            "advanced": false
+          },
+          {
+            "distance": 4,
+            "windows": [
+              {
+                "observed": [
+                  8,
+                  36
+                ],
+                "goal": false,
+                "references": true,
+                "complete": true,
+                "projected": true,
+                "members": 0,
+                "screen": 0,
+                "outside": 0,
+                "covered": true
+              }
+            ],
+            "checked": 0,
+            "progress": 1,
+            "advanced": false
+          },
+          {
+            "distance": 5,
+            "windows": [
+              {
+                "observed": [
+                  9,
+                  35
+                ],
+                "goal": false,
+                "references": true,
+                "complete": true,
+                "projected": true,
+                "members": 0,
+                "screen": 0,
+                "outside": 0,
+                "covered": true
+              }
+            ],
+            "checked": 0,
+            "progress": 1,
+            "advanced": false
+          },
+          {
+            "distance": 6,
+            "windows": [
+              {
+                "observed": [
+                  10,
+                  34
+                ],
+                "goal": false,
+                "references": true,
+                "complete": true,
+                "projected": true,
+                "members": 0,
+                "screen": 0,
+                "outside": 0,
+                "covered": true
+              }
+            ],
+            "checked": 0,
+            "progress": 1,
+            "advanced": false
+          },
+          {
+            "distance": 7,
+            "windows": [
+              {
+                "observed": [
+                  10,
+                  34
+                ],
+                "goal": false,
+                "references": true,
+                "complete": true,
+                "projected": true,
+                "members": 0,
+                "screen": 0,
+                "outside": 0,
+                "covered": true
+              }
+            ],
+            "checked": 0,
+            "progress": 1,
+            "advanced": false
+          },
+          {
+            "distance": 8,
+            "windows": [
+              {
+                "observed": [
+                  10,
+                  34
+                ],
+                "goal": false,
+                "references": true,
+                "complete": true,
+                "projected": true,
+                "members": 0,
+                "screen": 0,
+                "outside": 0,
+                "covered": true
+              }
+            ],
+            "checked": 0,
+            "progress": 1,
+            "advanced": false
+          },
+          {
+            "distance": 9,
+            "windows": [
+              {
+                "observed": [
+                  10,
+                  34
+                ],
+                "goal": false,
+                "references": true,
+                "complete": true,
+                "projected": true,
+                "members": 0,
+                "screen": 0,
+                "outside": 0,
+                "covered": true
+              }
+            ],
+            "checked": 0,
+            "progress": 1,
+            "advanced": false
+          },
+          {
+            "distance": 10,
+            "windows": [
+              {
+                "observed": [
+                  10,
+                  34
+                ],
+                "goal": false,
+                "references": true,
+                "complete": true,
+                "projected": true,
+                "members": 0,
+                "screen": 0,
+                "outside": 0,
+                "covered": true
+              }
+            ],
+            "checked": 0,
+            "progress": 1,
+            "advanced": false
+          },
+          {
+            "distance": 11,
+            "windows": [
+              {
+                "observed": [
+                  10,
+                  34
+                ],
+                "goal": false,
+                "references": true,
+                "complete": true,
+                "projected": true,
+                "members": 0,
+                "screen": 0,
+                "outside": 0,
+                "covered": true
+              }
+            ],
+            "checked": 0,
+            "progress": 1,
+            "advanced": false
+          }
+        ],
+        "forecast": false,
+        "reached": false,
+        "advanced": false,
+        "edits": 507,
+        "net": 131
+      }
+    ],
+    "replace-first-2": [
+      {
+        "start_level": 1,
+        "actions": 11,
+        "scores": [
+          {
+            "distance": 1,
+            "windows": [
+              {
+                "observed": [
+                  6,
+                  22
+                ],
+                "goal": false,
+                "references": true,
+                "complete": true,
+                "projected": true,
+                "members": 0,
+                "screen": 0,
+                "outside": 0,
+                "covered": true
+              }
+            ],
+            "checked": 0,
+            "progress": 1,
+            "advanced": false
+          },
+          {
+            "distance": 2,
+            "windows": [
+              {
+                "observed": [
+                  7,
+                  26
+                ],
+                "goal": false,
+                "references": true,
+                "complete": true,
+                "projected": true,
+                "members": 0,
+                "screen": 0,
+                "outside": 0,
+                "covered": true
+              }
+            ],
+            "checked": 0,
+            "progress": 1,
+            "advanced": false
+          },
+          {
+            "distance": 3,
+            "windows": [
+              {
+                "observed": [
+                  7,
+                  26
+                ],
+                "goal": false,
+                "references": true,
+                "complete": true,
+                "projected": true,
+                "members": 0,
+                "screen": 0,
+                "outside": 0,
+                "covered": true
+              }
+            ],
+            "checked": 0,
+            "progress": 1,
+            "advanced": false
+          },
+          {
+            "distance": 4,
+            "windows": [
+              {
+                "observed": [
+                  8,
+                  36
+                ],
+                "goal": false,
+                "references": true,
+                "complete": true,
+                "projected": true,
+                "members": 0,
+                "screen": 0,
+                "outside": 0,
+                "covered": true
+              }
+            ],
+            "checked": 0,
+            "progress": 1,
+            "advanced": false
+          },
+          {
+            "distance": 5,
+            "windows": [
+              {
+                "observed": [
+                  9,
+                  35
+                ],
+                "goal": false,
+                "references": true,
+                "complete": true,
+                "projected": true,
+                "members": 0,
+                "screen": 0,
+                "outside": 0,
+                "covered": true
+              }
+            ],
+            "checked": 0,
+            "progress": 1,
+            "advanced": false
+          },
+          {
+            "distance": 6,
+            "windows": [
+              {
+                "observed": [
+                  10,
+                  34
+                ],
+                "goal": false,
+                "references": true,
+                "complete": true,
+                "projected": true,
+                "members": 0,
+                "screen": 0,
+                "outside": 0,
+                "covered": true
+              }
+            ],
+            "checked": 0,
+            "progress": 1,
+            "advanced": false
+          },
+          {
+            "distance": 7,
+            "windows": [
+              {
+                "observed": [
+                  10,
+                  34
+                ],
+                "goal": false,
+                "references": true,
+                "complete": true,
+                "projected": true,
+                "members": 0,
+                "screen": 0,
+                "outside": 0,
+                "covered": true
+              }
+            ],
+            "checked": 0,
+            "progress": 1,
+            "advanced": false
+          },
+          {
+            "distance": 8,
+            "windows": [
+              {
+                "observed": [
+                  10,
+                  34
+                ],
+                "goal": false,
+                "references": true,
+                "complete": true,
+                "projected": true,
+                "members": 0,
+                "screen": 0,
+                "outside": 0,
+                "covered": true
+              }
+            ],
+            "checked": 0,
+            "progress": 1,
+            "advanced": false
+          },
+          {
+            "distance": 9,
+            "windows": [
+              {
+                "observed": [
+                  10,
+                  34
+                ],
+                "goal": false,
+                "references": true,
+                "complete": true,
+                "projected": true,
+                "members": 0,
+                "screen": 0,
+                "outside": 0,
+                "covered": true
+              }
+            ],
+            "checked": 0,
+            "progress": 1,
+            "advanced": false
+          },
+          {
+            "distance": 10,
+            "windows": [
+              {
+                "observed": [
+                  10,
+                  34
+                ],
+                "goal": false,
+                "references": true,
+                "complete": true,
+                "projected": true,
+                "members": 0,
+                "screen": 0,
+                "outside": 0,
+                "covered": true
+              }
+            ],
+            "checked": 0,
+            "progress": 1,
+            "advanced": false
+          },
+          {
+            "distance": 11,
+            "windows": [
+              {
+                "observed": [
+                  10,
+                  34
+                ],
+                "goal": false,
+                "references": true,
+                "complete": true,
+                "projected": true,
+                "members": 0,
+                "screen": 0,
+                "outside": 0,
+                "covered": true
+              }
+            ],
+            "checked": 0,
+            "progress": 1,
+            "advanced": false
+          }
+        ],
+        "forecast": false,
+        "reached": false,
+        "advanced": false,
+        "edits": 567,
+        "net": 167
+      }
+    ],
+    "rebind-1": [
+      {
+        "start_level": 0,
+        "actions": 5,
+        "scores": [
+          {
+            "distance": 1,
+            "windows": [
+              {
+                "observed": [
+                  12
+                ],
+                "goal": false,
+                "references": true,
+                "complete": true,
+                "projected": true,
+                "members": 0,
+                "screen": 0,
+                "outside": 0,
+                "covered": true
+              }
+            ],
+            "checked": 0,
+            "progress": 0,
+            "advanced": false
+          },
+          {
+            "distance": 2,
+            "windows": [
+              {
+                "observed": [
+                  10
+                ],
+                "goal": false,
+                "references": true,
+                "complete": true,
+                "projected": true,
+                "members": 0,
+                "screen": 0,
+                "outside": 0,
+                "covered": true
+              }
+            ],
+            "checked": 0,
+            "progress": 0,
+            "advanced": false
+          },
+          {
+            "distance": 3,
+            "windows": [
+              {
+                "observed": [
+                  8
+                ],
+                "goal": false,
+                "references": true,
+                "complete": true,
+                "projected": true,
+                "members": 0,
+                "screen": 0,
+                "outside": 0,
+                "covered": true
+              }
+            ],
+            "checked": 0,
+            "progress": 0,
+            "advanced": false
+          },
+          {
+            "distance": 4,
+            "windows": [
+              {
+                "observed": [
+                  6
+                ],
+                "goal": false,
+                "references": true,
+                "complete": true,
+                "projected": true,
+                "members": 0,
+                "screen": 0,
+                "outside": 0,
+                "covered": true
+              }
+            ],
+            "checked": 0,
+            "progress": 0,
+            "advanced": false
+          },
+          {
+            "distance": 5,
+            "windows": [
+              {
+                "observed": [
+                  1
+                ],
+                "goal": true,
+                "references": true,
+                "complete": true,
+                "projected": true,
+                "members": 0,
+                "screen": 5,
+                "outside": 5,
+                "covered": true
+              },
+              {
+                "observed": [],
+                "goal": false,
+                "references": false,
+                "complete": false,
+                "projected": false,
+                "members": 304,
+                "screen": 1496,
+                "outside": 1192,
+                "covered": true
+              }
+            ],
+            "checked": 0,
+            "progress": 1,
+            "advanced": true
+          }
+        ],
+        "forecast": true,
+        "reached": true,
+        "advanced": true,
+        "edits": 1460,
+        "net": 276
+      },
+      {
+        "start_level": 1,
+        "actions": 15,
+        "scores": [
+          {
+            "distance": 1,
+            "windows": [
+              {
+                "observed": [
+                  13,
+                  19
+                ],
+                "goal": false,
+                "references": true,
+                "complete": true,
+                "projected": true,
+                "members": 0,
+                "screen": 0,
+                "outside": 0,
+                "covered": true
+              }
+            ],
+            "checked": 0,
+            "progress": 1,
+            "advanced": false
+          },
+          {
+            "distance": 2,
+            "windows": [
+              {
+                "observed": [
+                  14,
+                  15
+                ],
+                "goal": false,
+                "references": true,
+                "complete": true,
+                "projected": true,
+                "members": 0,
+                "screen": 0,
+                "outside": 0,
+                "covered": true
+              }
+            ],
+            "checked": 0,
+            "progress": 1,
+            "advanced": false
+          },
+          {
+            "distance": 3,
+            "windows": [
+              {
+                "observed": [
+                  5,
+                  18
+                ],
+                "goal": false,
+                "references": true,
+                "complete": true,
+                "projected": true,
+                "members": 0,
+                "screen": 0,
+                "outside": 0,
+                "covered": true
+              }
+            ],
+            "checked": 0,
+            "progress": 1,
+            "advanced": false
+          },
+          {
+            "distance": 4,
+            "windows": [
+              {
+                "observed": [
+                  6,
+                  22
+                ],
+                "goal": false,
+                "references": true,
+                "complete": true,
+                "projected": true,
+                "members": 0,
+                "screen": 0,
+                "outside": 0,
+                "covered": true
+              }
+            ],
+            "checked": 0,
+            "progress": 1,
+            "advanced": false
+          },
+          {
+            "distance": 5,
+            "windows": [
+              {
+                "observed": [
+                  7,
+                  26
+                ],
+                "goal": false,
+                "references": true,
+                "complete": true,
+                "projected": true,
+                "members": 0,
+                "screen": 0,
+                "outside": 0,
+                "covered": true
+              }
+            ],
+            "checked": 0,
+            "progress": 1,
+            "advanced": false
+          },
+          {
+            "distance": 6,
+            "windows": [
+              {
+                "observed": [
+                  8,
+                  36
+                ],
+                "goal": false,
+                "references": true,
+                "complete": true,
+                "projected": true,
+                "members": 0,
+                "screen": 0,
+                "outside": 0,
+                "covered": true
+              }
+            ],
+            "checked": 0,
+            "progress": 1,
+            "advanced": false
+          },
+          {
+            "distance": 7,
+            "windows": [
+              {
+                "observed": [
+                  3,
+                  36
+                ],
+                "goal": false,
+                "references": true,
+                "complete": true,
+                "projected": true,
+                "members": 0,
+                "screen": 0,
+                "outside": 0,
+                "covered": true
+              }
+            ],
+            "checked": 0,
+            "progress": 1,
+            "advanced": false
+          },
+          {
+            "distance": 8,
+            "windows": [
+              {
+                "observed": [
+                  3,
+                  35
+                ],
+                "goal": false,
+                "references": true,
+                "complete": true,
+                "projected": true,
+                "members": 0,
+                "screen": 0,
+                "outside": 0,
+                "covered": true
+              }
+            ],
+            "checked": 0,
+            "progress": 1,
+            "advanced": false
+          },
+          {
+            "distance": 9,
+            "windows": [
+              {
+                "observed": [
+                  3,
+                  34
+                ],
+                "goal": false,
+                "references": true,
+                "complete": true,
+                "projected": true,
+                "members": 0,
+                "screen": 0,
+                "outside": 0,
+                "covered": true
+              }
+            ],
+            "checked": 0,
+            "progress": 1,
+            "advanced": false
+          },
+          {
+            "distance": 10,
+            "windows": [
+              {
+                "observed": [
+                  3,
+                  33
+                ],
+                "goal": false,
+                "references": true,
+                "complete": true,
+                "projected": true,
+                "members": 0,
+                "screen": 0,
+                "outside": 0,
+                "covered": true
+              }
+            ],
+            "checked": 0,
+            "progress": 1,
+            "advanced": false
+          },
+          {
+            "distance": 11,
+            "windows": [
+              {
+                "observed": [
+                  1,
+                  33
+                ],
+                "goal": false,
+                "references": true,
+                "complete": true,
+                "projected": true,
+                "members": 0,
+                "screen": 0,
+                "outside": 0,
+                "covered": true
+              }
+            ],
+            "checked": 0,
+            "progress": 1,
+            "advanced": false
+          },
+          {
+            "distance": 12,
+            "windows": [
+              {
+                "observed": [
+                  33,
+                  41
+                ],
+                "goal": false,
+                "references": true,
+                "complete": true,
+                "projected": true,
+                "members": 0,
+                "screen": 0,
+                "outside": 0,
+                "covered": true
+              }
+            ],
+            "checked": 0,
+            "progress": 1,
+            "advanced": false
+          },
+          {
+            "distance": 13,
+            "windows": [
+              {
+                "observed": [
+                  33,
+                  39
+                ],
+                "goal": false,
+                "references": true,
+                "complete": true,
+                "projected": true,
+                "members": 0,
+                "screen": 0,
+                "outside": 0,
+                "covered": true
+              }
+            ],
+            "checked": 0,
+            "progress": 1,
+            "advanced": false
+          },
+          {
+            "distance": 14,
+            "windows": [
+              {
+                "observed": [
+                  33,
+                  37
+                ],
+                "goal": false,
+                "references": true,
+                "complete": true,
+                "projected": true,
+                "members": 0,
+                "screen": 0,
+                "outside": 0,
+                "covered": true
+              }
+            ],
+            "checked": 0,
+            "progress": 1,
+            "advanced": false
+          },
+          {
+            "distance": 15,
+            "windows": [
+              {
+                "observed": [
+                  30,
+                  33
+                ],
+                "goal": true,
+                "references": true,
+                "complete": true,
+                "projected": true,
+                "members": 0,
+                "screen": 1,
+                "outside": 1,
+                "covered": true
+              },
+              {
+                "observed": [],
+                "goal": false,
+                "references": false,
+                "complete": false,
+                "projected": false,
+                "members": 167,
+                "screen": 864,
+                "outside": 697,
+                "covered": true
+              }
+            ],
+            "checked": 0,
+            "progress": 2,
+            "advanced": true
+          }
+        ],
+        "forecast": true,
+        "reached": true,
+        "advanced": true,
+        "edits": 1039,
+        "net": 135
+      }
+    ],
+    "rebind-2": [
+      {
+        "start_level": 0,
+        "actions": 5,
+        "scores": [
+          {
+            "distance": 1,
+            "windows": [
+              {
+                "observed": [
+                  12
+                ],
+                "goal": false,
+                "references": true,
+                "complete": true,
+                "projected": true,
+                "members": 0,
+                "screen": 0,
+                "outside": 0,
+                "covered": true
+              }
+            ],
+            "checked": 0,
+            "progress": 0,
+            "advanced": false
+          },
+          {
+            "distance": 2,
+            "windows": [
+              {
+                "observed": [
+                  10
+                ],
+                "goal": false,
+                "references": true,
+                "complete": true,
+                "projected": true,
+                "members": 0,
+                "screen": 0,
+                "outside": 0,
+                "covered": true
+              }
+            ],
+            "checked": 0,
+            "progress": 0,
+            "advanced": false
+          },
+          {
+            "distance": 3,
+            "windows": [
+              {
+                "observed": [
+                  8
+                ],
+                "goal": false,
+                "references": true,
+                "complete": true,
+                "projected": true,
+                "members": 0,
+                "screen": 0,
+                "outside": 0,
+                "covered": true
+              }
+            ],
+            "checked": 0,
+            "progress": 0,
+            "advanced": false
+          },
+          {
+            "distance": 4,
+            "windows": [
+              {
+                "observed": [
+                  6
+                ],
+                "goal": false,
+                "references": true,
+                "complete": true,
+                "projected": true,
+                "members": 0,
+                "screen": 0,
+                "outside": 0,
+                "covered": true
+              }
+            ],
+            "checked": 0,
+            "progress": 0,
+            "advanced": false
+          },
+          {
+            "distance": 5,
+            "windows": [
+              {
+                "observed": [
+                  1
+                ],
+                "goal": true,
+                "references": true,
+                "complete": true,
+                "projected": true,
+                "members": 0,
+                "screen": 5,
+                "outside": 5,
+                "covered": true
+              },
+              {
+                "observed": [],
+                "goal": false,
+                "references": false,
+                "complete": false,
+                "projected": false,
+                "members": 304,
+                "screen": 1496,
+                "outside": 1192,
+                "covered": true
+              }
+            ],
+            "checked": 0,
+            "progress": 1,
+            "advanced": true
+          }
+        ],
+        "forecast": true,
+        "reached": true,
+        "advanced": true,
+        "edits": 1460,
+        "net": 276
+      },
+      {
+        "start_level": 1,
+        "actions": 15,
+        "scores": [
+          {
+            "distance": 1,
+            "windows": [
+              {
+                "observed": [
+                  13,
+                  19
+                ],
+                "goal": false,
+                "references": true,
+                "complete": true,
+                "projected": true,
+                "members": 0,
+                "screen": 0,
+                "outside": 0,
+                "covered": true
+              }
+            ],
+            "checked": 0,
+            "progress": 1,
+            "advanced": false
+          },
+          {
+            "distance": 2,
+            "windows": [
+              {
+                "observed": [
+                  14,
+                  15
+                ],
+                "goal": false,
+                "references": true,
+                "complete": true,
+                "projected": true,
+                "members": 0,
+                "screen": 0,
+                "outside": 0,
+                "covered": true
+              }
+            ],
+            "checked": 0,
+            "progress": 1,
+            "advanced": false
+          },
+          {
+            "distance": 3,
+            "windows": [
+              {
+                "observed": [
+                  5,
+                  18
+                ],
+                "goal": false,
+                "references": true,
+                "complete": true,
+                "projected": true,
+                "members": 0,
+                "screen": 0,
+                "outside": 0,
+                "covered": true
+              }
+            ],
+            "checked": 0,
+            "progress": 1,
+            "advanced": false
+          },
+          {
+            "distance": 4,
+            "windows": [
+              {
+                "observed": [
+                  6,
+                  22
+                ],
+                "goal": false,
+                "references": true,
+                "complete": true,
+                "projected": true,
+                "members": 0,
+                "screen": 0,
+                "outside": 0,
+                "covered": true
+              }
+            ],
+            "checked": 0,
+            "progress": 1,
+            "advanced": false
+          },
+          {
+            "distance": 5,
+            "windows": [
+              {
+                "observed": [
+                  7,
+                  26
+                ],
+                "goal": false,
+                "references": true,
+                "complete": true,
+                "projected": true,
+                "members": 0,
+                "screen": 0,
+                "outside": 0,
+                "covered": true
+              }
+            ],
+            "checked": 0,
+            "progress": 1,
+            "advanced": false
+          },
+          {
+            "distance": 6,
+            "windows": [
+              {
+                "observed": [
+                  8,
+                  36
+                ],
+                "goal": false,
+                "references": true,
+                "complete": true,
+                "projected": true,
+                "members": 0,
+                "screen": 0,
+                "outside": 0,
+                "covered": true
+              }
+            ],
+            "checked": 0,
+            "progress": 1,
+            "advanced": false
+          },
+          {
+            "distance": 7,
+            "windows": [
+              {
+                "observed": [
+                  3,
+                  36
+                ],
+                "goal": false,
+                "references": true,
+                "complete": true,
+                "projected": true,
+                "members": 0,
+                "screen": 0,
+                "outside": 0,
+                "covered": true
+              }
+            ],
+            "checked": 0,
+            "progress": 1,
+            "advanced": false
+          },
+          {
+            "distance": 8,
+            "windows": [
+              {
+                "observed": [
+                  3,
+                  35
+                ],
+                "goal": false,
+                "references": true,
+                "complete": true,
+                "projected": true,
+                "members": 0,
+                "screen": 0,
+                "outside": 0,
+                "covered": true
+              }
+            ],
+            "checked": 0,
+            "progress": 1,
+            "advanced": false
+          },
+          {
+            "distance": 9,
+            "windows": [
+              {
+                "observed": [
+                  3,
+                  34
+                ],
+                "goal": false,
+                "references": true,
+                "complete": true,
+                "projected": true,
+                "members": 0,
+                "screen": 0,
+                "outside": 0,
+                "covered": true
+              }
+            ],
+            "checked": 0,
+            "progress": 1,
+            "advanced": false
+          },
+          {
+            "distance": 10,
+            "windows": [
+              {
+                "observed": [
+                  3,
+                  33
+                ],
+                "goal": false,
+                "references": true,
+                "complete": true,
+                "projected": true,
+                "members": 0,
+                "screen": 0,
+                "outside": 0,
+                "covered": true
+              }
+            ],
+            "checked": 0,
+            "progress": 1,
+            "advanced": false
+          },
+          {
+            "distance": 11,
+            "windows": [
+              {
+                "observed": [
+                  1,
+                  33
+                ],
+                "goal": false,
+                "references": true,
+                "complete": true,
+                "projected": true,
+                "members": 0,
+                "screen": 0,
+                "outside": 0,
+                "covered": true
+              }
+            ],
+            "checked": 0,
+            "progress": 1,
+            "advanced": false
+          },
+          {
+            "distance": 12,
+            "windows": [
+              {
+                "observed": [
+                  33,
+                  41
+                ],
+                "goal": false,
+                "references": true,
+                "complete": true,
+                "projected": true,
+                "members": 0,
+                "screen": 0,
+                "outside": 0,
+                "covered": true
+              }
+            ],
+            "checked": 0,
+            "progress": 1,
+            "advanced": false
+          },
+          {
+            "distance": 13,
+            "windows": [
+              {
+                "observed": [
+                  33,
+                  39
+                ],
+                "goal": false,
+                "references": true,
+                "complete": true,
+                "projected": true,
+                "members": 0,
+                "screen": 0,
+                "outside": 0,
+                "covered": true
+              }
+            ],
+            "checked": 0,
+            "progress": 1,
+            "advanced": false
+          },
+          {
+            "distance": 14,
+            "windows": [
+              {
+                "observed": [
+                  33,
+                  37
+                ],
+                "goal": false,
+                "references": true,
+                "complete": true,
+                "projected": true,
+                "members": 0,
+                "screen": 0,
+                "outside": 0,
+                "covered": true
+              }
+            ],
+            "checked": 0,
+            "progress": 1,
+            "advanced": false
+          },
+          {
+            "distance": 15,
+            "windows": [
+              {
+                "observed": [
+                  30,
+                  33
+                ],
+                "goal": true,
+                "references": true,
+                "complete": true,
+                "projected": true,
+                "members": 0,
+                "screen": 1,
+                "outside": 1,
+                "covered": true
+              },
+              {
+                "observed": [],
+                "goal": false,
+                "references": false,
+                "complete": false,
+                "projected": false,
+                "members": 167,
+                "screen": 864,
+                "outside": 697,
+                "covered": true
+              }
+            ],
+            "checked": 0,
+            "progress": 2,
+            "advanced": true
+          }
+        ],
+        "forecast": true,
+        "reached": true,
+        "advanced": true,
+        "edits": 1039,
+        "net": 135
+      }
+    ],
+    "rebind-3": [
+      {
+        "start_level": 0,
+        "actions": 5,
+        "scores": [
+          {
+            "distance": 1,
+            "windows": [
+              {
+                "observed": [
+                  12
+                ],
+                "goal": false,
+                "references": true,
+                "complete": true,
+                "projected": true,
+                "members": 0,
+                "screen": 0,
+                "outside": 0,
+                "covered": true
+              }
+            ],
+            "checked": 0,
+            "progress": 0,
+            "advanced": false
+          },
+          {
+            "distance": 2,
+            "windows": [
+              {
+                "observed": [
+                  10
+                ],
+                "goal": false,
+                "references": true,
+                "complete": true,
+                "projected": true,
+                "members": 0,
+                "screen": 0,
+                "outside": 0,
+                "covered": true
+              }
+            ],
+            "checked": 0,
+            "progress": 0,
+            "advanced": false
+          },
+          {
+            "distance": 3,
+            "windows": [
+              {
+                "observed": [
+                  8
+                ],
+                "goal": false,
+                "references": true,
+                "complete": true,
+                "projected": true,
+                "members": 0,
+                "screen": 0,
+                "outside": 0,
+                "covered": true
+              }
+            ],
+            "checked": 0,
+            "progress": 0,
+            "advanced": false
+          },
+          {
+            "distance": 4,
+            "windows": [
+              {
+                "observed": [
+                  6
+                ],
+                "goal": false,
+                "references": true,
+                "complete": true,
+                "projected": true,
+                "members": 0,
+                "screen": 0,
+                "outside": 0,
+                "covered": true
+              }
+            ],
+            "checked": 0,
+            "progress": 0,
+            "advanced": false
+          },
+          {
+            "distance": 5,
+            "windows": [
+              {
+                "observed": [
+                  1
+                ],
+                "goal": true,
+                "references": true,
+                "complete": true,
+                "projected": true,
+                "members": 0,
+                "screen": 5,
+                "outside": 5,
+                "covered": true
+              },
+              {
+                "observed": [],
+                "goal": false,
+                "references": false,
+                "complete": false,
+                "projected": false,
+                "members": 304,
+                "screen": 1496,
+                "outside": 1192,
+                "covered": true
+              }
+            ],
+            "checked": 0,
+            "progress": 1,
+            "advanced": true
+          }
+        ],
+        "forecast": true,
+        "reached": true,
+        "advanced": true,
+        "edits": 1460,
+        "net": 276
+      },
+      {
+        "start_level": 1,
+        "actions": 15,
+        "scores": [
+          {
+            "distance": 1,
+            "windows": [
+              {
+                "observed": [
+                  13,
+                  19
+                ],
+                "goal": false,
+                "references": true,
+                "complete": true,
+                "projected": true,
+                "members": 0,
+                "screen": 0,
+                "outside": 0,
+                "covered": true
+              }
+            ],
+            "checked": 0,
+            "progress": 1,
+            "advanced": false
+          },
+          {
+            "distance": 2,
+            "windows": [
+              {
+                "observed": [
+                  14,
+                  15
+                ],
+                "goal": false,
+                "references": true,
+                "complete": true,
+                "projected": true,
+                "members": 0,
+                "screen": 0,
+                "outside": 0,
+                "covered": true
+              }
+            ],
+            "checked": 0,
+            "progress": 1,
+            "advanced": false
+          },
+          {
+            "distance": 3,
+            "windows": [
+              {
+                "observed": [
+                  5,
+                  18
+                ],
+                "goal": false,
+                "references": true,
+                "complete": true,
+                "projected": true,
+                "members": 0,
+                "screen": 0,
+                "outside": 0,
+                "covered": true
+              }
+            ],
+            "checked": 0,
+            "progress": 1,
+            "advanced": false
+          },
+          {
+            "distance": 4,
+            "windows": [
+              {
+                "observed": [
+                  6,
+                  22
+                ],
+                "goal": false,
+                "references": true,
+                "complete": true,
+                "projected": true,
+                "members": 0,
+                "screen": 0,
+                "outside": 0,
+                "covered": true
+              }
+            ],
+            "checked": 0,
+            "progress": 1,
+            "advanced": false
+          },
+          {
+            "distance": 5,
+            "windows": [
+              {
+                "observed": [
+                  7,
+                  26
+                ],
+                "goal": false,
+                "references": true,
+                "complete": true,
+                "projected": true,
+                "members": 0,
+                "screen": 0,
+                "outside": 0,
+                "covered": true
+              }
+            ],
+            "checked": 0,
+            "progress": 1,
+            "advanced": false
+          },
+          {
+            "distance": 6,
+            "windows": [
+              {
+                "observed": [
+                  8,
+                  36
+                ],
+                "goal": false,
+                "references": true,
+                "complete": true,
+                "projected": true,
+                "members": 0,
+                "screen": 0,
+                "outside": 0,
+                "covered": true
+              }
+            ],
+            "checked": 0,
+            "progress": 1,
+            "advanced": false
+          },
+          {
+            "distance": 7,
+            "windows": [
+              {
+                "observed": [
+                  3,
+                  36
+                ],
+                "goal": false,
+                "references": true,
+                "complete": true,
+                "projected": true,
+                "members": 0,
+                "screen": 0,
+                "outside": 0,
+                "covered": true
+              }
+            ],
+            "checked": 0,
+            "progress": 1,
+            "advanced": false
+          },
+          {
+            "distance": 8,
+            "windows": [
+              {
+                "observed": [
+                  3,
+                  35
+                ],
+                "goal": false,
+                "references": true,
+                "complete": true,
+                "projected": true,
+                "members": 0,
+                "screen": 0,
+                "outside": 0,
+                "covered": true
+              }
+            ],
+            "checked": 0,
+            "progress": 1,
+            "advanced": false
+          },
+          {
+            "distance": 9,
+            "windows": [
+              {
+                "observed": [
+                  3,
+                  34
+                ],
+                "goal": false,
+                "references": true,
+                "complete": true,
+                "projected": true,
+                "members": 0,
+                "screen": 0,
+                "outside": 0,
+                "covered": true
+              }
+            ],
+            "checked": 0,
+            "progress": 1,
+            "advanced": false
+          },
+          {
+            "distance": 10,
+            "windows": [
+              {
+                "observed": [
+                  3,
+                  33
+                ],
+                "goal": false,
+                "references": true,
+                "complete": true,
+                "projected": true,
+                "members": 0,
+                "screen": 0,
+                "outside": 0,
+                "covered": true
+              }
+            ],
+            "checked": 0,
+            "progress": 1,
+            "advanced": false
+          },
+          {
+            "distance": 11,
+            "windows": [
+              {
+                "observed": [
+                  1,
+                  33
+                ],
+                "goal": false,
+                "references": true,
+                "complete": true,
+                "projected": true,
+                "members": 0,
+                "screen": 0,
+                "outside": 0,
+                "covered": true
+              }
+            ],
+            "checked": 0,
+            "progress": 1,
+            "advanced": false
+          },
+          {
+            "distance": 12,
+            "windows": [
+              {
+                "observed": [
+                  33,
+                  41
+                ],
+                "goal": false,
+                "references": true,
+                "complete": true,
+                "projected": true,
+                "members": 0,
+                "screen": 0,
+                "outside": 0,
+                "covered": true
+              }
+            ],
+            "checked": 0,
+            "progress": 1,
+            "advanced": false
+          },
+          {
+            "distance": 13,
+            "windows": [
+              {
+                "observed": [
+                  33,
+                  39
+                ],
+                "goal": false,
+                "references": true,
+                "complete": true,
+                "projected": true,
+                "members": 0,
+                "screen": 0,
+                "outside": 0,
+                "covered": true
+              }
+            ],
+            "checked": 0,
+            "progress": 1,
+            "advanced": false
+          },
+          {
+            "distance": 14,
+            "windows": [
+              {
+                "observed": [
+                  33,
+                  37
+                ],
+                "goal": false,
+                "references": true,
+                "complete": true,
+                "projected": true,
+                "members": 0,
+                "screen": 0,
+                "outside": 0,
+                "covered": true
+              }
+            ],
+            "checked": 0,
+            "progress": 1,
+            "advanced": false
+          },
+          {
+            "distance": 15,
+            "windows": [
+              {
+                "observed": [
+                  30,
+                  33
+                ],
+                "goal": true,
+                "references": true,
+                "complete": true,
+                "projected": true,
+                "members": 0,
+                "screen": 1,
+                "outside": 1,
+                "covered": true
+              },
+              {
+                "observed": [],
+                "goal": false,
+                "references": false,
+                "complete": false,
+                "projected": false,
+                "members": 167,
+                "screen": 864,
+                "outside": 697,
+                "covered": true
+              }
+            ],
+            "checked": 0,
+            "progress": 2,
+            "advanced": true
+          }
+        ],
+        "forecast": true,
+        "reached": true,
+        "advanced": true,
+        "edits": 1039,
+        "net": 135
+      }
+    ]
+  },
+  "comparisons": {
+    "pair-1-2": {
+      "reverse": "pair-2-1",
+      "different_pixels": 0
+    },
+    "pair-1-3": {
+      "reverse": "pair-3-1",
+      "different_pixels": 24
+    },
+    "pair-2-3": {
+      "reverse": "pair-3-2",
+      "different_pixels": 20
+    },
+    "swap-2-3": {
+      "reached": "selected_only",
+      "advanced": "selected_only"
+    },
+    "swap-3-4": {
+      "reached": "selected_only",
+      "advanced": "selected_only"
+    },
+    "swap-6-7": {
+      "reached": "both",
+      "advanced": "both"
+    },
+    "replace-first-1": {
+      "reached": "selected_only",
+      "advanced": "selected_only"
+    },
+    "replace-first-2": {
+      "reached": "selected_only",
+      "advanced": "selected_only"
+    }
+  }
+}
