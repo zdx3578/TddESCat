@@ -168,3 +168,23 @@ class GeneratedMembership(unittest.TestCase):
         frame[0, 4] = 6
         with self.assertRaises(ValueError):
             check_dwell(sweep, *args)
+
+    def test_footprint_intersection_restoration_and_stop(self):
+        import numpy as np
+        from tests.bench.v21_common_online import check_footprint
+        before = np.array([[3, 3, 3, 3, 3], [3, 7, 7, 7, 3]])
+        model = dict(x=1, y=1, w=3, h=1, ink=7, bg=3, dx=1, dy=0, support=["a", "b"],
+                     source="b", mode="step", counterexample=None)
+        programs = dict(footprint=model, sweeps=[dict(axis=[0, 0, 1, 0, 5, 3, 6])],
+                        section=None, block=None, exterior=None)
+        args = [{"a", "b", "c"}, before, [3, -1, -1]]
+        end = {(1, 1, 7, 3), (4, 1, 3, 7)}
+        check_footprint(programs, *args, end)
+        for change in (dict(dx=2), dict(x=0), dict(support=["a"]), dict(mode="edge"),
+                       dict(counterexample="b"), dict(ink=5), dict(dx=0, dy=0)):
+            with self.assertRaises(ValueError):
+                check_footprint(dict(programs, footprint=dict(model, **change)), *args, end)
+        with self.assertRaises(ValueError):
+            check_footprint(programs, *args, {(1, 1, 7, 3)})
+        check_footprint(dict(programs, footprint=dict(model, mode="stopped", counterexample="c")), *args, set())
+        check_footprint(dict(programs, footprint=dict(model, mode="edge", dx=2)), *args, set())

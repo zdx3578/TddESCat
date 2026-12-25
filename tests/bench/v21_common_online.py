@@ -110,6 +110,37 @@ def check_dwell(sweep, available, before, command):
             "invalid dwell advance")
 
 
+def check_footprint(programs, available, before, command, final):
+    model = programs["footprint"]
+    support = set(model["support"])
+    require(command[0] in range(1, 6) and len(support) >= 2 and support <= available
+            and model["source"] in support and programs["sweeps"] and programs["section"] is None
+            and programs["block"] is None and programs["exterior"] is None, "invalid footprint support")
+    x, y, w, h, ink, bg, dx, dy = (model[k] for k in ("x", "y", "w", "h", "ink", "bg", "dx", "dy"))
+    rows, cols = before.shape
+    require(0 < w <= cols and 0 < h <= rows and w*h > 1 and 0 <= x <= cols-w and 0 <= y <= rows-h
+            and ink != bg and np.count_nonzero(before == ink) == w*h
+            and (before[y:y+h, x:x+w] == ink).all() and ((dx == 0) != (dy == 0)), "invalid footprint")
+    u, v = x+dx, y+dy
+    inside = 0 <= u <= cols-w and 0 <= v <= rows-h
+    denial = model["counterexample"]
+    require(denial is None or denial in available - support, "unknown stop witness")
+    mode = "edge" if not inside else "stopped" if denial is not None else "step"
+    require(model["mode"] == mode, "incorrect footprint stop")
+    after = before.copy()
+    if mode == "step":
+        after[y:y+h, x:x+w] = bg
+        require((after[v:v+h, u:u+w] == bg).all(), "obstructed landing")
+        after[v:v+h, u:u+w] = ink
+    clock = set()
+    for sweep in programs["sweeps"]:
+        a, b, sx, sy, length = sweep["axis"][:5]
+        clock.update((a+i*sx, b+i*sy) for i in range(length))
+    expected = {(i, j, before[j, i], after[j, i]) for j, i in zip(*np.nonzero(before != after))}
+    require({e for e in expected if e[:2] not in clock} == {e for e in final if e[:2] not in clock},
+            "incorrect footprint edits")
+
+
 def check_generation(ticket, before, command):
     forecast = ticket["forecast"]
     trace = ticket["generation"]
@@ -144,6 +175,11 @@ def check_generation(ticket, before, command):
         return writes
 
     final = domain([e for e in forecast["edits"] if e[0] == 0])
+    if ticket.get("version", 0) >= 14:
+        require("footprint" in programs, "missing footprint trace")
+    if programs.get("footprint") is not None:
+        require(ticket.get("version", 0) >= 14, "incorrect footprint protocol")
+        check_footprint(programs, available, before, command, final)
     added, removed = domain(trace["proposed"]), domain(trace["removed"])
     certified = domain(forecast["confirmed"])
     require(added <= final and not removed & final, "broken generation delta")
@@ -190,7 +226,7 @@ def check_generation(ticket, before, command):
         require(len(shared) == proof["overlap"] and len(shared & issued) == proof["agreed"]
                 and shared - issued == set(map(tuple, proof["opposed"])), "wrong member intersection")
     return dict(member_proposals=len(issued), member_holds=len(retained), closed=int(outside is not None),
-                blocks=int(block is not None),
+                blocks=int(block is not None), footprints=int(programs.get("footprint") is not None),
                 sections=int(section is not None), displaced=int(bool(section and section["offset"])),
                 projected=int(bool(programs["projected"])),
                 generated_added=len(added), generated_removed=len(removed))
@@ -423,7 +459,7 @@ def audit(public, *, partial=False, on_receipt=None):
     peak = 0
     session = json.loads((public/"learning/session.json").read_bytes())
     version = session.get("common_action_version")
-    require(version in (2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13), "not a common control run")
+    require(version in (2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14), "not a common control run")
     for path in ordered_event_paths(public):
         event = json.loads(path.read_bytes())
         key = event["event_id"]
