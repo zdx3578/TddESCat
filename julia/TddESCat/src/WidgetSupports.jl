@@ -40,6 +40,7 @@ mutable struct WidgetMark
 end
 
 include("EnclosureSupports.jl")
+include("SeamSupports.jl")
 
 struct RebindWidget
     visits::Vector{WidgetVisit}
@@ -47,6 +48,7 @@ struct RebindWidget
     rules::Vector{WidgetRule}
     marks::Vector{WidgetMark}
     enclosures::Vector{Enclosure}
+    seams::Vector{SeamRule}
 end
 
 function widget_parts(row)
@@ -248,12 +250,13 @@ end
 function widget_remember!(mem,row)
     row.command[1]==6 || return
     if isnothing(mem.widget)
-        mem.widget=RebindWidget(WidgetVisit[],WidgetPair[],WidgetRule[],WidgetMark[],Enclosure[])
+        mem.widget=RebindWidget(WidgetVisit[],WidgetPair[],WidgetRule[],WidgetMark[],Enclosure[],SeamRule[])
     end
     model=mem.widget
     visit=widget_visit(mem,model,row)
     push!(model.visits,visit)
     enclosure_remember!(model,visit)
+    seam_remember!(model,visit)
     widget_mark_remember!(model,visit)
     for rule in model.rules
         widget_check!(rule,row)
@@ -281,6 +284,7 @@ function widget_predict!(taken,mem,frame,command,trace,held,clock)
     model=mem.widget
     isnothing(model) && return
     enclosure_predict!(taken,model,frame,command,trace,held,clock)
+    seam_predict!(taken,model,frame,command,trace,held,clock)
     widget_mark_predict!(taken,model,frame,command,trace,held,clock)
     rules=filter(r->widget_matches(r,frame,command),model.rules)
     isempty(rules) && return
