@@ -55,7 +55,7 @@ def questions(source):
                     "invalid quantized source")
             log = tuple(sorted({(k, v) for *_, k, v in samples}))
             phase = samples[-1][-2]
-            use = int(not proof["gated"] or row["command"][1] < 0 or proof["external"])
+            use = int(not proof["gated"] or row["command"][1] < 0 or proof["external"] or proof.get("trigger") is not None)
             key = extent, phase, first["q"]//unit, use, log
             issued.append((key, proof["duration"], first["delta"]//unit))
             counts["samples"] += len(samples)

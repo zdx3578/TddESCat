@@ -51,7 +51,7 @@ def resolve(extent, samples):
     raise ValueError("no unique duration consistent with the readings")
 
 
-def check_quantized(sweeps, available, before, command, prior, final, history):
+def check_quantized(sweeps, available, before, command, prior, final, history, *, bindings=(), version=39):
     require(len(sweeps) >= 2 and "quantized" in sweeps[0]
             and all("quantized" not in row for row in sweeps[1:]), "missing or duplicated clock")
     leader = sweeps[0]
@@ -59,7 +59,7 @@ def check_quantized(sweeps, available, before, command, prior, final, history):
     sources, readings = proof["sources"], proof["samples"]
     unit, q, delta = leader["stride"], leader["q"], leader["delta"]
     dx, dy, length, old, new = leader["axis"][2:]
-    require(unit > 1 and 0 < q < length and length % unit == q % unit == 0 and old != new
+    require(unit > 1 and 0 <= q < length and (q or version >= 41) and length % unit == q % unit == 0 and old != new
             and abs(dx)+abs(dy) == 1 and 0 <= delta <= length-q, "invalid clock progression")
     extent = length//unit
     members = []
@@ -110,7 +110,21 @@ def check_quantized(sweeps, available, before, command, prior, final, history):
             and proof["phase"] == log[-1][0] and log == [tuple(r[-2:]) for r in readings],
             "unwitnessed duration or clock phase")
     external = any(e[:2] not in support for e in prior)
-    active = not gated or command[1] < 0 or external
+    trigger = proof.get("trigger")
+    if version >= 41 and gated and not external:
+        expected_trigger = next((i for i, claim in enumerate(bindings, 1)
+                                 if claim["kind"] == "exchange" and claim["status"] == "issued"
+                                 and claim["edits"] and all(tuple(e[1:]) in final for e in claim["edits"])), None)
+        require(trigger == expected_trigger, "missing or substituted exchange trigger")
+    if trigger is not None:
+        require(version >= 41 and command[0] == 6 and not external and gated
+                and type(trigger) is int and 1 <= trigger <= len(bindings),
+                "invalid exchange trigger")
+        claim = bindings[trigger-1]
+        require(claim["kind"] == "exchange" and claim["status"] == "issued" and claim["edits"]
+                and all(tuple(e[1:]) in final and tuple(e[1:3]) not in support for e in claim["edits"]),
+                "uncommitted exchange trigger")
+    active = not gated or command[1] < 0 or external or trigger is not None
     require(proof["external"] is external and (log[-1][0]+active)*extent//duration*unit == q+delta,
             "clock gate or emitted delta changed")
     expected = {(a, b, old, new) for i, (a, b) in enumerate(members) if q <= i % length < q+delta}
