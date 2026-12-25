@@ -296,3 +296,34 @@ class GeneratedMembership(unittest.TestCase):
         stop = dict(proof, mode="held", pause="c", positions=[[-1, 1], [4, 1]], shift=[[-1, 0], [1, 0]],
                     layers=[[i, 1, 0, v] for i, v in enumerate(before[1]) if v])
         check_pair(dict(programs, pair=stop), *args, set())
+
+    def test_unique_period_and_segment_binding(self):
+        import numpy as np
+        from tests.bench.v21_common_online import check_endpoint
+        before = np.array([[5]*5+[2]*3])
+        proof = dict(sources=list("abcd"), ticks=7, phase=4, advances=[1, 1, 1, 2])
+        sweep = dict(axis=[0, 0, 1, 0, 8, 2, 5], q=5, delta=1, stride=1, active=4,
+                     observations=6, mode="endpoint", endpoint=proof)
+        check_endpoint(sweep, set("abcde"), before)
+        check_endpoint(dict(sweep, q=0, endpoint=dict(proof, phase=0)), set("abcd"), np.full_like(before, 2))
+        for bad in (dict(ticks=6), dict(phase=2), dict(sources=list("aaab")),
+                    dict(advances=[1, 1, 2, 1]), dict(sources=list("abce"))):
+            with self.assertRaises(ValueError):
+                check_endpoint(dict(sweep, endpoint=dict(proof, **bad)), set("abcd"), before)
+        for bad in (dict(q=6), dict(delta=2), dict(stride=3), dict(active=3)):
+            with self.assertRaises(ValueError):
+                check_endpoint(dict(sweep, **bad), set("abcd"), before)
+        before[0, 6] = 5
+        with self.assertRaises(ValueError):
+            check_endpoint(sweep, set("abcd"), before)
+
+    def test_prefix_pullback_and_next_images(self):
+        from tests.bench.v21_period_audit import choices, parse
+        self.assertEqual(choices(8, 4, 5, [1, 1, 1, 2]), parse("period 2 1 7 next 1"))
+        self.assertEqual(choices(8, 2, 2, [1, 1]), parse("period 2 2 7 8 next 1"))
+        self.assertEqual(choices(8, 1, 2, [1, 1, 1]), parse("period 0 0 next"))
+        with self.assertRaises(ValueError):
+            parse("period 4 2 5 next 1")
+        for params in ((4, 7, 1, [1]), (8, 1, 1, [0]), (9, 0, 0, [6, 7])):
+            with self.assertRaises(ValueError):
+                choices(*params)
