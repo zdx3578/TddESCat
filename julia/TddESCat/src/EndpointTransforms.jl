@@ -546,6 +546,9 @@ function support_frontiers(before,after,trigger,phase,origin,event,previous,cont
         trigger[2]==6 && push!(atoms,support_selector("clicked"))
         shapes,parts,coordinates = Int[],Int[],Int[]
         role_seeds=Vector{Int}[]
+        # The encoded shape selector is already owned by this frontier. Match
+        # concrete templates first, before encoding any unrelated role history.
+        shape_keys = isnothing(language) || isempty(language) ? nothing : Dict{MotionShape,String}()
         ids = Dict{NamedTuple,Int}(atom=>i for (i,atom) in pairs(atoms))
         function atom!(value)
             return get!(ids,value) do
@@ -556,7 +559,9 @@ function support_frontiers(before,after,trigger,phase,origin,event,previous,cont
         for g in before.groups
             first(g)[3]==a && any(p->(p[1],p[2]) in cells,g) || continue
             point = anchor(g)
-            form = support_selector("shape";shape=canonical_bytes(shape_template(g)))
+            members = shape_template(g)
+            form = support_selector("shape";shape=canonical_bytes(members))
+            isnothing(shape_keys) || (shape_keys[members]=form.shape)
             shapeid=atom!(form)
             push!(shapes,shapeid)
             local_parts,local_coordinates=Int[],Int[]
@@ -574,7 +579,14 @@ function support_frontiers(before,after,trigger,phase,origin,event,previous,cont
                 role=language[ref]
                 # The source-checked parameter contract binds a four-connected
                 # input component. Its membership still comes from this frame.
-                template=canonical_bytes(role.template)
+                # On MotionShape the canonical integer encoding is injective.
+                # Older or heterogeneous templates keep the original comparison.
+                template = if role.template isa MotionShape && !isnothing(shape_keys)
+                    get(shape_keys,role.template,nothing)
+                else
+                    canonical_bytes(role.template)
+                end
+                isnothing(template) && continue
                 candidate=support_selector("shape";shape=template)
                 haskey(ids,candidate) || continue
                 proof=live_role_occurrence(dependencies,ref,role)
