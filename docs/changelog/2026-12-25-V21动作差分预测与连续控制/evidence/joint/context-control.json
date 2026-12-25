@@ -1,0 +1,83 @@
+{
+  "full_targets": {
+    "mixed": {
+      "boundary": 10,
+      "comparable": 649,
+      "groups": 659,
+      "hits": 21069,
+      "selected_all": 449,
+      "sites": 25130,
+      "strict_unique": 431,
+      "unique_sites": 19469
+    },
+    "new": {
+      "boundary": 2,
+      "comparable": 252,
+      "groups": 254,
+      "hits": 3102,
+      "selected_all": 189,
+      "sites": 4313,
+      "strict_unique": 181,
+      "unique_sites": 3081
+    },
+    "previous": {
+      "boundary": 47,
+      "comparable": 3319,
+      "groups": 3366,
+      "hits": 113348,
+      "selected_all": 2881,
+      "sites": 122240,
+      "strict_unique": 2793,
+      "unique_sites": 111601
+    }
+  },
+  "new_targets": {
+    "combined": {
+      "boundary": 12,
+      "comparable": 901,
+      "groups": 913,
+      "hits": 9765,
+      "selected_all": 749,
+      "sites": 12045,
+      "strict_unique": 724,
+      "unique_sites": 9655
+    },
+    "local": {
+      "boundary": 2,
+      "comparable": 138,
+      "groups": 140,
+      "hits": 996,
+      "selected_all": 122,
+      "sites": 1050,
+      "strict_unique": 109,
+      "unique_sites": 940
+    },
+    "spatial": {
+      "boundary": 10,
+      "comparable": 772,
+      "groups": 782,
+      "hits": 8769,
+      "selected_all": 636,
+      "sites": 10995,
+      "strict_unique": 624,
+      "unique_sites": 8715
+    }
+  },
+  "totals": {
+    "baseline_hits": 3478,
+    "baseline_only": 5,
+    "both": 13,
+    "boundary": 59,
+    "comparable": 4220,
+    "groups": 4279,
+    "local_unchanged_targets": 144423,
+    "neither": 696,
+    "selected_all": 3519,
+    "selected_hits": 137519,
+    "selected_only": 3506,
+    "selected_only_sites": 134151,
+    "sites": 151683,
+    "strict_unique": 3405,
+    "unchanged_targets": 144455
+  }
+}

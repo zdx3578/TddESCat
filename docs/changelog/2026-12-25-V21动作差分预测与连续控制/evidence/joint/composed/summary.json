@@ -1,0 +1,127 @@
+{
+  "causes_sha256": "bcb4bd201a3df7c1c14d4c1ac2624e711b6547611b58bd034112ce87ca544ed7",
+  "composition_sha256": "8b768f83505856cf9dba9162e24ca830fa539556b83e3ba911ccbe7a23e268f9",
+  "sdk": {
+    "arc-agi": "0.9.10",
+    "arcengine": "0.9.3",
+    "numpy": "2.2.6"
+  },
+  "catalog_sha256": "3a0a5377d9bdf53ee0004b6ba12e7e2f4379189d591e3cb199d7603ac31649b6",
+  "costs": {
+    "sessions": 13,
+    "sdk_resets": 13,
+    "public_frames": 146,
+    "sdk_actions": 120,
+    "prefix_frames": 62,
+    "prefix_receipts": 55
+  },
+  "confirmed_chains": 8,
+  "results": [
+    {
+      "game": "vc33-9851e02b",
+      "target": 2,
+      "actions": [
+        [
+          6,
+          61,
+          33
+        ],
+        [
+          6,
+          61,
+          33
+        ],
+        [
+          6,
+          61,
+          33
+        ],
+        [
+          6,
+          1,
+          25
+        ],
+        [
+          6,
+          1,
+          25
+        ],
+        [
+          6,
+          1,
+          45
+        ],
+        [
+          6,
+          1,
+          45
+        ],
+        [
+          6,
+          1,
+          45
+        ],
+        [
+          6,
+          1,
+          45
+        ],
+        [
+          6,
+          1,
+          45
+        ]
+      ],
+      "checkpoints": [
+        {
+          "start": 0,
+          "end": 3,
+          "level": 1,
+          "source_level": 0,
+          "source_step": 0,
+          "source_menu": [
+            6
+          ],
+          "source_state": "NOT_FINISHED",
+          "source_screen": "cd33e3a1be782e21059882cad2bc9a6ac49f582d9980af99c9505c96c82809ce",
+          "observed": true,
+          "same_screen": true,
+          "same_menu": true,
+          "same_state": true,
+          "starts_at_level": true,
+          "first_arrival": true,
+          "same_receipts": true
+        },
+        {
+          "start": 3,
+          "end": 10,
+          "level": 2,
+          "source_level": 1,
+          "source_step": 14,
+          "source_menu": [
+            6
+          ],
+          "source_state": "NOT_FINISHED",
+          "source_screen": "8678fa8837a18a45e413f97f266fa04bca303391a890988c3b110382fa8a63a8",
+          "observed": true,
+          "same_screen": true,
+          "same_menu": true,
+          "same_state": true,
+          "starts_at_level": true,
+          "first_arrival": true,
+          "same_receipts": true
+        }
+      ],
+      "verified": true,
+      "statuses": [
+        "reached",
+        "reached",
+        "reached"
+      ],
+      "stable": true,
+      "deletion_counts": {
+        "below": 10
+      }
+    }
+  ]
+}

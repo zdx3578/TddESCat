@@ -1,0 +1,2323 @@
+{
+  "inputs": {
+    "ar25-e3c63847": "79ae255480c96234f3fdab69681d3cc5e7b77eac741765bbc7abcb5fb931ca81",
+    "bp35-0a0ad940": "74ad0584f42e423b9a1cd77bb46568863390ac6547189c19b8e60e82f06cc69d",
+    "cd82-fb555c5d": "9dc7e5cb38a1a1a48101a0cc4327210d0c6309e5e0001808372967e9a76acd2f",
+    "cn04-65d47d14": "4c4e159749d67a9345faa746115930c4d00337cd1d9eaae9c7e62f646186be07",
+    "dc22-4c9bff3e": "caee01b900a6ff7497db746c62fca91c6323d58e8de6ece7ece785537ee8bf13",
+    "ft09-0d8bbf25": "ec2259dd8fe089b45c4e1879511fa688f6cb12e26af8acc7f0cfcaf06d9d1fd5",
+    "g50t-5849a774": "5f38c3f4d2eedf028de92cb09738628f3c44465b77d3b8519831391b48e62581",
+    "ka59-9f096b4a": "7e11630f1e7f2b6dd2191c08373a80bf3ddcc5f1a99f1a3d14e2036e9b08111c",
+    "lf52-271a04aa": "870003a808e4565409ef504a7b7c4a4e7bcd2e80ba42990ca7dd589d1daa8c02",
+    "lp85-305b61c3": "d43c071e2390a2d1c50837b5ab9a7927932f2b03a2a16bb87c4c3ece582f7c26",
+    "ls20-9607627b": "d704174f02a9d5f558a3d256e879ca24d09f483f29209391fc58ac4092649bd3",
+    "m0r0-dadda488": "1875be1b04ca26fe9a24270e1e6467973f1fb463db275a8135aece0fc3c24be3",
+    "r11l-aa269680": "3845d6473a909af8cea876f87b0a46748053d062bf77c2ee9ae56289c7bbf21e",
+    "re86-4e57566e": "bf1efc2902c420fc5c2a2fb1420eb7e39a0cfe4d9f40e4ab54086c8a5364d147",
+    "s5i5-a48e4b1d": "e7f176e8721b3cc0bc20a68a4e1d0fbcd586b3886311f1fe6244ef800fe3681b",
+    "sb26-7fbdac44": "ef12fe95cc625d3a300b79cbcc9614da13849b857fcab487932ae6d26cdb72f6",
+    "sc25-f9b21a2f": "4f53470d568f494424d7ace26d802da6342a09f9aa3a3da4bce4d473da126f7b",
+    "sk48-41055498": "ab2a3395e37bd855b05f81b0a50ef08c5d93f40732a8ba51cc4efd1e41f6be67",
+    "sp80-0ee2d095": "0beeee6432ac6d7219abfc0cc8f808892b99de4ed348e5da5cb30f1defcad83b",
+    "su15-4c352900": "a071bf51cd2ccfc46c3005396db01f9943ce945ab490c981297e6b353f73ea59",
+    "tn36-ab4f63cc": "38388ab8e50f79673eaeb17ab0e9bd6eba9fd3778c07c407a268495744b0ec1a",
+    "tr87-cd924810": "961d1306c61e18d287e3110341c09e5835a3db96ec377c491cde557e4246a42f",
+    "tu93-2b534c15": "94c1425a7bc3c3811953e45e7fca39561b2ff30c51fa13be06f28f21cdb5d0cd",
+    "vc33-9851e02b": "28f0336b5684683ff821f206517ac410f23743de30aaa7a48a25e4c5a7455978",
+    "wa30-ee6fef47": "73823b471fd8f53a3c14b03ef0c0df58f9d18f105d778c61909c7e2e71cb70a8"
+  },
+  "sdk": {
+    "arc-agi": "0.9.10",
+    "arcengine": "0.9.3",
+    "numpy": "2.2.6"
+  },
+  "catalog_sha256": "3a0a5377d9bdf53ee0004b6ba12e7e2f4379189d591e3cb199d7603ac31649b6",
+  "source_issued": 7500,
+  "peak_levels": 8,
+  "costs": {
+    "sessions": 538,
+    "sdk_resets": 1150,
+    "matched_receipts": 48790,
+    "matched_frames": 132138,
+    "sdk_actions": 54509
+  },
+  "results": [
+    {
+      "game": "cn04-65d47d14",
+      "step": 174,
+      "level": 1,
+      "fixed_prefix_receipts": 152,
+      "initial_length": 24,
+      "trials": {
+        "reached": 15,
+        "below": 34
+      },
+      "original_deletions": [
+        {
+          "step": 151,
+          "status": "below",
+          "trial": 2
+        },
+        {
+          "step": 152,
+          "status": "below",
+          "trial": 3
+        },
+        {
+          "step": 153,
+          "status": "below",
+          "trial": 4
+        },
+        {
+          "step": 154,
+          "status": "below",
+          "trial": 5
+        },
+        {
+          "step": 155,
+          "status": "below",
+          "trial": 6
+        },
+        {
+          "step": 156,
+          "status": "reached",
+          "trial": 7
+        },
+        {
+          "step": 157,
+          "status": "reached",
+          "trial": 8
+        },
+        {
+          "step": 158,
+          "status": "reached",
+          "trial": 9
+        },
+        {
+          "step": 159,
+          "status": "reached",
+          "trial": 10
+        },
+        {
+          "step": 160,
+          "status": "reached",
+          "trial": 11
+        },
+        {
+          "step": 161,
+          "status": "reached",
+          "trial": 12
+        },
+        {
+          "step": 162,
+          "status": "reached",
+          "trial": 13
+        },
+        {
+          "step": 163,
+          "status": "reached",
+          "trial": 14
+        },
+        {
+          "step": 164,
+          "status": "reached",
+          "trial": 15
+        },
+        {
+          "step": 165,
+          "status": "reached",
+          "trial": 16
+        },
+        {
+          "step": 166,
+          "status": "reached",
+          "trial": 17
+        },
+        {
+          "step": 167,
+          "status": "below",
+          "trial": 18
+        },
+        {
+          "step": 168,
+          "status": "below",
+          "trial": 19
+        },
+        {
+          "step": 169,
+          "status": "below",
+          "trial": 20
+        },
+        {
+          "step": 170,
+          "status": "below",
+          "trial": 21
+        },
+        {
+          "step": 171,
+          "status": "below",
+          "trial": 22
+        },
+        {
+          "step": 172,
+          "status": "below",
+          "trial": 23
+        },
+        {
+          "step": 173,
+          "status": "below",
+          "trial": 24
+        },
+        {
+          "step": 174,
+          "status": "below",
+          "trial": 25
+        }
+      ],
+      "final_deletions": [
+        {
+          "step": 151,
+          "status": "below",
+          "trial": 40
+        },
+        {
+          "step": 152,
+          "status": "below",
+          "trial": 41
+        },
+        {
+          "step": 153,
+          "status": "below",
+          "trial": 42
+        },
+        {
+          "step": 154,
+          "status": "below",
+          "trial": 43
+        },
+        {
+          "step": 155,
+          "status": "below",
+          "trial": 44
+        },
+        {
+          "step": 162,
+          "status": "below",
+          "trial": 45
+        },
+        {
+          "step": 165,
+          "status": "below",
+          "trial": 46
+        },
+        {
+          "step": 166,
+          "status": "below",
+          "trial": 47
+        },
+        {
+          "step": 167,
+          "status": "below",
+          "trial": 48
+        }
+      ],
+      "final_steps": [
+        151,
+        152,
+        153,
+        154,
+        155,
+        162,
+        165,
+        166,
+        167
+      ],
+      "actions": [
+        [
+          2,
+          -1,
+          -1
+        ],
+        [
+          2,
+          -1,
+          -1
+        ],
+        [
+          2,
+          -1,
+          -1
+        ],
+        [
+          2,
+          -1,
+          -1
+        ],
+        [
+          2,
+          -1,
+          -1
+        ],
+        [
+          4,
+          -1,
+          -1
+        ],
+        [
+          4,
+          -1,
+          -1
+        ],
+        [
+          4,
+          -1,
+          -1
+        ],
+        [
+          2,
+          -1,
+          -1
+        ]
+      ],
+      "final_length": 9,
+      "confirmed": true,
+      "confirmation_trial": 49,
+      "result": "single_deletion_irreducible"
+    },
+    {
+      "game": "g50t-5849a774",
+      "step": 37,
+      "level": 1,
+      "fixed_prefix_receipts": 1,
+      "initial_length": 37,
+      "trials": {
+        "reached": 41,
+        "below": 72
+      },
+      "original_deletions": [
+        {
+          "step": 1,
+          "status": "reached",
+          "trial": 51
+        },
+        {
+          "step": 2,
+          "status": "reached",
+          "trial": 52
+        },
+        {
+          "step": 3,
+          "status": "reached",
+          "trial": 53
+        },
+        {
+          "step": 4,
+          "status": "reached",
+          "trial": 54
+        },
+        {
+          "step": 5,
+          "status": "reached",
+          "trial": 55
+        },
+        {
+          "step": 6,
+          "status": "reached",
+          "trial": 56
+        },
+        {
+          "step": 7,
+          "status": "reached",
+          "trial": 57
+        },
+        {
+          "step": 8,
+          "status": "reached",
+          "trial": 58
+        },
+        {
+          "step": 9,
+          "status": "reached",
+          "trial": 59
+        },
+        {
+          "step": 10,
+          "status": "reached",
+          "trial": 60
+        },
+        {
+          "step": 11,
+          "status": "reached",
+          "trial": 61
+        },
+        {
+          "step": 12,
+          "status": "reached",
+          "trial": 62
+        },
+        {
+          "step": 13,
+          "status": "reached",
+          "trial": 63
+        },
+        {
+          "step": 14,
+          "status": "reached",
+          "trial": 64
+        },
+        {
+          "step": 15,
+          "status": "reached",
+          "trial": 65
+        },
+        {
+          "step": 16,
+          "status": "reached",
+          "trial": 66
+        },
+        {
+          "step": 17,
+          "status": "reached",
+          "trial": 67
+        },
+        {
+          "step": 18,
+          "status": "reached",
+          "trial": 68
+        },
+        {
+          "step": 19,
+          "status": "reached",
+          "trial": 69
+        },
+        {
+          "step": 20,
+          "status": "reached",
+          "trial": 70
+        },
+        {
+          "step": 21,
+          "status": "reached",
+          "trial": 71
+        },
+        {
+          "step": 22,
+          "status": "reached",
+          "trial": 72
+        },
+        {
+          "step": 23,
+          "status": "reached",
+          "trial": 73
+        },
+        {
+          "step": 24,
+          "status": "reached",
+          "trial": 74
+        },
+        {
+          "step": 25,
+          "status": "reached",
+          "trial": 75
+        },
+        {
+          "step": 26,
+          "status": "reached",
+          "trial": 76
+        },
+        {
+          "step": 27,
+          "status": "reached",
+          "trial": 77
+        },
+        {
+          "step": 28,
+          "status": "reached",
+          "trial": 78
+        },
+        {
+          "step": 29,
+          "status": "reached",
+          "trial": 79
+        },
+        {
+          "step": 30,
+          "status": "reached",
+          "trial": 80
+        },
+        {
+          "step": 31,
+          "status": "reached",
+          "trial": 81
+        },
+        {
+          "step": 32,
+          "status": "reached",
+          "trial": 82
+        },
+        {
+          "step": 33,
+          "status": "below",
+          "trial": 83
+        },
+        {
+          "step": 34,
+          "status": "below",
+          "trial": 84
+        },
+        {
+          "step": 35,
+          "status": "below",
+          "trial": 85
+        },
+        {
+          "step": 36,
+          "status": "below",
+          "trial": 86
+        },
+        {
+          "step": 37,
+          "status": "below",
+          "trial": 87
+        }
+      ],
+      "final_deletions": [
+        {
+          "step": 4,
+          "status": "below",
+          "trial": 141
+        },
+        {
+          "step": 5,
+          "status": "below",
+          "trial": 142
+        },
+        {
+          "step": 11,
+          "status": "below",
+          "trial": 143
+        },
+        {
+          "step": 13,
+          "status": "below",
+          "trial": 144
+        },
+        {
+          "step": 18,
+          "status": "below",
+          "trial": 145
+        },
+        {
+          "step": 19,
+          "status": "below",
+          "trial": 146
+        },
+        {
+          "step": 20,
+          "status": "below",
+          "trial": 147
+        },
+        {
+          "step": 22,
+          "status": "below",
+          "trial": 148
+        },
+        {
+          "step": 23,
+          "status": "below",
+          "trial": 149
+        },
+        {
+          "step": 26,
+          "status": "below",
+          "trial": 150
+        },
+        {
+          "step": 27,
+          "status": "below",
+          "trial": 151
+        },
+        {
+          "step": 28,
+          "status": "below",
+          "trial": 152
+        },
+        {
+          "step": 29,
+          "status": "below",
+          "trial": 153
+        },
+        {
+          "step": 30,
+          "status": "below",
+          "trial": 154
+        },
+        {
+          "step": 31,
+          "status": "below",
+          "trial": 155
+        },
+        {
+          "step": 32,
+          "status": "below",
+          "trial": 156
+        },
+        {
+          "step": 33,
+          "status": "below",
+          "trial": 157
+        },
+        {
+          "step": 34,
+          "status": "below",
+          "trial": 158
+        },
+        {
+          "step": 35,
+          "status": "below",
+          "trial": 159
+        },
+        {
+          "step": 36,
+          "status": "below",
+          "trial": 160
+        },
+        {
+          "step": 37,
+          "status": "below",
+          "trial": 161
+        }
+      ],
+      "final_steps": [
+        4,
+        5,
+        11,
+        13,
+        18,
+        19,
+        20,
+        22,
+        23,
+        26,
+        27,
+        28,
+        29,
+        30,
+        31,
+        32,
+        33,
+        34,
+        35,
+        36,
+        37
+      ],
+      "actions": [
+        [
+          4,
+          -1,
+          -1
+        ],
+        [
+          5,
+          -1,
+          -1
+        ],
+        [
+          2,
+          -1,
+          -1
+        ],
+        [
+          5,
+          -1,
+          -1
+        ],
+        [
+          4,
+          -1,
+          -1
+        ],
+        [
+          4,
+          -1,
+          -1
+        ],
+        [
+          4,
+          -1,
+          -1
+        ],
+        [
+          4,
+          -1,
+          -1
+        ],
+        [
+          5,
+          -1,
+          -1
+        ],
+        [
+          2,
+          -1,
+          -1
+        ],
+        [
+          2,
+          -1,
+          -1
+        ],
+        [
+          2,
+          -1,
+          -1
+        ],
+        [
+          2,
+          -1,
+          -1
+        ],
+        [
+          2,
+          -1,
+          -1
+        ],
+        [
+          2,
+          -1,
+          -1
+        ],
+        [
+          2,
+          -1,
+          -1
+        ],
+        [
+          4,
+          -1,
+          -1
+        ],
+        [
+          4,
+          -1,
+          -1
+        ],
+        [
+          4,
+          -1,
+          -1
+        ],
+        [
+          4,
+          -1,
+          -1
+        ],
+        [
+          4,
+          -1,
+          -1
+        ]
+      ],
+      "final_length": 21,
+      "confirmed": true,
+      "confirmation_trial": 162,
+      "result": "single_deletion_irreducible"
+    },
+    {
+      "game": "lf52-271a04aa",
+      "step": 201,
+      "level": 1,
+      "fixed_prefix_receipts": 155,
+      "initial_length": 49,
+      "trials": {
+        "reached": 55,
+        "below": 27
+      },
+      "original_deletions": [
+        {
+          "step": 153,
+          "status": "reached",
+          "trial": 164
+        },
+        {
+          "step": 154,
+          "status": "reached",
+          "trial": 165
+        },
+        {
+          "step": 155,
+          "status": "reached",
+          "trial": 166
+        },
+        {
+          "step": 156,
+          "status": "reached",
+          "trial": 167
+        },
+        {
+          "step": 157,
+          "status": "reached",
+          "trial": 168
+        },
+        {
+          "step": 158,
+          "status": "reached",
+          "trial": 169
+        },
+        {
+          "step": 159,
+          "status": "reached",
+          "trial": 170
+        },
+        {
+          "step": 160,
+          "status": "reached",
+          "trial": 171
+        },
+        {
+          "step": 161,
+          "status": "reached",
+          "trial": 172
+        },
+        {
+          "step": 162,
+          "status": "reached",
+          "trial": 173
+        },
+        {
+          "step": 163,
+          "status": "reached",
+          "trial": 174
+        },
+        {
+          "step": 164,
+          "status": "reached",
+          "trial": 175
+        },
+        {
+          "step": 165,
+          "status": "reached",
+          "trial": 176
+        },
+        {
+          "step": 166,
+          "status": "reached",
+          "trial": 177
+        },
+        {
+          "step": 167,
+          "status": "reached",
+          "trial": 178
+        },
+        {
+          "step": 168,
+          "status": "reached",
+          "trial": 179
+        },
+        {
+          "step": 169,
+          "status": "reached",
+          "trial": 180
+        },
+        {
+          "step": 170,
+          "status": "reached",
+          "trial": 181
+        },
+        {
+          "step": 171,
+          "status": "reached",
+          "trial": 182
+        },
+        {
+          "step": 172,
+          "status": "reached",
+          "trial": 183
+        },
+        {
+          "step": 173,
+          "status": "reached",
+          "trial": 184
+        },
+        {
+          "step": 174,
+          "status": "reached",
+          "trial": 185
+        },
+        {
+          "step": 175,
+          "status": "reached",
+          "trial": 186
+        },
+        {
+          "step": 176,
+          "status": "reached",
+          "trial": 187
+        },
+        {
+          "step": 177,
+          "status": "reached",
+          "trial": 188
+        },
+        {
+          "step": 178,
+          "status": "reached",
+          "trial": 189
+        },
+        {
+          "step": 179,
+          "status": "reached",
+          "trial": 190
+        },
+        {
+          "step": 180,
+          "status": "reached",
+          "trial": 191
+        },
+        {
+          "step": 181,
+          "status": "reached",
+          "trial": 192
+        },
+        {
+          "step": 182,
+          "status": "reached",
+          "trial": 193
+        },
+        {
+          "step": 183,
+          "status": "reached",
+          "trial": 194
+        },
+        {
+          "step": 184,
+          "status": "reached",
+          "trial": 195
+        },
+        {
+          "step": 185,
+          "status": "reached",
+          "trial": 196
+        },
+        {
+          "step": 186,
+          "status": "reached",
+          "trial": 197
+        },
+        {
+          "step": 187,
+          "status": "reached",
+          "trial": 198
+        },
+        {
+          "step": 188,
+          "status": "reached",
+          "trial": 199
+        },
+        {
+          "step": 189,
+          "status": "reached",
+          "trial": 200
+        },
+        {
+          "step": 190,
+          "status": "reached",
+          "trial": 201
+        },
+        {
+          "step": 191,
+          "status": "below",
+          "trial": 202
+        },
+        {
+          "step": 192,
+          "status": "reached",
+          "trial": 203
+        },
+        {
+          "step": 193,
+          "status": "reached",
+          "trial": 204
+        },
+        {
+          "step": 194,
+          "status": "reached",
+          "trial": 205
+        },
+        {
+          "step": 195,
+          "status": "reached",
+          "trial": 206
+        },
+        {
+          "step": 196,
+          "status": "reached",
+          "trial": 207
+        },
+        {
+          "step": 197,
+          "status": "reached",
+          "trial": 208
+        },
+        {
+          "step": 198,
+          "status": "reached",
+          "trial": 209
+        },
+        {
+          "step": 199,
+          "status": "reached",
+          "trial": 210
+        },
+        {
+          "step": 200,
+          "status": "reached",
+          "trial": 211
+        },
+        {
+          "step": 201,
+          "status": "below",
+          "trial": 212
+        }
+      ],
+      "final_deletions": [
+        {
+          "step": 191,
+          "status": "below",
+          "trial": 236
+        },
+        {
+          "step": 193,
+          "status": "below",
+          "trial": 237
+        },
+        {
+          "step": 194,
+          "status": "below",
+          "trial": 238
+        },
+        {
+          "step": 196,
+          "status": "below",
+          "trial": 239
+        },
+        {
+          "step": 197,
+          "status": "below",
+          "trial": 240
+        },
+        {
+          "step": 199,
+          "status": "below",
+          "trial": 241
+        },
+        {
+          "step": 200,
+          "status": "below",
+          "trial": 242
+        },
+        {
+          "step": 201,
+          "status": "below",
+          "trial": 243
+        }
+      ],
+      "final_steps": [
+        191,
+        193,
+        194,
+        196,
+        197,
+        199,
+        200,
+        201
+      ],
+      "actions": [
+        [
+          6,
+          17,
+          18
+        ],
+        [
+          6,
+          30,
+          18
+        ],
+        [
+          6,
+          30,
+          18
+        ],
+        [
+          6,
+          41,
+          19
+        ],
+        [
+          6,
+          41,
+          19
+        ],
+        [
+          6,
+          41,
+          31
+        ],
+        [
+          6,
+          41,
+          31
+        ],
+        [
+          6,
+          41,
+          43
+        ]
+      ],
+      "final_length": 8,
+      "confirmed": true,
+      "confirmation_trial": 244,
+      "result": "single_deletion_irreducible"
+    },
+    {
+      "game": "lp85-305b61c3",
+      "step": 7,
+      "level": 1,
+      "fixed_prefix_receipts": 1,
+      "initial_length": 7,
+      "trials": {
+        "reached": 5,
+        "below": 12
+      },
+      "original_deletions": [
+        {
+          "step": 1,
+          "status": "reached",
+          "trial": 246
+        },
+        {
+          "step": 2,
+          "status": "reached",
+          "trial": 247
+        },
+        {
+          "step": 3,
+          "status": "below",
+          "trial": 248
+        },
+        {
+          "step": 4,
+          "status": "below",
+          "trial": 249
+        },
+        {
+          "step": 5,
+          "status": "below",
+          "trial": 250
+        },
+        {
+          "step": 6,
+          "status": "below",
+          "trial": 251
+        },
+        {
+          "step": 7,
+          "status": "below",
+          "trial": 252
+        }
+      ],
+      "final_deletions": [
+        {
+          "step": 3,
+          "status": "below",
+          "trial": 256
+        },
+        {
+          "step": 4,
+          "status": "below",
+          "trial": 257
+        },
+        {
+          "step": 5,
+          "status": "below",
+          "trial": 258
+        },
+        {
+          "step": 6,
+          "status": "below",
+          "trial": 259
+        },
+        {
+          "step": 7,
+          "status": "below",
+          "trial": 260
+        }
+      ],
+      "final_steps": [
+        3,
+        4,
+        5,
+        6,
+        7
+      ],
+      "actions": [
+        [
+          6,
+          5,
+          32
+        ],
+        [
+          6,
+          5,
+          32
+        ],
+        [
+          6,
+          5,
+          32
+        ],
+        [
+          6,
+          5,
+          32
+        ],
+        [
+          6,
+          5,
+          32
+        ]
+      ],
+      "final_length": 5,
+      "confirmed": true,
+      "confirmation_trial": 261,
+      "result": "single_deletion_irreducible"
+    },
+    {
+      "game": "sc25-f9b21a2f",
+      "step": 203,
+      "level": 1,
+      "fixed_prefix_receipts": 165,
+      "initial_length": 42,
+      "trials": {
+        "reached": 32,
+        "below": 101
+      },
+      "original_deletions": [
+        {
+          "step": 162,
+          "status": "reached",
+          "trial": 263
+        },
+        {
+          "step": 163,
+          "status": "reached",
+          "trial": 264
+        },
+        {
+          "step": 164,
+          "status": "reached",
+          "trial": 265
+        },
+        {
+          "step": 165,
+          "status": "reached",
+          "trial": 266
+        },
+        {
+          "step": 166,
+          "status": "reached",
+          "trial": 267
+        },
+        {
+          "step": 167,
+          "status": "below",
+          "trial": 268
+        },
+        {
+          "step": 168,
+          "status": "below",
+          "trial": 269
+        },
+        {
+          "step": 169,
+          "status": "below",
+          "trial": 270
+        },
+        {
+          "step": 170,
+          "status": "below",
+          "trial": 271
+        },
+        {
+          "step": 171,
+          "status": "below",
+          "trial": 272
+        },
+        {
+          "step": 172,
+          "status": "below",
+          "trial": 273
+        },
+        {
+          "step": 173,
+          "status": "reached",
+          "trial": 274
+        },
+        {
+          "step": 174,
+          "status": "below",
+          "trial": 275
+        },
+        {
+          "step": 175,
+          "status": "below",
+          "trial": 276
+        },
+        {
+          "step": 176,
+          "status": "below",
+          "trial": 277
+        },
+        {
+          "step": 177,
+          "status": "reached",
+          "trial": 278
+        },
+        {
+          "step": 178,
+          "status": "reached",
+          "trial": 279
+        },
+        {
+          "step": 179,
+          "status": "reached",
+          "trial": 280
+        },
+        {
+          "step": 180,
+          "status": "reached",
+          "trial": 281
+        },
+        {
+          "step": 181,
+          "status": "reached",
+          "trial": 282
+        },
+        {
+          "step": 182,
+          "status": "reached",
+          "trial": 283
+        },
+        {
+          "step": 183,
+          "status": "reached",
+          "trial": 284
+        },
+        {
+          "step": 184,
+          "status": "reached",
+          "trial": 285
+        },
+        {
+          "step": 185,
+          "status": "reached",
+          "trial": 286
+        },
+        {
+          "step": 186,
+          "status": "below",
+          "trial": 287
+        },
+        {
+          "step": 187,
+          "status": "below",
+          "trial": 288
+        },
+        {
+          "step": 188,
+          "status": "below",
+          "trial": 289
+        },
+        {
+          "step": 189,
+          "status": "below",
+          "trial": 290
+        },
+        {
+          "step": 190,
+          "status": "below",
+          "trial": 291
+        },
+        {
+          "step": 191,
+          "status": "below",
+          "trial": 292
+        },
+        {
+          "step": 192,
+          "status": "below",
+          "trial": 293
+        },
+        {
+          "step": 193,
+          "status": "below",
+          "trial": 294
+        },
+        {
+          "step": 194,
+          "status": "below",
+          "trial": 295
+        },
+        {
+          "step": 195,
+          "status": "reached",
+          "trial": 296
+        },
+        {
+          "step": 196,
+          "status": "reached",
+          "trial": 297
+        },
+        {
+          "step": 197,
+          "status": "reached",
+          "trial": 298
+        },
+        {
+          "step": 198,
+          "status": "reached",
+          "trial": 299
+        },
+        {
+          "step": 199,
+          "status": "reached",
+          "trial": 300
+        },
+        {
+          "step": 200,
+          "status": "below",
+          "trial": 301
+        },
+        {
+          "step": 201,
+          "status": "below",
+          "trial": 302
+        },
+        {
+          "step": 202,
+          "status": "below",
+          "trial": 303
+        },
+        {
+          "step": 203,
+          "status": "below",
+          "trial": 304
+        }
+      ],
+      "final_deletions": [
+        {
+          "step": 168,
+          "status": "below",
+          "trial": 377
+        },
+        {
+          "step": 169,
+          "status": "below",
+          "trial": 378
+        },
+        {
+          "step": 172,
+          "status": "below",
+          "trial": 379
+        },
+        {
+          "step": 176,
+          "status": "below",
+          "trial": 380
+        },
+        {
+          "step": 177,
+          "status": "below",
+          "trial": 381
+        },
+        {
+          "step": 187,
+          "status": "below",
+          "trial": 382
+        },
+        {
+          "step": 188,
+          "status": "below",
+          "trial": 383
+        },
+        {
+          "step": 189,
+          "status": "below",
+          "trial": 384
+        },
+        {
+          "step": 190,
+          "status": "below",
+          "trial": 385
+        },
+        {
+          "step": 191,
+          "status": "below",
+          "trial": 386
+        },
+        {
+          "step": 192,
+          "status": "below",
+          "trial": 387
+        },
+        {
+          "step": 193,
+          "status": "below",
+          "trial": 388
+        },
+        {
+          "step": 194,
+          "status": "below",
+          "trial": 389
+        },
+        {
+          "step": 200,
+          "status": "below",
+          "trial": 390
+        },
+        {
+          "step": 201,
+          "status": "below",
+          "trial": 391
+        },
+        {
+          "step": 202,
+          "status": "below",
+          "trial": 392
+        },
+        {
+          "step": 203,
+          "status": "below",
+          "trial": 393
+        }
+      ],
+      "final_steps": [
+        168,
+        169,
+        172,
+        176,
+        177,
+        187,
+        188,
+        189,
+        190,
+        191,
+        192,
+        193,
+        194,
+        200,
+        201,
+        202,
+        203
+      ],
+      "actions": [
+        [
+          6,
+          25,
+          55
+        ],
+        [
+          6,
+          25,
+          55
+        ],
+        [
+          6,
+          30,
+          50
+        ],
+        [
+          6,
+          30,
+          60
+        ],
+        [
+          6,
+          35,
+          55
+        ],
+        [
+          3,
+          -1,
+          -1
+        ],
+        [
+          3,
+          -1,
+          -1
+        ],
+        [
+          3,
+          -1,
+          -1
+        ],
+        [
+          3,
+          -1,
+          -1
+        ],
+        [
+          3,
+          -1,
+          -1
+        ],
+        [
+          3,
+          -1,
+          -1
+        ],
+        [
+          3,
+          -1,
+          -1
+        ],
+        [
+          3,
+          -1,
+          -1
+        ],
+        [
+          3,
+          -1,
+          -1
+        ],
+        [
+          3,
+          -1,
+          -1
+        ],
+        [
+          3,
+          -1,
+          -1
+        ],
+        [
+          3,
+          -1,
+          -1
+        ]
+      ],
+      "final_length": 17,
+      "confirmed": true,
+      "confirmation_trial": 394,
+      "result": "single_deletion_irreducible"
+    },
+    {
+      "game": "tn36-ab4f63cc",
+      "step": 27,
+      "level": 1,
+      "fixed_prefix_receipts": 1,
+      "initial_length": 27,
+      "trials": {
+        "reached": 12,
+        "below": 70
+      },
+      "original_deletions": [
+        {
+          "step": 1,
+          "status": "below",
+          "trial": 396
+        },
+        {
+          "step": 2,
+          "status": "below",
+          "trial": 397
+        },
+        {
+          "step": 3,
+          "status": "below",
+          "trial": 398
+        },
+        {
+          "step": 4,
+          "status": "below",
+          "trial": 399
+        },
+        {
+          "step": 5,
+          "status": "below",
+          "trial": 400
+        },
+        {
+          "step": 6,
+          "status": "below",
+          "trial": 401
+        },
+        {
+          "step": 7,
+          "status": "below",
+          "trial": 402
+        },
+        {
+          "step": 8,
+          "status": "below",
+          "trial": 403
+        },
+        {
+          "step": 9,
+          "status": "below",
+          "trial": 404
+        },
+        {
+          "step": 10,
+          "status": "below",
+          "trial": 405
+        },
+        {
+          "step": 11,
+          "status": "below",
+          "trial": 406
+        },
+        {
+          "step": 12,
+          "status": "below",
+          "trial": 407
+        },
+        {
+          "step": 13,
+          "status": "below",
+          "trial": 408
+        },
+        {
+          "step": 14,
+          "status": "below",
+          "trial": 409
+        },
+        {
+          "step": 15,
+          "status": "below",
+          "trial": 410
+        },
+        {
+          "step": 16,
+          "status": "below",
+          "trial": 411
+        },
+        {
+          "step": 17,
+          "status": "below",
+          "trial": 412
+        },
+        {
+          "step": 18,
+          "status": "below",
+          "trial": 413
+        },
+        {
+          "step": 19,
+          "status": "reached",
+          "trial": 414
+        },
+        {
+          "step": 20,
+          "status": "reached",
+          "trial": 415
+        },
+        {
+          "step": 21,
+          "status": "reached",
+          "trial": 416
+        },
+        {
+          "step": 22,
+          "status": "reached",
+          "trial": 417
+        },
+        {
+          "step": 23,
+          "status": "reached",
+          "trial": 418
+        },
+        {
+          "step": 24,
+          "status": "reached",
+          "trial": 419
+        },
+        {
+          "step": 25,
+          "status": "reached",
+          "trial": 420
+        },
+        {
+          "step": 26,
+          "status": "reached",
+          "trial": 421
+        },
+        {
+          "step": 27,
+          "status": "below",
+          "trial": 422
+        }
+      ],
+      "final_deletions": [
+        {
+          "step": 1,
+          "status": "below",
+          "trial": 457
+        },
+        {
+          "step": 2,
+          "status": "below",
+          "trial": 458
+        },
+        {
+          "step": 3,
+          "status": "below",
+          "trial": 459
+        },
+        {
+          "step": 4,
+          "status": "below",
+          "trial": 460
+        },
+        {
+          "step": 5,
+          "status": "below",
+          "trial": 461
+        },
+        {
+          "step": 6,
+          "status": "below",
+          "trial": 462
+        },
+        {
+          "step": 7,
+          "status": "below",
+          "trial": 463
+        },
+        {
+          "step": 8,
+          "status": "below",
+          "trial": 464
+        },
+        {
+          "step": 9,
+          "status": "below",
+          "trial": 465
+        },
+        {
+          "step": 10,
+          "status": "below",
+          "trial": 466
+        },
+        {
+          "step": 11,
+          "status": "below",
+          "trial": 467
+        },
+        {
+          "step": 12,
+          "status": "below",
+          "trial": 468
+        },
+        {
+          "step": 13,
+          "status": "below",
+          "trial": 469
+        },
+        {
+          "step": 14,
+          "status": "below",
+          "trial": 470
+        },
+        {
+          "step": 15,
+          "status": "below",
+          "trial": 471
+        },
+        {
+          "step": 16,
+          "status": "below",
+          "trial": 472
+        },
+        {
+          "step": 17,
+          "status": "below",
+          "trial": 473
+        },
+        {
+          "step": 18,
+          "status": "below",
+          "trial": 474
+        },
+        {
+          "step": 27,
+          "status": "below",
+          "trial": 475
+        }
+      ],
+      "final_steps": [
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11,
+        12,
+        13,
+        14,
+        15,
+        16,
+        17,
+        18,
+        27
+      ],
+      "actions": [
+        [
+          6,
+          26,
+          42
+        ],
+        [
+          6,
+          26,
+          42
+        ],
+        [
+          6,
+          26,
+          42
+        ],
+        [
+          6,
+          26,
+          45
+        ],
+        [
+          6,
+          26,
+          45
+        ],
+        [
+          6,
+          26,
+          45
+        ],
+        [
+          6,
+          36,
+          42
+        ],
+        [
+          6,
+          36,
+          42
+        ],
+        [
+          6,
+          36,
+          42
+        ],
+        [
+          6,
+          36,
+          45
+        ],
+        [
+          6,
+          36,
+          45
+        ],
+        [
+          6,
+          36,
+          45
+        ],
+        [
+          6,
+          41,
+          42
+        ],
+        [
+          6,
+          41,
+          42
+        ],
+        [
+          6,
+          41,
+          42
+        ],
+        [
+          6,
+          41,
+          45
+        ],
+        [
+          6,
+          41,
+          45
+        ],
+        [
+          6,
+          41,
+          45
+        ],
+        [
+          6,
+          36,
+          55
+        ]
+      ],
+      "final_length": 19,
+      "confirmed": true,
+      "confirmation_trial": 476,
+      "result": "single_deletion_irreducible"
+    },
+    {
+      "game": "vc33-9851e02b",
+      "step": 14,
+      "level": 1,
+      "fixed_prefix_receipts": 1,
+      "initial_length": 14,
+      "trials": {
+        "reached": 12,
+        "below": 10
+      },
+      "original_deletions": [
+        {
+          "step": 1,
+          "status": "reached",
+          "trial": 478
+        },
+        {
+          "step": 2,
+          "status": "reached",
+          "trial": 479
+        },
+        {
+          "step": 3,
+          "status": "reached",
+          "trial": 480
+        },
+        {
+          "step": 4,
+          "status": "reached",
+          "trial": 481
+        },
+        {
+          "step": 5,
+          "status": "reached",
+          "trial": 482
+        },
+        {
+          "step": 6,
+          "status": "reached",
+          "trial": 483
+        },
+        {
+          "step": 7,
+          "status": "reached",
+          "trial": 484
+        },
+        {
+          "step": 8,
+          "status": "reached",
+          "trial": 485
+        },
+        {
+          "step": 9,
+          "status": "below",
+          "trial": 486
+        },
+        {
+          "step": 10,
+          "status": "below",
+          "trial": 487
+        },
+        {
+          "step": 11,
+          "status": "below",
+          "trial": 488
+        },
+        {
+          "step": 12,
+          "status": "below",
+          "trial": 489
+        },
+        {
+          "step": 13,
+          "status": "below",
+          "trial": 490
+        },
+        {
+          "step": 14,
+          "status": "below",
+          "trial": 491
+        }
+      ],
+      "final_deletions": [
+        {
+          "step": 9,
+          "status": "below",
+          "trial": 495
+        },
+        {
+          "step": 10,
+          "status": "below",
+          "trial": 496
+        },
+        {
+          "step": 11,
+          "status": "below",
+          "trial": 497
+        }
+      ],
+      "final_steps": [
+        9,
+        10,
+        11
+      ],
+      "actions": [
+        [
+          6,
+          61,
+          33
+        ],
+        [
+          6,
+          61,
+          33
+        ],
+        [
+          6,
+          61,
+          33
+        ]
+      ],
+      "final_length": 3,
+      "confirmed": true,
+      "confirmation_trial": 498,
+      "result": "single_deletion_irreducible"
+    },
+    {
+      "game": "vc33-9851e02b",
+      "step": 36,
+      "level": 2,
+      "fixed_prefix_receipts": 15,
+      "initial_length": 22,
+      "trials": {
+        "reached": 22,
+        "below": 18
+      },
+      "original_deletions": [
+        {
+          "step": 15,
+          "status": "reached",
+          "trial": 500
+        },
+        {
+          "step": 16,
+          "status": "reached",
+          "trial": 501
+        },
+        {
+          "step": 17,
+          "status": "reached",
+          "trial": 502
+        },
+        {
+          "step": 18,
+          "status": "reached",
+          "trial": 503
+        },
+        {
+          "step": 19,
+          "status": "reached",
+          "trial": 504
+        },
+        {
+          "step": 20,
+          "status": "reached",
+          "trial": 505
+        },
+        {
+          "step": 21,
+          "status": "reached",
+          "trial": 506
+        },
+        {
+          "step": 22,
+          "status": "reached",
+          "trial": 507
+        },
+        {
+          "step": 23,
+          "status": "reached",
+          "trial": 508
+        },
+        {
+          "step": 24,
+          "status": "reached",
+          "trial": 509
+        },
+        {
+          "step": 25,
+          "status": "reached",
+          "trial": 510
+        },
+        {
+          "step": 26,
+          "status": "reached",
+          "trial": 511
+        },
+        {
+          "step": 27,
+          "status": "reached",
+          "trial": 512
+        },
+        {
+          "step": 28,
+          "status": "reached",
+          "trial": 513
+        },
+        {
+          "step": 29,
+          "status": "reached",
+          "trial": 514
+        },
+        {
+          "step": 30,
+          "status": "reached",
+          "trial": 515
+        },
+        {
+          "step": 31,
+          "status": "reached",
+          "trial": 516
+        },
+        {
+          "step": 32,
+          "status": "below",
+          "trial": 517
+        },
+        {
+          "step": 33,
+          "status": "below",
+          "trial": 518
+        },
+        {
+          "step": 34,
+          "status": "below",
+          "trial": 519
+        },
+        {
+          "step": 35,
+          "status": "below",
+          "trial": 520
+        },
+        {
+          "step": 36,
+          "status": "below",
+          "trial": 521
+        }
+      ],
+      "final_deletions": [
+        {
+          "step": 30,
+          "status": "below",
+          "trial": 531
+        },
+        {
+          "step": 31,
+          "status": "below",
+          "trial": 532
+        },
+        {
+          "step": 32,
+          "status": "below",
+          "trial": 533
+        },
+        {
+          "step": 33,
+          "status": "below",
+          "trial": 534
+        },
+        {
+          "step": 34,
+          "status": "below",
+          "trial": 535
+        },
+        {
+          "step": 35,
+          "status": "below",
+          "trial": 536
+        },
+        {
+          "step": 36,
+          "status": "below",
+          "trial": 537
+        }
+      ],
+      "final_steps": [
+        30,
+        31,
+        32,
+        33,
+        34,
+        35,
+        36
+      ],
+      "actions": [
+        [
+          6,
+          1,
+          25
+        ],
+        [
+          6,
+          1,
+          25
+        ],
+        [
+          6,
+          1,
+          45
+        ],
+        [
+          6,
+          1,
+          45
+        ],
+        [
+          6,
+          1,
+          45
+        ],
+        [
+          6,
+          1,
+          45
+        ],
+        [
+          6,
+          1,
+          45
+        ]
+      ],
+      "final_length": 7,
+      "confirmed": true,
+      "confirmation_trial": 538,
+      "result": "single_deletion_irreducible"
+    }
+  ],
+  "counts": {
+    "single_deletion_irreducible": 8
+  },
+  "ledger_sha256": "22cef945bc81452a05efebd644c891aa04468884a325660a3370b4096d3efb81"
+}

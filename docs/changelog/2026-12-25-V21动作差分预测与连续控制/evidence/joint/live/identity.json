@@ -1,0 +1,52 @@
+{
+  "experiment": "public_progress_native_cap",
+  "games": [
+    "ar25-e3c63847",
+    "bp35-0a0ad940",
+    "cd82-fb555c5d",
+    "cn04-65d47d14",
+    "dc22-4c9bff3e",
+    "ft09-0d8bbf25",
+    "g50t-5849a774",
+    "ka59-9f096b4a",
+    "lf52-271a04aa",
+    "lp85-305b61c3",
+    "ls20-9607627b",
+    "m0r0-dadda488",
+    "r11l-aa269680",
+    "re86-4e57566e",
+    "s5i5-a48e4b1d",
+    "sb26-7fbdac44",
+    "sc25-f9b21a2f",
+    "sk48-41055498",
+    "sp80-0ee2d095",
+    "su15-4c352900",
+    "tn36-ab4f63cc",
+    "tr87-cd924810",
+    "tu93-2b534c15",
+    "vc33-9851e02b",
+    "wa30-ee6fef47"
+  ],
+  "ordinary_actions": 300,
+  "catalog_sha256": "3a0a5377d9bdf53ee0004b6ba12e7e2f4379189d591e3cb199d7603ac31649b6",
+  "sdk": {
+    "arc-agi": "0.9.10",
+    "arcengine": "0.9.3",
+    "numpy": "2.2.6"
+  },
+  "sources": {
+    "scripts/v21_adjacent_games.py": "ef0bdae38bfb5b0606997b0ff985d9747130ca54569d3fd6352f908272879937",
+    "scripts/v21_adjacent_games.jl": "1edf47f982218d8a0b804daaf29dc0ff1f863271328420930ae61346404f1c74",
+    "scripts/v21_relational_goals.jl": "f35ef7662bcaaca5c4ab2b7b53609fa403c9f3d1233a2bd2856b9bb50fa95c83",
+    "scripts/v21_native_solver.jl": "ccfeec16fd820ebe0b8ffead981073025fc801690326ffad82293d930e41b02d",
+    "scripts/v21_progress.jl": "50cf084b2b6f5656beeb27155ce60d81ee72810dc6780b3b5795b46f9c4ac8a5",
+    "tests/bench/v21_cap_fibers.g": "122c0b1a267b1082fc87f97bac73dbe0d22edffb2ce9e4ad4c09cd541cf7d1d8",
+    "julia/TddESCat/src/AdjacentEffects.jl": "1dfd380f3b631610c0eb0aa2e39362f738a3dab47aa421f8b127ca053b4181dd",
+    "julia/TddESCat/src/DistinctionCover.jl": "54fb446f8cbedf29b3a36dbcc81102ffdacaa44d50a157b606df337093d2cfd3",
+    "julia/TddESCat/src/FrameFibers.jl": "da7a7d256af3233ff221dd2dc198326d0b9ef4eef0c6112e0b5e8c6f1722709e",
+    "julia/TddESCat/src/EffectTransfer.jl": "d75f5d12f1298ab10c34090a2cece97f83108b7e197ac00ddd7d6e0260bd5a3b",
+    "julia/TddESCat/src/ContextEffects.jl": "b2966c468484f745971fa43defe8171bff127f4bedcb66e26b7b26f5bf3be3e2",
+    "config/v21_diagnostic.toml": "e9a287254c34fee1a1875893c02dec08dc500fecc607017d08dc70bf6e14deaf",
+    "config/acceptance/arc_public25.toml": "5541cd562cca0d7e6578c686b9624579f1c90b977e4130ff692bbdcb686c7a21"
+  }
+}
