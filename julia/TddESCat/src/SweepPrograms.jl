@@ -187,6 +187,8 @@ function sweep_model(t,history)
 end
 
 
+include("GatedRates.jl")
+
 function sweep_delta(s,t,history,frame,command,q,segment,body)
     counts=sweep_model(t,history)
     lastobs=last(t.rows)
@@ -195,6 +197,10 @@ function sweep_delta(s,t,history,frame,command,q,segment,body)
     if !counts.inconsistent && !isempty(counts.reference) && q%t.stride==0 && (q==0 || len>0)
         v=sweep_rate(counts.reference,len)
         isnothing(v) || return (:uniform,v*t.stride)
+    end
+if now
+        out=sweep_gated(t,history,command,counts)
+        !isnothing(out) && return out
     end
     # Try command identity, its type and a command-independent explanation.
     # Keep the first majority as a fallback only after testing conditioned rates.
