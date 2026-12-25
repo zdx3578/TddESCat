@@ -260,6 +260,16 @@ class GeneratedMembership(unittest.TestCase):
         check_group_claim(dict(proposal, kind="contact"), 19)
         refusal = dict(proposal, kind="contact", status="counterexample", support=[], held=[], counterexamples=["b"])
         check_group_claim(refusal, 19)
+        for kind, version in (("transit", 30),):
+            issued = dict(proposal, kind=kind, support=["b"], motion=[[0, 3], [0, 0]])
+            check_group_claim(issued, version)
+            check_group_claim(dict(refusal, kind=kind), version)
+            with self.assertRaises(ValueError):
+                check_group_claim(issued, version-1)
+            for bad in (dict(support=["c"]), dict(motion=[]), dict(motion=[1, 0]),
+                        dict(motion=[[1, 2, 3]]), dict(motion=[[False, 0]]), dict(motion=None)):
+                with self.assertRaises(ValueError):
+                    check_group_claim(dict(issued, **bad), version)
         cover = dict(proposal, kind="occlusion", support=["b"], motion=[0, 0])
         unresolved = dict(cover, status="unconfirmed", held=[], motion=None)
         check_group_claim(cover, 26)
