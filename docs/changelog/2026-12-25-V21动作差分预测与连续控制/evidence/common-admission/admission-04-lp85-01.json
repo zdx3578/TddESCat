@@ -1,0 +1,1040 @@
+{
+  "game": "lp85-305b61c3",
+  "protocol": 3,
+  "totals": {
+    "actions": 30,
+    "ordinary": 30,
+    "scheduled_updates": 0,
+    "proposed": 22,
+    "supplied": 0,
+    "adopted": 22,
+    "matched": 22,
+    "released": 0,
+    "premature": 0,
+    "compared": 22,
+    "changed": 8,
+    "premature_adopted": 0,
+    "premature_changed": 0,
+    "premature_changed_adopted": 0
+  },
+  "rows": [
+    {
+      "event": "e-cf174c7c9e396165-c000000003",
+      "before": "e-cf174c7c9e396165-c000000002",
+      "command": [
+        6,
+        11,
+        1
+      ],
+      "sequence": 3,
+      "level": 0,
+      "legal": [
+        6
+      ],
+      "decision": "afdc6e0c14859d5ed510a366409de691cc3c34de6f81a38dff85076117bf5ac8",
+      "status": "need_history",
+      "version": 3,
+      "ordinal": 0,
+      "response": "e91f45716e62efd63be2f7e002948e47b818252be2fdf7d17b00da0ecc27c335",
+      "check": "d117d0d71392be6f08fd1dfabe62a74a5cf4b8877b91781ed0808b11a9252ed7"
+    },
+    {
+      "event": "e-cf174c7c9e396165-c000000004",
+      "before": "e-cf174c7c9e396165-c000000003",
+      "command": [
+        6,
+        0,
+        0
+      ],
+      "sequence": 4,
+      "level": 0,
+      "legal": [
+        6
+      ],
+      "decision": "4e0ad705cf61ebeab55221735440750080793e9f403bcf33d977fb3d32c6d640",
+      "status": "no_question",
+      "version": 3,
+      "ordinal": 1,
+      "response": "2f39993c491b42925842d4752bd419da3016df263ca7416d1217dfdf95b87da5",
+      "check": "98a39cc61285a7cc669100299bf7614e8316be39c46b144a14a0508d74918947"
+    },
+    {
+      "event": "e-cf174c7c9e396165-c000000005",
+      "before": "e-cf174c7c9e396165-c000000004",
+      "command": [
+        6,
+        0,
+        31
+      ],
+      "sequence": 5,
+      "level": 0,
+      "legal": [
+        6
+      ],
+      "decision": "530929b6262e20937dc1f9da5eae72e0a7e95b6626f5907de130c2a5d27a9f3c",
+      "status": "no_question",
+      "version": 3,
+      "ordinal": 2,
+      "response": "f1c114e0cb20c90985344df4b78fba43112c2193c226146d20553792e3e53045",
+      "check": "fcd0c69573696c156ce458a48161f18f660ed12feff1f53ab921fdd99bb5c0b8"
+    },
+    {
+      "event": "e-cf174c7c9e396165-c000000006",
+      "before": "e-cf174c7c9e396165-c000000005",
+      "command": [
+        6,
+        4,
+        32
+      ],
+      "sequence": 6,
+      "level": 0,
+      "legal": [
+        6
+      ],
+      "decision": "10692d89ea8bf3f3ab213270317ccd1d104d8c70601bbd82b0d4f0cf53c1535f",
+      "status": "no_question",
+      "version": 3,
+      "ordinal": 3,
+      "response": "6f153c76aee91a901a824a7a1c3a066fc928a7b9743fb750f7b44be7f1e48229",
+      "check": "bd4588905dba34292d9789b0458b27fd2c6b18544d7299a31c17137025b7b5a5"
+    },
+    {
+      "event": "e-cf174c7c9e396165-c000000007",
+      "before": "e-cf174c7c9e396165-c000000006",
+      "command": [
+        6,
+        4,
+        32
+      ],
+      "sequence": 7,
+      "level": 0,
+      "legal": [
+        6
+      ],
+      "decision": "cb3609fcf425f503a3190a9a850036a7f45625a7419c23c10bf12cadbb4e78d7",
+      "status": "offered",
+      "version": 3,
+      "ordinal": 4,
+      "proposal": [
+        6,
+        4,
+        32
+      ],
+      "purpose": "second_reading",
+      "supplied": false,
+      "adopted": true,
+      "matched": true,
+      "repeats": 0,
+      "due": 0,
+      "released": false,
+      "premature": false,
+      "without": [
+        6,
+        4,
+        32
+      ],
+      "changed": false,
+      "response": "d46dded52c706dcb9154d144501eba3936e9de6ad3202b70edb8bc74fcbb9064",
+      "check": "13865871a7667aff34d0ef9420c3759b0ab9c357f5c6e9722f0680f734e6f7d7"
+    },
+    {
+      "event": "e-cf174c7c9e396165-c000000008",
+      "before": "e-cf174c7c9e396165-c000000007",
+      "command": [
+        6,
+        4,
+        32
+      ],
+      "sequence": 8,
+      "level": 0,
+      "legal": [
+        6
+      ],
+      "decision": "ba520ce53d352988fd24742379ecda2b06601e0b93b5e3ace39bf97a0f93f5c6",
+      "status": "offered",
+      "version": 3,
+      "ordinal": 5,
+      "proposal": [
+        6,
+        4,
+        32
+      ],
+      "purpose": "reach",
+      "supplied": false,
+      "adopted": true,
+      "matched": true,
+      "repeats": 0,
+      "due": 0,
+      "released": false,
+      "premature": false,
+      "without": [
+        6,
+        4,
+        32
+      ],
+      "changed": false,
+      "response": "72ffc8c58123d10e68f1b1ad146de34d572f8b29890ec0159c65b991b2aaeaeb",
+      "check": "09e449d9eba8f6368c96a0d25ae0b1531507e663484d1551d8a4d72da7aedb49"
+    },
+    {
+      "event": "e-cf174c7c9e396165-c000000009",
+      "before": "e-cf174c7c9e396165-c000000008",
+      "command": [
+        6,
+        4,
+        32
+      ],
+      "sequence": 9,
+      "level": 0,
+      "legal": [
+        6
+      ],
+      "decision": "d7cc1dc175c77ac30aed6d25af2faaf28360ee2cf128f99afc7c739a4a8a2fc4",
+      "status": "offered",
+      "version": 3,
+      "ordinal": 6,
+      "proposal": [
+        6,
+        4,
+        32
+      ],
+      "purpose": "continue",
+      "supplied": false,
+      "adopted": true,
+      "matched": true,
+      "repeats": 0,
+      "due": 0,
+      "released": false,
+      "premature": false,
+      "without": [
+        6,
+        4,
+        32
+      ],
+      "changed": false,
+      "response": "fd77ea865fe0c89df9dc282cff7915c625ec6e4285d6a96950ebba23ea8fe788",
+      "check": "52e74d4c84f8f6bc9de8db74e3ac855a80bafc5b9553e6fe067be01262f8c2cd"
+    },
+    {
+      "event": "e-cf174c7c9e396165-c000000010",
+      "before": "e-cf174c7c9e396165-c000000009",
+      "command": [
+        6,
+        4,
+        32
+      ],
+      "sequence": 10,
+      "level": 0,
+      "legal": [
+        6
+      ],
+      "decision": "7cfdb67ed13817780af9e9c48c60bb62cb2479b6ebf466a5c89c8003a51c54d5",
+      "status": "offered",
+      "version": 3,
+      "ordinal": 7,
+      "proposal": [
+        6,
+        4,
+        32
+      ],
+      "purpose": "continue",
+      "supplied": false,
+      "adopted": true,
+      "matched": true,
+      "repeats": 0,
+      "due": 0,
+      "released": false,
+      "premature": false,
+      "without": [
+        6,
+        4,
+        32
+      ],
+      "changed": false,
+      "response": "84c1ec240b45ade267bed678c90db8a42732955fab123a54fac9dd693eec4d5a",
+      "check": "176c2cfb21313bb240af467fa3770bd4dc67d3f77af63d43a45b22864761655f"
+    },
+    {
+      "event": "e-cf174c7c9e396165-c000000011",
+      "before": "e-cf174c7c9e396165-c000000010",
+      "command": [
+        6,
+        34,
+        25
+      ],
+      "sequence": 11,
+      "level": 1,
+      "legal": [
+        6
+      ],
+      "decision": "c8ffac2122c0e785f0c28584dcf4c7c0eb3c4f677c67a814b71a84e4887fe0c5",
+      "status": "need_history",
+      "version": 3,
+      "ordinal": 8,
+      "response": "1daddf3d1ae6c9c4922a01453b36a33c12e760856a2bd9faeb4f6f9756dd8607",
+      "check": "d980ec19f4299964cda4159a9bce6a599b5e4559ff34d2223da001f415cf0811"
+    },
+    {
+      "event": "e-cf174c7c9e396165-c000000012",
+      "before": "e-cf174c7c9e396165-c000000011",
+      "command": [
+        6,
+        20,
+        17
+      ],
+      "sequence": 12,
+      "level": 1,
+      "legal": [
+        6
+      ],
+      "decision": "5e2cb2bc5edbc0013162407b20cd126ff7389be7f7d48d4e3e68e49da890abcd",
+      "status": "no_question",
+      "version": 3,
+      "ordinal": 9,
+      "response": "95668ca006c16cf4022f301c8d578b1fc25c1b038f48c3ce5aeddee4f659e0ff",
+      "check": "384f7477fc68a8a67d30ff56f1cba89fd69e8b477d86a1803e3865e652a76141"
+    },
+    {
+      "event": "e-cf174c7c9e396165-c000000013",
+      "before": "e-cf174c7c9e396165-c000000012",
+      "command": [
+        6,
+        20,
+        17
+      ],
+      "sequence": 13,
+      "level": 1,
+      "legal": [
+        6
+      ],
+      "decision": "2d390fbbc97aed4445b2173a41b6d81bdd0a84137cb02cd23c812936e92d0808",
+      "status": "offered",
+      "version": 3,
+      "ordinal": 10,
+      "proposal": [
+        6,
+        20,
+        17
+      ],
+      "purpose": "second_reading",
+      "supplied": false,
+      "adopted": true,
+      "matched": true,
+      "repeats": 0,
+      "due": 0,
+      "released": false,
+      "premature": false,
+      "without": [
+        6,
+        14,
+        26
+      ],
+      "changed": true,
+      "response": "189c0b2f75d6fb356c194f3293d2d3a368544079b2b00c397f90e06cbe9fa04a",
+      "check": "9aa72b5c1eff4b599dca1b56db8bc2e6db9e0885fb403d8a9ab90873fb1668f7"
+    },
+    {
+      "event": "e-cf174c7c9e396165-c000000014",
+      "before": "e-cf174c7c9e396165-c000000013",
+      "command": [
+        6,
+        20,
+        17
+      ],
+      "sequence": 14,
+      "level": 1,
+      "legal": [
+        6
+      ],
+      "decision": "05fc5520ae7774fe510315022a3876ce06e3c393c1ce72d958875ca6cd56ff30",
+      "status": "offered",
+      "version": 3,
+      "ordinal": 11,
+      "proposal": [
+        6,
+        20,
+        17
+      ],
+      "purpose": "distinguish_sources",
+      "supplied": false,
+      "adopted": true,
+      "matched": true,
+      "repeats": 0,
+      "due": 0,
+      "released": false,
+      "premature": false,
+      "without": [
+        6,
+        14,
+        26
+      ],
+      "changed": true,
+      "response": "f3c8e21e8295e2f44486e2a25e8120293950b063a91d5f58b9398bcec59303e0",
+      "check": "c23e45279e574e6d386fbee38a3d7378ddf2447579fb40289b112a790a1e5234"
+    },
+    {
+      "event": "e-cf174c7c9e396165-c000000015",
+      "before": "e-cf174c7c9e396165-c000000014",
+      "command": [
+        6,
+        20,
+        17
+      ],
+      "sequence": 15,
+      "level": 1,
+      "legal": [
+        6
+      ],
+      "decision": "4adc2e3fdfe87b61fd75b84d672d3398bedbaa179ced6c1cdbd4a8f11e9303ff",
+      "status": "offered",
+      "version": 3,
+      "ordinal": 12,
+      "proposal": [
+        6,
+        20,
+        17
+      ],
+      "purpose": "distinguish_sources",
+      "supplied": false,
+      "adopted": true,
+      "matched": true,
+      "repeats": 0,
+      "due": 0,
+      "released": false,
+      "premature": false,
+      "without": [
+        6,
+        14,
+        26
+      ],
+      "changed": true,
+      "response": "32acc386e328c789258194bea8a6324c5196350e97e6464f1509cfeaed8ec0da",
+      "check": "b266a638334b7adeca1407fe973a8ab577698ee80ae46b4639c41612d6dad3a5"
+    },
+    {
+      "event": "e-cf174c7c9e396165-c000000016",
+      "before": "e-cf174c7c9e396165-c000000015",
+      "command": [
+        6,
+        20,
+        17
+      ],
+      "sequence": 16,
+      "level": 1,
+      "legal": [
+        6
+      ],
+      "decision": "902d7dc371319b360efb9a825b9c0095df99075408ab9c3bbe1e2550d32bdb20",
+      "status": "offered",
+      "version": 3,
+      "ordinal": 13,
+      "proposal": [
+        6,
+        20,
+        17
+      ],
+      "purpose": "distinguish_sources",
+      "supplied": false,
+      "adopted": true,
+      "matched": true,
+      "repeats": 0,
+      "due": 0,
+      "released": false,
+      "premature": false,
+      "without": [
+        6,
+        14,
+        26
+      ],
+      "changed": true,
+      "response": "10789e32fd76181ad7b872b9838ba53aaed67c738734ae4429b513cc8d4b10d5",
+      "check": "91af10e39d95be12b767819318ce359ae090ec79ac33efd3e5d029ddbb406d82"
+    },
+    {
+      "event": "e-cf174c7c9e396165-c000000017",
+      "before": "e-cf174c7c9e396165-c000000016",
+      "command": [
+        6,
+        14,
+        26
+      ],
+      "sequence": 17,
+      "level": 1,
+      "legal": [
+        6
+      ],
+      "decision": "f2ebc64ffe0196057ebfca44446011bb6c1edc13a1ec24bd9b1a5d55e0f4f687",
+      "status": "no_question",
+      "version": 3,
+      "ordinal": 14,
+      "response": "8efd5cef344e5a07a825e073f78f432fc6040de8e75f0615b22bb8f485bbf9a8",
+      "check": "a98d5d1dd66c4cc1c56beee2e14f408a71d376bb6cf1f5a2f230db8ed65e8b60"
+    },
+    {
+      "event": "e-cf174c7c9e396165-c000000018",
+      "before": "e-cf174c7c9e396165-c000000017",
+      "command": [
+        6,
+        14,
+        26
+      ],
+      "sequence": 18,
+      "level": 1,
+      "legal": [
+        6
+      ],
+      "decision": "07e0eddcf9eb02e796d2df22ec8ba7306a178e9760a34275c0115455bdf397d2",
+      "status": "offered",
+      "version": 3,
+      "ordinal": 15,
+      "proposal": [
+        6,
+        14,
+        26
+      ],
+      "purpose": "second_reading",
+      "supplied": false,
+      "adopted": true,
+      "matched": true,
+      "repeats": 0,
+      "due": 0,
+      "released": false,
+      "premature": false,
+      "without": [
+        6,
+        20,
+        17
+      ],
+      "changed": true,
+      "response": "fa3cf7161e69e3965364590ba128927b8001b5b4e0aea0cbc1643b87ebf4d0ba",
+      "check": "5a236d56e5e83700a08853dea0916533994d24f53ef41f34074cd8192e4f3c70"
+    },
+    {
+      "event": "e-cf174c7c9e396165-c000000019",
+      "before": "e-cf174c7c9e396165-c000000018",
+      "command": [
+        6,
+        20,
+        17
+      ],
+      "sequence": 19,
+      "level": 1,
+      "legal": [
+        6
+      ],
+      "decision": "e30132c2b113b9e1aa7ac7830c5463ccc22b1cc7cba490feb2887338c4a171e9",
+      "status": "offered",
+      "version": 3,
+      "ordinal": 16,
+      "proposal": [
+        6,
+        20,
+        17
+      ],
+      "purpose": "reach",
+      "supplied": false,
+      "adopted": true,
+      "matched": true,
+      "repeats": 0,
+      "due": 0,
+      "released": false,
+      "premature": false,
+      "without": [
+        6,
+        20,
+        17
+      ],
+      "changed": false,
+      "response": "af9fb3c6fb820f981058061ffe946748a44a9aa45e5dcfecdb1136752457ea23",
+      "check": "32b233d7bd45041ab1405ee105c51458bbfc3d467bbf4eb88576a55429e941e2"
+    },
+    {
+      "event": "e-cf174c7c9e396165-c000000020",
+      "before": "e-cf174c7c9e396165-c000000019",
+      "command": [
+        6,
+        14,
+        26
+      ],
+      "sequence": 20,
+      "level": 1,
+      "legal": [
+        6
+      ],
+      "decision": "e9bba747c34a4029376ce98c74d78f86e7c0b5e5cdf92488657b04cfe7a9abd7",
+      "status": "offered",
+      "version": 3,
+      "ordinal": 17,
+      "proposal": [
+        6,
+        14,
+        26
+      ],
+      "purpose": "continue",
+      "supplied": false,
+      "adopted": true,
+      "matched": true,
+      "repeats": 0,
+      "due": 0,
+      "released": false,
+      "premature": false,
+      "without": [
+        6,
+        14,
+        26
+      ],
+      "changed": false,
+      "response": "b05d409637cd682e178c3f1d7678c48ddca1a66692c5a7c163688b992c2985b3",
+      "check": "ba5d8acaf37c211337f961d6672ef3e48f4e3f78d6e3fe4ed5d202699600d8cc"
+    },
+    {
+      "event": "e-cf174c7c9e396165-c000000021",
+      "before": "e-cf174c7c9e396165-c000000020",
+      "command": [
+        6,
+        14,
+        26
+      ],
+      "sequence": 21,
+      "level": 1,
+      "legal": [
+        6
+      ],
+      "decision": "1cd89a53b070bb915983e7989d46d8b4178ffb689935ddcfb236d656b8996438",
+      "status": "offered",
+      "version": 3,
+      "ordinal": 18,
+      "proposal": [
+        6,
+        14,
+        26
+      ],
+      "purpose": "continue",
+      "supplied": false,
+      "adopted": true,
+      "matched": true,
+      "repeats": 0,
+      "due": 0,
+      "released": false,
+      "premature": false,
+      "without": [
+        6,
+        14,
+        26
+      ],
+      "changed": false,
+      "response": "b4c5173725326b91ee5628757f81333b2524b69f8aaee93d52a7046c5466ecda",
+      "check": "1e7269b9ace6e7f63bf8df28c934adeb6c5296f975ef46ff1687d51a5c29b344"
+    },
+    {
+      "event": "e-cf174c7c9e396165-c000000022",
+      "before": "e-cf174c7c9e396165-c000000021",
+      "command": [
+        6,
+        14,
+        26
+      ],
+      "sequence": 22,
+      "level": 1,
+      "legal": [
+        6
+      ],
+      "decision": "fefd5b3012f3ffd22a0ccaf4e8441ea9a2d364c743c3fdb0ee640d0fe593b52b",
+      "status": "offered",
+      "version": 3,
+      "ordinal": 19,
+      "proposal": [
+        6,
+        14,
+        26
+      ],
+      "purpose": "continue",
+      "supplied": false,
+      "adopted": true,
+      "matched": true,
+      "repeats": 0,
+      "due": 0,
+      "released": false,
+      "premature": false,
+      "without": [
+        6,
+        14,
+        26
+      ],
+      "changed": false,
+      "response": "1cfa9fd0b1d12ddcb921b25b142b0a849ada58c0bac993e15c9807125c09e1a1",
+      "check": "3381c6e13463342a6880f2210bebdb185c20fba17eb3ef44fa5fa836d83ec8b2"
+    },
+    {
+      "event": "e-cf174c7c9e396165-c000000023",
+      "before": "e-cf174c7c9e396165-c000000022",
+      "command": [
+        6,
+        14,
+        26
+      ],
+      "sequence": 23,
+      "level": 1,
+      "legal": [
+        6
+      ],
+      "decision": "9bc21113f24649ef5963a0f5309411f17f2855d8205413133b4243fdcc6cb9f0",
+      "status": "offered",
+      "version": 3,
+      "ordinal": 20,
+      "proposal": [
+        6,
+        14,
+        26
+      ],
+      "purpose": "continue",
+      "supplied": false,
+      "adopted": true,
+      "matched": true,
+      "repeats": 0,
+      "due": 0,
+      "released": false,
+      "premature": false,
+      "without": [
+        6,
+        14,
+        26
+      ],
+      "changed": false,
+      "response": "55cf1e46435456ccf57f409d51eda926486325f945af3b63df21da8f2f279aff",
+      "check": "afd9e12e9114580941f177e46ba7ac8ecde09f2c13825d0e5c70e5378b050b67"
+    },
+    {
+      "event": "e-cf174c7c9e396165-c000000024",
+      "before": "e-cf174c7c9e396165-c000000023",
+      "command": [
+        6,
+        14,
+        26
+      ],
+      "sequence": 24,
+      "level": 1,
+      "legal": [
+        6
+      ],
+      "decision": "a41651b20f773ff5166762fdb646b2396f24b376561cfe4b621adf372bf96ebb",
+      "status": "offered",
+      "version": 3,
+      "ordinal": 21,
+      "proposal": [
+        6,
+        14,
+        26
+      ],
+      "purpose": "continue",
+      "supplied": false,
+      "adopted": true,
+      "matched": true,
+      "repeats": 0,
+      "due": 0,
+      "released": false,
+      "premature": false,
+      "without": [
+        6,
+        14,
+        26
+      ],
+      "changed": false,
+      "response": "02c0bfb59327d8ecadf68c4af0389aa24de8ee0f8e660282c6cc7fe5c4948416",
+      "check": "66d3072e667556683c3667cfdb4f1a8c90b082aaeed83d076269edb154357d21"
+    },
+    {
+      "event": "e-cf174c7c9e396165-c000000025",
+      "before": "e-cf174c7c9e396165-c000000024",
+      "command": [
+        6,
+        20,
+        17
+      ],
+      "sequence": 25,
+      "level": 1,
+      "legal": [
+        6
+      ],
+      "decision": "0b1ad6a6394657a935638a582df3ccfe46f9759f960080032cbf2fde8b4812ab",
+      "status": "offered",
+      "version": 3,
+      "ordinal": 22,
+      "proposal": [
+        6,
+        20,
+        17
+      ],
+      "purpose": "continue",
+      "supplied": false,
+      "adopted": true,
+      "matched": true,
+      "repeats": 0,
+      "due": 0,
+      "released": false,
+      "premature": false,
+      "without": [
+        6,
+        20,
+        17
+      ],
+      "changed": false,
+      "response": "625742a93f37077f2940e47b116ae629c959262c132b63fadf40319eaa29a131",
+      "check": "91d63810d15c36eb54fe3cf3a14dfb10a33ed89437428fbf91dbd8d2a9700b3f"
+    },
+    {
+      "event": "e-cf174c7c9e396165-c000000026",
+      "before": "e-cf174c7c9e396165-c000000025",
+      "command": [
+        6,
+        20,
+        17
+      ],
+      "sequence": 26,
+      "level": 1,
+      "legal": [
+        6
+      ],
+      "decision": "a08ae7c9239cff6778b926387ec311fdd3deff8fa91bc84817215019f317adc8",
+      "status": "offered",
+      "version": 3,
+      "ordinal": 23,
+      "proposal": [
+        6,
+        20,
+        17
+      ],
+      "purpose": "continue",
+      "supplied": false,
+      "adopted": true,
+      "matched": true,
+      "repeats": 0,
+      "due": 0,
+      "released": false,
+      "premature": false,
+      "without": [
+        6,
+        20,
+        17
+      ],
+      "changed": false,
+      "response": "665ae0701e1f3edd40ea72622718a4cba4c53e702f26c5bba757f442c326ca07",
+      "check": "445dd6099df2cb24dcf32431b81eaae9589ee3f682d188c15f7304739c72b187"
+    },
+    {
+      "event": "e-cf174c7c9e396165-c000000027",
+      "before": "e-cf174c7c9e396165-c000000026",
+      "command": [
+        6,
+        20,
+        17
+      ],
+      "sequence": 27,
+      "level": 1,
+      "legal": [
+        6
+      ],
+      "decision": "def9104c34f7a8bf6b24ee02485130194151d16667041dbccc52010a23249604",
+      "status": "offered",
+      "version": 3,
+      "ordinal": 24,
+      "proposal": [
+        6,
+        20,
+        17
+      ],
+      "purpose": "continue",
+      "supplied": false,
+      "adopted": true,
+      "matched": true,
+      "repeats": 0,
+      "due": 0,
+      "released": false,
+      "premature": false,
+      "without": [
+        6,
+        20,
+        17
+      ],
+      "changed": false,
+      "response": "baf472f811957979383c5b0783fb635b49f559aaa26dc33accec8600c6d9cfbd",
+      "check": "e35703d5f779d90a00f63dde9d4787cea21f9936b96566af242f10116fb71baf"
+    },
+    {
+      "event": "e-cf174c7c9e396165-c000000028",
+      "before": "e-cf174c7c9e396165-c000000027",
+      "command": [
+        6,
+        14,
+        26
+      ],
+      "sequence": 28,
+      "level": 1,
+      "legal": [
+        6
+      ],
+      "decision": "4ad9db277b3103485dd422ab91e2b11dafb00bd7365af6e30816cb7479d389b1",
+      "status": "offered",
+      "version": 3,
+      "ordinal": 25,
+      "proposal": [
+        6,
+        14,
+        26
+      ],
+      "purpose": "continue",
+      "supplied": false,
+      "adopted": true,
+      "matched": true,
+      "repeats": 0,
+      "due": 0,
+      "released": false,
+      "premature": false,
+      "without": [
+        6,
+        14,
+        26
+      ],
+      "changed": false,
+      "response": "eb704b3aa93b0a5f72551720edfdd0468cb0e03286a52d5006d1788562078c54",
+      "check": "43c22167281b2330ae724a0dd416c78b1f1a4828c1293342b3263b972fe84bf3"
+    },
+    {
+      "event": "e-cf174c7c9e396165-c000000029",
+      "before": "e-cf174c7c9e396165-c000000028",
+      "command": [
+        6,
+        23,
+        41
+      ],
+      "sequence": 29,
+      "level": 2,
+      "legal": [
+        6
+      ],
+      "decision": "1617eb023e01906cf1475a742eece1ce0d56df0e90b96d8531c3e3d42763b74b",
+      "status": "need_history",
+      "version": 3,
+      "ordinal": 26,
+      "response": "0bf3a1348ace77f30ba88be48be4b4acfa234001b1f858866b3e199b4f24192d",
+      "check": "1d18b09dce4463c56a2abc05e177ae801d4589f5d55c19546aa550f001dad832"
+    },
+    {
+      "event": "e-cf174c7c9e396165-c000000030",
+      "before": "e-cf174c7c9e396165-c000000029",
+      "command": [
+        6,
+        23,
+        41
+      ],
+      "sequence": 30,
+      "level": 2,
+      "legal": [
+        6
+      ],
+      "decision": "1cf226f51385a8eed7ae26e4bbcee199e07b0b5c31a72af201ae6736f053b3ab",
+      "status": "offered",
+      "version": 3,
+      "ordinal": 27,
+      "proposal": [
+        6,
+        23,
+        41
+      ],
+      "purpose": "second_reading",
+      "supplied": false,
+      "adopted": true,
+      "matched": true,
+      "repeats": 0,
+      "due": 0,
+      "released": false,
+      "premature": false,
+      "without": [
+        6,
+        35,
+        41
+      ],
+      "changed": true,
+      "response": "cbbd4ebe2ba44566683da853ca329bd02f76e7b7ea8278566540ab23977ca34c",
+      "check": "2efeca518df750454bb543a6c08885b27d3aa31ce8f565fb9d87753968ea1ca6"
+    },
+    {
+      "event": "e-cf174c7c9e396165-c000000031",
+      "before": "e-cf174c7c9e396165-c000000030",
+      "command": [
+        6,
+        23,
+        41
+      ],
+      "sequence": 31,
+      "level": 2,
+      "legal": [
+        6
+      ],
+      "decision": "58b15d34539155db9d33d497e35af2011288b3255da87fb554bb85cc63674d25",
+      "status": "offered",
+      "version": 3,
+      "ordinal": 28,
+      "proposal": [
+        6,
+        23,
+        41
+      ],
+      "purpose": "distinguish_sources",
+      "supplied": false,
+      "adopted": true,
+      "matched": true,
+      "repeats": 0,
+      "due": 0,
+      "released": false,
+      "premature": false,
+      "without": [
+        6,
+        35,
+        41
+      ],
+      "changed": true,
+      "response": "021169978ea90260bf69960d9f03d2632d49117dfee33fbc66bddc7a5909705f",
+      "check": "fc46e4f7c442588d5c6f7dffe0b5c29e34bce166ffe471dda196f63a8a444009"
+    },
+    {
+      "event": "e-cf174c7c9e396165-c000000032",
+      "before": "e-cf174c7c9e396165-c000000031",
+      "command": [
+        6,
+        23,
+        41
+      ],
+      "sequence": 32,
+      "level": 2,
+      "legal": [
+        6
+      ],
+      "decision": "0f3561a1af2253caab19da94ef3594c64255fbd718115ea7ec9a5cf63417e82b",
+      "status": "offered",
+      "version": 3,
+      "ordinal": 29,
+      "proposal": [
+        6,
+        23,
+        41
+      ],
+      "purpose": "distinguish_sources",
+      "supplied": false,
+      "adopted": true,
+      "matched": true,
+      "repeats": 0,
+      "due": 0,
+      "released": false,
+      "premature": false,
+      "without": [
+        6,
+        35,
+        41
+      ],
+      "changed": true,
+      "response": "861ecd4cbdf4602007428f4aa8bd45da4c28977f69a5fe7217b4b567f94c6ffb",
+      "check": "624ce0ae41f26b8949e63851359ff738bfcdbbc934c12c6c3ecb0e9ad1b2b27a"
+    }
+  ]
+}

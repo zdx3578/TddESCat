@@ -7,6 +7,32 @@ const G=T.CommonControl
 include("../bench/v21_common_history.jl")
 const archive=joinpath(@__DIR__,"../../docs/changelog/2026-12-25-V21动作差分预测与连续控制/evidence/joint/live/lp85-305b61c3.jsonl.gz")
 
+@testset "共同作用遵守原始命令重试截止点，原服务已有接触才能提前放行" begin
+    schedule=Dict((2,1)=>(2,15),(2,3)=>(0,10),(3,2)=>(4,70))
+    menu=[3,1,2,1,6,7]
+    proposed=(;action=Dict("id"=>1),goal=nothing,reason="sample_action_alternative")
+    early=G.primitive_admission([proposed],menu,2,schedule,10)
+    @test early.eligible==[2,3]
+    @test early.deferred==[(id=1,repeats=2,due=15,released=false)]
+    @test G.primitive_admission([],menu,2,schedule,15).eligible==[1,2,3]
+    @test G.primitive_admission([],menu,3,schedule,11).eligible==[1,3]
+    function bound(sweeps; ordinal=10)
+        probe=(;version=4,release=(;repeats=2,due=15,ordinal),sweeps)
+        merge(proposed,(;operator_probe=probe))
+    end
+    contact=(;contact=:observed)
+    for invalid in [bound([]),bound([contact];ordinal=9),bound([contact,(;other=true)])]
+        @test G.primitive_admission([invalid],menu,2,schedule,10)==early
+    end
+    open=G.primitive_admission([bound([contact])],menu,2,schedule,10)
+    @test open.eligible==[1,2,3] && only(open.deferred).released
+    obs=(;levels_completed=2,frames=[zeros(UInt8,4,4)],available_actions=menu)
+    book=G.Memory()
+    proposal=G.attach!(NamedTuple[],book,A.CommonHistory(),obs,[],"e",nothing,Set{String}();schedule,ordinal=10)
+    @test proposal.status==:need_history && proposal.admission==early
+    @test G.commitment(proposal,nothing,(2,-1,-1)).admission==early
+end
+
 @testset "同一成员绑定运送有向邻接，保持颜色与结构各自结算" begin
     sites=[(0,0),(2,0)]
     members=[[(0,0),(0,1)],[(2,0),(2,1)]]

@@ -10,6 +10,7 @@ import numpy as np
 from scripts.v14_public_prefix import ordered_event_paths, public_blob, read_public_check, receipt_boundary
 from scripts.v21_common_actions import binding, require, verify_selection
 from scripts.v21_inverse_actions import verify_relation_windows
+from scripts.v21_operator_monitor import check_common_admission
 from tests.bench.v21_common_replay import check_motion, edits, grade
 from tests.bench.v21_common_sdk import evaluate, initial
 
@@ -236,11 +237,12 @@ def audit(public, *, partial=False):
     examples = []
     rows = []
     worker_calls = set()
+    deadlines = {}
     digest = sha256()
     peak = 0
     session = json.loads((public/"learning/session.json").read_bytes())
     version = session.get("common_action_version")
-    require(version in (2, 3, 4), "not a common control run")
+    require(version in (2, 3, 4, 5), "not a common control run")
     for path in ordered_event_paths(public):
         event = json.loads(path.read_bytes())
         key = event["event_id"]
@@ -266,6 +268,10 @@ def audit(public, *, partial=False):
         digest.update(bytes.fromhex(event["dispatch"]["decision_sha256"]))
         decision = json.loads(decision_bytes)
         check = read_public_check(public, name)
+        check_common_admission(decision, prior, deadlines)
+        schedule = (check.get("intervention_feedback") or {}).get("schedule")
+        if schedule:
+            deadlines[prior["levels_completed"], command[0]] = (schedule["repeats"], schedule["eligible_at"])
         header = data["action_input"]
         require(header["id"] == command[0] and command[0] in prior["available_actions"] and
                 (command[0] != 6 or [header["data"]["x"], header["data"]["y"]] == command[1:]),

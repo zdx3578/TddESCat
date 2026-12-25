@@ -821,6 +821,7 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
                 get(session_contract,"common_action_version",0)==COMMON_ACTION_VERSION
             CommonControl.attach!(interventions,common_control,adjacent_memory.history,obs,
                 click_scene,rec.before_ref,get(backends,"factor_kernel",nothing),knowledge.dependencies.invalid;
+                schedule=intervention_memory.primitive_schedule,ordinal=count,
                 locked=composing || !isnothing(continuation) || !isnothing(program_cursor) ||
                     !isnothing(relation_policy_cursor))
         end
