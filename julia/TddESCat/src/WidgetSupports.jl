@@ -39,11 +39,14 @@ mutable struct WidgetMark
     changed::Dict{Tuple{UInt8,UInt8},RebindEvent}
 end
 
+include("EnclosureSupports.jl")
+
 struct RebindWidget
     visits::Vector{WidgetVisit}
     pairs::Vector{WidgetPair}
     rules::Vector{WidgetRule}
     marks::Vector{WidgetMark}
+    enclosures::Vector{Enclosure}
 end
 
 function widget_parts(row)
@@ -245,11 +248,12 @@ end
 function widget_remember!(mem,row)
     row.command[1]==6 || return
     if isnothing(mem.widget)
-        mem.widget=RebindWidget(WidgetVisit[],WidgetPair[],WidgetRule[],WidgetMark[])
+        mem.widget=RebindWidget(WidgetVisit[],WidgetPair[],WidgetRule[],WidgetMark[],Enclosure[])
     end
     model=mem.widget
     visit=widget_visit(mem,model,row)
     push!(model.visits,visit)
+    enclosure_remember!(model,visit)
     widget_mark_remember!(model,visit)
     for rule in model.rules
         widget_check!(rule,row)
@@ -276,6 +280,7 @@ end
 function widget_predict!(taken,mem,frame,command,trace,held,clock)
     model=mem.widget
     isnothing(model) && return
+    enclosure_predict!(taken,model,frame,command,trace,held,clock)
     widget_mark_predict!(taken,model,frame,command,trace,held,clock)
     rules=filter(r->widget_matches(r,frame,command),model.rules)
     isempty(rules) && return
