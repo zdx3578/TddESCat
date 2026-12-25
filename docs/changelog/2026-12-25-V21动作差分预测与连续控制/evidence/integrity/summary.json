@@ -1,0 +1,9581 @@
+{
+  "first": {
+    "all": {
+      "actions": 7500,
+      "changed": 233031,
+      "empty_windows": 6323,
+      "nonempty": 5980,
+      "restored": 381,
+      "static": 1139,
+      "window_edits": 697760,
+      "windows": 19590
+    },
+    "boundaries": {
+      "anchor": 98,
+      "continuous": 6951,
+      "level_change": 1,
+      "terminal": 81,
+      "undo": 467
+    },
+    "capture_sha256": "50a85053dcebeed67722c094b006ed2bf65960907c8ae2396b3e97f82da12afd",
+    "comparable": {
+      "actions": 6951,
+      "changed": 222180,
+      "empty_windows": 5899,
+      "nonempty": 5664,
+      "restored": 381,
+      "static": 906,
+      "window_edits": 671280,
+      "windows": 18779
+    },
+    "context": {
+      "endpoint": {
+        "command": {
+          "conflict_keys": 18,
+          "conflict_steps": 84,
+          "discordant_pairs": 66,
+          "hindsight_correct": 6933,
+          "keys": 5196,
+          "new_outcome_on_repeat": 18,
+          "nonempty_hindsight_correct": 5647,
+          "repeat_last_correct": 1737,
+          "repeated_keys": 1021,
+          "repeated_steps": 1755
+        },
+        "previous_command": {
+          "conflict_keys": 13,
+          "conflict_steps": 60,
+          "discordant_pairs": 47,
+          "hindsight_correct": 6938,
+          "keys": 5337,
+          "new_outcome_on_repeat": 13,
+          "nonempty_hindsight_correct": 5651,
+          "repeat_last_correct": 1601,
+          "repeated_keys": 960,
+          "repeated_steps": 1614
+        },
+        "previous_count": {
+          "conflict_keys": 4,
+          "conflict_steps": 19,
+          "discordant_pairs": 15,
+          "hindsight_correct": 6947,
+          "keys": 5210,
+          "new_outcome_on_repeat": 4,
+          "nonempty_hindsight_correct": 5660,
+          "repeat_last_correct": 1737,
+          "repeated_keys": 1021,
+          "repeated_steps": 1741
+        },
+        "previous_count_and_binding": {
+          "conflict_keys": 0,
+          "conflict_steps": 0,
+          "discordant_pairs": 0,
+          "hindsight_correct": 6951,
+          "keys": 5350,
+          "new_outcome_on_repeat": 0,
+          "nonempty_hindsight_correct": 5664,
+          "repeat_last_correct": 1601,
+          "repeated_keys": 960,
+          "repeated_steps": 1601
+        },
+        "previous_endpoint": {
+          "conflict_keys": 0,
+          "conflict_steps": 0,
+          "discordant_pairs": 0,
+          "hindsight_correct": 6951,
+          "keys": 5350,
+          "new_outcome_on_repeat": 0,
+          "nonempty_hindsight_correct": 5664,
+          "repeat_last_correct": 1601,
+          "repeated_keys": 960,
+          "repeated_steps": 1601
+        },
+        "previous_windows": {
+          "conflict_keys": 0,
+          "conflict_steps": 0,
+          "discordant_pairs": 0,
+          "hindsight_correct": 6951,
+          "keys": 5350,
+          "new_outcome_on_repeat": 0,
+          "nonempty_hindsight_correct": 5664,
+          "repeat_last_correct": 1601,
+          "repeated_keys": 960,
+          "repeated_steps": 1601
+        }
+      },
+      "windows": {
+        "command": {
+          "conflict_keys": 18,
+          "conflict_steps": 84,
+          "discordant_pairs": 66,
+          "hindsight_correct": 6933,
+          "keys": 5196,
+          "new_outcome_on_repeat": 18,
+          "nonempty_hindsight_correct": 5647,
+          "repeat_last_correct": 1737,
+          "repeated_keys": 1021,
+          "repeated_steps": 1755
+        },
+        "previous_command": {
+          "conflict_keys": 13,
+          "conflict_steps": 60,
+          "discordant_pairs": 47,
+          "hindsight_correct": 6938,
+          "keys": 5337,
+          "new_outcome_on_repeat": 13,
+          "nonempty_hindsight_correct": 5651,
+          "repeat_last_correct": 1601,
+          "repeated_keys": 960,
+          "repeated_steps": 1614
+        },
+        "previous_count": {
+          "conflict_keys": 4,
+          "conflict_steps": 19,
+          "discordant_pairs": 15,
+          "hindsight_correct": 6947,
+          "keys": 5210,
+          "new_outcome_on_repeat": 4,
+          "nonempty_hindsight_correct": 5660,
+          "repeat_last_correct": 1737,
+          "repeated_keys": 1021,
+          "repeated_steps": 1741
+        },
+        "previous_count_and_binding": {
+          "conflict_keys": 0,
+          "conflict_steps": 0,
+          "discordant_pairs": 0,
+          "hindsight_correct": 6951,
+          "keys": 5350,
+          "new_outcome_on_repeat": 0,
+          "nonempty_hindsight_correct": 5664,
+          "repeat_last_correct": 1601,
+          "repeated_keys": 960,
+          "repeated_steps": 1601
+        },
+        "previous_endpoint": {
+          "conflict_keys": 0,
+          "conflict_steps": 0,
+          "discordant_pairs": 0,
+          "hindsight_correct": 6951,
+          "keys": 5350,
+          "new_outcome_on_repeat": 0,
+          "nonempty_hindsight_correct": 5664,
+          "repeat_last_correct": 1601,
+          "repeated_keys": 960,
+          "repeated_steps": 1601
+        },
+        "previous_windows": {
+          "conflict_keys": 0,
+          "conflict_steps": 0,
+          "discordant_pairs": 0,
+          "hindsight_correct": 6951,
+          "keys": 5350,
+          "new_outcome_on_repeat": 0,
+          "nonempty_hindsight_correct": 5664,
+          "repeat_last_correct": 1601,
+          "repeated_keys": 960,
+          "repeated_steps": 1601
+        }
+      }
+    },
+    "protocol": {
+      "clicks": 2648,
+      "comparable_clicks": 2617,
+      "five_step_checks": 1500,
+      "receipts": 7598,
+      "reset_internal_edits": 0,
+      "reset_internal_windows": 14
+    },
+    "transfer_by_prefix": {
+      "new_action": {
+        "actions": 829,
+        "changed": 35313,
+        "full": 489,
+        "hits": 33800,
+        "missed": 1513,
+        "nonempty": 759,
+        "wrong": 318
+      },
+      "new_binding": {
+        "actions": 1729,
+        "changed": 1692,
+        "full": 917,
+        "hits": 1203,
+        "missed": 489,
+        "nonempty": 982,
+        "wrong": 251
+      },
+      "new_screen": {
+        "actions": 2638,
+        "changed": 98196,
+        "full": 1599,
+        "hits": 84129,
+        "missed": 14067,
+        "nonempty": 2241,
+        "wrong": 3855
+      },
+      "one_outcome": {
+        "actions": 1707,
+        "changed": 85759,
+        "full": 1481,
+        "hits": 85468,
+        "missed": 291,
+        "nonempty": 1634,
+        "wrong": 1413
+      },
+      "several_outcomes": {
+        "actions": 48,
+        "changed": 1220,
+        "full": 3,
+        "hits": 1028,
+        "missed": 192,
+        "nonempty": 48,
+        "wrong": 0
+      }
+    },
+    "witnesses": [
+      {
+        "capture": "sc25-f9b21a2f",
+        "command": [
+          1,
+          -1,
+          -1
+        ],
+        "earlier": 1,
+        "label": "endpoint",
+        "later": 66,
+        "level": 0,
+        "previous_commands": [
+          null,
+          [
+            6,
+            0,
+            12
+          ]
+        ],
+        "previous_counts": [
+          null,
+          0
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "sc25-f9b21a2f",
+        "command": [
+          4,
+          -1,
+          -1
+        ],
+        "earlier": 4,
+        "label": "endpoint",
+        "later": 69,
+        "level": 0,
+        "previous_commands": [
+          [
+            3,
+            -1,
+            -1
+          ],
+          [
+            3,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          36,
+          32
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "sc25-f9b21a2f",
+        "command": [
+          3,
+          -1,
+          -1
+        ],
+        "earlier": 8,
+        "label": "endpoint",
+        "later": 73,
+        "level": 0,
+        "previous_commands": [
+          [
+            2,
+            -1,
+            -1
+          ],
+          [
+            2,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          20,
+          16
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "sc25-f9b21a2f",
+        "command": [
+          2,
+          -1,
+          -1
+        ],
+        "earlier": 12,
+        "label": "endpoint",
+        "later": 77,
+        "level": 0,
+        "previous_commands": [
+          [
+            1,
+            -1,
+            -1
+          ],
+          [
+            1,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          12,
+          8
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "sc25-f9b21a2f",
+        "command": [
+          1,
+          -1,
+          -1
+        ],
+        "earlier": 16,
+        "label": "endpoint",
+        "later": 81,
+        "level": 0,
+        "previous_commands": [
+          [
+            6,
+            0,
+            2
+          ],
+          [
+            6,
+            0,
+            15
+          ]
+        ],
+        "previous_counts": [
+          0,
+          0
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "sc25-f9b21a2f",
+        "command": [
+          3,
+          -1,
+          -1
+        ],
+        "earlier": 18,
+        "label": "endpoint",
+        "later": 83,
+        "level": 0,
+        "previous_commands": [
+          [
+            2,
+            -1,
+            -1
+          ],
+          [
+            2,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          20,
+          16
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "sc25-f9b21a2f",
+        "command": [
+          2,
+          -1,
+          -1
+        ],
+        "earlier": 22,
+        "label": "endpoint",
+        "later": 87,
+        "level": 0,
+        "previous_commands": [
+          [
+            1,
+            -1,
+            -1
+          ],
+          [
+            1,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          12,
+          8
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "sc25-f9b21a2f",
+        "command": [
+          1,
+          -1,
+          -1
+        ],
+        "earlier": 26,
+        "label": "endpoint",
+        "later": 91,
+        "level": 0,
+        "previous_commands": [
+          [
+            6,
+            0,
+            4
+          ],
+          [
+            6,
+            0,
+            17
+          ]
+        ],
+        "previous_counts": [
+          0,
+          0
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "sc25-f9b21a2f",
+        "command": [
+          4,
+          -1,
+          -1
+        ],
+        "earlier": 29,
+        "label": "endpoint",
+        "later": 94,
+        "level": 0,
+        "previous_commands": [
+          [
+            3,
+            -1,
+            -1
+          ],
+          [
+            3,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          36,
+          32
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "sc25-f9b21a2f",
+        "command": [
+          3,
+          -1,
+          -1
+        ],
+        "earlier": 33,
+        "label": "endpoint",
+        "later": 98,
+        "level": 0,
+        "previous_commands": [
+          [
+            2,
+            -1,
+            -1
+          ],
+          [
+            2,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          20,
+          16
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "sc25-f9b21a2f",
+        "command": [
+          1,
+          -1,
+          -1
+        ],
+        "earlier": 36,
+        "label": "endpoint",
+        "later": 101,
+        "level": 0,
+        "previous_commands": [
+          [
+            6,
+            0,
+            6
+          ],
+          [
+            6,
+            0,
+            19
+          ]
+        ],
+        "previous_counts": [
+          0,
+          0
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "sc25-f9b21a2f",
+        "command": [
+          4,
+          -1,
+          -1
+        ],
+        "earlier": 39,
+        "label": "endpoint",
+        "later": 104,
+        "level": 0,
+        "previous_commands": [
+          [
+            3,
+            -1,
+            -1
+          ],
+          [
+            3,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          36,
+          32
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "sc25-f9b21a2f",
+        "command": [
+          3,
+          -1,
+          -1
+        ],
+        "earlier": 43,
+        "label": "endpoint",
+        "later": 108,
+        "level": 0,
+        "previous_commands": [
+          [
+            2,
+            -1,
+            -1
+          ],
+          [
+            2,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          20,
+          16
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "sc25-f9b21a2f",
+        "command": [
+          2,
+          -1,
+          -1
+        ],
+        "earlier": 47,
+        "label": "endpoint",
+        "later": 112,
+        "level": 0,
+        "previous_commands": [
+          [
+            1,
+            -1,
+            -1
+          ],
+          [
+            1,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          12,
+          8
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "sc25-f9b21a2f",
+        "command": [
+          4,
+          -1,
+          -1
+        ],
+        "earlier": 49,
+        "label": "endpoint",
+        "later": 114,
+        "level": 0,
+        "previous_commands": [
+          [
+            3,
+            -1,
+            -1
+          ],
+          [
+            3,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          36,
+          32
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "sc25-f9b21a2f",
+        "command": [
+          3,
+          -1,
+          -1
+        ],
+        "earlier": 53,
+        "label": "endpoint",
+        "later": 118,
+        "level": 0,
+        "previous_commands": [
+          [
+            2,
+            -1,
+            -1
+          ],
+          [
+            2,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          20,
+          16
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "sc25-f9b21a2f",
+        "command": [
+          2,
+          -1,
+          -1
+        ],
+        "earlier": 57,
+        "label": "endpoint",
+        "later": 122,
+        "level": 0,
+        "previous_commands": [
+          [
+            1,
+            -1,
+            -1
+          ],
+          [
+            1,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          12,
+          8
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "sc25-f9b21a2f",
+        "command": [
+          1,
+          -1,
+          -1
+        ],
+        "earlier": 61,
+        "label": "endpoint",
+        "later": 126,
+        "level": 0,
+        "previous_commands": [
+          [
+            6,
+            0,
+            11
+          ],
+          [
+            6,
+            0,
+            24
+          ]
+        ],
+        "previous_counts": [
+          0,
+          0
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "sc25-f9b21a2f",
+        "command": [
+          1,
+          -1,
+          -1
+        ],
+        "earlier": 1,
+        "label": "windows",
+        "later": 66,
+        "level": 0,
+        "previous_commands": [
+          null,
+          [
+            6,
+            0,
+            12
+          ]
+        ],
+        "previous_counts": [
+          null,
+          0
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "sc25-f9b21a2f",
+        "command": [
+          4,
+          -1,
+          -1
+        ],
+        "earlier": 4,
+        "label": "windows",
+        "later": 69,
+        "level": 0,
+        "previous_commands": [
+          [
+            3,
+            -1,
+            -1
+          ],
+          [
+            3,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          36,
+          32
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "sc25-f9b21a2f",
+        "command": [
+          3,
+          -1,
+          -1
+        ],
+        "earlier": 8,
+        "label": "windows",
+        "later": 73,
+        "level": 0,
+        "previous_commands": [
+          [
+            2,
+            -1,
+            -1
+          ],
+          [
+            2,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          20,
+          16
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "sc25-f9b21a2f",
+        "command": [
+          2,
+          -1,
+          -1
+        ],
+        "earlier": 12,
+        "label": "windows",
+        "later": 77,
+        "level": 0,
+        "previous_commands": [
+          [
+            1,
+            -1,
+            -1
+          ],
+          [
+            1,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          12,
+          8
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "sc25-f9b21a2f",
+        "command": [
+          1,
+          -1,
+          -1
+        ],
+        "earlier": 16,
+        "label": "windows",
+        "later": 81,
+        "level": 0,
+        "previous_commands": [
+          [
+            6,
+            0,
+            2
+          ],
+          [
+            6,
+            0,
+            15
+          ]
+        ],
+        "previous_counts": [
+          0,
+          0
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "sc25-f9b21a2f",
+        "command": [
+          3,
+          -1,
+          -1
+        ],
+        "earlier": 18,
+        "label": "windows",
+        "later": 83,
+        "level": 0,
+        "previous_commands": [
+          [
+            2,
+            -1,
+            -1
+          ],
+          [
+            2,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          20,
+          16
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "sc25-f9b21a2f",
+        "command": [
+          2,
+          -1,
+          -1
+        ],
+        "earlier": 22,
+        "label": "windows",
+        "later": 87,
+        "level": 0,
+        "previous_commands": [
+          [
+            1,
+            -1,
+            -1
+          ],
+          [
+            1,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          12,
+          8
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "sc25-f9b21a2f",
+        "command": [
+          1,
+          -1,
+          -1
+        ],
+        "earlier": 26,
+        "label": "windows",
+        "later": 91,
+        "level": 0,
+        "previous_commands": [
+          [
+            6,
+            0,
+            4
+          ],
+          [
+            6,
+            0,
+            17
+          ]
+        ],
+        "previous_counts": [
+          0,
+          0
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "sc25-f9b21a2f",
+        "command": [
+          4,
+          -1,
+          -1
+        ],
+        "earlier": 29,
+        "label": "windows",
+        "later": 94,
+        "level": 0,
+        "previous_commands": [
+          [
+            3,
+            -1,
+            -1
+          ],
+          [
+            3,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          36,
+          32
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "sc25-f9b21a2f",
+        "command": [
+          3,
+          -1,
+          -1
+        ],
+        "earlier": 33,
+        "label": "windows",
+        "later": 98,
+        "level": 0,
+        "previous_commands": [
+          [
+            2,
+            -1,
+            -1
+          ],
+          [
+            2,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          20,
+          16
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "sc25-f9b21a2f",
+        "command": [
+          1,
+          -1,
+          -1
+        ],
+        "earlier": 36,
+        "label": "windows",
+        "later": 101,
+        "level": 0,
+        "previous_commands": [
+          [
+            6,
+            0,
+            6
+          ],
+          [
+            6,
+            0,
+            19
+          ]
+        ],
+        "previous_counts": [
+          0,
+          0
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "sc25-f9b21a2f",
+        "command": [
+          4,
+          -1,
+          -1
+        ],
+        "earlier": 39,
+        "label": "windows",
+        "later": 104,
+        "level": 0,
+        "previous_commands": [
+          [
+            3,
+            -1,
+            -1
+          ],
+          [
+            3,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          36,
+          32
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "sc25-f9b21a2f",
+        "command": [
+          3,
+          -1,
+          -1
+        ],
+        "earlier": 43,
+        "label": "windows",
+        "later": 108,
+        "level": 0,
+        "previous_commands": [
+          [
+            2,
+            -1,
+            -1
+          ],
+          [
+            2,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          20,
+          16
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "sc25-f9b21a2f",
+        "command": [
+          2,
+          -1,
+          -1
+        ],
+        "earlier": 47,
+        "label": "windows",
+        "later": 112,
+        "level": 0,
+        "previous_commands": [
+          [
+            1,
+            -1,
+            -1
+          ],
+          [
+            1,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          12,
+          8
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "sc25-f9b21a2f",
+        "command": [
+          4,
+          -1,
+          -1
+        ],
+        "earlier": 49,
+        "label": "windows",
+        "later": 114,
+        "level": 0,
+        "previous_commands": [
+          [
+            3,
+            -1,
+            -1
+          ],
+          [
+            3,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          36,
+          32
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "sc25-f9b21a2f",
+        "command": [
+          3,
+          -1,
+          -1
+        ],
+        "earlier": 53,
+        "label": "windows",
+        "later": 118,
+        "level": 0,
+        "previous_commands": [
+          [
+            2,
+            -1,
+            -1
+          ],
+          [
+            2,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          20,
+          16
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "sc25-f9b21a2f",
+        "command": [
+          2,
+          -1,
+          -1
+        ],
+        "earlier": 57,
+        "label": "windows",
+        "later": 122,
+        "level": 0,
+        "previous_commands": [
+          [
+            1,
+            -1,
+            -1
+          ],
+          [
+            1,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          12,
+          8
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "sc25-f9b21a2f",
+        "command": [
+          1,
+          -1,
+          -1
+        ],
+        "earlier": 61,
+        "label": "windows",
+        "later": 126,
+        "level": 0,
+        "previous_commands": [
+          [
+            6,
+            0,
+            11
+          ],
+          [
+            6,
+            0,
+            24
+          ]
+        ],
+        "previous_counts": [
+          0,
+          0
+        ],
+        "previous_windows_differ": true
+      }
+    ]
+  },
+  "frontier": {
+    "all": {
+      "actions": 7500,
+      "changed": 322630,
+      "empty_windows": 4876,
+      "nonempty": 6420,
+      "restored": 241,
+      "static": 839,
+      "window_edits": 787522,
+      "windows": 19055
+    },
+    "boundaries": {
+      "anchor": 104,
+      "continuous": 7293,
+      "level_change": 6,
+      "terminal": 87,
+      "undo": 114
+    },
+    "capture_sha256": "8c7a4b68b94696a873e50100e2f72608f08711c73dab5503e615d3e3269370a6",
+    "comparable": {
+      "actions": 7293,
+      "changed": 303659,
+      "empty_windows": 4695,
+      "nonempty": 6271,
+      "restored": 241,
+      "static": 781,
+      "window_edits": 754421,
+      "windows": 18580
+    },
+    "context": {
+      "endpoint": {
+        "command": {
+          "conflict_keys": 0,
+          "conflict_steps": 0,
+          "discordant_pairs": 0,
+          "hindsight_correct": 7293,
+          "keys": 7290,
+          "new_outcome_on_repeat": 0,
+          "nonempty_hindsight_correct": 6271,
+          "repeat_last_correct": 3,
+          "repeated_keys": 3,
+          "repeated_steps": 3
+        },
+        "previous_command": {
+          "conflict_keys": 0,
+          "conflict_steps": 0,
+          "discordant_pairs": 0,
+          "hindsight_correct": 7293,
+          "keys": 7290,
+          "new_outcome_on_repeat": 0,
+          "nonempty_hindsight_correct": 6271,
+          "repeat_last_correct": 3,
+          "repeated_keys": 3,
+          "repeated_steps": 3
+        },
+        "previous_count": {
+          "conflict_keys": 0,
+          "conflict_steps": 0,
+          "discordant_pairs": 0,
+          "hindsight_correct": 7293,
+          "keys": 7290,
+          "new_outcome_on_repeat": 0,
+          "nonempty_hindsight_correct": 6271,
+          "repeat_last_correct": 3,
+          "repeated_keys": 3,
+          "repeated_steps": 3
+        },
+        "previous_count_and_binding": {
+          "conflict_keys": 0,
+          "conflict_steps": 0,
+          "discordant_pairs": 0,
+          "hindsight_correct": 7293,
+          "keys": 7290,
+          "new_outcome_on_repeat": 0,
+          "nonempty_hindsight_correct": 6271,
+          "repeat_last_correct": 3,
+          "repeated_keys": 3,
+          "repeated_steps": 3
+        },
+        "previous_endpoint": {
+          "conflict_keys": 0,
+          "conflict_steps": 0,
+          "discordant_pairs": 0,
+          "hindsight_correct": 7293,
+          "keys": 7290,
+          "new_outcome_on_repeat": 0,
+          "nonempty_hindsight_correct": 6271,
+          "repeat_last_correct": 3,
+          "repeated_keys": 3,
+          "repeated_steps": 3
+        },
+        "previous_windows": {
+          "conflict_keys": 0,
+          "conflict_steps": 0,
+          "discordant_pairs": 0,
+          "hindsight_correct": 7293,
+          "keys": 7290,
+          "new_outcome_on_repeat": 0,
+          "nonempty_hindsight_correct": 6271,
+          "repeat_last_correct": 3,
+          "repeated_keys": 3,
+          "repeated_steps": 3
+        }
+      },
+      "windows": {
+        "command": {
+          "conflict_keys": 0,
+          "conflict_steps": 0,
+          "discordant_pairs": 0,
+          "hindsight_correct": 7293,
+          "keys": 7290,
+          "new_outcome_on_repeat": 0,
+          "nonempty_hindsight_correct": 6271,
+          "repeat_last_correct": 3,
+          "repeated_keys": 3,
+          "repeated_steps": 3
+        },
+        "previous_command": {
+          "conflict_keys": 0,
+          "conflict_steps": 0,
+          "discordant_pairs": 0,
+          "hindsight_correct": 7293,
+          "keys": 7290,
+          "new_outcome_on_repeat": 0,
+          "nonempty_hindsight_correct": 6271,
+          "repeat_last_correct": 3,
+          "repeated_keys": 3,
+          "repeated_steps": 3
+        },
+        "previous_count": {
+          "conflict_keys": 0,
+          "conflict_steps": 0,
+          "discordant_pairs": 0,
+          "hindsight_correct": 7293,
+          "keys": 7290,
+          "new_outcome_on_repeat": 0,
+          "nonempty_hindsight_correct": 6271,
+          "repeat_last_correct": 3,
+          "repeated_keys": 3,
+          "repeated_steps": 3
+        },
+        "previous_count_and_binding": {
+          "conflict_keys": 0,
+          "conflict_steps": 0,
+          "discordant_pairs": 0,
+          "hindsight_correct": 7293,
+          "keys": 7290,
+          "new_outcome_on_repeat": 0,
+          "nonempty_hindsight_correct": 6271,
+          "repeat_last_correct": 3,
+          "repeated_keys": 3,
+          "repeated_steps": 3
+        },
+        "previous_endpoint": {
+          "conflict_keys": 0,
+          "conflict_steps": 0,
+          "discordant_pairs": 0,
+          "hindsight_correct": 7293,
+          "keys": 7290,
+          "new_outcome_on_repeat": 0,
+          "nonempty_hindsight_correct": 6271,
+          "repeat_last_correct": 3,
+          "repeated_keys": 3,
+          "repeated_steps": 3
+        },
+        "previous_windows": {
+          "conflict_keys": 0,
+          "conflict_steps": 0,
+          "discordant_pairs": 0,
+          "hindsight_correct": 7293,
+          "keys": 7290,
+          "new_outcome_on_repeat": 0,
+          "nonempty_hindsight_correct": 6271,
+          "repeat_last_correct": 3,
+          "repeated_keys": 3,
+          "repeated_steps": 3
+        }
+      }
+    },
+    "protocol": {
+      "clicks": 2567,
+      "comparable_clicks": 2532,
+      "five_step_checks": 1500,
+      "receipts": 7604,
+      "reset_internal_edits": 0,
+      "reset_internal_windows": 11
+    },
+    "transfer_by_prefix": {
+      "new_action": {
+        "actions": 618,
+        "changed": 25746,
+        "full": 192,
+        "hits": 16556,
+        "missed": 9190,
+        "nonempty": 579,
+        "wrong": 2021
+      },
+      "new_binding": {
+        "actions": 1073,
+        "changed": 11654,
+        "full": 214,
+        "hits": 8019,
+        "missed": 3635,
+        "nonempty": 411,
+        "wrong": 982
+      },
+      "new_screen": {
+        "actions": 5599,
+        "changed": 266232,
+        "full": 2975,
+        "hits": 211341,
+        "missed": 54891,
+        "nonempty": 5278,
+        "wrong": 28206
+      },
+      "one_outcome": {
+        "actions": 3,
+        "changed": 27,
+        "full": 3,
+        "hits": 27,
+        "missed": 0,
+        "nonempty": 3,
+        "wrong": 0
+      }
+    },
+    "witnesses": []
+  },
+  "integrated": {
+    "all": {
+      "actions": 7500,
+      "changed": 344346,
+      "empty_windows": 4808,
+      "nonempty": 6496,
+      "restored": 224,
+      "static": 780,
+      "window_edits": 811546,
+      "windows": 18843
+    },
+    "boundaries": {
+      "anchor": 102,
+      "continuous": 7259,
+      "level_change": 7,
+      "terminal": 84,
+      "undo": 150
+    },
+    "capture_sha256": "6a1dd9ef00c0bf15bf20dbf17c4bba617406e8087a51b3e1683b251f710bb4d4",
+    "comparable": {
+      "actions": 7259,
+      "changed": 315706,
+      "empty_windows": 4619,
+      "nonempty": 6326,
+      "restored": 224,
+      "static": 709,
+      "window_edits": 767443,
+      "windows": 18355
+    },
+    "context": {
+      "endpoint": {
+        "command": {
+          "conflict_keys": 0,
+          "conflict_steps": 0,
+          "discordant_pairs": 0,
+          "hindsight_correct": 7259,
+          "keys": 7256,
+          "new_outcome_on_repeat": 0,
+          "nonempty_hindsight_correct": 6326,
+          "repeat_last_correct": 3,
+          "repeated_keys": 3,
+          "repeated_steps": 3
+        },
+        "previous_command": {
+          "conflict_keys": 0,
+          "conflict_steps": 0,
+          "discordant_pairs": 0,
+          "hindsight_correct": 7259,
+          "keys": 7257,
+          "new_outcome_on_repeat": 0,
+          "nonempty_hindsight_correct": 6326,
+          "repeat_last_correct": 2,
+          "repeated_keys": 2,
+          "repeated_steps": 2
+        },
+        "previous_count": {
+          "conflict_keys": 0,
+          "conflict_steps": 0,
+          "discordant_pairs": 0,
+          "hindsight_correct": 7259,
+          "keys": 7256,
+          "new_outcome_on_repeat": 0,
+          "nonempty_hindsight_correct": 6326,
+          "repeat_last_correct": 3,
+          "repeated_keys": 3,
+          "repeated_steps": 3
+        },
+        "previous_count_and_binding": {
+          "conflict_keys": 0,
+          "conflict_steps": 0,
+          "discordant_pairs": 0,
+          "hindsight_correct": 7259,
+          "keys": 7256,
+          "new_outcome_on_repeat": 0,
+          "nonempty_hindsight_correct": 6326,
+          "repeat_last_correct": 3,
+          "repeated_keys": 3,
+          "repeated_steps": 3
+        },
+        "previous_endpoint": {
+          "conflict_keys": 0,
+          "conflict_steps": 0,
+          "discordant_pairs": 0,
+          "hindsight_correct": 7259,
+          "keys": 7257,
+          "new_outcome_on_repeat": 0,
+          "nonempty_hindsight_correct": 6326,
+          "repeat_last_correct": 2,
+          "repeated_keys": 2,
+          "repeated_steps": 2
+        },
+        "previous_windows": {
+          "conflict_keys": 0,
+          "conflict_steps": 0,
+          "discordant_pairs": 0,
+          "hindsight_correct": 7259,
+          "keys": 7257,
+          "new_outcome_on_repeat": 0,
+          "nonempty_hindsight_correct": 6326,
+          "repeat_last_correct": 2,
+          "repeated_keys": 2,
+          "repeated_steps": 2
+        }
+      },
+      "windows": {
+        "command": {
+          "conflict_keys": 0,
+          "conflict_steps": 0,
+          "discordant_pairs": 0,
+          "hindsight_correct": 7259,
+          "keys": 7256,
+          "new_outcome_on_repeat": 0,
+          "nonempty_hindsight_correct": 6326,
+          "repeat_last_correct": 3,
+          "repeated_keys": 3,
+          "repeated_steps": 3
+        },
+        "previous_command": {
+          "conflict_keys": 0,
+          "conflict_steps": 0,
+          "discordant_pairs": 0,
+          "hindsight_correct": 7259,
+          "keys": 7257,
+          "new_outcome_on_repeat": 0,
+          "nonempty_hindsight_correct": 6326,
+          "repeat_last_correct": 2,
+          "repeated_keys": 2,
+          "repeated_steps": 2
+        },
+        "previous_count": {
+          "conflict_keys": 0,
+          "conflict_steps": 0,
+          "discordant_pairs": 0,
+          "hindsight_correct": 7259,
+          "keys": 7256,
+          "new_outcome_on_repeat": 0,
+          "nonempty_hindsight_correct": 6326,
+          "repeat_last_correct": 3,
+          "repeated_keys": 3,
+          "repeated_steps": 3
+        },
+        "previous_count_and_binding": {
+          "conflict_keys": 0,
+          "conflict_steps": 0,
+          "discordant_pairs": 0,
+          "hindsight_correct": 7259,
+          "keys": 7256,
+          "new_outcome_on_repeat": 0,
+          "nonempty_hindsight_correct": 6326,
+          "repeat_last_correct": 3,
+          "repeated_keys": 3,
+          "repeated_steps": 3
+        },
+        "previous_endpoint": {
+          "conflict_keys": 0,
+          "conflict_steps": 0,
+          "discordant_pairs": 0,
+          "hindsight_correct": 7259,
+          "keys": 7257,
+          "new_outcome_on_repeat": 0,
+          "nonempty_hindsight_correct": 6326,
+          "repeat_last_correct": 2,
+          "repeated_keys": 2,
+          "repeated_steps": 2
+        },
+        "previous_windows": {
+          "conflict_keys": 0,
+          "conflict_steps": 0,
+          "discordant_pairs": 0,
+          "hindsight_correct": 7259,
+          "keys": 7257,
+          "new_outcome_on_repeat": 0,
+          "nonempty_hindsight_correct": 6326,
+          "repeat_last_correct": 2,
+          "repeated_keys": 2,
+          "repeated_steps": 2
+        }
+      }
+    },
+    "protocol": {
+      "clicks": 2519,
+      "comparable_clicks": 2486,
+      "five_step_checks": 1500,
+      "receipts": 7602,
+      "reset_internal_edits": 0,
+      "reset_internal_windows": 12
+    },
+    "transfer_by_prefix": {
+      "new_action": {
+        "actions": 581,
+        "changed": 24338,
+        "full": 214,
+        "hits": 15484,
+        "missed": 8854,
+        "nonempty": 553,
+        "wrong": 1583
+      },
+      "new_binding": {
+        "actions": 874,
+        "changed": 4225,
+        "full": 129,
+        "hits": 1507,
+        "missed": 2718,
+        "nonempty": 281,
+        "wrong": 105
+      },
+      "new_screen": {
+        "actions": 5801,
+        "changed": 287139,
+        "full": 2961,
+        "hits": 224373,
+        "missed": 62766,
+        "nonempty": 5489,
+        "wrong": 32643
+      },
+      "one_outcome": {
+        "actions": 3,
+        "changed": 4,
+        "full": 3,
+        "hits": 4,
+        "missed": 0,
+        "nonempty": 3,
+        "wrong": 0
+      }
+    },
+    "witnesses": []
+  },
+  "second": {
+    "all": {
+      "actions": 7500,
+      "changed": 258194,
+      "empty_windows": 6365,
+      "nonempty": 6098,
+      "restored": 381,
+      "static": 1021,
+      "window_edits": 729206,
+      "windows": 20403
+    },
+    "boundaries": {
+      "anchor": 96,
+      "continuous": 6954,
+      "level_change": 1,
+      "terminal": 79,
+      "undo": 466
+    },
+    "capture_sha256": "1fb133eddcbdc83c9f886f08f75f98219cf7fea33d33adc78c2dd8ba8edac12a",
+    "comparable": {
+      "actions": 6954,
+      "changed": 239138,
+      "empty_windows": 5981,
+      "nonempty": 5752,
+      "restored": 381,
+      "static": 821,
+      "window_edits": 703601,
+      "windows": 19601
+    },
+    "context": {
+      "endpoint": {
+        "command": {
+          "conflict_keys": 60,
+          "conflict_steps": 127,
+          "discordant_pairs": 68,
+          "hindsight_correct": 6893,
+          "keys": 6184,
+          "new_outcome_on_repeat": 60,
+          "nonempty_hindsight_correct": 5727,
+          "repeat_last_correct": 706,
+          "repeated_keys": 320,
+          "repeated_steps": 770
+        },
+        "previous_command": {
+          "conflict_keys": 12,
+          "conflict_steps": 24,
+          "discordant_pairs": 12,
+          "hindsight_correct": 6942,
+          "keys": 6868,
+          "new_outcome_on_repeat": 12,
+          "nonempty_hindsight_correct": 5741,
+          "repeat_last_correct": 74,
+          "repeated_keys": 70,
+          "repeated_steps": 86
+        },
+        "previous_count": {
+          "conflict_keys": 1,
+          "conflict_steps": 2,
+          "discordant_pairs": 1,
+          "hindsight_correct": 6953,
+          "keys": 6342,
+          "new_outcome_on_repeat": 1,
+          "nonempty_hindsight_correct": 5751,
+          "repeat_last_correct": 611,
+          "repeated_keys": 179,
+          "repeated_steps": 612
+        },
+        "previous_count_and_binding": {
+          "conflict_keys": 1,
+          "conflict_steps": 2,
+          "discordant_pairs": 1,
+          "hindsight_correct": 6953,
+          "keys": 6849,
+          "new_outcome_on_repeat": 1,
+          "nonempty_hindsight_correct": 5751,
+          "repeat_last_correct": 104,
+          "repeated_keys": 86,
+          "repeated_steps": 105
+        },
+        "previous_endpoint": {
+          "conflict_keys": 0,
+          "conflict_steps": 0,
+          "discordant_pairs": 0,
+          "hindsight_correct": 6954,
+          "keys": 6885,
+          "new_outcome_on_repeat": 0,
+          "nonempty_hindsight_correct": 5752,
+          "repeat_last_correct": 69,
+          "repeated_keys": 53,
+          "repeated_steps": 69
+        },
+        "previous_windows": {
+          "conflict_keys": 0,
+          "conflict_steps": 0,
+          "discordant_pairs": 0,
+          "hindsight_correct": 6954,
+          "keys": 6885,
+          "new_outcome_on_repeat": 0,
+          "nonempty_hindsight_correct": 5752,
+          "repeat_last_correct": 69,
+          "repeated_keys": 53,
+          "repeated_steps": 69
+        }
+      },
+      "windows": {
+        "command": {
+          "conflict_keys": 62,
+          "conflict_steps": 131,
+          "discordant_pairs": 70,
+          "hindsight_correct": 6891,
+          "keys": 6184,
+          "new_outcome_on_repeat": 62,
+          "nonempty_hindsight_correct": 5725,
+          "repeat_last_correct": 704,
+          "repeated_keys": 320,
+          "repeated_steps": 770
+        },
+        "previous_command": {
+          "conflict_keys": 12,
+          "conflict_steps": 24,
+          "discordant_pairs": 12,
+          "hindsight_correct": 6942,
+          "keys": 6868,
+          "new_outcome_on_repeat": 12,
+          "nonempty_hindsight_correct": 5741,
+          "repeat_last_correct": 74,
+          "repeated_keys": 70,
+          "repeated_steps": 86
+        },
+        "previous_count": {
+          "conflict_keys": 1,
+          "conflict_steps": 2,
+          "discordant_pairs": 1,
+          "hindsight_correct": 6953,
+          "keys": 6342,
+          "new_outcome_on_repeat": 1,
+          "nonempty_hindsight_correct": 5751,
+          "repeat_last_correct": 611,
+          "repeated_keys": 179,
+          "repeated_steps": 612
+        },
+        "previous_count_and_binding": {
+          "conflict_keys": 1,
+          "conflict_steps": 2,
+          "discordant_pairs": 1,
+          "hindsight_correct": 6953,
+          "keys": 6849,
+          "new_outcome_on_repeat": 1,
+          "nonempty_hindsight_correct": 5751,
+          "repeat_last_correct": 104,
+          "repeated_keys": 86,
+          "repeated_steps": 105
+        },
+        "previous_endpoint": {
+          "conflict_keys": 0,
+          "conflict_steps": 0,
+          "discordant_pairs": 0,
+          "hindsight_correct": 6954,
+          "keys": 6885,
+          "new_outcome_on_repeat": 0,
+          "nonempty_hindsight_correct": 5752,
+          "repeat_last_correct": 69,
+          "repeated_keys": 53,
+          "repeated_steps": 69
+        },
+        "previous_windows": {
+          "conflict_keys": 0,
+          "conflict_steps": 0,
+          "discordant_pairs": 0,
+          "hindsight_correct": 6954,
+          "keys": 6885,
+          "new_outcome_on_repeat": 0,
+          "nonempty_hindsight_correct": 5752,
+          "repeat_last_correct": 69,
+          "repeated_keys": 53,
+          "repeated_steps": 69
+        }
+      }
+    },
+    "protocol": {
+      "clicks": 2647,
+      "comparable_clicks": 2620,
+      "five_step_checks": 1500,
+      "receipts": 7596,
+      "reset_internal_edits": 0,
+      "reset_internal_windows": 11
+    },
+    "transfer_by_prefix": {
+      "new_action": {
+        "actions": 943,
+        "changed": 42929,
+        "full": 462,
+        "hits": 36373,
+        "missed": 6556,
+        "nonempty": 881,
+        "wrong": 1081
+      },
+      "new_binding": {
+        "actions": 745,
+        "changed": 5156,
+        "full": 438,
+        "hits": 2952,
+        "missed": 2204,
+        "nonempty": 595,
+        "wrong": 277
+      },
+      "new_screen": {
+        "actions": 4496,
+        "changed": 183584,
+        "full": 2188,
+        "hits": 136576,
+        "missed": 47008,
+        "nonempty": 4015,
+        "wrong": 14171
+      },
+      "one_outcome": {
+        "actions": 763,
+        "changed": 7396,
+        "full": 236,
+        "hits": 7332,
+        "missed": 64,
+        "nonempty": 257,
+        "wrong": 73
+      },
+      "several_outcomes": {
+        "actions": 7,
+        "changed": 73,
+        "full": 1,
+        "hits": 8,
+        "missed": 65,
+        "nonempty": 4,
+        "wrong": 0
+      }
+    },
+    "witnesses": [
+      {
+        "capture": "bp35-0a0ad940",
+        "command": [
+          3,
+          -1,
+          -1
+        ],
+        "earlier": 47,
+        "label": "windows",
+        "later": 239,
+        "level": 0,
+        "previous_commands": [
+          null,
+          [
+            4,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          null,
+          47
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "cd82-fb555c5d",
+        "command": [
+          3,
+          -1,
+          -1
+        ],
+        "earlier": 91,
+        "label": "endpoint",
+        "later": 92,
+        "level": 0,
+        "previous_commands": [
+          [
+            5,
+            -1,
+            -1
+          ],
+          [
+            3,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          1,
+          0
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "cd82-fb555c5d",
+        "command": [
+          3,
+          -1,
+          -1
+        ],
+        "earlier": 144,
+        "label": "endpoint",
+        "later": 145,
+        "level": 0,
+        "previous_commands": [
+          [
+            5,
+            -1,
+            -1
+          ],
+          [
+            3,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          1,
+          0
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "cd82-fb555c5d",
+        "command": [
+          3,
+          -1,
+          -1
+        ],
+        "earlier": 91,
+        "label": "windows",
+        "later": 92,
+        "level": 0,
+        "previous_commands": [
+          [
+            5,
+            -1,
+            -1
+          ],
+          [
+            3,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          1,
+          0
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "cd82-fb555c5d",
+        "command": [
+          3,
+          -1,
+          -1
+        ],
+        "earlier": 144,
+        "label": "windows",
+        "later": 145,
+        "level": 0,
+        "previous_commands": [
+          [
+            5,
+            -1,
+            -1
+          ],
+          [
+            3,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          1,
+          0
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "cn04-65d47d14",
+        "command": [
+          3,
+          -1,
+          -1
+        ],
+        "earlier": 69,
+        "label": "endpoint",
+        "later": 73,
+        "level": 0,
+        "previous_commands": [
+          [
+            2,
+            -1,
+            -1
+          ],
+          [
+            2,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          145,
+          144
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "cn04-65d47d14",
+        "command": [
+          1,
+          -1,
+          -1
+        ],
+        "earlier": 79,
+        "label": "endpoint",
+        "later": 83,
+        "level": 0,
+        "previous_commands": [
+          [
+            6,
+            14,
+            11
+          ],
+          [
+            4,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          1,
+          198
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "cn04-65d47d14",
+        "command": [
+          4,
+          -1,
+          -1
+        ],
+        "earlier": 93,
+        "label": "endpoint",
+        "later": 97,
+        "level": 0,
+        "previous_commands": [
+          [
+            3,
+            -1,
+            -1
+          ],
+          [
+            3,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          199,
+          198
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "cn04-65d47d14",
+        "command": [
+          6,
+          38,
+          0
+        ],
+        "earlier": 142,
+        "label": "endpoint",
+        "later": 143,
+        "level": 0,
+        "previous_commands": [
+          [
+            5,
+            -1,
+            -1
+          ],
+          [
+            6,
+            38,
+            0
+          ]
+        ],
+        "previous_counts": [
+          198,
+          0
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "cn04-65d47d14",
+        "command": [
+          3,
+          -1,
+          -1
+        ],
+        "earlier": 69,
+        "label": "windows",
+        "later": 73,
+        "level": 0,
+        "previous_commands": [
+          [
+            2,
+            -1,
+            -1
+          ],
+          [
+            2,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          145,
+          144
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "cn04-65d47d14",
+        "command": [
+          1,
+          -1,
+          -1
+        ],
+        "earlier": 79,
+        "label": "windows",
+        "later": 83,
+        "level": 0,
+        "previous_commands": [
+          [
+            6,
+            14,
+            11
+          ],
+          [
+            4,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          1,
+          198
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "cn04-65d47d14",
+        "command": [
+          4,
+          -1,
+          -1
+        ],
+        "earlier": 93,
+        "label": "windows",
+        "later": 97,
+        "level": 0,
+        "previous_commands": [
+          [
+            3,
+            -1,
+            -1
+          ],
+          [
+            3,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          199,
+          198
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "cn04-65d47d14",
+        "command": [
+          6,
+          38,
+          0
+        ],
+        "earlier": 142,
+        "label": "windows",
+        "later": 143,
+        "level": 0,
+        "previous_commands": [
+          [
+            5,
+            -1,
+            -1
+          ],
+          [
+            6,
+            38,
+            0
+          ]
+        ],
+        "previous_counts": [
+          198,
+          0
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "dc22-4c9bff3e",
+        "command": [
+          4,
+          -1,
+          -1
+        ],
+        "earlier": 36,
+        "label": "endpoint",
+        "later": 165,
+        "level": 0,
+        "previous_commands": [
+          [
+            3,
+            -1,
+            -1
+          ],
+          [
+            3,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          9,
+          8
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "dc22-4c9bff3e",
+        "command": [
+          4,
+          -1,
+          -1
+        ],
+        "earlier": 76,
+        "label": "endpoint",
+        "later": 205,
+        "level": 0,
+        "previous_commands": [
+          [
+            3,
+            -1,
+            -1
+          ],
+          [
+            3,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          9,
+          8
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "dc22-4c9bff3e",
+        "command": [
+          3,
+          -1,
+          -1
+        ],
+        "earlier": 81,
+        "label": "endpoint",
+        "later": 208,
+        "level": 0,
+        "previous_commands": [
+          [
+            6,
+            18,
+            30
+          ],
+          [
+            1,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          0,
+          9
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "dc22-4c9bff3e",
+        "command": [
+          3,
+          -1,
+          -1
+        ],
+        "earlier": 85,
+        "label": "endpoint",
+        "later": 212,
+        "level": 0,
+        "previous_commands": [
+          [
+            2,
+            -1,
+            -1
+          ],
+          [
+            1,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          8,
+          9
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "dc22-4c9bff3e",
+        "command": [
+          4,
+          -1,
+          -1
+        ],
+        "earlier": 98,
+        "label": "endpoint",
+        "later": 227,
+        "level": 0,
+        "previous_commands": [
+          [
+            3,
+            -1,
+            -1
+          ],
+          [
+            3,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          9,
+          8
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "dc22-4c9bff3e",
+        "command": [
+          4,
+          -1,
+          -1
+        ],
+        "earlier": 102,
+        "label": "endpoint",
+        "later": 231,
+        "level": 0,
+        "previous_commands": [
+          [
+            3,
+            -1,
+            -1
+          ],
+          [
+            3,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          9,
+          8
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "dc22-4c9bff3e",
+        "command": [
+          2,
+          -1,
+          -1
+        ],
+        "earlier": 30,
+        "label": "endpoint",
+        "later": 287,
+        "level": 0,
+        "previous_commands": [
+          [
+            1,
+            -1,
+            -1
+          ],
+          [
+            1,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          9,
+          0
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "dc22-4c9bff3e",
+        "command": [
+          4,
+          -1,
+          -1
+        ],
+        "earlier": 36,
+        "label": "windows",
+        "later": 165,
+        "level": 0,
+        "previous_commands": [
+          [
+            3,
+            -1,
+            -1
+          ],
+          [
+            3,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          9,
+          8
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "dc22-4c9bff3e",
+        "command": [
+          4,
+          -1,
+          -1
+        ],
+        "earlier": 76,
+        "label": "windows",
+        "later": 205,
+        "level": 0,
+        "previous_commands": [
+          [
+            3,
+            -1,
+            -1
+          ],
+          [
+            3,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          9,
+          8
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "dc22-4c9bff3e",
+        "command": [
+          3,
+          -1,
+          -1
+        ],
+        "earlier": 81,
+        "label": "windows",
+        "later": 208,
+        "level": 0,
+        "previous_commands": [
+          [
+            6,
+            18,
+            30
+          ],
+          [
+            1,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          0,
+          9
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "dc22-4c9bff3e",
+        "command": [
+          3,
+          -1,
+          -1
+        ],
+        "earlier": 85,
+        "label": "windows",
+        "later": 212,
+        "level": 0,
+        "previous_commands": [
+          [
+            2,
+            -1,
+            -1
+          ],
+          [
+            1,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          8,
+          9
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "dc22-4c9bff3e",
+        "command": [
+          4,
+          -1,
+          -1
+        ],
+        "earlier": 98,
+        "label": "windows",
+        "later": 227,
+        "level": 0,
+        "previous_commands": [
+          [
+            3,
+            -1,
+            -1
+          ],
+          [
+            3,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          9,
+          8
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "dc22-4c9bff3e",
+        "command": [
+          4,
+          -1,
+          -1
+        ],
+        "earlier": 102,
+        "label": "windows",
+        "later": 231,
+        "level": 0,
+        "previous_commands": [
+          [
+            3,
+            -1,
+            -1
+          ],
+          [
+            3,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          9,
+          8
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "dc22-4c9bff3e",
+        "command": [
+          2,
+          -1,
+          -1
+        ],
+        "earlier": 30,
+        "label": "windows",
+        "later": 287,
+        "level": 0,
+        "previous_commands": [
+          [
+            1,
+            -1,
+            -1
+          ],
+          [
+            1,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          9,
+          0
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "g50t-5849a774",
+        "command": [
+          3,
+          -1,
+          -1
+        ],
+        "earlier": 35,
+        "label": "endpoint",
+        "later": 36,
+        "level": 0,
+        "previous_commands": [
+          [
+            2,
+            -1,
+            -1
+          ],
+          [
+            3,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          49,
+          0
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "g50t-5849a774",
+        "command": [
+          3,
+          -1,
+          -1
+        ],
+        "earlier": 89,
+        "label": "endpoint",
+        "later": 90,
+        "level": 0,
+        "previous_commands": [
+          [
+            2,
+            -1,
+            -1
+          ],
+          [
+            3,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          49,
+          0
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "g50t-5849a774",
+        "command": [
+          3,
+          -1,
+          -1
+        ],
+        "earlier": 97,
+        "label": "endpoint",
+        "later": 98,
+        "level": 0,
+        "previous_commands": [
+          [
+            1,
+            -1,
+            -1
+          ],
+          [
+            3,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          49,
+          0
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "g50t-5849a774",
+        "command": [
+          3,
+          -1,
+          -1
+        ],
+        "earlier": 109,
+        "label": "endpoint",
+        "later": 110,
+        "level": 0,
+        "previous_commands": [
+          [
+            2,
+            -1,
+            -1
+          ],
+          [
+            3,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          49,
+          0
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "g50t-5849a774",
+        "command": [
+          3,
+          -1,
+          -1
+        ],
+        "earlier": 119,
+        "label": "endpoint",
+        "later": 120,
+        "level": 0,
+        "previous_commands": [
+          [
+            2,
+            -1,
+            -1
+          ],
+          [
+            3,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          49,
+          0
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "g50t-5849a774",
+        "command": [
+          1,
+          -1,
+          -1
+        ],
+        "earlier": 1,
+        "label": "endpoint",
+        "later": 132,
+        "level": 0,
+        "previous_commands": [
+          null,
+          [
+            3,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          null,
+          0
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "g50t-5849a774",
+        "command": [
+          2,
+          -1,
+          -1
+        ],
+        "earlier": 34,
+        "label": "endpoint",
+        "later": 163,
+        "level": 0,
+        "previous_commands": [
+          [
+            5,
+            -1,
+            -1
+          ],
+          [
+            1,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          71,
+          1
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "g50t-5849a774",
+        "command": [
+          3,
+          -1,
+          -1
+        ],
+        "earlier": 42,
+        "label": "endpoint",
+        "later": 171,
+        "level": 0,
+        "previous_commands": [
+          [
+            5,
+            -1,
+            -1
+          ],
+          [
+            3,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          0,
+          73
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "g50t-5849a774",
+        "command": [
+          5,
+          -1,
+          -1
+        ],
+        "earlier": 69,
+        "label": "endpoint",
+        "later": 199,
+        "level": 0,
+        "previous_commands": [
+          [
+            5,
+            -1,
+            -1
+          ],
+          [
+            1,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          96,
+          49
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "g50t-5849a774",
+        "command": [
+          1,
+          -1,
+          -1
+        ],
+        "earlier": 215,
+        "label": "endpoint",
+        "later": 216,
+        "level": 0,
+        "previous_commands": [
+          [
+            3,
+            -1,
+            -1
+          ],
+          [
+            1,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          1,
+          0
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "g50t-5849a774",
+        "command": [
+          2,
+          -1,
+          -1
+        ],
+        "earlier": 88,
+        "label": "endpoint",
+        "later": 217,
+        "level": 0,
+        "previous_commands": [
+          [
+            5,
+            -1,
+            -1
+          ],
+          [
+            1,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          71,
+          1
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "g50t-5849a774",
+        "command": [
+          4,
+          -1,
+          -1
+        ],
+        "earlier": 102,
+        "label": "endpoint",
+        "later": 231,
+        "level": 0,
+        "previous_commands": [
+          [
+            1,
+            -1,
+            -1
+          ],
+          [
+            5,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          48,
+          72
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "g50t-5849a774",
+        "command": [
+          1,
+          -1,
+          -1
+        ],
+        "earlier": 235,
+        "label": "endpoint",
+        "later": 236,
+        "level": 0,
+        "previous_commands": [
+          [
+            1,
+            -1,
+            -1
+          ],
+          [
+            1,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          49,
+          0
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "g50t-5849a774",
+        "command": [
+          2,
+          -1,
+          -1
+        ],
+        "earlier": 118,
+        "label": "endpoint",
+        "later": 247,
+        "level": 0,
+        "previous_commands": [
+          [
+            5,
+            -1,
+            -1
+          ],
+          [
+            3,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          71,
+          49
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "g50t-5849a774",
+        "command": [
+          1,
+          -1,
+          -1
+        ],
+        "earlier": 249,
+        "label": "endpoint",
+        "later": 250,
+        "level": 0,
+        "previous_commands": [
+          [
+            5,
+            -1,
+            -1
+          ],
+          [
+            1,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          72,
+          0
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "g50t-5849a774",
+        "command": [
+          3,
+          -1,
+          -1
+        ],
+        "earlier": 134,
+        "label": "endpoint",
+        "later": 263,
+        "level": 0,
+        "previous_commands": [
+          [
+            5,
+            -1,
+            -1
+          ],
+          [
+            1,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          0,
+          1
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "g50t-5849a774",
+        "command": [
+          4,
+          -1,
+          -1
+        ],
+        "earlier": 285,
+        "label": "endpoint",
+        "later": 286,
+        "level": 0,
+        "previous_commands": [
+          [
+            3,
+            -1,
+            -1
+          ],
+          [
+            4,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          1,
+          0
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "g50t-5849a774",
+        "command": [
+          1,
+          -1,
+          -1
+        ],
+        "earlier": 162,
+        "label": "endpoint",
+        "later": 291,
+        "level": 0,
+        "previous_commands": [
+          [
+            5,
+            -1,
+            -1
+          ],
+          [
+            1,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          0,
+          1
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "g50t-5849a774",
+        "command": [
+          5,
+          -1,
+          -1
+        ],
+        "earlier": 161,
+        "label": "endpoint",
+        "later": 292,
+        "level": 0,
+        "previous_commands": [
+          [
+            5,
+            -1,
+            -1
+          ],
+          [
+            1,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          72,
+          0
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "g50t-5849a774",
+        "command": [
+          2,
+          -1,
+          -1
+        ],
+        "earlier": 295,
+        "label": "endpoint",
+        "later": 296,
+        "level": 0,
+        "previous_commands": [
+          [
+            4,
+            -1,
+            -1
+          ],
+          [
+            2,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          49,
+          0
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "g50t-5849a774",
+        "command": [
+          3,
+          -1,
+          -1
+        ],
+        "earlier": 35,
+        "label": "windows",
+        "later": 36,
+        "level": 0,
+        "previous_commands": [
+          [
+            2,
+            -1,
+            -1
+          ],
+          [
+            3,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          49,
+          0
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "g50t-5849a774",
+        "command": [
+          3,
+          -1,
+          -1
+        ],
+        "earlier": 89,
+        "label": "windows",
+        "later": 90,
+        "level": 0,
+        "previous_commands": [
+          [
+            2,
+            -1,
+            -1
+          ],
+          [
+            3,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          49,
+          0
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "g50t-5849a774",
+        "command": [
+          3,
+          -1,
+          -1
+        ],
+        "earlier": 97,
+        "label": "windows",
+        "later": 98,
+        "level": 0,
+        "previous_commands": [
+          [
+            1,
+            -1,
+            -1
+          ],
+          [
+            3,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          49,
+          0
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "g50t-5849a774",
+        "command": [
+          3,
+          -1,
+          -1
+        ],
+        "earlier": 109,
+        "label": "windows",
+        "later": 110,
+        "level": 0,
+        "previous_commands": [
+          [
+            2,
+            -1,
+            -1
+          ],
+          [
+            3,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          49,
+          0
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "g50t-5849a774",
+        "command": [
+          3,
+          -1,
+          -1
+        ],
+        "earlier": 119,
+        "label": "windows",
+        "later": 120,
+        "level": 0,
+        "previous_commands": [
+          [
+            2,
+            -1,
+            -1
+          ],
+          [
+            3,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          49,
+          0
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "g50t-5849a774",
+        "command": [
+          1,
+          -1,
+          -1
+        ],
+        "earlier": 1,
+        "label": "windows",
+        "later": 132,
+        "level": 0,
+        "previous_commands": [
+          null,
+          [
+            3,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          null,
+          0
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "g50t-5849a774",
+        "command": [
+          2,
+          -1,
+          -1
+        ],
+        "earlier": 34,
+        "label": "windows",
+        "later": 163,
+        "level": 0,
+        "previous_commands": [
+          [
+            5,
+            -1,
+            -1
+          ],
+          [
+            1,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          71,
+          1
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "g50t-5849a774",
+        "command": [
+          3,
+          -1,
+          -1
+        ],
+        "earlier": 42,
+        "label": "windows",
+        "later": 171,
+        "level": 0,
+        "previous_commands": [
+          [
+            5,
+            -1,
+            -1
+          ],
+          [
+            3,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          0,
+          73
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "g50t-5849a774",
+        "command": [
+          5,
+          -1,
+          -1
+        ],
+        "earlier": 69,
+        "label": "windows",
+        "later": 199,
+        "level": 0,
+        "previous_commands": [
+          [
+            5,
+            -1,
+            -1
+          ],
+          [
+            1,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          96,
+          49
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "g50t-5849a774",
+        "command": [
+          1,
+          -1,
+          -1
+        ],
+        "earlier": 215,
+        "label": "windows",
+        "later": 216,
+        "level": 0,
+        "previous_commands": [
+          [
+            3,
+            -1,
+            -1
+          ],
+          [
+            1,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          1,
+          0
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "g50t-5849a774",
+        "command": [
+          2,
+          -1,
+          -1
+        ],
+        "earlier": 88,
+        "label": "windows",
+        "later": 217,
+        "level": 0,
+        "previous_commands": [
+          [
+            5,
+            -1,
+            -1
+          ],
+          [
+            1,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          71,
+          1
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "g50t-5849a774",
+        "command": [
+          4,
+          -1,
+          -1
+        ],
+        "earlier": 102,
+        "label": "windows",
+        "later": 231,
+        "level": 0,
+        "previous_commands": [
+          [
+            1,
+            -1,
+            -1
+          ],
+          [
+            5,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          48,
+          72
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "g50t-5849a774",
+        "command": [
+          1,
+          -1,
+          -1
+        ],
+        "earlier": 235,
+        "label": "windows",
+        "later": 236,
+        "level": 0,
+        "previous_commands": [
+          [
+            1,
+            -1,
+            -1
+          ],
+          [
+            1,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          49,
+          0
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "g50t-5849a774",
+        "command": [
+          2,
+          -1,
+          -1
+        ],
+        "earlier": 118,
+        "label": "windows",
+        "later": 247,
+        "level": 0,
+        "previous_commands": [
+          [
+            5,
+            -1,
+            -1
+          ],
+          [
+            3,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          71,
+          49
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "g50t-5849a774",
+        "command": [
+          1,
+          -1,
+          -1
+        ],
+        "earlier": 249,
+        "label": "windows",
+        "later": 250,
+        "level": 0,
+        "previous_commands": [
+          [
+            5,
+            -1,
+            -1
+          ],
+          [
+            1,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          72,
+          0
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "g50t-5849a774",
+        "command": [
+          3,
+          -1,
+          -1
+        ],
+        "earlier": 134,
+        "label": "windows",
+        "later": 263,
+        "level": 0,
+        "previous_commands": [
+          [
+            5,
+            -1,
+            -1
+          ],
+          [
+            1,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          0,
+          1
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "g50t-5849a774",
+        "command": [
+          4,
+          -1,
+          -1
+        ],
+        "earlier": 285,
+        "label": "windows",
+        "later": 286,
+        "level": 0,
+        "previous_commands": [
+          [
+            3,
+            -1,
+            -1
+          ],
+          [
+            4,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          1,
+          0
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "g50t-5849a774",
+        "command": [
+          1,
+          -1,
+          -1
+        ],
+        "earlier": 162,
+        "label": "windows",
+        "later": 291,
+        "level": 0,
+        "previous_commands": [
+          [
+            5,
+            -1,
+            -1
+          ],
+          [
+            1,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          0,
+          1
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "g50t-5849a774",
+        "command": [
+          5,
+          -1,
+          -1
+        ],
+        "earlier": 161,
+        "label": "windows",
+        "later": 292,
+        "level": 0,
+        "previous_commands": [
+          [
+            5,
+            -1,
+            -1
+          ],
+          [
+            1,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          72,
+          0
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "g50t-5849a774",
+        "command": [
+          2,
+          -1,
+          -1
+        ],
+        "earlier": 295,
+        "label": "windows",
+        "later": 296,
+        "level": 0,
+        "previous_commands": [
+          [
+            4,
+            -1,
+            -1
+          ],
+          [
+            2,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          49,
+          0
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "g50t-5849a774",
+        "command": [
+          5,
+          -1,
+          -1
+        ],
+        "earlier": 40,
+        "label": "windows",
+        "later": 300,
+        "level": 0,
+        "previous_commands": [
+          [
+            2,
+            -1,
+            -1
+          ],
+          [
+            3,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          0,
+          48
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "ka59-9f096b4a",
+        "command": [
+          6,
+          18,
+          30
+        ],
+        "earlier": 22,
+        "label": "endpoint",
+        "later": 121,
+        "level": 0,
+        "previous_commands": [
+          [
+            1,
+            -1,
+            -1
+          ],
+          [
+            2,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          0,
+          1
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "ka59-9f096b4a",
+        "command": [
+          4,
+          -1,
+          -1
+        ],
+        "earlier": 106,
+        "label": "endpoint",
+        "later": 205,
+        "level": 0,
+        "previous_commands": [
+          [
+            4,
+            -1,
+            -1
+          ],
+          [
+            6,
+            0,
+            63
+          ]
+        ],
+        "previous_counts": [
+          18,
+          1
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "ka59-9f096b4a",
+        "command": [
+          6,
+          18,
+          30
+        ],
+        "earlier": 22,
+        "label": "windows",
+        "later": 121,
+        "level": 0,
+        "previous_commands": [
+          [
+            1,
+            -1,
+            -1
+          ],
+          [
+            2,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          0,
+          1
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "ka59-9f096b4a",
+        "command": [
+          4,
+          -1,
+          -1
+        ],
+        "earlier": 106,
+        "label": "windows",
+        "later": 205,
+        "level": 0,
+        "previous_commands": [
+          [
+            4,
+            -1,
+            -1
+          ],
+          [
+            6,
+            0,
+            63
+          ]
+        ],
+        "previous_counts": [
+          18,
+          1
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "m0r0-dadda488",
+        "command": [
+          5,
+          -1,
+          -1
+        ],
+        "earlier": 38,
+        "label": "endpoint",
+        "later": 39,
+        "level": 0,
+        "previous_commands": [
+          [
+            4,
+            -1,
+            -1
+          ],
+          [
+            5,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          102,
+          0
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "m0r0-dadda488",
+        "command": [
+          5,
+          -1,
+          -1
+        ],
+        "earlier": 168,
+        "label": "endpoint",
+        "later": 169,
+        "level": 0,
+        "previous_commands": [
+          [
+            3,
+            -1,
+            -1
+          ],
+          [
+            5,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          102,
+          0
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "m0r0-dadda488",
+        "command": [
+          5,
+          -1,
+          -1
+        ],
+        "earlier": 63,
+        "label": "endpoint",
+        "later": 212,
+        "level": 0,
+        "previous_commands": [
+          [
+            3,
+            -1,
+            -1
+          ],
+          [
+            1,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          100,
+          102
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "m0r0-dadda488",
+        "command": [
+          5,
+          -1,
+          -1
+        ],
+        "earlier": 38,
+        "label": "windows",
+        "later": 39,
+        "level": 0,
+        "previous_commands": [
+          [
+            4,
+            -1,
+            -1
+          ],
+          [
+            5,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          102,
+          0
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "m0r0-dadda488",
+        "command": [
+          5,
+          -1,
+          -1
+        ],
+        "earlier": 168,
+        "label": "windows",
+        "later": 169,
+        "level": 0,
+        "previous_commands": [
+          [
+            3,
+            -1,
+            -1
+          ],
+          [
+            5,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          102,
+          0
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "m0r0-dadda488",
+        "command": [
+          5,
+          -1,
+          -1
+        ],
+        "earlier": 63,
+        "label": "windows",
+        "later": 212,
+        "level": 0,
+        "previous_commands": [
+          [
+            3,
+            -1,
+            -1
+          ],
+          [
+            1,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          100,
+          102
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "sc25-f9b21a2f",
+        "command": [
+          2,
+          -1,
+          -1
+        ],
+        "earlier": 2,
+        "label": "endpoint",
+        "later": 66,
+        "level": 0,
+        "previous_commands": [
+          [
+            1,
+            -1,
+            -1
+          ],
+          null
+        ],
+        "previous_counts": [
+          0,
+          null
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "sc25-f9b21a2f",
+        "command": [
+          3,
+          -1,
+          -1
+        ],
+        "earlier": 131,
+        "label": "endpoint",
+        "later": 133,
+        "level": 0,
+        "previous_commands": [
+          null,
+          [
+            6,
+            11,
+            50
+          ]
+        ],
+        "previous_counts": [
+          null,
+          0
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "sc25-f9b21a2f",
+        "command": [
+          2,
+          -1,
+          -1
+        ],
+        "earlier": 13,
+        "label": "endpoint",
+        "later": 143,
+        "level": 0,
+        "previous_commands": [
+          [
+            4,
+            -1,
+            -1
+          ],
+          [
+            4,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          8,
+          36
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "sc25-f9b21a2f",
+        "command": [
+          4,
+          -1,
+          -1
+        ],
+        "earlier": 68,
+        "label": "endpoint",
+        "later": 196,
+        "level": 0,
+        "previous_commands": [
+          [
+            6,
+            12,
+            54
+          ],
+          null
+        ],
+        "previous_counts": [
+          0,
+          null
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "sc25-f9b21a2f",
+        "command": [
+          1,
+          -1,
+          -1
+        ],
+        "earlier": 16,
+        "label": "endpoint",
+        "later": 213,
+        "level": 0,
+        "previous_commands": [
+          [
+            3,
+            -1,
+            -1
+          ],
+          [
+            3,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          36,
+          32
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "sc25-f9b21a2f",
+        "command": [
+          1,
+          -1,
+          -1
+        ],
+        "earlier": 100,
+        "label": "endpoint",
+        "later": 229,
+        "level": 0,
+        "previous_commands": [
+          [
+            2,
+            -1,
+            -1
+          ],
+          [
+            2,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          8,
+          20
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "sc25-f9b21a2f",
+        "command": [
+          2,
+          -1,
+          -1
+        ],
+        "earlier": 2,
+        "label": "windows",
+        "later": 66,
+        "level": 0,
+        "previous_commands": [
+          [
+            1,
+            -1,
+            -1
+          ],
+          null
+        ],
+        "previous_counts": [
+          0,
+          null
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "sc25-f9b21a2f",
+        "command": [
+          3,
+          -1,
+          -1
+        ],
+        "earlier": 131,
+        "label": "windows",
+        "later": 133,
+        "level": 0,
+        "previous_commands": [
+          null,
+          [
+            6,
+            11,
+            50
+          ]
+        ],
+        "previous_counts": [
+          null,
+          0
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "sc25-f9b21a2f",
+        "command": [
+          2,
+          -1,
+          -1
+        ],
+        "earlier": 13,
+        "label": "windows",
+        "later": 143,
+        "level": 0,
+        "previous_commands": [
+          [
+            4,
+            -1,
+            -1
+          ],
+          [
+            4,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          8,
+          36
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "sc25-f9b21a2f",
+        "command": [
+          4,
+          -1,
+          -1
+        ],
+        "earlier": 68,
+        "label": "windows",
+        "later": 196,
+        "level": 0,
+        "previous_commands": [
+          [
+            6,
+            12,
+            54
+          ],
+          null
+        ],
+        "previous_counts": [
+          0,
+          null
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "sc25-f9b21a2f",
+        "command": [
+          1,
+          -1,
+          -1
+        ],
+        "earlier": 16,
+        "label": "windows",
+        "later": 213,
+        "level": 0,
+        "previous_commands": [
+          [
+            3,
+            -1,
+            -1
+          ],
+          [
+            3,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          36,
+          32
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "sc25-f9b21a2f",
+        "command": [
+          1,
+          -1,
+          -1
+        ],
+        "earlier": 100,
+        "label": "windows",
+        "later": 229,
+        "level": 0,
+        "previous_commands": [
+          [
+            2,
+            -1,
+            -1
+          ],
+          [
+            2,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          8,
+          20
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "sk48-41055498",
+        "command": [
+          4,
+          -1,
+          -1
+        ],
+        "earlier": 107,
+        "label": "endpoint",
+        "later": 112,
+        "level": 0,
+        "previous_commands": [
+          [
+            1,
+            -1,
+            -1
+          ],
+          null
+        ],
+        "previous_counts": [
+          73,
+          null
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "sk48-41055498",
+        "command": [
+          2,
+          -1,
+          -1
+        ],
+        "earlier": 155,
+        "label": "endpoint",
+        "later": 158,
+        "level": 0,
+        "previous_commands": [
+          [
+            3,
+            -1,
+            -1
+          ],
+          [
+            6,
+            39,
+            57
+          ]
+        ],
+        "previous_counts": [
+          12,
+          0
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "sk48-41055498",
+        "command": [
+          2,
+          -1,
+          -1
+        ],
+        "earlier": 204,
+        "label": "endpoint",
+        "later": 207,
+        "level": 0,
+        "previous_commands": [
+          [
+            4,
+            -1,
+            -1
+          ],
+          [
+            1,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          13,
+          96
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "sk48-41055498",
+        "command": [
+          3,
+          -1,
+          -1
+        ],
+        "earlier": 3,
+        "label": "endpoint",
+        "later": 300,
+        "level": 0,
+        "previous_commands": [
+          [
+            2,
+            -1,
+            -1
+          ],
+          null
+        ],
+        "previous_counts": [
+          96,
+          null
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "sk48-41055498",
+        "command": [
+          4,
+          -1,
+          -1
+        ],
+        "earlier": 107,
+        "label": "windows",
+        "later": 112,
+        "level": 0,
+        "previous_commands": [
+          [
+            1,
+            -1,
+            -1
+          ],
+          null
+        ],
+        "previous_counts": [
+          73,
+          null
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "sk48-41055498",
+        "command": [
+          2,
+          -1,
+          -1
+        ],
+        "earlier": 155,
+        "label": "windows",
+        "later": 158,
+        "level": 0,
+        "previous_commands": [
+          [
+            3,
+            -1,
+            -1
+          ],
+          [
+            6,
+            39,
+            57
+          ]
+        ],
+        "previous_counts": [
+          12,
+          0
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "sk48-41055498",
+        "command": [
+          2,
+          -1,
+          -1
+        ],
+        "earlier": 204,
+        "label": "windows",
+        "later": 207,
+        "level": 0,
+        "previous_commands": [
+          [
+            4,
+            -1,
+            -1
+          ],
+          [
+            1,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          13,
+          96
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "sk48-41055498",
+        "command": [
+          3,
+          -1,
+          -1
+        ],
+        "earlier": 3,
+        "label": "windows",
+        "later": 300,
+        "level": 0,
+        "previous_commands": [
+          [
+            2,
+            -1,
+            -1
+          ],
+          null
+        ],
+        "previous_counts": [
+          96,
+          null
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "wa30-ee6fef47",
+        "command": [
+          5,
+          -1,
+          -1
+        ],
+        "earlier": 54,
+        "label": "endpoint",
+        "later": 55,
+        "level": 0,
+        "previous_commands": [
+          [
+            1,
+            -1,
+            -1
+          ],
+          [
+            5,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          32,
+          0
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "wa30-ee6fef47",
+        "command": [
+          5,
+          -1,
+          -1
+        ],
+        "earlier": 64,
+        "label": "endpoint",
+        "later": 65,
+        "level": 0,
+        "previous_commands": [
+          [
+            3,
+            -1,
+            -1
+          ],
+          [
+            5,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          32,
+          0
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "wa30-ee6fef47",
+        "command": [
+          5,
+          -1,
+          -1
+        ],
+        "earlier": 104,
+        "label": "endpoint",
+        "later": 105,
+        "level": 0,
+        "previous_commands": [
+          [
+            3,
+            -1,
+            -1
+          ],
+          [
+            5,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          32,
+          0
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "wa30-ee6fef47",
+        "command": [
+          5,
+          -1,
+          -1
+        ],
+        "earlier": 114,
+        "label": "endpoint",
+        "later": 115,
+        "level": 0,
+        "previous_commands": [
+          [
+            2,
+            -1,
+            -1
+          ],
+          [
+            5,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          32,
+          0
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "wa30-ee6fef47",
+        "command": [
+          5,
+          -1,
+          -1
+        ],
+        "earlier": 154,
+        "label": "endpoint",
+        "later": 155,
+        "level": 0,
+        "previous_commands": [
+          [
+            2,
+            -1,
+            -1
+          ],
+          [
+            5,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          32,
+          0
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "wa30-ee6fef47",
+        "command": [
+          5,
+          -1,
+          -1
+        ],
+        "earlier": 164,
+        "label": "endpoint",
+        "later": 165,
+        "level": 0,
+        "previous_commands": [
+          [
+            4,
+            -1,
+            -1
+          ],
+          [
+            5,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          32,
+          0
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "wa30-ee6fef47",
+        "command": [
+          1,
+          -1,
+          -1
+        ],
+        "earlier": 17,
+        "label": "endpoint",
+        "later": 218,
+        "level": 0,
+        "previous_commands": [
+          [
+            3,
+            -1,
+            -1
+          ],
+          [
+            3,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          32,
+          32
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "wa30-ee6fef47",
+        "command": [
+          5,
+          -1,
+          -1
+        ],
+        "earlier": 254,
+        "label": "endpoint",
+        "later": 255,
+        "level": 0,
+        "previous_commands": [
+          [
+            4,
+            -1,
+            -1
+          ],
+          [
+            5,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          32,
+          0
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "wa30-ee6fef47",
+        "command": [
+          5,
+          -1,
+          -1
+        ],
+        "earlier": 264,
+        "label": "endpoint",
+        "later": 265,
+        "level": 0,
+        "previous_commands": [
+          [
+            4,
+            -1,
+            -1
+          ],
+          [
+            5,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          32,
+          0
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "wa30-ee6fef47",
+        "command": [
+          4,
+          -1,
+          -1
+        ],
+        "earlier": 72,
+        "label": "endpoint",
+        "later": 274,
+        "level": 0,
+        "previous_commands": [
+          [
+            3,
+            -1,
+            -1
+          ],
+          [
+            5,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          33,
+          0
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "wa30-ee6fef47",
+        "command": [
+          5,
+          -1,
+          -1
+        ],
+        "earlier": 279,
+        "label": "endpoint",
+        "later": 280,
+        "level": 0,
+        "previous_commands": [
+          [
+            4,
+            -1,
+            -1
+          ],
+          [
+            5,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          32,
+          0
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "wa30-ee6fef47",
+        "command": [
+          5,
+          -1,
+          -1
+        ],
+        "earlier": 289,
+        "label": "endpoint",
+        "later": 290,
+        "level": 0,
+        "previous_commands": [
+          [
+            4,
+            -1,
+            -1
+          ],
+          [
+            5,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          32,
+          0
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "wa30-ee6fef47",
+        "command": [
+          5,
+          -1,
+          -1
+        ],
+        "earlier": 54,
+        "label": "windows",
+        "later": 55,
+        "level": 0,
+        "previous_commands": [
+          [
+            1,
+            -1,
+            -1
+          ],
+          [
+            5,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          32,
+          0
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "wa30-ee6fef47",
+        "command": [
+          5,
+          -1,
+          -1
+        ],
+        "earlier": 64,
+        "label": "windows",
+        "later": 65,
+        "level": 0,
+        "previous_commands": [
+          [
+            3,
+            -1,
+            -1
+          ],
+          [
+            5,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          32,
+          0
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "wa30-ee6fef47",
+        "command": [
+          5,
+          -1,
+          -1
+        ],
+        "earlier": 104,
+        "label": "windows",
+        "later": 105,
+        "level": 0,
+        "previous_commands": [
+          [
+            3,
+            -1,
+            -1
+          ],
+          [
+            5,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          32,
+          0
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "wa30-ee6fef47",
+        "command": [
+          5,
+          -1,
+          -1
+        ],
+        "earlier": 114,
+        "label": "windows",
+        "later": 115,
+        "level": 0,
+        "previous_commands": [
+          [
+            2,
+            -1,
+            -1
+          ],
+          [
+            5,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          32,
+          0
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "wa30-ee6fef47",
+        "command": [
+          5,
+          -1,
+          -1
+        ],
+        "earlier": 154,
+        "label": "windows",
+        "later": 155,
+        "level": 0,
+        "previous_commands": [
+          [
+            2,
+            -1,
+            -1
+          ],
+          [
+            5,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          32,
+          0
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "wa30-ee6fef47",
+        "command": [
+          5,
+          -1,
+          -1
+        ],
+        "earlier": 164,
+        "label": "windows",
+        "later": 165,
+        "level": 0,
+        "previous_commands": [
+          [
+            4,
+            -1,
+            -1
+          ],
+          [
+            5,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          32,
+          0
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "wa30-ee6fef47",
+        "command": [
+          1,
+          -1,
+          -1
+        ],
+        "earlier": 17,
+        "label": "windows",
+        "later": 218,
+        "level": 0,
+        "previous_commands": [
+          [
+            3,
+            -1,
+            -1
+          ],
+          [
+            3,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          32,
+          32
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "wa30-ee6fef47",
+        "command": [
+          5,
+          -1,
+          -1
+        ],
+        "earlier": 254,
+        "label": "windows",
+        "later": 255,
+        "level": 0,
+        "previous_commands": [
+          [
+            4,
+            -1,
+            -1
+          ],
+          [
+            5,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          32,
+          0
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "wa30-ee6fef47",
+        "command": [
+          5,
+          -1,
+          -1
+        ],
+        "earlier": 264,
+        "label": "windows",
+        "later": 265,
+        "level": 0,
+        "previous_commands": [
+          [
+            4,
+            -1,
+            -1
+          ],
+          [
+            5,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          32,
+          0
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "wa30-ee6fef47",
+        "command": [
+          4,
+          -1,
+          -1
+        ],
+        "earlier": 72,
+        "label": "windows",
+        "later": 274,
+        "level": 0,
+        "previous_commands": [
+          [
+            3,
+            -1,
+            -1
+          ],
+          [
+            5,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          33,
+          0
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "wa30-ee6fef47",
+        "command": [
+          5,
+          -1,
+          -1
+        ],
+        "earlier": 279,
+        "label": "windows",
+        "later": 280,
+        "level": 0,
+        "previous_commands": [
+          [
+            4,
+            -1,
+            -1
+          ],
+          [
+            5,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          32,
+          0
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "wa30-ee6fef47",
+        "command": [
+          5,
+          -1,
+          -1
+        ],
+        "earlier": 289,
+        "label": "windows",
+        "later": 290,
+        "level": 0,
+        "previous_commands": [
+          [
+            4,
+            -1,
+            -1
+          ],
+          [
+            5,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          32,
+          0
+        ],
+        "previous_windows_differ": true
+      }
+    ]
+  },
+  "third": {
+    "all": {
+      "actions": 7500,
+      "changed": 257033,
+      "empty_windows": 6282,
+      "nonempty": 6098,
+      "restored": 371,
+      "static": 1031,
+      "window_edits": 729555,
+      "windows": 20182
+    },
+    "boundaries": {
+      "anchor": 96,
+      "continuous": 6954,
+      "level_change": 1,
+      "terminal": 79,
+      "undo": 466
+    },
+    "capture_sha256": "33a6263c0d21d6b27eb53534bf580366126265b2315aee69ca114d468c23b919",
+    "comparable": {
+      "actions": 6954,
+      "changed": 237899,
+      "empty_windows": 5904,
+      "nonempty": 5753,
+      "restored": 371,
+      "static": 830,
+      "window_edits": 703932,
+      "windows": 19381
+    },
+    "context": {
+      "endpoint": {
+        "command": {
+          "conflict_keys": 67,
+          "conflict_steps": 138,
+          "discordant_pairs": 72,
+          "hindsight_correct": 6886,
+          "keys": 6198,
+          "new_outcome_on_repeat": 67,
+          "nonempty_hindsight_correct": 5713,
+          "repeat_last_correct": 687,
+          "repeated_keys": 303,
+          "repeated_steps": 756
+        },
+        "previous_command": {
+          "conflict_keys": 18,
+          "conflict_steps": 36,
+          "discordant_pairs": 18,
+          "hindsight_correct": 6936,
+          "keys": 6844,
+          "new_outcome_on_repeat": 18,
+          "nonempty_hindsight_correct": 5736,
+          "repeat_last_correct": 92,
+          "repeated_keys": 89,
+          "repeated_steps": 110
+        },
+        "previous_count": {
+          "conflict_keys": 1,
+          "conflict_steps": 2,
+          "discordant_pairs": 1,
+          "hindsight_correct": 6953,
+          "keys": 6355,
+          "new_outcome_on_repeat": 1,
+          "nonempty_hindsight_correct": 5752,
+          "repeat_last_correct": 598,
+          "repeated_keys": 165,
+          "repeated_steps": 599
+        },
+        "previous_count_and_binding": {
+          "conflict_keys": 0,
+          "conflict_steps": 0,
+          "discordant_pairs": 0,
+          "hindsight_correct": 6954,
+          "keys": 6856,
+          "new_outcome_on_repeat": 0,
+          "nonempty_hindsight_correct": 5753,
+          "repeat_last_correct": 98,
+          "repeated_keys": 77,
+          "repeated_steps": 98
+        },
+        "previous_endpoint": {
+          "conflict_keys": 0,
+          "conflict_steps": 0,
+          "discordant_pairs": 0,
+          "hindsight_correct": 6954,
+          "keys": 6876,
+          "new_outcome_on_repeat": 0,
+          "nonempty_hindsight_correct": 5753,
+          "repeat_last_correct": 78,
+          "repeated_keys": 60,
+          "repeated_steps": 78
+        },
+        "previous_windows": {
+          "conflict_keys": 0,
+          "conflict_steps": 0,
+          "discordant_pairs": 0,
+          "hindsight_correct": 6954,
+          "keys": 6876,
+          "new_outcome_on_repeat": 0,
+          "nonempty_hindsight_correct": 5753,
+          "repeat_last_correct": 78,
+          "repeated_keys": 60,
+          "repeated_steps": 78
+        }
+      },
+      "windows": {
+        "command": {
+          "conflict_keys": 69,
+          "conflict_steps": 142,
+          "discordant_pairs": 74,
+          "hindsight_correct": 6884,
+          "keys": 6198,
+          "new_outcome_on_repeat": 69,
+          "nonempty_hindsight_correct": 5711,
+          "repeat_last_correct": 685,
+          "repeated_keys": 303,
+          "repeated_steps": 756
+        },
+        "previous_command": {
+          "conflict_keys": 18,
+          "conflict_steps": 36,
+          "discordant_pairs": 18,
+          "hindsight_correct": 6936,
+          "keys": 6844,
+          "new_outcome_on_repeat": 18,
+          "nonempty_hindsight_correct": 5736,
+          "repeat_last_correct": 92,
+          "repeated_keys": 89,
+          "repeated_steps": 110
+        },
+        "previous_count": {
+          "conflict_keys": 1,
+          "conflict_steps": 2,
+          "discordant_pairs": 1,
+          "hindsight_correct": 6953,
+          "keys": 6355,
+          "new_outcome_on_repeat": 1,
+          "nonempty_hindsight_correct": 5752,
+          "repeat_last_correct": 598,
+          "repeated_keys": 165,
+          "repeated_steps": 599
+        },
+        "previous_count_and_binding": {
+          "conflict_keys": 0,
+          "conflict_steps": 0,
+          "discordant_pairs": 0,
+          "hindsight_correct": 6954,
+          "keys": 6856,
+          "new_outcome_on_repeat": 0,
+          "nonempty_hindsight_correct": 5753,
+          "repeat_last_correct": 98,
+          "repeated_keys": 77,
+          "repeated_steps": 98
+        },
+        "previous_endpoint": {
+          "conflict_keys": 0,
+          "conflict_steps": 0,
+          "discordant_pairs": 0,
+          "hindsight_correct": 6954,
+          "keys": 6876,
+          "new_outcome_on_repeat": 0,
+          "nonempty_hindsight_correct": 5753,
+          "repeat_last_correct": 78,
+          "repeated_keys": 60,
+          "repeated_steps": 78
+        },
+        "previous_windows": {
+          "conflict_keys": 0,
+          "conflict_steps": 0,
+          "discordant_pairs": 0,
+          "hindsight_correct": 6954,
+          "keys": 6876,
+          "new_outcome_on_repeat": 0,
+          "nonempty_hindsight_correct": 5753,
+          "repeat_last_correct": 78,
+          "repeated_keys": 60,
+          "repeated_steps": 78
+        }
+      }
+    },
+    "protocol": {
+      "clicks": 2647,
+      "comparable_clicks": 2620,
+      "five_step_checks": 1500,
+      "receipts": 7596,
+      "reset_internal_edits": 0,
+      "reset_internal_windows": 11
+    },
+    "transfer_by_prefix": {
+      "new_action": {
+        "actions": 901,
+        "changed": 39988,
+        "full": 406,
+        "hits": 33801,
+        "missed": 6187,
+        "nonempty": 818,
+        "wrong": 1452
+      },
+      "new_binding": {
+        "actions": 724,
+        "changed": 4865,
+        "full": 429,
+        "hits": 2939,
+        "missed": 1926,
+        "nonempty": 583,
+        "wrong": 276
+      },
+      "new_screen": {
+        "actions": 4573,
+        "changed": 186567,
+        "full": 2240,
+        "hits": 138690,
+        "missed": 47877,
+        "nonempty": 4094,
+        "wrong": 14756
+      },
+      "one_outcome": {
+        "actions": 753,
+        "changed": 6470,
+        "full": 230,
+        "hits": 6388,
+        "missed": 82,
+        "nonempty": 256,
+        "wrong": 90
+      },
+      "several_outcomes": {
+        "actions": 3,
+        "changed": 9,
+        "full": 0,
+        "hits": 0,
+        "missed": 9,
+        "nonempty": 2,
+        "wrong": 0
+      }
+    },
+    "witnesses": [
+      {
+        "capture": "bp35-0a0ad940",
+        "command": [
+          3,
+          -1,
+          -1
+        ],
+        "earlier": 47,
+        "label": "windows",
+        "later": 239,
+        "level": 0,
+        "previous_commands": [
+          null,
+          [
+            4,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          null,
+          47
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "cd82-fb555c5d",
+        "command": [
+          3,
+          -1,
+          -1
+        ],
+        "earlier": 180,
+        "label": "endpoint",
+        "later": 181,
+        "level": 0,
+        "previous_commands": [
+          [
+            5,
+            -1,
+            -1
+          ],
+          [
+            3,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          1,
+          0
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "cd82-fb555c5d",
+        "command": [
+          4,
+          -1,
+          -1
+        ],
+        "earlier": 35,
+        "label": "endpoint",
+        "later": 236,
+        "level": 0,
+        "previous_commands": [
+          [
+            2,
+            -1,
+            -1
+          ],
+          [
+            6,
+            25,
+            25
+          ]
+        ],
+        "previous_counts": [
+          201,
+          0
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "cd82-fb555c5d",
+        "command": [
+          3,
+          -1,
+          -1
+        ],
+        "earlier": 180,
+        "label": "windows",
+        "later": 181,
+        "level": 0,
+        "previous_commands": [
+          [
+            5,
+            -1,
+            -1
+          ],
+          [
+            3,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          1,
+          0
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "cd82-fb555c5d",
+        "command": [
+          4,
+          -1,
+          -1
+        ],
+        "earlier": 35,
+        "label": "windows",
+        "later": 236,
+        "level": 0,
+        "previous_commands": [
+          [
+            2,
+            -1,
+            -1
+          ],
+          [
+            6,
+            25,
+            25
+          ]
+        ],
+        "previous_counts": [
+          201,
+          0
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "cn04-65d47d14",
+        "command": [
+          3,
+          -1,
+          -1
+        ],
+        "earlier": 74,
+        "label": "endpoint",
+        "later": 78,
+        "level": 0,
+        "previous_commands": [
+          [
+            2,
+            -1,
+            -1
+          ],
+          [
+            2,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          199,
+          198
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "cn04-65d47d14",
+        "command": [
+          5,
+          -1,
+          -1
+        ],
+        "earlier": 82,
+        "label": "endpoint",
+        "later": 83,
+        "level": 0,
+        "previous_commands": [
+          [
+            6,
+            14,
+            11
+          ],
+          [
+            5,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          135,
+          0
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "cn04-65d47d14",
+        "command": [
+          1,
+          -1,
+          -1
+        ],
+        "earlier": 88,
+        "label": "endpoint",
+        "later": 92,
+        "level": 0,
+        "previous_commands": [
+          [
+            4,
+            -1,
+            -1
+          ],
+          [
+            4,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          145,
+          144
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "cn04-65d47d14",
+        "command": [
+          3,
+          -1,
+          -1
+        ],
+        "earlier": 74,
+        "label": "windows",
+        "later": 78,
+        "level": 0,
+        "previous_commands": [
+          [
+            2,
+            -1,
+            -1
+          ],
+          [
+            2,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          199,
+          198
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "cn04-65d47d14",
+        "command": [
+          5,
+          -1,
+          -1
+        ],
+        "earlier": 82,
+        "label": "windows",
+        "later": 83,
+        "level": 0,
+        "previous_commands": [
+          [
+            6,
+            14,
+            11
+          ],
+          [
+            5,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          135,
+          0
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "cn04-65d47d14",
+        "command": [
+          1,
+          -1,
+          -1
+        ],
+        "earlier": 88,
+        "label": "windows",
+        "later": 92,
+        "level": 0,
+        "previous_commands": [
+          [
+            4,
+            -1,
+            -1
+          ],
+          [
+            4,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          145,
+          144
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "dc22-4c9bff3e",
+        "command": [
+          4,
+          -1,
+          -1
+        ],
+        "earlier": 30,
+        "label": "endpoint",
+        "later": 159,
+        "level": 0,
+        "previous_commands": [
+          [
+            3,
+            -1,
+            -1
+          ],
+          [
+            2,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          9,
+          8
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "dc22-4c9bff3e",
+        "command": [
+          4,
+          -1,
+          -1
+        ],
+        "earlier": 68,
+        "label": "endpoint",
+        "later": 197,
+        "level": 0,
+        "previous_commands": [
+          [
+            3,
+            -1,
+            -1
+          ],
+          [
+            1,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          9,
+          8
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "dc22-4c9bff3e",
+        "command": [
+          2,
+          -1,
+          -1
+        ],
+        "earlier": 81,
+        "label": "endpoint",
+        "later": 208,
+        "level": 0,
+        "previous_commands": [
+          [
+            6,
+            24,
+            20
+          ],
+          [
+            4,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          0,
+          9
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "dc22-4c9bff3e",
+        "command": [
+          4,
+          -1,
+          -1
+        ],
+        "earlier": 12,
+        "label": "endpoint",
+        "later": 269,
+        "level": 0,
+        "previous_commands": [
+          [
+            1,
+            -1,
+            -1
+          ],
+          [
+            1,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          9,
+          8
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "dc22-4c9bff3e",
+        "command": [
+          1,
+          -1,
+          -1
+        ],
+        "earlier": 22,
+        "label": "endpoint",
+        "later": 279,
+        "level": 0,
+        "previous_commands": [
+          [
+            4,
+            -1,
+            -1
+          ],
+          [
+            2,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          9,
+          8
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "dc22-4c9bff3e",
+        "command": [
+          2,
+          -1,
+          -1
+        ],
+        "earlier": 170,
+        "label": "endpoint",
+        "later": 299,
+        "level": 0,
+        "previous_commands": [
+          [
+            4,
+            -1,
+            -1
+          ],
+          [
+            4,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          9,
+          8
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "dc22-4c9bff3e",
+        "command": [
+          1,
+          -1,
+          -1
+        ],
+        "earlier": 45,
+        "label": "endpoint",
+        "later": 300,
+        "level": 0,
+        "previous_commands": [
+          [
+            4,
+            -1,
+            -1
+          ],
+          [
+            2,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          8,
+          9
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "dc22-4c9bff3e",
+        "command": [
+          4,
+          -1,
+          -1
+        ],
+        "earlier": 30,
+        "label": "windows",
+        "later": 159,
+        "level": 0,
+        "previous_commands": [
+          [
+            3,
+            -1,
+            -1
+          ],
+          [
+            2,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          9,
+          8
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "dc22-4c9bff3e",
+        "command": [
+          4,
+          -1,
+          -1
+        ],
+        "earlier": 68,
+        "label": "windows",
+        "later": 197,
+        "level": 0,
+        "previous_commands": [
+          [
+            3,
+            -1,
+            -1
+          ],
+          [
+            1,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          9,
+          8
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "dc22-4c9bff3e",
+        "command": [
+          2,
+          -1,
+          -1
+        ],
+        "earlier": 81,
+        "label": "windows",
+        "later": 208,
+        "level": 0,
+        "previous_commands": [
+          [
+            6,
+            24,
+            20
+          ],
+          [
+            4,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          0,
+          9
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "dc22-4c9bff3e",
+        "command": [
+          4,
+          -1,
+          -1
+        ],
+        "earlier": 12,
+        "label": "windows",
+        "later": 269,
+        "level": 0,
+        "previous_commands": [
+          [
+            1,
+            -1,
+            -1
+          ],
+          [
+            1,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          9,
+          8
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "dc22-4c9bff3e",
+        "command": [
+          1,
+          -1,
+          -1
+        ],
+        "earlier": 22,
+        "label": "windows",
+        "later": 279,
+        "level": 0,
+        "previous_commands": [
+          [
+            4,
+            -1,
+            -1
+          ],
+          [
+            2,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          9,
+          8
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "dc22-4c9bff3e",
+        "command": [
+          2,
+          -1,
+          -1
+        ],
+        "earlier": 170,
+        "label": "windows",
+        "later": 299,
+        "level": 0,
+        "previous_commands": [
+          [
+            4,
+            -1,
+            -1
+          ],
+          [
+            4,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          9,
+          8
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "dc22-4c9bff3e",
+        "command": [
+          1,
+          -1,
+          -1
+        ],
+        "earlier": 45,
+        "label": "windows",
+        "later": 300,
+        "level": 0,
+        "previous_commands": [
+          [
+            4,
+            -1,
+            -1
+          ],
+          [
+            2,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          8,
+          9
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "g50t-5849a774",
+        "command": [
+          3,
+          -1,
+          -1
+        ],
+        "earlier": 35,
+        "label": "endpoint",
+        "later": 36,
+        "level": 0,
+        "previous_commands": [
+          [
+            2,
+            -1,
+            -1
+          ],
+          [
+            3,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          49,
+          0
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "g50t-5849a774",
+        "command": [
+          3,
+          -1,
+          -1
+        ],
+        "earlier": 75,
+        "label": "endpoint",
+        "later": 76,
+        "level": 0,
+        "previous_commands": [
+          [
+            5,
+            -1,
+            -1
+          ],
+          [
+            3,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          72,
+          0
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "g50t-5849a774",
+        "command": [
+          3,
+          -1,
+          -1
+        ],
+        "earlier": 99,
+        "label": "endpoint",
+        "later": 100,
+        "level": 0,
+        "previous_commands": [
+          [
+            5,
+            -1,
+            -1
+          ],
+          [
+            3,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          72,
+          0
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "g50t-5849a774",
+        "command": [
+          2,
+          -1,
+          -1
+        ],
+        "earlier": 125,
+        "label": "endpoint",
+        "later": 126,
+        "level": 0,
+        "previous_commands": [
+          [
+            4,
+            -1,
+            -1
+          ],
+          [
+            2,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          49,
+          0
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "g50t-5849a774",
+        "command": [
+          1,
+          -1,
+          -1
+        ],
+        "earlier": 1,
+        "label": "endpoint",
+        "later": 132,
+        "level": 0,
+        "previous_commands": [
+          null,
+          [
+            3,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          null,
+          0
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "g50t-5849a774",
+        "command": [
+          2,
+          -1,
+          -1
+        ],
+        "earlier": 8,
+        "label": "endpoint",
+        "later": 137,
+        "level": 0,
+        "previous_commands": [
+          [
+            3,
+            -1,
+            -1
+          ],
+          [
+            1,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          0,
+          1
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "g50t-5849a774",
+        "command": [
+          3,
+          -1,
+          -1
+        ],
+        "earlier": 155,
+        "label": "endpoint",
+        "later": 156,
+        "level": 0,
+        "previous_commands": [
+          [
+            4,
+            -1,
+            -1
+          ],
+          [
+            3,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          1,
+          0
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "g50t-5849a774",
+        "command": [
+          4,
+          -1,
+          -1
+        ],
+        "earlier": 30,
+        "label": "endpoint",
+        "later": 159,
+        "level": 0,
+        "previous_commands": [
+          [
+            5,
+            -1,
+            -1
+          ],
+          [
+            5,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          23,
+          24
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "g50t-5849a774",
+        "command": [
+          5,
+          -1,
+          -1
+        ],
+        "earlier": 41,
+        "label": "endpoint",
+        "later": 172,
+        "level": 0,
+        "previous_commands": [
+          [
+            5,
+            -1,
+            -1
+          ],
+          [
+            5,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          72,
+          71
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "g50t-5849a774",
+        "command": [
+          4,
+          -1,
+          -1
+        ],
+        "earlier": 55,
+        "label": "endpoint",
+        "later": 186,
+        "level": 0,
+        "previous_commands": [
+          [
+            1,
+            -1,
+            -1
+          ],
+          [
+            5,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          49,
+          0
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "g50t-5849a774",
+        "command": [
+          1,
+          -1,
+          -1
+        ],
+        "earlier": 201,
+        "label": "endpoint",
+        "later": 202,
+        "level": 0,
+        "previous_commands": [
+          [
+            5,
+            -1,
+            -1
+          ],
+          [
+            1,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          72,
+          0
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "g50t-5849a774",
+        "command": [
+          4,
+          -1,
+          -1
+        ],
+        "earlier": 93,
+        "label": "endpoint",
+        "later": 224,
+        "level": 0,
+        "previous_commands": [
+          [
+            1,
+            -1,
+            -1
+          ],
+          [
+            5,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          49,
+          95
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "g50t-5849a774",
+        "command": [
+          1,
+          -1,
+          -1
+        ],
+        "earlier": 227,
+        "label": "endpoint",
+        "later": 228,
+        "level": 0,
+        "previous_commands": [
+          [
+            5,
+            -1,
+            -1
+          ],
+          [
+            1,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          72,
+          0
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "g50t-5849a774",
+        "command": [
+          2,
+          -1,
+          -1
+        ],
+        "earlier": 113,
+        "label": "endpoint",
+        "later": 244,
+        "level": 0,
+        "previous_commands": [
+          [
+            3,
+            -1,
+            -1
+          ],
+          [
+            1,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          1,
+          0
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "g50t-5849a774",
+        "command": [
+          3,
+          -1,
+          -1
+        ],
+        "earlier": 245,
+        "label": "endpoint",
+        "later": 246,
+        "level": 0,
+        "previous_commands": [
+          [
+            2,
+            -1,
+            -1
+          ],
+          [
+            3,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          49,
+          0
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "g50t-5849a774",
+        "command": [
+          4,
+          -1,
+          -1
+        ],
+        "earlier": 119,
+        "label": "endpoint",
+        "later": 250,
+        "level": 0,
+        "previous_commands": [
+          [
+            1,
+            -1,
+            -1
+          ],
+          [
+            5,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          49,
+          71
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "g50t-5849a774",
+        "command": [
+          3,
+          -1,
+          -1
+        ],
+        "earlier": 255,
+        "label": "endpoint",
+        "later": 256,
+        "level": 0,
+        "previous_commands": [
+          [
+            1,
+            -1,
+            -1
+          ],
+          [
+            3,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          1,
+          0
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "g50t-5849a774",
+        "command": [
+          4,
+          -1,
+          -1
+        ],
+        "earlier": 127,
+        "label": "endpoint",
+        "later": 258,
+        "level": 0,
+        "previous_commands": [
+          [
+            2,
+            -1,
+            -1
+          ],
+          [
+            4,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          1,
+          48
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "g50t-5849a774",
+        "command": [
+          3,
+          -1,
+          -1
+        ],
+        "earlier": 133,
+        "label": "endpoint",
+        "later": 264,
+        "level": 0,
+        "previous_commands": [
+          [
+            1,
+            -1,
+            -1
+          ],
+          [
+            5,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          1,
+          0
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "g50t-5849a774",
+        "command": [
+          1,
+          -1,
+          -1
+        ],
+        "earlier": 275,
+        "label": "endpoint",
+        "later": 276,
+        "level": 0,
+        "previous_commands": [
+          [
+            5,
+            -1,
+            -1
+          ],
+          [
+            1,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          96,
+          0
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "g50t-5849a774",
+        "command": [
+          2,
+          -1,
+          -1
+        ],
+        "earlier": 34,
+        "label": "endpoint",
+        "later": 293,
+        "level": 0,
+        "previous_commands": [
+          [
+            5,
+            -1,
+            -1
+          ],
+          [
+            1,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          71,
+          1
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "g50t-5849a774",
+        "command": [
+          4,
+          -1,
+          -1
+        ],
+        "earlier": 295,
+        "label": "endpoint",
+        "later": 296,
+        "level": 0,
+        "previous_commands": [
+          [
+            3,
+            -1,
+            -1
+          ],
+          [
+            4,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          1,
+          0
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "g50t-5849a774",
+        "command": [
+          3,
+          -1,
+          -1
+        ],
+        "earlier": 35,
+        "label": "windows",
+        "later": 36,
+        "level": 0,
+        "previous_commands": [
+          [
+            2,
+            -1,
+            -1
+          ],
+          [
+            3,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          49,
+          0
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "g50t-5849a774",
+        "command": [
+          3,
+          -1,
+          -1
+        ],
+        "earlier": 75,
+        "label": "windows",
+        "later": 76,
+        "level": 0,
+        "previous_commands": [
+          [
+            5,
+            -1,
+            -1
+          ],
+          [
+            3,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          72,
+          0
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "g50t-5849a774",
+        "command": [
+          3,
+          -1,
+          -1
+        ],
+        "earlier": 99,
+        "label": "windows",
+        "later": 100,
+        "level": 0,
+        "previous_commands": [
+          [
+            5,
+            -1,
+            -1
+          ],
+          [
+            3,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          72,
+          0
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "g50t-5849a774",
+        "command": [
+          2,
+          -1,
+          -1
+        ],
+        "earlier": 125,
+        "label": "windows",
+        "later": 126,
+        "level": 0,
+        "previous_commands": [
+          [
+            4,
+            -1,
+            -1
+          ],
+          [
+            2,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          49,
+          0
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "g50t-5849a774",
+        "command": [
+          1,
+          -1,
+          -1
+        ],
+        "earlier": 1,
+        "label": "windows",
+        "later": 132,
+        "level": 0,
+        "previous_commands": [
+          null,
+          [
+            3,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          null,
+          0
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "g50t-5849a774",
+        "command": [
+          2,
+          -1,
+          -1
+        ],
+        "earlier": 8,
+        "label": "windows",
+        "later": 137,
+        "level": 0,
+        "previous_commands": [
+          [
+            3,
+            -1,
+            -1
+          ],
+          [
+            1,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          0,
+          1
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "g50t-5849a774",
+        "command": [
+          3,
+          -1,
+          -1
+        ],
+        "earlier": 155,
+        "label": "windows",
+        "later": 156,
+        "level": 0,
+        "previous_commands": [
+          [
+            4,
+            -1,
+            -1
+          ],
+          [
+            3,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          1,
+          0
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "g50t-5849a774",
+        "command": [
+          4,
+          -1,
+          -1
+        ],
+        "earlier": 30,
+        "label": "windows",
+        "later": 159,
+        "level": 0,
+        "previous_commands": [
+          [
+            5,
+            -1,
+            -1
+          ],
+          [
+            5,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          23,
+          24
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "g50t-5849a774",
+        "command": [
+          5,
+          -1,
+          -1
+        ],
+        "earlier": 41,
+        "label": "windows",
+        "later": 172,
+        "level": 0,
+        "previous_commands": [
+          [
+            5,
+            -1,
+            -1
+          ],
+          [
+            5,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          72,
+          71
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "g50t-5849a774",
+        "command": [
+          4,
+          -1,
+          -1
+        ],
+        "earlier": 55,
+        "label": "windows",
+        "later": 186,
+        "level": 0,
+        "previous_commands": [
+          [
+            1,
+            -1,
+            -1
+          ],
+          [
+            5,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          49,
+          0
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "g50t-5849a774",
+        "command": [
+          1,
+          -1,
+          -1
+        ],
+        "earlier": 201,
+        "label": "windows",
+        "later": 202,
+        "level": 0,
+        "previous_commands": [
+          [
+            5,
+            -1,
+            -1
+          ],
+          [
+            1,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          72,
+          0
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "g50t-5849a774",
+        "command": [
+          4,
+          -1,
+          -1
+        ],
+        "earlier": 93,
+        "label": "windows",
+        "later": 224,
+        "level": 0,
+        "previous_commands": [
+          [
+            1,
+            -1,
+            -1
+          ],
+          [
+            5,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          49,
+          95
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "g50t-5849a774",
+        "command": [
+          1,
+          -1,
+          -1
+        ],
+        "earlier": 227,
+        "label": "windows",
+        "later": 228,
+        "level": 0,
+        "previous_commands": [
+          [
+            5,
+            -1,
+            -1
+          ],
+          [
+            1,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          72,
+          0
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "g50t-5849a774",
+        "command": [
+          2,
+          -1,
+          -1
+        ],
+        "earlier": 113,
+        "label": "windows",
+        "later": 244,
+        "level": 0,
+        "previous_commands": [
+          [
+            3,
+            -1,
+            -1
+          ],
+          [
+            1,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          1,
+          0
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "g50t-5849a774",
+        "command": [
+          3,
+          -1,
+          -1
+        ],
+        "earlier": 245,
+        "label": "windows",
+        "later": 246,
+        "level": 0,
+        "previous_commands": [
+          [
+            2,
+            -1,
+            -1
+          ],
+          [
+            3,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          49,
+          0
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "g50t-5849a774",
+        "command": [
+          4,
+          -1,
+          -1
+        ],
+        "earlier": 119,
+        "label": "windows",
+        "later": 250,
+        "level": 0,
+        "previous_commands": [
+          [
+            1,
+            -1,
+            -1
+          ],
+          [
+            5,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          49,
+          71
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "g50t-5849a774",
+        "command": [
+          3,
+          -1,
+          -1
+        ],
+        "earlier": 255,
+        "label": "windows",
+        "later": 256,
+        "level": 0,
+        "previous_commands": [
+          [
+            1,
+            -1,
+            -1
+          ],
+          [
+            3,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          1,
+          0
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "g50t-5849a774",
+        "command": [
+          4,
+          -1,
+          -1
+        ],
+        "earlier": 127,
+        "label": "windows",
+        "later": 258,
+        "level": 0,
+        "previous_commands": [
+          [
+            2,
+            -1,
+            -1
+          ],
+          [
+            4,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          1,
+          48
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "g50t-5849a774",
+        "command": [
+          5,
+          -1,
+          -1
+        ],
+        "earlier": 129,
+        "label": "windows",
+        "later": 259,
+        "level": 0,
+        "previous_commands": [
+          [
+            1,
+            -1,
+            -1
+          ],
+          [
+            4,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          1,
+          49
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "g50t-5849a774",
+        "command": [
+          3,
+          -1,
+          -1
+        ],
+        "earlier": 133,
+        "label": "windows",
+        "later": 264,
+        "level": 0,
+        "previous_commands": [
+          [
+            1,
+            -1,
+            -1
+          ],
+          [
+            5,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          1,
+          0
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "g50t-5849a774",
+        "command": [
+          1,
+          -1,
+          -1
+        ],
+        "earlier": 275,
+        "label": "windows",
+        "later": 276,
+        "level": 0,
+        "previous_commands": [
+          [
+            5,
+            -1,
+            -1
+          ],
+          [
+            1,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          96,
+          0
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "g50t-5849a774",
+        "command": [
+          2,
+          -1,
+          -1
+        ],
+        "earlier": 34,
+        "label": "windows",
+        "later": 293,
+        "level": 0,
+        "previous_commands": [
+          [
+            5,
+            -1,
+            -1
+          ],
+          [
+            1,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          71,
+          1
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "g50t-5849a774",
+        "command": [
+          4,
+          -1,
+          -1
+        ],
+        "earlier": 295,
+        "label": "windows",
+        "later": 296,
+        "level": 0,
+        "previous_commands": [
+          [
+            3,
+            -1,
+            -1
+          ],
+          [
+            4,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          1,
+          0
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "ka59-9f096b4a",
+        "command": [
+          2,
+          -1,
+          -1
+        ],
+        "earlier": 235,
+        "label": "endpoint",
+        "later": 236,
+        "level": 0,
+        "previous_commands": [
+          [
+            4,
+            -1,
+            -1
+          ],
+          [
+            2,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          19,
+          0
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "ka59-9f096b4a",
+        "command": [
+          2,
+          -1,
+          -1
+        ],
+        "earlier": 235,
+        "label": "windows",
+        "later": 236,
+        "level": 0,
+        "previous_commands": [
+          [
+            4,
+            -1,
+            -1
+          ],
+          [
+            2,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          19,
+          0
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "m0r0-dadda488",
+        "command": [
+          5,
+          -1,
+          -1
+        ],
+        "earlier": 92,
+        "label": "endpoint",
+        "later": 93,
+        "level": 0,
+        "previous_commands": [
+          [
+            2,
+            -1,
+            -1
+          ],
+          [
+            5,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          102,
+          0
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "m0r0-dadda488",
+        "command": [
+          5,
+          -1,
+          -1
+        ],
+        "earlier": 122,
+        "label": "endpoint",
+        "later": 124,
+        "level": 0,
+        "previous_commands": [
+          [
+            3,
+            -1,
+            -1
+          ],
+          [
+            6,
+            0,
+            1
+          ]
+        ],
+        "previous_counts": [
+          102,
+          0
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "m0r0-dadda488",
+        "command": [
+          5,
+          -1,
+          -1
+        ],
+        "earlier": 92,
+        "label": "windows",
+        "later": 93,
+        "level": 0,
+        "previous_commands": [
+          [
+            2,
+            -1,
+            -1
+          ],
+          [
+            5,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          102,
+          0
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "m0r0-dadda488",
+        "command": [
+          5,
+          -1,
+          -1
+        ],
+        "earlier": 122,
+        "label": "windows",
+        "later": 124,
+        "level": 0,
+        "previous_commands": [
+          [
+            3,
+            -1,
+            -1
+          ],
+          [
+            6,
+            0,
+            1
+          ]
+        ],
+        "previous_counts": [
+          102,
+          0
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "sc25-f9b21a2f",
+        "command": [
+          1,
+          -1,
+          -1
+        ],
+        "earlier": 1,
+        "label": "endpoint",
+        "later": 66,
+        "level": 0,
+        "previous_commands": [
+          null,
+          [
+            6,
+            62,
+            46
+          ]
+        ],
+        "previous_counts": [
+          null,
+          0
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "sc25-f9b21a2f",
+        "command": [
+          1,
+          -1,
+          -1
+        ],
+        "earlier": 16,
+        "label": "endpoint",
+        "later": 82,
+        "level": 0,
+        "previous_commands": [
+          [
+            3,
+            -1,
+            -1
+          ],
+          [
+            6,
+            12,
+            51
+          ]
+        ],
+        "previous_counts": [
+          36,
+          0
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "sc25-f9b21a2f",
+        "command": [
+          4,
+          -1,
+          -1
+        ],
+        "earlier": 36,
+        "label": "endpoint",
+        "later": 167,
+        "level": 0,
+        "previous_commands": [
+          [
+            3,
+            -1,
+            -1
+          ],
+          [
+            6,
+            12,
+            54
+          ]
+        ],
+        "previous_counts": [
+          36,
+          0
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "sc25-f9b21a2f",
+        "command": [
+          3,
+          -1,
+          -1
+        ],
+        "earlier": 119,
+        "label": "endpoint",
+        "later": 182,
+        "level": 0,
+        "previous_commands": [
+          [
+            4,
+            -1,
+            -1
+          ],
+          [
+            4,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          32,
+          36
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "sc25-f9b21a2f",
+        "command": [
+          4,
+          -1,
+          -1
+        ],
+        "earlier": 131,
+        "label": "endpoint",
+        "later": 195,
+        "level": 0,
+        "previous_commands": [
+          [
+            3,
+            -1,
+            -1
+          ],
+          null
+        ],
+        "previous_counts": [
+          0,
+          null
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "sc25-f9b21a2f",
+        "command": [
+          1,
+          -1,
+          -1
+        ],
+        "earlier": 6,
+        "label": "endpoint",
+        "later": 199,
+        "level": 0,
+        "previous_commands": [
+          [
+            6,
+            12,
+            54
+          ],
+          [
+            4,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          0,
+          12
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "sc25-f9b21a2f",
+        "command": [
+          1,
+          -1,
+          -1
+        ],
+        "earlier": 148,
+        "label": "endpoint",
+        "later": 214,
+        "level": 0,
+        "previous_commands": [
+          [
+            6,
+            11,
+            50
+          ],
+          [
+            3,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          0,
+          32
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "sc25-f9b21a2f",
+        "command": [
+          4,
+          -1,
+          -1
+        ],
+        "earlier": 94,
+        "label": "endpoint",
+        "later": 225,
+        "level": 0,
+        "previous_commands": [
+          [
+            1,
+            -1,
+            -1
+          ],
+          [
+            1,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          12,
+          16
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "sc25-f9b21a2f",
+        "command": [
+          1,
+          -1,
+          -1
+        ],
+        "earlier": 45,
+        "label": "endpoint",
+        "later": 238,
+        "level": 0,
+        "previous_commands": [
+          [
+            6,
+            13,
+            18
+          ],
+          [
+            4,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          0,
+          36
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "sc25-f9b21a2f",
+        "command": [
+          3,
+          -1,
+          -1
+        ],
+        "earlier": 107,
+        "label": "endpoint",
+        "later": 239,
+        "level": 0,
+        "previous_commands": [
+          [
+            1,
+            -1,
+            -1
+          ],
+          [
+            1,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          20,
+          8
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "sc25-f9b21a2f",
+        "command": [
+          3,
+          -1,
+          -1
+        ],
+        "earlier": 178,
+        "label": "endpoint",
+        "later": 242,
+        "level": 0,
+        "previous_commands": [
+          [
+            6,
+            62,
+            46
+          ],
+          [
+            6,
+            12,
+            17
+          ]
+        ],
+        "previous_counts": [
+          0,
+          0
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "sc25-f9b21a2f",
+        "command": [
+          2,
+          -1,
+          -1
+        ],
+        "earlier": 197,
+        "label": "endpoint",
+        "later": 257,
+        "level": 0,
+        "previous_commands": [
+          [
+            6,
+            0,
+            0
+          ],
+          null
+        ],
+        "previous_counts": [
+          0,
+          null
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "sc25-f9b21a2f",
+        "command": [
+          1,
+          -1,
+          -1
+        ],
+        "earlier": 1,
+        "label": "windows",
+        "later": 66,
+        "level": 0,
+        "previous_commands": [
+          null,
+          [
+            6,
+            62,
+            46
+          ]
+        ],
+        "previous_counts": [
+          null,
+          0
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "sc25-f9b21a2f",
+        "command": [
+          1,
+          -1,
+          -1
+        ],
+        "earlier": 16,
+        "label": "windows",
+        "later": 82,
+        "level": 0,
+        "previous_commands": [
+          [
+            3,
+            -1,
+            -1
+          ],
+          [
+            6,
+            12,
+            51
+          ]
+        ],
+        "previous_counts": [
+          36,
+          0
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "sc25-f9b21a2f",
+        "command": [
+          4,
+          -1,
+          -1
+        ],
+        "earlier": 36,
+        "label": "windows",
+        "later": 167,
+        "level": 0,
+        "previous_commands": [
+          [
+            3,
+            -1,
+            -1
+          ],
+          [
+            6,
+            12,
+            54
+          ]
+        ],
+        "previous_counts": [
+          36,
+          0
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "sc25-f9b21a2f",
+        "command": [
+          3,
+          -1,
+          -1
+        ],
+        "earlier": 119,
+        "label": "windows",
+        "later": 182,
+        "level": 0,
+        "previous_commands": [
+          [
+            4,
+            -1,
+            -1
+          ],
+          [
+            4,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          32,
+          36
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "sc25-f9b21a2f",
+        "command": [
+          4,
+          -1,
+          -1
+        ],
+        "earlier": 131,
+        "label": "windows",
+        "later": 195,
+        "level": 0,
+        "previous_commands": [
+          [
+            3,
+            -1,
+            -1
+          ],
+          null
+        ],
+        "previous_counts": [
+          0,
+          null
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "sc25-f9b21a2f",
+        "command": [
+          1,
+          -1,
+          -1
+        ],
+        "earlier": 6,
+        "label": "windows",
+        "later": 199,
+        "level": 0,
+        "previous_commands": [
+          [
+            6,
+            12,
+            54
+          ],
+          [
+            4,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          0,
+          12
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "sc25-f9b21a2f",
+        "command": [
+          1,
+          -1,
+          -1
+        ],
+        "earlier": 148,
+        "label": "windows",
+        "later": 214,
+        "level": 0,
+        "previous_commands": [
+          [
+            6,
+            11,
+            50
+          ],
+          [
+            3,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          0,
+          32
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "sc25-f9b21a2f",
+        "command": [
+          4,
+          -1,
+          -1
+        ],
+        "earlier": 94,
+        "label": "windows",
+        "later": 225,
+        "level": 0,
+        "previous_commands": [
+          [
+            1,
+            -1,
+            -1
+          ],
+          [
+            1,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          12,
+          16
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "sc25-f9b21a2f",
+        "command": [
+          1,
+          -1,
+          -1
+        ],
+        "earlier": 45,
+        "label": "windows",
+        "later": 238,
+        "level": 0,
+        "previous_commands": [
+          [
+            6,
+            13,
+            18
+          ],
+          [
+            4,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          0,
+          36
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "sc25-f9b21a2f",
+        "command": [
+          3,
+          -1,
+          -1
+        ],
+        "earlier": 107,
+        "label": "windows",
+        "later": 239,
+        "level": 0,
+        "previous_commands": [
+          [
+            1,
+            -1,
+            -1
+          ],
+          [
+            1,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          20,
+          8
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "sc25-f9b21a2f",
+        "command": [
+          3,
+          -1,
+          -1
+        ],
+        "earlier": 178,
+        "label": "windows",
+        "later": 242,
+        "level": 0,
+        "previous_commands": [
+          [
+            6,
+            62,
+            46
+          ],
+          [
+            6,
+            12,
+            17
+          ]
+        ],
+        "previous_counts": [
+          0,
+          0
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "sc25-f9b21a2f",
+        "command": [
+          2,
+          -1,
+          -1
+        ],
+        "earlier": 197,
+        "label": "windows",
+        "later": 257,
+        "level": 0,
+        "previous_commands": [
+          [
+            6,
+            0,
+            0
+          ],
+          null
+        ],
+        "previous_counts": [
+          0,
+          null
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "sk48-41055498",
+        "command": [
+          4,
+          -1,
+          -1
+        ],
+        "earlier": 107,
+        "label": "endpoint",
+        "later": 112,
+        "level": 0,
+        "previous_commands": [
+          [
+            1,
+            -1,
+            -1
+          ],
+          null
+        ],
+        "previous_counts": [
+          73,
+          null
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "sk48-41055498",
+        "command": [
+          2,
+          -1,
+          -1
+        ],
+        "earlier": 155,
+        "label": "endpoint",
+        "later": 158,
+        "level": 0,
+        "previous_commands": [
+          [
+            3,
+            -1,
+            -1
+          ],
+          [
+            6,
+            39,
+            57
+          ]
+        ],
+        "previous_counts": [
+          12,
+          0
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "sk48-41055498",
+        "command": [
+          2,
+          -1,
+          -1
+        ],
+        "earlier": 204,
+        "label": "endpoint",
+        "later": 207,
+        "level": 0,
+        "previous_commands": [
+          [
+            4,
+            -1,
+            -1
+          ],
+          [
+            1,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          13,
+          96
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "sk48-41055498",
+        "command": [
+          3,
+          -1,
+          -1
+        ],
+        "earlier": 3,
+        "label": "endpoint",
+        "later": 300,
+        "level": 0,
+        "previous_commands": [
+          [
+            2,
+            -1,
+            -1
+          ],
+          null
+        ],
+        "previous_counts": [
+          96,
+          null
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "sk48-41055498",
+        "command": [
+          4,
+          -1,
+          -1
+        ],
+        "earlier": 107,
+        "label": "windows",
+        "later": 112,
+        "level": 0,
+        "previous_commands": [
+          [
+            1,
+            -1,
+            -1
+          ],
+          null
+        ],
+        "previous_counts": [
+          73,
+          null
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "sk48-41055498",
+        "command": [
+          2,
+          -1,
+          -1
+        ],
+        "earlier": 155,
+        "label": "windows",
+        "later": 158,
+        "level": 0,
+        "previous_commands": [
+          [
+            3,
+            -1,
+            -1
+          ],
+          [
+            6,
+            39,
+            57
+          ]
+        ],
+        "previous_counts": [
+          12,
+          0
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "sk48-41055498",
+        "command": [
+          2,
+          -1,
+          -1
+        ],
+        "earlier": 204,
+        "label": "windows",
+        "later": 207,
+        "level": 0,
+        "previous_commands": [
+          [
+            4,
+            -1,
+            -1
+          ],
+          [
+            1,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          13,
+          96
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "sk48-41055498",
+        "command": [
+          3,
+          -1,
+          -1
+        ],
+        "earlier": 3,
+        "label": "windows",
+        "later": 300,
+        "level": 0,
+        "previous_commands": [
+          [
+            2,
+            -1,
+            -1
+          ],
+          null
+        ],
+        "previous_counts": [
+          96,
+          null
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "wa30-ee6fef47",
+        "command": [
+          3,
+          -1,
+          -1
+        ],
+        "earlier": 53,
+        "label": "endpoint",
+        "later": 55,
+        "level": 0,
+        "previous_commands": [
+          [
+            4,
+            -1,
+            -1
+          ],
+          [
+            4,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          33,
+          32
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "wa30-ee6fef47",
+        "command": [
+          3,
+          -1,
+          -1
+        ],
+        "earlier": 84,
+        "label": "endpoint",
+        "later": 86,
+        "level": 0,
+        "previous_commands": [
+          [
+            4,
+            -1,
+            -1
+          ],
+          [
+            4,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          33,
+          32
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "wa30-ee6fef47",
+        "command": [
+          4,
+          -1,
+          -1
+        ],
+        "earlier": 94,
+        "label": "endpoint",
+        "later": 96,
+        "level": 0,
+        "previous_commands": [
+          [
+            3,
+            -1,
+            -1
+          ],
+          [
+            3,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          33,
+          32
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "wa30-ee6fef47",
+        "command": [
+          1,
+          -1,
+          -1
+        ],
+        "earlier": 106,
+        "label": "endpoint",
+        "later": 108,
+        "level": 0,
+        "previous_commands": [
+          [
+            2,
+            -1,
+            -1
+          ],
+          [
+            2,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          33,
+          32
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "wa30-ee6fef47",
+        "command": [
+          3,
+          -1,
+          -1
+        ],
+        "earlier": 116,
+        "label": "endpoint",
+        "later": 118,
+        "level": 0,
+        "previous_commands": [
+          [
+            4,
+            -1,
+            -1
+          ],
+          [
+            4,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          33,
+          32
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "wa30-ee6fef47",
+        "command": [
+          1,
+          -1,
+          -1
+        ],
+        "earlier": 122,
+        "label": "endpoint",
+        "later": 124,
+        "level": 0,
+        "previous_commands": [
+          [
+            2,
+            -1,
+            -1
+          ],
+          [
+            2,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          33,
+          32
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "wa30-ee6fef47",
+        "command": [
+          5,
+          -1,
+          -1
+        ],
+        "earlier": 129,
+        "label": "endpoint",
+        "later": 130,
+        "level": 0,
+        "previous_commands": [
+          [
+            4,
+            -1,
+            -1
+          ],
+          [
+            5,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          32,
+          0
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "wa30-ee6fef47",
+        "command": [
+          3,
+          -1,
+          -1
+        ],
+        "earlier": 131,
+        "label": "endpoint",
+        "later": 133,
+        "level": 0,
+        "previous_commands": [
+          [
+            5,
+            -1,
+            -1
+          ],
+          [
+            4,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          1,
+          32
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "wa30-ee6fef47",
+        "command": [
+          5,
+          -1,
+          -1
+        ],
+        "earlier": 139,
+        "label": "endpoint",
+        "later": 140,
+        "level": 0,
+        "previous_commands": [
+          [
+            1,
+            -1,
+            -1
+          ],
+          [
+            5,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          32,
+          0
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "wa30-ee6fef47",
+        "command": [
+          3,
+          -1,
+          -1
+        ],
+        "earlier": 156,
+        "label": "endpoint",
+        "later": 158,
+        "level": 0,
+        "previous_commands": [
+          [
+            4,
+            -1,
+            -1
+          ],
+          [
+            4,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          33,
+          32
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "wa30-ee6fef47",
+        "command": [
+          4,
+          -1,
+          -1
+        ],
+        "earlier": 166,
+        "label": "endpoint",
+        "later": 168,
+        "level": 0,
+        "previous_commands": [
+          [
+            3,
+            -1,
+            -1
+          ],
+          [
+            3,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          33,
+          32
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "wa30-ee6fef47",
+        "command": [
+          4,
+          -1,
+          -1
+        ],
+        "earlier": 172,
+        "label": "endpoint",
+        "later": 174,
+        "level": 0,
+        "previous_commands": [
+          [
+            3,
+            -1,
+            -1
+          ],
+          [
+            3,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          33,
+          32
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "wa30-ee6fef47",
+        "command": [
+          5,
+          -1,
+          -1
+        ],
+        "earlier": 179,
+        "label": "endpoint",
+        "later": 180,
+        "level": 0,
+        "previous_commands": [
+          [
+            1,
+            -1,
+            -1
+          ],
+          [
+            5,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          32,
+          0
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "wa30-ee6fef47",
+        "command": [
+          5,
+          -1,
+          -1
+        ],
+        "earlier": 189,
+        "label": "endpoint",
+        "later": 190,
+        "level": 0,
+        "previous_commands": [
+          [
+            1,
+            -1,
+            -1
+          ],
+          [
+            5,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          32,
+          0
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "wa30-ee6fef47",
+        "command": [
+          3,
+          -1,
+          -1
+        ],
+        "earlier": 53,
+        "label": "windows",
+        "later": 55,
+        "level": 0,
+        "previous_commands": [
+          [
+            4,
+            -1,
+            -1
+          ],
+          [
+            4,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          33,
+          32
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "wa30-ee6fef47",
+        "command": [
+          3,
+          -1,
+          -1
+        ],
+        "earlier": 84,
+        "label": "windows",
+        "later": 86,
+        "level": 0,
+        "previous_commands": [
+          [
+            4,
+            -1,
+            -1
+          ],
+          [
+            4,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          33,
+          32
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "wa30-ee6fef47",
+        "command": [
+          4,
+          -1,
+          -1
+        ],
+        "earlier": 94,
+        "label": "windows",
+        "later": 96,
+        "level": 0,
+        "previous_commands": [
+          [
+            3,
+            -1,
+            -1
+          ],
+          [
+            3,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          33,
+          32
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "wa30-ee6fef47",
+        "command": [
+          1,
+          -1,
+          -1
+        ],
+        "earlier": 106,
+        "label": "windows",
+        "later": 108,
+        "level": 0,
+        "previous_commands": [
+          [
+            2,
+            -1,
+            -1
+          ],
+          [
+            2,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          33,
+          32
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "wa30-ee6fef47",
+        "command": [
+          3,
+          -1,
+          -1
+        ],
+        "earlier": 116,
+        "label": "windows",
+        "later": 118,
+        "level": 0,
+        "previous_commands": [
+          [
+            4,
+            -1,
+            -1
+          ],
+          [
+            4,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          33,
+          32
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "wa30-ee6fef47",
+        "command": [
+          1,
+          -1,
+          -1
+        ],
+        "earlier": 122,
+        "label": "windows",
+        "later": 124,
+        "level": 0,
+        "previous_commands": [
+          [
+            2,
+            -1,
+            -1
+          ],
+          [
+            2,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          33,
+          32
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "wa30-ee6fef47",
+        "command": [
+          5,
+          -1,
+          -1
+        ],
+        "earlier": 129,
+        "label": "windows",
+        "later": 130,
+        "level": 0,
+        "previous_commands": [
+          [
+            4,
+            -1,
+            -1
+          ],
+          [
+            5,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          32,
+          0
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "wa30-ee6fef47",
+        "command": [
+          3,
+          -1,
+          -1
+        ],
+        "earlier": 131,
+        "label": "windows",
+        "later": 133,
+        "level": 0,
+        "previous_commands": [
+          [
+            5,
+            -1,
+            -1
+          ],
+          [
+            4,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          1,
+          32
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "wa30-ee6fef47",
+        "command": [
+          5,
+          -1,
+          -1
+        ],
+        "earlier": 139,
+        "label": "windows",
+        "later": 140,
+        "level": 0,
+        "previous_commands": [
+          [
+            1,
+            -1,
+            -1
+          ],
+          [
+            5,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          32,
+          0
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "wa30-ee6fef47",
+        "command": [
+          3,
+          -1,
+          -1
+        ],
+        "earlier": 156,
+        "label": "windows",
+        "later": 158,
+        "level": 0,
+        "previous_commands": [
+          [
+            4,
+            -1,
+            -1
+          ],
+          [
+            4,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          33,
+          32
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "wa30-ee6fef47",
+        "command": [
+          4,
+          -1,
+          -1
+        ],
+        "earlier": 166,
+        "label": "windows",
+        "later": 168,
+        "level": 0,
+        "previous_commands": [
+          [
+            3,
+            -1,
+            -1
+          ],
+          [
+            3,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          33,
+          32
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "wa30-ee6fef47",
+        "command": [
+          4,
+          -1,
+          -1
+        ],
+        "earlier": 172,
+        "label": "windows",
+        "later": 174,
+        "level": 0,
+        "previous_commands": [
+          [
+            3,
+            -1,
+            -1
+          ],
+          [
+            3,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          33,
+          32
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "wa30-ee6fef47",
+        "command": [
+          5,
+          -1,
+          -1
+        ],
+        "earlier": 179,
+        "label": "windows",
+        "later": 180,
+        "level": 0,
+        "previous_commands": [
+          [
+            1,
+            -1,
+            -1
+          ],
+          [
+            5,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          32,
+          0
+        ],
+        "previous_windows_differ": true
+      },
+      {
+        "capture": "wa30-ee6fef47",
+        "command": [
+          5,
+          -1,
+          -1
+        ],
+        "earlier": 189,
+        "label": "windows",
+        "later": 190,
+        "level": 0,
+        "previous_commands": [
+          [
+            1,
+            -1,
+            -1
+          ],
+          [
+            5,
+            -1,
+            -1
+          ]
+        ],
+        "previous_counts": [
+          32,
+          0
+        ],
+        "previous_windows_differ": true
+      }
+    ]
+  }
+}
