@@ -227,6 +227,10 @@ class GeneratedMembership(unittest.TestCase):
         check_group_claim(dict(proposal, kind="contact"), 19)
         refusal = dict(proposal, kind="contact", status="counterexample", support=[], held=[], counterexamples=["b"])
         check_group_claim(refusal, 19)
+        check_group_claim(dict(proposal, kind="extension"), 22)
+        check_group_claim(dict(refusal, kind="extension"), 22)
+        with self.assertRaises(ValueError):
+            check_group_claim(dict(proposal, kind="extension"), 21)
         check_group_claim(dict(proposal, kind="transfer"), 21)
         check_group_claim(dict(refusal, kind="transfer"), 21)
         with self.assertRaises(ValueError):
