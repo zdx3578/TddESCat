@@ -233,11 +233,11 @@ def check_pair(programs, available, before, command, final):
 
 
 def check_group_claim(claim, version):
-    minimum = {"track": 17, "contact": 19, "transfer": 21}
+    minimum = {"track": 17, "contact": 19, "transfer": 21, "extension": 22}
     kind = claim["kind"]
     require(kind in minimum and version >= minimum[kind], "unknown group binding")
     if claim["status"] == "counterexample":
-        require(kind in ("contact", "transfer") and not claim["support"] and not claim["held"]
+        require(kind in ("contact", "transfer", "extension") and not claim["support"] and not claim["held"]
                 and not claim["edits"] and claim["counterexamples"]
                 and set(claim["counterexamples"]) <= set(claim["reads"]), "invalid group refusal")
         return
@@ -386,7 +386,7 @@ def check_generation(ticket, before, command):
         for name in ("support", "reads", "counterexamples"):
             require(set(claim[name]) <= available, "unbound member claim")
         proposals = domain(claim["edits"])
-        if claim.get("kind") in ("track", "contact", "transfer"):
+        if claim.get("kind") in ("track", "contact", "transfer", "extension"):
             check_group_claim(claim, ticket.get("version", 0))
         if claim.get("kind") == "indexed":
             require(ticket.get("version", 0) >= 15
@@ -407,7 +407,7 @@ def check_generation(ticket, before, command):
             linked |= claim.get("kind") == "linked"
             for phase, x, y, old, new in claim.get("held", []):
                 require(phase == 0 and 0 <= x < width and 0 <= y < height and old == before[y, x] == new
-                        and claim["kind"] in ("linked", "convergence", "rigid", "indexed", "track", "contact", "transfer"),
+                        and claim["kind"] in ("linked", "convergence", "rigid", "indexed", "track", "contact", "transfer", "extension"),
                         "invalid held member")
                 if claim["kind"] == "convergence":
                     require(ticket.get("version", 10) >= 10 and len(set(claim["support"])) >= 2,
@@ -661,7 +661,7 @@ def audit(public, *, partial=False, on_receipt=None):
     peak = 0
     session = json.loads((public/"learning/session.json").read_bytes())
     version = session.get("common_action_version")
-    require(version in range(2, 22), "not a common control run")
+    require(version in range(2, 23), "not a common control run")
     for path in ordered_event_paths(public):
         event = json.loads(path.read_bytes())
         key = event["event_id"]
