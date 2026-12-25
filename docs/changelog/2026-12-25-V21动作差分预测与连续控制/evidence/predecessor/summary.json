@@ -1,0 +1,104 @@
+{
+  "build": {
+    "catalog_sha256": "3a0a5377d9bdf53ee0004b6ba12e7e2f4379189d591e3cb199d7603ac31649b6",
+    "source_path": "offline_bundle/arc_agi3_public25_bundle",
+    "source_repository": "arc3wm",
+    "source_revision": "c1a44c0c7a4d11c816472a5ebc956bc45f3a185b"
+  },
+  "measured": {
+    "candidates": {
+      "first": {
+        "different_clicks": 15,
+        "endpoint_conflicts": 66,
+        "identical_predecessor": 47,
+        "missing_predecessor": 4,
+        "ordered_conflicts": 66,
+        "proposals": 30,
+        "unique_trials": 30
+      },
+      "frontier": {},
+      "integrated": {},
+      "second": {
+        "different_actions": 45,
+        "endpoint_conflicts": 68,
+        "identical_predecessor": 12,
+        "missing_predecessor": 13,
+        "ordered_conflicts": 70,
+        "proposals": 90,
+        "unique_trials": 90
+      },
+      "third": {
+        "different_actions": 43,
+        "different_clicks": 1,
+        "duplicates": 7,
+        "endpoint_conflicts": 72,
+        "identical_predecessor": 18,
+        "missing_predecessor": 12,
+        "ordered_conflicts": 74,
+        "proposals": 92,
+        "unique_trials": 85
+      }
+    },
+    "costs": {
+      "reference_actions": 31360,
+      "reference_matched_receipts": 31728,
+      "reference_resets": 368,
+      "reference_sessions": 205,
+      "variant_actions": 31234,
+      "variant_matched_receipts": 31318,
+      "variant_resets": 368,
+      "variant_sessions": 205
+    },
+    "outcomes": {
+      "action": {
+        "changed_input": 126,
+        "comparable": 43,
+        "different_and_matches_donor": 0,
+        "different_output_windows": 0,
+        "same_endpoint": 43,
+        "same_predecessor_windows": 37,
+        "strict_different": 0
+      },
+      "all": {
+        "changed_input": 126,
+        "comparable": 79,
+        "different_and_matches_donor": 0,
+        "different_output_windows": 0,
+        "same_endpoint": 79,
+        "same_predecessor_windows": 73,
+        "strict_different": 0
+      },
+      "both_coordinates": {
+        "comparable": 2,
+        "different_and_matches_donor": 0,
+        "different_output_windows": 0,
+        "same_endpoint": 2,
+        "same_predecessor_windows": 2,
+        "strict_different": 0
+      },
+      "column": {
+        "comparable": 2,
+        "different_and_matches_donor": 0,
+        "different_output_windows": 0,
+        "same_endpoint": 2,
+        "same_predecessor_windows": 2,
+        "strict_different": 0
+      },
+      "row": {
+        "comparable": 32,
+        "different_and_matches_donor": 0,
+        "different_output_windows": 0,
+        "same_endpoint": 32,
+        "same_predecessor_windows": 32,
+        "strict_different": 0
+      }
+    },
+    "source_sha256": "a2fc38fc2fbaf2b5902f16c223bf5f9be2399bc59032ae20d068270cc3ca555d",
+    "trials_sha256": "ceba8c8bbd799d107e06194324770b28ad37847ed81caa9cf8a95e5b9274c597"
+  },
+  "sdk": {
+    "arc-agi": "0.9.10",
+    "arcengine": "0.9.3",
+    "numpy": "2.2.6"
+  }
+}
