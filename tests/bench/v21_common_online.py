@@ -180,6 +180,16 @@ def check_contact(programs, available, before, command, final):
                         for i in range(u, u+w) for j in range(v, v+h)), "missing contact member")
 
 
+def check_group_claim(claim, version):
+    minimum = {"track": 17}
+    kind = claim["kind"]
+    require(kind in minimum and version >= minimum[kind], "unknown group binding")
+    require(claim["status"] in ("issued", "conflict") and claim["support"]
+            and len(set(claim["support"])) == len(claim["support"])
+            and claim["reads"] == claim["support"] and not claim["counterexamples"]
+            and (claim["edits"] or claim["held"]), "invalid group evidence")
+
+
 def check_generation(ticket, before, command):
     forecast = ticket["forecast"]
     trace = ticket["generation"]
@@ -239,6 +249,8 @@ def check_generation(ticket, before, command):
         for name in ("support", "reads", "counterexamples"):
             require(set(claim[name]) <= available, "unbound member claim")
         proposals = domain(claim["edits"])
+        if claim.get("kind") == "track":
+            check_group_claim(claim, ticket.get("version", 0))
         if claim.get("kind") == "indexed":
             require(ticket.get("version", 0) >= 15
                     and claim["status"] in ("issued", "unconfirmed", "counterexample", "conflict")
@@ -258,7 +270,8 @@ def check_generation(ticket, before, command):
             linked |= claim.get("kind") == "linked"
             for phase, x, y, old, new in claim.get("held", []):
                 require(phase == 0 and 0 <= x < width and 0 <= y < height and old == before[y, x] == new
-                        and claim["kind"] in ("linked", "convergence", "rigid", "indexed"), "invalid held member")
+                        and claim["kind"] in ("linked", "convergence", "rigid", "indexed", "track"),
+                        "invalid held member")
                 if claim["kind"] == "convergence":
                     require(ticket.get("version", 10) >= 10 and len(set(claim["support"])) >= 2,
                             "unbound convergent hold")
@@ -511,7 +524,7 @@ def audit(public, *, partial=False, on_receipt=None):
     peak = 0
     session = json.loads((public/"learning/session.json").read_bytes())
     version = session.get("common_action_version")
-    require(version in (2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16), "not a common control run")
+    require(version in range(2, 18), "not a common control run")
     for path in ordered_event_paths(public):
         event = json.loads(path.read_bytes())
         key = event["event_id"]
