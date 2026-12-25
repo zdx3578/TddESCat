@@ -1,6 +1,8 @@
 # Public trial history is the durable log. The local index is a derived view,
 # never checkpointed or shared across runs. A restart rebuilds it from the exact
 # predecessor chain, before any action/color/component training projection.
+const COMMON_ACTION_VERSION=1
+
 function adjacent_trial_continuous(trial)
     sample=trial.sample
     pattern=isnothing(trial.effects) ? nothing : trial.effects.pattern
@@ -47,11 +49,12 @@ function refresh_adjacent!(memory,knowledge,before)
             # Omit only the withdrawn source and its incident edges. Keep
             # disjoint banks from this continuous segment. Never bridge a hole.
             memory.previous=nothing
+            memory.history=AdjacentEffects.CommonHistory()
             memory.last_report=(;)
             continue
         end
         change=adjacent_from_receipt(trial.effects.pattern,action_key(trial.action),sample.before,sample.after)
-        AdjacentEffects.observe!(memory,change,sample.before)
+        AdjacentEffects.observe!(memory,change,sample.before;menu=trial.effects.pattern.public_before.available_actions)
     end
     memory
 end
@@ -71,11 +74,20 @@ function adjacent_commitment(memory,entry,action,proposal,source)
     command=action_key(action)
     # Other services can supersede our proposal. Always forecast the final
     # command on its own prefix; never score the unissued action.
-    forecast=AdjacentEffects.freeze(memory,last(entry.observation.frames),command)
+    frame=last(entry.observation.frames)
+    base=AdjacentEffects.freeze(memory,frame,command)
+    common=AdjacentEffects.common_forecast(memory.history,frame,command,entry.observation.available_actions)
+    combination=AdjacentEffects.joint_prediction(base,common)
+    forecast=AdjacentEffects.apply_common(base,common;decision=combination)
     route=proposal.route
     adopted=route.changed && route.proposal==command && source==:base
-    (;before=entry.event["event_id"],forecast,route,adopted,
-        derived_from=memory.last_report,reads=sort!(union(route.reads,forecast.reads)))
+    reads=union(route.reads,forecast.reads)
+    if !isnothing(common)
+        union!(reads,common.rule.sources)
+        isnothing(common.rule.condition) || union!(reads,common.rule.condition.rejected)
+    end
+    (;version=COMMON_ACTION_VERSION,before=entry.event["event_id"],forecast,route,adopted,
+        common,combination,history=memory.history.last,derived_from=memory.last_report,reads=sort!(reads))
 end
 
 function adjacent_settlement(frozen,entry,resulting,pattern,boundary)
@@ -83,12 +95,20 @@ function adjacent_settlement(frozen,entry,resulting,pattern,boundary)
     frozen.before==entry.event["event_id"]==pattern.before && pattern.event==resulting.event["event_id"] &&
         command==frozen.forecast.command || error("different action or predecessor for adjacent forecast")
     counts=[window.alignment==:aligned ? length(window.edits)÷4 : nothing for window in pattern.windows]
-    if boundary.history!=:continuous
-        return (;status=String(boundary.history),counts,frozen.adopted,target_hit=nothing)
-    end
     prior=last(entry.observation.frames)
+    frames=resulting.observation.frames
+    concrete=AdjacentEffects.action_frame_diff(pattern.event,pattern.before,command,prior,frames;
+        boundary=boundary.history,menu=entry.observation.available_actions,
+        progress=(entry.observation.levels_completed,resulting.observation.levels_completed))
+    AdjacentEffects.replay(concrete;visit=(k,image)->image==frames[k] || error("lost public window"))
+    evidence=AdjacentEffects.pattern_counts(concrete)
+    motion=AdjacentEffects.settle_motion(get(frozen,:common,nothing),prior,frames)
+    if boundary.history!=:continuous
+        return (;status=String(boundary.history),counts,frozen.adopted,target_hit=nothing,evidence,motion)
+    end
     change=adjacent_from_receipt(pattern,command,prior,last(resulting.observation.frames))
     earlier=prior
+    length(change.windows)==length(resulting.observation.frames) || error("incomplete action windows")
     for (window,frame) in zip(change.windows,resulting.observation.frames)
         window==AdjacentEffects.edits(earlier,frame) || error("lost intermediate action change")
         earlier=frame
@@ -97,5 +117,5 @@ function adjacent_settlement(frozen,entry,resulting,pattern,boundary)
     actual=Set(change.endpoint)
     target_hit=frozen.adopted && !isempty(frozen.route.target) &&
         all(row->Base.tail(row) in actual,frozen.route.target)
-    (;status="settled",counts,score...,frozen.adopted,target_hit)
+    (;status="settled",counts,score...,frozen.adopted,target_hit,evidence,motion)
 end

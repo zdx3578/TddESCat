@@ -131,6 +131,8 @@ function resume_session(config,public_dir)
             error("Cannot resume a different action effect task contract")
         get(session,"response_operator_version",nothing)===TddESCat.RESPONSE_OPERATOR_VERSION ||
             error("Cannot resume a different response operator protocol")
+        get(session,"common_action_version",nothing)===(session["frozen"] ? 0 : TddESCat.COMMON_ACTION_VERSION) ||
+            error("Cannot resume a different common action protocol")
         get(session,"timing_effect_version",nothing)===TddESCat.TIMING_EFFECT_VERSION ||
             error("Cannot resume a different timing comparison")
         get(session,"timing_probe_version",nothing)===TddESCat.primitive_probe_version(config,session["frozen"]) ||
@@ -266,6 +268,7 @@ function capture(config, public_dir; supervised=false, collect_only=false)
                 "effect_invention_version"=>TddESCat.EFFECT_CONSTRUCTION_VERSION,
                 "effect_transport_version"=>(frozen ? 0 : TddESCat.EFFECT_TRANSPORT_VERSION),
                 "response_operator_version"=>TddESCat.RESPONSE_OPERATOR_VERSION,
+                "common_action_version"=>(frozen ? 0 : TddESCat.COMMON_ACTION_VERSION),
                 "timing_effect_version"=>TddESCat.TIMING_EFFECT_VERSION,
                 "timing_origin_version"=>TddESCat.TIMING_ORIGIN_VERSION,
                 "timing_probe_version"=>TddESCat.primitive_probe_version(config,frozen),
