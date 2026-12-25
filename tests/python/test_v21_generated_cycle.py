@@ -232,3 +232,27 @@ class GeneratedMembership(unittest.TestCase):
                     dict(counterexamples=["a"]), dict(kind="unknown")):
             with self.assertRaises(ValueError):
                 check_group_claim(dict(proposal, **bad), 17)
+
+    def test_direction_on_shape_change(self):
+        import numpy as np
+        from tests.bench.v21_common_online import check_orient
+        frame = np.array([[1]*6, [1, 4, 3, 1, 1, 1], [1]*6])
+        reading = dict(event="a", inverse=False, transform=[1, 1, False], background=1,
+                       offset=[2, 0], input=[[0, 0, 4], [1, 0, 3]],
+                       output=[[0, 0, 4], [1, 0, 3], [1, 1, 4]])
+        proof = dict(direction=[1, 0], source="b", support=["a"], reading=reading, origin=[1, 1],
+                     extent=[2, 1], mode="step")
+        programs = dict(orient=proof, sweeps=[dict(axis=[0, 0, 1, 0, 6, 1, 3])])
+        args = [{"a", "b"}, frame, [4, -1, -1]]
+        edits = {(1, 1, 4, 1), (2, 1, 3, 1), (3, 1, 1, 4), (4, 1, 1, 3), (4, 2, 1, 4)}
+        check_orient(programs, *args, edits)
+        check_orient(dict(programs, orient=dict(proof, reading=None, mode="held")), *args, set())
+        for change in (dict(event="x"), dict(offset=[1, 1]), dict(transform=[1, -1, True]),
+                       dict(input=reading["input"]*2), dict(background=3), dict(inverse=None)):
+            with self.assertRaises(ValueError):
+                check_orient(dict(programs, orient=dict(proof, reading=dict(reading, **change))), *args, edits)
+        for change in (dict(direction=[0, 1]), dict(source="x"), dict(extent=[2, 2]), dict(reading=None)):
+            with self.assertRaises(ValueError):
+                check_orient(dict(programs, orient=dict(proof, **change)), *args, edits)
+        with self.assertRaises(ValueError):
+            check_orient(programs, *args, set())

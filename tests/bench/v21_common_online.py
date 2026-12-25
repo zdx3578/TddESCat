@@ -190,6 +190,76 @@ def check_group_claim(claim, version):
             and (claim["edits"] or claim["held"]), "invalid group evidence")
 
 
+def independent_mask(programs):
+    result = set()
+    for sweep in programs["sweeps"]:
+        x, y, dx, dy, count = sweep["axis"][:5]
+        result.update((x+k*dx, y+k*dy) for k in range(count))
+    return result
+
+
+def check_object_writes(programs, before, after, final):
+    mask = independent_mask(programs)
+    expected = {(x, y, before[y, x], after[y, x]) for y, x in zip(*np.nonzero(before != after))}
+    require({e for e in expected if e[:2] not in mask} == {e for e in final if e[:2] not in mask},
+            "incorrect generated object edits")
+
+
+def check_orient(programs, available, before, command, final):
+    proof = programs["orient"]
+    support = set(proof["support"])
+    require(command[0] in range(1, 6) and proof["source"] in available and support and support <= available
+            and programs["sweeps"] and all(programs.get(k) is None for k in
+            ("section", "block", "footprint", "exterior", "contact")), "invalid orientation support")
+    dx, dy = proof["direction"]
+    x, y = proof["origin"]
+    w, h = proof["extent"]
+    height, width = before.shape
+    require(abs(dx)+abs(dy) == 1 and 0 < w <= width and 0 < h <= height
+            and 0 <= x <= width-w and 0 <= y <= height-h, "invalid pose")
+    reading = proof["reading"]
+    after = before.copy()
+    if reading is None:
+        require(proof["mode"] == "held", "missing orientation reading")
+        check_object_writes(programs, before, after, final)
+        return
+    a, b, swap = reading["transform"]
+    require(proof["mode"] == "step" and reading["event"] in support and a in (-1, 1)
+            and b in (-1, 1) and type(swap) is bool and type(reading["inverse"]) is bool,
+            "invalid orientation reading")
+    bg = reading["background"]
+    u, v = reading["offset"]
+
+    def transform(p, q):
+        return (a*q, b*p) if swap else (a*p, b*q)
+
+    def reading_map(key, off_x=0, off_y=0):
+        cells = reading[key]
+        result = {transform(i+off_x, j+off_y): ink for i, j, ink in cells}
+        require(cells and len(cells) == len(result) and bg not in result.values()
+                and min(i for i, j, z in cells) == min(j for i, j, z in cells) == 0,
+                "invalid pose members")
+        return result
+
+    start, end = reading_map("input"), reading_map("output", u, v)
+    require(len(start) != len(end) and set(start.values()) == set(end.values()), "invalid orientation colours")
+    left, top = (min(p[k] for p in start) for k in range(2))
+    require(max(i for i, j in start)-left+1 == w and max(j for i, j in start)-top+1 == h, "invalid extent")
+    ox, oy = x-left, y-top
+    for (i, j), ink in start.items():
+        require(before[oy+j, ox+i] == ink, "invalid orientation input")
+        after[oy+j, ox+i] = bg
+    for (i, j), ink in end.items():
+        require(0 <= ox+i < width and 0 <= oy+j < height and after[oy+j, ox+i] == bg,
+                "invalid orientation landing")
+        after[oy+j, ox+i] = ink
+    vx, vy = (min(p[k] for p in end) + max(p[k] for p in end) - min(p[k] for p in start)
+              - max(p[k] for p in start) for k in range(2))
+    require((abs(vx) > abs(vy) and dx*vx > 0 or abs(vy) > abs(vx) and dy*vy > 0),
+            "invalid orientation direction")
+    check_object_writes(programs, before, after, final)
+
+
 def check_generation(ticket, before, command):
     forecast = ticket["forecast"]
     trace = ticket["generation"]
@@ -224,6 +294,11 @@ def check_generation(ticket, before, command):
         return writes
 
     final = domain([e for e in forecast["edits"] if e[0] == 0])
+    if ticket.get("version", 0) >= 18:
+        require("orient" in programs, "missing orientation trace")
+    if programs.get("orient") is not None:
+        require(ticket.get("version", 0) >= 18, "incorrect orientation protocol")
+        check_orient(programs, available, before, command, final)
     if ticket.get("version", 0) >= 16:
         require("contact" in programs, "missing contact trace")
     if programs.get("contact") is not None:
@@ -524,7 +599,7 @@ def audit(public, *, partial=False, on_receipt=None):
     peak = 0
     session = json.loads((public/"learning/session.json").read_bytes())
     version = session.get("common_action_version")
-    require(version in range(2, 18), "not a common control run")
+    require(version in range(2, 19), "not a common control run")
     for path in ordered_event_paths(public):
         event = json.loads(path.read_bytes())
         key = event["event_id"]
