@@ -182,6 +182,7 @@ include("ActionFrameDiff.jl")
 include("CommonMatching.jl")
 include("CommonActions.jl")
 include("GeneratedEffects.jl")
+include("ControlComparisons.jl")
 mutable struct Memory
     previous::Union{Nothing,Change}
     rules::Dict{Tuple{Command,Command},Bank}

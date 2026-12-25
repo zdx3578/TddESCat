@@ -77,7 +77,7 @@ function log_programs(io,name,step,payload,development=())
     flush(io)
 end
 function drive(solve,location,overlap,programs,output;
-        prepare=identity,commit=nothing,settle=nothing,development=())
+        prepare=identity,commit=nothing,settle=nothing,development=(),compare=nothing)
     memory=Effects.Memory(;solve)
     state=Effects.GeneratedEffects()
     frame=nothing
@@ -111,6 +111,9 @@ function drive(solve,location,overlap,programs,output;
                     first(command) in menu || error("illegal command")
                     prepare(state)
                     payload=predict(memory,state,frame,command,menu,overlap)
+                    if !isnothing(compare)
+                        compare(name,step,command,frame,menu,memory,state,overlap,payload,only(fields[6:end]))
+                    end
                     log_programs(programs,name,step,payload,development)
                     elapsed+=payload.elapsed
                     for forecast in (payload.readouts...,payload.generated.prediction)
