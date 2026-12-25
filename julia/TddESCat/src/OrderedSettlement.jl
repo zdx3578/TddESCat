@@ -21,11 +21,12 @@ function settle_ordered(order,initial,frames,pattern)
     extent=(;actual,expected,missing,extra,returns=length(returns))
     isempty(order.windows) && return (;status=:unknown,extent...)
     expected==length(order.windows) || error("incomplete ordered prediction")
-    image=copy(initial)
     matched=transitions=0
     first_error=site=nothing
-    for (i,window) in pairs(order.windows)
-        write_edits!(image,window)
+    function inspect(i,_,after)
+        window=order.windows[i]
+        image=after.pixels
+        all(after.known) || error("incomplete closed phase")
         if i<=actual
             observed=frames[i]
             matched+=observed==image
@@ -37,6 +38,8 @@ function settle_ordered(order,initial,frames,pattern)
             end
         end
     end
+    path=walk_claims(initial,order_claims(order.windows);visit=inspect)
+    path.duration==expected || error("missing ordered termination")
     if isnothing(first_error) && expected!=actual
         first_error=min(expected,actual)+1
     end
@@ -44,6 +47,6 @@ function settle_ordered(order,initial,frames,pattern)
     hits=length(intersect(proposed,returns))
     exact=isnothing(first_error)
     (;status=:scored,extent...,exact,matched,transitions,first_error,site,
-        endpoint=last(frames)==image,returned=hits,
+        endpoint=path.endpoint.changes==pattern.endpoint,returned=hits,
         missed_returns=length(returns)-hits,false_returns=length(proposed)-hits)
 end
