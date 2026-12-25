@@ -21,7 +21,7 @@ from tests.bench.v21_unseen_run import launches
 from tests.bench.v21_unseen_stream import Output, Prefix, compare, member_scope
 
 
-def metadata(root, record, seal, folder):
+def metadata(root, record, seal, folder, *, archived_launch=None):
     job = json.loads((folder / "attempt.json").read_bytes())
     end = json.loads((folder / "finished.json").read_bytes())
     require(job["seal"] == end["seal"] == seal and job["mode"] == end["mode"], "execution identity")
@@ -31,7 +31,15 @@ def metadata(root, record, seal, folder):
     require(job["games"] == [game for game in games if game in job["games"]], "changed order")
     require(set(job["arms"]) == set(end["manifests"]), "missing arm")
     require(set(job["games"]) == set(end["dispatch"]), "changed source set")
-    require(job["launch"] == launches(record, job["arms"], root, folder), "unregistered engine arguments")
+    # Portable recounts verify the original argument strings, never execute them.
+    base, output = (root, folder) if archived_launch is None else (archived_launch, archived_launch / "live")
+    commands = launches(record, job["arms"], base, output)
+    if archived_launch is not None:
+        extractor = Path(record["extraction"][5])
+        require(extractor.name == "v21_unseen_extract.jl", "unknown source directory")
+        for command in commands.values():
+            command[5] = str(extractor.with_name("v21_unseen_engine.jl"))
+    require(job["launch"] == commands, "unregistered engine arguments")
     if live:
         require(job["games"] == games and tuple(job["arms"]) == ARMS and job["batch"] is None,
                 "incomplete panel")
@@ -160,9 +168,7 @@ def official(record, inputs, folder, output, arms, measured):
     return checks
 
 
-def audit(root, seal, folder, output):
-    record = read_registration(root, seal)
-    job, end, inputs = metadata(root, record, seal, folder)
+def recount_panel(root, record, folder, output, job, end, inputs):
     live = job["mode"] == "fresh"
     if live:
         require(folder == root / "live", "unregistered live output")
@@ -189,6 +195,14 @@ def audit(root, seal, folder, output):
     complete = job["games"] == record["source"]["games"] and all(
         n == profile["commands"] for n in end["dispatch"].values())
     require(complete == end["budget_complete"], "budget flag mismatch")
+    return coverage, rebuilt, scopes, complete, trajectory
+
+
+def audit(root, seal, folder, output):
+    record = read_registration(root, seal)
+    job, end, inputs = metadata(root, record, seal, folder)
+    live = job["mode"] == "fresh"
+    coverage, rebuilt, scopes, complete, trajectory = recount_panel(root, record, folder, output, job, end, inputs)
     checks = official(record, inputs, folder, output, job["arms"], scopes["all"]) if complete else {}
     require(read_registration(root, seal) == record and metadata(root, record, seal, folder) == (job, end, inputs),
             "changed audit input")

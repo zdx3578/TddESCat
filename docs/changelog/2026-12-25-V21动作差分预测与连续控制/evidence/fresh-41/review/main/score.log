@@ -1,0 +1,2 @@
+{"adjacent": [141919, 21369, 3085], "formal": [142376, 21529, 3134], "transfer": [171236, 36265, 3293], "context": [186523, 38276, 3728], "combined": [186527, 38406, 3727], "generated": [223828, 24980, 5018], "baseline": [223684, 25253, 4960]}
+{'new_hits': 168, 'lost_hits': 24, 'new_wrong': 1, 'removed_wrong': 274, 'neither': 890, 'any_whole': 5112, 'all_true_edits_available': 5257, 'unavailable_true_edits': 36479, 'at_least_one_missing': 652, 'both': 4959, 'fixed': 59, 'broken': 1} {'receipts': 7618, 'anchors': 118, 'windows': 25817, 'endpoints': 7500}
