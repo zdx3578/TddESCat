@@ -219,6 +219,39 @@ class GeneratedMembership(unittest.TestCase):
         check_contact(dict(programs, contact=dict(proof, mode="idle", dst=[2, 0])),
                       *args[:2], [6, 2, 0], set())
 
+    def test_new_passage_and_transparent_front(self):
+        import numpy as np
+        from tests.bench.v21_common_online import check_heading
+        before = np.zeros((6, 10), dtype=np.uint8)
+        before[1, 1:4] = [3, 4, 6]
+        proof = dict(source="a", support=["b", "a"], background=0, origin=[1, 1], step=[3, 0],
+                     form=[[0, 0, 3], [1, 0, 4]], output=[[0, 0, 4], [1, 0, 3]],
+                     paths=[[[2, 0, 6]]], passage=[[2, 0, 6]], mode="step")
+        programs = dict(heading=proof, sweeps=[dict(axis=[0, 5, 1, 0, 10, 0, 7])])
+        args = ({"a", "b"}, before, [1, -1, -1])
+        writes = {(1, 1, 3, 0), (2, 1, 4, 0), (4, 1, 0, 4), (5, 1, 0, 3)}
+        check_heading(programs, *args, writes)
+        for change in (dict(support=["x", "a"]), dict(source="unseen"), dict(step=[3, 1]), dict(output=[]),
+                       dict(origin=[-1, 1]), dict(paths=[[]]), dict(passage=[]), dict(mode="held"),
+                       dict(form=proof["output"]), dict(background=3)):
+            with self.assertRaises(ValueError):
+                check_heading(dict(programs, heading=dict(proof, **change)), *args, writes)
+        with self.assertRaises(ValueError):
+            check_heading(programs, *args, set())
+        held = dict(proof, paths=[[[2, 0, 7]]], mode="held")
+        check_heading(dict(programs, heading=held), *args, set())
+        band = dict(binds=["b", "a"], lines=[3, 4], before=-1, after=0, anchor=2, kept=[[4, 1]])
+        section = dict(mode="bound", sources=["a", "b"], axis=1)
+        crossing = dict(programs, section=section, heading=dict(proof, front=band))
+        check_heading(crossing, *args, writes)
+        with self.assertRaises(ValueError):
+            check_heading(crossing, *args, writes-{(4, 1, 0, 4)})
+        for change in (dict(anchor=0), dict(lines=[2, 6]), dict(binds=["a", "future"]),
+                       dict(kept=[[2, 1]]), dict(kept=[[4, 1], [4, 1]])):
+            with self.assertRaises(ValueError):
+                invalid = dict(proof, front=dict(band, **change))
+                check_heading(dict(crossing, heading=invalid), *args, writes)
+
     def test_history_bound_group(self):
         from tests.bench.v21_common_online import check_group_claim
         proposal = dict(kind="track", status="issued", reads=["a", "b"], support=["a", "b"],
