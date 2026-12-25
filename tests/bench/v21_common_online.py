@@ -590,10 +590,18 @@ def check_generation(ticket, before, command, *, history=None, clock_history=Non
             "projection without independent sweep")
     issued, retained = set(), set()
     linked = False
+    family = None
     for claim in programs["bindings"]:
         for name in ("support", "reads", "counterexamples"):
             require(set(claim[name]) <= available, "unbound member claim")
         proposals = domain(claim["edits"])
+        if claim.get("kind") == "family":
+            from scripts.v21_family_audit import check_family
+            require(family is None and len(programs["bindings"]) == 1
+                    and programs.get("exterior") and programs["exterior"].get("family")
+                    and not programs.get("projected"), "ambiguous family proposal")
+            family = claim
+            check_family(ticket.get("version", 0), claim, programs["exterior"], command, before)
         if claim.get("kind") == "exchange":
             from scripts.v21_panel_exchange import check_exchange
             check_exchange(claim, programs["sweeps"], before, command, history if clock_history is None else clock_history)
@@ -618,7 +626,7 @@ def check_generation(ticket, before, command, *, history=None, clock_history=Non
             linked |= claim.get("kind") == "linked"
             for phase, x, y, old, new in claim.get("held", []):
                 require(phase == 0 and 0 <= x < width and 0 <= y < height and old == before[y, x] == new
-                        and claim["kind"] in ("linked", "convergence", "rigid", "indexed", "track", "contact", "transfer", "extension", "facing", "widget", "occlusion", "transit", "transit_panel", "alignment", "route", "marker", "foreground", "exchange"),
+                        and claim["kind"] in ("family", "linked", "convergence", "rigid", "indexed", "track", "contact", "transfer", "extension", "facing", "widget", "occlusion", "transit", "transit_panel", "alignment", "route", "marker", "foreground", "exchange"),
                         "invalid held member")
                 if claim["kind"] == "convergence":
                     require(ticket.get("version", 10) >= 10 and len(set(claim["support"])) >= 2,
@@ -627,7 +635,12 @@ def check_generation(ticket, before, command, *, history=None, clock_history=Non
     outside = programs.get("exterior")
     if outside is not None:
         support = set(outside["sources"])
-        require(linked and len(support) >= 2 and support <= available, "unbound exterior")
+        require((family is not None) == ("family" in outside)
+                and (linked or family is not None) and len(support) >= 2 and support <= available,
+                "unbound exterior")
+        if family is not None:
+            require(issued <= final and not retained & {e[:2] for e in final},
+                    "family decision lost in the final commitment")
     require(not retained & {e[:2] for e in issued}, "held member changed")
     require(len({e[:2] for e in issued}) == len(issued), "conflicting issued groups")
     proof = programs["reconciliation"]
@@ -874,7 +887,7 @@ def audit(public, *, partial=False, on_receipt=None):
     peak = 0
     session = json.loads((public/"learning/session.json").read_bytes())
     version = session.get("common_action_version")
-    require(version in range(2, 43), "not a common control run")
+    require(version in range(2, 44), "not a common control run")
     for path in ordered_event_paths(public):
         event = json.loads(path.read_bytes())
         key = event["event_id"]
