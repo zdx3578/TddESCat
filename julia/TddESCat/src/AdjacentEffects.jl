@@ -181,6 +181,7 @@ include("ContextEffects.jl")
 include("ActionFrameDiff.jl")
 include("CommonMatching.jl")
 include("CommonActions.jl")
+include("GeneratedEffects.jl")
 mutable struct Memory
     previous::Union{Nothing,Change}
     rules::Dict{Tuple{Command,Command},Bank}
@@ -192,10 +193,11 @@ mutable struct Memory
     fibers::Dict{Command,FrameFibers}
     solve::Function
     history::CommonHistory
+    generated::GeneratedEffects
 end
 Memory(;solve=julia_cover)=Memory(nothing,Dict{Context,Bank}(),Set{String}(),(;),
     Dict{Projection,Tuple{Context,NTuple{3,String},Vector{Readout}}}(),Dict{String,Dict{Command,Vector{Change}}}(),
-    Dict{Projection,Revision}(),Dict{Command,FrameFibers}(),solve,CommonHistory())
+    Dict{Projection,Revision}(),Dict{Command,FrameFibers}(),solve,CommonHistory(),GeneratedEffects())
 function lift!(memory,context,signature,origin,promotions,rows,frame)
     for (field,coarser) in command_projections(context)
         identity=(coarser,signature)
@@ -239,7 +241,12 @@ function applicable(memory,context)
     end
     isempty(bank) ? nothing : bank
 end
-function boundary!(memory)
+function boundary!(memory;retain_level=false)
+    if retain_level
+        isnothing(memory.previous) || interrupt_generated!(memory.generated)
+    else
+        memory.generated=GeneratedEffects()
+    end
     memory.history=CommonHistory()
     memory.previous=nothing
     empty!(memory.rules)
