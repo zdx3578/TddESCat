@@ -214,6 +214,9 @@ function patch_rewrite(patch,edits,command,origin,current)
         push!(get!(Set{Vector{UInt8}},states,r.source),r.before)
         push!(get!(Set{Vector{UInt8}},states,r.target),r.after)
     end
+    # A projected selector may land on an origin with no public field readings.
+    # It cannot vote for any rewrite until a real transition binds it.
+    haskey(states,origin) || return nothing
     for r in edits
         (r.command==command || r.command in inverse) || continue
         a,b=r.command==command ? (r.before,r.after) : (r.after,r.before)

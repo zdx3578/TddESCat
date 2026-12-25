@@ -101,4 +101,38 @@ end
     @test E.rebind_withdraw!(mem,"contradiction")
     @test isempty(probe(mem,frame,edit).claims)
 end
+@testset "推演到尚未读过的原点，保留单独的移动和局部拒答" begin
+    cmd=(2,-1,-1)
+    edit=E.IndexedPatchCase("first",cmd,(2,1),(2,1),UInt8[2],UInt8[7],Int[])
+    patch=E.IndexedPatch((6,9),0x04,0x00,[(0,0),(2,0)],[(1,0)],[edit])
+    @test isnothing(E.patch_rewrite(patch,[edit],cmd,(4,1),UInt8[2]))
+    @test E.patch_rewrite(patch,[edit],cmd,(2,1),UInt8[2])==UInt8[7]
+    @test length(patch.history)==1
+    for vertical in (true,false)
+        mem=E.RebindMemory()
+        a=UInt8[3 3 4;3 4 3;3 3 3]
+        b=UInt8[8 9 8;8 8 9;8 8 9]
+        fields=[rotr90(a,i) for i in 0:4]
+        show(i)=screen(fields,i;vertical)
+        p=show(1)
+        fields[1]=b
+        q=accept!(mem,p,cmd,show(1);name="edit")
+        fields[1]=a
+        r=accept!(mem,q,(4,-1,-1),show(1);name="undo")
+        s=accept!(mem,r,(1,-1,-1),show(5);name="move")
+        original=probe(mem,s,cmd)
+        @test length(original.claims)==1
+        next=show(3)
+        # A hypothetical continuation rebinds only the current public
+        # reading. It has no authority to create a training transition.
+        projected=deepcopy(mem)
+        projected.observed=next
+        projected.roles=E.rebind_roles(E.rebind_bodies(next))
+        refusal=probe(projected,next,cmd)
+        @test isempty(refusal.claims) && refusal.output==next
+        @test any(row->row.kind==:indexed && row.status==:unconfirmed &&
+            isempty(row.edits) && isempty(row.held),refusal.trace)
+        @test probe(mem,s,cmd).output==original.output
+    end
+end
 end
