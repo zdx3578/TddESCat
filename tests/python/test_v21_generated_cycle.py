@@ -218,3 +218,17 @@ class GeneratedMembership(unittest.TestCase):
                       *args[:2], [6, 5, 1], set())
         check_contact(dict(programs, contact=dict(proof, mode="idle", dst=[2, 0])),
                       *args[:2], [6, 2, 0], set())
+
+    def test_history_bound_group(self):
+        from tests.bench.v21_common_online import check_group_claim
+        proposal = dict(kind="track", status="issued", reads=["a", "b"], support=["a", "b"],
+                        counterexamples=[], edits=[], held=[[0, 2, 3, 1, 1]])
+        check_group_claim(proposal, 17)
+        check_group_claim(dict(proposal, status="conflict"), 17)
+        with self.assertRaises(ValueError):
+            check_group_claim(proposal, 16)
+        for bad in (dict(status="proposed"), dict(support=["a"]), dict(reads=["a", "c"]),
+                    dict(held=[]), dict(reads=["a", "a"], support=["a", "a"]),
+                    dict(counterexamples=["a"]), dict(kind="unknown")):
+            with self.assertRaises(ValueError):
+                check_group_claim(dict(proposal, **bad), 17)
