@@ -227,6 +227,18 @@ class GeneratedMembership(unittest.TestCase):
         check_group_claim(dict(proposal, kind="contact"), 19)
         refusal = dict(proposal, kind="contact", status="counterexample", support=[], held=[], counterexamples=["b"])
         check_group_claim(refusal, 19)
+        mark = dict(proposal, kind="widget", support=["a"])
+        opposed = dict(refusal, kind="widget", support=["a"])
+        check_group_claim(mark, 25)
+        check_group_claim(opposed, 25)
+        for record in (mark, opposed):
+            for change in (dict(support=[]), dict(support=["x"]), dict(support=["b", "b"])):
+                with self.assertRaises(ValueError):
+                    check_group_claim(dict(record, **change), 25)
+        with self.assertRaises(ValueError):
+            check_group_claim(dict(opposed, counterexamples=["x"]), 25)
+        with self.assertRaises(ValueError):
+            check_group_claim(dict(proposal, kind="widget"), 24)
         faced = dict(proposal, kind="facing", motion=[1, -2], support=["b"])
         check_group_claim(faced, 24)
         for change in (dict(support=["c"]), dict(motion=None), dict(motion=[1, 0, 1])):
