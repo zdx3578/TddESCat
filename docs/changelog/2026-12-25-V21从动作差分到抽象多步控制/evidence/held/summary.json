@@ -1,0 +1,30 @@
+{
+  "capture_sha256": "d43c071e2390a2d1c50837b5ab9a7927932f2b03a2a16bb87c4c3ece582f7c26",
+  "log_sha256": "bc55785a3ad6135bc7bfe10fc065149f4ff8c0f7ca7c0ccf1d7869dd1a4ec5dd",
+  "counts": {
+    "prefix_sessions": 240,
+    "prefix_resets": 240,
+    "prefix_matched_receipts": 1920,
+    "prefix_actions": 1680,
+    "test_actions": 4851
+  },
+  "comparisons": {
+    "matched_first_effects": 240,
+    "first_frame_slot_errors": 0,
+    "completed_plans": 240,
+    "advance": 18,
+    "lost": 156,
+    "holds_unchanged": 62,
+    "holds_unchanged_advanced": 0,
+    "direct": 18,
+    "direct_advanced": 18,
+    "replaced": 4,
+    "replaced_advanced": 0
+  },
+  "states": 80,
+  "evidence": {
+    "possible": 18,
+    "rule_matches": 80
+  },
+  "distinct_samples": 500
+}

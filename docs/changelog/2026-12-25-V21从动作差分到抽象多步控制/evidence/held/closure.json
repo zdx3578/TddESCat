@@ -1,0 +1,424 @@
+{
+  "partition_sizes": [
+    1,
+    7,
+    10,
+    12,
+    14,
+    16,
+    18,
+    20,
+    22,
+    24
+  ],
+  "quotient": [
+    {
+      "group": 0,
+      "members": [
+        28,
+        107,
+        182,
+        218,
+        253,
+        287,
+        320,
+        352,
+        413,
+        442,
+        470,
+        497,
+        523,
+        572,
+        595,
+        617,
+        658,
+        677,
+        695,
+        728,
+        743,
+        757,
+        770,
+        784,
+        786,
+        787,
+        788,
+        791,
+        793
+      ],
+      "steps": -1,
+      "transitions": [
+        "lost",
+        0,
+        "lost"
+      ]
+    },
+    {
+      "group": 1,
+      "members": [
+        31
+      ],
+      "steps": 4,
+      "transitions": [
+        23,
+        "lost",
+        "lost"
+      ]
+    },
+    {
+      "group": 2,
+      "members": [
+        68
+      ],
+      "steps": 4,
+      "transitions": [
+        "lost",
+        18,
+        "lost"
+      ]
+    },
+    {
+      "group": 3,
+      "members": [
+        71,
+        148,
+        185,
+        221,
+        256,
+        323,
+        355,
+        386,
+        416,
+        445,
+        473,
+        500,
+        551,
+        575,
+        598,
+        641,
+        661,
+        680,
+        715,
+        731,
+        746,
+        760,
+        773,
+        796,
+        806,
+        817,
+        818,
+        822,
+        824
+      ],
+      "steps": -1,
+      "transitions": [
+        3,
+        "lost",
+        "lost"
+      ]
+    },
+    {
+      "group": 4,
+      "members": [
+        110
+      ],
+      "steps": 5,
+      "transitions": [
+        1,
+        "lost",
+        "lost"
+      ]
+    },
+    {
+      "group": 5,
+      "members": [
+        145
+      ],
+      "steps": 5,
+      "transitions": [
+        "lost",
+        2,
+        "lost"
+      ]
+    },
+    {
+      "group": 6,
+      "members": [
+        290
+      ],
+      "steps": 6,
+      "transitions": [
+        4,
+        "lost",
+        "lost"
+      ]
+    },
+    {
+      "group": 7,
+      "members": [
+        383
+      ],
+      "steps": 6,
+      "transitions": [
+        "lost",
+        5,
+        "lost"
+      ]
+    },
+    {
+      "group": 8,
+      "members": [
+        526
+      ],
+      "steps": 7,
+      "transitions": [
+        6,
+        "lost",
+        "lost"
+      ]
+    },
+    {
+      "group": 9,
+      "members": [
+        548
+      ],
+      "steps": 7,
+      "transitions": [
+        "lost",
+        7,
+        "lost"
+      ]
+    },
+    {
+      "group": 10,
+      "members": [
+        620
+      ],
+      "steps": 8,
+      "transitions": [
+        8,
+        "lost",
+        "lost"
+      ]
+    },
+    {
+      "group": 11,
+      "members": [
+        638
+      ],
+      "steps": 8,
+      "transitions": [
+        "lost",
+        9,
+        "lost"
+      ]
+    },
+    {
+      "group": 12,
+      "members": [
+        698
+      ],
+      "steps": 9,
+      "transitions": [
+        10,
+        "lost",
+        "lost"
+      ]
+    },
+    {
+      "group": 13,
+      "members": [
+        712
+      ],
+      "steps": 9,
+      "transitions": [
+        "lost",
+        11,
+        "lost"
+      ]
+    },
+    {
+      "group": 14,
+      "members": [
+        783
+      ],
+      "steps": -1,
+      "transitions": [
+        "lost",
+        14,
+        0
+      ]
+    },
+    {
+      "group": 15,
+      "members": [
+        789
+      ],
+      "steps": -1,
+      "transitions": [
+        0,
+        15,
+        "lost"
+      ]
+    },
+    {
+      "group": 16,
+      "members": [
+        790
+      ],
+      "steps": 1,
+      "transitions": [
+        "lost",
+        "complete",
+        "lost"
+      ]
+    },
+    {
+      "group": 17,
+      "members": [
+        792
+      ],
+      "steps": 2,
+      "transitions": [
+        "lost",
+        16,
+        "lost"
+      ]
+    },
+    {
+      "group": 18,
+      "members": [
+        794
+      ],
+      "steps": 3,
+      "transitions": [
+        "lost",
+        17,
+        "lost"
+      ]
+    },
+    {
+      "group": 19,
+      "members": [
+        816
+      ],
+      "steps": -1,
+      "transitions": [
+        19,
+        "lost",
+        3
+      ]
+    },
+    {
+      "group": 20,
+      "members": [
+        819
+      ],
+      "steps": 1,
+      "transitions": [
+        "complete",
+        "lost",
+        "lost"
+      ]
+    },
+    {
+      "group": 21,
+      "members": [
+        820
+      ],
+      "steps": -1,
+      "transitions": [
+        21,
+        3,
+        "lost"
+      ]
+    },
+    {
+      "group": 22,
+      "members": [
+        821
+      ],
+      "steps": 2,
+      "transitions": [
+        20,
+        "lost",
+        "lost"
+      ]
+    },
+    {
+      "group": 23,
+      "members": [
+        823
+      ],
+      "steps": 3,
+      "transitions": [
+        22,
+        "lost",
+        "lost"
+      ]
+    }
+  ],
+  "nonfinishing_moves": {
+    "0": 58,
+    "1": 4
+  },
+  "starts": 80,
+  "observed_edges": 240,
+  "checks": {
+    "first_frame_member_readings": 814968,
+    "protected_advances": 18
+  },
+  "remaining": {
+    "-1": 62,
+    "1": 2,
+    "2": 2,
+    "3": 2,
+    "4": 2,
+    "5": 2,
+    "6": 2,
+    "7": 2,
+    "8": 2,
+    "9": 2
+  },
+  "common": [
+    "fixed_site",
+    "occupancy_changes",
+    "other_moves",
+    "still_covered"
+  ],
+  "extent": 18,
+  "minimal_generators": [
+    [
+      "fixed_site",
+      "occupancy_changes"
+    ],
+    [
+      "fixed_site",
+      "other_moves"
+    ]
+  ],
+  "single": {
+    "fixed_site": 80,
+    "occupancy_changes": 178,
+    "other_moves": 84,
+    "still_covered": 84
+  },
+  "naive": 22,
+  "alternatives": [
+    [
+      783,
+      2
+    ],
+    [
+      789,
+      0
+    ],
+    [
+      816,
+      2
+    ],
+    [
+      820,
+      1
+    ]
+  ]
+}
