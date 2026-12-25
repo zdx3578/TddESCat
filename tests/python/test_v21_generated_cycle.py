@@ -393,3 +393,31 @@ class GeneratedMembership(unittest.TestCase):
         for params in ((4, 7, 1, [1]), (8, 1, 1, [0]), (9, 0, 0, [6, 7])):
             with self.assertRaises(ValueError):
                 choices(*params)
+
+    def test_sparse_duration_and_unique_readout(self):
+        import numpy as np
+        from tests.bench.v21_common_online import check_interval
+        from tests.bench.v21_period_audit import choices
+        self.assertEqual(choices(8, 3, 1, [0, 0, 1], True), (32, list(range(33, 49)), [0]))
+        self.assertEqual(choices(8, 5, 2, [0, 1, 0, 1, 0], True), (10, list(range(17, 22)), [0, 1]))
+        with self.assertRaises(ValueError):
+            choices(8, 2, 0, [0, 0], True)
+        before = np.array([[7, 7]+[6]*6])
+        proof = dict(sources=list("abcd"), lo=17, hi=21, phase=4, advances=[0, 1, 0, 1])
+        sweep = dict(axis=[0, 0, 1, 0, 8, 6, 7], q=2, delta=0, stride=1, distinct=2,
+                     active=2, observations=6, mode="interval", interval=proof)
+        check_interval(sweep, set("abcde"), before)
+        check_interval(dict(sweep, q=0, interval=dict(proof, phase=0)), set("abcd"), np.full_like(before, 6))
+        for bad in (dict(lo=18), dict(hi=20), dict(phase=2), dict(sources=list("aaab")),
+                    dict(advances=[1, 0, 0, 1]), dict(sources=list("abce"))):
+            with self.assertRaises(ValueError):
+                check_interval(dict(sweep, interval=dict(proof, **bad)), set("abcd"), before)
+        for bad in (dict(q=1), dict(delta=1), dict(stride=3), dict(distinct=1), dict(active=1)):
+            with self.assertRaises(ValueError):
+                check_interval(dict(sweep, **bad), set("abcd"), before)
+        ambiguous = dict(proof, advances=[0, 1, 0, 1, 0], sources=list("abcde"), phase=5)
+        with self.assertRaises(ValueError):
+            check_interval(dict(sweep, interval=ambiguous), set("abcde"), before)
+        before[0, 4] = 7
+        with self.assertRaises(ValueError):
+            check_interval(sweep, set("abcd"), before)

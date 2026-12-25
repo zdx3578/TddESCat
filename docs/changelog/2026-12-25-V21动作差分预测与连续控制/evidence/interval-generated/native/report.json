@@ -1,0 +1,23 @@
+{
+  "code": {
+    "v21_cap_periods.g": "0994e29801c938b8f3ae10834718fec090a2e84ac6e5156f32e08641dcda9743",
+    "v21_period_audit.py": "5d7ec5a7608ae8b813fb7bcfa4ae8b17efe82815851649c33e0b15991608e18c"
+  },
+  "counts": {
+    "after_pullback": 5839,
+    "duration_domain": 153728,
+    "duration_fits": 2057,
+    "earlier_prefixes": 482,
+    "endpoint": 18,
+    "forced_earlier": 455,
+    "interval": 1400,
+    "issued": 1418,
+    "issued_multiple_periods": 133,
+    "problems": 831,
+    "tickets": 1200,
+    "unique_move_multiple_periods": 83
+  },
+  "matrix": "cd6024906134daf30d267e7d3f0953850234d462d405b9b903a1f1f74a567b77",
+  "native": "native 4.16.1 2026.12-24 2026.12-05",
+  "wall_ns": 9956020284
+}

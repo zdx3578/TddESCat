@@ -1,0 +1,832 @@
+native 4.16.1 2026.12-24 2026.12-05
+period 68 21 150 151 152 153 154 155 156 157 158 159 160 161 162 163 164 165 166 167 168 169 170 next 0
+period 128 64 129 130 131 132 133 134 135 136 137 138 139 140 141 142 143 144 145 146 147 148 149 150 151 152 153 154 155 156 157 158 159 160 161 162 163 164 165 166 167 168 169 170 171 172 173 174 175 176 177 178 179 180 181 182 183 184 185 186 187 188 189 190 191 192 next 0
+period 107 64 129 130 131 132 133 134 135 136 137 138 139 140 141 142 143 144 145 146 147 148 149 150 151 152 153 154 155 156 157 158 159 160 161 162 163 164 165 166 167 168 169 170 171 172 173 174 175 176 177 178 179 180 181 182 183 184 185 186 187 188 189 190 191 192 next 0
+period 86 64 129 130 131 132 133 134 135 136 137 138 139 140 141 142 143 144 145 146 147 148 149 150 151 152 153 154 155 156 157 158 159 160 161 162 163 164 165 166 167 168 169 170 171 172 173 174 175 176 177 178 179 180 181 182 183 184 185 186 187 188 189 190 191 192 next 0
+period 64 64 129 130 131 132 133 134 135 136 137 138 139 140 141 142 143 144 145 146 147 148 149 150 151 152 153 154 155 156 157 158 159 160 161 162 163 164 165 166 167 168 169 170 171 172 173 174 175 176 177 178 179 180 181 182 183 184 185 186 187 188 189 190 191 192 next 0 1
+period 43 43 150 151 152 153 154 155 156 157 158 159 160 161 162 163 164 165 166 167 168 169 170 171 172 173 174 175 176 177 178 179 180 181 182 183 184 185 186 187 188 189 190 191 192 next 0 1
+period 77 21 150 151 152 153 154 155 156 157 158 159 160 161 162 163 164 165 166 167 168 169 170 next 0
+period 64 21 150 151 152 153 154 155 156 157 158 159 160 161 162 163 164 165 166 167 168 169 170 next 0
+period 44 4 150 151 152 153 next 0
+period 52 21 150 151 152 153 154 155 156 157 158 159 160 161 162 163 164 165 166 167 168 169 170 next 0 1
+period 48 4 150 151 152 153 next 0
+period 51 4 150 151 152 153 next 0
+period 55 4 150 151 152 153 next 0
+period 46 4 150 151 152 153 next 1
+period 35 4 150 151 152 153 next 0
+period 36 4 150 151 152 153 next 0
+period 38 4 150 151 152 153 next 0
+period 40 4 150 151 152 153 next 0
+period 43 4 150 151 152 153 next 1
+period 28 4 150 151 152 153 next 0
+period 30 4 150 151 152 153 next 0
+period 31 4 150 151 152 153 next 0
+period 23 2 150 151 next 0
+period 32 4 150 151 152 153 next 0 1
+period 25 2 150 151 next 0
+period 25 2 150 151 next 0
+period 26 2 150 151 next 0
+period 27 2 150 151 next 1
+period 20 2 150 151 next 0
+period 21 2 150 151 next 0
+period 22 2 150 151 next 0
+period 22 2 150 151 next 0
+period 23 2 150 151 next 1
+period 18 2 150 151 next 0
+period 18 2 150 151 next 0
+period 19 2 150 151 next 0
+period 16 1 150 next 0
+period 20 2 150 151 next 0 1
+period 16 1 150 next 0
+period 17 1 150 next 0
+period 17 1 150 next 0
+period 17 1 150 next 1
+period 14 1 150 next 0
+period 14 1 150 next 0
+period 15 1 150 next 0
+period 15 1 150 next 0
+period 16 1 150 next 1
+period 13 1 150 next 0
+period 14 1 150 next 0
+period 14 1 150 next 0
+period 14 1 150 next 1
+period 12 1 150 next 0
+period 13 1 150 next 0
+period 12 1 150 next 0
+period 13 1 150 next 0
+period 13 1 150 next 1
+period 12 1 150 next 0
+period 11 1 150 next 0
+period 12 1 150 next 0
+period 12 1 150 next 0
+period 12 1 150 next 1
+period 10 1 150 next 0
+period 11 1 150 next 0
+period 11 1 150 next 0
+period 11 1 150 next 1
+period 10 1 150 next 0
+period 10 1 150 next 0
+period 10 1 150 next 0
+period 10 1 150 next 0
+period 10 1 150 next 1
+period 9 1 150 next 0
+period 9 1 150 next 0
+period 9 1 150 next 0
+period 9 1 150 next 0
+period 9 1 150 next 1
+period 9 1 150 next 0
+period 9 1 150 next 0
+period 9 1 150 next 0
+period 9 1 150 next 0
+period 10 1 150 next 1
+period 8 1 150 next 0
+period 8 1 150 next 0
+period 8 1 150 next 0
+period 9 1 150 next 1
+period 8 1 150 next 0
+period 8 1 150 next 0
+period 7 1 150 next 0
+period 8 1 150 next 0
+period 8 1 150 next 1
+period 7 1 150 next 0
+period 7 1 150 next 0
+period 8 1 150 next 0
+period 7 1 150 next 0
+period 8 1 150 next 1
+period 7 1 150 next 0
+period 7 1 150 next 0
+period 7 1 150 next 0
+period 8 1 150 next 1
+period 7 1 150 next 0
+period 6 1 150 next 0
+period 7 1 150 next 0
+period 7 1 150 next 0
+period 7 1 150 next 1
+period 6 1 150 next 0
+period 7 1 150 next 0
+period 6 1 150 next 0
+period 7 1 150 next 0
+period 7 1 150 next 1
+period 7 1 150 next 0
+period 6 1 150 next 0
+period 6 1 150 next 0
+period 7 1 150 next 1
+period 6 1 150 next 0
+period 6 1 150 next 0
+period 6 1 150 next 0
+period 6 1 150 next 0
+period 6 1 150 next 1
+period 6 1 150 next 0
+period 5 1 150 next 0
+period 6 1 150 next 0
+period 6 1 150 next 0
+period 6 1 150 next 1
+period 5 1 150 next 0
+period 6 1 150 next 0
+period 6 1 150 next 0
+period 6 1 150 next 1
+period 6 1 150 next 0
+period 6 1 150 next 0
+period 5 1 150 next 0
+period 5 1 150 next 0
+period 5 1 150 next 1
+period 5 1 150 next 0
+period 5 1 150 next 0
+period 5 1 150 next 0
+period 5 1 150 next 0
+period 5 1 150 next 1
+period 5 1 150 next 0
+period 5 1 150 next 0
+period 5 1 150 next 0
+period 6 1 150 next 1
+period 5 1 150 next 0
+period 5 1 150 next 0
+period 5 1 150 next 0
+period 5 1 150 next 0
+period 5 1 150 next 1
+period 3 1 150 next 0
+period 3 1 150 next 0
+period 3 1 150 next 1
+period 3 1 150 next 0
+period 3 1 150 next 0
+period 3 1 150 next 0
+period 3 1 150 next 0
+period 1 1 150 next 1
+period 3 1 150 next 0
+period 3 1 150 next 0
+period 3 1 150 next 0
+period 3 1 150 next 1
+period 3 1 150 next 0
+period 3 1 150 next 0
+period 3 1 150 next 0
+period 3 1 150 next 0
+period 3 1 150 next 1
+period 3 1 150 next 0
+period 3 1 150 next 0
+period 3 1 150 next 0
+period 3 1 150 next 0
+period 1 1 150 next 1
+period 3 1 150 next 0
+period 3 1 150 next 0
+period 37 11 92 93 94 95 96 97 98 99 100 101 102 next 1
+period 86 86 43 44 45 46 47 48 49 50 51 52 53 54 55 56 57 58 59 60 61 62 63 64 65 66 67 68 69 70 71 72 73 74 75 76 77 78 79 80 81 82 83 84 85 86 87 88 89 90 91 92 93 94 95 96 97 98 99 100 101 102 103 104 105 106 107 108 109 110 111 112 113 114 115 116 117 118 119 120 121 122 123 124 125 126 127 128 next 0 1 2
+period 43 43 86 87 88 89 90 91 92 93 94 95 96 97 98 99 100 101 102 103 104 105 106 107 108 109 110 111 112 113 114 115 116 117 118 119 120 121 122 123 124 125 126 127 128 next 1
+period 52 43 86 87 88 89 90 91 92 93 94 95 96 97 98 99 100 101 102 103 104 105 106 107 108 109 110 111 112 113 114 115 116 117 118 119 120 121 122 123 124 125 126 127 128 next 0 1
+period 29 17 86 87 88 89 90 91 92 93 94 95 96 97 98 99 100 101 102 next 0 1
+period 29 3 100 101 102 next 1
+period 24 11 92 93 94 95 96 97 98 99 100 101 102 next 0 1
+period 20 3 100 101 102 next 1
+period 16 3 100 101 102 next 0
+period 18 3 100 101 102 next 1
+period 15 3 100 101 102 next 1
+period 12 3 100 101 102 next 0
+period 13 3 100 101 102 next 1
+period 10 2 100 101 next 0
+period 11 3 100 101 102 next 0 1
+period 10 2 100 101 next 1
+period 8 1 100 next 0
+period 9 2 100 101 next 0 1
+period 8 1 100 next 1
+period 8 1 100 next 0
+period 8 1 100 next 1
+period 7 1 100 next 1
+period 7 1 100 next 0
+period 6 1 100 next 1
+period 7 1 100 next 1
+period 5 1 100 next 0
+period 6 1 100 next 1
+period 6 1 100 next 1
+period 5 1 100 next 0
+period 5 1 100 next 1
+period 5 1 100 next 0
+period 6 1 100 next 1
+period 5 1 100 next 1
+period 5 1 100 next 0
+period 5 1 100 next 1
+period 4 1 100 next 1
+period 4 1 100 next 0
+period 4 1 100 next 1
+period 4 1 100 next 1
+period 4 1 100 next 0
+period 3 1 100 next 1
+period 4 1 100 next 1
+period 4 1 100 next 0
+period 4 1 100 next 1
+period 4 1 100 next 0
+period 4 1 100 next 1
+period 3 1 100 next 1
+period 3 1 100 next 0
+period 3 1 100 next 1
+period 3 1 100 next 1
+period 3 1 100 next 0
+period 3 1 100 next 1
+period 3 1 100 next 1
+period 3 1 100 next 0
+period 3 1 100 next 1
+period 2 1 100 next 0
+period 3 1 100 next 1
+period 3 1 100 next 1
+period 2 1 100 next 0
+period 3 1 100 next 1
+period 3 1 100 next 1
+period 3 1 100 next 0
+period 3 1 100 next 1
+period 3 1 100 next 1
+period 3 1 100 next 0
+period 2 1 100 next 1
+period 2 1 100 next 1
+period 3 1 100 next 0
+period 2 1 100 next 1
+period 2 1 100 next 0
+period 3 1 100 next 1
+period 2 1 100 next 1
+period 2 1 100 next 0
+period 2 1 100 next 1
+period 3 1 100 next 1
+period 2 1 100 next 0
+period 2 1 100 next 1
+period 2 1 100 next 1
+period 2 1 100 next 0
+period 2 1 100 next 1
+period 2 1 100 next 0
+period 2 1 100 next 1
+period 2 1 100 next 1
+period 2 1 100 next 0
+period 2 1 100 next 1
+period 1 1 100 next 1
+period 2 1 100 next 0
+period 2 1 100 next 1
+period 1 1 100 next 1
+period 2 1 100 next 0
+period 2 1 100 next 1
+period 2 1 100 next 1
+period 2 1 100 next 0
+period 2 1 100 next 1
+period 2 1 100 next 0
+period 2 1 100 next 1
+period 1 1 100 next 1
+period 2 1 100 next 0
+period 2 1 100 next 1
+period 2 1 100 next 1
+period 2 1 100 next 0
+period 2 1 100 next 1
+period 2 1 100 next 1
+period 2 1 100 next 0
+period 2 1 100 next 1
+period 2 1 100 next 0
+period 2 1 100 next 1
+period 2 1 100 next 1
+period 2 1 100 next 0
+period 2 1 100 next 1
+period 2 1 100 next 1
+period 2 1 100 next 0
+period 2 1 100 next 1
+period 2 1 100 next 1
+period 2 1 100 next 0
+period 2 1 100 next 1
+period 2 1 100 next 1
+period 1 1 100 next 0
+period 2 1 100 next 1
+period 2 1 100 next 0
+period 2 1 100 next 1
+period 2 1 100 next 1
+period 2 1 100 next 0
+period 2 1 100 next 1
+period 2 1 100 next 1
+period 1 1 100 next 0
+period 2 1 100 next 1
+period 2 1 100 next 1
+period 1 1 100 next 0
+period 2 1 100 next 1
+period 2 1 100 next 0
+period 2 1 100 next 1
+period 2 1 100 next 1
+period 2 1 100 next 0
+period 2 1 100 next 1
+period 2 1 100 next 1
+period 1 1 100 next 0
+period 2 1 100 next 1
+period 2 1 100 next 1
+period 1 1 100 next 0
+period 2 1 100 next 1
+period 2 1 100 next 1
+period 1 1 100 next 0
+period 2 1 100 next 1
+period 2 1 100 next 0
+period 2 1 100 next 1
+period 2 1 100 next 1
+period 1 1 100 next 0
+period 2 1 100 next 1
+period 2 1 100 next 1
+period 1 1 100 next 0
+period 2 1 100 next 1
+period 2 1 100 next 1
+period 1 1 100 next 0
+period 2 1 100 next 1
+period 1 1 100 next 0
+period 2 1 100 next 1
+period 2 1 100 next 1
+period 1 1 100 next 0
+period 2 1 100 next 1
+period 2 1 100 next 1
+period 1 1 100 next 0
+period 2 1 100 next 1
+period 2 1 100 next 1
+period 1 1 100 next 0
+period 2 1 100 next 1
+period 1 1 100 next 1
+period 1 1 100 next 0
+period 2 1 100 next 1
+period 1 1 100 next 0
+period 2 1 100 next 1
+period 2 1 100 next 1
+period 1 1 100 next 0
+period 2 1 100 next 1
+period 2 1 100 next 1
+period 1 1 100 next 0
+period 2 1 100 next 1
+period 1 1 100 next 1
+period 1 1 100 next 0
+period 2 1 100 next 1
+period 1 1 100 next 0
+period 2 1 100 next 1
+period 2 1 100 next 1
+period 1 1 100 next 0
+period 2 1 100 next 1
+period 1 1 100 next 1
+period 1 1 100 next 0
+period 2 1 100 next 1
+period 1 1 100 next 1
+period 1 1 100 next 0
+period 2 1 100 next 1
+period 1 1 100 next 1
+period 1 1 100 next 0
+period 2 1 100 next 1
+period 1 1 100 next 0
+period 2 1 100 next 1
+period 1 1 100 next 1
+period 1 1 100 next 0
+period 68 42 129 130 131 132 133 134 135 136 137 138 139 140 141 142 143 144 145 146 147 148 149 150 151 152 153 154 155 156 157 158 159 160 161 162 163 164 165 166 167 168 169 170 next 0
+period 171 128 129 130 131 132 133 134 135 136 137 138 139 140 141 142 143 144 145 146 147 148 149 150 151 152 153 154 155 156 157 158 159 160 161 162 163 164 165 166 167 168 169 170 171 172 173 174 175 176 177 178 179 180 181 182 183 184 185 186 187 188 189 190 191 192 193 194 195 196 197 198 199 200 201 202 203 204 205 206 207 208 209 210 211 212 213 214 215 216 217 218 219 220 221 222 223 224 225 226 227 228 229 230 231 232 233 234 235 236 237 238 239 240 241 242 243 244 245 246 247 248 249 250 251 252 253 254 255 256 next 0
+period 128 128 129 130 131 132 133 134 135 136 137 138 139 140 141 142 143 144 145 146 147 148 149 150 151 152 153 154 155 156 157 158 159 160 161 162 163 164 165 166 167 168 169 170 171 172 173 174 175 176 177 178 179 180 181 182 183 184 185 186 187 188 189 190 191 192 193 194 195 196 197 198 199 200 201 202 203 204 205 206 207 208 209 210 211 212 213 214 215 216 217 218 219 220 221 222 223 224 225 226 227 228 229 230 231 232 233 234 235 236 237 238 239 240 241 242 243 244 245 246 247 248 249 250 251 252 253 254 255 256 next 0 1
+period 44 25 129 130 131 132 133 134 135 136 137 138 139 140 141 142 143 144 145 146 147 148 149 150 151 152 153 next 0
+period 85 42 129 130 131 132 133 134 135 136 137 138 139 140 141 142 143 144 145 146 147 148 149 150 151 152 153 154 155 156 157 158 159 160 161 162 163 164 165 166 167 168 169 170 next 0 1
+period 58 7 147 148 149 150 151 152 153 next 1
+period 51 25 129 130 131 132 133 134 135 136 137 138 139 140 141 142 143 144 145 146 147 148 149 150 151 152 153 next 0 1
+period 36 7 147 148 149 150 151 152 153 next 0
+period 40 7 147 148 149 150 151 152 153 next 1
+period 28 7 147 148 149 150 151 152 153 next 0
+period 23 5 147 148 149 150 151 next 0
+period 31 7 147 148 149 150 151 152 153 next 0 1
+period 27 4 148 149 150 151 next 1
+period 25 5 147 148 149 150 151 next 0 1
+period 21 4 148 149 150 151 next 0
+period 22 4 148 149 150 151 next 1
+period 18 4 148 149 150 151 next 0
+period 16 3 148 149 150 next 0
+period 19 4 148 149 150 151 next 0 1
+period 17 2 149 150 next 1
+period 17 3 148 149 150 next 0 1
+period 14 2 149 150 next 0
+period 15 2 149 150 next 1
+period 13 2 149 150 next 0
+period 14 2 149 150 next 1
+period 12 2 149 150 next 0
+period 12 2 149 150 next 0
+period 13 2 149 150 next 1
+period 11 2 149 150 next 0
+period 12 2 149 150 next 1
+period 10 2 149 150 next 0
+period 11 2 149 150 next 1
+period 10 2 149 150 next 0
+period 10 2 149 150 next 0
+period 10 2 149 150 next 1
+period 9 2 149 150 next 0
+period 9 2 149 150 next 1
+period 9 2 149 150 next 0
+period 10 1 150 next 1
+period 9 2 149 150 next 0 1
+period 8 1 150 next 0
+period 9 1 150 next 1
+period 8 1 150 next 0
+period 8 1 150 next 1
+period 7 1 150 next 0
+period 8 1 150 next 0
+period 8 1 150 next 1
+period 7 1 150 next 0
+period 8 1 150 next 1
+period 6 1 150 next 0
+period 7 1 150 next 1
+period 6 1 150 next 0
+period 6 1 150 next 0
+period 7 1 150 next 1
+period 6 1 150 next 0
+period 7 1 150 next 1
+period 6 1 150 next 0
+period 6 1 150 next 1
+period 6 1 150 next 0
+period 6 1 150 next 0
+period 6 1 150 next 1
+period 6 1 150 next 0
+period 6 1 150 next 1
+period 6 1 150 next 0
+period 5 1 150 next 1
+period 5 1 150 next 0
+period 5 1 150 next 0
+period 5 1 150 next 1
+period 5 1 150 next 0
+period 6 1 150 next 1
+period 5 1 150 next 0
+period 5 1 150 next 1
+period 5 1 150 next 0
+period 5 1 150 next 0
+period 5 1 150 next 1
+period 4 1 150 next 0
+period 4 1 150 next 1
+period 4 1 150 next 0
+period 4 1 150 next 1
+period 4 1 150 next 0
+period 5 1 150 next 0
+period 4 1 150 next 1
+period 4 1 150 next 0
+period 4 1 150 next 1
+period 4 1 150 next 0
+period 4 1 150 next 1
+period 4 1 150 next 0
+period 4 1 150 next 0
+period 4 1 150 next 1
+period 4 1 150 next 0
+period 3 1 150 next 1
+period 4 1 150 next 0
+period 4 1 150 next 1
+period 4 1 150 next 0
+period 3 1 150 next 0
+period 4 1 150 next 1
+period 4 1 150 next 0
+period 3 1 150 next 1
+period 3 1 150 next 0
+period 4 1 150 next 1
+period 4 1 150 next 0
+period 3 1 150 next 0
+period 4 1 150 next 1
+period 4 1 150 next 0
+period 3 1 150 next 1
+period 3 1 150 next 0
+period 3 1 150 next 1
+period 4 1 150 next 0
+period 3 1 150 next 0
+period 3 1 150 next 1
+period 3 1 150 next 0
+period 3 1 150 next 1
+period 3 1 150 next 0
+period 3 1 150 next 0
+period 4 1 150 next 1
+period 3 1 150 next 0
+period 3 1 150 next 1
+period 3 1 150 next 0
+period 3 1 150 next 1
+period 3 1 150 next 0
+period 3 1 150 next 0
+period 3 1 150 next 1
+period 3 1 150 next 0
+period 3 1 150 next 1
+period 3 1 150 next 0
+period 2 1 150 next 1
+period 3 1 150 next 0
+period 3 1 150 next 0
+period 3 1 150 next 1
+period 3 1 150 next 0
+period 3 1 150 next 1
+period 2 1 150 next 0
+period 2 1 150 next 1
+period 3 1 150 next 0
+period 3 1 150 next 0
+period 3 1 150 next 1
+period 2 1 150 next 0
+period 3 1 150 next 1
+period 2 1 150 next 0
+period 2 1 150 next 1
+period 3 1 150 next 0
+period 3 1 150 next 0
+period 3 1 150 next 1
+period 2 1 150 next 0
+period 2 1 150 next 1
+period 2 1 150 next 0
+period 2 1 150 next 1
+period 2 1 150 next 0
+period 2 1 150 next 1
+period 2 1 150 next 0
+period 2 1 150 next 1
+period 2 1 150 next 0
+period 2 1 150 next 1
+period 2 1 150 next 0
+period 2 1 150 next 0
+period 2 1 150 next 1
+period 2 1 150 next 0
+period 2 1 150 next 1
+period 2 1 150 next 0
+period 2 1 150 next 1
+period 2 1 150 next 0
+period 2 1 150 next 0
+period 2 1 150 next 1
+period 2 1 150 next 0
+period 2 1 150 next 1
+period 2 1 150 next 0
+period 2 1 150 next 1
+period 2 1 150 next 0
+period 2 1 150 next 0
+period 2 1 150 next 1
+period 2 1 150 next 0
+period 2 1 150 next 1
+period 2 1 150 next 0
+period 2 1 150 next 1
+period 2 1 150 next 0
+period 2 1 150 next 0
+period 2 1 150 next 1
+period 2 1 150 next 0
+period 2 1 150 next 1
+period 2 1 150 next 0
+period 2 1 150 next 1
+period 2 1 150 next 0
+period 2 1 150 next 0
+period 2 1 150 next 1
+period 2 1 150 next 0
+period 2 1 150 next 1
+period 2 1 150 next 0
+period 2 1 150 next 0
+period 1 1 150 next 1
+period 2 1 150 next 0
+period 2 1 150 next 1
+period 2 1 150 next 0
+period 2 1 150 next 1
+period 2 1 150 next 0
+period 2 1 150 next 0
+period 1 1 150 next 1
+period 2 1 150 next 0
+period 2 1 150 next 1
+period 2 1 150 next 0
+period 2 1 150 next 1
+period 2 1 150 next 0
+period 2 1 150 next 0
+period 1 1 150 next 1
+period 2 1 150 next 0
+period 2 1 150 next 1
+period 2 1 150 next 0
+period 2 1 150 next 1
+period 2 1 150 next 0
+period 2 1 150 next 0
+period 1 1 150 next 1
+period 2 1 150 next 0
+period 2 1 150 next 1
+period 2 1 150 next 0
+period 2 1 150 next 1
+period 2 1 150 next 0
+period 2 1 150 next 0
+period 1 1 150 next 1
+period 2 1 150 next 0
+period 2 1 150 next 1
+period 2 1 150 next 0
+period 2 1 150 next 1
+period 2 1 150 next 0
+period 2 1 150 next 0
+period 1 1 150 next 1
+period 2 1 150 next 0
+period 1 1 150 next 1
+period 2 1 150 next 0
+period 2 1 150 next 1
+period 2 1 150 next 0
+period 2 1 150 next 0
+period 1 1 150 next 1
+period 2 1 150 next 0
+period 1 1 150 next 1
+period 2 1 150 next 0
+period 2 1 150 next 1
+period 2 1 150 next 0
+period 2 1 150 next 0
+period 1 1 150 next 1
+period 2 1 150 next 0
+period 1 1 150 next 1
+period 2 1 150 next 0
+period 2 1 150 next 1
+period 2 1 150 next 0
+period 2 1 150 next 0
+period 1 1 150 next 1
+period 2 1 150 next 0
+period 1 1 150 next 1
+period 2 1 150 next 0
+period 2 1 150 next 1
+period 2 1 150 next 0
+period 2 1 150 next 0
+period 1 1 150 next 1
+period 2 1 150 next 0
+period 1 1 150 next 1
+period 2 1 150 next 0
+period 2 1 150 next 1
+period 2 1 150 next 0
+period 2 1 150 next 0
+period 1 1 150 next 1
+period 2 1 150 next 0
+period 1 1 150 next 1
+period 2 1 150 next 0
+period 2 1 150 next 0
+period 1 1 150 next 1
+period 2 1 150 next 0
+period 1 1 150 next 1
+period 2 1 150 next 0
+period 1 1 150 next 1
+period 2 1 150 next 0
+period 2 1 150 next 0
+period 1 1 150 next 1
+period 2 1 150 next 0
+period 1 1 150 next 1
+period 2 1 150 next 0
+period 1 1 150 next 1
+period 2 1 150 next 0
+period 2 1 150 next 0
+period 1 1 150 next 1
+period 2 1 150 next 0
+period 1 1 150 next 1
+period 2 1 150 next 0
+period 1 1 150 next 1
+period 2 1 150 next 0
+period 2 1 150 next 0
+period 1 1 150 next 1
+period 2 1 150 next 0
+period 1 1 150 next 1
+period 2 1 150 next 0
+period 1 1 150 next 1
+period 2 1 150 next 0
+period 2 1 150 next 0
+period 1 1 150 next 1
+period 2 1 150 next 0
+period 1 1 150 next 1
+period 2 1 150 next 0
+period 1 1 150 next 1
+period 4 1 50 next 1
+period 22 22 43 44 45 46 47 48 49 50 51 52 53 54 55 56 57 58 59 60 61 62 63 64 next 1 2
+period 15 9 43 44 45 46 47 48 49 50 51 next 1
+period 12 9 43 44 45 46 47 48 49 50 51 next 1 2
+period 10 5 47 48 49 50 51 next 1 2
+period 9 2 50 51 next 2
+period 6 2 50 51 next 1
+period 5 2 50 51 next 1
+period 5 2 50 51 next 1 2
+period 4 1 50 next 1
+period 4 1 50 next 1
+period 3 1 50 next 2
+period 3 1 50 next 1
+period 3 1 50 next 1
+period 2 1 50 next 1
+period 3 1 50 next 2
+period 2 1 50 next 1
+period 2 1 50 next 1
+period 2 1 50 next 2
+period 2 1 50 next 1
+period 2 1 50 next 1
+period 29 3 74 75 76 next 1
+period 34 34 52 53 54 55 56 57 58 59 60 61 62 63 64 65 66 67 68 69 70 71 72 73 74 75 76 77 78 79 80 81 82 83 84 85 next 0 1 2
+period 22 22 55 56 57 58 59 60 61 62 63 64 65 66 67 68 69 70 71 72 73 74 75 76 next 0 1 2
+period 20 3 74 75 76 next 1
+period 16 3 74 75 76 next 1
+period 13 3 74 75 76 next 1
+period 10 3 74 75 76 next 1
+period 8 1 75 next 1
+period 9 3 74 75 76 next 0 1
+period 8 2 74 75 next 0 1
+period 7 1 75 next 1
+period 7 1 75 next 1
+period 6 1 75 next 1
+period 5 1 75 next 1
+period 5 1 75 next 1
+period 5 1 75 next 0
+period 5 1 75 next 1
+period 5 1 75 next 1
+period 4 1 75 next 1
+period 4 1 75 next 1
+period 4 1 75 next 1
+period 4 1 75 next 0
+period 4 1 75 next 1
+period 4 1 75 next 1
+period 4 1 75 next 1
+period 3 1 75 next 1
+period 3 1 75 next 1
+period 3 1 75 next 1
+period 3 1 75 next 0
+period 3 1 75 next 1
+period 3 1 75 next 1
+period 2 1 75 next 1
+period 3 1 75 next 1
+period 2 1 75 next 1
+period 2 1 75 next 1
+period 3 1 75 next 0
+period 3 1 75 next 1
+period 2 1 75 next 1
+period 2 1 75 next 1
+period 3 1 75 next 1
+period 2 1 75 next 1
+period 2 1 75 next 1
+period 2 1 75 next 0
+period 2 1 75 next 1
+period 2 1 75 next 1
+period 2 1 75 next 1
+period 1 1 75 next 1
+period 2 1 75 next 1
+period 2 1 75 next 1
+period 2 1 75 next 0
+period 2 1 75 next 1
+period 2 1 75 next 1
+period 1 1 75 next 1
+period 1 1 75 next 1
+period 2 1 75 next 1
+period 2 1 75 next 0
+period 2 1 75 next 1
+period 2 1 75 next 1
+period 2 1 75 next 1
+period 1 1 75 next 1
+period 1 1 75 next 1
+period 2 1 75 next 1
+period 2 1 75 next 0
+period 2 1 75 next 1
+period 2 1 75 next 1
+period 1 1 75 next 1
+period 1 1 75 next 1
+period 1 1 75 next 1
+period 1 1 75 next 1
+period 2 1 75 next 0
+period 2 1 75 next 1
+period 1 1 75 next 1
+period 1 1 75 next 1
+period 1 1 75 next 1
+period 1 1 75 next 1
+period 1 1 75 next 1
+period 1 1 75 next 0
+period 1 1 75 next 1
+period 1 1 75 next 1
+period 1 1 75 next 1
+period 1 1 75 next 1
+period 1 1 75 next 1
+period 1 1 75 next 1
+period 1 1 75 next 0
+period 1 1 75 next 1
+period 1 1 75 next 1
+period 1 1 75 next 1
+period 1 1 75 next 1
+period 1 1 75 next 1
+period 1 1 75 next 1
+period 1 1 75 next 0
+period 1 1 75 next 1
+period 1 1 75 next 1
+period 1 1 75 next 1
+period 1 1 75 next 1
+period 1 1 75 next 1
+period 1 1 75 next 0
+period 1 1 75 next 1
+period 1 1 75 next 1
+period 1 1 75 next 1
+period 1 1 75 next 1
+period 1 1 75 next 1
+period 1 1 75 next 1
+period 1 1 75 next 0
+period 1 1 75 next 1
+period 1 1 75 next 1
+period 1 1 75 next 1
+period 1 1 75 next 1
+period 1 1 75 next 1
+period 1 1 75 next 1
+period 1 1 75 next 0
+period 1 1 75 next 1
+period 1 1 75 next 1
+period 1 1 75 next 1
+period 1 1 75 next 1
+period 1 1 75 next 1
+period 1 1 75 next 1
+period 1 1 75 next 0
+period 1 1 75 next 1
+period 1 1 75 next 1
+period 1 1 75 next 1
+period 1 1 75 next 1
+period 1 1 75 next 1
+period 1 1 75 next 1
+period 1 1 75 next 0
+period 1 1 75 next 1
+period 1 1 75 next 1
+period 1 1 75 next 1
+period 1 1 75 next 1
+period 1 1 75 next 1
+period 1 1 75 next 0
+period 1 1 75 next 1
+period 1 1 75 next 1
+period 1 1 75 next 1
+period 1 1 75 next 1
+period 1 1 75 next 1
+period 1 1 75 next 1
+period 1 1 75 next 0
+period 1 1 75 next 1
+period 1 1 75 next 1
+period 1 1 75 next 1
+period 1 1 75 next 1
+period 1 1 75 next 1
+period 1 1 75 next 1
+period 1 1 75 next 0
+period 1 1 75 next 1
+period 1 1 75 next 1

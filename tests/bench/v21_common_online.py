@@ -110,6 +110,41 @@ def check_dwell(sweep, available, before, command):
             "invalid dwell advance")
 
 
+def check_interval(sweep, available, before):
+    proof = sweep["interval"]
+    series, phase = proof["advances"], proof["phase"]
+    sources = proof["sources"]
+    x, y, dx, dy, length, old, new = sweep["axis"]
+    stride, q, delta = sweep["stride"], sweep["q"], sweep["delta"]
+    require(abs(dx)+abs(dy) == 1 and stride > 0 and 0 <= q < length and old != new
+            and not (q % stride or length % stride or delta % stride)
+            and type(phase) is int and 0 <= phase <= len(series) and all(type(k) is int and k >= 0 for k in series)
+            and 0 in series and 0 < sum(series) <= length//stride
+            and len(series) == len(sources) == len(set(sources)) <= sweep["observations"]
+            and set(sources) <= available and 2 <= sweep["distinct"] <= sweep["active"] <= sweep["observations"]
+            and sum(v > 0 for v in series) <= sweep["active"], "invalid interval evidence")
+    total = sum(series)
+    height, width = before.shape
+    for k in range(length):
+        i, j = x+k*dx, y+k*dy
+        require(0 <= i < width and 0 <= j < height and before[j, i] == (new if k < q else old),
+                "incorrect interval binding")
+    extent = length // stride
+    bound = 2*extent*next(i for i, v in enumerate(series, 1) if v)
+
+    def position(k, ticks):
+        whole, rest = divmod(k*extent, ticks)
+        return whole + int(rest*2 >= ticks)
+
+    # Restrict the domain before comparing all individual observations.
+    possible = [d for d in range(len(series), bound+1) if position(phase, d)*stride == q
+                and position(len(series), d) == total]
+    fits = [d for d in possible if all(position(i+1, d)-position(i, d) == v for i, v in enumerate(series))]
+    lo, hi = proof["lo"], proof["hi"]
+    require(type(lo) is int and type(hi) is int and 0 < lo <= hi <= bound and fits == list(range(lo, hi+1))
+            and {position(phase+1, d)*stride-q for d in fits} == {delta}, "ambiguous interval projection")
+
+
 def check_endpoint(sweep, available, before):
     data = sweep["endpoint"]
     x, y, dx, dy, length, old, new = sweep["axis"]
@@ -440,6 +475,10 @@ def check_generation(ticket, before, command):
     require(trace["version"] == 2, "unknown generation format")
     programs = trace["programs"]
     for sweep in programs["sweeps"]:
+        if sweep.get("mode") == "interval" or "interval" in sweep:
+            require(ticket.get("version", 0) >= 29 and sweep.get("mode") == "interval"
+                    and "interval" in sweep, "incorrect interval protocol")
+            check_interval(sweep, available, before)
         if sweep.get("mode") == "endpoint" or "endpoint" in sweep:
             require(ticket.get("version", 0) >= 23 and sweep.get("mode") == "endpoint"
                     and "endpoint" in sweep, "invalid endpoint protocol")
@@ -785,7 +824,7 @@ def audit(public, *, partial=False, on_receipt=None):
     peak = 0
     session = json.loads((public/"learning/session.json").read_bytes())
     version = session.get("common_action_version")
-    require(version in range(2, 29), "not a common control run")
+    require(version in range(2, 30), "not a common control run")
     for path in ordered_event_paths(public):
         event = json.loads(path.read_bytes())
         key = event["event_id"]
