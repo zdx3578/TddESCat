@@ -15,6 +15,42 @@ from tests.bench.v21_common_replay import check_motion, edits, grade
 from tests.bench.v21_common_sdk import evaluate, initial
 
 
+def check_section(section, sweeps, available, before, command):
+    clock = {}
+    h, w = before.shape
+    for definition in sweeps:
+        x, y, dx, dy, length, old, new = definition["axis"]
+        q, delta = definition["q"], definition["delta"]
+        require(abs(dx)+abs(dy) == 1 and 0 <= q <= q+delta <= length and old != new, "invalid clock")
+        for k in range(length):
+            u, v = x+k*dx, y+k*dy
+            require(0 <= u < w and 0 <= v < h and before[v, u] == (new if k < q else old),
+                    "unbound clock input")
+            target = new if k < q+delta else old
+            clock[u, v] = target if clock.get((u, v), target) == target else -1
+    mask = {p for p, value in clock.items() if value >= 0}
+    value = section["value"]
+    count = int((before == value).sum())-sum(int(before[y, x] == value) for x, y in mask)
+    require(mask and section["axis"] in (1, 2) and count == section["occupancy"], "invalid section read")
+    phase = section["phase"]
+    require(phase["period"] >= 1 and 0 <= phase["phase"] < phase["period"]
+            and phase["onset"] >= 1 and phase["age"] >= 1
+            and phase["active"] == (phase["tick"] % phase["period"] == phase["phase"]),
+            "invalid section phase")
+    advance = command[0] in section["commands"] and phase["active"] and (
+        count > section["base"] or phase["age"] == phase["onset"])
+    support = set(section["sources"])
+    require(len(support) >= 2 and support <= available and set(phase["exceptions"]) <= support
+            and section["advance"] == advance, "unbound section")
+    source, mode = section["source"], section["mode"]
+    require(mode in ("bound", "waiting", "unknown", "replaced", "retained", "unresolved")
+            and ((source in available if mode in ("bound", "replaced", "retained") else source is None))
+            and (mode != "bound" or (source in support and advance))
+            and (mode == "bound" or section["offset"] == 0)
+            and (mode != "waiting" or not advance) and (mode != "unknown" or advance),
+            "invalid section placement")
+
+
 def check_generation(ticket, before, command):
     forecast = ticket["forecast"]
     trace = ticket["generation"]
@@ -22,6 +58,11 @@ def check_generation(ticket, before, command):
     require(tuple(forecast["command"]) == tuple(command), "incorrect generated command")
     require(trace["version"] == 2, "unknown generation format")
     programs = trace["programs"]
+    if ticket.get("version", 0) >= 9:
+        require("section" in programs, "missing section trace")
+    section = programs.get("section")
+    if section is not None:
+        check_section(section, programs["sweeps"], available, before, command)
     height, width = before.shape
 
     def domain(rows):
@@ -71,6 +112,7 @@ def check_generation(ticket, before, command):
         require(len(shared) == proof["overlap"] and len(shared & issued) == proof["agreed"]
                 and shared - issued == set(map(tuple, proof["opposed"])), "wrong member intersection")
     return dict(member_proposals=len(issued), member_holds=len(retained), closed=int(outside is not None),
+                sections=int(section is not None), displaced=int(bool(section and section["offset"])),
                 projected=int(bool(programs["projected"])),
                 generated_added=len(added), generated_removed=len(removed))
 
@@ -302,7 +344,7 @@ def audit(public, *, partial=False, on_receipt=None):
     peak = 0
     session = json.loads((public/"learning/session.json").read_bytes())
     version = session.get("common_action_version")
-    require(version in (2, 3, 4, 5, 6, 7, 8), "not a common control run")
+    require(version in (2, 3, 4, 5, 6, 7, 8, 9), "not a common control run")
     for path in ordered_event_paths(public):
         event = json.loads(path.read_bytes())
         key = event["event_id"]

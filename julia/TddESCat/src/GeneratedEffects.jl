@@ -2,14 +2,16 @@
 # index and must be rebuilt if one of its cited transitions is withdrawn.
 include("SweepPrograms.jl")
 include("RebindEffects.jl")
+include("PhaseRegions.jl")
 
 mutable struct GeneratedEffects
     archive::EffectArchive
     sweeps::SweepBank
     rebindings::RebindMemory
+    sections::SectionHistory
     reads::Set{String}
 end
-GeneratedEffects()=GeneratedEffects(EffectArchive(),SweepBank(),RebindMemory(),Set{String}())
+GeneratedEffects()=GeneratedEffects(EffectArchive(),SweepBank(),RebindMemory(),SectionHistory(),Set{String}())
 
 function interrupt_generated!(state::GeneratedEffects)
     state.sweeps.segment+=1
@@ -31,6 +33,7 @@ function remember_generated!(state,memory,frame,change,context)
     sample=EffectTrial(record.frame,record.outcome,change.command,change.event,change.before,
                        length(change.endpoint),state.sweeps.segment)
     sweep_learn!(state.sweeps,sample,change.endpoint)
+    section_changes!(state.sections,state.sweeps,change.endpoint)
     rebind_learn!(state.rebindings,record.frame,change.command,(record.outcome,);event=change.event)
     push!(state.reads,change.event,change.before)
     nothing
@@ -107,7 +110,8 @@ function generated_endpoint(state,frame,command,body;equalize=local_equalizer)
             end
         end
     end
-    sweep_apply(frame,body,values),(;sweeps,bindings,reconciliation,exterior,projected=sources)
+    body,section=section_effect(state.sections,state.sweeps,frame,command,values,body;equalize)
+    sweep_apply(frame,body,values),(;sweeps,bindings,reconciliation,exterior,section,projected=sources)
 end
 
 # Keep the original phase predictions and their paid evidence. Only a
