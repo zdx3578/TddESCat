@@ -211,7 +211,50 @@ function endpoint_rate(counts,extent)
     lower==upper ? lower : nothing
 end
 
-function sweep_delta(s,t,history,frame,command,q,segment,body;equalize=local_equalizer)
+# Infer all integer durations of a regularly rounded display. Empty
+# transitions constrain the duration even before the first visible change.
+function period_interval(series,extent)
+    extent>0 && !isempty(series) || return nothing
+    low=length(series)
+    high=typemax(Int)
+    total=0
+    for (k,v) in pairs(series)
+        v>=0 || return nothing
+        total+=v
+        total<=extent || return nothing
+        low=max(low,fld(2k*extent,2total+1)+1)
+        total>0 && (high=min(high,fld(2k*extent,2total-1)))
+        low<=high || return nothing
+    end
+    total==0 ? nothing : (low,high)
+end
+
+function interval_projection(t,history,q,len,counts,extent,equalize)
+    series=counts.reference
+    interval=period_interval(series,extent)
+    isnothing(interval) && return nothing
+    lo,hi=interval
+    at(k,d)=fld(2k*extent+d,2d)
+    # The endpoints give the extreme readings, since the projected
+    # position is decreasing in duration at a fixed nonnegative phase.
+    fast=at(len+1,lo)
+    slow=at(len+1,hi)
+    fast==slow || return nothing
+    readings=Tuple{Int,Int}[]
+    for d in unique((lo,hi))
+        for (i,v) in pairs(series)
+            push!(readings,(v,at(i,d)-at(i-1,d)))
+        end
+        push!(readings,(q,at(len,d)*t.stride))
+    end
+    agreed=equalize(readings)
+    length(agreed)==length(readings) || error("incomplete interval equalizer")
+    all(agreed) || return nothing
+    proof=(;lo,hi,phase=len,sources=[history[k].event for k in counts.witnesses],advances=series)
+    (:interval,fast*t.stride-q,proof)
+end
+
+function sweep_delta(s,t,history,frame,command,q,segment,body;equalize=local_equalizer,sparse_only=false)
     counts=sweep_model(t,history)
     lastobs=last(t.rows)
     now=lastobs.row==length(history) && history[lastobs.row].segment==segment && lastobs.stop==q
@@ -219,6 +262,11 @@ function sweep_delta(s,t,history,frame,command,q,segment,body;equalize=local_equ
     if !counts.inconsistent && !isempty(counts.reference) && q%t.stride==0 && (q==0 || len>0)
         if s.length%t.stride==0 && !all(==(first(counts.reference)),counts.reference)
             extent=s.length÷t.stride
+            if length(t.distinct)>=2 && 0 in counts.reference
+                choice=interval_projection(t,history,q,len,counts,extent,equalize)
+                isnothing(choice) || return choice
+            end
+            sparse_only && return nothing
             ticks=endpoint_rate(counts.reference,extent)
             if !isnothing(ticks)
                 at(k)=fld(2k*extent+ticks,2ticks)
@@ -235,9 +283,11 @@ function sweep_delta(s,t,history,frame,command,q,segment,body;equalize=local_equ
                 end
             end
         end
+        sparse_only && return nothing
         v=sweep_rate(counts.reference,len)
         isnothing(v) || return (:uniform,v*t.stride)
     end
+    sparse_only && return nothing
     dwell=dwell_forecast(t,history,command,q)
     !isnothing(dwell) && return dwell
     if now
@@ -317,8 +367,9 @@ function sweep_predict(bank::SweepBank,frame,command,body;equalize=local_equaliz
     end
     for (s,t,q) in active
         d=abs(s.step)==1 ? size(frame,1) : size(frame,2)
-        s.length!=d && (best<3 || 2t.active<length(t.rows)) && continue
-        answer=sweep_delta(s,t,bank.history,frame,command,q,bank.segment,body;equalize)
+        sparse_only=s.length!=d && (best<3 || 2t.active<length(t.rows))
+        sparse_only && best<2 && continue
+        answer=sweep_delta(s,t,bank.history,frame,command,q,bank.segment,body;equalize,sparse_only)
         isnothing(answer) && continue
         mode,v=answer
         delta=clamp(v,0,s.length-q)
@@ -328,6 +379,7 @@ function sweep_predict(bank::SweepBank,frame,command,body;equalize=local_equaliz
         axis=((s.start-1)÷h,(s.start-1)%h,s.step÷h,rem(s.step,h),s.length,Int(s.old),Int(s.new))
         proof=(;axis,q,delta,mode,t.stride,t.active,distinct=best,observations=length(t.rows))
         mode==:dwell && (proof=merge(proof,(;dwell=answer[3])))
+        mode==:interval && (proof=merge(proof,(;interval=answer[3])))
         mode==:endpoint && (proof=merge(proof,(;endpoint=answer[3])))
         push!(defs,proof)
         for k in 0:s.length-1
