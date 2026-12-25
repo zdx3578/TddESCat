@@ -1,0 +1,8 @@
+ready 4.16.1 2026.12-24 2026.12-05
+batches 259
+diagrams 2100
+questions 583
+pairs 5849777
+unresolved 0
+elapsed 5.406161826000005
+reference 0.4438746340000001

@@ -236,6 +236,7 @@ include("FacingSupports.jl")
 include("WidgetSupports.jl")
 
 mutable struct RebindMemory
+    catalog::Vector{RebindBasis}
     widget::Union{Nothing,RebindWidget}
     facing::Union{Nothing,RebindFacing}
     extension::Union{Nothing,RebindExtension}
@@ -258,9 +259,10 @@ mutable struct RebindMemory
     observed::Matrix{UInt8}
     roles::Vector{Tuple{RebindBody,RebindClass}}
 end
-RebindMemory()=RebindMemory(nothing,nothing,nothing,nothing,nothing,nothing,nothing,nothing,RebindConvergence(),RebindTransport(),nothing,Dict(),0,RebindEvent[],nothing,Dict(),Dict(),Dict(),Dict(),zeros(UInt8,0,0),Tuple{RebindBody,RebindClass}[])
+RebindMemory()=RebindMemory(RebindBasis[],nothing,nothing,nothing,nothing,nothing,nothing,nothing,nothing,RebindConvergence(),RebindTransport(),nothing,Dict(),0,RebindEvent[],nothing,Dict(),Dict(),Dict(),Dict(),zeros(UInt8,0,0),Tuple{RebindBody,RebindClass}[])
 function rebind_break!(memory::RebindMemory)
     memory.shift=nothing
+    rebound_archive!(memory)
     memory.layer=nothing
     isnothing(memory.facing) || (memory.facing.overlay.active=nothing)
     isnothing(memory.link) || (memory.link.pose=nothing)

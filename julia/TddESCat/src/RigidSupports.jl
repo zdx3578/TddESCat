@@ -15,7 +15,19 @@ struct RebindPoseReceipt
     kind::Symbol
     outside::Vector{Int}
 end
+struct RebindBasis
+    domain::BitMatrix
+    ground::UInt8
+    shapes::Vector{RebindPlate}
+    rejected::Dict{Command,String}
+    motions::Dict{Command,RebindMotion}
+    receipts::Vector{RebindPoseReceipt}
+    retained::Dict{Tuple{Int,Int,Int,Int,Int,UInt8},String}
+end
+
 mutable struct RebindLayer
+    inherited::Vector{RebindPoseReceipt}
+    invariants::Set{Tuple{Int,Int,Int,UInt8,Symbol,Int}}
     parts::Vector{RebindPlate}
     active::Int
     marker::Int
@@ -80,6 +92,8 @@ function rebind_step(part,motion)
     RebindPlate(part.x+dx,part.y+dy,isodd(turn) ? h : w,isodd(turn) ? w : h,
         rotate(part.on),rotate(part.off))
 end
+
+include("ReboundSupports.jl")
 
 function rebind_transform(part,targets)
     isempty(part.on) && return nothing
@@ -169,6 +183,7 @@ function rebind_pose_evidence!(layer,old,new,before,after,parts,active,command,k
         isnothing(key) && continue
         before[p[2]+1,p[1]+1]==after[p[2]+1,p[1]+1]==old.paint[p] || continue
         layer.retained[key]=event
+        kind in (:motion,:blocked) && push!(layer.invariants,rebound_invariant(key,kind,command))
     end
     outside=Int[]
     h=size(after,1)
@@ -235,7 +250,7 @@ function rebind_initial_layer(roles,targets,before,after,command,event)
         end
         domain=rebind_domain(body,before,ground)
         all(p->domain[p[2]+1,p[1]+1],src) || continue
-        layer=RebindLayer([part],1,-1,ground,terrain,domain,Dict(),Dict(),
+        layer=RebindLayer(RebindPoseReceipt[],Set(),[part],1,-1,ground,terrain,domain,Dict(),Dict(),
             Dict(command=>motion),Dict(),RebindPoseReceipt[],Dict(),Dict(),false,rebind_pivot(motion))
         old=rebind_surface(layer,layer.parts,1)
         new=rebind_surface(layer,[transform],1)
@@ -274,7 +289,7 @@ function rebind_initial_layer(roles,targets,before,after,command,event)
         for (x,y,_) in body.form
             terrain[body.row+y+1,body.column+x+1]=ground
         end
-        layer=RebindLayer([rebind_plate(body,true)],1,-1,ground,terrain,domain,Dict(),Dict(),
+        layer=RebindLayer(RebindPoseReceipt[],Set(),[rebind_plate(body,true)],1,-1,ground,terrain,domain,Dict(),Dict(),
             Dict(),Dict(),RebindPoseReceipt[],Dict(),Dict(),false,false)
         old=rebind_surface(layer,layer.parts,1)
         status=rebind_selector_update(layer,roles,old,before,after,command)
@@ -393,6 +408,7 @@ function rebind_learn_layer!(memory,roles,targets,before,after,command,event)
     layer=memory.layer
     if isnothing(layer)
         memory.layer=rebind_initial_layer(roles,targets,before,after,command,event)
+        rebound_bind!(memory)
         return
     end
     old=rebind_surface(layer,layer.parts,layer.active)
@@ -430,6 +446,7 @@ function rebind_learn_layer!(memory,roles,targets,before,after,command,event)
     status=rebind_selector_update(layer,roles,old,before,after,command)
     if !isnothing(status)
         (;parts,target,terrain,marker,new)=status
+        rebound_passive!(layer,memory,parts,before)
         layer.scene=terrain
         layer.marker=marker
         command[1]!=6 && (layer.select[(command,idx)]=target)
@@ -449,11 +466,13 @@ function rebind_learn_layer!(memory,roles,targets,before,after,command,event)
         if kind==:stationary &&
                 (haskey(layer.motions,command) || haskey(layer.select,(command,idx)))
             layer.disputed[(command,idx)]=event
+            rebound_refute!(memory,layer,command,event)
             kind=:conflict
         end
         rebind_pose_evidence!(layer,old,old,before,after,layer.parts,idx,command,kind,event)
         return
     end
+    rebound_refute!(memory,layer,command,event)
     memory.layer=rebind_initial_layer(roles,targets,before,after,command,event)
 end
 
@@ -464,6 +483,11 @@ function rebind_future_pose(layer,command,old)
         any(r->r.action[1]==6 && r.kind==:select,layer.receipts) || return nothing
         target=get(old.owner,(command[2],command[3]),0)
         if target==0
+            if !layer.domain[command[3]+1,command[2]+1]
+                any(r->r.kind==:outside && r.action[1]==6 &&
+                    !layer.domain[r.action[3]+1,r.action[2]+1],layer.receipts) || return nothing
+                return (;parts,active=idx,kind=:outside,motion=nothing)
+            end
             layer.scene[command[3]+1,command[2]+1]==layer.ground || return nothing
             any(r->r.kind==:outside,layer.receipts) || return nothing
             return (;parts,active=idx,kind=:outside,motion=nothing)
@@ -482,7 +506,9 @@ function rebind_future_pose(layer,command,old)
     if motion[1]==0 && rebind_clipped(layer,candidate)
         center=(candidate.x+(candidate.w-1)÷2,candidate.y+(candidate.h-1)÷2)
         if !layer.translated_clip || !checkbounds(Bool,layer.domain,center[2]+1,center[1]+1)
-            any(r->r.kind==:blocked,layer.receipts) || return nothing
+            any(r->r.kind==:blocked,layer.receipts) ||
+                any(r->r.kind==:blocked && r.action==command,layer.inherited) ||
+                rebound_boundary(layer,parts[idx],motion) || return nothing
             return (;parts,active=idx,kind=:blocked,motion)
         end
     end
@@ -497,6 +523,7 @@ function rebind_stable_exterior!(dst,frame,layer,old,new,witnesses,requested,clo
     # Retain a requested site only with two prior matching observations.
     # Unexplained exterior changes remain independent of the motion model.
     h=size(frame,1)
+    outside=rebound_outside(layer,frame)
     for (x,y,a,b) in requested
         p=(x,y)
         checkbounds(Bool,frame,y+1,x+1) || continue
@@ -505,8 +532,8 @@ function rebind_stable_exterior!(dst,frame,layer,old,new,witnesses,requested,clo
         layer.scene[pos]==frame[pos]==a && b!=a || continue
         # Keep a moving border separate from the interior. An observation
         # outside the object lattice can only veto other exterior claims.
-        any(c->any(i->layer.domain[i]==layer.domain[pos] &&
-            (div(i-1,h)==x || rem(i-1,h)==y),c.outside),layer.receipts) && continue
+        band=outside[Int(layer.domain[pos])+1]
+        (x in band.cols || y in band.rows) && continue
         hits=0
         for r in witnesses
             r.before[pos]==r.after[pos]==a || continue
@@ -525,16 +552,18 @@ function rebind_layer!(taken,memory,frame,command,trace,held,requested,clock)
     old=rebind_surface(layer,layer.parts,layer.active)
     rebind_fits_surface(frame,old) || return
     rows=@view memory.records[end-length(layer.receipts)+1:end]
+    sources=isempty(layer.inherited) ? rows : vcat(layer.inherited,layer.receipts)
     disputed=get(layer.disputed,(command,layer.active),nothing)
     if !isnothing(disputed)
         conflict=filter(c->c.event==disputed,layer.receipts)
-        support=filter(c->c.kind!=:conflict,layer.receipts)
-        rebind_note!(trace,:rigid,:counterexample,rows;support,conflict)
+        support=vcat(layer.inherited,filter(c->c.kind!=:conflict,layer.receipts))
+        rebind_note!(trace,:rigid,:counterexample,sources;support,conflict)
         return
     end
     plan=rebind_future_pose(layer,command,old)
+    isnothing(plan) && (plan=rebound_select(layer,memory.roles,frame,command,rows))
     isnothing(plan) && return
-    new=rebind_surface(layer,plan.parts,plan.active)
+    new=rebind_surface(layer,plan.parts,plan.active;scene=get(plan,:terrain,layer.scene))
     isnothing(new) && return
     dst=copy(new.paint)
     for (x,y) in keys(old.paint)
@@ -550,18 +579,18 @@ function rebind_layer!(taken,memory,frame,command,trace,held,requested,clock)
         frame[y,x]!=value && return true
         any(r->r.before[y,x]==r.after[y,x]==value,rows) && return true
         key=rebind_preserved(layer.parts,plan.parts,old,new,p)
-        !isnothing(key) && haskey(layer.retained,key)
+        !isnothing(key) && rebound_preserved(layer,key,plan,command)
     end
     rebind_stable_exterior!(dst,frame,layer,old,new,rows,requested,clock)
     isempty(dst) && return
-    support=filter(c->c.kind!=:conflict,layer.receipts)
+    support=vcat(layer.inherited,filter(c->c.kind!=:conflict,layer.receipts))
     for row in witnesses
         row.command==command || continue
         row.before==frame || continue
         if any(p->row.after[p[2]+1,p[1]+1]!=dst[p],keys(dst))
-            isnothing(trace) || rebind_note!(trace,:rigid,:counterexample,rows;support,conflict=(row,))
+            isnothing(trace) || rebind_note!(trace,:rigid,:counterexample,sources;support,conflict=(row,))
             return
         end
     end
-    rebind_commit!(taken,dst,trace,:rigid,frame,rows;held,support,motion=plan.motion)
+    rebind_commit!(taken,dst,trace,:rigid,frame,sources;held,support,motion=plan.motion)
 end
