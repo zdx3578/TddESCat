@@ -8,6 +8,7 @@ include("FootprintPrograms.jl")
 include("ContactPrograms.jl")
 include("OrientedPrograms.jl")
 include("Coupled.jl")
+include("HeadingPrograms.jl")
 
 mutable struct GeneratedEffects
     archive::EffectArchive
@@ -19,9 +20,10 @@ mutable struct GeneratedEffects
     contact::ContactIndex
     orient::OrientationBank
     pair::CoupledBank
+    heading::HeadingMemory
     reads::Set{String}
 end
-GeneratedEffects()=GeneratedEffects(EffectArchive(),SweepBank(),RebindMemory(),SectionHistory(),BlockHistory(),FootprintIndex(),ContactIndex(),OrientationBank(),CoupledBank(),Set{String}())
+GeneratedEffects()=GeneratedEffects(EffectArchive(),SweepBank(),RebindMemory(),SectionHistory(),BlockHistory(),FootprintIndex(),ContactIndex(),OrientationBank(),CoupledBank(),HeadingMemory(),Set{String}())
 
 function interrupt_generated!(state::GeneratedEffects)
     state.sweeps.segment+=1
@@ -143,7 +145,17 @@ function generated_endpoint(state,frame,command,body;equalize=local_equalizer)
         body,pair=coupled_effect(state.pair,state.sweeps.history,frame,command,values,body;equalize)
         !isnothing(pair) && !isnothing(pair.pause) && empty!(values)
     end
-    sweep_apply(frame,body,values),(;sweeps,bindings,reconciliation,exterior,section,block,footprint,contact,orient,pair,projected=sources)
+    heading=nothing
+    # A model with a measured pose-and-scale domain can turn in place.
+    # Its holds must not be overwritten by a pure heading translation.
+    # A projected input can recur at a different phase of an independent front.
+    if isnothing(state.rebindings.facing) && (isnothing(projected) || !isnothing(section)) &&
+            isnothing(contact) &&
+            !any(b->b.status==:issued && b.kind ∉ (:stencil,:motion),bindings) &&
+            isnothing(pair) && isnothing(orient) && isnothing(footprint) && isnothing(exterior) && isnothing(block)
+        body,heading=heading_effect(state.heading,state.sweeps.history,frame,command,values,body;equalize,section,bank=state.sections)
+    end
+    sweep_apply(frame,body,values),(;sweeps,bindings,reconciliation,exterior,section,block,footprint,contact,orient,pair,heading,projected=sources)
 end
 
 # Keep the original phase predictions and their paid evidence. Only a

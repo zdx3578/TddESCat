@@ -360,6 +360,78 @@ def check_orient(programs, available, before, command, final):
     check_object_writes(programs, before, after, final)
 
 
+def check_heading(programs, available, before, command, final):
+    p = programs["heading"]
+    support, bg = p["support"], p["background"]
+    require(command[0] in range(1, 6) and p["source"] in support and set(support) <= available
+            and len(set(support)) == len(support) and programs["sweeps"]
+            and all(programs.get(k) is None for k in ("block", "footprint", "exterior", "contact", "orient", "pair")),
+            "invalid heading evidence")
+    x, y = p["origin"]
+    dx, dy = p["step"]
+    require((dx == 0) != (dy == 0) and 0 <= bg <= 255, "invalid heading axis")
+    old = {(i, j): v for i, j, v in p["form"]}
+    new = {(i, j): v for i, j, v in p["output"]}
+    require(len(old) == len(p["form"]) == len(p["output"]) > 1 and old.keys() == new.keys()
+            and Counter(old.values()) == Counter(new.values()) and len(set(old.values())) > 1
+            and bg not in old.values() and min(i for i, j in old) == min(j for i, j in old) == 0,
+            "invalid pose correspondence")
+    h, w = before.shape
+    a, b = max(i for i, j in old)+1, max(j for i, j in old)+1
+    require(all(0 <= x+i < w and 0 <= y+j < h and before[y+j, x+i] == v
+                for (i, j), v in old.items()), "unread pose member")
+    x2, y2 = x+dx, y+dy
+    free = all(0 <= x2+i < w and 0 <= y2+j < h and before[y2+j, x2+i] == bg for i, j in old)
+    gap_x = range(a) if not dx else range(min(0, dx)+a, max(0, dx))
+    gap_y = range(b) if not dy else range(min(0, dy)+b, max(0, dy))
+    domain = [(i, j) for i in gap_x for j in gap_y]
+    passages = p["paths"]
+    require(passages and all([(i, j) for i, j, v in path] == domain
+                             and all(0 <= v <= 255 for i, j, v in path) for path in passages),
+            "incorrect connector domain")
+    passage = [[i, j, int(before[y+j, x+i])] for i, j in domain] if free else []
+    move = free and passage in passages
+    require(p["passage"] == passage and p["mode"] == ("step" if move else "held"), "wrong connector decision")
+    expected = before.copy()
+    if move:
+        for i, j in old:
+            expected[y+j, x+i] = bg
+        for (i, j), v in new.items():
+            expected[y2+j, x2+i] = v
+    band = p.get("front")
+    section = programs.get("section")
+    vertical = bool(dx)
+    start = y if vertical else x
+    low, high = start, start+(b if vertical else a)-1
+    kept = set()
+    if band is not None:
+        limit = h if vertical else w
+        anchor = band["anchor"]
+        u, v = anchor+band["before"], anchor+band["after"]
+        require(section and section["mode"] == "bound" and section["axis"] == (1 if vertical else 2)
+                and 0 <= u <= anchor <= v < limit and v-u+1 == len(band["binds"]) == len(band["lines"])
+                and set(band["binds"]) <= set(section["sources"]) <= available
+                and all(0 <= i < limit for i in band["lines"]), "unbound advancing section")
+        kept = {tuple(k) for k in band["kept"]}
+        require(len(kept) == len(band["kept"]) and all(0 <= i < w and 0 <= j < h
+                and u <= (j if vertical else i) < anchor and expected[j, i] != bg for i, j in kept),
+                "bad transparent cells")
+    result = {(i, j): value for i, j, prior, value in final}
+    mask = independent_mask(programs)
+    # Whole motion lines are claimed. An advancing front supersedes the
+    # provisional pose inside its support, except on witnessed transparent cells.
+    for j in range(h):
+        for i in range(w):
+            line = j if vertical else i
+            if (i, j) in mask:
+                continue
+            if band is None:
+                if not low <= line <= high:
+                    continue
+            elif u <= line <= v and (i, j) not in kept:
+                continue
+            require(result.get((i, j), before[j, i]) == expected[j, i], "inconsistent heading output")
+
 def check_generation(ticket, before, command):
     forecast = ticket["forecast"]
     trace = ticket["generation"]
@@ -398,6 +470,11 @@ def check_generation(ticket, before, command):
         return writes
 
     final = domain([e for e in forecast["edits"] if e[0] == 0])
+    if ticket.get("version", 0) >= 27:
+        require("heading" in programs, "missing heading trace")
+    if programs.get("heading") is not None:
+        require(ticket.get("version", 0) >= 27, "incorrect heading protocol")
+        check_heading(programs, available, before, command, final)
     if ticket.get("version", 0) >= 20:
         require("pair" in programs, "missing pair trace")
     if programs.get("pair") is not None:
@@ -708,7 +785,7 @@ def audit(public, *, partial=False, on_receipt=None):
     peak = 0
     session = json.loads((public/"learning/session.json").read_bytes())
     version = session.get("common_action_version")
-    require(version in range(2, 27), "not a common control run")
+    require(version in range(2, 28), "not a common control run")
     for path in ordered_event_paths(public):
         event = json.loads(path.read_bytes())
         key = event["event_id"]
