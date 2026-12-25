@@ -1,0 +1,22 @@
+{
+  "answers": "db84a78a4e546fde9e6307dd9ff730ad2d69e423af1d147457a01d541cb0729e",
+  "counts": {
+    "after_equalizer": 139,
+    "after_pullback": 234,
+    "distinct_readings_per_issue": 9877,
+    "duration_domain": 2674,
+    "earlier_forced": 132,
+    "earlier_prefixes": 133,
+    "gated": 256,
+    "issued": 256,
+    "lag": 170,
+    "paused": 6,
+    "questions": 138,
+    "resynchronized": 25,
+    "samples": 22263,
+    "tickets": 600
+  },
+  "native": "native 4.16.1 2026.12-24 2026.12-05",
+  "requests": "fbb16cb54a30fc3639ef311edb94929adc24661a5a6e4d0680c8ed59704e81ef",
+  "source": "c37f063b3485c354ab2acc2b761c03780645a9c9840c0fcf6319f17a5c66c72e"
+}

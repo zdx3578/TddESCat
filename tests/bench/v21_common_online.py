@@ -484,7 +484,7 @@ def check_heading(programs, available, before, command, final):
                 continue
             require(result.get((i, j), before[j, i]) == expected[j, i], "inconsistent heading output")
 
-def check_generation(ticket, before, command, *, history=None):
+def check_generation(ticket, before, command, *, history=None, clock_history=None):
     forecast = ticket["forecast"]
     trace = ticket["generation"]
     available = set(ticket["reads"])
@@ -564,6 +564,11 @@ def check_generation(ticket, before, command, *, history=None):
     require(added <= final and not removed & final, "broken generation delta")
     require(certified <= final - added and len(certified) == forecast["proven"], "unproven generated write")
     prior = (final - added) | removed
+    if any(s.get("mode") == "quantized" or "quantized" in s for s in programs["sweeps"]):
+        from scripts.v21_quantized_sweeps import check_quantized
+        require(ticket.get("version", 0) >= 39, "unexpected quantized clock")
+        check_quantized(programs["sweeps"], available, before, command, prior, final,
+                        history if clock_history is None else clock_history)
     require(len({e[:2] for e in prior}) == len(prior), "ambiguous prior forecast")
     require(set(programs["projected"]) <= available, "unbound projection")
     require(not programs["projected"] or programs["sweeps"] and not programs["bindings"],
@@ -836,6 +841,7 @@ def grade_prefix(plans, active, control, actual, frames, initial_frame, boundary
 def audit(public, *, partial=False, on_receipt=None):
     prior = active = None
     history = {}
+    clock_history = {}
     seen = set()
     plans = {}
     totals = Counter()
@@ -849,13 +855,15 @@ def audit(public, *, partial=False, on_receipt=None):
     peak = 0
     session = json.loads((public/"learning/session.json").read_bytes())
     version = session.get("common_action_version")
-    require(version in range(2, 39), "not a common control run")
+    require(version in range(2, 40), "not a common control run")
     for path in ordered_event_paths(public):
         event = json.loads(path.read_bytes())
         key = event["event_id"]
         require(key not in seen and path.stem == key and event["completion"] == "confirmed", "invalid receipt")
         data = json.loads(public_blob(public, event["response_blob"]))
         command = binding(event["action"])
+        if prior is not None and prior["levels_completed"] != data["levels_completed"] and not command[0]:
+            clock_history.clear()
         if not command[0]:
             if on_receipt is not None:
                 on_receipt(event, None, None, prior, data)
@@ -911,7 +919,7 @@ def audit(public, *, partial=False, on_receipt=None):
         verify_selection(decision, event)
         before = image(prior["frame"][-1])
         if version >= 7:
-            totals.update(check_generation(ticket, before, command, history=history))
+            totals.update(check_generation(ticket, before, command, history=history, clock_history=clock_history))
         frames = list(map(image, data["frame"]))
         boundary = classify(prior, event, data)
         evidence = settled["evidence"]
@@ -993,8 +1001,12 @@ def audit(public, *, partial=False, on_receipt=None):
                                  changed=None if not route else route["changed_command"]))
         if boundary == "continuous":
             history[key] = (command, before, frames[-1])
+            if version >= 39 and command[0] != 7:
+                clock_history[key] = history[key]
         else:
             history.clear()
+            if prior["levels_completed"] != data["levels_completed"]:
+                clock_history.clear()
         rows.append(dict(event=key, command=command, level=data["levels_completed"], boundary=boundary,
                          members=settled["motion"]["members"] if claim else 0, combination=ticket["combination"]))
         if on_receipt is not None:

@@ -189,6 +189,7 @@ function sweep_model(t,history)
 end
 
 
+include("QuantizedSweeps.jl")
 include("GatedRates.jl")
 include("DwellPrograms.jl")
 
@@ -365,11 +366,14 @@ function sweep_predict(bank::SweepBank,frame,command,body;equalize=local_equaliz
         end
         push!(active,(s,t,q))
     end
+    quantized=quantized_cohort(active,bank,frame,command,body,equalize)
     for (s,t,q) in active
         d=abs(s.step)==1 ? size(frame,1) : size(frame,2)
         sparse_only=s.length!=d && (best<3 || 2t.active<length(t.rows))
         sparse_only && best<2 && continue
-        answer=sweep_delta(s,t,bank.history,frame,command,q,bank.segment,body;equalize,sparse_only)
+        answer=isnothing(quantized) ?
+            sweep_delta(s,t,bank.history,frame,command,q,bank.segment,body;equalize,sparse_only) :
+            (:quantized,quantized.delta)
         isnothing(answer) && continue
         mode,v=answer
         delta=clamp(v,0,s.length-q)
@@ -388,7 +392,9 @@ function sweep_predict(bank::SweepBank,frame,command,body;equalize=local_equaliz
             values[i]=get(values,i,target)==target ? target : -1
         end
     end
-    values,sort!(defs;by=d->d.axis)
+    sort!(defs;by=d->d.axis)
+    isnothing(quantized) || (defs[1]=merge(defs[1],(;quantized=quantized.proof)))
+    values,defs
 end
 
 function sweep_apply(frame,body,values)
