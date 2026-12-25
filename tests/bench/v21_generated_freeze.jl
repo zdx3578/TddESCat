@@ -57,6 +57,11 @@ function log_programs(io,name,step,payload)
         all(k->parse(Int,k)<step,vcat(s.sources,s.phase.exceptions)) || error("future section")
         !isnothing(s.source) && parse(Int,s.source)>=step && error("future template")
     end
+    if !isnothing(p.block)
+        all(k->parse(Int,k)<step,p.block.sources) || error("future block support")
+        k=p.block.counterexample
+        !isnothing(k) && parse(Int,k)>=step && error("future block stop")
+    end
     held=sum((length(b.held) for b in p.bindings if b.status==:issued);init=0)
     labels=sort!([string(b.kind,".",b.status) for b in p.bindings])
     println(io,join((name,step,payload.calls,payload.questions,payload.matches,length(p.sweeps),
@@ -64,7 +69,10 @@ function log_programs(io,name,step,payload)
         held,isnothing(p.exterior) ? "-" : string(p.exterior.mode),
         isnothing(p.section) ? "-" : string(p.section.mode),
         isnothing(p.section) ? "-" : join((p.section.phase.period,p.section.phase.phase,
-            p.section.phase.tick,p.section.offset,something(p.section.source,"-")),",")),'\t'))
+            p.section.phase.tick,p.section.offset,something(p.section.source,"-")),","),
+        isnothing(p.block) ? "-" : string(p.block.mode),
+        isnothing(p.block) ? "-" : join((p.block.source,p.block.dx,p.block.dy,
+            p.block.w,p.block.h,something(p.block.counterexample,"-")),",")),'\t'))
     flush(io)
 end
 function drive(solve,location,overlap,programs,output)
@@ -78,7 +86,7 @@ function drive(solve,location,overlap,programs,output)
     name=""
     windows=endpoints=anchors=receipts=0
     elapsed=0
-    println(programs,"capture\tstep\tequalizers\tpositions\tmatches\tsweeps\tprojected\tproposed\tremoved\tbindings\theld\texterior\tsection\tbinding")
+    println(programs,"capture\tstep\tequalizers\tpositions\tmatches\tsweeps\tprojected\tproposed\tremoved\tbindings\theld\texterior\tsection\tbinding\tblock\taxis")
     open(joinpath(output,"frozen.tsv"),"w") do frozen
         println(frozen,"capture\tstep\taction\tcolumn\trow\tadjacent\tformal\ttransfer\tcontext\tcombined\tstandalone\tenriched\ttested\topposed\tmixed\tseparated\trecovered\tambiguous\tconflicts\tdisputed\trecurrent\tspatial\tlocal\tgenerated")
         for line in eachline()

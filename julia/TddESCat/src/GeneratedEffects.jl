@@ -3,15 +3,17 @@
 include("SweepPrograms.jl")
 include("RebindEffects.jl")
 include("PhaseRegions.jl")
+include("FrontierBlocks.jl")
 
 mutable struct GeneratedEffects
     archive::EffectArchive
     sweeps::SweepBank
     rebindings::RebindMemory
     sections::SectionHistory
+    blocks::BlockHistory
     reads::Set{String}
 end
-GeneratedEffects()=GeneratedEffects(EffectArchive(),SweepBank(),RebindMemory(),SectionHistory(),Set{String}())
+GeneratedEffects()=GeneratedEffects(EffectArchive(),SweepBank(),RebindMemory(),SectionHistory(),BlockHistory(),Set{String}())
 
 function interrupt_generated!(state::GeneratedEffects)
     state.sweeps.segment+=1
@@ -111,7 +113,11 @@ function generated_endpoint(state,frame,command,body;equalize=local_equalizer)
         end
     end
     body,section=section_effect(state.sections,state.sweeps,frame,command,values,body;equalize)
-    sweep_apply(frame,body,values),(;sweeps,bindings,reconciliation,exterior,section,projected=sources)
+    block=nothing
+    if isnothing(section) && isnothing(projected) && isnothing(exterior)
+        body,block=block_effect(state.blocks,state.sweeps,frame,command,values,body;equalize)
+    end
+    sweep_apply(frame,body,values),(;sweeps,bindings,reconciliation,exterior,section,block,projected=sources)
 end
 
 # Keep the original phase predictions and their paid evidence. Only a
