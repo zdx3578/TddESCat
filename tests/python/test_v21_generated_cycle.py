@@ -94,6 +94,15 @@ class GeneratedMembership(unittest.TestCase):
         ticket["version"] = 12
         with self.assertRaisesRegex(ValueError, "rigid"):
             check_generation(ticket, img, key)
+        ticket["version"] = 15
+        programs["footprint"] = None
+        claim.update(kind="indexed", motion=None)
+        self.assertEqual(check_generation(ticket, img, key)["member_holds"], 1)
+        for change in (dict(reads=["a"]), dict(status="counterexample"), dict(counterexamples=["b"])):
+            programs["bindings"] = [dict(claim, **change)]
+            with self.assertRaisesRegex(ValueError, "indexed"):
+                check_generation(ticket, img, key)
+        programs["bindings"] = [claim]
         claim["kind"] = "convergence"
         ticket["version"] = 10
         programs["section"] = None
