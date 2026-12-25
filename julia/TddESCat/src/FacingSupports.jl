@@ -13,7 +13,10 @@ struct FacingPose
     turn::Int
 end
 
+include("OcclusionSupports.jl")
+
 struct RebindFacing
+    overlay::RebindOcclusion
     shape::FacingShape
     evidence::Vector{RebindEvent}
     examples::Vector{RebindEvent}
@@ -199,11 +202,12 @@ function facing_fit!(model,row)
     command=row.command
     command[1]==6 && return
     shape=model.shape
-    a=facing_read(shape,row.before)
-    isnothing(a) && return
+    a=occlusion_pose(model,row.before)
+    isnothing(a) && return (model.overlay.active=nothing)
     push!(model.evidence,row)
     !row.continuous && row.before==row.after && return
     haskey(model.disputed,command) && return
+    occlusion_learn!(model,row,a) && return
     b=facing_read(shape,row.after)
     forecast=facing_projection(model,a,row.before,command)
     if !isnothing(forecast) && any(row.after[y+1,x+1]!=v for ((x,y),v) in forecast.writes)
@@ -247,12 +251,20 @@ function facing_fit!(model,row)
 end
 
 function facing_remember!(mem,row)
-    row.command[1]==6 && return
+    if row.command[1]==6
+        if !isnothing(mem.facing) && !isnothing(mem.facing.overlay.active)
+            binding=mem.facing.overlay.active
+            if !row.continuous || any(row.before[y+1,x+1]!=row.after[y+1,x+1] for (x,y) in keys(binding.contents))
+                mem.facing.overlay.active=nothing
+            end
+        end
+        return
+    end
     if isnothing(mem.facing)
         row.before==row.after && return
         shape=facing_discover(row)
         isnothing(shape) && return
-        model=RebindFacing(shape,RebindEvent[],RebindEvent[],Dict(),Dict(),RebindEvent[],Dict(),BitSet(),Dict())
+        model=RebindFacing(RebindOcclusion(),shape,RebindEvent[],RebindEvent[],Dict(),Dict(),RebindEvent[],Dict(),BitSet(),Dict())
         for prior in mem.records
             facing_fit!(model,prior)
         end
@@ -271,9 +283,13 @@ function facing_predict!(taken,mem,frame,command,trace,held,requested,clock)
         rebind_note!(trace,:facing,:counterexample,rows;support=(),conflict=(model.disputed[command],))
         return
     end
+    if frame==mem.observed && occlusion_predict!(taken,model,frame,command,trace,held,requested,clock)
+        return
+    end
     pose=facing_read(model.shape,frame)
     isnothing(pose) && return
     if frame!=mem.observed
+        pose.origin in model.overlay.covered && return
         # An interruption can leave input inactive. Rebind here only after
         # observing responses at this exact public restart image.
         starts=filter(r->!r.continuous && r.before==frame,rows)
