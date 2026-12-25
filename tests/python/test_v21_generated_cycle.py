@@ -224,6 +224,15 @@ class GeneratedMembership(unittest.TestCase):
         proposal = dict(kind="track", status="issued", reads=["a", "b"], support=["a", "b"],
                         counterexamples=[], edits=[], held=[[0, 2, 3, 1, 1]])
         check_group_claim(proposal, 17)
+        check_group_claim(dict(proposal, kind="contact"), 19)
+        refusal = dict(proposal, kind="contact", status="counterexample", support=[], held=[], counterexamples=["b"])
+        check_group_claim(refusal, 19)
+        for change in (dict(held=proposal["held"]), dict(counterexamples=[]), dict(counterexamples=["c"]),
+                       dict(kind="track"), dict(support=["a"])):
+            with self.assertRaises(ValueError):
+                check_group_claim(dict(refusal, **change), 19)
+        with self.assertRaises(ValueError):
+            check_group_claim(dict(proposal, kind="contact"), 18)
         check_group_claim(dict(proposal, status="conflict"), 17)
         with self.assertRaises(ValueError):
             check_group_claim(proposal, 16)
