@@ -8441,6 +8441,11 @@ def checked_question_outcomes(decision, check, event, prior, response, endpoint_
                 for ref, status in extra.items():
                     votes[ref] = status
                     by_channel[declarations[ref]["channel"]].add(status)
+            if (prediction is not None and c["reason"] == "distinguish_effect_definitions"
+                    and not any({"supported", "refuted"} <= v for v in by_channel.values())):
+                from scripts.v21_revisit_proofs import missing_pigment_votes
+                votes.update(missing_pigment_votes(set(c["queries"]) - votes.keys(), declarations, check,
+                                                    prediction, event, prior, response))
             if any({"supported", "refuted"} <= v for v in by_channel.values()):
                 expected = ("resolved", "distinguished_predictions")
             elif c["queries"] and set(c["queries"]) <= votes.keys():
@@ -8477,6 +8482,9 @@ def checked_question_outcomes(decision, check, event, prior, response, endpoint_
             expected = checked_unbound_question(c, decision, event, prediction, receipt)
         elif source == "repeat_confirmation" and receipt is not None and c["reason"] == "confirm_changed_action":
             expected = checked_sequential_repeat(c,decision,check,event,receipt,decision_at=decision_at)
+            if expected is None and (decision.get("repeat_confirmation") or {}).get("mode") == "revisit":
+                from scripts.v21_revisit_proofs import interrupted_revisit
+                expected = interrupted_revisit(c, decision, check, event, receipt, decision_at, check_at, semantic_digest)
         elif legal and isinstance(subject, list) and len(subject) >= 2 and subject[1] == public_key:
             if source == "frontier" and c["reason"] == subject[0] == "distinguish_public_frontier":
                 expected = ("resolved", "visited_public_action")
