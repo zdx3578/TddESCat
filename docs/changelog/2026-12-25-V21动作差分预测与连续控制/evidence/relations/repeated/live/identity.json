@@ -1,0 +1,51 @@
+{
+  "experiment": "public_progress_native_cap",
+  "games": [
+    "ar25-e3c63847",
+    "bp35-0a0ad940",
+    "cd82-fb555c5d",
+    "cn04-65d47d14",
+    "dc22-4c9bff3e",
+    "ft09-0d8bbf25",
+    "g50t-5849a774",
+    "ka59-9f096b4a",
+    "lf52-271a04aa",
+    "lp85-305b61c3",
+    "ls20-9607627b",
+    "m0r0-dadda488",
+    "r11l-aa269680",
+    "re86-4e57566e",
+    "s5i5-a48e4b1d",
+    "sb26-7fbdac44",
+    "sc25-f9b21a2f",
+    "sk48-41055498",
+    "sp80-0ee2d095",
+    "su15-4c352900",
+    "tn36-ab4f63cc",
+    "tr87-cd924810",
+    "tu93-2b534c15",
+    "vc33-9851e02b",
+    "wa30-ee6fef47"
+  ],
+  "ordinary_actions": 300,
+  "catalog_sha256": "3a0a5377d9bdf53ee0004b6ba12e7e2f4379189d591e3cb199d7603ac31649b6",
+  "sdk": {
+    "arc-agi": "0.9.10",
+    "arcengine": "0.9.3",
+    "numpy": "2.2.6"
+  },
+  "sources": {
+    "scripts/v21_adjacent_games.py": "56bce22a7e8f37041268940bddc3a0ad8f0cc412df446091da142ab74075aa6b",
+    "scripts/v21_adjacent_games.jl": "1edf47f982218d8a0b804daaf29dc0ff1f863271328420930ae61346404f1c74",
+    "scripts/v21_relational_goals.jl": "29a05ebcd00358bcd3deb27b81dd086d1d235fecfe4609559ad99ba1255c797a",
+    "scripts/v21_native_solver.jl": "ccfeec16fd820ebe0b8ffead981073025fc801690326ffad82293d930e41b02d",
+    "scripts/v21_progress.jl": "1bb7d383f3ba8a75371281b284310e2c22fbaeb59aa70f37132607777f9662f6",
+    "tests/bench/v21_cap_fibers.g": "122c0b1a267b1082fc87f97bac73dbe0d22edffb2ce9e4ad4c09cd541cf7d1d8",
+    "julia/TddESCat/src/AdjacentEffects.jl": "dc18b7d6799b27c41d8752da377a70a5cb297771c93a6c11f39779b41dc4c0f6",
+    "julia/TddESCat/src/DistinctionCover.jl": "54fb446f8cbedf29b3a36dbcc81102ffdacaa44d50a157b606df337093d2cfd3",
+    "julia/TddESCat/src/FrameFibers.jl": "5fa39bd216cb4898e45327d330b8e92a744127b314ddc688f6feba2277db49cd",
+    "julia/TddESCat/src/EffectTransfer.jl": "39f9e5cf57fc6268d6ce196c80a742a4c9542fcf26829b6be0926b33fb423617",
+    "config/v21_diagnostic.toml": "e9a287254c34fee1a1875893c02dec08dc500fecc607017d08dc70bf6e14deaf",
+    "config/acceptance/arc_public25.toml": "5541cd562cca0d7e6578c686b9624579f1c90b977e4130ff692bbdcb686c7a21"
+  }
+}

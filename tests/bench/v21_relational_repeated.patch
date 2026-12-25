@@ -1,0 +1,61 @@
+--- a/scripts/v21_relational_goals.jl
++++ b/scripts/v21_relational_goals.jl
+@@ -4,15 +4,7 @@
+ const Point = CartesianIndex{2}
+ const Action = NTuple{3,Int}
+ const Record = Tuple{Action,Symbol,Int,Int,Int,Int}
+-# A completed address is remembered within this level independently of
+-# the command that reached it. Counts include unsuccessful attempts.
+-const Address = NTuple{2,Int}
+-const Achievement = Tuple{Symbol,Int,Int,Address,Address,Int,Int}
+-struct Evidence
+-    trials::Dict{Record,Tuple{Int,Int}}
+-    achieved::Set{Achievement}
+-end
+-Evidence() = Evidence(Dict{Record,Tuple{Int,Int}}(),Set{Achievement}())
++const Evidence = Dict{Record,Tuple{Int,Int}}
+ const Directions = (Point(1,0),Point(-1,0),Point(0,1),Point(0,-1))
+ 
+ struct Region
+@@ -89,9 +81,6 @@
+ address(point) = (point[2]-1,point[1]-1)
+ record(command,goal) = (command,goal.kind,goal.moving,goal.fixed,goal.shift...)
+ 
+-achievement(goal) = (goal.kind,goal.moving,goal.fixed,goal.origin .+ goal.shift,
+-                     goal.reference,goal.area,goal.size)
+-
+ function proposal(book,command,view,frame,forecast,target)
+     isempty(target) && return nothing
+     candidates, projected = motions(view,frame,forecast,target)
+@@ -114,17 +103,16 @@
+             after = distance(destination,anchor.points)
+             after < before || continue
+             kind = same ? :same_value : identical ? :same_shape : :scarce
+-            claim = (;kind,moving=source.value,fixed=anchor.value,shift=(shift[2],shift[1]),
++            claim = (;kind,moving=source.value,fixed=anchor.value,shift=address(shift+Point(1,1)),
+                       origin=address(first(source.points)),reference=address(first(anchor.points)),
+                       before,after,area=length(source.points),size=length(anchor.points),mass,
+                       palette=view.palette,identical,scarce)
+-            hits,errors = get(book.trials,record(command,claim),(0,0))
+-            fresh = achievement(claim) ∉ book.achieved
++            hits,errors = get(book,record(command,claim),(0,0))
+             # Reward the fraction of the remaining separation removed. Use a
+             # beta-binomial posterior mean as a search weight only.
+-            bonus = fresh ? round(Int,1000*(hits+1)/(hits+errors+2)*log((before+1)/(after+1))) : 0
++            bonus = round(Int,1000*(hits+1)/(hits+errors+2)*log((before+1)/(after+1)))
+             if isnothing(best) || bonus>best.bonus
+-                best = (;claim...,hits,errors,fresh,bonus)
++                best = (;claim...,hits,errors,bonus)
+             end
+         end
+     end
+@@ -153,8 +141,7 @@
+     retained = all(point->point in shifted || actual[point]==goal.fixed,anchor)
+     hit = arrived && departed && retained
+     key = record(command,goal)
+-    book.trials[key] = (goal.hits+hit,goal.errors+!hit)
+-    hit && push!(book.achieved,achievement(goal))
++    book[key] = (goal.hits+hit,goal.errors+!hit)
+     (;arrived,departed,retained,hit)
+ end
+ end
