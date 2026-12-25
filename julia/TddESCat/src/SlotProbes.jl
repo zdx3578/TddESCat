@@ -111,7 +111,7 @@ function slot_reopen(offers,ready;repaint=false)
             ordinary=(p.source==:intervention && p.reason in ("probe_visible_object","distinguish_uncovered_coordinate")) ||
                 (p.source==:experiment && p.reason=="distinguish_public_experiment")
             !p.control && !hasproperty(p,:slot_probes) && !hasproperty(p,:pulse_probe) &&
-                !hasproperty(p,:permutation_probe) || return String[]
+                !hasproperty(p,:permutation_probe) && !hasproperty(p,:common_probe) || return String[]
             if !ordinary
                 repaint && p.source==:endpoint && p.reason=="test_endpoint_transform" &&
                     p.unit==:controlled_contrast && !hasproperty(p,:endpoint_repetition) || return String[]

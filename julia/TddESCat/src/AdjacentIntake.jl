@@ -1,7 +1,7 @@
 # Public trial history is the durable log. The local index is a derived view,
 # never checkpointed or shared across runs. A restart rebuilds it from the exact
 # predecessor chain, before any action/color/component training projection.
-const COMMON_ACTION_VERSION=1
+const COMMON_ACTION_VERSION=3
 
 function adjacent_trial_continuous(trial)
     sample=trial.sample
@@ -70,7 +70,7 @@ function adjacent_selection(memory,knowledge,entry,ranked;locked)
     (;item=choices[decision.index],decision.route)
 end
 
-function adjacent_commitment(memory,entry,action,proposal,source)
+function adjacent_commitment(memory,entry,action,proposal,source;control=nothing)
     command=action_key(action)
     # Other services can supersede our proposal. Always forecast the final
     # command on its own prefix; never score the unissued action.
@@ -82,12 +82,13 @@ function adjacent_commitment(memory,entry,action,proposal,source)
     route=proposal.route
     adopted=route.changed && route.proposal==command && source==:base
     reads=union(route.reads,forecast.reads)
+    isnothing(control) || union!(reads,get(control,:sources,String[]))
     if !isnothing(common)
         union!(reads,common.rule.sources)
         isnothing(common.rule.condition) || union!(reads,common.rule.condition.rejected)
     end
     (;version=COMMON_ACTION_VERSION,before=entry.event["event_id"],forecast,route,adopted,
-        common,combination,history=memory.history.last,derived_from=memory.last_report,reads=sort!(reads))
+        common,combination,control,history=memory.history.last,derived_from=memory.last_report,reads=sort!(reads))
 end
 
 function adjacent_settlement(frozen,entry,resulting,pattern,boundary)
@@ -103,8 +104,9 @@ function adjacent_settlement(frozen,entry,resulting,pattern,boundary)
     AdjacentEffects.replay(concrete;visit=(k,image)->image==frames[k] || error("lost public window"))
     evidence=AdjacentEffects.pattern_counts(concrete)
     motion=AdjacentEffects.settle_motion(get(frozen,:common,nothing),prior,frames)
+    control=CommonControl.settle(get(frozen,:control,nothing),concrete,frames)
     if boundary.history!=:continuous
-        return (;status=String(boundary.history),counts,frozen.adopted,target_hit=nothing,evidence,motion)
+        return (;status=String(boundary.history),counts,frozen.adopted,target_hit=nothing,evidence,motion,control)
     end
     change=adjacent_from_receipt(pattern,command,prior,last(resulting.observation.frames))
     earlier=prior
@@ -117,5 +119,5 @@ function adjacent_settlement(frozen,entry,resulting,pattern,boundary)
     actual=Set(change.endpoint)
     target_hit=frozen.adopted && !isempty(frozen.route.target) &&
         all(row->Base.tail(row) in actual,frozen.route.target)
-    (;status="settled",counts,score...,frozen.adopted,target_hit,evidence,motion)
+    (;status="settled",counts,score...,frozen.adopted,target_hit,evidence,motion,control)
 end

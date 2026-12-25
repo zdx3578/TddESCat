@@ -14,6 +14,7 @@ struct MotionRule
     sources::Vector{Int}
     counts::Vector{BigInt}
     guard::Union{Nothing,NamedTuple}
+    structure::NamedTuple
 end
 
 struct Signatures
@@ -45,6 +46,16 @@ end
 const Neighbors=((-1,0),(1,0),(0,-1),(0,1))
 pixel(frame,p)=Int(frame[p[2]+1,p[1]+1])
 footprint(points)=[p.-first(points) for p in points]
+
+include("MemberRelations.jl")
+
+function motion_rule(prior,command,sites,members,mapping,sources,counts,guard)
+    reusable=!isnothing(prior) && prior.members==members && prior.map.move==mapping.move &&
+        length(prior.map.blocks)==length(mapping.blocks) &&
+        all(a.sources==b.sources && a.targets==b.targets for (a,b) in zip(prior.map.blocks,mapping.blocks))
+    certificate=reusable ? prior.structure : relation_transport(sites,members,mapping)
+    MotionRule(command,sites,members,mapping,sources,counts,guard,certificate)
+end
 
 # An endpoint column only splits existing classes. Unchanged classes
 # require no work. A newly active pixel could not have shared the whole
@@ -275,7 +286,7 @@ function update_motion!(history,command)
         blocks=signature_blocks(subset.input,subset.output)
         isnothing(blocks) && error("unclosed signature support")
         mapping=position_map(subset.sites,blocks)
-        rule=MotionRule(command,subset.sites,subset.members,mapping,copy(indices),copy(subset.counts),nothing)
+        rule=motion_rule(prior,command,subset.sites,subset.members,mapping,copy(indices),copy(subset.counts),nothing)
     end
     if !isnothing(prior) && !isempty(prior.map.move) &&
         (isnothing(rule) || !issubset(prior.sites,rule.sites))
@@ -297,18 +308,20 @@ function update_motion!(history,command)
                 blocks=signature_blocks(kept.input,kept.output)
                 if !isnothing(blocks)
                     mapping=position_map(old.sites,blocks)
-                    rule=MotionRule(command,old.sites,old.members,mapping,guard.positives,kept.counts,guard)
+                    rule=motion_rule(prior,command,old.sites,old.members,mapping,guard.positives,kept.counts,guard)
                 end
             end
         end
     end
+    conflict=isnothing(rule) ? nothing : rule.structure.first_conflict
+    isnothing(conflict) || (rule=nothing)
     if isnothing(rule)
         delete!(history.rules,command)
     else
         history.rules[command]=rule
     end
     history.reports[command]=(;command,observations=length(indices),members=length(sites),rejected,
-        incremental,correction,matched=isnothing(rule) ? 0 : length(rule.sites),
+        incremental,correction,conflict,matched=isnothing(rule) ? 0 : length(rule.sites),
         status=isnothing(rule) ? :unresolved : !isnothing(rule.guard) ? :conditional : rule.map.preference)
 end
 
@@ -389,15 +402,16 @@ function motion_record(history,rule)
             accepted=source_ids(guard.positives),rejected=source_ids(guard.negatives),
             deletion=[(;w.field,positive=history.events[w.positive].change.event,
                 negative=history.events[w.negative].change.event) for w in guard.witnesses])
-    (;command,sites,members,sources=source_ids(sources),condition,counts=string.(counts),
+    (;command,sites,members,rule.structure,sources=source_ids(sources),condition,counts=string.(counts),
         alternatives=string(map.alternatives),map.move,map.cycles,map.cost,map.preference,
         blocks=[(;b.sources,b.targets) for b in map.blocks])
 end
 
-function common_model(history,frame,menu;include_ties=false)
+function common_model(history,frame,menu;include_ties=false,bindings=nothing)
     rules=MotionRule[]
     for key in sort!(collect(keys(history.rules)))
         first(key) in menu || continue
+        isnothing(bindings) || key in bindings || continue
         rule=history.rules[key]
         if !applicable_motion(history,rule,frame,menu)
             include_ties && isnothing(rule.guard) && isempty(rule.map.move) || continue
@@ -460,10 +474,21 @@ function residual_series(history,model)
     (;mode=:unknown,indices)
 end
 
+function rewind_residual(series)
+    series.mode==:advance || return series
+    fit=fitted_increment(series.counts)
+    isnothing(fit) && return (;mode=:unknown,series.indices)
+    merge(series,(;fit,next=series.next-series.direction*sum(series.counts),counts=Int[]))
+end
+
 function next_residual!(frame,series,counts,cursor,support)
     series.mode==:hold && return :hold
     series.mode==:advance || return :unknown
-    delta=inferred_increment(counts)
+    delta=if hasproperty(series,:fit)
+        floor(Int,series.fit.slope*(length(counts)+1)+series.fit.phase)-sum(counts)
+    else
+        inferred_increment(counts)
+    end
     isnothing(delta) && return :unknown
     points=Address[]
     for i in 0:delta-1
@@ -614,7 +639,9 @@ function settle_motion(common,prior,frames)
                 held+=!haskey(writes,p)
             end
         end
-        (;status=:compared,wrong,missed,held,first_error,
+        structure=inspect_relations(common.rule.members,frame)
+        structure.rows==common.rule.structure.rows || error("member domain changed after commitment")
+        (;status=:compared,wrong,missed,held,first_error,structure,
             correct=length(writes)-wrong,unknown=length(unknown),
             outside=count(e->e[1:2] ∉ members,edits(prior,frame)))
     end

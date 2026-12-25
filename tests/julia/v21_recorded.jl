@@ -12,7 +12,7 @@ function v21_suites(paths)
             "temporal_inputs","sequence_history_recovery","numeric_history","goal_write_support","query_roles","cover_cost","click_queries","click_grid",
             "meter_goal_preparation","scene_method_fit","contrast_revision","gap_dimensions","policy_conflicts","lift_conflicts","lift_cursor","lift_successors","lift_dimensions","lift_trajectories",
             "driver_bindings","effect_tasks","effect_invention","reuse_analysis","program_outputs","program_interface_cache","response_operator","operator_monitor","operator_projection","operator_regulation","permutation_effects","permutation_plans","response_clocks","stroke_clocks","response_composites","placement_effects","click_domains","repaint_transfer","reversible_effects","sweep_probes","motion_companions","slot_probes","pulse_probes","read_routing","joint_refinements","contact_guards","receipt_dimensions","guard_history","spatial_crossing","stationary_probe","time_coverage",
-            "slot_continuation","separate_motion","openings",
+            "common_actions","common_control","slot_continuation","separate_motion","openings",
             "prefix_isolation","port_conditions","revision_evidence","contact_control",
             "projected_dimensions","preimage_refutation","cover_rebinding","planning_mechanisms","endpoint_contact",
             "effect_reentry","effect_replay","dependency_reproof","contrast_dimensions",

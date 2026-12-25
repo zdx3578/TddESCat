@@ -3396,6 +3396,10 @@ class Fairness:
         if motion_priority is not None:
             motion_priority.observe(event, decision, prediction, self, continued)
         scheduling = priority_view(self, decision)
+        if (decision.get("adjacent_effect") or {}).get("version", 0) >= 2:
+            from scripts.v21_common_actions import controls_without_proposal, verify_selection
+            verify_selection(decision, event)
+            controls_without_proposal(arb, scheduling, continued)
         if decision.get("source_route_version") or "source_replay" in arb:
             from scripts.v21_source_routes import check_readers, check_source_routes, phase_comparison
             phase = decision.get("phase_route_version", 0) == 1
@@ -3430,7 +3434,7 @@ class Fairness:
         early_allowed=not (continued or arb.get("history_continuations") or any(
             p["question"] in expected and (p["control"] or p["source"] == "repeat_confirmation") for p in offers))
         if early_allowed:
-            expected.update(p["question"] for p in offers if "endpoint_repetition" in p)
+            expected.update(p["question"] for p in offers if "endpoint_repetition" in p or "common_probe" in p)
         if "permutation_route" in arb:
             from scripts.v21_permutation_routes import check_routes
             check_routes(arb, offers, expected, active)

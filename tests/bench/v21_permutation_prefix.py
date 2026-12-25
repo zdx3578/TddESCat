@@ -48,7 +48,7 @@ def census(public):
                                and p["root_consequence"]["guaranteed"] < arb["remaining_actions"])
             if not branches and not any(p["question"] in independent and
                                         (p["control"] or p["source"] == "repeat_confirmation") for p in offers):
-                independent.update(p["question"] for p in offers if "endpoint_repetition" in p)
+                independent.update(p["question"] for p in offers if "endpoint_repetition" in p or "common_probe" in p)
             winner, _, _ = frozen_offer_ranking(offers, set(arb["ranking_ready"]), arb["service_index"],
                                                 priority=frozen_history_priority(arb), compatible=True,
                                                 arbitration=arb, check_report=True)

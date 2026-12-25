@@ -67,7 +67,7 @@ def slot_reopen(arb, offers, ready, priority, resumed, *, repaint=False):
     ordinary = {("intervention", "probe_visible_object"), ("intervention", "distinguish_uncovered_coordinate"),
                 ("experiment", "distinguish_public_experiment")}
     live = [p for p in offers if p["question"] in ready]
-    if any(p["control"] or {"slot_probes", "pulse_probe", "permutation_probe"} & p.keys() for p in live):
+    if any(p["control"] or {"slot_probes", "pulse_probe", "permutation_probe", "common_probe"} & p.keys() for p in live):
         return []
     contrasts = [p for p in live if (p["source"], p["reason"]) not in ordinary]
     if contrasts and (not repaint or any((p["source"], p["reason"], p.get("unit")) !=

@@ -180,10 +180,23 @@ end
 # Lazily bind only queried source edges. Blocks are complete bipartite
 # graphs, so unused edges always admit a completion, counted analytically.
 # Keys are per command, shared by every occurrence and every tracked site.
-function path_answers(maps::Vector{PositionMap},path,start,targets;limit=65536)
+function canonical_roles(occupied,sizes)
+    isnothing(sizes) && return sort(occupied)
+    result=copy(occupied)
+    first=1
+    for width in sizes
+        width>0 || throw(ArgumentError("empty role class"))
+        sort!(view(result,first:first+width-1))
+        first+=width
+    end
+    first==length(result)+1 || throw(ArgumentError("unassigned marked positions"))
+    result
+end
+
+function path_answers(maps::Vector{PositionMap},path,start,targets;limit=65536,sizes=nothing)
     length(start)==length(targets) && allunique(start) && allunique(targets) ||
         throw(ArgumentError("invalid occupancy"))
-    goal=sort(targets)
+    goal=canonical_roles(targets,sizes)
     domains=[Dict(i=>block.targets for block in map.blocks for i in block.sources) for map in maps]
     chosen=[Dict{Int,Int}() for _ in maps]
     used=[BitSet() for _ in maps]
@@ -194,7 +207,7 @@ function path_answers(maps::Vector{PositionMap},path,start,targets;limit=65536)
         work>=limit && return
         work+=1
         if t>length(path)
-            if sort(occupied)==goal
+            if canonical_roles(occupied,sizes)==goal
                 yes+=count
             else
                 no+=count

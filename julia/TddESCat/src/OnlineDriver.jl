@@ -4,7 +4,7 @@
 module OnlineDriver
 Base.Experimental.@compiler_options infer=false optimize=0
 
-using ..TddESCat: AdjacentEffects, adjacent_selection, adjacent_commitment
+using ..TddESCat: AdjacentEffects, adjacent_selection, adjacent_commitment, CommonControl, COMMON_ACTION_VERSION
 using ..TddESCat: bind_read_generation, bind_member_journal!, open_member_command!, record_member_decision!
 using ..TddESCat: record_effect_task!, effect_menu, bind_effect_menu, EFFECT_CONSTRUCTION_VERSION
 using ..TddESCat: blocked_goal_reason, register_dispatch!, seal_dispatch_inventory!, read_repaint_precedent, click_withdrawal, cognitive_run_protocol, cognitive_run_record
@@ -349,9 +349,11 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
     generator=isnothing(restored) ? Dict{String,String}() : get(restored.state,:generator,Dict{String,String}())
     projection_cache=ProjectionCache()
     adjacent_memory=AdjacentEffects.Memory()
+    common_control=isnothing(restored) ? CommonControl.Memory() :
+        get(restored.state,:common_control,CommonControl.Memory())
     operator_monitor=isnothing(restored) ? OperatorMonitor() : get(restored.state,:operator_monitor,OperatorMonitor())
     current_state() = (;knowledge,relations,generator,operator_monitor,membership,read_generation,unified_cognition_version=1,prefix_history_version=PREFIX_HISTORY_VERSION,endpoint_history_version=ENDPOINT_HISTORY_VERSION,transfer_version,slot_seal,target_withdrawals,binding_methods,joint_methods,attempts,history,pairs,experiments,service,intervention_memory,
-        numeric_history_version=NUMERIC_HISTORY_VERSION,
+        common_control,numeric_history_version=NUMERIC_HISTORY_VERSION,
         meter_goal_version=METER_GOAL_VERSION,
         temporal_input_version=TEMPORAL_INPUT_VERSION,
         confirmations,effect_comparisons,exploration_frontier,intervention_closure,count,continuation,goal_pending,
@@ -810,6 +812,17 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
                 timing=get(session_contract,"timing_probe_version",0)===1)
             primitive_menu=measured.evidence
             measured.options
+        end
+        # A repeat candidate may be waiting for a future service round.
+        # service_domain and select_action_group protect *active* repeats,
+        # paid branches, deadlines and committed control. Mere presence
+        # must not suppress learning or recording the competing proposal.
+        common_offer=if !frozen && relation_tasks &&
+                get(session_contract,"common_action_version",0)==COMMON_ACTION_VERSION
+            CommonControl.attach!(interventions,common_control,adjacent_memory.history,obs,
+                click_scene,rec.before_ref,get(backends,"factor_kernel",nothing),knowledge.dependencies.invalid;
+                locked=composing || !isnothing(continuation) || !isnothing(program_cursor) ||
+                    !isnothing(relation_policy_cursor))
         end
         if object_probes && !frozen && relation_tasks &&
                 get(session_contract,"slot_probe_version",0)===SLOT_PROBE_VERSION
@@ -1723,7 +1736,8 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
             prediction.payload["query_scope"] = sort!(collect(keys(prediction.payload["predicted_values"])))
         end
         if !frozen
-            adjacent=adjacent_commitment(adjacent_memory,entry,item.action,adjacent_proposal,arbitration.choice.source)
+            control=CommonControl.commitment(common_offer,arbitration.choice,action_key(item.action))
+            adjacent=adjacent_commitment(adjacent_memory,entry,item.action,adjacent_proposal,arbitration.choice.source;control)
             decision_record["adjacent_effect"]=adjacent
             if !isnothing(prediction)
                 union!(prediction.payload["event_reads"],adjacent.reads)
@@ -1805,6 +1819,9 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
             end
             if !isnothing(arbitration.permutation_route)
                 decision_record["task_arbitration"]=merge(decision_record["task_arbitration"],(;arbitration.permutation_route))
+            end
+            if !isnothing(arbitration.common_route)
+                decision_record["task_arbitration"]=merge(decision_record["task_arbitration"],(;arbitration.common_route))
             end
             if compatible_service_votes
                 decision_record["task_arbitration"]=merge(decision_record["task_arbitration"],

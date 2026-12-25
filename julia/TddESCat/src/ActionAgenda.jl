@@ -394,6 +394,7 @@ function select_action_group(offers,ready_questions,service_ready,service_index,
     elseif cover
         scopes=coverage_scopes
     end
+    common_experiment=false
     permutation_experiment=false
     slot_experiment=false
     pulse_experiment=false
@@ -417,7 +418,10 @@ function select_action_group(offers,ready_questions,service_ready,service_index,
                 admissible=reopened
                 scopes=sort!(unique(p.comparison_scope for p in reopened))
             elseif isempty(get(comparison_inputs,:branches,())) && isempty(get(comparison_inputs,:history,()))
-                tests=filter(p->hasproperty(p,:endpoint_repetition),eligible_round)
+                tests=get(comparison_inputs,:common_experiments,true) ?
+                    filter(p->hasproperty(p,:common_probe),eligible_round) : NamedTuple[]
+                common_experiment=!isempty(tests)
+                isempty(tests) && (tests=filter(p->hasproperty(p,:endpoint_repetition),eligible_round))
                 if isempty(tests) && get(comparison_inputs,:permutation_experiments,true)
                     tests=filter(p->hasproperty(p,:permutation_probe),eligible_round)
                     permutation_experiment=!isempty(tests)
@@ -553,10 +557,11 @@ function select_action_group(offers,ready_questions,service_ready,service_index,
                 changed_question=base.question!=leaders[winner].question)
             comparison=merge(comparison,operator_experiment ? (operator_experiment=trial,) :
                 slot_experiment ? (slot_experiment=trial,) : (pulse_experiment=trial,))
-        elseif permutation_experiment || slot_experiment || pulse_experiment
+        elseif common_experiment || permutation_experiment || slot_experiment || pulse_experiment
             # Cost the unassisted decision on exactly these offers. The
             # unexecuted command never receives an outcome or a vote.
-            disabled=permutation_experiment ? (permutation_experiments=false,) :
+            disabled=common_experiment ? (common_experiments=false,) :
+                permutation_experiment ? (permutation_experiments=false,) :
                 slot_experiment ? (slot_experiments=false,) : (pulse_experiments=false,)
             inputs=merge(comparison_inputs,disabled)
             base=select_action_group(offers,ready_questions,service_ready,service_index,inputs).choice
@@ -566,7 +571,8 @@ function select_action_group(offers,ready_questions,service_ready,service_index,
             if pulse_experiment && !isnothing(shared_guides)
                 trial=merge(trial,(also_tests=shared_guides[winner],))
             end
-            comparison=merge(comparison,permutation_experiment ? (permutation_experiment=trial,) :
+            comparison=merge(comparison,common_experiment ? (common_experiment=trial,) :
+                permutation_experiment ? (permutation_experiment=trial,) :
                 slot_experiment ? (slot_experiment=trial,) : (pulse_experiment=trial,))
         end
         if !isnothing(deadline)
@@ -791,6 +797,7 @@ function service_domain(available,service,endpoint_pending,protect_opportunities
     end
     if !committed_control && isempty(history_continuations) && isempty(branch_continuations)
         union!(round_ready,(p.question for p in available if hasproperty(p,:endpoint_repetition)))
+        union!(round_ready,(p.question for p in available if hasproperty(p,:common_probe)))
     end
     history_starts=isempty(history_continuations) && !committed_control ?
         Set(p.question for p in available if starts_history(p)) : Set{String}()
@@ -1269,6 +1276,15 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
         scientific=isnothing(science_scope) || option.reason!="extend_observed_object_effect" || !isnothing(option.goal) ? nothing :
             bound_effect_question(purpose,get(option,:tests,()))
         add(:intervention,option.action,option.reason,subject;control=!isnothing(option.goal),scientific)
+        if hasproperty(option,:common_probe)
+            key=action_key(option.action)
+            key==option.common_probe.command && isnothing(option.goal) &&
+                (key[1]==6 && option.reason=="probe_visible_object" && !isnothing(candidate) &&
+                    candidate.point==key[2:3] ||
+                 1<=key[1]<=5 && option.reason=="sample_action_alternative") ||
+                error("Common experiment requires a legal uncommitted binding")
+            proposals[end]=merge(last(proposals),(;option.common_probe))
+        end
         if hasproperty(option,:placement_probe)
             ordinary_click(last(proposals)) || error("Placement comparison requires a visible intervention")
             proposals[end]=merge(last(proposals),(;option.placement_probe))
@@ -1496,6 +1512,27 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
         information_routes(proposals,information_order,service,domain,context_for,original,primary) : nothing
     permutation_route=compare_routes ?
         compare_permutation_routes(available,round_ready,context_round,original.trace) : nothing
+    common_route=nothing
+    if any(p->hasproperty(p,:common_probe),available)
+        started=time_ns()
+        withdrawn=NamedTuple[]
+        for p in available
+            if !hasproperty(p,:common_probe)
+                push!(withdrawn,p)
+            elseif !p.common_probe.supplied
+                push!(withdrawn,Base.structdiff(p,(;common_probe=nothing)))
+            end
+        end
+        if !isempty(withdrawn)
+            prior=domain(withdrawn)
+            unassisted_round=decide_experiment_round(withdrawn,prior.round_ready,context_for(prior);record=true)
+            actual=original.ranked_group.choice
+            other=unassisted_round.ranked_group.choice
+            common_route=(;version=1,without=unassisted_round.trace,
+                changed_command=other.action!=actual.action,changed_question=other.question!=actual.question,
+                elapsed_ns=Int(time_ns()-started))
+        end
+    end
     (;priority,spatial_starts,round_ready,history_review,history_wait,release,
         comparison_inputs,coverage_start,ranked_group)=original
     (;group,choice,counts)=ranked_group
@@ -1687,7 +1724,7 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
         history_continuations=sort!(collect(history_continuations)),
         branch_continuations=sort!(collect(branch_continuations)),
         visual_continuations=sort!(collect(visual_continuations)),spatial_starts=sort!(collect(spatial_starts)),
-        history_starts=sort!(collect(history_starts)),history_review,history_wait,history_release,permutation_route,shared_context_questions,shared_role_controls,observation_companions,
+        history_starts=sort!(collect(history_starts)),history_review,history_wait,history_release,permutation_route,common_route,shared_context_questions,shared_role_controls,observation_companions,
         blocked,endpoint_blocked,control_blocked,retired_controls=sort!(collect(retired_controls)),
         control_rank_reads=sort!(collect(control_rank_reads)),program_binding_offers,
         motion_priority=sort!(collect(values(prior_services));by=r->(r.reader,r.target)),
