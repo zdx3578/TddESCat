@@ -473,7 +473,7 @@ def check_heading(programs, available, before, command, final):
                 continue
             require(result.get((i, j), before[j, i]) == expected[j, i], "inconsistent heading output")
 
-def check_generation(ticket, before, command):
+def check_generation(ticket, before, command, *, history=None):
     forecast = ticket["forecast"]
     trace = ticket["generation"]
     available = set(ticket["reads"])
@@ -515,6 +515,14 @@ def check_generation(ticket, before, command):
         return writes
 
     final = domain([e for e in forecast["edits"] if e[0] == 0])
+    if ticket.get("version", 0) >= 34:
+        require("transfer" in programs, "missing common transfer trace")
+    if programs.get("transfer") is not None:
+        from scripts.v21_transfer_audit import check_common_transfer
+        require(ticket.get("version", 0) >= 34 and not any(programs.get(k) for k in
+                ("exterior", "section", "block", "footprint", "contact", "orient", "pair", "heading")),
+                "incompatible common transfer")
+        check_common_transfer(programs["transfer"], before, command, final, available, history)
     if ticket.get("version", 0) >= 27:
         require("heading" in programs, "missing heading trace")
     if programs.get("heading") is not None:
@@ -830,7 +838,7 @@ def audit(public, *, partial=False, on_receipt=None):
     peak = 0
     session = json.loads((public/"learning/session.json").read_bytes())
     version = session.get("common_action_version")
-    require(version in range(2, 34), "not a common control run")
+    require(version in range(2, 35), "not a common control run")
     for path in ordered_event_paths(public):
         event = json.loads(path.read_bytes())
         key = event["event_id"]
@@ -892,7 +900,7 @@ def audit(public, *, partial=False, on_receipt=None):
         verify_selection(decision, event)
         before = image(prior["frame"][-1])
         if version >= 7:
-            totals.update(check_generation(ticket, before, command))
+            totals.update(check_generation(ticket, before, command, history=history))
         frames = list(map(image, data["frame"]))
         boundary = classify(prior, event, data)
         evidence = settled["evidence"]
