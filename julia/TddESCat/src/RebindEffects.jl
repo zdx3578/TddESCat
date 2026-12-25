@@ -223,7 +223,10 @@ function rebind_boundary!(taken,memory,frame,command,trace)
     rebind_commit!(taken,best,trace,:boundary,frame,rows;support)
 end
 
+include("LinkedMembers.jl")
+
 mutable struct RebindMemory
+    link::Union{Nothing,RebindLink}
     boundaries::Dict{Command,Vector{RebindBoundary}}
     serial::Int
     records::Vector{RebindEvent}
@@ -235,9 +238,10 @@ mutable struct RebindMemory
     observed::Matrix{UInt8}
     roles::Vector{Tuple{RebindBody,RebindClass}}
 end
-RebindMemory()=RebindMemory(Dict(),0,RebindEvent[],nothing,Dict(),Dict(),Dict(),Dict(),zeros(UInt8,0,0),Tuple{RebindBody,RebindClass}[])
+RebindMemory()=RebindMemory(nothing,Dict(),0,RebindEvent[],nothing,Dict(),Dict(),Dict(),Dict(),zeros(UInt8,0,0),Tuple{RebindBody,RebindClass}[])
 function rebind_break!(memory::RebindMemory)
     memory.shift=nothing
+    isnothing(memory.link) || (memory.link.pose=nothing)
     empty!(memory.covered)
     memory.observed=zeros(UInt8,0,0)
     empty!(memory.roles)
@@ -480,7 +484,9 @@ function rebind_note!(trace,kind,status,rows;body=nothing,motion=nothing,source=
     members=isnothing(body) ? nothing : (body.column,body.row,body.width,body.height,length(body.form))
     edits=isnothing(proposal) ? RebindWrite[] :
         sort!(RebindWrite[(0,x,y,frame[y+1,x+1],v) for ((x,y),v) in proposal if frame[y+1,x+1]!=v])
-    push!(trace,(;kind,status,members,motion,edits,reads=unique!(reads),
+    held=kind!=:linked || isnothing(proposal) ? RebindWrite[] :
+        sort!(RebindWrite[(0,x,y,v,v) for ((x,y),v) in proposal if frame[y+1,x+1]==v])
+    push!(trace,(;kind,status,members,motion,edits,held,reads=unique!(reads),
         support=unique!(String[r.event for r in support]),counterexamples=unique!(String[r.event for r in conflict])))
     nothing
 end
@@ -489,7 +495,7 @@ end
 # Native replays supply the equalizer. Reject an entire conflicting group,
 # including its other writes, rather than silently breaking a member relation.
 local_equalizer(pairs) = BitVector(a==b for (a,b) in pairs)
-function rebind_commit!(binding,dst,trace,kind,frame,rows;kwargs...)
+function rebind_commit!(binding,dst,trace,kind,frame,rows;held=nothing,kwargs...)
     taken=binding.writes
     common=sort!([p for p in keys(dst) if haskey(taken,p)])
     contested=false
@@ -499,7 +505,12 @@ function rebind_commit!(binding,dst,trace,kind,frame,rows;kwargs...)
         length(answer)==length(pairs) || error("incomplete member equalizer")
         contested=!all(answer)
     end
-    contested || merge!(taken,dst)
+    if !contested
+        merge!(taken,dst)
+        if !isnothing(held)
+            append!(held,sort!(RebindWrite[(0,x,y,v,v) for ((x,y),v) in dst if frame[y+1,x+1]==v]))
+        end
+    end
     if !isnothing(trace)
         rebind_note!(trace,kind,contested ? :conflict : :issued,rows;frame,proposal=dst,kwargs...)
     end
@@ -630,7 +641,12 @@ function rebind_learn!(mem::RebindMemory,before,command::Command,frames;event=no
     end
     moved=before!=after
     targets=moved ? rebind_bodies(after) : RebindBody[]
-    command[1]==6 && rebind_switches!(mem,roles,targets,before,command,after,label)
+    if command[1]==6
+        rebind_track_link!(mem,roles,targets,before,after,command,label,adjacent)
+        rebind_switches!(mem,roles,targets,before,command,after,label)
+    elseif !isnothing(mem.link)
+        mem.link.pose=nothing
+    end
     joined=Set{Tuple{Int,Int}}()
     for (body,key) in roles
         outcome=moved && any(p->after[body.row+p[2]+1,body.column+p[1]+1]!=p[3],body.form) ?
@@ -789,7 +805,7 @@ function rebind_alternative(rows,body,command,frame,trace)
     (;motion,entering,restored,stencil=nothing,cases,support)
 end
 
-function rebind_predict(mem::RebindMemory,frame,command::Command;trace=nothing,equalize=local_equalizer)
+function rebind_predict(mem::RebindMemory,frame,command::Command;trace=nothing,equalize=local_equalizer,held=nothing)
     writes=RebindWrite[]
     1<=command[1]<=6 || return writes
     command[1]==6 && !(0<=command[2]<size(frame,2) && 0<=command[3]<size(frame,1)) && return writes
@@ -797,6 +813,7 @@ function rebind_predict(mem::RebindMemory,frame,command::Command;trace=nothing,e
     isempty(mem.index) && return writes
     taken=(;writes=Dict{Tuple{Int,Int},UInt8}(),equalize)
     roles=adjacent ? mem.roles : rebind_roles(rebind_bodies(frame))
+    command[1]==6 && rebind_link!(taken,mem,frame,command,trace,adjacent,roles,held)
     rebind_boundary!(taken,mem,frame,command,trace)
     command[1]==6 && rebind_select!(taken,mem,roles,frame,command,trace)
     for (body,key) in roles

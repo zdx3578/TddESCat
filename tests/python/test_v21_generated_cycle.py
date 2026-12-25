@@ -61,3 +61,25 @@ class GeneratedMembership(unittest.TestCase):
             change(bad)
             with self.assertRaises(ValueError):
                 check_generation(bad, img, key)
+
+    def test_held_sites_need_support_and_cannot_be_changed(self):
+        import numpy as np
+        from tests.bench.v21_common_online import check_generation
+
+        img = np.zeros((4, 6), dtype=np.uint8)
+        key = [6, 2, 0]
+        hold, prior = [0, 1, 0, 0, 0], [0, 1, 0, 0, 7]
+        claim = dict(kind="linked", status="issued", support=["a", "b"], reads=["a", "b"],
+                     counterexamples=[], edits=[], held=[hold])
+        programs = dict(projected=[], sweeps=[], bindings=[claim], exterior=dict(sources=["a", "b"]),
+                        reconciliation=dict(overlap=1, agreed=0, opposed=[prior[1:]]))
+        ticket = dict(reads=["a", "b"], forecast=dict(command=key, edits=[], confirmed=[], proven=0),
+                      generation=dict(version=2, proposed=[], removed=[prior], programs=programs))
+        self.assertEqual(check_generation(ticket, img, key)["member_holds"], 1)
+        programs["exterior"] = dict(sources=["a", "a"])
+        with self.assertRaisesRegex(ValueError, "exterior"):
+            check_generation(ticket, img, key)
+        programs["exterior"] = None
+        claim["edits"] = [prior]
+        with self.assertRaisesRegex(ValueError, "held member"):
+            check_generation(ticket, img, key)

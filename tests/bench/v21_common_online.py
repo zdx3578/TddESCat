@@ -43,7 +43,8 @@ def check_generation(ticket, before, command):
     require(set(programs["projected"]) <= available, "unbound projection")
     require(not programs["projected"] or programs["sweeps"] and not programs["bindings"],
             "projection without independent sweep")
-    issued = set()
+    issued, retained = set(), set()
+    linked = False
     for claim in programs["bindings"]:
         for name in ("support", "reads", "counterexamples"):
             require(set(claim[name]) <= available, "unbound member claim")
@@ -51,15 +52,26 @@ def check_generation(ticket, before, command):
         if claim["status"] == "issued":
             require(claim["support"], "member without support")
             issued.update(proposals)
+            linked |= claim.get("kind") == "linked"
+            for phase, x, y, old, new in claim.get("held", []):
+                require(phase == 0 and 0 <= x < width and 0 <= y < height and old == before[y, x] == new
+                        and claim["kind"] == "linked", "invalid held member")
+                retained.add((x, y))
+    outside = programs.get("exterior")
+    if outside is not None:
+        support = set(outside["sources"])
+        require(linked and len(support) >= 2 and support <= available, "unbound exterior")
+    require(not retained & {e[:2] for e in issued}, "held member changed")
     require(len({e[:2] for e in issued}) == len(issued), "conflicting issued groups")
     proof = programs["reconciliation"]
-    require(bool(issued) == (proof is not None), "missing member reconciliation")
+    require(bool(issued or retained) == (proof is not None), "missing member reconciliation")
     if proof is not None:
-        positions = {e[:2] for e in issued}
+        positions = {e[:2] for e in issued} | retained
         shared = {e for e in prior if e[:2] in positions}
         require(len(shared) == proof["overlap"] and len(shared & issued) == proof["agreed"]
                 and shared - issued == set(map(tuple, proof["opposed"])), "wrong member intersection")
-    return dict(member_proposals=len(issued), projected=int(bool(programs["projected"])),
+    return dict(member_proposals=len(issued), member_holds=len(retained), closed=int(outside is not None),
+                projected=int(bool(programs["projected"])),
                 generated_added=len(added), generated_removed=len(removed))
 
 
@@ -290,7 +302,7 @@ def audit(public, *, partial=False, on_receipt=None):
     peak = 0
     session = json.loads((public/"learning/session.json").read_bytes())
     version = session.get("common_action_version")
-    require(version in (2, 3, 4, 5, 6, 7), "not a common control run")
+    require(version in (2, 3, 4, 5, 6, 7, 8), "not a common control run")
     for path in ordered_event_paths(public):
         event = json.loads(path.read_bytes())
         key = event["event_id"]

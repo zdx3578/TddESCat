@@ -51,9 +51,12 @@ function log_programs(io,name,step,payload)
             error("future member binding")
     end
     all(s->parse(Int,s)<step,p.projected) || error("future projection")
+    !isnothing(p.exterior) && !all(s->parse(Int,s)<step,p.exterior.sources) && error("future exterior")
+    held=sum((length(b.held) for b in p.bindings if b.status==:issued);init=0)
     labels=sort!([string(b.kind,".",b.status) for b in p.bindings])
     println(io,join((name,step,payload.calls,payload.questions,payload.matches,length(p.sweeps),
-        length(p.projected),length(trace.proposed),length(trace.removed),isempty(labels) ? "-" : join(labels,",")),'\t'))
+        length(p.projected),length(trace.proposed),length(trace.removed),isempty(labels) ? "-" : join(labels,","),
+        held,isnothing(p.exterior) ? "-" : string(p.exterior.mode)),'\t'))
     flush(io)
 end
 function drive(solve,location,overlap,programs,output)
@@ -67,7 +70,7 @@ function drive(solve,location,overlap,programs,output)
     name=""
     windows=endpoints=anchors=receipts=0
     elapsed=0
-    println(programs,"capture\tstep\tequalizers\tpositions\tmatches\tsweeps\tprojected\tproposed\tremoved\tbindings")
+    println(programs,"capture\tstep\tequalizers\tpositions\tmatches\tsweeps\tprojected\tproposed\tremoved\tbindings\theld\texterior")
     open(joinpath(output,"frozen.tsv"),"w") do frozen
         println(frozen,"capture\tstep\taction\tcolumn\trow\tadjacent\tformal\ttransfer\tcontext\tcombined\tstandalone\tenriched\ttested\topposed\tmixed\tseparated\trecovered\tambiguous\tconflicts\tdisputed\trecurrent\tspatial\tlocal\tgenerated")
         for line in eachline()

@@ -57,6 +57,10 @@ function advance_sweep!(t::SweepTrack,s::Sweep,row::EffectTrial,i::Int)
     start=progression(row.original,s)
     (start<0 || start==s.length) && return
     stop=progression(row.result,s)
+    # An unobservable frontier does not license a reverse displacement.
+    # Retain past evidence and start a new clock interval at a later
+    # directly readable frontier. An observed reversal still refutes it.
+    stop<0 && length(t.distinct)>=2 && return
     if stop<start || (stop-start)^2>s.length
         t.broken=true
         return
