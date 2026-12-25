@@ -51,6 +51,32 @@ def check_section(section, sweeps, available, before, command):
             "invalid section placement")
 
 
+def check_block(block, available, before, programs):
+    sources = set(block["sources"])
+    require(len(sources) >= 2 and sources <= available and block["source"] in sources,
+            "unbound block support")
+    require(programs["sweeps"] and not programs["projected"] and programs["exterior"] is None
+            and programs["section"] is None, "overlapping block model")
+    w, h = block["w"], block["h"]
+    dx, dy = block["dx"], block["dy"]
+    mode, location = block["mode"], block["location"]
+    require(w > 0 and h > 0 and w*h > 1 and (abs(dx), abs(dy)) in ((w, 0), (0, h))
+            and 0 <= block["new"] <= 255 and 0 <= block["old"] <= 255 and block["new"] != block["old"],
+            "invalid block stride")
+    require(mode in ("step", "edge", "barrier", "stopped") and (location is None) == (mode == "edge"),
+            "invalid block outcome")
+    require(block["counterexample"] in available if mode == "stopped" else block["counterexample"] is None,
+            "invalid block stop")
+    if location is not None:
+        x, y = location
+        for i, j, colour in ((x, y, block["old"]), (x-dx, y-dy, block["new"])):
+            require(0 <= i <= before.shape[1]-w and 0 <= j <= before.shape[0]-h and
+                    int((before[j:j+h, i:i+w] == colour).sum())*2 > w*h, "incorrect block input")
+        region = before[y:y+h, x:x+w] == block["old"]
+        require((not region.any(axis=1 if dx == 0 else 0).all()) == (mode == "barrier"),
+                "incorrect block barrier")
+
+
 def check_generation(ticket, before, command):
     forecast = ticket["forecast"]
     trace = ticket["generation"]
@@ -63,6 +89,11 @@ def check_generation(ticket, before, command):
     section = programs.get("section")
     if section is not None:
         check_section(section, programs["sweeps"], available, before, command)
+    if ticket.get("version", 0) >= 11:
+        require("block" in programs, "missing block trace")
+    block = programs.get("block")
+    if block is not None:
+        check_block(block, available, before, programs)
     height, width = before.shape
 
     def domain(rows):
@@ -115,6 +146,7 @@ def check_generation(ticket, before, command):
         require(len(shared) == proof["overlap"] and len(shared & issued) == proof["agreed"]
                 and shared - issued == set(map(tuple, proof["opposed"])), "wrong member intersection")
     return dict(member_proposals=len(issued), member_holds=len(retained), closed=int(outside is not None),
+                blocks=int(block is not None),
                 sections=int(section is not None), displaced=int(bool(section and section["offset"])),
                 projected=int(bool(programs["projected"])),
                 generated_added=len(added), generated_removed=len(removed))
@@ -347,7 +379,7 @@ def audit(public, *, partial=False, on_receipt=None):
     peak = 0
     session = json.loads((public/"learning/session.json").read_bytes())
     version = session.get("common_action_version")
-    require(version in (2, 3, 4, 5, 6, 7, 8, 9, 10), "not a common control run")
+    require(version in (2, 3, 4, 5, 6, 7, 8, 9, 10, 11), "not a common control run")
     for path in ordered_event_paths(public):
         event = json.loads(path.read_bytes())
         key = event["event_id"]

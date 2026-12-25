@@ -115,3 +115,20 @@ class GeneratedMembership(unittest.TestCase):
             with self.assertRaises(ValueError):
                 check_section(*args)
             target[key] = prior
+
+    def test_block_provenance_and_extent(self):
+        import numpy as np
+        from tests.bench.v21_common_online import check_block
+        frame = np.zeros((3, 7), dtype=np.uint8)
+        frame[1:3, 1:3] = 2
+        model = dict(sources=["a", "b"], source="b", w=2, h=2, old=0, new=2,
+                     dx=2, dy=0, location=[3, 1], mode="step", counterexample=None)
+        programs = dict(sweeps=[{}], projected=[], section=None, exterior=None)
+        args = [{"a", "b"}, frame, programs]
+        check_block(model, *args)
+        for change in (dict(sources=["a", "future"]), dict(dx=1), dict(location=[1, 1]),
+                       dict(mode="stopped"), dict(mode="barrier"), dict(mode="edge")):
+            with self.assertRaises(ValueError):
+                check_block(dict(model, **change), *args)
+        frame[1:3, 3] = 5
+        check_block(dict(model, mode="barrier", location=[3, 1], w=3, dx=3), *args)
