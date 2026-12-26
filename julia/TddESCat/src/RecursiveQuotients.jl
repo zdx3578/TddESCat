@@ -11,6 +11,7 @@ struct QuotientRule
     answers::Vector{Vector{Edit}}
     unresolved::BitSet
     dependencies::Vector{String}
+    kinds::Vector{Int}
 end
 
 include("QuotientMembers.jl")
@@ -66,7 +67,30 @@ function fit_quotient!(learning,samples,reference,rules)
     worker=learning.worker
     primary=primitive_quotient_axes(inputs)
     axes=copy(primary)
-    primitive=[axis.column for axis in primary]
+    # First ask whether the command pair is sufficient. The witness is
+    # from real earlier receipts. Position itself is deliberately absent.
+    coarse=quotient_factor!(worker,[primary[1].column,primary[2].column],answers)
+    if coarse.witness!=(0,0) && (first(inputs).count>0 || first(inputs).command[1]==6)
+        anchor=first(inputs).command[1]==6 ? :click : :member
+        candidates=relative_distinction(inputs,coarse.witness,anchor)
+        # Keep the least distinguishing reads covering the most actual
+        # disagreements. Multiple tied programs can define the same column.
+        if !isempty(candidates)
+            conflicts=[(left,right) for left in eachindex(inputs) for right in left+1:length(inputs)
+                if coarse.classes[left]==coarse.classes[right] && answers[left]!=answers[right]]
+            gain(axis)=count(pair->axis.column[pair[1]]!=axis.column[pair[2]],conflicts)
+            maximum_gain=maximum(gain,candidates)
+            seen_columns=Set{Vector{Int}}()
+            for axis in candidates
+                gain(axis)==maximum_gain || continue
+                axis.column in seen_columns && continue
+                push!(seen_columns,axis.column)
+                push!(axes,axis)
+                count_quotient!(learning,:relative_inventions)
+            end
+        end
+    end
+    primitive=[axis.column for axis in axes]
     initial=quotient_factor!(worker,primitive,answers)
     if initial.witness!=(0,0)
         count_quotient!(learning,:counterexamples)
@@ -109,6 +133,7 @@ function fit_quotient!(learning,samples,reference,rules)
         quotient_descend!(solutions,axes[key],alternatives,answers,seen)
     end
     dependencies=sort!(unique!(vcat([sample.before for sample in samples],[sample.event for sample in samples])))
+    kinds=[input.command[1] for input in inputs]
     for selection in solutions
         # Canonicalize the joint reading *before* constructing an expensive
         # diagram for another program with the same finite kernel.
@@ -117,9 +142,9 @@ function fit_quotient!(learning,samples,reference,rules)
         maximum(joint)==length(inputs) && continue
         proof=quotient_factor!(worker,selected,answers)
         proof.witness==(0,0) || error("invalid sufficient reading")
-        push!(rules,QuotientRule(reference,selection,proof,representatives,unresolved,dependencies))
+        push!(rules,QuotientRule(reference,selection,proof,representatives,unresolved,dependencies,kinds))
         count_quotient!(learning,:operator_fits)
-        any(axis->axis.program[1]===:public_cell,selection) && count_quotient!(learning,:invented_fits)
+        any(is_invented_read,selection) && count_quotient!(learning,:invented_fits)
         length(primary)-length(selection)>=2 && count_quotient!(learning,:recursive_fits)
     end
 end
@@ -137,6 +162,9 @@ function bind_quotient(rule,input)
     length(indices)>=2 || return nothing
     index=first(indices)
     index in rule.unresolved && return nothing
+    # A quotient may predict a different binding of an observed command.
+    # A never observed command cannot borrow another action's authority.
+    any(position->rule.kinds[position]==input.command[1],indices) || return nothing
     group=rule.proof.classes[index]
     answer=rule.answers[rule.proof.table[group]]
     identity=(quotient_scope(input),rule.reference,Tuple(axis.program for axis in rule.axes),
@@ -200,6 +228,8 @@ function learn_quotient!(memory,change,frame)
     if !isnothing(memory.previous)
         # This lookup reads only the prior prefix, including on replay.
         report=quotient_forecast(memory,frame,change.command)
+        count_quotient!(learning,:invented_candidates,
+            count(item->any(is_invented_read,item.rule.axes),report.candidates))
         count_quotient!(learning,:trial_steps,Int(!isempty(report.candidates)))
         count_quotient!(learning,:disputes,Int(report.conflict))
         count_quotient!(learning,:admitted_steps,Int(report.admitted))

@@ -22,9 +22,10 @@ mutable struct Episode
     menu::Vector{Int}
     attempts::Dict{Command,Int}
     visits::Dict{Int,Int}
+    pair_visits::Dict{Tuple{Int,Int},Int}
     sequence::Int
 end
-Episode(worker)=Episode(Effects.Memory(;quotient=worker),zeros(UInt8,0,0),nothing,Int[],Dict(),Dict(),0)
+Episode(worker)=Episode(Effects.Memory(;quotient=worker),zeros(UInt8,0,0),nothing,Int[],Dict(),Dict(),Dict(),0)
 
 # Pick actual members (never a mean outside the colour class). Retain
 # previously tried locations where the screen has changed, permitting
@@ -55,7 +56,13 @@ function legal_choices(episode)
         return Command[(7,-1,-1)]
     end
     ordinary=filter(!=(7),menu)
-    sort!(ordinary;by=action->(get(episode.visits,action,0),action))
+    # Repeating the same round-robin successor can make the previous
+    # and current command statistically indistinguishable. First cover
+    # legal actions, then vary the successor under the observed predecessor.
+    previous=episode.learner.previous
+    predecessor=isnothing(previous) ? 0 : previous.command[1]
+    sort!(ordinary;by=action->(haskey(episode.visits,action),
+        get(episode.pair_visits,(predecessor,action),0),get(episode.visits,action,0),action))
     commands=Command[]
     for action in ordinary
         action==6 ? append!(commands,click_menu(episode)) : push!(commands,(action,-1,-1))
@@ -71,6 +78,11 @@ function issue!(episode,menu)
     decision=Effects.choose(episode.learner,episode.frame,commands)
     chosen=decision.forecast
     command=chosen.command
+    previous=episode.learner.previous
+    if !isnothing(previous)
+        pair=(previous.command[1],command[1])
+        episode.pair_visits[pair]=get(episode.pair_visits,pair,0)+1
+    end
     episode.pending=command
     episode.visits[command[1]]=get(episode.visits,command[1],0)+1
     episode.attempts[command]=get(episode.attempts,command,0)+1
@@ -86,6 +98,8 @@ function issue!(episode,menu)
       candidates=length(commands),authorized=!isnothing(proof) && proof.enabled,
       signatures=isnothing(proof) ? 0 : proof.candidate_count,
       invented=isnothing(proof) ? Edit[] : proof.invented,
+      eligible=isnothing(proof) ? Edit[] : proof.eligible,
+      learned_hold=isnothing(proof) ? 0 : length(proof.held),
       witnesses=chosen.reads,versions=episode.learner.quotient.worker.versions)
 end
 

@@ -40,6 +40,11 @@ end
 
 function quotient_read(input,program)
     field,operation,argument=program
+    if field===:relative_cell
+        column,row=quotient_origin(input,operation) .+ argument
+        checkbounds(Bool,input.frame,row+1,column+1) || return nothing
+        return Int(input.frame[row+1,column+1])
+    end
     if field===:public_cell
         return Int(input.frame[argument])
     end
@@ -154,6 +159,9 @@ function invent_quotient_axes!(axes,inputs,answers)
         left==0 && return invented
         conflicts=[(first,second) for first in eachindex(inputs) for second in first+1:length(inputs)
                    if answers[first]!=answers[second] && all(column->column[first]==column[second],columns)]
+        separable=findfirst(pair->inputs[pair[1]].frame!=inputs[pair[2]].frame,conflicts)
+        isnothing(separable) && return invented
+        left,right=conflicts[separable]
         before,other=inputs[left].frame,inputs[right].frame
         winner=0
         best=0
@@ -196,3 +204,33 @@ function quotient_minima(columns,answers)
     end
     solutions
 end
+
+# A counterexample to the coarser, command-only question may already
+# be separated by an exact coordinate. Look for a transportable reading
+# at the smallest observed distinguishing displacement from its role.
+function relative_distinction(inputs,witness,reference)
+    left,right=witness
+    origins=quotient_origin.(inputs,Ref(reference))
+    lower=(-minimum(first,origins),-minimum(last,origins))
+    height,width=size(first(inputs).frame)
+    upper=(width-1-maximum(first,origins),height-1-maximum(last,origins))
+    function different(horizontal,vertical)
+        probe(index)=inputs[index].frame[origins[index][2]+vertical+1,origins[index][1]+horizontal+1]
+        probe(left)!=probe(right)
+    end
+    for radius in 0:max(width,height)
+        result=QuotientAxis[]
+        for vertical in max(-radius,lower[2]):min(radius,upper[2])
+            horizontal=radius-abs(vertical)
+            for displacement in (horizontal==0 ? (0,) : (-horizontal,horizontal))
+                lower[1]<=displacement<=upper[1] || continue
+                different(displacement,vertical) || continue
+                program=(:relative_cell,reference,(displacement,vertical))
+                push!(result,quotient_axis(inputs,program))
+            end
+        end
+        isempty(result) || return result
+    end
+    QuotientAxis[]
+end
+is_invented_read(axis)=axis.program[1] in (:relative_cell,:public_cell)

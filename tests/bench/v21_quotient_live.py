@@ -75,11 +75,14 @@ def freeze(prediction, prior):
     edits = rows(prediction["edits"], prior)
     lifted = rows(prediction["lifted"], prior)
     invented = rows(prediction.get("invented", []), prior)
-    require(invented <= edits, "alternative is not a committed effect")
+    eligible = rows(prediction.get("eligible", []), prior)
+    require(invented <= edits and eligible <= edits, "alternative is not a committed effect")
     targets = rows(prediction["targets"], prior, target=True)
     lift_targets = rows(prediction["lift_targets"], prior, target=True)
     require(lifted <= edits and not (prediction["held"] and edits), "inconsistent prediction")
-    require(not prediction["lift_decision"] or lift_targets, "lifted choice missing precommitted targets")
+    require(not prediction["lift_decision"] or
+            (command != base and lift_targets and lift_targets <= eligible and lift_targets <= targets),
+            "lifted choice missing precommitted targets")
     if command[0] == 7:
         require(not (edits or targets or lift_targets or prediction["held"]), "nonisolated ACTION7")
     return dict(action=list(command), decision=prediction, input=sha256(prior.image).hexdigest(),
@@ -98,7 +101,10 @@ def score(stamp, prior, reply):
     edits = set(map(tuple, prediction["edits"]))
     lifted = set(map(tuple, prediction["lifted"]))
     invented = set(map(tuple, prediction.get("invented", [])))
-    counts.update(invented_issued=int(bool(invented)), invented_writes=len(invented),
+    attributable = set(map(tuple, prediction["lift_targets"])) & invented
+    counts.update(invented_control=int(bool(attributable)), invented_control_targets=len(attributable),
+                  invented_control_hits=len(attributable & truth),
+                  invented_issued=int(bool(invented)), invented_writes=len(invented),
                   invented_hits=len(invented & truth), invented_new=len(invented & lifted),
                   invented_new_hits=len(invented & lifted & truth))
     previous = edits - lifted

@@ -31,7 +31,11 @@ function integrate_quotient!(memory,frame,command,output,reads,unchanged,contest
         isnothing(series) || !time_explains(series.sequence,(0,edit...))] : Edit[]
     allocation=integrate_members!(report,visible,extra,eligible,unchanged,contested,series,enabled || recurrent || hold)
     append!(output,((0,edit...) for edit in allocation.extra))
-    (;enabled,allocation.extra,allocation.eligible,allocation.held,allocation.invented,candidate_count,report.conflict,
+    usage=copy(allocation.invented)
+    if enabled && any(item->any(is_invented_read,item.rule.axes),report.confirmed)
+        sort!(union!(usage,report.edits))
+    end
+    (;enabled,allocation.extra,allocation.eligible,allocation.held,invented=usage,candidate_count,report.conflict,
       confirmed=length(report.confirmed),versions=memory.quotient.worker.versions)
 end
 
@@ -50,11 +54,15 @@ function quotient_control(memory,forecasts,commands,original,owners)
         targets=Edit[edit for edit in proof.eligible if length(owners[(0,edit...)])==1]
         isempty(targets) && continue
         restores=filter(in(reverse_goal),targets)
-        # No-op, unknown and positive alternatives are three different cases.
-        opposed=index!=1 && (baseline.expects_empty || (!isnothing(rival) && (rival.enabled || any(edit->edit[1:2] in rival.held,targets))) ||
-            any(row->row[1]==0 && any(edit->row[2:3]==edit[1:2] && row[5]!=edit[4],targets),baseline.edits))
+        goal=isempty(restores) ? targets : restores
+        # A contrast has to contradict EVERY actually retained target.
+        opposed=index!=1 && all(goal) do edit
+            baseline.expects_empty || (!isnothing(rival) &&
+                (rival.enabled || edit[1:2] in rival.held)) ||
+                any(row->row[1]==0 && row[2:3]==edit[1:2] && row[5]!=edit[4],baseline.edits)
+        end
         score=(Int(!isempty(restores)),Int(opposed),Int(index==1))
-        push!(ranked,(score,index,isempty(restores) ? targets : restores))
+        push!(ranked,(score,index,goal))
     end
     isempty(ranked) && return nothing
     score,index,targets=ranked[argmax(first.(ranked))]

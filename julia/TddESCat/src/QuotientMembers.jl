@@ -32,9 +32,13 @@ function learn_members!(learning,input,change,report)
     changed=Dict{Address,Int}((column,row)=>value for (column,row,_,value) in change.endpoint)
     for projected in report.members
         scope,sites=projected.scope,projected.sites
-        value=member_value(sites,scope[4],changed)
+        value=member_value(sites,projected.observed,changed)
         for candidate in projected.candidates
             valid=candidate.value==value
+            if candidate.invented
+                count_quotient!(learning,:invented_member_attempts)
+                count_quotient!(learning,:invented_member_correct,Int(valid))
+            end
             successes,failures=get(learning.trials,candidate.identity,(0,0))
             learning.trials[candidate.identity]=(successes+Int(valid),failures+Int(!valid))
             count_quotient!(learning,valid ? :member_confirmations : :member_refutations)
@@ -42,11 +46,13 @@ function learn_members!(learning,input,change,report)
         # A mixed class is a counterexample to *every* uniform write. It
         # stays in the denominator and is never published as an answer.
         rows=get!(Vector{QuotientSample},learning.members.samples,scope)
-        push!(rows,QuotientSample(input,[(0,0,scope[4],value)],change.before,change.event))
+        # 256 is the identity function, outside the UInt8 colour range.
+        answer=value==projected.observed ? 256 : value
+        push!(rows,QuotientSample(input,[(0,0,scope[4],answer)],change.before,change.event))
         length(rows)>=2 || continue
         any(sample->begin
             target=only(sample.endpoint)[4]
-            target>=0 && target!=scope[4]
+            0<=target<256
         end,rows) || continue
         rules=QuotientRule[]
         fit_quotient!(learning,rows,:port,rules)
@@ -57,8 +63,9 @@ end
 
 function member_predictions(learning,input,reads)
     projections=NamedTuple[]
-    for (scope,sites) in member_readings(learning,input)
-        observed=scope[4]
+    for (binding_scope,sites) in member_readings(learning,input)
+        observed=binding_scope[4]
+        scope=binding_scope[2]===:point ? (binding_scope[1],:point,-1,-1) : binding_scope
         rules=get(learning.members.rules,scope,nothing)
         candidates=NamedTuple[]
         if !isnothing(rules) && !isempty(rules)
@@ -68,12 +75,13 @@ function member_predictions(learning,input,reads)
                 isnothing(binding) && continue
                 value=only(binding.answer)[4]
                 value>=0 || continue
-                identity=(scope,binding.identity)
+                value==256 && (value=observed)
+                identity=(scope,observed,binding.identity)
                 successes,failures=get(learning.trials,identity,(0,0))
                 sensitive=scope[2]===:point || any(axis->axis.program[1] in
                     (:current_kind,:click,:displacement,:from_effect),rule.axes)
                 push!(candidates,(;value,identity,sensitive,verified=successes>0 && failures==0,
-                    invented=any(axis->axis.program[1]===:public_cell,rule.axes)))
+                    invented=any(is_invented_read,rule.axes)))
             end
         end
         unanimous=!isempty(candidates) && allequal(item.value for item in candidates)

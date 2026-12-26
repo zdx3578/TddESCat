@@ -39,15 +39,54 @@ Effects.with_quotient_backend(only(ARGS)) do worker
         rules=Effects.QuotientRule[]
         Effects.fit_quotient!(learning,samples,:screen,rules)
         @test length(rules)==1
-        @test only(only(rules).axes).program==(:public_cell,:at,4)
+        @test only(only(rules).axes).program==(:relative_cell,:member,(1,1))
+        # Same relation under a different coordinate binding.
+        shifted=zeros(UInt8,3,3)
+        shifted[3,3]=1
+        rebound=Effects.QuotientInput((2,-1,-1),(1,-1,-1),(1,1),2,1,shifted)
+        @test Effects.quotient_read(rebound,only(only(rules).axes).program)==1
+        @test isnothing(Effects.quotient_read(rebound,(:relative_cell,:member,(2,2))))
         @test all(Effects.instantiate_quotient(only(rules),sample.input).result==sample.endpoint for sample in samples)
         unknown=deepcopy(samples[1].input)
         unknown.frame[2,2]=2
         @test isnothing(Effects.instantiate_quotient(only(rules),unknown))
-        @test learning.counts[:invented_reads]==1
+        @test learning.counts[:relative_inventions]==1
+        # An earlier, visually inseparable pair must not hide a later split.
+        inputs=[samples[1].input,samples[1].input,samples[2].input]
+        axes=Effects.primitive_quotient_axes(inputs)
+        @test Effects.invent_quotient_axes!(axes,inputs,[1,2,2])==1
+        @test last(axes).program==(:public_cell,:at,4)
+        @test last(axes).column==[1,1,2]
+        # A different, unobserved command cannot inherit confirmation.
+        foreign=Effects.QuotientInput((3,-1,-1),(1,-1,-1),(0,0),2,1,samples[1].input.frame)
+        @test isnothing(Effects.instantiate_quotient(only(rules),foreign))
         memory=Effects.Memory(;quotient=worker)
         memory.quotient=learning
         Effects.boundary!(memory)
         @test isempty(memory.quotient.rules) && isempty(memory.quotient.trials)
     end
+end
+
+@testset "all members or none and no borrowed contrast" begin
+    port=(value=4,observed=2,sites=[(0,0),(1,0)],sensitive=true,invented=true)
+    report=(members=[port],)
+    partial=Effects.integrate_members!(report,Set{Effects.Edit}(),Effects.Edit[],Effects.Edit[],
+        falses(1,2),Set([(0,0)]),nothing,false)
+    @test isempty(partial.extra)
+    group=Effects.integrate_members!(report,Set{Effects.Edit}(),Effects.Edit[],Effects.Edit[],
+        falses(1,2),Set{Effects.Address}(),nothing,false)
+    @test group.extra==[(0,0,2,4),(1,0,2,4)]
+    @test group.invented==group.extra==group.eligible
+    @test Effects.member_value(port.sites,2,Dict((0,0)=>4)) == -1
+    @test Effects.member_value(port.sites,2,Dict((0,0)=>4,(1,0)=>4)) == 4
+    baseline=(expects_empty=false,edits=[(0,1,0,2,5)],)
+    option=(quotient=(eligible=group.extra,),)
+    choices=[(1,-1,-1),(2,-1,-1)]
+    owners=Dict((0,edit...)=>Set([last(choices)]) for edit in group.extra)
+    evidence=(previous=(endpoint=[(0,0,4,2)],),)
+    result=Effects.quotient_control(evidence,[baseline,option],choices,1,owners)
+    @test result.reason==:quotient_experiment
+    @test result.targets==[(0,0,0,2,4)]
+    opposed=(expects_empty=true,edits=NTuple{5,Int}[],)
+    @test Effects.quotient_control(evidence,[opposed,option],choices,1,owners).reason==:quotient_contrast
 end
