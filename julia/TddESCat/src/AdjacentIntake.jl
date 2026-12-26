@@ -1,7 +1,9 @@
 # Public trial history is the durable log. The local index is a derived view,
 # never checkpointed or shared across runs. A restart rebuilds it from the exact
 # predecessor chain, before any action/color/component training projection.
-const COMMON_ACTION_VERSION=47
+const COMMON_ACTION_VERSION=48
+include("TransferCatalog.jl")
+include("TransferEvaluation.jl")
 
 function adjacent_trial_continuous(trial)
     sample=trial.sample
@@ -120,7 +122,7 @@ function process_learning!(changes,frozen,settled,event)
         String(effect.outcome),(issued.sources,issued.labels,issued.cuts,issued.separate,effect.actual))
 end
 
-function adjacent_commitment(memory,entry,action,proposal,source;control=nothing)
+function adjacent_commitment(memory,entry,action,proposal,source;control=nothing,archive=nothing)
     command=action_key(action)
     # Other services can supersede our proposal. Always forecast the final
     # command on its own prefix; never score the unissued action.
@@ -128,6 +130,7 @@ function adjacent_commitment(memory,entry,action,proposal,source;control=nothing
     common=AdjacentEffects.common_forecast(memory.history,frame,command,entry.observation.available_actions)
     generated=AdjacentEffects.generated_forecast(memory.generated,memory,frame,command,common;
         equalize=NativeActionCategory.equalize)
+    generated,transport=extend_transport(memory,entry,command,generated,archive)
     forecast=generated.prediction
     information,generation=process_commitment(memory,entry,command,generated)
     combination=generation.combination
@@ -141,7 +144,7 @@ function adjacent_commitment(memory,entry,action,proposal,source;control=nothing
         isnothing(common.rule.condition) || union!(reads,common.rule.condition.rejected)
     end
     (;version=COMMON_ACTION_VERSION,before=entry.event["event_id"],forecast,route,adopted,
-        common,combination,control,generation,information,category=NativeActionCategory.certificate(),
+        common,combination,control,generation,information,transport,category=NativeActionCategory.certificate(),
         history=memory.history.last,derived_from=memory.last_report,reads=sort!(reads))
 end
 
@@ -159,9 +162,10 @@ function adjacent_settlement(frozen,entry,resulting,pattern,boundary)
     evidence=AdjacentEffects.pattern_counts(concrete)
     ordered=AdjacentEffects.settle_ordered(frozen.generation.ordered,prior,frames,concrete)
     motion=AdjacentEffects.settle_motion(get(frozen,:common,nothing),prior,frames)
+    transport=transport_settlement(get(frozen,:transport,nothing),frames,boundary.history==:continuous)
     control=CommonControl.settle(get(frozen,:control,nothing),concrete,frames)
     if boundary.history!=:continuous
-        return (;status=String(boundary.history),counts,frozen.adopted,target_hit=nothing,evidence,motion,control,ordered)
+        return (;status=String(boundary.history),counts,frozen.adopted,target_hit=nothing,evidence,motion,control,ordered,transport)
     end
     change=adjacent_from_receipt(pattern,command,prior,last(resulting.observation.frames))
     earlier=prior
@@ -175,5 +179,5 @@ function adjacent_settlement(frozen,entry,resulting,pattern,boundary)
     target_hit=frozen.adopted && !isempty(frozen.route.target) &&
         all(row->Base.tail(row) in actual,frozen.route.target)
     information=settle_process(frozen,change)
-    (;status="settled",counts,score...,frozen.adopted,target_hit,evidence,motion,control,ordered,information)
+    (;status="settled",counts,score...,frozen.adopted,target_hit,evidence,motion,control,ordered,information,transport)
 end

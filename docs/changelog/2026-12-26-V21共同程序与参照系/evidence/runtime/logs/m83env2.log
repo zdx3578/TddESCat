@@ -1,0 +1,10 @@
+tests/julia/v21_foreign_transport.jl
+tests/julia/v21_generated_effects.jl
+tests/julia/v21_process_conditions.jl
+tests/julia/v21_effect_factors.jl
+tests/julia/v21_common_transfer.jl
+tests/julia/v21_ordered_programs.jl
+tests/julia/v21_common_bindings.jl
+tests/julia/v21_common_policy.jl
+Test Summary: | Pass  Total     Time
+专项          |  906    906  4m30.3s

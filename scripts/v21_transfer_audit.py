@@ -208,16 +208,24 @@ def issued_prefixes(path):
     import numpy as np
 
     from tests.bench.v21_unseen_protocol import Issue, events
+    from scripts.v21_transport_audit import TransportAudit
 
     segment, level, orders = {}, {}, {}
+    transport = TransportAudit()
+    previous = None
     before, status = None, None
     for event in events(path):
         if isinstance(event, Issue):
             command = event.command
             if command[0]:
-                yield event.step, command, before, segment, level, orders
+                yield event.step, command, before, segment, level, orders, transport, previous
             continue
         frames = np.frombuffer(event.pixels, np.uint8).reshape(-1, event.height, event.width)
+        if command[0]:
+            transport.observe(command, str(previous.step), str(event.step), previous.image, event.aligned)
+        else:
+            transport.previous = None
+        previous = event
         if command[0] and event.aligned:
             key = str(event.step)
             level[key] = segment[key] = (command, before, frames[-1])
@@ -266,6 +274,11 @@ def audit_matrix(path, *, public=()):
                 expected = next(captures[name], None)
                 require(expected is not None and (index, tuple(command)) == expected[:2]
                         and np.array_equal(before, expected[2]), "matrix prefix differs from public capture")
+                verifier, prior = expected[6:]
+                verifier.prepare(ticket, name, str(prior.step), prior.image, prior.width, prior.menu, tuple(command))
+                if ticket.get("transport") is not None:
+                    counts["rebound_claims"] += len(ticket["transport"]["items"])
+                    counts["rebound_writes"] += len(ticket["transport"]["extra"])
                 check_generation(ticket, before, command, history=expected[3],
                                  clock_history=expected[4], order_history=expected[5])
             else:

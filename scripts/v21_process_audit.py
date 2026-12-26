@@ -6,6 +6,7 @@ import json
 
 from scripts.v14_public_prefix import continuous_history
 from scripts.v21_action_category import minimal, require
+from scripts.v21_transport_audit import TransportAudit, check_settlement
 
 
 def encode(value):
@@ -104,10 +105,12 @@ def query(history, register, segment, before, width, net, proof=None):
 class ProcessAudit:
     def __init__(self):
         self.table = defaultdict(list)
+        self.transport = TransportAudit()
         self.reset()
 
     def reset(self):
         self.segment = self.last = None
+        self.transport.previous = None
         self.register = (-1, -1, -1, -1, -1, -1, 0)
 
     def prepare(self, event, prior, ticket):
@@ -161,9 +164,14 @@ class ProcessAudit:
 
     def verify(self, event, prior, response, ticket, settled):
         plan = self.prepare(event, prior, ticket)
+        slot, before, width, command, _, _ = plan
+        start = event["before_ref"]
+        self.transport.prepare(ticket, slot[0], start, before, width, slot[4], command)
         aligned = continuous_history(event, prior, response)
-        result, gain = self.observe(plan, event["event_id"], aligned,
-                                    tuple(map(pixels, response["frame"])) if aligned else ())
+        frames = tuple(map(pixels, response["frame"])) if aligned else ()
+        check_settlement(ticket, settled, aligned, width, frames[-1] if aligned else None)
+        self.transport.observe(command, start, event["event_id"], before, aligned)
+        result, gain = self.observe(plan, event["event_id"], aligned, frames)
         if not aligned:
             require(not settled or "information" not in settled, "Process learned across boundary")
         elif ticket is not None:

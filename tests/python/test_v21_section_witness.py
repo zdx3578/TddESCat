@@ -54,11 +54,20 @@ class SectionEvidence(unittest.TestCase):
                 *pair(2, 0, 8), *pair(3, 2, 1, level=1), *pair(4, 3, 5, True, 1)]
         with patch("tests.bench.v21_unseen_protocol.events", return_value=iter(rows)):
             stream = issued_prefixes("public")
-            self.assertEqual(next(stream)[3:], ({}, {}, {}))
-            self.assertEqual(set(next(stream)[3]), {"1"})
-            index, _, frame, segment, level, orders = next(stream)
+            first = next(stream)
+            self.assertEqual(first[3:6], ({}, {}, {}))
+            self.assertEqual((first[6].previous, first[6].experienced, first[7].step), (None, set(), 0))
+            second = next(stream)
+            self.assertEqual(set(second[3]), {"1"})
+            self.assertEqual(second[6].previous[:3], ("1", "0", (1, -1, -1)))
+            index, _, frame, segment, level, orders, transport, prior = next(stream)
+            self.assertEqual((transport.previous, transport.experienced, prior.step),
+                             (None, {(1, -1, -1)}, 2))
             self.assertEqual((index, frame.item(), set(segment), set(level), set(orders)),
                              (3, 8, set(), {"1"}, {"1"}))
             self.assertEqual(level["1"][2].item(), 2)
-            self.assertEqual(next(stream)[3:], ({}, {}, {}))
+            fourth = next(stream)
+            self.assertEqual(fourth[3:6], ({}, {}, {}))
+            self.assertEqual((fourth[6].previous, fourth[6].experienced, fourth[7].step),
+                             (None, {(1, -1, -1)}, 3))
             self.assertIsNone(next(stream, None))

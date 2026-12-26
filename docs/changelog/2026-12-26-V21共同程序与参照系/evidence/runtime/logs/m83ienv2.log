@@ -1,0 +1,13 @@
+tests/julia/v21_foreign_transport.jl
+tests/julia/v21_generated_effects.jl
+tests/julia/v21_process_conditions.jl
+tests/julia/v21_effect_factors.jl
+tests/julia/v21_common_transfer.jl
+tests/julia/v21_ordered_programs.jl
+tests/julia/v21_common_bindings.jl
+tests/julia/v21_common_policy.jl
+Precompiling packages...
+  71766.3 ms  ✓ TddESCat
+  1 dependency successfully precompiled in 73 seconds. 171 already precompiled.
+Test Summary: | Pass  Total     Time
+专项          |  906    906  4m58.2s
