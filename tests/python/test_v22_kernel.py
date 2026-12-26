@@ -26,6 +26,24 @@ class NativeKernel(unittest.TestCase):
     def run_wire(self, body):
         return subprocess.run(self.cmd, input="22 17 0 0 0\n"+body, text=True, capture_output=True, timeout=60)
 
+    def test_missing_required_operation_never_announces_ready(self):
+        from tempfile import TemporaryDirectory
+        import shutil
+        with TemporaryDirectory() as temp:
+            pkg = Path(temp)/"ActionCognition"
+            shutil.copytree(ROOT/"gap/ActionCognition", pkg)
+            entry = pkg/"bin/serve.g"
+            body = entry.read_text()
+            self.assertEqual(body.count("ACRequireFiniteOperations(CanCompute);"), 1)
+            entry.write_text(body.replace("ACRequireFiniteOperations(CanCompute);",
+                             'ACRequireFiniteOperations(function(cat,op) return op<>"Colift" '
+                             'and CanCompute(cat,op); end);'))
+            proc = subprocess.run([*self.cmd[:-1], str(entry)], input="22 17 0 0 0\n22 17 1 0 0\n",
+                                  text=True, capture_output=True, timeout=60)
+            self.assertNotEqual(proc.returncode, 0)
+            self.assertNotIn("ready 22", proc.stdout)
+            self.assertIn("missing required finite operations: Colift", proc.stdout+proc.stderr)
+
     def test_mixed_domain_and_successor(self):
         result = self.run_wire("22 17 1 8 4\n3 3 5 3\n1 1 7 0\n1 2 1 0\n1 1 1 0\n22 17 2 0 0\n")
         self.assertEqual(result.returncode, 0, result.stderr)

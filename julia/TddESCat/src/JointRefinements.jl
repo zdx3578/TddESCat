@@ -192,6 +192,37 @@ function witnessed_joint_refinements(columns,choices;bindings,limit=4096,resume=
         checked=resume.body.checked
         obstruction=resume.body.obstruction
     end
+    worker=NativeActionCategory.CHANNEL[]
+    if !isnothing(worker)
+        trial=native_joint_search(worker,columns,choices,limit,queue,solutions,at,checked)
+        (;at,checked,queue,minimal)=trial
+        if !isempty(trial.core) && (isnothing(obstruction) || trial.status==3)
+            obstruction=obstruction_proof(choices,trial.core)
+        end
+        if trial.status==2
+            body=(;identity,queue,solutions=minimal,at,checked,obstruction)
+            return result("limited";first=obstruction,cursor=(;body,seal=semantic_hash(body)),checked)
+        elseif trial.status==3
+            incomplete=any(c->any(i->isnothing(c[i]),trial.core),columns)
+            return result(incomplete ? "missing_read" : "inseparable";first=obstruction,checked)
+        end
+        witness=0
+        deletions=NamedTuple[]
+        for key in minimal
+            remove=map(key) do column
+                witness+=1
+                core=trial.witnesses[witness]
+                all(j->j==column || allequal(columns[j][i] for i in core if !isnothing(columns[j][i])),key) ||
+                    error("Deletion proof mixes incompatible rows")
+                (;column,obstruction_proof(choices,core)...)
+            end
+            push!(deletions,(;key,remove))
+        end
+        witness==length(trial.witnesses) || error("Unexpected joint witnesses")
+        status=isempty(missing) || any(isempty,minimal) ? "complete" : "missing_read"
+        return result(status;minimal,deletions,first=obstruction,checked)
+    end
+    isnothing(LIVE_AUTHORITY[]) || error("Missing native joint search")
     visited=Set(queue)
     spent=0
     while at<=length(queue)
@@ -237,4 +268,56 @@ function witnessed_joint_refinements(columns,choices;bindings,limit=4096,resume=
     # never certify a complete set of minimal actual-world projections.
     status=isempty(missing) || any(isempty,minimal) ? "complete" : "missing_read"
     return result(status;minimal,deletions,first=obstruction,checked)
+end
+
+# Only numerical classes cross the protocol. The continuation remains bound
+# to the full original observations and source bindings in the host.
+function native_joint_search(worker,columns,choices,limit,queue,solutions,at,checked)
+    input=IOBuffer()
+    println(input,"56 ",length(choices))
+    println(input,join((length(columns),limit,at,checked,length(queue),length(solutions)),' '))
+    for col in columns
+        labels=Dict{Int,Int}()
+        for value in col
+            print(input,isnothing(value) ? 0 : get!(labels,value,length(labels)+1),' ')
+        end
+        println(input)
+    end
+    classes=Dict{Any,Int}()
+    for answers in choices
+        println(input,length(answers))
+        println(input,join((get!(classes,a,length(classes)+1) for a in answers),' '))
+    end
+    for keys in (queue,solutions), key in keys
+        println(input,length(key))
+        println(input,join(key,' '))
+    end
+    raw=NativeActionCategory.exchange(worker,input,"joint_search")
+    status,next,done=raw[1:3]
+    status in 1:3 && checked<=done<=big(checked)+limit || error("Invalid joint progress")
+    offset=3
+    function readset()
+        n=raw[offset+1]
+        n>=0 && n<=length(raw)-offset-1 || error("Invalid joint result row")
+        ids=raw[offset+2:offset+1+n]
+        offset+=n+1
+        issorted(ids) && allunique(ids) || error("Unordered joint key")
+        ids
+    end
+    function readgroups()
+        offset+=1
+        count=raw[offset]
+        0<=count<=length(raw)-offset || error("Invalid joint result count")
+        [readset() for _ in 1:count]
+    end
+    core=readset()
+    pending=readgroups()
+    minimal=readgroups()
+    witnesses=readgroups()
+    offset==length(raw) || error("Trailing joint proof data")
+    status==2 && !(at<=next<=length(pending)) && error("Lost pending joint projection")
+    for keys in (pending,minimal), key in keys
+        all(i->i in eachindex(columns),key) || error("Invalid joint column")
+    end
+    (;status,at=next,checked=done,core,queue=pending,minimal,witnesses)
 end

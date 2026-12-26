@@ -680,3 +680,104 @@ ACRationalRank := function(rows,width)
     od;
     return answer;
 end;
+
+# Incomplete readings are wildcards. Only branch on observed values and
+# keep the first irreducible obstruction in the original row order.
+ACJointCore := function(cols,choices,key,rows,depth)
+    local common,i,core,rest,missing,groups,x,block,best,trial;
+    if Length(rows)<=1 then return fail; fi;
+    common:=choices[rows[1]];
+    core:=[rows[1]];
+    for i in rows do
+        if IsSubset(choices[i],common) then continue; fi;
+        Add(core,i);
+        common:=Intersection(common,choices[i]);
+        if IsEmpty(common) then break; fi;
+    od;
+    if not IsEmpty(common) then return fail; fi;
+    if depth>Length(key) then
+        for i in Reversed(core) do
+            rest:=Difference(core,[i]);
+            if not IsEmpty(rest) and IsEmpty(Intersection(choices{rest})) then core:=rest; fi;
+        od;
+        return core;
+    fi;
+    missing:=[]; groups:=[];
+    for i in rows do
+        x:=cols[key[depth]][i];
+        if x=0 then Add(missing,i);
+        else
+            if not IsBound(groups[x]) then groups[x]:=[]; fi;
+            Add(groups[x],i);
+        fi;
+    od;
+    groups:=Filtered(groups,IsList);
+    if Length(groups)<2 then return ACJointCore(cols,choices,key,rows,depth+1); fi;
+    SortBy(groups,First);
+    best:=fail;
+    for block in groups do
+        block:=Union(block,missing);
+        if best<>fail and block[1]>best[1] then continue; fi;
+        trial:=ACJointCore(cols,choices,key,block,depth+1);
+        if trial<>fail and (best=fail or trial<best) then best:=trial; fi;
+    od;
+    return best;
+end;
+
+ACJointSearch := function(cols,choices,limit,queue,solutions,at,checked)
+    local rows,d,key,spent,core,first,visited,i,values,split,child,status,
+          result,parts,deletions,small,c;
+    rows:=[1..Length(choices)]; d:=Length(cols);
+    if IsEmpty(rows) or limit<1 or at<1 or at>Length(queue) or checked<0 or
+        ForAny(choices,IsEmpty) or ForAny(cols,c->Length(c)<>Length(rows) or
+            ForAny(c,v->v<0 or v>Length(rows))) or
+        ForAny(Concatenation(queue,solutions),k->not IsSet(k) or not IsSubset([1..d],k)) then
+        Error("invalid joint continuation");
+    fi;
+    visited:=NewDictionary([],true);
+    for key in queue do AddDictionary(visited,key,true); od;
+    spent:=0; first:=[]; status:=1;
+    while at<=Length(queue) do
+        key:=queue[at];
+        if ForAny(solutions,s->IsSubset(key,s)) then at:=at+1; continue; fi;
+        if spent>=limit then status:=2; break; fi;
+        at:=at+1; spent:=spent+1; checked:=checked+1;
+        core:=ACJointCore(cols,choices,key,rows,1);
+        if core=fail then Add(solutions,key); continue; fi;
+        if IsEmpty(first) then first:=core; fi;
+        split:=false;
+        for i in [1..d] do
+            if i in key then continue; fi;
+            values:=Filtered(cols[i]{core},x->x<>0);
+            if IsEmpty(values) or ForAll(values,x->x=values[1]) then continue; fi;
+            split:=true;
+            child:=Union(key,[i]);
+            if LookupDictionary(visited,child)<>fail or ForAny(solutions,s->IsSubset(child,s)) then
+                continue;
+            fi;
+            AddDictionary(visited,child,true); Add(queue,child);
+        od;
+        if not split then status:=3; first:=core; break; fi;
+    od;
+    deletions:=[];
+    if status=1 then
+        Sort(solutions);
+        for key in solutions do
+            for i in key do
+                small:=Difference(key,[i]);
+                c:=ACJointCore(cols,choices,small,rows,1);
+                if c=fail then Error("removable distinction"); fi;
+                Add(deletions,c);
+            od;
+        od;
+    fi;
+    if status<>2 then queue:=[]; fi;
+    if status=3 then solutions:=[]; fi;
+    result:=[status,at,checked,Length(first)];
+    Append(result,first);
+    for parts in [queue,solutions,deletions] do
+        Add(result,Length(parts));
+        for key in parts do Add(result,Length(key)); Append(result,key); od;
+    od;
+    return result;
+end;

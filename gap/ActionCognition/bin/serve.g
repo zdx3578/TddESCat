@@ -357,6 +357,28 @@ ACRequest := function(stream,op,n,state)
         if width<=0 then Error("empty rank cut"); fi;
         rows:=List([1..n],i->ACRead(stream,2*width));
         return ACRationalRank(rows,width);
+    elif op=56 then
+        parameters:=ACRead(stream,6);
+        if ForAny(parameters,x->x<0) then Error("invalid refinement size"); fi;
+        legs:=List([1..parameters[1]],i->ACRead(stream,n));
+        answers:=[];
+        for m in [1..n] do
+            width:=ACRead(stream,1)[1];
+            if width<1 then Error("empty joint choices"); fi;
+            Add(answers,Set(ACRead(stream,width)));
+        od;
+        rows:=[];
+        for m in [1..parameters[5]+parameters[6]] do
+            width:=ACRead(stream,1)[1];
+            if width<0 or width>parameters[1] then Error("invalid joint key"); fi;
+            Add(rows,ACRead(stream,width));
+        od;
+        return ACJointSearch(legs,answers,parameters[2],rows{[1..parameters[5]]},
+            rows{[parameters[5]+1..Length(rows)]},parameters[3],parameters[4]);
+    elif op=57 then
+        width:=ACRead(stream,1)[1];
+        if width<1 then Error("empty join support"); fi;
+        return ACJoinSupport(n,ACRead(stream,width));
     fi;
     Error("unknown action operation");
 end;
@@ -364,7 +386,7 @@ end;
 ACServe := function()
     local stream, request, session, seq, ops, op, answer, n, state;
     stream:=InputTextUser(); state:=rec(partitions:=[],readers:=fail,generation:=0);
-    ops:=["matches","cover","binding","visible","preimage","projection","factor","finite","minima","partitions","incidence","rebuild","offsets","inverse","rebind","restrict","trial_order","obligations","synthesize","interpret","derive","consume","retire","constructions","squares","glue","scope_train","scope_apply","leaders","service_plan","service_order","service_front","deadline","round","duties","comparison","preserve_scope","preserve","tied_probes","transfer","gain_program","modify_generator","authority","gain_select","reader_policy","information_orders","role_review","history_paths","history_feedback","projection_review","role_witnesses","revision_roots","revision_trial","concepts","rational_rank"];
+    ops:=["matches","cover","binding","visible","preimage","projection","factor","finite","minima","partitions","incidence","rebuild","offsets","inverse","rebind","restrict","trial_order","obligations","synthesize","interpret","derive","consume","retire","constructions","squares","glue","scope_train","scope_apply","leaders","service_plan","service_order","service_front","deadline","round","duties","comparison","preserve_scope","preserve","tied_probes","transfer","gain_program","modify_generator","authority","gain_select","reader_policy","information_orders","role_review","history_paths","history_feedback","projection_review","role_witnesses","revision_roots","revision_trial","concepts","rational_rank","joint_search","join_support"];
     request:=ACRead(stream,5);
     session:=request[2];
     if request<>[22,session,0,0,0] or session<=0 then Error("invalid action handshake"); fi;
@@ -386,5 +408,6 @@ ACServe := function()
           Number([1..Length(ActionShapes)],k->IsBound(ActionShapes[k])),"\n");
     CloseStream(stream);
 end;
+ACRequireFiniteOperations(CanCompute);
 ACServe();
 QUIT_GAP(0);
