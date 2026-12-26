@@ -350,6 +350,14 @@ def effect_declaration_rows(public, record, *, verdict_only=False):
 
 def map_effect_question_lists(record, rewrite):
     def fields(row, names):
+        if row and row.get("source") == "endpoint" and row.get("reason") == "test_endpoint_transform":
+            subject = row.get("subject")
+            if not isinstance(subject, list) or len(subject) != 5:
+                raise ValueError("Invalid endpoint subject")
+            ids = rewrite(subject[2])
+            if ids is subject[2]:
+                return row
+            return dict(row, subject=[*subject[:2], ids, *subject[3:]])
         if not row or row.get("reason") != "distinguish_effect_definitions":
             return row
         return dict(row, **{name: rewrite(row[name]) for name in names if name in row})

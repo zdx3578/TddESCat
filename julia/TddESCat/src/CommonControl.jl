@@ -3,7 +3,7 @@ All persistent records are ordinary receipt data, never executable closures.
 """
 module CommonControl
 
-using ..TddESCat: AdjacentEffects, shortest_slot_path, SLOT_SEARCH_LIMIT, Pixel,
+using ..TddESCat: NativeActionCategory, AdjacentEffects, shortest_slot_path, SLOT_SEARCH_LIMIT, Pixel,
     action_key, click_action, compute_request!, compute_has_value, semantic_hash, color_components, JSON
 
 const A=AdjacentEffects

@@ -86,18 +86,6 @@ def host_public(runtime, path):
     return path
 
 
-def action_category_environment():
-    keys = ("TDDE_ACTION_CAP_GAP", "TDDE_ACTION_CAP_ROOTS")
-    if not any(key in os.environ for key in keys):
-        return {}
-    binary, packages = (os.environ.get(key, "") for key in keys)
-    roots = packages.split(";")
-    if (not Path(binary).is_absolute() or not Path(binary).is_file() or not os.access(binary, os.X_OK)
-            or not all(Path(r).is_absolute() and Path(r).is_dir() for r in roots)):
-        raise NativeAccessUnavailable("Missing native action GAP executable or package roots")
-    return dict(zip(keys, (binary, packages)))
-
-
 def role_environment(runtime, role):
     policy = host_policy(runtime)
     account = policy[role]
@@ -109,12 +97,6 @@ def role_environment(runtime, role):
         # The default host process uses the same writable cache as prepare_online.jl.
         writable = None if policy.get("mode") == "current_user" else Path(account["home"]) / ".julia"
         env["JULIA_DEPOT_PATH"] = julia_depot_path(runtime, writable)
-        # The optional finite-diagram service belongs only to the native
-        # solver. No inherited search path or general environment passthrough.
-        backend = action_category_environment()
-        if backend and policy.get("mode") != "current_user":
-            raise NativeAccessViolation("Native action category requires the current-user launch profile")
-        env.update(backend)
     return env
 
 

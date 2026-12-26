@@ -1218,8 +1218,9 @@ transition_separation(trials) = maximum((r.separation for r in endpoint_comparis
 endpoint_offer_identity(predicate,models)=(predicate,String[p.definition for p in models])
 
 include("EndpointRepetition.jl")
+include("EndpointProjection.jl")
 
-function transition_experiments(agenda,obs,decision,context;service=nothing,before_ref=nothing)
+function transition_experiments(agenda,obs,decision,context;service=nothing,before_ref=nothing,projections=nothing)
     memory=agenda.transitions
     actions=get(memory.actions,obs.levels_completed,Set{PublicActionKey}())
     view=EndpointView(last(obs.frames),decision.groups)
@@ -1250,10 +1251,8 @@ function transition_experiments(agenda,obs,decision,context;service=nothing,befo
         support_checks=Set((p.definition,p.version) for c in comparisons if first(c.scope)=="support" && c.separation>0
             for p in c.options if !isnothing(p.value))
         bound_readings=Set(m.id for m in measurements if hasproperty(m,:binding))
-        offered=false
+        requests=NamedTuple[]
         other=NamedTuple[]
-        # Build the index once per command, only when a producer needs to freeze a port.
-        frozen_claims=Ref{Union{Nothing,Dict{Tuple,Tuple}}}(nothing)
         supports=Set(c.scope for c in comparisons if first(c.scope)=="support")
         for comparison in comparisons
             reading=first(comparison.scope)=="reading" &&
@@ -1270,29 +1269,7 @@ function transition_experiments(agenda,obs,decision,context;service=nothing,befo
                 identity in identities && return
                 push!(identities,identity)
                 obligation=(;endpoint_variable=comparison.scope,predicate,models,context)
-                reads=if reading
-                    versions=Set(p.version for p in models)
-                    unique([ref for m in measurements if m.id in versions for ref in m.reads])
-                else
-                    selected=Set(last(identity))
-                    unique([ref for t in trials if t.key in selected for ref in t.reads])
-                end
-                offer=(;action,intent=:test_endpoint_transform,tests=NamedTuple[],separation,
-                    comparisons=[declared],reads,obligation,transitions=trials,measurements)
-                if !isnothing(before_ref)
-                    if !reading && isnothing(frozen_claims[])
-                        frozen=(freeze_endpoint_trial(memory,t,context,before_ref,action) for t in trials)
-                        frozen_claims[]=endpoint_observation_index(frozen,before_ref,supports)
-                    end
-                    observation=endpoint_observation(obligation,frozen_claims[],measurements,before_ref,action)
-                    offer=merge(offer,(endpoint_ready=!isnothing(observation),endpoint_observation=observation))
-                end
-                if get(offer,:endpoint_ready,false)
-                    probe=repetition_offer(repetitions,models,comparison.scope)
-                    isnothing(probe) || (offer=merge(offer,(endpoint_repetition=probe,)))
-                end
-                push!(offers,offer)
-                offered=true
+                push!(requests,(;obligation,reading,definitions=last(identity),separation,declared))
             end
             support=first(comparison.scope)=="support"
             needs_check=any(p->p.definition in contrasting && (!support || (p.definition,p.version) ∉ support_checks),known)
@@ -1314,6 +1291,9 @@ function transition_experiments(agenda,obs,decision,context;service=nothing,befo
                 offer_observation(models,previous.predicate,separation,declared)
             end
         end
+        offered=!isempty(requests)
+        build_endpoint_offers!(offers,requests,memory,trials,measurements,context,before_ref,action,
+                               supports,repetitions,projections)
         separation=maximum((r.separation for r in other);init=0)
         other_contrast=any(t->t.contrast && t.expected.kind ∉ (:edge_displacement,:slot_transfer) &&
             !hasproperty(t,:support_relation),trials)

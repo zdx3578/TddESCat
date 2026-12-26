@@ -1001,7 +1001,7 @@ def audit(public, *, partial=False, on_receipt=None):
     peak = 0
     session = json.loads((public/"learning/session.json").read_bytes())
     version = session.get("common_action_version")
-    require(version in range(2, 54), "not a common control run")
+    require(version in range(2, 55), "not a common control run")
     from scripts.v21_process_audit import ProcessAudit
     process_audit = ProcessAudit()
     category_versions = None
@@ -1054,7 +1054,8 @@ def audit(public, *, partial=False, on_receipt=None):
         stats["issued"] += 1
         ticket = decision.get("adjacent_effect")
         if version >= 46:
-            gain = process_audit.verify(event, prior, data, ticket, check.get("adjacent_effect"))
+            gain = process_audit.verify(event, prior, data, ticket, check.get("adjacent_effect"),
+                                        arbitration=decision.get("task_arbitration"))
             if gain:
                 totals["process_" + gain[4]] += 1
         if not ticket:

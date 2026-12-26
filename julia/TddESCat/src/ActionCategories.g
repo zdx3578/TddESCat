@@ -282,11 +282,68 @@ JointGoalServe := function(stream, n)
     Print("preimage ",JoinStringsWithSeparator(List(answer,String)," "),"\n");
 end;
 
+# Compare a proposed abstraction with its immediate readout and successor.
+# Lexicographic order makes the fibres intervals. The path generates the
+# same kernel pair as a self-pullback, without materializing k^2 pairs.
+# Restrict the equalizer to comparable edges, then pull it back along
+# successor agreement. Only this common subobject may be coequalized.
+ActionProjection := function(keys, readout, successor)
+    local n, order, edges, points, ends, label, equal, base, value, next,
+          common, obs, truth, pull, kept, whole, refined, classes, reps,
+          counts, i, j, k, unsound, blocks, owner, result;
+    n := Length(keys);
+    if n < 1 or Length(readout)<>n or Length(successor)<>n or
+       not ForAll([keys,readout,successor],v->Minimum(v)>0 and Maximum(v)<=n) then
+        Error("invalid abstraction diagram");
+    fi;
+    order := [1..n]+0;
+    SortBy(order,i->[keys[i],readout[i],successor[i],i]);
+    points := FinSet1(n);
+    edges := FinSet1(n-1);
+    ends := List([0,1],d->MapOfFinSets(edges,[1..n-1]+d,points));
+    label := v->MapOfFinSets(points,v{order},FinSet1(Maximum(v)));
+    equal := v->EmbeddingOfEqualizer(List(ends,e->PreCompose(e,v)));
+    base := equal(label(keys));
+    value := label(readout);
+    obs := EmbeddingOfEqualizer(List(ends,e->PreCompose(base,PreCompose(e,value))));
+    common := PreCompose(obs,base);
+    next := equal(label(successor));
+    # Pull back along truth rather than forming two large incidence lists.
+    whole := BlistList([1..n-1],AsList(next));
+    truth := MapOfFinSets(FinSet1(1),[2],FinSet1(2));
+    pull := [PreCompose(common,MapOfFinSets(edges,List(whole,function(b) if b then return 2; fi; return 1; end),FinSet1(2))),truth];
+    kept := PreCompose(ProjectionInFactorOfFiberProduct(pull,1),common);
+    for value in [keys,readout,successor] do
+        if PreCompose(kept,PreCompose(ends[1],label(value))) <>
+           PreCompose(kept,PreCompose(ends[2],label(value))) then Error("noncommuting abstraction"); fi;
+    od;
+    refined := ActionPath(n,AsList(kept));
+    blocks := ActionPath(n,AsList(base));
+    reps := []; classes := []; unsound := []; owner := []; result := [];
+    for i in [1..n] do
+        k := refined[i]; j := blocks[i];
+        if not IsBound(reps[k]) then reps[k] := order[i]; fi;
+        if not IsBound(owner[j]) then owner[j] := k; unsound[j] := 0;
+        elif owner[j]<>k then unsound[j] := 1; fi;
+        classes[order[i]] := reps[k];
+    od;
+    for i in [1..n] do result[order[i]] := unsound[blocks[i]]; od;
+    counts := [Last(blocks),Last(refined),Length(AsList(common)),Sum(unsound)];
+    return Concatenation(counts,classes,result);
+end;
+
+ActionProjectionServe := function(stream,n)
+    local legs, answer;
+    legs := List([1..3],i->ActionRead(stream,n));
+    answer := ActionProjection(legs[1],legs[2],legs[3]);
+    Print("projection ",JoinStringsWithSeparator(List(answer,String)," "),"\n");
+end;
+
 ActionServe := function()
     local stream, request;
     stream := InputTextUser();
-    Print("ready ",GAPInfo.Version," ",PackageInfo("CAP")[1].Version," ",
-          PackageInfo("FinSetsForCAP")[1].Version,"\n");
+    Print("ready ",GAPInfo.Version," ",GAPInfo.PackagesLoaded.cap[2]," ",
+          GAPInfo.PackagesLoaded.finsetsforcap[2],"\n");
     while true do
         request := ActionRead(stream,2);
         if request=[0,0] then break; fi;
@@ -296,6 +353,7 @@ ActionServe := function()
         elif request[1]=3 then ActionBinding(stream,request[2]);
         elif request[1]=4 then VisibleServe(stream,request[2]);
         elif request[1]=5 then JointGoalServe(stream,request[2]);
+        elif request[1]=6 then ActionProjectionServe(stream,request[2]);
         else Error("unknown action diagram"); fi;
     od;
     Print("finished ",ActionBlocks," ",Number([1..Length(ActionShapes)],k->IsBound(ActionShapes[k])),"\n");

@@ -26,8 +26,8 @@ function confirm!(knowledge,ticket,prior,images,label)
     after,verdict,changes
 end
 
-function exercise()
-    memory=A.Memory(;solve=N.solve)
+function exercise(solve,equalize)
+    memory=A.Memory(;solve)
     knowledge=T.OnlineKnowledge()
     f=fill(UInt8(4),4,6)
     g=copy(f)
@@ -56,9 +56,9 @@ function exercise()
     @test ready.generation.ordered.status==:process && ready.generation.ordered.count==2
     @test Set(ready.information.support) ⊆ Set(ready.reads)
     @test ready.information==dispatch(A.Memory(),knowledge,after3).information
-    @test isnothing(A.process_query(memory.generated,f,(1,-1,-1),[1,7],N.solve,N.equalize))
-    @test isnothing(A.process_query(memory.generated,f,(7,-1,-1),[1,2,7],N.solve,N.equalize))
-    @test isnothing(A.process_query(memory.generated,g,(1,-1,-1),[1,2,7],N.solve,N.equalize))
+    @test isnothing(A.process_query(memory.generated,f,(1,-1,-1),[1,7],solve,equalize))
+    @test isnothing(A.process_query(memory.generated,f,(7,-1,-1),[1,2,7],solve,equalize))
+    @test isnothing(A.process_query(memory.generated,g,(1,-1,-1),[1,2,7],solve,equalize))
     push!(knowledge.dependencies.invalid,"3")
     revoked=dispatch(memory,knowledge,after3)
     @test revoked.information.mode==:candidate && "3" ∉ revoked.reads
@@ -73,7 +73,7 @@ function exercise()
     @test !isempty(conflict.information.cuts)
     A.boundary!(memory;retain_level=true)
     @test A.process_register(memory.generated.ordered,5)==(-1,-1,-1,-1,-1,-1,0)
-    again=A.process_query(memory.generated,f,(1,-1,-1),[2,7,1],N.solve,N.equalize)
+    again=A.process_query(memory.generated,f,(1,-1,-1),[2,7,1],solve,equalize)
     @test again.query.support==["1","3"] && again.query.mode==:repeated
     @test again.query.mask==1 && again.query.separate
     @test A.reuse_process(again,(;edits=[(0,3,1,4,8)]),:unchanged)==:unchanged
@@ -84,11 +84,9 @@ function exercise()
 end
 
 @testset "跨段重复与过程分歧只改变对应条件" begin
-    exercise()
-    if !isnothing(N.contract())
-        N.with_backend(N.contract()) do
-            exercise()
-        end
+    exercise(A.julia_cover,A.local_equalizer)
+    N.with_backend(N.contract()) do
+        exercise(N.solve,N.equalize)
     end
 end
 end

@@ -1,4 +1,6 @@
 # Copy to runtime.local.toml and set paths to native installations on this host.
+# Live learning also requires action-category.toml beside this file.
+# See config/action-category.toml.example for the pinned native GAP/CAP backend.
 [python]
 executable = "/opt/tddescat/cpython-3.12.9/bin/python3.12"
 version = "3.12.9"

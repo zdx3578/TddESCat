@@ -96,6 +96,23 @@ function uncertain_sources(g)
     pending
 end
 
+# Refine only affected, non-singleton fibres. The immediate read keeps
+# completion, loss, unknown and continuation distinct at each menu index.
+# A block with identical immediate reads can still have different futures.
+function continuation_projection!(owners,proof,groups,affected,labels,signatures,reads)
+    N=NativeActionCategory
+    selected=Int[]
+    for id in affected
+        length(groups[id])>1 && append!(selected,groups[id])
+    end
+    isempty(selected) && return
+    q=N.projection(N.labels(labels[selected]),N.labels(reads[selected]),N.labels(signatures[selected]))
+    for (k,i) in pairs(selected)
+        owners[i]=selected[q.representative[k]]
+    end
+    push!(proof,(;members=length(selected),q.blocks,q.classes,q.common,q.conflicts))
+end
+
 # Refine the effect of each concrete action jointly. The work queue
 # contains only predecessors of a class that split in the last round.
 function continuation_classes(g)
@@ -105,6 +122,10 @@ function continuation_classes(g)
     work=BitSet(1:n)
     groups=isempty(labels) ? BitSet[] : [copy(work)]
     signatures=Vector{Tuple}(undef,n)
+    native=!isnothing(NativeActionCategory.CHANNEL[])
+    proof=NamedTuple[]
+    owners=Vector{Int}(undef,n)
+    reads=native ? Tuple[Tuple(min(j,1) for j in row) for row in g.rows] : Tuple[]
     examined=0
     while !isempty(work)
         affected=BitSet()
@@ -115,10 +136,13 @@ function continuation_classes(g)
         end
         empty!(work)
         divided=false
+        native && continuation_projection!(owners,proof,groups,affected,labels,signatures,reads)
         for id in affected
-            by_signature=Dict{Tuple,BitSet}()
+            length(groups[id])>1 || continue
+            by_signature=native ? Dict{Int,BitSet}() : Dict{Tuple,BitSet}()
             for i in groups[id]
-                push!(get!(BitSet,by_signature,signatures[i]),i)
+                owner=native ? owners[i] : signatures[i]
+                push!(get!(BitSet,by_signature,owner),i)
             end
             length(by_signature)==1 && continue
             divided=true
@@ -140,10 +164,11 @@ function continuation_classes(g)
     # Check every member once at the fixed point.
     quotient=[[j>0 ? labels[j] : j for j in g.rows[first(group)]] for group in groups]
     for (i,row) in pairs(g.rows)
-        all((j>0 ? labels[j] : j)==quotient[labels[i]][k] for (k,j) in pairs(row)) ||
+        length(row)==length(quotient[labels[i]]) &&
+            all((j>0 ? labels[j] : j)==quotient[labels[i]][k] for (k,j) in pairs(row)) ||
             error("noncommuting continuation quotient")
     end
-    (;labels,rounds,examined,quotient)
+    (;labels,rounds,examined,quotient,native_partition=native ? proof : nothing)
 end
 
 const HoldReads=(:fixed,:other,:covered,:changed)
@@ -315,7 +340,8 @@ function hold_view!(history,model,q;limit=SLOT_SEARCH_LIMIT)
             end
         end
     end
-    if mode==:refined
+    if mode==:refined || (!isnothing(NativeActionCategory.CHANNEL[]) &&
+            isnothing(get(prior.summary.partition,:native_partition,nothing)))
         history.holding=merge(prior,(;maps,summary=hold_summary(prior)))
     end
     (;cache=history.holding,update=(;mode,changed,examined,removed))
@@ -363,6 +389,9 @@ function hold_policy(view,question,trace,path)
             error("shortest witness lost a cheaper holding continuation")
     end
     detail=Base.structdiff(summary,(;partition=nothing))
+    if !isnothing(get(partition,:native_partition,nothing))
+        detail=merge(detail,(;partition.native_partition))
+    end
     (;detail...,view.update,origin,origin_keys,rounds=partition.rounds,
         classes=length(partition.quotient),partition_checks=partition.examined,
         final_hold_step=index,history)

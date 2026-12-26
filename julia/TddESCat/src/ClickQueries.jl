@@ -34,7 +34,7 @@ function offer_click_queries!(agenda,obs,decision,meters,view,endpoint,service,o
     # A public delay proposal can cover every visible component after
     # one unchanged action. It creates no independent producer. Only a
     # matching role index or an endpoint question warrants another bind.
-    for p in endpoint
+    for p in query_clicks(endpoint)
         key=action_key(p.action)
         key[1]==6 && get(p,:endpoint_ready,false) || continue
         o=get(p,:endpoint_observation,nothing)
