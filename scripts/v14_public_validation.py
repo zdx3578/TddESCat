@@ -14156,6 +14156,8 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
             if closure_session.get("common_action_version", 0) >= 56 and not closure_session["frozen"]:
                 from scripts.v21_queries import continuous
                 operational_audit.blobs[previous[0]["event_id"]] = previous[0]["response_blob"]
+                from scripts.v22_commitment import audit_unsent
+                audit_unsent(public, decision, event, operational_audit.roots)
                 operational_audit.verify(decision, prior, event, response, continuous(event, prior, response), check)
             action_effect_tasks.verify(closure_session, decision, check, event, previous, response)
             effect_invention.verify(closure_session, decision, check, event, previous, response,

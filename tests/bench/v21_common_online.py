@@ -1061,6 +1061,8 @@ def audit(public, *, partial=False, on_receipt=None):
         stats["issued"] += 1
         ticket = decision.get("adjacent_effect")
         if version >= 56:
+            from scripts.v22_commitment import audit_unsent
+            totals["withdrawn_tickets"] += audit_unsent(public, decision, event, operational.roots)
             same = classify(prior, event, data) == "continuous"
             suppliers = operational.verify(decision, prior, event, data, same, check)
             totals["operational_suppliers"] += len(suppliers)

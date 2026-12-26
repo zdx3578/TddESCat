@@ -237,7 +237,23 @@ function freeze_response_commitment(memory,knowledge,prefix,round,adjacent)
 end
 
 
-function check_operational_permissions(index,obs,before,action,record,ar;context=nothing)
+function current_response_scope(index,knowledge)
+    events=String[]
+    roots=String[]
+    for t in knowledge.trials
+        sample=t.sample
+        (sample.event_id in index.invalid || sample.before_id in index.invalid) && continue
+        adjacent_trial_continuous(t) || continue
+        refs=response_source_roots(index,t)
+        isnothing(refs) && continue
+        append!(roots,refs)
+        push!(events,sample.event_id)
+    end
+    sort!(unique!(roots))
+    (;events,roots,version=semantic_hash((events,roots)))
+end
+
+function check_operational_permissions(index,obs,before,action,record,ar;context=nothing,withdraw=false)
     ticket=get(record,"adjacent_effect",nothing)
     proof=isnothing(ticket) ? nothing : get(ticket,:operational,nothing)
     paid=Dict(c.question=>c for c in ar.contracts if c.source===:operational)
@@ -264,22 +280,15 @@ function check_operational_permissions(index,obs,before,action,record,ar;context
     end
     scope=proof.scope
     if !isempty(proof.claims) || !isempty(proof.attempts)
-        !isnothing(scope) && !isnothing(context) && stamp.trials==length(context.knowledge.trials) &&
-            isdisjoint(scope.roots,index.invalid) && scope.version==semantic_hash((scope.events,scope.roots)) ||
-            error("Changed operational evidence")
-        events=String[]
-        roots=String[]
-        for t in context.knowledge.trials
-            sample=t.sample
-            (sample.event_id in index.invalid || sample.before_id in index.invalid) && continue
-            adjacent_trial_continuous(t) || continue
-            refs=response_source_roots(index,t)
-            isnothing(refs) && continue
-            append!(roots,refs)
-            push!(events,sample.event_id)
+        !isnothing(scope) && !isnothing(context) && all(in(ticket.reads),scope.events) &&
+            scope.version==semantic_hash((scope.events,scope.roots)) || error("Corrupt operational evidence")
+        live=current_response_scope(index,context.knowledge)
+        excluded=intersect(scope.roots,index.invalid)
+        if live!=scope || stamp.trials!=length(context.knowledge.trials) || !isempty(excluded)
+            withdraw || error("Changed operational sources")
+            return (;reason=:response_sources,previous=scope.version,current=live.version,
+                prior_count=stamp.trials,current_count=length(context.knowledge.trials),excluded)
         end
-        events==scope.events && sort!(unique!(roots))==scope.roots &&
-            all(in(ticket.reads),events) || error("Changed operational sources")
     else
         error("Unconsumed operational evidence")
     end

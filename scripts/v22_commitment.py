@@ -155,3 +155,60 @@ def checked_outcome(contract, decision, check, event, prior, response):
     if not continuous:
         return "pending", "operational_boundary"
     return "resolved", "operational_supported" if actual["hit"] else "operational_refuted"
+
+def audit_unsent(public, decision, event, roots):
+    """Account only for archived, never-issued proposals at this exact command slot."""
+    from pathlib import Path
+    import json
+    from scripts.v14_public_prefix import public_blob, read_public_file
+    slot = event["command_ref"]
+    folder = Path("learning/unsent/revisions") / slot
+    rows = decision.get("unsent_revisions", [])
+    directory = public / folder
+    if not rows and not directory.exists():
+        return 0
+    files = [f"c{i:09d}.json" for i in range(1, len(rows)+1)]
+    require(files and directory.is_dir() and sorted(p.name for p in directory.glob("*.json")) == files,
+            "missing or undeclared unsent revisions")
+    seen = set()
+    rejected = set()
+    for i, (name, row) in enumerate(zip(files, rows, strict=True)):
+        data, _ = read_public_file(public, folder/name)
+        require(json.loads(data) == row and row["version"] == 1 and row["sent"] is False
+                and row["slot"] == slot and row["before"] == event["before_ref"]
+                and row["decision"] != event["dispatch"]["decision_sha256"] and row["decision"] not in seen,
+                "received, repeated or reattached revision")
+        seen.add(row["decision"])
+        old = json.loads(public_blob(public, row["decision"]))
+        require(old["command_id"] == slot and old["action"] == row["action"] and old["before_ref"] == row["before"]
+                and old.get("unsent_revisions", []) == rows[:i], "missing earlier decision")
+        cause = row["cause"]
+        require(digest(cause) not in rejected, "repeated revision")
+        rejected.add(digest(cause))
+        if cause["reason"] == "response_sources":
+            proof = old["adjacent_effect"]["operational"]
+            scope = proof["scope"]
+            refs = sorted({ref for e in scope["events"] for ref in roots[e]})
+            require(scope["roots"] == refs and cause["previous"] == scope["version"] == digest([scope["events"], refs])
+                    and cause["prior_count"] == proof["stamp"]["trials"] and set(cause["excluded"]) <= set(refs)
+                    and (cause["previous"] != cause["current"] or cause["prior_count"] != cause["current_count"]),
+                    "invented expired response")
+            if len(rows) == i+1 and "operational_domain" in decision:
+                ids = decision["operational_domain"]["events"]
+                current = sorted({ref for e in ids for ref in roots[e]})
+                require(set(current).isdisjoint(cause["excluded"])
+                        and cause["current"] == digest([ids, current])
+                        and cause["current_count"] == decision["operational_domain"]["stamp"]["trials"],
+                        "reused an excluded response")
+        elif cause["reason"] == "member_methods":
+            require(digest(old["member_observer"]["methods"]) == cause["previous"] != cause["current"]
+                    and digest(cause["methods"]) == cause["current"], "unchanged membership method")
+        elif cause["reason"] == "grant":
+            require(cause["current"] != cause["previous"] and any(
+                (p.get(field) or {}).get("scope") == cause["scope"] and
+                (p.get(field) or {}).get("grant") == cause["previous"]
+                for p in old["task_arbitration"]["candidates"] for field in ("control_use", "control_recheck")),
+                "unowned control grant")
+        else:
+            raise ValueError("Unknown withdrawal cause")
+    return len(rows)

@@ -2088,6 +2088,8 @@ function raw_cognitive_experiment(rec,entry,state,coordinates,ready_at;session_c
     end
     goal_recheck=public_goal_recheck(state.goal_pending,"interleaved_public_observation",ar.choice,before)
     isnothing(goal_recheck) || (record["public_goal_recheck"]=goal_recheck)
+    cancelled=unsent_revisions(rec)
+    isempty(cancelled) || (record["unsent_revisions"]=cancelled)
     record_member_decision!(record;tentative=true)
     bytes=JSON.json(Vector{UInt8},record)
     push!(bytes,0x0a)
@@ -2146,7 +2148,7 @@ end
 
 # The sealed arbitration is the sole contract owner in a compact ticket.
 # Both restored and ordinary dispatch must use the same checked objects.
-function check_dispatch_permissions(index,ticket,action,before;obs=nothing,known=(),withhold_priority=nothing,context=nothing)
+function check_dispatch_permissions(index,ticket,action,before;obs=nothing,known=(),withhold_priority=nothing,context=nothing,withdraw=false)
     arbitration=ticket.arbitration
     check_served_contracts(arbitration.served,arbitration.contracts,action,before)
     record=ticket.decision_record
@@ -2156,12 +2158,12 @@ function check_dispatch_permissions(index,ticket,action,before;obs=nothing,known
     check_motion_priority(index,record,withhold_priority)
     check_member_permissions(index,record,action,before;obs,known)
     check_exact_permissions(index,obs,before,action,record)
-    check_operational_permissions(index,obs,before,action,record,arbitration;context)
-    return nothing
+    check_operational_permissions(index,obs,before,action,record,arbitration;context,withdraw)
 end
 
-function dispatch_cognitive_action!(rec,entry,state,ticket,prediction,config,responses,backends;
-                                    frozen::Bool,commit)
+include("UnsentDecisions.jl")
+
+function authorize_and_issue!(rec,entry,state,ticket,prediction,config)
     action=ticket.item.action
     check_member_dispatch!(state,ticket.decision_record,rec.next_sequence,entry.event["event_id"])
     if hasproperty(ticket,:dispatch_scope)
@@ -2171,7 +2173,10 @@ function dispatch_cognitive_action!(rec,entry,state,ticket,prediction,config,res
             error("Frozen action opportunity no longer matches its public prefix")
         for (scope,grant) in gate.grants
             live=active_control_grant(state.knowledge.dependencies,scope)
-            !isnothing(live) && live.id==grant || error("Control grant was withdrawn before dispatch")
+            if isnothing(live) || live.id!=grant
+                change=(;reason=:grant,scope,previous=grant,current=isnothing(live) ? nothing : live.id)
+                return archive_unissued!(rec,entry,ticket,change)
+            end
         end
     end
     if !isnothing(get(ticket,:cognitive_independence,nothing))
@@ -2183,17 +2188,24 @@ function dispatch_cognitive_action!(rec,entry,state,ticket,prediction,config,res
             rebound_refinement_version=get(ticket,:rebound_refinement_version,0)) &&
             error("An isolated action would interrupt a continuation")
     end
-    check_dispatch_permissions(state.knowledge.dependencies,ticket,action,entry.event["event_id"];context=(;state.knowledge,entry),
+    change=check_dispatch_permissions(state.knowledge.dependencies,ticket,action,entry.event["event_id"];withdraw=true,context=(;state.knowledge,entry),
         obs=entry.observation,known=keys(state.knowledge.role_language),
         withhold_priority=get(config.execution,"withhold_motion_priority_sequence",nothing))
+    isnothing(change) || return archive_unissued!(rec,entry,ticket,change)
     offer=get(ticket.decision_record,"goal_offer",nothing)
     if !isnothing(offer) && !isnothing(offer.offer) && get(ticket.decision_record,"scoped_use_version",0)>=3
         offer.link.event==rec.before_ref && isnothing(blocked_goal_reason(state.knowledge.dependencies,rec.before_ref)) ||
             error("Goal permission changed before dispatch")
     end
     execution_stage!("verify_ticket")
-    (;command,resulting,elapsed)=dispatch_recorded_action!(rec,entry.event["event_id"],action;
-        prediction,decision_sha256=ticket.decision_sha256)
+    dispatch_recorded_action!(rec,entry.event["event_id"],action;prediction,decision_sha256=ticket.decision_sha256)
+end
+
+function dispatch_cognitive_action!(rec,entry,state,ticket,prediction,config,responses,backends;
+                                    frozen::Bool,commit)
+    issued=dispatch_claimed_action!(rec,entry,state,ticket,prediction,config)
+    hasproperty(issued,:withdrawal) && return issued
+    (;command,resulting,elapsed)=issued
     if isnothing(resulting)
         persist_effect_confirmation!(rec.store,interrupt_effect_confirmation!(state.confirmations,
             command["completion"];command=command["command_id"],status=:blocked))

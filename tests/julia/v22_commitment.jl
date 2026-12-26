@@ -13,6 +13,53 @@ function decide(service,base,allowed)
         spatial_start_version=1,operational_offers=allowed,science_scope=(;before_ref="u"))
 end
 
+function expired_before_post(directory,k,entry,ar,adjacent,service)
+    # Exercise the real last pre-POST gate. No server is opened for this test.
+    store=T.RunStore(directory)
+    client=T.PublicClient(Dict{String,Any}(),T.HTTP.Client(;cookiejar=T.HTTP.CookieJar(),
+        transport=T.HTTP.Transport()),nothing)
+    rec=T.Recorder(store,client,6,4,nothing,2,25,"card",entry.observation,"u",false,
+        ReentrantLock(),Dict("s"=>1,"a"=>2,"t"=>3,"b"=>4,"u"=>5),["s","a","t","b","u"])
+    action=ar.choice.action
+    state=(;knowledge=k,service)
+    id=T.command_id(rec.next_sequence)
+    record=Dict{String,Any}("command_id"=>id,"before_ref"=>"u","action"=>action,
+        "adjacent_effect"=>adjacent,"task_arbitration"=>(;ar.choice,ar.served),
+        "question_contracts"=>ar.contracts,"adopted_proofs"=>[])
+    sha=T.write_public_decision(store,id*".json",record)
+    ticket=(;before="u",decision_record=record,decision_sha256=sha,item=(;action),arbitration=ar,
+        dispatch_scope=(;before="u",command=T.action_key(action),remaining=23,grants=()))
+    issue=()->T.dispatch_cognitive_action!(rec,entry,state,ticket,nothing,(;execution=Dict()),nothing,nothing;
+        frozen=false,commit=()->error("premature settlement"))
+    @test isempty(T.unsent_revisions(rec))
+    first=issue()
+    @test first.withdrawal.decision==sha && !first.withdrawal.sent
+    @test first.withdrawal.cause["reason"]=="response_sources"
+    @test first.withdrawal.cause["excluded"]==["read-b"]
+    @test first.withdrawal.cause["current"]!=first.withdrawal.cause["previous"]
+    @test only(T.unsent_revisions(rec))["decision"]==sha
+    @test T.read_blob(store,sha)==read(T.store_path(store,"decisions",id*".json"))
+    @test (rec.next_sequence,rec.sent_count,rec.ordinary_sent,rec.before_ref)==(6,4,2,"u")
+    @test all(d->isempty(T.records(store,d)),("commands","predictions","events","checks"))
+    @test isempty(service.receipts) && isempty(service.pending)
+    @test_throws ErrorException issue()
+    rec.frozen=true
+    @test_throws ErrorException issue()
+    rec.frozen=false
+    rec.before_ref="other"
+    @test_throws ErrorException issue()
+    rec.before_ref="u"
+    replacement=merge(copy(record),Dict("unsent_revisions"=>T.unsent_revisions(rec)))
+    digest=T.write_public_decision(store,id*".json",replacement)
+    @test digest!=sha && only(T.unsent_revisions(rec))["decision"]==sha
+    # A different ticket cannot introduce a second tombstone for the same change.
+    ticket=merge(ticket,(;decision_record=replacement,decision_sha256=digest))
+    @test_throws ErrorException issue()
+    T.save_command(store,Dict("command_id"=>id,"completion"=>"sent"))
+    @test_throws ErrorException issue()
+    @test only(T.records(store,"commands"))["completion"]=="sent" && length(T.unsent_revisions(rec))==1
+end
+
 function exercise(worker)
     k=T.OnlineKnowledge()
     m=A.Memory(solve=N.solve)
@@ -102,6 +149,11 @@ function exercise(worker)
     @test_throws ErrorException check(adjacent;arb=merge(ar,(;contracts=NamedTuple[])))
     push!(k.dependencies.invalid,"read-b")
     @test_throws ErrorException check(adjacent)
+    if length(ARGS)>1
+        expired_before_post(ARGS[2],k,entry,ar,adjacent,s)
+    else
+        mktempdir(d->expired_before_post(d,k,entry,ar,adjacent,s))
+    end
     delete!(k.dependencies.invalid,"read-b")
     @test isnothing(check(adjacent))
     restored=T.unpack_cognition(T.parse_json(T.JSON.json(T.pack_cognition(adjacent))))
@@ -136,7 +188,7 @@ function exercise(worker)
         report=T.freeze_response_domain(admission,ranked)
         candidates=[(;el.action) for el in ranked]
         arb=(;actual.choice,actual.candidates,actual.served,actual.source_replay)
-        T.atomic_json(only(ARGS),(;report,candidates,history=pack.(k.trials),frame=collect.(eachrow(frame)),
+        T.atomic_json(first(ARGS),(;report,candidates,history=pack.(k.trials),frame=collect.(eachrow(frame)),
             confirmed=collect.(eachrow(final)),arb,adjacent,contracts,verdict,settled))
     end
     # A contrary observation is trained only after the receipt. The same

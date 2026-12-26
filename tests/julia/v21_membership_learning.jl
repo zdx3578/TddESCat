@@ -126,8 +126,12 @@ end
         decision=Dict{String,Any}("before_ref"=>"e8")
         T.record_member_decision!(decision)
         @test isnothing(T.check_member_dispatch!((;membership=recovered),decision,9,"e8"))
+        @test isnothing(T.membership_change((;membership=recovered),decision))
         push!(invalid,"e4")
         @test_throws ErrorException T.check_member_dispatch!((;membership=recovered),decision,9,"e8")
+        cancelled=T.membership_change((;membership=recovered),decision)
+        @test cancelled.reason===:member_methods && isempty(cancelled.methods)
+        @test cancelled.previous==T.semantic_hash(decision["member_observer"].methods)!=cancelled.current
         @test T.relation_truth(compiled,reading(8),4;caller=:effect_condition).verdict==T.proven
         close(8)
         @test isempty(restored.permits) && recovered.series[key].phase=="retired"

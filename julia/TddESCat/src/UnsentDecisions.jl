@@ -1,0 +1,88 @@
+# Only a ticket that has never reached the durable command ledger can
+# be taken back. The slot stays at this exact predecessor and sequence.
+function unsent_revisions(rec)
+    id=command_id(rec.next_sequence)
+    path=store_path(rec.store,"learning","unsent","revisions",id)
+    records=Any[]
+    isdir(path) || return records
+    seen=Set{String}()
+    for name in sort!(filter(n->endswith(n,".json"),readdir(path)))
+        row=read_json(joinpath(path,name))
+        blob=row["decision"]
+        name==command_id(length(records)+1)*".json" && row["version"]==1 &&
+            row["slot"]==id && row["before"]==rec.before_ref && blob ∉ seen ||
+            error("Invalid unsent decision chain")
+        previous=parse_json(String(read_blob(rec.store,blob)))
+        previous["command_id"]==id && previous["before_ref"]==rec.before_ref &&
+            previous["action"]==row["action"] && get(previous,"unsent_revisions",[])==records ||
+            error("Changed unsent decision")
+        push!(seen,blob)
+        push!(records,row)
+    end
+    records
+end
+
+function archive_unissued!(rec,entry,ticket,change)
+    # The caller owns the same reentrant lock as prepare_command and transact!.
+    slot=command_id(rec.next_sequence)
+    before=rec.before_ref
+    record=ticket.decision_record
+    !rec.frozen && before==ticket.before==entry.event["event_id"]==record["before_ref"] &&
+        record["command_id"]==slot && !ispath(store_path(rec.store,"commands",slot*".json")) &&
+        !ispath(store_path(rec.store,"attempts",slot*".json")) ||
+        error("Cannot replace an uncertain or issued command")
+    bytes=read(store_path(rec.store,"decisions",slot*".json"))
+    content_hash(bytes)==ticket.decision_sha256 || error("Unsent seal mismatch")
+    decision=parse_json(String(copy(bytes)))
+    prior=unsent_revisions(rec)
+    action=ticket.item.action
+    decision["command_id"]==slot && decision["before_ref"]==before && decision["action"]==action &&
+        get(decision,"unsent_revisions",[])==prior || error("Crossed unsent decision")
+    cause=parse_json(JSON.json(change))
+    all(r->r["cause"]!=cause,prior) || error("Reinserted expired qualification")
+    if change.reason===:response_sources
+        scope=decision["adjacent_effect"]["operational"]["scope"]
+        change.previous==scope["version"] && all(in(scope["roots"]),change.excluded) ||
+            error("Withdrawn sources do not belong to this ticket")
+    end
+    seal=write_blob(rec.store,bytes)
+    row=(;version=1,slot,before,action,decision=seal,cause,sent=false)
+    path=store_path(rec.store,"learning","unsent","revisions",slot,command_id(length(prior)+1)*".json")
+    ispath(path) && error("Unsent record already exists")
+    atomic_json(path,row)
+    (;withdrawal=row)
+end
+
+function membership_change(state,record)
+    journal=get(state,:membership,nothing)
+    isnothing(journal) && return nothing
+    service=active_member_service()
+    isnothing(service) && return nothing
+    service.learning.journal===journal || error("Crossed membership journal")
+    ballot=record["member_observer"]
+    active=only(journal.active)
+    ballot.seal==active.seal && ballot.samples==active.samples || error("Changed membership seal")
+    check_member_sources!(service)
+    methods=issued_member_methods(service)
+    methods==ballot.methods && return nothing
+    (;reason=:member_methods,previous=semantic_hash(ballot.methods),current=semantic_hash(methods),methods)
+end
+
+function dispatch_claimed_action!(rec,entry,state,ticket,prediction,config)
+    lock(rec.mutex)
+    try
+        # No other owner may send, close or reset during this last check.
+        id=command_id(rec.next_sequence)
+        rec.before_ref==entry.event["event_id"]==ticket.before && !rec.frozen &&
+            (rec.observation===entry.observation ||
+            all(k->getfield(rec.observation,k)==getfield(entry.observation,k),fieldnames(PublicObservation))) &&
+            ticket.decision_record["command_id"]==id &&
+            !ispath(store_path(rec.store,"commands",id*".json")) ||
+            error("Intervening or uncertain public command")
+        change=membership_change(state,ticket.decision_record)
+        isnothing(change) || return archive_unissued!(rec,entry,ticket,change)
+        authorize_and_issue!(rec,entry,state,ticket,prediction,config)
+    finally
+        unlock(rec.mutex)
+    end
+end

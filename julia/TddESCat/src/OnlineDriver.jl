@@ -4,7 +4,7 @@
 module OnlineDriver
 Base.Experimental.@compiler_options infer=false optimize=0
 
-using ..TddESCat: resolve_response_round, preview_operational, freeze_response_commitment, verify_response_prefix
+using ..TddESCat: unsent_revisions, resolve_response_round, preview_operational, freeze_response_commitment, verify_response_prefix
 using ..TddESCat: revisit_projection, prepare_response_prefix!, admit_response_roles, freeze_response_domain
 using ..TddESCat: NativeActionCategory, AdjacentEffects, adjacent_selection, adjacent_commitment, CommonControl, COMMON_ACTION_VERSION
 using ..TddESCat: bind_read_generation, bind_member_journal!, open_member_command!, record_member_decision!
@@ -401,6 +401,10 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
                 settled=dispatch_cognitive_action!(rec,entry,state,probe.ticket,probe.prediction,config,responses,backends;
                     frozen,commit=commit_intervention)
                 isnothing(settled) && break
+                if hasproperty(settled,:withdrawal)
+                    checkpoint(entry)
+                    continue
+                end
                 (;entry,count,continuation,goal_pending,contact_pending,program_cursor,policy_needs_review,
                     pending_policy,policy_counterexample,relation_policy_cursor,policy_experiment_after,spatial,
                     spatial_origin,consumed_depth)=settled
@@ -477,6 +481,11 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
         execution_stage!("ranking")
         ranking_started = time_ns()
         next_effect_definition_prefix!()
+        # These local cursors and explanations are chosen tentatively. Only
+        # a receipt may consume them. Derived views are rebuilt after refusal.
+        original_cursors=(;continuation,goal_pending,contact_pending,program_cursor,policy_needs_review,
+            pending_policy,policy_counterexample,relation_policy_cursor,policy_experiment_after,
+            spatial,spatial_origin,consumed_depth)
         role_locked=composing || !isnothing(continuation) || !isnothing(confirmation) ||
             !isnothing(program_cursor) || !isnothing(relation_policy_cursor)
         role_prefix=frozen ? nothing : prepare_response_prefix!(adjacent_memory,knowledge,entry,attempts;
@@ -2069,7 +2078,14 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
             push!(withdrawn_before_dispatch,stale)
             changed=true
         end
-        changed && continue
+        if changed
+            (;continuation,goal_pending,contact_pending,program_cursor,policy_needs_review,pending_policy,
+             policy_counterexample,relation_policy_cursor,policy_experiment_after,spatial,spatial_origin,
+             consumed_depth)=original_cursors
+            continue
+        end
+        cancelled=unsent_revisions(rec)
+        isempty(cancelled) || (decision_record["unsent_revisions"]=cancelled)
         isempty(withdrawn_before_dispatch) || (decision_record["withdrawn_before_dispatch"]=copy(withdrawn_before_dispatch))
         empty!(withdrawn_before_dispatch)
         scalar_work_version>0 && (decision_record["scalar_work"]=decision.scalar_work)
@@ -2162,6 +2178,14 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
         settled = dispatch_cognitive_action!(rec,entry,state,ticket,stored_prediction,config,responses,backends;
             frozen,commit=commit_intervention)
         isnothing(settled) && break
+        if hasproperty(settled,:withdrawal)
+            (;continuation,goal_pending,contact_pending,program_cursor,policy_needs_review,pending_policy,
+             policy_counterexample,relation_policy_cursor,policy_experiment_after,spatial,spatial_origin,
+             consumed_depth)=original_cursors
+            AdjacentEffects.boundary!(adjacent_memory)
+            checkpoint(entry)
+            continue
+        end
         (;entry,count,continuation,goal_pending,contact_pending,program_cursor,policy_needs_review,
         pending_policy,policy_counterexample,relation_policy_cursor,policy_experiment_after,spatial,
         spatial_origin,consumed_depth) = settled

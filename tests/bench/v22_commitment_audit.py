@@ -7,7 +7,7 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT/"python/src"), str(ROOT/"scripts"), str(ROOT)]
-from scripts.v22_commitment import audit_commitment, checked_outcome
+from scripts.v22_commitment import audit_commitment, checked_outcome, audit_unsent
 from scripts.v22_operational import audit_domain, require
 from tests.bench.v21_common_online import check_generation, image
 
@@ -36,10 +36,35 @@ def verify(data):
     return results
 
 
+def verify_rejection(archive):
+    slot = "c000000006"
+    detail = archive/"learning/unsent/revisions"/slot/"c000000001.json"
+    revision = json.loads(detail.read_bytes())
+    roots = {i: [i, "action-object/"+i, p, "blob-"+i, "blob-"+p, "read-"+i] for i, p in (("a", "s"), ("b", "t"))}
+    record = dict(unsent_revisions=[revision], operational_domain=dict(stamp=dict(trials=2), events=["a"]))
+    event = dict(command_ref=slot, before_ref="u", dispatch=dict(decision_sha256="0"*64))
+    require(audit_unsent(archive, record, event, roots) == 1, "missing unsent revision")
+    variants = [(dict(record, unsent_revisions=[]), event, roots),
+                (dict(record, unsent_revisions=[dict(revision, sent=True)]), event, roots),
+                (dict(record, operational_domain=dict(stamp=dict(trials=2), events=["a", "b"])), event, roots),
+                (record, dict(event, before_ref="w"), roots),
+                (record, dict(event, dispatch=dict(decision_sha256=revision["decision"])), roots),
+                (record, event, dict(roots, a=roots["a"][:-1]))]
+    for attempt in variants:
+        try:
+            audit_unsent(archive, *attempt)
+        except ValueError:
+            continue
+        raise AssertionError("unverified replacement")
+    return len(variants)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("file", type=Path)
-    original = json.loads(parser.parse_args().file.read_bytes())
+    parser.add_argument("--withdrawal", type=Path)
+    args = parser.parse_args()
+    original = json.loads(args.file.read_bytes())
     results = verify(deepcopy(original))
     p = "adjacent.operational."
     corrupt = {p+"claims.0.positive": [], p+"claims.0.opponent.1": 4, p+"claims.0.negative": [1],
@@ -66,7 +91,8 @@ def main():
         except ValueError:
             continue
         raise AssertionError("accepted changed field "+path)
-    print(json.dumps(dict(results=results, rejected=len(corrupt))))
+    withdrawals = verify_rejection(args.withdrawal) if args.withdrawal else None
+    print(json.dumps(dict(results=results, rejected=len(corrupt), invalid_replacements=withdrawals)))
 
 
 if __name__ == "__main__":
