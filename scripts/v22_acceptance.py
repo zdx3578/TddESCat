@@ -172,6 +172,14 @@ def run_game(work):
     return row
 
 
+def summarize_laws(report, audited):
+    from scripts.v22_object_history import law_stability
+    shared = law_stability((r["game"], json.loads((report/r["game"]/"receipts"/"law_history.json").read_bytes()))
+                           for r in audited)
+    save(report/"stability.json", shared)
+    return dict(shared_laws=shared["shared"], shared_observations=shared["opportunities"])
+
+
 def public(context, seal):
     directory = context.output/"captures"
     report = context.output/"checks"
@@ -194,10 +202,7 @@ def public(context, seal):
     audited = [r["receipts"] for r in rows if "receipts" in r]
     totals = aggregate(audited) if audited else None
     if totals is not None:
-        from scripts.v22_object_history import law_stability
-        shared = law_stability((r["game"], read(report/r["game"]/"receipts"/"law_history.json")) for r in audited)
-        save(report/"stability.json", shared)
-        totals.update(shared_laws=shared["shared"], shared_observations=shared["opportunities"])
+        totals.update(summarize_laws(report, audited))
     save(report/"receipts.json", dict(planned=planned, verified=totals,
                                      unverified=[r["game"] for r in rows if "receipts" not in r]))
     if not passed or len(audited) != len(rows):
