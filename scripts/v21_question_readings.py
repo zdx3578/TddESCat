@@ -11,7 +11,8 @@ def unbound_base_reason(reason):
     # These are failed qualifications of distinct candidate mechanisms.
     # They may coexist on a single unbound action. The offer, command,
     # lack of queries and lack of control are checked separately.
-    missing = {"incomplete_effect_binding", "competing_measurement_successors", "unresolved_condition"}
+    missing = {"incomplete_effect_binding", "competing_measurement_successors", "unresolved_condition",
+               "unqualified_joint_effects"}
     return (parts == sorted(causes) and not causes.isdisjoint(missing)
             and causes <= missing | {"learned_condition_unknown", "entry_colors_out_of_scope"})
 
@@ -201,7 +202,7 @@ def _unbound_offer(contract, decision, event, prediction):
     subject = contract["subject"]
     reason = contract["reason"]
     if (contract["source"] != "relation" or not isinstance(subject, list)
-            or len(subject) != 5 or subject[2] != [] or not subject[3]
+            or len(subject) != 5 or subject[2] != [] or (not subject[3] and reason != "revise_failed_trace")
             or contract.get("model") is not None or set(contract) != {
                 "source", "reason", "subject", "action", "question", "before_ref", "queries", "model"}):
         return None
@@ -211,6 +212,10 @@ def _unbound_offer(contract, decision, event, prediction):
     # requests a comparison of still unverified roles.
     fields = []
     obligation = subject[4]
+    if reason == "revise_failed_trace":
+        if not isinstance(obligation, dict) or "first" not in obligation:
+            raise ValueError("Missing original command of the failed trace")
+        fields.append(["first", obligation["first"]])
     if reason == "test_concrete_effect" and obligation is not None:
         if (action["id"] == 6 or not isinstance(obligation, dict)
                 or set(obligation) != {"comparison", "producers"}
@@ -236,17 +241,45 @@ def _unbound_offer(contract, decision, event, prediction):
     return key
 
 
-def pending_observed_relation(contract, decision, event, prediction, prior, receipt, check_at):
+def _own_transitions(contract, task, prediction, event, endpoints):
+    """The selected task owns its full port set, even when it has no competing model."""
+    subject = contract["subject"]
+    if (task["action"] != event["action"] or task.get("obligation") != subject[4]
+            or subject[3] != sorted({r["producer"] for r in task["contracts"]})
+            or not set(task["reads"]) <= set(prediction["event_reads"])):
+        raise ValueError("Relation task changed the paid command, producer or obligations")
+    ports = {}
+    for t in task["transitions"]:
+        for q in t["query_refs"]:
+            ref = q["query_ref"]
+            if ref in ports or q["before_ref"] != event["before_ref"]:
+                raise ValueError("Duplicate or stale transition port")
+            ports[ref] = (t["key"], t["version"], q["window"], q["phase"], q["context"])
+    if not ports or contract["queries"] != sorted(ports):
+        raise ValueError("Relation did not freeze all its transition ports")
+    for ref, binding in ports.items():
+        port = endpoints.get(ref)
+        if port is None:
+            return False
+        if binding != tuple(port[k] for k in ("key", "version", "window", "phase", "context")):
+            raise ValueError("Relation borrowed a different transition measurement")
+    return True
+
+
+def pending_observed_relation(contract, decision, event, prediction, prior, receipt, check_at, endpoints=None):
     """An older producer can motivate a replay. It cannot settle the current question."""
     from tests.bench.v14_computation_process import response_context
 
-    if (contract["reason"] != "establish_observed_relation" or contract["queries"] != []
+    if (contract["reason"] != "establish_observed_relation"
             or receipt is None or check_at is None or decision.get("coverage_predecessor_version") != 1):
         return None
     key = _unbound_offer(contract, decision, event, prediction)
     task = decision.get("public_relation_task") or {}
-    if (key is None or task.get("intent") == contract["reason"]
+    selected = task.get("intent") == contract["reason"]
+    if (key is None or selected != bool(contract["queries"])
             or any(p.get("question") == key for p in decision["adopted_proofs"])):
+        return None
+    if selected and not _own_transitions(contract, task, prediction, event, endpoints or {}):
         return None
     _, command, _, producers, obligation = contract["subject"]
     if not isinstance(obligation, dict) or set(obligation) != {"prior", "route"}:
@@ -274,7 +307,80 @@ def pending_observed_relation(contract, decision, event, prediction, prior, rece
     if (feedback["event"] != source or feedback["before"] != before or feedback["context"] != context
             or (feedback["producer"] or {}).get("key") not in producers):
         raise ValueError("Observed relation lacks its original producer")
-    return "pending", "needs_observation"
+    return "pending", "requires_further_evidence" if selected else "needs_observation"
+
+
+def pending_revision(contract, decision, event, prediction, prior, receipt, check_at, endpoints):
+    """A failed attempt motivates a new question. It supplies no causal answer."""
+    from tests.bench.v14_computation_process import response_context
+
+    task = decision.get("public_relation_task") or {}
+    if (contract["reason"] != "revise_failed_trace" or receipt is None or check_at is None
+            or not contract["queries"] or task.get("intent") != contract["reason"]
+            or decision.get("coverage_predecessor_version") != 1):
+        return None
+    key = _unbound_offer(contract, decision, event, prediction)
+    if (key is None or any(p.get("question") == key for p in decision["adopted_proofs"])
+            or not _own_transitions(contract, task, prediction, event, endpoints)):
+        return None
+    obligation = task["obligation"]
+    if (set(obligation) != {"event", "initial", "first", "level", "attempt", "attribution", "role",
+                            "prefix", "experiment_path", "cursor"} or obligation["attribution"] != "unresolved"
+            or any(type(obligation[k]) is not int for k in ("level", "attempt", "cursor"))
+            or type(obligation["first"]) is not list or any(type(k) is not int for k in obligation["first"])
+            or obligation["prefix"] != [] or obligation["experiment_path"] != [] or obligation["cursor"] != 1):
+        return None
+    end = obligation["event"]
+    if end not in task["reads"] or end == event["event_id"]:
+        raise ValueError("Revision did not read the previous failure")
+    last, lost = receipt(end)
+    restart, current = receipt(event["before_ref"])
+    if (last["event_id"] != end or lost["state"] != "GAME_OVER"
+            or restart["event_id"] != event["before_ref"] or current != prior
+            or restart["before_ref"] != end or restart["action"] != {"id": 0}
+            or not last["sequence"]+1 == restart["sequence"] == event["sequence"]-1
+            or prior["state"] != "NOT_FINISHED" or prior.get("full_reset") is not False
+            or any(lost[k] != prior[k] for k in ("game_id", "guid", "levels_completed"))):
+        return None
+    feedback = check_at(end)["public_relation_feedback"]
+    failure = feedback["failure"]
+    if (feedback["event"] != end or feedback["before"] != last["before_ref"] or not failure
+            or failure["attribution"] != "unresolved" or feedback["attempt"] != obligation["attempt"]
+            or type(failure["history"]) is not list or not failure["history"] or failure["history"][-1] != end):
+        raise ValueError("Failure identity, attempt or history changed")
+    # Walk the public predecessor chain, since the same level can be opened
+    # repeatedly with the same screen and command.
+    ref = end
+    start = None
+    for source in reversed(failure["history"]):
+        if source != ref:
+            raise ValueError("Non-contiguous failure history")
+        step, after = receipt(source)
+        ref = step["before_ref"]
+        earlier, before = receipt(ref)
+        if (step["event_id"] != source or earlier["event_id"] != ref or step["action"]["id"] == 0
+                or not step["sequence"] == earlier["sequence"]+1 or before["state"] != "NOT_FINISHED"
+                or any(before[k] != after[k] or before[k] != prior[k] for k in ("game_id", "guid"))):
+            raise ValueError("Failure history crossed a different session or attempt")
+        if before["levels_completed"] != prior["levels_completed"]:
+            break
+        start = step, before
+    if start is None or (earlier["action"]["id"] != 0 and before["levels_completed"] == prior["levels_completed"]):
+        return None
+    step, before = start
+    context = response_context(before)
+    first = step["action"]
+    first_feedback = check_at(step["event_id"])["public_relation_feedback"]
+    now = response_context(prior)
+    if (first_feedback["event"] != step["event_id"] or first_feedback["before"] != step["before_ref"]
+            or first_feedback["attempt"] != obligation["attempt"] or first_feedback["context"] != context
+            or (first_feedback.get("binding") or {}).get("appearance") != obligation["role"]
+            or obligation["first"] != [first["id"], first.get("x", -1), first.get("y", -1)]
+            or context != obligation["initial"] or obligation["level"] != prior["levels_completed"]
+            or decision["context_coverage"]["context"] != now
+            or (now == context and contract["subject"][1] == obligation["first"])):
+        raise ValueError("Revision changed its first action or starting context")
+    return "pending", "requires_further_evidence"
 
 
 def pending_concrete_effect(contract, decision, event, prediction, endpoints):

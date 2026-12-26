@@ -33,7 +33,8 @@ class UnboundQuestions(unittest.TestCase):
                                          receipt=lambda ref: (dict(sequence=1 if ref == "a" else 2), {}))
 
     def test_pending_is_distinct_from_support(self):
-        for reason in ("click_role_unproved", "incomplete_effect_binding", "approach_untried_region_relation"):
+        for reason in ("click_role_unproved", "incomplete_effect_binding", "approach_untried_region_relation",
+                       "unqualified_joint_effects", "incomplete_effect_binding,unqualified_joint_effects"):
             packet = self.case(reason)
             self.assertEqual(self.audit(packet), {"q": ("pending", "needs_observation")})
             damaged = deepcopy(packet)
@@ -377,3 +378,37 @@ class PendingObservedRelation(unittest.TestCase):
             else:
                 args[0]["public_relation_task"]["intent"] = "establish_observed_relation"
             self.assertEqual(checked_question_outcomes(*args, **opts), {})
+
+    def test_selected_observation_recovers_each_endpoint_but_no_control_credit(self):
+        for defect in ("", "version", "contract", "producer", "reads", "source", "status", "absent"):
+            with self.subTest(defect=defect):
+                key, args, opts, *_ = self.fixture()
+                d, c = args[:2]
+                contract = d["question_contracts"][0]
+                row = c["question_settlement"]["questions"][0]
+                contract["queries"].append("endpoint")
+                row["reason"] = "requires_further_evidence"
+                port = dict(query_ref="endpoint", before_ref="b", window="final", phase=-1, context="s")
+                task = d["public_relation_task"]
+                task.update(intent=contract["reason"], obligation=contract["subject"][4],
+                            contracts=[dict(producer="a"*64)], reads=["old", "original"],
+                            transitions=[dict(key="test", version="v", query_refs=[port])])
+                args[5][0].update(key="test", version="v", window="final", phase=-1, context="s")
+                if defect == "absent":
+                    args[5].clear()
+                    self.assertEqual(checked_question_outcomes(*args, **opts), {})
+                elif defect:
+                    obj, name, value = {
+                        "version": (args[5][0], "version", "other"),
+                        "contract": (port, "query_ref", "other"),
+                        "producer": (task, "contracts", []),
+                        "source": (port, "before_ref", "other"),
+                        "reads": (task, "reads", ["absent"]),
+                        "status": (row, "status", "resolved"),
+                    }[defect]
+                    obj[name] = value
+                    with self.assertRaises(ValueError):
+                        checked_question_outcomes(*args, **opts)
+                else:
+                    self.assertEqual(checked_question_outcomes(*args, **opts),
+                                     {key: ("pending", "requires_further_evidence")})

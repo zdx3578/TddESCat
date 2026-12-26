@@ -8303,7 +8303,12 @@ def checked_question_outcomes(decision, check, event, prior, response, endpoint_
               and prediction is not None and "public_query" not in c and "scientific_question" not in c):
             from scripts.v21_question_readings import pending_observed_relation
 
-            expected = pending_observed_relation(c, decision, event, prediction, prior, receipt, check_at)
+            expected = pending_observed_relation(c, decision, event, prediction, prior, receipt, check_at, endpoints)
+        elif (source == "relation" and c["reason"] == "revise_failed_trace" and legal
+              and prediction is not None and "public_query" not in c and "scientific_question" not in c):
+            from scripts.v21_question_readings import pending_revision
+
+            expected = pending_revision(c, decision, event, prediction, prior, receipt, check_at, endpoints)
         elif source == "relation" and c["reason"] == "probe_blocked_query":
             expected = query_answers[c["question"]]
         elif source == "relation" and c["reason"] == "test_joint_role_method":

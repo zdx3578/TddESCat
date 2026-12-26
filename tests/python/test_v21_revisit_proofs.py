@@ -74,6 +74,34 @@ class InterruptedRevisit(unittest.TestCase):
             with self.assertRaises(ValueError):
                 self.proof()
 
+    def test_terminal_then_same_session_restart_is_only_a_gap(self):
+        for defect in ("", "session", "foreign", "full", "level", "shape", "reset", "preceding", "win"):
+            with self.subTest(defect=defect):
+                self.setUp()
+                end = self.history["gap"][1]
+                end.update(state="GAME_OVER")
+                reset = dict(event_id="reset", before_ref="gap", action={"id": 0})
+                opened = dict(state(5), full_reset=False)
+                self.history["reset"] = (reset, opened)
+                self.event["before_ref"] = self.question["before_ref"] = "reset"
+                self.decision["repeat_confirmation"]["before_ref"] = "reset"
+                self.repeat["followups"][0]["before_ref"] = "reset"
+                if defect:
+                    obj, key, value = {
+                        "session": (opened, "guid", "unrelated"),
+                        "foreign": (end, "game_id", "other"),
+                        "full": (opened, "full_reset", True),
+                        "level": (end, "levels_completed", 1),
+                        "shape": (end, "frame", [[[2]]]),
+                        "reset": (reset, "action", {"id": 7}),
+                        "preceding": (end, "state", "NOT_FINISHED"),
+                        "win": (end, "state", "WIN"),
+                    }[defect]
+                    obj[key] = value
+                    self.assertIsNone(self.proof())
+                else:
+                    self.assertEqual(self.proof(), ("pending", "needs_observation"))
+
 
 class MissingPigment(unittest.TestCase):
     def setUp(self):
