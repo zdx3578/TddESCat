@@ -23,6 +23,7 @@ from scripts.v21_capture_identity import (COMMON_AGENT, COMMON_PROFILE, SUITE, a
                                           capture_identity, file_digest, runtime_template, verifier_identity)
 from scripts.v21_collect import collect_one, plan, save
 from scripts.v21_public25 import batch
+from scripts.v22_window_archive import FORMAT as WINDOW_STORAGE
 from scripts.v22_regression import Checks
 from scripts.v22_receipts import aggregate, inspect
 from tddesc_tools.public_run import implementation_identity
@@ -145,7 +146,7 @@ class Context:
             require(data["backend"] == launch["native_action_category"], "CAP changed between checks")
             require(launch["launch_build"]["source_sha256"] == source_sha256 and commit == launch["commit"],
                     "Launch differs from verified implementation")
-            launch.update(profile=data["profile"], budget=self.config["stages"][self.stage],
+            launch.update(profile=data["profile"], budget=self.config["stages"][self.stage], window_storage=WINDOW_STORAGE,
                           budget_source=str(self.profile.relative_to(ROOT))+"#stages."+self.stage)
             data["launch"] = launch
         return data
@@ -202,7 +203,7 @@ def public(context, seal):
     return dict(summary="checks/batch/summary.json", games=len(rows), planned_actions=planned,
                 actual=original["charged_actions"], selected=totals["actions"], wins=original["wins"],
                 full_horizon=original["charged_actions"] == planned, opportunities=totals["plans"],
-                comparison="checks/receipts.json")
+                comparison="checks/receipts.json", window_archives=original["window_archives"])
 
 
 def run(args):

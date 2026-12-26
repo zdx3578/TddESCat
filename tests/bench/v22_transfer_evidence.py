@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 
 from scripts.v14_public_prefix import ordered_event_paths, public_blob, read_public_file
+from scripts import v22_window_archive as windows
 from tests.bench.v22_transfer_audit import digest, require
 from tests.bench.v22_transfer_receipts import signed
 
@@ -72,6 +73,9 @@ def collection(folder, source, status, target):
             and selected+earlier == batch["charged_actions"] == report["actual"] <= planned
             and report["full_horizon"] is (report["actual"] == planned)
             and wins == report["wins"] == batch["wins"], "broken long collection identity")
+    if windows.report_name(seal) == windows.ARCHIVE:
+        require(batch["window_archives"] == report["window_archives"] == windows.summary(rows),
+                "changed public300 window summary")
     origins = {recorded_root(r) for r in rows}
     require(len(origins) == 1, "mixed public300 capture roots")
     return rows
@@ -139,7 +143,9 @@ def recorded_case(folder, seal, status, *, arm=None, after=0, before=None):
                               "--recheck-context", "--recheck-categories", "--recheck-discovery"],
     }
     for stage in ("windows", "action-categories"):
-        options[stage] = ["--public", status["public"], "--output", str(prior/"checks"/game/(stage+".json"))]
+        name = windows.report_name(seal) if stage == "windows" else stage+".json"
+        extra = ["--seal-windows"] if name == windows.ARCHIVE else []
+        options[stage] = ["--public", status["public"], *extra, "--output", str(prior/"checks"/game/name)]
     require(status["budget"] == seal["budget"] and status["commit"] == seal["commit"]
             and status["status"] == "audited" and set(status["stages"]) == set(options)
             and original["completed"] is True and original["origin"]["status"] == "verified_bounded_launch",

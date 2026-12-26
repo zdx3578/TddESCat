@@ -15392,6 +15392,7 @@ def main():
     windows = sub.add_parser("windows", help="Independently audit groups of five confirmed ordinary actions")
     windows.add_argument("--public", required=True, type=Path)
     windows.add_argument("--output", type=Path, help="Stream the report atomically as JSON, or gzip with a .gz suffix")
+    windows.add_argument("--seal-windows", action="store_true", help="Seal the full JSON and gzip byte streams")
     windows.add_argument("--v19-summary", action="store_true",
                          help="Publish only audited V19 actions, classes, experiment outcomes and method totals")
     windows.add_argument("--audit-dir", type=Path, help="Record independent findings for Codex")
@@ -15494,6 +15495,8 @@ def main():
 
         if args.output is not None and args.output.resolve().is_relative_to(args.public.resolve()):
             parser.error("Window output must be outside the original public evidence directory")
+        if args.seal_windows and (args.v19_summary or args.output is None or args.output.name != "windows.json.gz"):
+            parser.error("--seal-windows requires a full windows.json.gz report")
         result = public_action_window_report(args.public, audit_game,
                                              summary=args.v19_summary and args.audit_dir is None)
         output = result
@@ -15506,7 +15509,11 @@ def main():
             for block in diagnostic_chunks(output):
                 sys.stdout.write(block.decode("utf-8"))
         else:
-            publish_diagnostic(args.output, diagnostic_chunks(output))
+            if args.seal_windows:
+                from scripts.v22_window_archive import publish
+                publish(args.output, diagnostic_chunks(output), publish_diagnostic)
+            else:
+                publish_diagnostic(args.output, diagnostic_chunks(output))
             print(public_window_summary(result))
         return 0
     if args.operation == "codex-feedback":

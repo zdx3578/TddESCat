@@ -71,3 +71,106 @@ class WindowStorageTests(unittest.TestCase):
                 publish_diagnostic(output, interrupted())
             self.assertEqual(output.read_bytes(), expected)
             self.assertEqual(set(root.iterdir()), {output, archive})
+
+    def test_v22_sealed_stream_and_replay(self):
+        from hashlib import sha256
+        from scripts.v21_collect import arguments, save
+        from scripts import v22_window_archive as windows
+
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            launch = dict(window_storage=windows.FORMAT)
+            cmd = arguments("windows", "g", root, root, public=root/"public", seal=launch)
+            self.assertEqual(cmd[-3:], ["--seal-windows", "--output", str(root/windows.ARCHIVE)])
+            other = arguments("action-categories", "g", root, root, public=root/"public", seal=launch)
+            self.assertEqual(other[-2:], ["--output", str(root/"action-categories.json")])
+            self.assertNotIn("--v19-summary", cmd)
+            save(root/"windows.command.json", dict(argv=cmd, returncode=0))
+            data = dict(作用="历史", windows=[{"value": "保留全部参数和原始次序"}]*50000)
+            original = (json.dumps(data, indent=2, ensure_ascii=False)+"\n").encode()
+            archive = root/windows.ARCHIVE
+            proof = windows.publish(archive, diagnostic_chunks(data), publish_diagnostic)
+            self.assertEqual((proof["json_bytes"], proof["json_sha256"]), (len(original), sha256(original).hexdigest()))
+            self.assertGreater(proof["json_bytes"], windows.CHUNK)
+            self.assertFalse((root/windows.PLAIN).exists())
+            self.assertEqual(windows.verify(root, launch), proof)
+            row = dict(game="g", window_archive=proof)
+            second = dict(row, game="h")
+            totals = windows.summary([row, second])
+            self.assertEqual(totals, windows.summary([second, row]))
+            self.assertEqual(totals["json_bytes"], 2*len(original))
+            self.assertEqual(totals["bytes"], 2*archive.stat().st_size)
+            with self.assertRaises(ValueError):
+                windows.summary([row, row])
+            restored = root/"restored.json"
+            self.assertEqual(windows.restore(root, launch, row, restored), proof)
+            self.assertEqual(restored.read_bytes(), original)
+            with self.assertRaises(FileExistsError):
+                windows.restore(root, launch, row, restored)
+            self.assertEqual(restored.read_bytes(), original)
+            self.assertFalse(list(root.glob(".windows-*")))
+            for changed in ({}, dict(window_storage="unknown")):
+                with self.assertRaises(ValueError):
+                    windows.verify(root, changed, row)
+            for bad in ({}, dict(proof, bytes=1), dict(proof, json_sha256="other")):
+                with self.assertRaises(ValueError):
+                    windows.verify(root, launch, dict(row, window_archive=bad))
+            save(root/"windows.command.json", dict(argv=cmd, returncode=1))
+            with self.assertRaises(ValueError):
+                windows.verify(root, launch, row)
+
+    def test_corruption_cannot_publish_a_replay(self):
+        from hashlib import sha256
+        from scripts.v21_collect import arguments, save
+        from scripts import v22_window_archive as windows
+
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            launch = dict(window_storage=windows.FORMAT)
+            cmd = arguments("windows", "g", root, root, public=root/"public", seal=launch)
+            save(root/"windows.command.json", dict(argv=cmd, returncode=0))
+            target = root/"replayed.json"
+            archive = root/windows.ARCHIVE
+            proof = windows.publish(archive, diagnostic_chunks(dict(groups=["a"]*4096)), publish_diagnostic)
+            original = archive.read_bytes()
+            for data in (original[:-2], original[:-8]+bytes(8), original+b"\0", gzip.compress(b"{}\n")):
+                archive.write_bytes(data)
+                with self.assertRaises(ValueError):
+                    windows.restore(root, launch, dict(window_archive=proof), target)
+                self.assertFalse(target.exists())
+            # Recompute the outer digest so CRC, truncation and the inner hash
+            # each have to be checked independently of the transport checksum.
+            for data in (original[:-2], original[:-8]+bytes(8), gzip.compress(b"{}\n")):
+                archive.write_bytes(data)
+                forged = dict(proof, bytes=len(data), sha256=sha256(data).hexdigest())
+                save(root/windows.METADATA, forged)
+                with self.assertRaises((ValueError, OSError, EOFError)):
+                    windows.restore(root, launch, dict(window_archive=forged), target)
+                self.assertFalse(target.exists())
+                self.assertFalse(list(root.glob(".windows-*")))
+            archive.write_bytes(original)
+            save(root/windows.METADATA, proof)
+            (root/windows.PLAIN).write_text("{}")
+            with self.assertRaises(ValueError):
+                windows.verify(root, launch)
+            (root/windows.PLAIN).unlink()
+            archive.rename(root/"foreign")
+            archive.symlink_to(root/"foreign")
+            with self.assertRaises(OSError):
+                windows.verify(root, launch)
+
+    def test_legacy_windows_are_preserved(self):
+        from scripts.v21_collect import arguments, save
+        from scripts import v22_window_archive as windows
+
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            cmd = arguments("windows", "g", root, root, public=root/"public")
+            self.assertEqual(cmd[-2:], ["--output", str(root/windows.PLAIN)])
+            save(root/"windows.command.json", dict(argv=cmd, returncode=0))
+            original = root/windows.PLAIN
+            save(original, dict(record="旧版逐字节保留"))
+            self.assertIsNone(windows.restore(root, {}, {}, root/"copy"))
+            self.assertEqual((root/"copy").read_bytes(), original.read_bytes())
+            with self.assertRaises(ValueError):
+                windows.verify(root, dict(window_storage=windows.FORMAT))
