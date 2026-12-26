@@ -1,7 +1,7 @@
 # One state per native session. Values identifying events, payloads and
 # qualifications are lossless positive integers on the wire; 0 is absent.
 # No command can become eligible due to a lost acknowledgement or restart.
-BindGlobal("ACTransactionWidths",[11,14,7,8,11,10,7,4,5,3,2,9,13,9,3,9,3,17,6,8]);
+BindGlobal("ACTransactionWidths",[11,14,7,8,11,10,7,4,5,3,2,9,13,9,3,9,3,17,6,8,9,14,7]);
 
 ACCommandShape := function(cmd)
     if cmd[1]=6 then return Minimum(cmd{[2,3]})>=0 and Maximum(cmd{[2,3]})<64; fi;
@@ -479,6 +479,83 @@ ACControlPreflight := function(rows)
     return [20,0];
 end;
 
+# Follow the original primary only. The first row describes the latest
+# receipt. Each previous request must be from the same root, with strictly
+# earlier sequence and the exact request identity recorded by its child.
+ACGoalPermission := function(rows)
+    local i,r,parent,revoked;
+    if Length(Set(rows,r->r[2]))<>Length(rows) or Length(Set(rows,r->r[3]))<>Length(rows) then
+        return [0,0,76];
+    fi;
+    revoked:=false;
+    for i in [1..Length(rows)] do
+        r:=rows[i];
+        if Minimum(r{[1..4]})<=0 or Minimum(r{[5..8]})<0 or
+           not r[9] in [0,1] or (r[5]=0 and r[6]<>0) then return [0,0,64]; fi;
+        if r[9]=1 then
+            if Length(rows)<>1 or Sum(r{[5..8]})<>0 then return [0,0,65]; fi;
+            return [21,2];
+        fi;
+        if r[5]<>r[6] then revoked:=true; fi;
+        if i=Length(rows) then
+            if r[7]<>0 or r[8]<>0 then return [0,0,66]; fi;
+        else
+            parent:=rows[i+1];
+            if r[1]<=parent[1] or r[7]<>parent[2] or r[8]<>parent[3] or
+               parent[4]<>r[4] or r[2]=parent[2] or r[3]=parent[3] then return [0,0,67]; fi;
+        fi;
+    od;
+    if revoked then return [21,1]; fi;
+    return [21,0];
+end;
+
+# A different question paying the same command did not serve this goal.
+ACGoalOffer := function(rows)
+    local r,offered,selected,eligible;
+    if Length(rows)<>1 then return [0,0,68]; fi;
+    r:=rows[1];
+    if not r[1] in [0..2] or not ForAll(r{[2,3,6,10]},x->x in [0,1]) or
+       Minimum(r{[4,8,9]})<0 or Minimum(r{[5,7,11,12,13,14]})<=0 or
+       r[11]<>r[12] or r[7]<>r[13] or r[14]=r[12] then return [0,0,69]; fi;
+    offered:=r[4]>0;
+    if (offered and (r[9]=0 or r[9]<>r[8] or r[1]<>1 or r[10]=1)) or
+       (not offered and Sum(r{[2,3,9]})<>0) then return [0,0,70]; fi;
+    eligible:=offered and r[2]=1 and r[3]=1;
+    selected:=r[4]=r[5];
+    if selected and (not eligible or r[6]=0 or r[7]<>r[8]) then return [0,0,71]; fi;
+    if r[1]=2 or r[10]=1 then return [22,1]; fi;
+    if not eligible then return [22,2]; fi;
+    if selected then return [22,3]; fi;
+    return [22,4];
+end;
+
+# Phase 1 opens an obligation only on the selected, supported and
+# available successor. Phase 2 reads its subsequent payment. Status
+# codes are 0 unknown, 1 supported, 2 refuted.
+ACGoalOutcome := function(rows)
+    local r;
+    if Length(rows)<>1 then return [0,0,72]; fi;
+    r:=rows[1];
+    if not r[1] in [1,2] or not r[2] in [0,1] or not r[7] in [0,1] or
+       not ForAll(r{[3..6]},x->x in [0..2]) then return [0,0,73]; fi;
+    if r[1]=1 then
+        if r[4]>1 or Sum(r{[5..7]})<>0 then return [0,0,74]; fi;
+        if r[2]=0 then return [23,1,1]; fi;
+        if r[3]=2 then return [23,1,2]; fi;
+        if r[3]=0 or r[4]=0 then return [23,1,3]; fi;
+        return [23,1,4];
+    fi;
+    if r[2]=1 then
+        if r[4]=0 then return [23,2,1]; fi;
+        if r[3]=1 and r[4]<>1 then return [0,0,75]; fi;
+    fi;
+    if r[7]=1 then return [23,2,2]; fi;
+    if 2 in r{[3,5,6]} then return [23,2,3]; fi;
+    if 0 in r{[3,5,6]} then return [23,2,1]; fi;
+    if r[2]=1 then return [23,2,4]; fi;
+    return [23,2,5];
+end;
+
 ACTransaction := function(state,mode,rows)
     local t,r,k,i,bad,choice,rights,record;
     if IsEmpty(rows) or not mode in [1..Length(ACTransactionWidths)] or
@@ -497,6 +574,9 @@ ACTransaction := function(state,mode,rows)
     if mode=18 then return ACRepeatAuthorization(rows); fi;
     if mode=19 then return ACRepeatRecovery(rows); fi;
     if mode=20 then return ACControlPreflight(rows); fi;
+    if mode=21 then return ACGoalPermission(rows); fi;
+    if mode=22 then return ACGoalOffer(rows); fi;
+    if mode=23 then return ACGoalOutcome(rows); fi;
     # Restart is only legal once in a fresh worker. The transport has
     # already validated all raw receipts against the public environment.
     if mode=1 then

@@ -175,6 +175,10 @@ using TddESCat, Test
     isolated=deepcopy(k)
     T.invalidate_dependents!(isolated.dependencies,[grant.id])
     @test !T.current_goal_permission(isolated.dependencies,"tail")
+    @test T.blocked_goal_reason(isolated.dependencies,"tail")=="goal_permission_withdrawn"
+    @test isnothing(T.blocked_goal_reason(k.dependencies,"tail"))
+    resumed=T.unpack_cognition(T.parse_json(T.JSON.json(T.pack_cognition(isolated.dependencies))))
+    @test T.blocked_goal_reason(resumed,"tail")=="goal_permission_withdrawn"
     final=payment(k,:supported;link=endpoint_link,e=step("more","tail",9,click))
     @test only(final.result.payment.resolutions).event=="head"
     @test all(x->x.event=="more" && x.outcome==:supported,final.result.facts)

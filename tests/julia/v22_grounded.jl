@@ -235,7 +235,8 @@ end
         @test qualification_changes(true)==observed
         @test scoped_sources(true)==supported
         check_reads()
-        for file in ("v21_order_invalidation.jl","v21_dependency_reproof.jl","v21_control_service.jl","v21_control.jl")
+        for file in ("v21_order_invalidation.jl","v21_dependency_reproof.jl","v21_control_service.jl","v21_control.jl",
+                     "v21_control_components.jl","v21_goal_settlements.jl")
             Base.include(Module(),joinpath(@__DIR__,file))
         end
     end

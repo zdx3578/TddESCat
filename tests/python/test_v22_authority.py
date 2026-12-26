@@ -346,6 +346,59 @@ class Authority(unittest.TestCase):
             for i in range(8):
                 self.assertEqual(self.ask(20, changed(row, i, 0 if i == 0 else 2 if i <= width else 1))[0], 0)
 
+    def test_goal_lineage(self):
+        child = [8, HUGE, 22, 101, 0, 0, 10, 21, 0]
+        parent = [7, 10, 21, 101, 54, 54, 0, 0, 0]
+        self.assertEqual(self.ask(21, child, parent), [21, 0])
+        for grant in (0, 55):
+            self.assertEqual(self.ask(21, child, changed(parent, 5, grant)), [21, 1])
+        boundary = [8, HUGE, 22, 101, 0, 0, 0, 0, 1]
+        self.assertEqual(self.ask(21, boundary), [21, 2])
+        self.assertEqual(self.ask(21, child)[0], 0)
+        self.assertEqual(self.ask(21, boundary, parent)[0], 0)
+        for i, value in enumerate((8, HUGE, 22, 9, 0, -1, 9, 10, 1)):
+            self.assertEqual(self.ask(21, child, changed(parent, i, value))[0], 0)
+
+    def test_goal_offer_and_payment(self):
+        for ready, voting, same, owner, command in product(range(2), repeat=5):
+            action = 5 if command else 6
+            row = [1, ready, voting, 22, 22 if same else 23, owner, action, 5, 5, 0, 77, 77, action, 78]
+            result = self.ask(22, row)
+            if same and not (ready and voting and owner and command):
+                self.assertEqual(result[0], 0)
+            else:
+                expected = 2 if not (ready and voting) else 3 if same else 4
+                self.assertEqual(result, [22, expected])
+        for status, withdrawn in product(range(3), range(2)):
+            outcome = 1 if status == 2 or withdrawn else 2
+            self.assertEqual(self.ask(22, [status, 0, 0, 0, 6, 1, 101, 101, 0, withdrawn,
+                                          77, 77, 101, 78]), [22, outcome])
+        for i, value in enumerate((2, 0, 0, 0, 0, 0, 7, 7, 7, 1, 78, 78, 7, 77)):
+            self.assertEqual(self.ask(22, changed(row, i, value))[0], 0)
+        for chosen, status, available in product(range(2), range(3), range(2)):
+            outcome = 1 if not chosen else 2 if status == 2 else 4 if status and available else 3
+            self.assertEqual(self.ask(23, [1, chosen, status, available, 0, 0, 0]), [23, 1, outcome])
+        for final, conflict in product(range(2), repeat=2):
+            for status, progress, binding, joint in product(range(3), repeat=4):
+                answer = self.ask(23, [2, final, status, progress, binding, joint, conflict])
+                evidence = (status, binding, joint)
+                if final and progress == 0:
+                    outcome = 1
+                elif final and progress == 2 and status == 1:
+                    self.assertEqual(answer[0], 0)
+                    continue
+                elif conflict:
+                    outcome = 2
+                elif 2 in evidence:
+                    outcome = 3
+                elif not all(evidence):
+                    outcome = 1
+                else:
+                    outcome = 4 if final else 5
+                self.assertEqual(answer, [23, 2, outcome])
+        for bad in ([0, 0, 0, 0, 0, 0, 0], [1, 1, 1, 2, 0, 0, 0], [1, 1, 1, 1, 0, 0, 1]):
+            self.assertEqual(self.ask(23, bad)[0], 0)
+
     def test_early_withdrawals(self):
         stale = [3, 11, 8, 9, 0]
         good = [3, 11, 9, 9, 9]
