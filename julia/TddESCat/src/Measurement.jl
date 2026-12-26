@@ -460,18 +460,86 @@ function numeric_ports(index,count,slots)
     return Tuple(ports)
 end
 
+function compile_scalar_templates!(worker,units)
+    isempty(units) && return
+    input=IOBuffer()
+    println(input,"58 ",length(units))
+    println(input,join(units,' '))
+    raw=NativeActionCategory.exchange(worker,input,"integer_expressions",BigInt)
+    offset=0
+    entries=NativeActionCategory.ScalarTemplate[]
+    for u in units
+        syntax,mask,width=raw[offset+1:offset+3]
+        offset+=3
+        d=syntax+mask
+        min(syntax,mask)>=0 && d*(d+1)÷2+mask==u && -1<=width<=length(raw)-offset ||
+            error("Incorrect integer expression index")
+        ports=if width<0
+            nothing
+        else
+            positions=raw[offset+1:offset+Int(width)]
+            offset+=Int(width)
+            all(>=(0),positions) && (isempty(positions) || !iszero(last(positions))) ||
+                error("Noncanonical integer operand")
+            positions
+        end
+        push!(entries,(syntax,mask,ports))
+    end
+    offset==length(raw) || error("Trailing integer syntax")
+    for (unit,entry) in zip(units,entries)
+        worker.scalar_templates[unit]=entry
+    end
+end
+
+# A full diagonal contains 0:d exactly once. For a slice spanning several
+# diagonals we need at most two partial ranges and the largest full one.
+function prepare_scalar_slice!(worker,cursor,work)
+    x,s=scalar_children(cursor)
+    y,t=scalar_children(cursor+work-1)
+    a=x+s
+    b=y+t
+    ranges=if a==b
+        (s:t,)
+    elseif b==a+1 && t<s
+        (s:a,big(0):t)
+    else
+        (big(0):(t==b ? b : b-1),)
+    end
+    missing=BigInt[u for r in ranges for u in r if !haskey(worker.scalar_templates,u)]
+    compile_scalar_templates!(worker,missing)
+end
+
+function scalar_template(worker,unit,slots)
+    if isnothing(worker)
+        syntax,mask=scalar_children(unit)
+        return syntax,mask,numeric_ports(mask,input_occurrences(syntax),slots)
+    end
+    if !haskey(worker.scalar_templates,unit)
+        compile_scalar_templates!(worker,BigInt[unit])
+    end
+    syntax,mask,positions=worker.scalar_templates[unit]
+    ports=if isnothing(positions) || any(p->p>length(slots),positions)
+        nothing
+    else
+        Tuple(iszero(p) ? "" : slots[Int(p)] for p in positions)
+    end
+    syntax,mask,ports
+end
+
 function advance_numeric!(f,work;source=nothing)
     batch=NUMERIC_GUARD_COVER[] && work>1 ? numeric_partition_batch() : nothing
     seeds=work>1 ? NumericSeedBatch() : nothing
     work >= 0 || throw(ArgumentError("Invalid numeric construction work"))
+    worker=NativeActionCategory.CHANNEL[]
+    isnothing(worker) && !isnothing(LIVE_AUTHORITY[]) && error("Missing native integer grammar")
+    !isnothing(worker) && work>1 && prepare_scalar_slice!(worker,f.cursor,work)
     for _ in 1:work
         # Enumerate terms, guard conjunctions and original row checks in
         # parallel lanes. The diagonal revisits every finite tuple indefinitely,
         # including slots and literals first discovered after a previous visit.
         f.cursor += 1
         _,unit = scalar_children(f.cursor-1)
-        syntax,bindings = scalar_children(unit)
-        ports = numeric_ports(bindings,input_occurrences(syntax),f.slots)
+        syntax,mask,ports = scalar_template(worker,unit,f.slots)
         if !isnothing(ports)
             code=isempty(ports) ? count_program_code(f,syntax,seeds) : syntax
             remember_term!(f,ScalarProgram(code,ports))
@@ -483,7 +551,7 @@ function advance_numeric!(f,work;source=nothing)
         remember_term!(f,next_term)
         NUMERIC_RELEVANCE[] && seed_uniform_history!(f,next_term,source,batch,seeds)
         f.grammar_cursor += 1
-        term_index,mask = scalar_children(unit)
+        term_index=syntax
         if term_index < length(f.terms) && ndigits(mask,base=2) <= length(f.literals)
             guard = NUMERIC_RELEVANCE[] ? positive_numeric_guard(f.literals,mask) :
                 Tuple(f.literals[i] for i in 1:ndigits(mask,base=2) if isodd(mask>>(i-1)))
