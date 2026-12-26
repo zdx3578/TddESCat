@@ -43,7 +43,17 @@ Base.@kwdef mutable struct CommonHistory
     previous::Union{Nothing,PublicImage}=nothing
     # Derived only. A fresh changelog cannot inherit any prior binding.
     shared_scopes::Dict{Command,NamedTuple}=Dict()
+    # Only materialise decompositions asked for by a later use. Their
+    # lifetime is that of the evidence index, including invalidation.
+    diagrams::Dict{Tuple{Int,Int,Int},EffectDiagram}=Dict()
     last::NamedTuple=(;)
+end
+
+function member_diagram(history::CommonHistory,i,phase=0;work=1024)
+    get!(history.diagrams,(i,phase,work)) do
+        e=history.events[i]
+        factor_window(e.change,e.frame,phase;work).diagram
+    end
 end
 
 const Neighbors=((-1,0),(1,0),(0,-1),(0,1))

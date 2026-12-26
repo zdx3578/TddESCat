@@ -72,3 +72,32 @@ function compile_process_dimension(d::DimensionDefinition)
         throw(ArgumentError("different public reading contract"))
     (;graph,root)
 end
+
+"""Generalize the executable relations after checking both expansions."""
+function shared_effect(left,right)
+    function compile(row)
+        (;before,change,diagram,selection)=row
+        instance=AdjacentEffects.effect_program(diagram,selection)
+        isnothing(instance) && throw(ArgumentError("missing effect"))
+        parts=AdjacentEffects.factor_edits(diagram,before,change.endpoint;selection)
+        AdjacentEffects.effect_expansion(instance,before)==parts.common ||
+            error("compiled effect differs")
+        (;instance,parts...,event=change.event,command=change.command)
+    end
+    a=compile(left)
+    b=compile(right)
+    function generalize(x,y)
+        process_abstraction(x.program.graph,x.root,y.program.graph,y.root)
+    end
+    term=generalize(a.instance,b.instance)
+    (isnothing(term) || term.pattern isa Slot) && return nothing
+    # The same local-rule body reads its value from the source member.
+    # Use the compiled left body on the other side as an extra check.
+    graph=a.instance.program.graph
+    other=b.instance
+    graph.kinds==other.program.graph.kinds && graph.ops==other.program.graph.ops ||
+        return nothing
+    AdjacentEffects.effect_expansion(a.instance,right.before;bindings=other.bindings)==b.common ||
+        error("shared effect fails rebinding")
+    (;term,program=a.instance.program,left=a,right=b)
+end
