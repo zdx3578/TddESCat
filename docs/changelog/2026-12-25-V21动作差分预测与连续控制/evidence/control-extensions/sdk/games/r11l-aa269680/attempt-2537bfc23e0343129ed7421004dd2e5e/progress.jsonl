@@ -1,0 +1,10 @@
+{"command":[6,37,19],"kind":"start","roles":["current","origins","regional","challenge"],"session":1,"step":118,"time_ns":1798260643120787579}
+{"command":[6,37,19],"costs":{"interventions":1,"matched":119,"ordinary":118,"prefix_receipts":119,"resets":2,"sessions":1,"windows":198},"kind":"end","roles":["current","origins","regional","challenge"],"session":1,"status":"ok","step":118,"time_ns":1798260643318170775}
+{"command":[6,42,22],"kind":"start","roles":["current","origins","regional","challenge"],"session":2,"step":172,"time_ns":1798260643318297231}
+{"command":[6,42,22],"costs":{"interventions":1,"matched":174,"ordinary":172,"prefix_receipts":174,"resets":3,"sessions":1,"windows":293},"kind":"end","roles":["current","origins","regional","challenge"],"session":2,"status":"ok","step":172,"time_ns":1798260643426539031}
+{"command":[6,42,22],"kind":"start","roles":["current","origins","regional","challenge"],"session":3,"step":179,"time_ns":1798260643426682469}
+{"command":[6,42,22],"costs":{"interventions":1,"matched":181,"ordinary":179,"prefix_receipts":181,"resets":3,"sessions":1,"windows":300},"kind":"end","roles":["current","origins","regional","challenge"],"session":3,"status":"ok","step":179,"time_ns":1798260643541137934}
+{"command":[6,36,20],"kind":"start","roles":["current","origins","regional","challenge"],"session":4,"step":233,"time_ns":1798260643541321477}
+{"command":[6,36,20],"costs":{"interventions":1,"matched":236,"ordinary":233,"prefix_receipts":236,"resets":4,"sessions":1,"windows":395},"kind":"end","roles":["current","origins","regional","challenge"],"session":4,"status":"ok","step":233,"time_ns":1798260643707372135}
+{"command":[6,23,54],"kind":"start","roles":["current","origins","regional","challenge"],"session":5,"step":246,"time_ns":1798260643707584773}
+{"command":[6,23,54],"costs":{"interventions":1,"matched":250,"ordinary":246,"prefix_receipts":250,"resets":5,"sessions":1,"windows":421},"kind":"end","roles":["current","origins","regional","challenge"],"session":5,"status":"ok","step":246,"time_ns":1798260643875594854}

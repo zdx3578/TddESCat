@@ -1,0 +1,107 @@
+{
+  "audit-01": {
+    "elapsed": "0:54.19",
+    "exit_code": 0,
+    "rss_kib": 184404,
+    "system_seconds": 0.55,
+    "user_seconds": 53.63
+  },
+  "budget-01": {
+    "elapsed": "0:06.99",
+    "exit_code": 0,
+    "rss_kib": 64136,
+    "system_seconds": 0.1,
+    "user_seconds": 6.88
+  },
+  "direct-01": {
+    "elapsed": "5:55.16",
+    "exit_code": 0,
+    "rss_kib": 1669824,
+    "system_seconds": 23.6,
+    "user_seconds": 340.9
+  },
+  "dual-a": {
+    "elapsed": "2:13.24",
+    "exit_code": 0,
+    "rss_kib": 184460,
+    "system_seconds": 3.37,
+    "user_seconds": 130.07
+  },
+  "dual-a2": {
+    "elapsed": "3:07.96",
+    "exit_code": 0,
+    "rss_kib": 185060,
+    "system_seconds": 3.9,
+    "user_seconds": 184.28
+  },
+  "dual-p": {
+    "elapsed": "1:48.71",
+    "exit_code": 0,
+    "rss_kib": 184976,
+    "system_seconds": 2.52,
+    "user_seconds": 106.39
+  },
+  "freeze-01": {
+    "elapsed": "0:23.20",
+    "exit_code": 0,
+    "rss_kib": 142848,
+    "system_seconds": 0.61,
+    "user_seconds": 22.59
+  },
+  "freeze-02": {
+    "elapsed": "0:20.29",
+    "exit_code": 0,
+    "rss_kib": 142848,
+    "system_seconds": 0.48,
+    "user_seconds": 19.8
+  },
+  "points-01": {
+    "elapsed": "0:11.21",
+    "exit_code": 0,
+    "rss_kib": 30520,
+    "system_seconds": 0.04,
+    "user_seconds": 11.11
+  },
+  "reverse-01": {
+    "elapsed": "6:31.39",
+    "exit_code": 0,
+    "rss_kib": 1726092,
+    "system_seconds": 19.36,
+    "user_seconds": 382.06
+  },
+  "scope-01": {
+    "elapsed": "0:05.79",
+    "exit_code": 0,
+    "rss_kib": 39624,
+    "system_seconds": 0.06,
+    "user_seconds": 5.72
+  },
+  "sdk-01": {
+    "elapsed": "0:12.74",
+    "exit_code": 0,
+    "rss_kib": 158780,
+    "system_seconds": 0.46,
+    "user_seconds": 12.54
+  },
+  "tests-01": {
+    "elapsed": "0:17.82",
+    "exit_code": 0,
+    "rss_kib": 142848,
+    "system_seconds": 1.22,
+    "user_seconds": 16.59
+  },
+  "verified-01": {
+    "elapsed": "0:20.27",
+    "exit_code": 0,
+    "rss_kib": 55912,
+    "system_seconds": 0.09,
+    "user_seconds": 20.17
+  },
+  "verified-02": {
+    "elapsed": "0:25.30",
+    "exit_code": 0,
+    "rss_kib": 55660,
+    "system_seconds": 0.08,
+    "user_seconds": 25.22
+  }
+}
