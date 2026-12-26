@@ -16,6 +16,7 @@ struct QuotientRule
 end
 
 include("QuotientMembers.jl")
+include("ResponseIncidence.jl")
 
 mutable struct QuotientLearning
     worker::ActionKernel
@@ -25,8 +26,9 @@ mutable struct QuotientLearning
     predictions::Dict{Command,NamedTuple}
     counts::Dict{Symbol,Int}
     members::MemberQuotients
+    responses::ResponseIndex
 end
-QuotientLearning(worker)=QuotientLearning(worker,Dict(),Dict(),Dict(),Dict(),Dict(),MemberQuotients())
+QuotientLearning(worker)=QuotientLearning(worker,Dict(),Dict(),Dict(),Dict(),Dict(),MemberQuotients(),ResponseIndex())
 function count_quotient!(learning,name,amount=1)
     learning.counts[name]=get(learning.counts,name,0)+amount
 end
@@ -236,7 +238,7 @@ function quotient_forecast(memory,frame,command)
     end
 end
 
-function learn_quotient!(memory,change,frame)
+function learn_quotient!(memory,change,frame;menu=Int[],response_roots=String[],index_response=true)
     learning=memory.quotient
     isnothing(learning) && return
     if !isnothing(memory.previous)
@@ -267,6 +269,8 @@ function learn_quotient!(memory,change,frame)
         end
         learning.rules[scope]=rules
     end
+    index_response && register_response!(learning.worker,learning.responses,change,frame;
+        menu,dependencies=response_roots)
     learning.members.ports=effect_ports(change.endpoint)
     empty!(learning.predictions)
 end

@@ -623,3 +623,21 @@ function freeze_action_opportunities(obs,before_ref,action,arbitration,contracts
         phase_readers=[c.question for c in contracts if hasproperty(c,:action_object_read)],
         click_partition=isnothing(click) ? nothing : click.partition,isolated=id==7)
 end
+
+# The operational view is derived from this original receipt, not from
+# its most recent interpretation. The source may outlive a role revision.
+function response_source_roots(index,trial)
+    sample=trial.sample
+    id=action_object_owner(sample.event_id)
+    id in index.invalid && return nothing
+    owner=get(index.owners,id,nothing)
+    !isnothing(owner) && owner.origin.kind===:action_object ||
+        error("Missing settled action-object source for response")
+    source=owner.origin.source
+    source.event==sample.event_id && source.before==sample.before_id &&
+        action_key(source.action)==action_key(trial.action) &&
+        source.observed_at>source.pre_action_cutoff && owner.origin.unit==semantic_hash(source) ||
+        error("Mismatched action-object response provenance")
+    roots=String[id,source.before,source.event,source.before_response,source.response,source.decision]
+    isdisjoint(roots,index.invalid) ? roots : nothing
+end

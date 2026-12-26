@@ -36,26 +36,53 @@ end
 # Knowledge owns a separate trial vector for each public level and extent.
 # Retain independent trials in that domain across a discontinuity. Reconstruct
 # temporal edges only when the next public predecessor is an exact match.
-function refresh_adjacent!(memory,knowledge,before)
+function refresh_adjacent!(memory,knowledge,before;require_sources=false)
     NativeActionCategory.begin_dispatch!()
     invalid=knowledge.dependencies.invalid
     rows=memory.generated.sweeps.history
     trials=knowledge.trials
     lastrow=findlast(trial->trial.sample.event_id==before,trials)
+    nextrow=isnothing(lastrow) ? findfirst(t->t.sample.before_id==before,trials) : nothing
+    cutoff=something(lastrow,isnothing(nextrow) ? lastindex(trials) : nextrow-1)
     eligible=PublicTrial[]
-    for i in firstindex(trials):something(lastrow,lastindex(trials))
+    for i in firstindex(trials):cutoff
         trial=trials[i]
         sample=trial.sample
         (sample.event_id in invalid || sample.before_id in invalid) && continue
-        adjacent_trial_continuous(trial) && push!(eligible,trial)
+        adjacent_trial_continuous(trial) || continue
+        if require_sources
+            action_object_owner(sample.event_id) in invalid && continue
+            if !isempty(invalid) && isnothing(response_source_roots(knowledge.dependencies,trial))
+                continue
+            end
+        end
+        push!(eligible,trial)
     end
     # The replay cursor is an event edge, not a count. A restored or
     # withdrawn edge can affect the learned guards of all its successors.
     saved=length(rows)
+    restricted=nothing
+    retained=0
     if saved>length(eligible) || any(i->begin
             sample=eligible[i].sample
             sample.event_id!=rows[i].event || sample.before_id!=rows[i].before
         end,1:saved)
+        if !isnothing(memory.quotient)
+            learning=memory.quotient
+            old=learning.responses
+            keep=Int[]
+            for trial in eligible
+                sample=trial.sample
+                k=get(old.by_event,sample.event_id,0)
+                (k==0 || !isempty(keep) && k<=last(keep)) && break
+                prior=old.records[k]
+                prior.change.before==sample.before_id && prior.change.command==action_key(trial.action) &&
+                    prior.prior==sample.before && isdisjoint(prior.dependencies,invalid) || break
+                push!(keep,k)
+            end
+            retained=length(keep)
+            retained>0 && (restricted=AdjacentEffects.restricted_responses(learning.worker,old,keep))
+        end
         AdjacentEffects.boundary!(memory)
         saved=0
     end
@@ -74,7 +101,14 @@ function refresh_adjacent!(memory,knowledge,before)
         context=AdjacentEffects.context_forecast(state.archive,memory,sample.before,command,falses(size(sample.before)))
         AdjacentEffects.remember_generated!(state,memory,sample.before,change,context.prediction;
             menu=trial.effects.pattern.public_before.available_actions)
-        AdjacentEffects.observe!(memory,change,sample.before;menu=trial.effects.pattern.public_before.available_actions)
+        roots=require_sources ? response_source_roots(knowledge.dependencies,trial) : String[]
+        isnothing(roots) && error("Withdrawn observation reentered response training")
+        AdjacentEffects.observe!(memory,change,sample.before;
+            menu=trial.effects.pattern.public_before.available_actions,response_roots=roots,
+            index_response=i>retained)
+        # The restricted index contains later columns. It is not exposed
+        # until all of its original predecessors have actually replayed.
+        i==retained && (memory.quotient.responses=restricted)
     end
     if !isnothing(memory.previous) && memory.previous.event!=before
         NativeActionCategory.begin_dispatch!()

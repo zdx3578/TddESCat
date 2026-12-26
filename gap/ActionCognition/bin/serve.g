@@ -13,7 +13,7 @@ ACRead := function(stream,n)
 end;
 
 ACRequest := function(stream,op,n,state)
-    local a,m,legs,answers,rows,revision;
+    local a,m,legs,answers,rows,revision,parameters,width;
     if n<0 or (n=0 and op<>8) then Error("empty action diagram"); fi;
     if op=1 then
         rows:=List([1..n],i->ACRead(stream,2));
@@ -46,6 +46,20 @@ ACRequest := function(stream,op,n,state)
         legs:=List([1..m],i->ACRead(stream,n));
         if op=9 then return ACSearchDelta(state,revision[1],revision[2],revision[3],legs,answers); fi;
         return ACPartitions(n,legs);
+    elif op=11 then
+        parameters:=ACRead(stream,4); m:=parameters[1];
+        if m<1 or Minimum(parameters{[3,4]})<0 then Error("invalid incidence header"); fi;
+        legs:=[ACRead(stream,n),ACRead(stream,m),ACRead(stream,m),parameters[2]];
+        for width in parameters{[3,4]} do
+            if width=0 then Add(legs,[]);
+            else
+                a:=ACRead(stream,3*width);
+                Add(legs,List([1..width],i->a{[3*i-2..3*i]}));
+            fi;
+        od;
+        return CallFuncList(ACIncidence,legs);
+    elif op=12 then
+        return ACRebuild(ACRead(stream,n),ACRead(stream,n));
     fi;
     Error("unknown action operation");
 end;
@@ -53,7 +67,7 @@ end;
 ACServe := function()
     local stream, request, session, seq, ops, op, answer, n, state;
     stream:=InputTextUser(); state:=[];
-    ops:=["matches","cover","binding","visible","preimage","projection","factor","finite","minima","partitions"];
+    ops:=["matches","cover","binding","visible","preimage","projection","factor","finite","minima","partitions","incidence","rebuild"];
     request:=ACRead(stream,5);
     session:=request[2];
     if request<>[22,session,0,0,0] or session<=0 then Error("invalid action handshake"); fi;

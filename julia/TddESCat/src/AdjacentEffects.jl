@@ -263,7 +263,11 @@ function boundary!(memory;retain_level=false)
         memory.generated=GeneratedEffects()
     end
     if !isnothing(memory.quotient)
-        memory.quotient=QuotientLearning(memory.quotient.worker)
+        old=memory.quotient
+        memory.quotient=QuotientLearning(old.worker)
+        # Index immutable local facts across a temporal discontinuity.
+        # All predictions, permission and trial credit start afresh.
+        retain_level && (memory.quotient.responses=old.responses)
     end
     memory.history=CommonHistory()
     memory.previous=nothing
@@ -475,7 +479,7 @@ function revise!(memory,frame,change)
     end
     changes
 end
-function observe!(memory,change::Change,frame;menu=Int[])
+function observe!(memory,change::Change,frame;menu=Int[],response_roots=String[],index_response=true)
     previous=memory.previous
     if !isnothing(previous) && (previous.event!=change.before || previous.extent!=change.extent)
         boundary!(memory)
@@ -526,7 +530,7 @@ function observe!(memory,change::Change,frame;menu=Int[])
             end
         end
     end
-    learn_quotient!(memory,change,frame)
+    learn_quotient!(memory,change,frame;menu,response_roots,index_response)
     learn_sites!(memory,change,frame)
     index_change!(memory.history,change,frame;menu)
     memory.previous=change

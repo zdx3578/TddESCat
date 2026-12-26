@@ -227,3 +227,204 @@ ACSearchDelta := function(state,slot,revision,mode,columns,answers)
     fi;
     return answer.wire;
 end;
+
+# Sparse incidence with one default per question. Each override describes
+# a CONCRETE member and receipt column. A column is never a command type.
+# 0 untested, -1 unavailable, -2 unresolved, 1 held, >1 effect code.
+# A negative endpoint on a directed edge denotes a receipt vertex.
+ACWordDifference := function(a,b,base)
+    local i,j,x,y,gap;
+    i:=1; j:=1; gap:=0;
+    while i<=Length(a) or j<=Length(b) do
+        if j>Length(b) or (i<=Length(a) and a[i][1]<b[j][1]) then
+            x:=a[i]; y:=[x[1],base]; i:=i+1;
+        elif i>Length(a) or b[j][1]<a[i][1] then
+            y:=b[j]; x:=[y[1],base]; j:=j+1;
+        else
+            x:=a[i]; y:=b[j]; i:=i+1; j:=j+1;
+        fi;
+        if x[2]=y[2] then continue; fi;
+        if Minimum(x[2],y[2])>0 then return x[1]; fi;
+        if gap=0 then gap:=-x[1]; fi;
+    od;
+    return gap;
+end;
+
+ACProfileProjection := function(roles,words,base,width,sign,evidence)
+    local labels,keys,obs,projected,classes,first,i,k,p,r,s,active,cell;
+    keys:=ACCanonical(roles);
+    # A completely unobserved profile has no positive equality witness.
+    active:=List(words,function(w)
+        return (base>0 and Length(w)<width) or ForAny(w,t->t[2]>0);
+    end);
+    obs:=ACCanonical(List([1..Length(words)],function(j)
+        if not active[j] then return [j]; fi;
+        return [0,words[j]];
+    end));
+    projected:=ActionProjection(keys,obs,List(keys,j->1));
+    labels:=[]; first:=[]; classes:=[];
+    for i in [1..Length(keys)] do
+        k:=keys[i]; p:=projected[4+i];
+        if not IsBound(first[k]) then first[k]:=i; fi;
+        if not IsBound(labels[p]) then
+            Add(classes,i); labels[p]:=Length(classes);
+            r:=first[k];
+            if r<>i then
+                cell:=ACWordDifference(words[r],words[i],base);
+                if cell>0 then s:=1; elif cell<0 then s:=2; else s:=3; fi;
+                Add(evidence,[sign,s,r,i,AbsInt(cell)]);
+            fi;
+        fi;
+    od;
+    if projected[2]<>Length(classes) then Error("incomplete profile image"); fi;
+    return List([1..Length(keys)],j->labels[projected[4+j]]);
+end;
+
+# Direct row and column comparison finishes a complete relation in a
+# single pass. Reopen only classes adjacent to a changed relation endpoint.
+# Ordered, signed edge labels distinguish domain, direction and multiplicity.
+ACNeighbourClosure := function(left,right,relations,evidence)
+    local n,m,labels,total,adjacency,classes,frontier,rounds,visits,vertex,
+          edge,a,b,role,i,k,group,words,observed,next,first,who,split,
+          neighbour,side,raw,indices,prior,found,answer;
+    if IsEmpty(relations) then return [left,right,0,0]; fi;
+    n:=Length(left); m:=Length(right);
+    vertex:=function(v)
+        if v>0 and v<=n then return v; fi;
+        if v<0 and -v<=m then return n-v; fi;
+        Error("relation endpoint outside observation");
+    end;
+    raw:=function(v)
+        if v>n then return v-n; fi;
+        return v;
+    end;
+    labels:=Concatenation(left,right+Maximum(left));
+    total:=Maximum(labels);
+    adjacency:=List(labels,i->[]); classes:=ACClassRows(labels); frontier:=[];
+    for edge in relations do
+        a:=vertex(edge[1]); b:=vertex(edge[2]); role:=edge[3];
+        if role<=0 then Error("untyped relation"); fi;
+        Add(adjacency[a],[role,b]); Add(adjacency[b],[-role,a]);
+        AddSet(frontier,labels[a]); AddSet(frontier,labels[b]);
+    od;
+    rounds:=0; visits:=0;
+    while not IsEmpty(frontier) do
+        rounds:=rounds+1; next:=[]; prior:=total;
+        for k in frontier do
+            group:=classes[k];
+            if Length(group)<=1 then continue; fi;
+            visits:=visits+Length(group);
+            words:=List(group,i->SortedList(List(adjacency[i],e->[e[1],labels[e[2]]])));
+            observed:=ActionProjection(List(group,i->1),ACCanonical(words),List(group,i->1));
+            if observed[2]=1 then continue; fi;
+            first:=[];
+            for i in [1..Length(group)] do
+                who:=observed[4+i];
+                if not IsBound(first[who]) then
+                    if i=1 then first[who]:=k;
+                    else
+                        total:=total+1; first[who]:=total;
+                        side:=1; if group[i]>n then side:=-1; fi;
+                        Add(evidence,[side,4,raw(group[1]),raw(group[i]),rounds]);
+                    fi;
+                    classes[first[who]]:=[];
+                fi;
+                split:=first[who];
+                Add(classes[split],group[i]); labels[group[i]]:=split;
+                if split<>k then
+                    for neighbour in adjacency[group[i]] do AddSet(next,neighbour[2]); od;
+                fi;
+            od;
+        od;
+        if total>n+m then Error("nonterminating incidence refinement"); fi;
+        if total=prior then break; fi;
+        frontier:=Set(next,i->labels[i]);
+    od;
+    # Restore first-occurrence numbering separately for each sort.
+    answer:=[];
+    for indices in [[1..n],[n+1..n+m]] do
+        found:=[]; first:=[]; a:=0;
+        for i in indices do
+            if not IsBound(first[labels[i]]) then a:=a+1; first[labels[i]]:=a; fi;
+            Add(found,first[labels[i]]);
+        od;
+        Add(answer,found);
+    od;
+    return Concatenation(answer,[rounds,visits]);
+end;
+
+ACIncidence := function(roles,commands,premises,base,overrides,relations)
+    local n,m,r,c,v,cells,rows,cols,evidence,left,right,ends,counts,side,
+          lsize,rsize,blocks,origins,item,a,b,k,i,j,claims,classes,conflicts,
+          entries,previous,answer,witness;
+    n:=Length(roles); m:=Length(commands);
+    if n<1 or m<1 or Length(premises)<>m or not base in [-1,0,1] or
+       not ForAll([roles,commands,premises],l->ForAll(l,IsPosInt)) then
+        Error("invalid observation roles");
+    fi;
+    rows:=List(roles,i->[]); cols:=List(commands,i->[]);
+    counts:=[0,0,0,0]; counts[base+3]:=n*m-Length(overrides);
+    for item in overrides do
+        r:=item[1]; c:=item[2]; v:=item[3];
+        if r<1 or r>n or c<1 or c>m or v=base or v< -2 then
+            Error("noncanonical response");
+        fi;
+        Add(rows[r],[c,v]); Add(cols[c],[r,v]);
+        k:=Minimum(v,1)+3; counts[k]:=counts[k]+1;
+    od;
+    for side in [rows,cols] do
+        for cells in side do
+            Sort(cells);
+            if ForAny([2..Length(cells)],j->cells[j-1][1]=cells[j][1]) then Error("duplicate incidence cell"); fi;
+        od;
+    od;
+    evidence:=[];
+    left:=ACProfileProjection(roles,rows,base,m,1,evidence);
+    right:=ACProfileProjection(commands,cols,base,n,-1,evidence);
+    ends:=ACNeighbourClosure(left,right,relations,evidence);
+    left:=ends[1]; right:=ends[2];
+    # Certify each non-default rectangle by its exact area. All absent
+    # rectangles carry the declared mask, never a guessed response.
+    lsize:=List(ACClassRows(left),Length); rsize:=List(ACClassRows(right),Length);
+    blocks:=List(lsize,i->[]); cells:=[];
+    for item in overrides do
+        a:=left[item[1]]; b:=right[item[2]];
+        if not IsBound(blocks[a][b]) then
+            blocks[a][b]:=[a,b,item[3],0];
+            Add(cells,blocks[a][b]);
+        fi;
+        if item[3]<>blocks[a][b][3] then Error("heterogeneous action block"); fi;
+        blocks[a][b][4]:=blocks[a][b][4]+1;
+    od;
+    for item in cells do
+        if lsize[item[1]]*rsize[item[2]]<>item[4] then Error("partial action block"); fi;
+    od;
+    # Identical pre-action conditions with different answers stay in
+    # distinct columns. Return a real pair for each disputed member.
+    classes:=ACClassRows(ACCanonical(premises));
+    conflicts:=[];
+    for entries in classes do
+        if Length(entries)<2 or Length(Set(right{entries}))=1 then continue; fi;
+        claims:=[]; origins:=[];
+        for j in entries do
+            for item in cols[j] do
+                i:=item[1];
+                if not IsBound(claims[i]) then claims[i]:=[]; Add(origins,i); fi;
+                Add(claims[i],[j,item[2]]);
+            od;
+        od;
+        for i in origins do
+            if base>0 and Length(claims[i])<Length(entries) then
+                j:=First(Difference(entries,List(claims[i],First)));
+                Add(claims[i],[j,base]);
+            fi;
+            previous:=First(claims[i],p->p[2]>0);
+            if previous=fail then continue; fi;
+            witness:=First(claims[i],p->p[2]>0 and p[2]<>previous[2]);
+            if witness<>fail then Add(conflicts,[i,previous[1],witness[1]]); fi;
+        od;
+    od;
+    answer:=[Length(lsize),Length(rsize),ends[3],ends[4],counts[4],counts[3],
+             counts[2],counts[1],Length(evidence),Length(cells),Length(conflicts)];
+    return Concatenation(answer,left,right,Flat(evidence),Flat(cells),Flat(conflicts));
+end;

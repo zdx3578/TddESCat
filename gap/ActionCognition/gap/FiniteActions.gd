@@ -9,3 +9,4 @@ DeclareGlobalFunction("ActionProjection");
 DeclareGlobalFunction("ACCanonical");
 DeclareGlobalFunction("ACFiniteAction");
 DeclareGlobalFunction("ACFactor");
+DeclareGlobalFunction("ACRebuild");

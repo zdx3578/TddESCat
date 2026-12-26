@@ -381,3 +381,26 @@ InstallGlobalFunction(ACFactor, function(key,answers)
     if witness<>[0,0] then table:=[]; fi;
     return Concatenation([Maximum(classes)],witness,classes,table);
 end);
+
+# From the direct CAP experiment 8f12c2d8, V21Rebuild. Public bytes
+# are actual colours, including zero. Return one-based row-major sites.
+InstallGlobalFunction(ACRebuild, function(old,observed)
+    local n, sites, palette, arrows, embedding, unchanged, changed, rebuilt;
+    n:=Length(old);
+    if n<1 or Length(observed)<>n or
+       not ForAll([old,observed],l->Minimum(l)>=0 and Maximum(l)<=255) then
+        Error("invalid public byte frame");
+    fi;
+    sites:=FinSet1(n); palette:=FinSet1(256);
+    arrows:=List([old,observed],l->MapOfFinSets(sites,l+1,palette));
+    embedding:=EmbeddingOfEqualizer(arrows);
+    unchanged:=AsList(embedding);
+    changed:=Difference([1..n],unchanged);
+    if Length(unchanged)+Length(changed)<>n or
+       Length(unchanged)<>Cardinality(Source(embedding)) or
+       ForAny(changed,k->old[k]=observed[k]) then Error("inconsistent public equalizer"); fi;
+    rebuilt:=ShallowCopy(old);
+    rebuilt{changed}:=observed{changed};
+    if rebuilt<>observed then Error("lossy public change"); fi;
+    return changed;
+end);
