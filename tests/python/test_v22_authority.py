@@ -234,6 +234,49 @@ class Authority(unittest.TestCase):
             self.assertEqual(self.ask(14, changed(pending, 7, 0), paid)[0], 0)
             self.assertEqual(self.ask(14, changed(pending, 2, 0), changed(paid, 2, 0))[0], 0)
 
+    def test_confidence_counts_absence_per_version(self):
+        def evidence(votes):
+            yes, no = votes.count(1), votes.count(-1)
+            unknown = len(votes)-yes-no
+            if no:
+                grade = 6 if yes else 5
+            elif yes:
+                grade = 3 if yes == 1 else 4
+            else:
+                grade = 2 if votes else 1
+            return [grade, yes, no, unknown, int(bool(votes) and yes == len(votes))]
+
+        self.assertEqual(self.ask(15, [0, 0, 0]), [15, 0, 0, 1, 0, 0, 0, 0])
+        for votes in product((-1, 0, 1), repeat=6):
+            whole, first, second = votes[:2], votes[2:4], votes[4:]
+            grades = [evidence(c) for c in (whole, first, second)]
+            rows = [[0, 2, 2]] + [[k, i, v] for k, pair in enumerate((whole, first, second))
+                                   for i, v in enumerate(pair, 1) if k == 0 or v or i == 1]
+            strength = max({4: 3, 3: 2, 2: 1}.get(c[0], 0) for c in grades)
+            expected = [15, strength, int(all(v == 1 for v in whole)), *chain.from_iterable(grades)]
+            self.assertEqual(self.ask(15, *rows), expected)
+        for rows in ([[0, 1, 1]], [[0, 1, 0], [0, 1, 2]], [[0, 1, 0], [0, 1, 1], [0, 1, 1]],
+                     [[0, 1, 1], [1, 1, 1], [0, 1, 1]], [[0, 1, 1], [0, 1, 1], [2, 1, 1]],
+                     [[0, 2, 1], [0, 1, 1], [0, 2, 1], [1, 1, 1], [1, 1, -1]]):
+            self.assertEqual(self.ask(15, *rows)[0], 0)
+
+    def test_confirmation_completion_never_grants_transfer_by_itself(self):
+        for done, reproduced, terminal, budget, menu, stage, ready, history, local in product(
+                (-1, 0, 1), range(2), range(2), (0, 3), range(2), (1, 2, 3), range(2), range(2), range(2)):
+            row = [done, reproduced, terminal, budget, menu, stage, ready, history, local]
+            if stage != 2 and (ready or local):
+                self.assertEqual(self.ask(16, row)[0], 0)
+                continue
+            complete = done == 1 if done >= 0 else reproduced
+            pair = complete and ready and reproduced and history
+            transfer = complete and (pair or local)
+            retain = complete and (stage == 1 or transfer)
+            status = 1 if complete else 2 if terminal else 3 if not budget else 4 if not menu else 5
+            self.assertEqual(self.ask(16, row), [16, status, int(pair), int(transfer), int(retain)])
+        row = [1, 1, 0, 1, 1, 2, 1, 1, 1]
+        for i, value in enumerate((2, -1, -1, -1, 3, 5, 3, 2, 2)):
+            self.assertEqual(self.ask(16, changed(row, i, value))[0], 0)
+
     def test_early_withdrawals(self):
         stale = [3, 11, 8, 9, 0]
         good = [3, 11, 9, 9, 9]

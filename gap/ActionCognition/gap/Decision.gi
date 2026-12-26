@@ -605,3 +605,27 @@ ACHistoryFeedback := function(kind,rows)
     od;
     return reply;
 end;
+
+# The widest current test predicts the next repeated computation. Ties
+# retain observation order. Multiple incompatible values on a common
+# (command, cell) invalidate *all* writers of that cell, even early ones.
+ACProjectionReview := function(widths,n,rows)
+    local conflicts,group,values,r;
+    if Minimum(widths)<1 then Error("empty projection"); fi;
+    conflicts:=BlistList([1..n],[]);
+    group:=0; values:=[];
+    for r in rows do
+        if r[1]<1 or r[1]>Length(rows) or not r[2] in [1..n] or not r[3] in [0..255] then
+            Error("unbound projection output");
+        fi;
+        if r[1]<>group then
+            if r[1]<>group+1 then Error("out of order projection"); fi;
+            group:=r[1]; Add(values,r[3]);
+        elif values[group]<>r[3] then values[group]:=fail;
+        fi;
+    od;
+    for r in rows do
+        if values[r[1]]=fail then conflicts[r[2]]:=true; fi;
+    od;
+    return Concatenation([Position(widths,Maximum(widths))],ListBlist([1..n],conflicts));
+end;

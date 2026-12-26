@@ -74,9 +74,6 @@ function projection_examples!(work,index,pattern,origins)
         work.executed+=cutoff-through
         work.prior_tests+=total
         work.tested+=tested
-        if isnothing(work.expected) || length(pattern)>length(first(work.expected))
-            work.expected=key
-        end
         append!(examples,rows)
     end
     length(origins)<=1 ? examples : sort!(examples;by=x->(x.id,x.origin))

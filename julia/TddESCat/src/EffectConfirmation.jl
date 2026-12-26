@@ -145,7 +145,7 @@ end
 response_support(verdict) = verdict in (:same_at_origin,:same_displaced,:same_no_change) ?
     :supported : verdict == :unresolved ? :unresolved : :refuted
 
-function repeat_confidence(series)
+function offline_repeat_confidence(series)
     response = repeat_support(response_support.(series.judgments))
     contracts = NamedTuple[]
     identifiers = Set{Tuple{String,String}}()
@@ -160,14 +160,93 @@ function repeat_confidence(series)
         scope=:sequential_same_action,response,contracts)
 end
 
-function supported_versions(series)
+function offline_supported_versions(series)
     isempty(series.local_checks) && return Set{Tuple{String,String}}()
     return Set(id for (id,status) in first(series.local_checks) if status == :supported &&
         all(checks->get(checks,id,:unresolved) == :supported,series.local_checks))
 end
 
-supported_keys(series) = isempty(series.local_checks) ? copy(series.local_candidates) :
-    Set{String}(first(id) for id in supported_versions(series))
+# Keep the exact receipt order and port versions on the Julia side. A
+# contract absent from a repeat has no row; GAP accounts for the missing
+# observation without a receipt-by-contract Cartesian product.
+function series_evidence(series)
+    w=NativeActionCategory.CHANNEL[]
+    if isnothing(w)
+        isnothing(LIVE_AUTHORITY[]) || error("Live comparison lost the native owner")
+        confidence=offline_repeat_confidence(series)
+        return (;confidence,versions=offline_supported_versions(series),
+            reproduced=repeated_response(series.judgments),strength=comparison_strength(confidence))
+    end
+    n=length(series.judgments)
+    n==length(series.local_checks)==length(series.reads)-2 || error("Mismatched repeat observations")
+    labels=sort!(unique([id for checks in series.local_checks for id in keys(checks)]))
+    slots=Dict(id=>i for (i,id) in pairs(labels))
+    vote(x)=x===:supported ? 1 : x===:refuted ? -1 : 0
+    rows=NTuple{3,Int}[(0,n,length(labels))]
+    for (i,v) in pairs(series.judgments)
+        push!(rows,(0,i,vote(response_support(v))))
+    end
+    for (i,checks) in pairs(series.local_checks), (id,v) in checks
+        push!(rows,(slots[id],i,vote(v)))
+    end
+    answer=lock(w.kernel.guard) do
+        process_running(w.kernel.process) || error("Missing native comparison worker")
+        get!(w.ledger.series_proofs,rows) do
+            result=authority_request(15,rows).reply
+            length(result)==8+5*length(labels) && result[1]==15 && result[2] in 0:3 &&
+                result[3] in (0,1) || error("Invalid native comparison proof")
+            result
+        end
+    end
+    versions=Set{Tuple{String,String}}()
+    contracts=NamedTuple[]
+    grades=(:seed_only,:unresolved,:supported_once,:supported_twice,:refuted,:mixed)
+    function grade(i)
+        code,matches,refutations,unresolved,all_support=@view answer[4+5i:8+5i]
+        code in eachindex(grades) && minimum((matches,refutations,unresolved))>=0 &&
+            matches+refutations+unresolved==n && all_support in (0,1) ||
+            error("Invalid native confirmation counts")
+        i>0 && all_support==1 && push!(versions,labels[i])
+        (;grade=grades[code],matches,refutations,unresolved)
+    end
+    response=grade(0)
+    for (i,(key,version)) in pairs(labels)
+        push!(contracts,(;key,version,grade(i)...))
+    end
+    confidence=(;origin=series.reads[2],repeat_events=series.reads[3:end],
+        scope=:sequential_same_action,response,contracts)
+    (;confidence,versions,reproduced=Bool(answer[3]),strength=answer[2])
+end
+
+repeat_confidence(series)=series_evidence(series).confidence
+supported_versions(series)=series_evidence(series).versions
+supported_keys(series,evidence=series_evidence(series))=isempty(series.local_checks) ?
+    copy(series.local_candidates) : Set{String}(first(id) for id in evidence.versions)
+
+function study_step(series,proof,confirmation_done,terminal,remaining,available,versions)
+    if isnothing(NativeActionCategory.CHANNEL[])
+        isnothing(LIVE_AUTHORITY[]) || error("Live study lost the native owner")
+        if something(confirmation_done,proof.reproduced)
+            qualified=series.transfer_ready && proof.reproduced && (series.stage!=:one_condition ||
+                comparison_history_equivalent(series.contrast.original,series))
+            transferable=qualified || !isempty(versions)
+            return (;status=:completed,qualified,transferable,keep=series.stage==:seed || transferable)
+        end
+        status=terminal ? :terminal_observation : remaining==0 ? :budget_exhausted :
+            available ? :pending : :action_unavailable
+        return (;status,qualified=false,transferable=false,keep=false)
+    end
+    stage=series.stage==:seed ? 1 : series.stage==:one_condition ? 2 : series.stage==:other_binding ? 3 : 0
+    history=stage==2 && series.transfer_ready && proof.reproduced &&
+        comparison_history_equivalent(series.contrast.original,series)
+    row=(isnothing(confirmation_done) ? -1 : Int(confirmation_done),Int(proof.reproduced),
+        Int(terminal),remaining,Int(available),stage,Int(series.transfer_ready),Int(history),Int(!isempty(versions)))
+    answer=authority_request(16,(row,)).reply
+    statuses=(:completed,:terminal_observation,:budget_exhausted,:action_unavailable,:pending)
+    length(answer)==5 && answer[1]==16 && answer[2] in eachindex(statuses) &&
+        all(in((0,1)),answer[3:end]) || error("Invalid native comparison lifecycle")
+    (;status=statuses[answer[2]],qualified=Bool(answer[3]),transferable=Bool(answer[4]),keep=Bool(answer[5]))
+end
 
 # Prefer a reproducible source effect when several experiments change equally
 # little. A contradicted source remains available for a distinguishing test.
@@ -328,11 +407,12 @@ function comparison_record(proposal,obs)
     s = proposal.series
     frame = last(obs.frames)
     drift = size(frame) == size(s.frame) ? count(i->frame[i]!=s.frame[i],eachindex(frame)) : nothing
+    proof=series_evidence(s)
     record=(;stage=proposal.stage,ordinal=proposal.ordinal,seed=s.reads[2],action=proposal.action,
         source_action=concrete_action(s.action),reads=unique([s.ancestors;s.reads]),expected=expected_comparison(proposal),
         visible_pixels_different=drift,available_actions_different=!issetequal(s.available,obs.available_actions),
-        condition=proposal.condition,local_candidates=sort!(collect(supported_keys(s))),
-        source_confidence=repeat_confidence(s))
+        condition=proposal.condition,local_candidates=sort!(collect(supported_keys(s,proof))),
+        source_confidence=proof.confidence)
     hasproperty(proposal,:comparison) || return record
     reads=unique([record.reads;[ref for c in proposal.comparison.candidates if !isnothing(c.preparation) for ref in c.preparation.reads]])
     return merge(record,(;reads,condition_comparison=proposal.comparison))
@@ -481,9 +561,10 @@ function settle_effect_comparison!(memory,before,after,proposal;remaining,contex
         verdict = actual.origin == expected_comparison(proposal).rebound_origin ? :matches_rebound :
             verdict == :same_at_origin ? :same_fixed_response : :other_displacement
     end
+    original=stage==:one_condition ? series_evidence(proposal.series) : nothing
     transferable = Set{Tuple{String,String}}()
     if stage in (:one_condition,:other_binding)
-        source_versions = stage == :one_condition ? supported_versions(proposal.series) : proposal.series.transfer_candidates
+        source_versions = stage == :one_condition ? original.versions : proposal.series.transfer_candidates
         union!(transferable,(id for id in source_versions if get(local_checks.outcomes,id,:unresolved) == :supported))
     end
     shared = stage == :repeat ? intersect(supported_keys(proposal.series),local_checks.matched) :
@@ -511,7 +592,7 @@ function settle_effect_comparison!(memory,before,after,proposal;remaining,contex
         reads = [before.event["event_id"],ref]
         # A new binding is comparable only after the controlled condition and
         # both of its subsequent repeats have reproduced the response.
-        ready = stage == :one_condition && repeated_response(proposal.series.judgments)
+        ready = stage == :one_condition && original.reproduced
         if !isnothing(state_history) && (get(state_history,:at,nothing)!=first(reads) ||
                 get(state_history,:qualification,:declared)!=:observed_public_prefix)
             state_history=merge(state_history,(qualification=:unknown_update,value=nothing))
@@ -527,15 +608,17 @@ function settle_effect_comparison!(memory,before,after,proposal;remaining,contex
         memory.pending = series
     end
     repeats = length(series.judgments)
-    confidence = repeat_confidence(series)
-    status = if something(confirmation_done,repeated_response(series.judgments))
-        series.contrast_strength = comparison_strength(confidence)
-        reproduced = repeated_response(series.judgments)
-        qualified_pair = series.transfer_ready && reproduced && (series.stage!=:one_condition ||
-            comparison_history_equivalent(series.contrast.original,series))
-        intersect!(series.transfer_candidates,supported_versions(series))
-        series.transfer_ready = qualified_pair || !isempty(series.transfer_candidates)
-        if series.stage == :seed || series.transfer_ready
+    proof=series_evidence(series)
+    confidence=proof.confidence
+    versions=intersect(series.transfer_candidates,proof.versions)
+    step=study_step(series,proof,confirmation_done,boundary.terminal,remaining,
+        action[1] in next.available_actions,versions)
+    status=step.status
+    if status==:completed
+        series.contrast_strength=proof.strength
+        series.transfer_candidates=versions
+        series.transfer_ready=step.transferable
+        if step.keep
             key = (series.stage,series.action,content_hash(vec(series.frame)),size(series.frame),
                 Tuple(sort(series.available)),comparison_response_value(series),Tuple(series.judgments),
                 history_read_binding(get(series.response,:state_history,nothing)),
@@ -545,22 +628,13 @@ function settle_effect_comparison!(memory,before,after,proposal;remaining,contex
             if key ∉ memory.indexed
                 push!(memory.indexed,key)
                 push!(memory.completed,series)
-                qualified_pair && register_controlled_pair!(memory,series)
+                step.qualified && register_controlled_pair!(memory,series)
             end
         end
-        :completed
-    elseif boundary.terminal
-        :terminal_observation
-    elseif remaining == 0
-        :budget_exhausted
-    elseif action[1] ∉ next.available_actions
-        :action_unavailable
-    else
-        :pending
     end
     status == :pending || (memory.pending = nothing)
     return (;status,stage,verdict,event=ref,seed=series.reads[2],repeats,judgments=copy(series.judgments),actual,conditional_result,matched_local=sort!(collect(shared)),
-        confidence,twice_supported_local=repeats >= 2 ? sort!(collect(supported_keys(series))) : String[])
+        confidence,twice_supported_local=repeats >= 2 ? sort!(collect(supported_keys(series,proof))) : String[])
 end
 
 

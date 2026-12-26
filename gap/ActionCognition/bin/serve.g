@@ -330,6 +330,12 @@ ACRequest := function(stream,op,n,state)
         m:=ACRead(stream,1)[1];
         a:=ACRead(stream,5*n);
         return ACHistoryFeedback(m,List([1..n],i->a{[5*i-4..5*i]}));
+    elif op=50 then
+        parameters:=ACRead(stream,2);
+        if Minimum(parameters)<0 then Error("invalid projection counts"); fi;
+        legs:=ACRead(stream,n);
+        a:=ACRead(stream,3*parameters[2]);
+        return ACProjectionReview(legs,parameters[1],List([1..parameters[2]],i->a{[3*i-2..3*i]}));
     fi;
     Error("unknown action operation");
 end;
@@ -337,7 +343,7 @@ end;
 ACServe := function()
     local stream, request, session, seq, ops, op, answer, n, state;
     stream:=InputTextUser(); state:=rec(partitions:=[],readers:=fail,generation:=0);
-    ops:=["matches","cover","binding","visible","preimage","projection","factor","finite","minima","partitions","incidence","rebuild","offsets","inverse","rebind","restrict","trial_order","obligations","synthesize","interpret","derive","consume","retire","constructions","squares","glue","scope_train","scope_apply","leaders","service_plan","service_order","service_front","deadline","round","duties","comparison","preserve_scope","preserve","tied_probes","transfer","gain_program","modify_generator","authority","gain_select","reader_policy","information_orders","role_review","history_paths","history_feedback"];
+    ops:=["matches","cover","binding","visible","preimage","projection","factor","finite","minima","partitions","incidence","rebuild","offsets","inverse","rebind","restrict","trial_order","obligations","synthesize","interpret","derive","consume","retire","constructions","squares","glue","scope_train","scope_apply","leaders","service_plan","service_order","service_front","deadline","round","duties","comparison","preserve_scope","preserve","tied_probes","transfer","gain_program","modify_generator","authority","gain_select","reader_policy","information_orders","role_review","history_paths","history_feedback","projection_review"];
     request:=ACRead(stream,5);
     session:=request[2];
     if request<>[22,session,0,0,0] or session<=0 then Error("invalid action handshake"); fi;
