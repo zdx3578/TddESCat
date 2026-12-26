@@ -53,7 +53,7 @@ def verifier_identity():
                     "v21_projection.py", "v21_process_audit.py", "v14_public_prefix.py",
                     "v22_operational.py", "v22_commitment.py", "v22_acceptance.py", "v22_regression.py",
                     "v22_receipts.py", "v22_timing.py", "v22_forks.py", "v22_projection.py", "v22_object_history.py",
-                    "v22_fresh_readers.py")})
+                    "v22_fresh_readers.py", "v22_sdk_branches.py")})
 
 
 def action_category_identity(path=None, *, probe=False):

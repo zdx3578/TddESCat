@@ -36,3 +36,36 @@ class FrozenBranches(unittest.TestCase):
             scores([p, p], qs, [[0, 0]]*4)
         with self.assertRaises(ValueError):
             scores([p], qs, [[0, 0]]*3)
+
+    def test_exact_archive_interface_and_reset_flag(self):
+        from pathlib import Path
+        import tempfile
+        from unittest.mock import patch
+        from scripts.v22_sdk_branches import TrialEnvironments, read_arm
+        cut = recover()["source"]
+        stream = archive(cut["game"], cut["prefix"])
+        initial, trial = next(stream), next(stream)
+        class Source:
+            def __init__(self, *_):
+                self.environment = object()
+
+            def call(self, game, issue):
+                return (initial, trial)[issue.step]["response"]
+        with tempfile.TemporaryDirectory() as tmp, patch("scripts.v22_sdk_branches.PublicSDK", Source):
+            root = Path(tmp)
+            path = root/"t.gz"
+            args = cut["game"], [initial], trial["action"], path, "seal"
+            with TrialEnvironments(root, root) as trials:
+                trials.capture(*args)
+            r, response = read_arm(*args)
+            self.assertEqual((r["status"], r["verified"], response), ("aligned", 1, trial["response"]))
+            with self.assertRaises(ValueError):
+                read_arm(*args[:-1], "changed")
+            altered = deepcopy(initial)
+            altered["response"]["full_reset"] = not initial["response"]["full_reset"]
+            path = root/"t2.gz"
+            args = cut["game"], [altered], trial["action"], path, "seal"
+            with TrialEnvironments(root, root) as trials:
+                trials.capture(*args)
+            mismatch, response = read_arm(*args)
+            self.assertEqual((mismatch["first"], mismatch["fields"], response), (0, ["full_reset"], None))

@@ -5,7 +5,7 @@ from time import monotonic_ns
 
 from scripts.v21_capture_identity import file_digest
 from scripts.v21_collect import save
-from scripts.v22_forks import capture_arm, read_arm, official, RESET
+from scripts.v22_sdk_branches import TrialEnvironments, read_arm, versions, RESET
 from scripts.v22_operational import require, digest
 from tests.bench.v22_partition_audit import kernel
 from tests.bench.v22_reader_audit import frozen, predict
@@ -81,15 +81,15 @@ def execute(ctx):
         model = frozen(ask, cut["train"]["rows"])
     save(out/"definition.json", model)
     model_digest = file_digest(out/"definition.json")
-    start = dict(program=model_digest, source=source, cut=file_digest(cut_path/"seal.json"), branch=cut["unseen"])
+    start = dict(program=model_digest, sdk=versions(), entrypoint="PublicSDK", source=source, cut=file_digest(cut_path/"seal.json"), branch=cut["unseen"])
     save(out/"entry.json", start)
     preparation = file_digest(out/"entry.json")
     beginning = [dict(action=RESET, response=history[0]["response"])]
     command = tuple(cut["unseen"]["first"])
     require(command != tuple(history[1]["action"]), "repeated old prefix")
-    with official(ctx.bundle, out) as server:
+    with TrialEnvironments(ctx.bundle, out) as sessions:
         wire = out/"branch.jsonl.gz"
-        capture_arm(server, game, beginning, command, wire, preparation)
+        sessions.capture(game, beginning, command, wire, preparation)
         intro, current = read_arm(game, beginning, command, wire, preparation)
         save(out/"intro.json", intro)
         require(intro["status"] == "aligned", "new prefix not aligned")
@@ -109,7 +109,7 @@ def execute(ctx):
         for i, cmd in enumerate(tests["commands"]):
             require(file_digest(out/"schedule.json") == seal, "changed forecasts")
             filename = out/(f"trial-{i+1:03d}.jsonl.gz")
-            capture_arm(server, game, prefix, tuple(cmd), filename, seal)
+            sessions.capture(game, prefix, tuple(cmd), filename, seal)
             meta, _ = read_arm(game, prefix, tuple(cmd), filename, seal)
             trials.append(dict(command=cmd, file=filename.name, **meta))
             save(out/"progress.json", trials)
@@ -125,8 +125,7 @@ def execute(ctx):
         meta, reply = read_arm(game, prefix, tuple(cmd), out/r["file"], seal)
         require(r == dict(command=cmd, file=r["file"], **meta), "arm changed")
         replies[tuple(cmd[1:])] = reply["frame"][-1] if meta["status"] == "aligned" else None
-    require(len({t["card"] for t in trials+[intro]}) == len({t["guid"] for t in trials+[intro]})
-            == 1+len(trials), "branch environments reused")
+    require(len({t["arm"] for t in trials+[intro]}) == 1+len(trials), "shared SDK ledger")
     answers = [None if replies[tuple(q["click"])] is None else evidence(q, replies[tuple(q["click"])])
                for q in tests["questions"]]
     counts = scores(predictions, tests["questions"], answers)
