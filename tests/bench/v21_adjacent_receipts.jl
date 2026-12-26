@@ -166,6 +166,7 @@ function check_file(path;issued_only=false,emit_ticket=issued_only)
                         wire=merge(wire,(;information=ticket.information,))
                     end
                     hasproperty(ticket,:transport) && (wire=merge(wire,(;transport=ticket.transport,)))
+                    hasproperty(ticket,:registration) && (wire=merge(wire,(;registration=ticket.registration,)))
                     println(JSON.json((;game,number,command,shape=size(image),screen=bytes2hex(vec(image)),ticket=wire)))
                     flush(stdout)
                 end

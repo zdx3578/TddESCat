@@ -13,6 +13,7 @@ include("CommonTransfer.jl")
 include("OrderedPrograms.jl")
 include("FamilyWindows.jl")
 include("OrderedSettlement.jl")
+include("ReferencePrograms.jl")
 
 mutable struct GeneratedEffects
     archive::EffectArchive

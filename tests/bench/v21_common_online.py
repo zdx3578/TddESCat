@@ -645,6 +645,13 @@ def check_generation(ticket, before, command, *, history=None, clock_history=Non
         # predecessor. Verify every underlying stage on its own output.
         from scripts.v21_transport_audit import original_domain
         final = original_domain(ticket, final)
+    if ticket.get("version", 0) >= 49:
+        from scripts.v21_viewport_audit import original_domain as before_registration
+        require("registration" in ticket, "missing registration field")
+        final = before_registration(ticket, before, command, final, order_history)
+    elif ticket.get("version", 0) >= 42:
+        require(trace["ordered"]["status"] not in ("registered", "incomplete_view"),
+                "unversioned view")
     if ticket.get("version", 0) >= 34:
         require("transfer" in programs, "missing common transfer trace")
     if programs.get("transfer") is not None:
@@ -992,7 +999,7 @@ def audit(public, *, partial=False, on_receipt=None):
     peak = 0
     session = json.loads((public/"learning/session.json").read_bytes())
     version = session.get("common_action_version")
-    require(version in range(2, 49), "not a common control run")
+    require(version in range(2, 50), "not a common control run")
     from scripts.v21_process_audit import ProcessAudit
     process_audit = ProcessAudit()
     category_versions = None
