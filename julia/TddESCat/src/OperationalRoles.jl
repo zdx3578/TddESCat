@@ -1,14 +1,6 @@
 # Executable effects are fitted to a finite, prefix-bounded relation.
 # A program can supply a local trial. Independent causality, migration
 # and authority to dispatch are deliberately outside this type.
-struct RoleExample
-    id::Int
-    origin::Address
-    command::Command
-    previous::Int
-    answer::Vector{Int}
-end
-
 struct ObservedRole
     pattern::RolePattern
     origins::Vector{Address}
@@ -28,30 +20,84 @@ struct ObservedRole
     unresolved::Int
 end
 
-function preceding_action(index,record)
+function preceding_action(index,record,id)
     j=get(index.by_event,record.change.before,0)
-    j==0 ? 0 : index.records[j].change.command[1]
+    0<j<id ? index.records[j].change.command[1] : 0
+end
+
+function append_role_examples!(examples,index,pattern,origin,first_id,cutoff)
+    first_id>cutoff && return 0
+    tests=0
+    sites=bound_sites(pattern,origin)
+    for id in first_id:cutoff
+        receipt=index.records[id]
+        matches,attempts=role_match_cost(receipt.prior,pattern,origin)
+        tests+=attempts
+        matches || continue
+        output=Int[]
+        for (j,site) in pairs(sites)
+            code=get(receipt.net,site,1)
+            push!(output,code==1 ? pattern[j][3] : (code-2)%256)
+        end
+        push!(examples,RoleExample(id,origin,receipt.change.command,preceding_action(index,receipt,id),output))
+    end
+    tests
 end
 
 function role_examples(index,pattern,origins,cutoff)
     1<=cutoff<=length(index.records) || throw(ArgumentError("invalid training cutoff"))
     examples=RoleExample[]
     for origin in origins
-        sites=bound_sites(pattern,origin)
-        for id in 1:cutoff
-            receipt=index.records[id]
-            role_matches(receipt.prior,pattern,origin) || continue
-            # Includes visible holds on all other commands, even if the
-            # full endpoint changed. A mixed response is never guessed.
-            output=Int[]
-            for (j,site) in pairs(sites)
-                code=get(receipt.net,site,1)
-                push!(output,code==1 ? pattern[j][3] : (code-2)%256)
-            end
-            push!(examples,RoleExample(id,origin,receipt.change.command,preceding_action(index,receipt),output))
-        end
+        append_role_examples!(examples,index,pattern,origin,1,cutoff)
     end
     sort!(examples;by=x->(x.id,x.origin))
+end
+
+# Immutable receipt order makes the old prefix, including every failed
+# visibility test, reusable. Restrictions and restorations create a fresh
+# ResponseIndex. No authority, label or applied action is memoized here.
+function projection_examples!(work,index,pattern,origins)
+    cutoff=length(index.records)
+    examples=RoleExample[]
+    for origin in origins
+        key=(pattern,origin)
+        prior=get(index.work.scopes,key,nothing)
+        through=isnothing(prior) ? 0 : prior.through
+        0<=through<=cutoff || error("Member projection crossed its source boundary")
+        rows=isnothing(prior) ? RoleExample[] : through==cutoff ? prior.examples : copy(prior.examples)
+        tested=append_role_examples!(rows,index,pattern,origin,through+1,cutoff)
+        total=tested+(isnothing(prior) ? 0 : prior.tests)
+        work.scopes[key]=MemberProjection(cutoff,total,rows)
+        work.queries+=cutoff
+        work.executed+=cutoff-through
+        work.prior_tests+=total
+        work.tested+=tested
+        if isnothing(work.expected) || length(pattern)>length(first(work.expected))
+            work.expected=key
+        end
+        append!(examples,rows)
+    end
+    length(origins)<=1 ? examples : sort!(examples;by=x->(x.id,x.origin))
+end
+
+function projection_diagnosis(old,work)
+    summary=(;work.queries,work.executed,work.prior_tests,work.tested,bindings=length(work.scopes))
+    previous=old.expected
+    retained=count(k->haskey(work.scopes,k),keys(old.scopes))
+    next=nothing
+    if !isnothing(work.expected)
+        key=work.expected
+        scope=work.scopes[key]
+        next=(;pattern=first(key),origin=last(key),scope.through,matched=length(scope.examples))
+    end
+    outcome=if isnothing(previous)
+        nothing
+    elseif !haskey(work.scopes,previous)
+        (;status=:out_of_scope,avoided=0)
+    else
+        (;status=:reused,avoided=old.scopes[previous].through)
+    end
+    (;version=1,summary,outcome,retained,retired=length(old.scopes)-retained,next)
 end
 
 function role_query(example)

@@ -9,7 +9,7 @@ import json
 
 def compare(directory1, directory2):
     files = [directory1/"ledger.jsonl.gz", directory2/"ledger.jsonl.gz"]
-    names = ("dense", "restricted")
+    names = ("fresh" if directory1.name == "fresh" else "dense", "restricted")
     costs = [Counter(), Counter()]
     by_action = {kind: Counter() for kind in range(1, 8)}
     seen = set()
@@ -39,6 +39,18 @@ def compare(directory1, directory2):
         if any(stats.get(k, 0) != v for k, v in cost.items()):
             raise ValueError("summary disagrees with prefix ledger")
         cost.update(compressed=path.stat().st_size)
+    if names[0] == "fresh":
+        full, delta = costs
+        for key in ("calls", "sent", "received", "projection_queries", "projection_coordinates",
+                    "fits", "preimages", "examples"):
+            if full[key] != delta[key]:
+                raise ValueError(f"changed response task {key}")
+        for total, measured in (("projection_queries", "projection_executed"),
+                                ("projection_coordinates", "projection_needed")):
+            if not (full[total] == full[measured] > delta[measured] > 0):
+                raise ValueError("no measured saving")
+        if not (0 < delta["confirmed"] <= delta["predicted"] and delta["avoided"] > 0):
+            raise ValueError("unverified prediction")
     return dict(prefixes=len(seen), services=by_action, costs=dict(zip(names, costs, strict=True)),
                 sha256={name: sha256(path.read_bytes()).hexdigest() for name, path in zip(names, files, strict=True)})
 

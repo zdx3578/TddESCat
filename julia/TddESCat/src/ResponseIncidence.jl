@@ -119,6 +119,33 @@ mutable struct MemberPartition
 end
 MemberPartition()=MemberPartition(Dict(),Set{Address}[],Tuple{Address,Address,String}[])
 
+const RolePattern=Vector{NTuple{3,Int}}
+struct RoleExample
+    id::Int
+    origin::Address
+    command::Command
+    previous::Int
+    answer::Vector{Int}
+end
+
+const BoundRole=Tuple{RolePattern,Address}
+
+struct MemberProjection
+    through::Int
+    tests::Int
+    examples::Vector{RoleExample}
+end
+
+mutable struct ProjectionWork
+    scopes::Dict{BoundRole,MemberProjection}
+    expected::Union{Nothing,BoundRole}
+    queries::Int
+    executed::Int
+    prior_tests::Int
+    tested::Int
+end
+ProjectionWork()=ProjectionWork(Dict(),nothing,0,0,0,0)
+
 mutable struct ResponseIndex
     records::Vector{ResponseReceipt}
     by_event::Dict{String,Int}
@@ -127,9 +154,10 @@ mutable struct ResponseIndex
     roots::Dict{String,Vector{Int}}
     positions::Dict{Address,Vector{Int}}
     counters::Dict{Symbol,Int}
+    work::ProjectionWork
 end
 ResponseIndex()=ResponseIndex(ResponseReceipt[],Dict(),Dict(),
-    Dict(p=>MemberPartition() for p in ResponsePurposes),Dict(),Dict(),Dict())
+    Dict(p=>MemberPartition() for p in ResponsePurposes),Dict(),Dict(),Dict(),ProjectionWork())
 
 function count_response!(index,k,n=1)
     index.counters[k]=get(index.counters,k,0)+n

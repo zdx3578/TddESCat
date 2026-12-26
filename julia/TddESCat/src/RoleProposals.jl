@@ -14,12 +14,13 @@ struct RoleOffer
     priority::NTuple{7,Int}
 end
 
-struct RoleOffers
+mutable struct RoleOffers
     offers::Vector{RoleOffer}
     counts::Dict{Symbol,Int}
     deferred::Vector{NamedTuple}
+    projection::Union{Nothing,NamedTuple}
 end
-RoleOffers()=RoleOffers(RoleOffer[],Dict(),NamedTuple[])
+RoleOffers()=RoleOffers(RoleOffer[],Dict(),NamedTuple[],nothing)
 
 function count_offer!(plan,name,amount=1)
     plan.counts[name]=get(plan.counts,name,0)+amount
@@ -183,8 +184,9 @@ function propose_roles(worker,index,frame,menu,attempts;previous=0,bind=rebind_r
     pending=NamedTuple[]
     isempty(index.records) && return plan
     count_offer!(plan,:scope_rows,length(index.records))
+    work=ProjectionWork()
     for job in anchored_roles(worker,index,frame,plan,bind)
-        examples=role_examples(index,job.pattern,job.origins,length(index.records))
+        examples=projection_examples!(work,index,job.pattern,job.origins)
         count_offer!(plan,:bound_examples,length(examples))
         prior=last.(job.pattern)
         if !any(x->x.command[1] in menu && x.answer==prior,examples) ||
@@ -206,6 +208,8 @@ function propose_roles(worker,index,frame,menu,attempts;previous=0,bind=rebind_r
             role_offer!(plan,pending,index,role,origin,job.basis,command,word,previous,frame,menu,attempts)
         end
     end
+    plan.projection=projection_diagnosis(index.work,work)
+    index.work=work
     exclude_role_conflicts!(plan,pending)
     rank_role_offers!(plan,worker,pending)
     count_offer!(plan,:offered,length(plan.offers))

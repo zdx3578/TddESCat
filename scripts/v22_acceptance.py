@@ -155,7 +155,7 @@ def public(context, seal):
         row = collect_one(game, directory, report, context.bundle, seal=seal, agent=COMMON_AGENT)
         if row.get("public"):
             try:
-                detail = inspect(Path(row["public"]), report/game/"receipts")
+                detail = inspect(Path(row["public"]), report/game/"receipts", require_projections=True)
                 require(detail["game"] == game and detail["protocol"] == context.config["solver_protocol"],
                         "Wrong receipt attribution")
                 row["receipts"] = detail

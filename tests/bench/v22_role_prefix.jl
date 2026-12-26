@@ -10,7 +10,7 @@ enumerate_roles(worker,patterns,frame;fixed)=A.rebind_roles(worker,patterns,fram
 function drive(worker)
     bind=if ARGS[2]=="dense"
         enumerate_roles
-    elseif ARGS[2]=="restricted"
+    elseif ARGS[2] in ("restricted","fresh")
         A.rebind_roles
     else
         error("invalid visibility comparison")
@@ -36,12 +36,25 @@ function drive(worker)
         end
         image=read_image()
         isnothing(prior) || image==prior || error("crossed public frame")
+        ARGS[2]=="restricted" || (history.work=A.ProjectionWork())
         start=time_ns()
         seq=worker.sequence; sent=worker.sent; received=worker.received
         plan=A.propose_roles(worker,history,image,menu,trials;previous,bind)
         elapsed=time_ns()-start
+        work=history.work
+        if !isnothing(plan.projection)
+            sample=plan.projection
+            plan.counts[:projection_queries]=work.queries
+            plan.counts[:projection_executed]=work.executed
+            plan.counts[:projection_coordinates]=work.prior_tests
+            plan.counts[:projection_needed]=work.tested
+            plan.counts[:predicted]=Int(!isnothing(sample.outcome))
+            plan.counts[:avoided]=isnothing(sample.outcome) ? 0 : sample.outcome.avoided
+            plan.counts[:confirmed]=Int(!isnothing(sample.outcome) && sample.outcome.status==:reused)
+        end
         fields=(:definitions,:possible_origins,:anchor_postings,:tested_members,
-                :bound_examples,:fits,:preimages,:ambiguous,:no_contrast,:incompatible)
+                :bound_examples,:fits,:preimages,:ambiguous,:no_contrast,:incompatible,:projection_queries,:projection_executed,
+                :projection_coordinates,:projection_needed,:predicted,:avoided,:confirmed)
         println(join((step,length(plan.offers),elapsed,worker.sequence-seq,worker.sent-sent,
             worker.received-received,(get(plan.counts,k,0) for k in fields)...),' '))
         for offer in plan.offers

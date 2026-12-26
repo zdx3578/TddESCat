@@ -181,10 +181,13 @@ class Checks:
                                   profile, self.base["archive"], self.root/"composition"])
 
     def replay(self):
-        self.parallel([(self.fixed, "restricted"), (self.fixed, "dense"), (self.composition,),
+        self.parallel([(self.fixed, "restricted"), (self.fixed, "dense"), (self.fixed, "fresh"), (self.composition,),
                        (self.bench, "v22_domain_prefix", self.root/"domain.jsonl.gz")])
         self.bench("v22_role_equivalence", self.root/"dense", self.root/"restricted")
-        return dict(archive=file_digest(self.base["archive"]/"summary.json"),
+        self.run("member-projection", [*PY, self.base["bench"]/"v22_role_equivalence.py",
+                                        self.root/"fresh", self.root/"restricted"], stdout=self.root/"member-projection.json")
+        return dict(projection=json.loads((self.root/"member-projection.json").read_bytes()),
+                    archive=file_digest(self.base["archive"]/"summary.json"),
                     common=json.loads((self.root/"composition/summary.json").read_bytes())["counts"],
                     prefix=json.loads((self.root/"v22_domain_prefix.json").read_bytes())["totals"],
                     services=json.loads((self.root/"v22_role_equivalence.json").read_bytes()))

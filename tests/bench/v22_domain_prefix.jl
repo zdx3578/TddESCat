@@ -48,7 +48,7 @@ function drive()
         accepted=T.admit_response_roles(prefix,m,k,current,decision,512)
         report=T.freeze_response_domain(accepted,candidates)
         elapsed=time_ns()-started
-        println(JSON.json((;number,report,candidates,elapsed)))
+        println(JSON.json((;number,report,candidates,elapsed,prefix.plan.projection)))
         flush(stdout)
         # The withheld decision, boundary and reply become available here.
         values=parse.(Int,split(readline()))

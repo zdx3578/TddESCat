@@ -170,7 +170,7 @@ function bridge_work!(trace,generation,op,status,id,marks,service_ns)
     end
 end
 
-function execution_stage!(stage,rec=nothing;sample=false)
+function execution_stage!(stage,rec=nothing;sample=false,projection=nothing)
     t=ACTIVE_EXECUTION[]
     isnothing(t) && return
     lock(t.gate) do
@@ -195,6 +195,7 @@ function execution_stage!(stage,rec=nothing;sample=false)
         row=(;t.generation,t.command,t.before,t.sequence,stage,monotonic_ns=now,previous_ns,t.counters,calls,
             settlement_version=1,reuse_version=1,
             reuse=Dict(name=>reuse_summary(work) for (name,work) in t.reuse))
+        isnothing(projection) || (row=merge(row,(member_projection=projection,)))
         membership=drain_member_trace!()
         isnothing(membership) || (row=merge(row,(;member_activity=membership,)))
         sample && (row=merge(row,(;program_sample=(;start_ns=t.program.start,elapsed_ns=now-t.program.start))))

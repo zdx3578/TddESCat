@@ -11,6 +11,7 @@ import time
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from scripts.v22_operational import audit_domain
+from scripts.v22_projection import Projections
 from v22_role_prefix import EXPERIMENT, frame_text, records, require
 
 
@@ -27,6 +28,7 @@ def replay(proc, output):
                 before = next(events)["value"]
                 require(next(events)["kind"] == "settlement", "missing reset settlement")
                 fresh, current, known, attempts = True, None, [], Counter()
+                projections = Projections()
                 continue
             step += 1
             menu = before["available_actions"]
@@ -41,6 +43,10 @@ def replay(proc, output):
             start = time.monotonic_ns()
             checked = audit_domain(report, known, image, data["candidates"],
                                    before=current, menu=menu, attempts=attempts)
+            status = projections.verify(report, known, image, data["projection"])
+            counts["work_"+status] += 1
+            if data["projection"]:
+                counts.update(data["projection"]["summary"])
             duration = time.monotonic_ns() - start
             counts.update(offers=len(checked), programs=len(report["programs"]), probes=len(report["probes"]),
                           drops=sum(not r["admitted"] for r in report["offers"]), steps=1,

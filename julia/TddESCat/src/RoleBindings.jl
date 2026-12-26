@@ -1,7 +1,6 @@
 # A bound role is a set of distinct sites and an ordered, reversible
 # map of each site's public pre-value. The first address is a coordinate
 # origin only. It cannot resolve a choice between two valid bindings.
-const RolePattern=Vector{NTuple{3,Int}}
 const OffsetWord=Vector{Address}
 
 function role_pattern(sites,frame)
@@ -14,13 +13,16 @@ end
 bound_sites(pattern,origin)=Address[(x+origin[1],y+origin[2]) for (x,y,_) in pattern]
 role_geometry(pattern)=Address[(x,y) for (x,y,_) in pattern]
 
-function role_matches(frame,pattern,origin)
-    all(pattern) do (x,y,v)
+function role_match_cost(frame,pattern,origin)
+    for (k,(x,y,v)) in pairs(pattern)
         i=x+origin[1]+1
         j=y+origin[2]+1
-        checkbounds(Bool,frame,j,i) && frame[j,i]==v
+        checkbounds(Bool,frame,j,i) && frame[j,i]==v || return (false,k)
     end
+    (true,length(pattern))
 end
+
+role_matches(frame,pattern,origin)=first(role_match_cost(frame,pattern,origin))
 
 function send_role_group(io,group)
     !isempty(group) && allunique(group) || throw(ArgumentError("empty or repeated role"))

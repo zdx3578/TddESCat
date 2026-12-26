@@ -35,18 +35,35 @@ with_test_kernel(only(ARGS)) do worker
     @testset "ordinary action distinguishes full multi-colour response, withdrawal revokes a proposal" begin
         a=UInt8[4 3 4;3 1 3; 2 3 3]
         b=copy(a); b[1,1]=0; b[3,1]=9
+        @test A.role_match_cost(a,[(0,0,3),(0,2,2)],(0,0))==(false,1)
+        @test A.role_match_cost(a,[(0,0,4),(0,3,2)],(0,0))==(false,2)
         index=A.ResponseIndex()
         example!(worker,index,a,(5,-1,-1),b)
         @test isempty(A.propose_roles(worker,index,a,[2,5],Dict()).offers)
         example!(worker,index,a,(2,-1,-1),a)
         plan=A.propose_roles(worker,index,a,[2,5],Dict())
         offer=only(plan.offers)
+        @test plan.projection.summary==(queries=2,executed=1,prior_tests=4,tested=2,bindings=1)
+        @test plan.projection.outcome==(status=:reused,avoided=1)
+        @test plan.projection.next.through==2 && plan.projection.next.matched==2
+        repeated=A.propose_roles(worker,index,a,[2,5],Dict())
+        @test only(repeated.offers).targets==offer.targets
+        @test repeated.projection.summary.executed==0
+        @test repeated.projection.outcome.avoided==2
+        restricted=A.withdraw_response_roots(worker,index,["2"])
+        @test isempty(restricted.work.scopes) && length(index.work.scopes)==1
+        revoked=A.propose_roles(worker,restricted,a,[2,5],Dict())
+        @test isnothing(revoked.projection.outcome) && revoked.projection.summary.executed==1
+        @test isempty(revoked.offers)
         @test offer.command==(5,-1,-1) && offer.role.axes==[:command]
         @test offer.targets==[(0,0,4,0),(0,2,2,9)]
         @test offer.experiment===:probe
         @test isempty(A.propose_roles(worker,index,a,[5],Dict()).offers)
         @test isempty(A.propose_roles(worker,index,a,[2],Dict()).offers)
-        @test isempty(A.propose_roles(worker,index,b,[2,5],Dict()).offers)
+        lost=A.propose_roles(worker,index,b,[2,5],Dict())
+        @test isempty(lost.offers)
+        @test lost.projection.outcome.status===:out_of_scope && lost.projection.retired==1
+        @test isempty(index.work.scopes)
         @test isempty(A.propose_roles(worker,A.withdraw_response_roots(worker,index,["2"]),a,[2,5],Dict()).offers)
         new=circshift(a,(0,1))
         translated=only(A.propose_roles(worker,index,new,[2,5],Dict()).offers)

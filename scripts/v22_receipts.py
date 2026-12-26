@@ -6,6 +6,7 @@ from scripts.v21_collect import save
 from scripts.v22_commitment import comparison_ticket
 from scripts.v22_operational import digest, legal, require
 from scripts.v22_timing import timing
+from scripts.v22_projection import ProjectionLedger
 from tests.bench.v21_common_online import audit, binding, classify, edits, image
 
 METRICS = {
@@ -155,7 +156,8 @@ def window_edges(prior, current):
 
 
 class Receipts:
-    def __init__(self):
+    def __init__(self, projections=None):
+        self.projections = projections
         self.by_action = {a: Counter() for a in range(1, 8)}
         self.rows = []
         self.pairs = []
@@ -212,6 +214,8 @@ class Receipts:
                    trials=len(offers), admitted=sum(o["admitted"] for o in offers),
                    retries=len(attempts), failures=[f for x in attempts for f in x["failures"]],
                    counts=report.get("counts"), census=report.get("census"), pairs=[p["id"] for p in plans])
+        if self.projections is not None:
+            row["projection"] = self.projections.check(event, prior, report, data, boundary == "continuous")
         self.rows.append(row)
         for prog in report.get("programs", ()):
             for ref, origin in prog["atoms"]:
@@ -268,8 +272,12 @@ class Receipts:
             part = self.rows[first:first+5]
             counters = sum((Counter(r.get("counts") or {}) for r in part), Counter())
             phases = sum((Counter(timings["per_command"][r["command"]]) for r in part), Counter())
+            projections = [r["projection"] for r in part if "projection" in r]
+            forecasts = [q for p in projections for q in (*p.get("previous_trials", ()), p)]
+            measured = sum((Counter(p["evidence"]["summary"]) for p in forecasts if p.get("evidence")), Counter())
             windows.append(dict(first=first+1, last=first+len(part), tail=len(part)<5,
                                 checked=len(part), statuses=Counter(r["boundary"] for r in part),
+                                reranked=len(forecasts)-len(projections), forecasts=Counter(p["status"] for p in forecasts), projection=measured,
                                 losses=sum(len(r["failures"]) for r in part), work=counters, phases_ns=phases,
                                 biggest_stage=max(phases, key=phases.get) if phases else None,
                                 progress=[part[0]["progress"][0], part[-1]["progress"][1]]))
@@ -280,9 +288,9 @@ class Receipts:
                     windows=windows, plans=len(self.pairs), consumption=sum(bool(u["next_consumption"]) for u in self.uses))
 
 
-def inspect(public, directory, *, partial=False):
+def inspect(public, directory, *, partial=False, require_projections=False):
     directory.mkdir(parents=True, exist_ok=False)
-    ledger = Receipts()
+    ledger = Receipts(ProjectionLedger(public, require_projections))
     result = audit(public, partial=partial, on_receipt=ledger)
     require(result["version"] >= 56, "not a V22 ledger")
     timed = timing(public, [r["command"] for r in ledger.rows], partial=partial)

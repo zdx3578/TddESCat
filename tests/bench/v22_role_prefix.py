@@ -12,7 +12,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from v22_response_audit import EXPERIMENT, records, require
 
 COUNTERS = ("definitions", "origins", "anchors", "members", "examples", "fits", "preimages",
-            "ambiguous", "no_contrast", "incompatible")
+            "ambiguous", "no_contrast", "incompatible", "projection_queries", "projection_executed",
+            "projection_coordinates", "projection_needed", "predicted", "avoided", "confirmed")
 
 
 def frame_text(image):
@@ -112,6 +113,6 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     for key in ("julia", "settings", "ledger"):
         parser.add_argument(key, type=Path)
-    parser.add_argument("--mode", choices=("dense", "restricted"), default="restricted")
+    parser.add_argument("--mode", choices=("dense", "restricted", "fresh"), default="restricted")
     args = parser.parse_args()
     print(json.dumps(review(args.julia, args.settings, args.ledger, args.mode), indent=2))

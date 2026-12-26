@@ -537,7 +537,10 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
             click_binding_view(last(knowledge.receipt.frames),decision.enclosure) : nothing
         click_scene = object_probes ? intervention_scene(last(obs.frames),decision.groups) : NamedTuple[]
         isempty(decision.ranked) && break
-        execution_stage!("spatial")
+        # Record retries even if a final permission check later vetoes this slot.
+        projection=frozen ? nothing : (;locked=role_locked,events=[r.event for r in role_prefix.histories],
+            sample=role_prefix.plan.projection)
+        execution_stage!("spatial";projection)
         spatial_started = time_ns()
         role_admission=frozen ? nothing :
             admit_response_roles(role_prefix,adjacent_memory,knowledge,entry,decision,coordinates)
