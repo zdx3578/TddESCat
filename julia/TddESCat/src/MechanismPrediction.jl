@@ -1817,7 +1817,7 @@ function relation_condition_view(knowledge,rec,history,obs)
     versions = IdDict{ActiveMechanism,String}()
     condition_key(rule) = get!(() -> relation_condition_key(rule),keys,rule)
     version(model) = get!(() -> active_id(model),versions,model)
-    numeric_cache = IdDict{ScalarFrontier,Dict{Any,NamedTuple}}()
+    numeric_cache = RelationNumericInputs()
     components=isnothing(knowledge.receipt) || knowledge.receipt.event!=rec.before_ref ? nothing : last(knowledge.receipt.frames)
     return (;models,history,reads,condition_key,version,numeric_cache,source=rec.before_ref,components,
         transients=isnothing(knowledge.receipt) ?

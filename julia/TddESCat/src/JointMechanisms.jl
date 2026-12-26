@@ -340,14 +340,14 @@ function observed_meter_transition(trial, instance)
     isnothing(before) || before != after ? nothing : (;before, after, event=trial.sample.event_id)
 end
 
-function numeric_operand(model,frame,groups,meters;visibility=model.visibility,projection=nothing)
+function numeric_operand(model,frame,groups,meters;visibility=model.visibility,projection=nothing,observed=nothing)
     if model.family==:count
         visible_support(frame,visibility) || return nothing
         domain=model.count_domain
         members = if !isnothing(projection) && domain.include_displays && isempty(domain.exclusions)
             projected_count_members!(projection,model.template)
         else
-            discrete_members(domain,model.template,frame,groups,meters)
+            discrete_members(domain,model.template,frame,groups,meters;observed)
         end
         isnothing(members) && return nothing
         return (;kind=:count,instance=count_domain_ref(model.count_domain,model.template),
@@ -787,7 +787,12 @@ function result_model(model, before, groups, enclosure, action; meters=(),clicke
         projection=if NUMERIC_ROLE_DEMAND[] && !isnothing(work) && work.version==2
             get(work.projections,(before,groups,meters),nothing)
         end
-        operand = numeric_operand(model,before,groups,meters;visibility,projection)
+        scene=if numeric_cache isa RelationNumericInputs && isnothing(model.output_relation) &&
+                model.family==:count && visible_support(before,visibility)
+            relation_numeric_scene!(numeric_cache,before,groups,meters)
+        end
+        observed=isnothing(scene) ? nothing : scene.observed
+        operand = numeric_operand(model,before,groups,meters;visibility,projection,observed)
         isnothing(operand) && return nothing
         if !isnothing(model.output_relation)
             fragment=bound_quantity_fragment(model,operand,meters)
@@ -800,8 +805,11 @@ function result_model(model, before, groups, enclosure, action; meters=(),clicke
         end
         n = operand.value
         guard_instance=visibility==model.visibility ? operand.instance : nothing
+        if numeric_cache isa RelationNumericInputs && isnothing(scene)
+            scene=relation_numeric_scene!(numeric_cache,before,groups,meters)
+        end
         state = bound_numeric_state(n,model.family,before,groups,operand.members,action;meters,history,
-            language=model.numeric.role_language,work)
+            language=model.numeric.role_language,work,relation_scene=scene)
         if trial_consensus_only
             expected=numeric_cache isa TrialProgramCache ?
                 trial_consensus!(numeric_cache,model.numeric,state,n,operand.capacity,guard_instance) :
@@ -813,7 +821,8 @@ function result_model(model, before, groups, enclosure, action; meters=(),clicke
                 (;numeric_cache.work,numeric_cache.version,numeric_cache.port,action=action_key(action),
                     channel=effect_channel(model.family,operand.instance),operand.capacity)
             end
-            images = numeric_images(model.numeric,state,n;upper=operand.capacity,scalar_binding,instance=guard_instance)
+            spellings=numeric_cache isa RelationNumericInputs ? numeric_cache.spellings : nothing
+            images = numeric_images(model.numeric,state,n;upper=operand.capacity,scalar_binding,instance=guard_instance,spellings)
             definition=model.family==:count ? COUNT_DIMENSION : METER_DIMENSION
             reading=evaluate_dimension(definition,images)
             reads = sort!(unique!([r for image in images for r in image.reads]))
@@ -822,7 +831,7 @@ function result_model(model, before, groups, enclosure, action; meters=(),clicke
         result = if isnothing(numeric_cache)
             evaluated(numeric_obligations(model.numeric))
         else
-            cache=numeric_cache isa NamedTuple ? numeric_cache.profiles : numeric_cache
+            cache=numeric_cache isa Union{NamedTuple,RelationNumericInputs} ? numeric_cache.profiles : numeric_cache
             profiles = get!(Dict{Any,NamedTuple},cache,model.numeric)
             obligations = get!(() -> numeric_obligations(model.numeric),profiles,:numeric_obligations)
             get!(() -> evaluated(obligations),profiles,(state,n,operand.capacity,operand.instance,guard_instance))
