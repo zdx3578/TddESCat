@@ -41,6 +41,7 @@ mutable struct Worker
 end
 
 include("NativeSections.jl")
+include("NativeGoals.jl")
 
 function exchange(w,request,tag)
     start=time_ns()

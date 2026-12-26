@@ -48,7 +48,8 @@ function control_answers(target,trial,equalize)
     verdict
 end
 
-function compare_controls(target::Vector{Edit},candidates,anchor,opponent;equalize=local_equalizer)
+function compare_controls(target::Vector{Edit},candidates,anchor,opponent;
+                          equalize=local_equalizer,project=nothing)
     !isempty(target) && length(unique(e[1:2] for e in target))==length(target) &&
         all(e->e[3]!=e[4],target) || error("ambiguous or empty control purpose")
     commands=[r.command for r in candidates]
@@ -69,7 +70,10 @@ function compare_controls(target::Vector{Edit},candidates,anchor,opponent;equali
     end
     choice=anchor
     known=findfirst(==(anchor),commands)
-    possible=Command[c for (c,s) in zip(commands,scores) if s.status==:covered]
+    projection=isnothing(project) ? nothing : project([c!=opponent for c in commands],answers)
+    accepted=isnothing(projection) ? findall(s->s.status==:covered,scores) : projection.selected
+    accepted==findall(s->s.status==:covered,scores) || error("inconsistent control projection")
+    possible=commands[accepted]
     if anchor in possible
         reason=:covered
     elseif isempty(possible)
@@ -82,5 +86,6 @@ function compare_controls(target::Vector{Edit},candidates,anchor,opponent;equali
     i=findfirst(==(choice),commands)
     strict=scores[i].status==:opposed || any(==(1),rival) ? :refuted :
         scores[i].distinct==length(target) ? :supported : :unknown
-    (;selected=choice,reason,strict,scores)
+    result=(;selected=choice,reason,strict,scores)
+    isnothing(projection) ? result : merge(result,(;projection))
 end

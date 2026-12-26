@@ -225,6 +225,63 @@ VisibleServe := function(stream, size)
     Print("visible ",JoinStringsWithSeparator(List(answer,String)," "),"\n");
 end;
 
+# Intersect the inverse images of a conjunction on the observed command
+# domain. A code of 1 contradicts, 2 is unknown, and 3 confirms a member.
+# Freeze the order of occurrences outside this numeric protocol.
+JointGoalFiber := function(n, permitted, columns)
+    local points, labels, eligible, truth, previous, value, yes, agree,
+          together, support, paired, projections, column, id, indices, reps,
+          quotient, selected, count, path, test;
+    if n < 1 or n > 32 or IsEmpty(columns) or not ForAll(permitted,i->i in [1,2]) then
+        Error("invalid action domain");
+    fi;
+    points := FinSet1(n);
+    labels := FinSet1(3);
+    eligible := MapOfFinSets(points,permitted,FinSet1(2));
+    truth := MapOfFinSets(FinSet1(1),[2],FinSet1(2));
+    previous := ProjectionInFactorOfFiberProduct([eligible,truth],1);
+    support := eligible;
+    yes := MapOfFinSets(points,List([1..n],i->3),labels);
+    count := [];
+    for column in columns do
+        if Length(column) <> n or not ForAll(column,i->i in [1..3]) then Error("bad goal read"); fi;
+        value := MapOfFinSets(points,column,labels);
+        paired := UniversalMorphismIntoDirectProduct([Range(support),labels],[support,value]);
+        support := CoastrictionToImage(paired);
+        if PreCompose(support,ImageEmbedding(paired)) <> paired then Error("lost goal reading"); fi;
+        agree := EmbeddingOfEqualizer([value,yes]);
+        projections := [previous,agree];
+        together := ProjectionInFactorOfFiberProduct(projections,1);
+        path := PreCompose(together,previous);
+        test := PreCompose(ProjectionInFactorOfFiberProduct(projections,2),agree);
+        if path <> test then Error("broken goal pullback"); fi;
+        previous := path;
+        Add(count,Length(AsList(previous)));
+    od;
+    # Use the image to identify answer classes. Independently recover
+    # the same partition by coequalizing with the representative map.
+    indices := AsList(support);
+    id := MapOfFinSets(points,[1..n],points);
+    reps := MapOfFinSets(points,List(indices,k->Position(indices,k)),points);
+    quotient := ProjectionOntoCoequalizer([id,reps]);
+    if PreCompose(reps,quotient) <> quotient or
+       Length(Set(AsList(quotient))) <> Length(Set(indices)) then Error("wrong goal quotient"); fi;
+    selected := Set(AsList(previous));
+    if Length(selected) <> Last(count) then Error("duplicate command"); fi;
+    return Concatenation([Length(selected)],count,AsList(quotient),selected);
+end;
+
+JointGoalServe := function(stream, n)
+    local m, permitted, vectors, answer;
+    if n > 32 then Error("oversized command block"); fi;
+    m := ActionRead(stream,1)[1];
+    if m < 1 then Error("empty goal"); fi;
+    permitted := ActionRead(stream,n);
+    vectors := List([1..m],i->ActionRead(stream,n));
+    answer := JointGoalFiber(n,permitted,vectors);
+    Print("preimage ",JoinStringsWithSeparator(List(answer,String)," "),"\n");
+end;
+
 ActionServe := function()
     local stream, request;
     stream := InputTextUser();
@@ -238,6 +295,7 @@ ActionServe := function()
         elif request[1]=2 then ActionCover(stream,request[2]);
         elif request[1]=3 then ActionBinding(stream,request[2]);
         elif request[1]=4 then VisibleServe(stream,request[2]);
+        elif request[1]=5 then JointGoalServe(stream,request[2]);
         else Error("unknown action diagram"); fi;
     od;
     Print("finished ",ActionBlocks," ",Number([1..Length(ActionShapes)],k->IsBound(ActionShapes[k])),"\n");
