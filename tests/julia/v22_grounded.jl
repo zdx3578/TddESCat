@@ -85,6 +85,48 @@ function registration_sharing()
     @test w.kernel.sequence==calls+3 && length(w.ledger.registrations)==2
 end
 
+function qualification_changes(native)
+    g=T.DependencyIndex()
+    changes=NamedTuple[]
+    definition=(;owner=:relation,identity="test")
+    scope=T.response_digest(definition)
+    use=(;definition,scope,grant=nothing,question="task",before_ref="before",training=["training"])
+    evidence=(;scope,event="validated",group="outside",status=:supported,source_outside=true,
+        proof_paths=[(;reads=["training","validation"])])
+    event=Dict{String,Any}("sequence"=>2,"event_id"=>"validated","response_blob"=>"frame")
+    apply(u,e,f;learn=true)=T.apply_control_evidence!(g,u,e,f;changes,learn)
+    @test isnothing(apply(use,evidence,event;learn=false).admitted)
+    @test isnothing(apply(use,merge(evidence,(;source_outside=false)),event).admitted)
+    @test isnothing(apply(use,merge(evidence,(;proof_paths=NamedTuple[],)),event).admitted)
+    @test isempty(g.owners) && isempty(changes)
+    @test_throws ErrorException apply(use,merge(evidence,(;scope="other",)),event)
+    @test_throws ErrorException apply(use,merge(evidence,(;event="other",)),event)
+    grant=apply(use,evidence,event).admitted
+    @test T.active_control_grant(g,scope)==grant
+    other=merge(event,Dict("event_id"=>"counter","sequence"=>3))
+    bad=merge(evidence,(;event="counter",status=:refuted))
+    forged=merge(use,(;grant=merge(grant,(;proof="forged",))))
+    @test_throws ErrorException apply(forged,bad,other)
+    @test T.active_control_grant(g,scope)==grant
+    valid=merge(use,(;grant,))
+    @test apply(valid,bad,other).withdrawal.grant==grant.id
+    @test isnothing(T.active_control_grant(g,scope))
+    g=T.unpack_cognition(T.parse_json(T.JSON.json(T.pack_cognition(g))))
+    generation=g.generation
+    previous=native ? N.CHANNEL[].kernel.sequence : 0
+    @test isnothing(apply(use,evidence,event).admitted)
+    @test isnothing(apply(valid,bad,other).withdrawal)
+    @test length(changes)==2 && g.generation==generation
+    native && @test N.CHANNEL[].kernel.sequence==previous+2
+    @test isnothing(T.active_control_grant(g,scope))
+    old=g
+    g=T.DependencyIndex()
+    @test !isnothing(apply(use,bad,other).rejection)
+    @test isnothing(apply(use,bad,other).rejection)
+    @test isnothing(apply(use,evidence,event).admitted)
+    old.invalid,changes,g.owners[scope].origin.withdrawal
+end
+
 function check_reads()
     # Use raw order to distinguish a stopped query from an eager read.
     graph=T.DependencyIndex()
@@ -116,6 +158,7 @@ end
     @test isnothing(N.CHANNEL[])
     frozen=map(trial,drops)
     recovered=registrations()
+    observed=qualification_changes(false)
     @test "claim" ∉ frozen[1].invalid && "command" ∉ frozen[2].invalid
     @test all(t->all(in(t.invalid),("claim","child","command")),frozen[3:end])
     N.with_backend(N.contract()) do
@@ -125,6 +168,7 @@ end
         @test w.sequence>previous && live==frozen
         @test registrations()==recovered
         registration_sharing()
+        @test qualification_changes(true)==observed
         check_reads()
         for file in ("v21_order_invalidation.jl","v21_dependency_reproof.jl","v21_control_service.jl","v21_control.jl")
             Base.include(Module(),joinpath(@__DIR__,file))

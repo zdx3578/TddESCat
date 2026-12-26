@@ -154,6 +154,35 @@ class Authority(unittest.TestCase):
         for invalid in ([2, 0, 1, 1, 2, 0, 0, 0, 0], [3, 0, 1, 1, 0, 0, 0, 0, 0], [3, 0, 1, 0, 0, 0, 0, 1, 0]):
             self.assertEqual(self.ask(12, invalid)[0], 0)
 
+    def test_control_changes_and_recovery(self):
+        # Build an independent ledger of accepted grants, refusals and
+        # withdrawals. The receipt identity is preserved across every replay.
+        for live, support, outside, paths, invalid in product(range(2), range(-1, 2), range(2), (0, 1, 3), range(2)):
+            row = [live, support, outside, paths, invalid, HUGE, HUGE, 31, 31, 0, 0, 0, 0]
+            expected = 0
+            if live and support < 0:
+                expected = 2
+            if live and support > 0 and outside and paths and not invalid:
+                expected = 1
+            self.assertEqual(self.ask(13, row), [13, expected])
+            stored = row[:9]+[HUGE, 16, 0, HUGE]
+            self.assertEqual(self.ask(13, stored), [13, 3 if live and support < 0 else 0])
+            self.assertEqual(self.ask(13, changed(stored, 12, 0)), [13, 0])
+            self.assertEqual(self.ask(13, changed(stored, 11, 30)), [13, 0])
+            self.assertEqual(self.ask(13, changed(row, 11, 30)), [13, 0])
+        valid = [1, 1, 1, 1, 0, HUGE, HUGE, 31, 31, 0, 0, 0, 0]
+        self.assertEqual(self.ask(13, valid[:9]+[HUGE, 31, 32, 0]), [13, 4])
+        self.assertEqual(self.ask(13, valid[:9]+[HUGE, 31, 0, 0]), [13, 4])
+        refuted = changed(valid, 1, -1)
+        self.assertEqual(self.ask(13, refuted[:9]+[0, 0, 31, 0]), [13, 5])
+        self.assertEqual(self.ask(13, refuted[:9]+[HUGE, 30, 31, HUGE]), [13, 6])
+        for corrupt in ([0, 0, 31, HUGE], [HUGE, 31, 31, 0], [HUGE, 0, 0, HUGE], [HUGE, 31, 0, HUGE],
+                        [HUGE, 30, 31, 0], [HUGE, 30, 0, HUGE+1]):
+            self.assertEqual(self.ask(13, refuted[:9]+corrupt)[0], 0)
+        self.assertEqual(self.ask(13, valid, valid)[0], 0)
+        for i, value in enumerate((2, 2, 2, -1, -1, 0, HUGE+1, 0, 30, -1, -1, -1, -1)):
+            self.assertEqual(self.ask(13, changed(valid, i, value))[0], 0)
+
     def test_early_withdrawals(self):
         stale = [3, 11, 8, 9, 0]
         good = [3, 11, 9, 9, 9]

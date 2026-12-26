@@ -488,13 +488,58 @@ function control_grant_record(use,evidence,event)
     return (;material...,id=response_digest(material))
 end
 
+function control_evidence_decision(index,use,evidence,event,learn)
+    entry=get(index.owners,use.scope,nothing)
+    previous=isnothing(entry) ? nothing : entry.origin
+    stored=isnothing(previous) ? nothing : previous.grant
+    withdrawal=isnothing(previous) ? nothing : previous.withdrawal
+    granted=isnothing(stored) ? nothing : stored.event
+    lost=isnothing(withdrawal) ? nothing : withdrawal.event
+    frozen=use.grant
+    raw=get(event,"event_id",evidence.event)
+    invalid=use.scope in index.invalid
+    if !isnothing(previous)
+        previous.kind===:control_qualification && !(isnothing(stored) && isnothing(withdrawal)) ||
+            error("Malformed control owner")
+    end
+    if isnothing(NativeActionCategory.CHANNEL[])
+        isnothing(LIVE_AUTHORITY[]) || error("Live control settlement lost the native owner")
+        use.scope==evidence.scope && raw==evidence.event || error("Mismatched control evidence")
+        if raw==granted
+            isnothing(frozen) || error("Changed original grant")
+            return 4
+        elseif raw==lost
+            frozen==stored || error("Changed original withdrawal")
+            return isnothing(stored) ? 5 : 6
+        end
+        isnothing(frozen) || frozen==stored || error("Changed control grant")
+        if learn && isnothing(previous) && !invalid && evidence.status==:supported &&
+                evidence.source_outside && !isempty(evidence.proof_paths)
+            return 1
+        elseif learn && isnothing(previous) && evidence.status==:refuted
+            return 2
+        elseif learn && !isnothing(frozen) && evidence.status==:refuted && isnothing(withdrawal)
+            return 3
+        end
+        return 0
+    end
+    grant_id(g)=isnothing(g) ? 0 : authority_id(response_digest(g))
+    status=evidence.status==:supported ? 1 : evidence.status==:refuted ? -1 : 0
+    row=(Int(learn),status,Int(evidence.source_outside),length(evidence.proof_paths),Int(invalid),
+        authority_id(use.scope),authority_id(evidence.scope),authority_id(raw),authority_id(evidence.event),
+        grant_id(stored),authority_id(granted),authority_id(lost),grant_id(frozen))
+    answer=authority_request(13,(row,)).reply
+    length(answer)==2 && answer[1]==13 && answer[2] in 0:6 || error("Invalid native control decision")
+    answer[2]
+end
+
 function apply_control_evidence!(index,use,evidence,event;changes,learn,aliases=nothing,training=use.training)
     ref=evidence.event
     live=use.grant
     d=use.definition
     admitted=rejection=withdrawal=nothing
-    if learn && isnothing(live) && !haskey(index.owners,use.scope) && use.scope ∉ index.invalid &&
-            evidence.status==:supported && evidence.source_outside && !isempty(evidence.proof_paths)
+    decision=control_evidence_decision(index,use,evidence,event,learn)
+    if decision==1
         admitted=control_grant_record(use,evidence,event)
         owner=(kind=:control_qualification,grant=admitted,withdrawal=nothing,authorization=deepcopy(evidence),
             proof_paths=[copy(p.reads) for p in evidence.proof_paths],
@@ -505,12 +550,12 @@ function apply_control_evidence!(index,use,evidence,event;changes,learn,aliases=
         register_consumer!(index,use.scope,owner;reads=[admitted.id],watches=spatial_control_watches(d,retained,ref))
         record_learning_change!(changes,ref,"control_qualification",use.question,use.scope,
             :unqualified,:qualified,admitted)
-    elseif learn && !haskey(index.owners,use.scope) && evidence.status==:refuted
+    elseif decision==2
         rejection=(;event=ref,evidence=response_digest(evidence))
         owner=(kind=:control_qualification,grant=nothing,withdrawal=rejection)
         isnothing(aliases) || (owner=merge(owner,(;representative=use.question,aliases=copy(aliases))))
         register_consumer!(index,use.scope,owner;reads=[ref;training])
-    elseif learn && !isnothing(live) && evidence.status==:refuted && isnothing(index.owners[use.scope].origin.withdrawal)
+    elseif decision==3
         withdrawal=withdraw_control_use!(index,use.scope,use.question,live,evidence;changes,aliases)
     end
     return (;evidence...,use.grant,admitted,rejection,withdrawal)
@@ -691,7 +736,9 @@ function settle_control_uses!(index,uses,before,after,event,prior_sequence,group
             previous=primary.previous
             # Reconstruct only the change made by this event. A subsequent
             # withdrawal stays in force even when replaying the original grant.
-            admitted=!isnothing(previous.grant) && previous.grant.event==evidence.event ? previous.grant : nothing
+            decision=control_evidence_decision(index,primary.use,evidence,event,learn && compatible)
+            decision in 4:6 || error("Control replay lost its previous change")
+            admitted=decision==4 ? previous.grant : nothing
             revoke=isnothing(admitted) ? previous.withdrawal : nothing
             audience=!isnothing(revoke) && !isnothing(previous.grant) ? previous.withdrawal_audience : previous
             audience.representative==primary.use.question && audience.aliases==aliases ||
@@ -701,8 +748,7 @@ function settle_control_uses!(index,uses,before,after,event,prior_sequence,group
             else
                 admitted==control_grant_record(primary.use,evidence,event) || error("Control grant changed on recovery")
             end
-            (;admitted,rejection=isnothing(previous.grant) ? revoke : nothing,
-                withdrawal=isnothing(previous.grant) ? nothing : revoke)
+            (;admitted,rejection=decision==5 ? revoke : nothing,withdrawal=decision==6 ? revoke : nothing)
         else
             apply_control_evidence!(index,primary.use,evidence,event;changes=learning_changes,
                 learn=learn && compatible,aliases,training)

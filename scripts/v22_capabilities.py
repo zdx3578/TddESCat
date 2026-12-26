@@ -152,6 +152,7 @@ BRIDGES = (
     ((4, 42, 58, 69), "Transactions", "ACGroundedConsumers", "KnowledgeDependencies", "authority_request(10,"),
     ((4, 24, 42), "Transactions", "ACProofVerdict", "KnowledgeDependencies", "authority_request(11,"),
     ((4, 6, 42, 58, 69), "Transactions", "ACRegistration", "KnowledgeDependencies", "authority_request(12,"),
+    ((3, 4, 6, 27, 42), "Transactions", "ACControlEvidence", "ControlQualifications", "authority_request(13,"),
     ((4, 23, 32), "Transactions", "ACRemainingSuppliers", "OperationalCommitment", "authority_request(7,"),
     ((18, 23), "Transactions", "ACObservedGroups", "OperationalCommitment", "authority_request(8,"),
     ((21, 23), "Decision", "ACObligations", "OperationalCommitment", 'request,"obligations"'),

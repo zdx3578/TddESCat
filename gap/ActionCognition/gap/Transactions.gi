@@ -1,7 +1,7 @@
 # One state per native session. Values identifying events, payloads and
 # qualifications are lossless positive integers on the wire; 0 is absent.
 # No command can become eligible due to a lost acknowledgement or restart.
-BindGlobal("ACTransactionWidths",[11,14,7,8,11,10,7,4,5,3,2,9]);
+BindGlobal("ACTransactionWidths",[11,14,7,8,11,10,7,4,5,3,2,9,13]);
 
 ACCommandShape := function(cmd)
     if cmd[1]=6 then return Minimum(cmd{[2,3]})>=0 and Maximum(cmd{[2,3]})<64; fi;
@@ -241,6 +241,41 @@ ACRegistration := function(rows)
     return [12,1,0];
 end;
 
+# Same-scope receipt settlement. Results 1/2/3 write a grant, refusal
+# or withdrawal once. Results 4/5/6 reconstruct that earlier change from a
+# sealed receipt; no replay may grant a second time or erase a later loss.
+ACControlEvidence := function(rows)
+    local r,stored,issued,withdrawn,frozen;
+    if Length(rows)<>1 then return [0,0,37]; fi;
+    r:=rows[1];
+    # Learn, verdict, outside group, proof paths, invalid scope, scope and
+    # observed scope, event and observed event, original grant digest and
+    # event, refusal/withdrawal event, exact grant frozen before dispatch.
+    if not ForAll(r{[1,3,5]},x->x in [0,1]) or not r[2] in [-1..1] or r[4]<0 or
+       Minimum(r{[6..9]})<=0 or r[6]<>r[7] or r[8]<>r[9] or
+       Minimum(r{[10..13]})<0 then return [0,0,38]; fi;
+    stored:=r[10]; issued:=r[11]; withdrawn:=r[12]; frozen:=r[13];
+    if (stored=0)<>(issued=0) or (issued>0 and issued=withdrawn) then return [0,0,39]; fi;
+    if issued=r[8] then
+        if frozen<>0 then return [0,0,40]; fi;
+        return [13,4];
+    fi;
+    if frozen<>0 and frozen<>stored then return [0,0,41]; fi;
+    if withdrawn=r[8] then
+        if frozen<>stored then return [0,0,42]; fi;
+        if stored=0 then return [13,5]; fi;
+        return [13,6];
+    fi;
+    if r[1]=0 or withdrawn>0 then return [13,0]; fi;
+    if r[2]=-1 then
+        if stored=0 then return [13,2]; fi;
+        if frozen=stored then return [13,3]; fi;
+    elif stored=0 and r[5]=0 and r[2]=1 and r[3]=1 and r[4]>0 then
+        return [13,1];
+    fi;
+    return [13,0];
+end;
+
 ACTransaction := function(state,mode,rows)
     local t,r,k,i,bad,choice,rights,record;
     if IsEmpty(rows) or not mode in [1..Length(ACTransactionWidths)] or
@@ -251,6 +286,7 @@ ACTransaction := function(state,mode,rows)
     if mode=10 then return ACGroundedConsumers(rows); fi;
     if mode=11 then return ACProofVerdict(rows); fi;
     if mode=12 then return ACRegistration(rows); fi;
+    if mode=13 then return ACControlEvidence(rows); fi;
     # Restart is only legal once in a fresh worker. The transport has
     # already validated all raw receipts against the public environment.
     if mode=1 then
