@@ -1,0 +1,1 @@
+Counter({'[{"experienced":false}]': 25}) {'output_bytes': 14804, 'input_bytes': 81733, 'startup_ns': 1698799340, 'complete': 183, 'nodes': 2179, 'masks': 2339, 'cost': 210, 'equalizers': 2671, 'agreements': 16682, 'products': 27, 'gap_ms': 501, 'native_ns': 769033167, 'verification_nodes': 2573, 'verified': 183, 'direct_ns': 24898894, 'questions': 183}

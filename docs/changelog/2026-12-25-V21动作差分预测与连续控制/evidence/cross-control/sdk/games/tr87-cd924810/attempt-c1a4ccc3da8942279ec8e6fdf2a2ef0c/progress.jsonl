@@ -1,0 +1,6 @@
+{"command":[2,-1,-1],"kind":"start","roles":["original","local","projection","shared","revised"],"session":1,"step":39,"time_ns":1798254875919612355}
+{"command":[2,-1,-1],"costs":{"interventions":1,"matched":39,"ordinary":39,"prefix_receipts":39,"resets":1,"sessions":1,"windows":40},"kind":"end","roles":["original","local","projection","shared","revised"],"session":1,"status":"ok","step":39,"time_ns":1798254875966535006}
+{"command":[3,-1,-1],"kind":"start","roles":["baseline","changed.projection"],"session":2,"step":39,"time_ns":1798254875966565123}
+{"command":[3,-1,-1],"costs":{"interventions":1,"matched":39,"ordinary":39,"prefix_receipts":39,"resets":1,"sessions":1,"windows":40},"kind":"end","roles":["baseline","changed.projection"],"session":2,"status":"ok","step":39,"time_ns":1798254876002117129}
+{"command":[4,-1,-1],"kind":"start","roles":["changed.projection"],"session":3,"step":39,"time_ns":1798254876002144010}
+{"command":[4,-1,-1],"costs":{"interventions":1,"matched":39,"ordinary":39,"prefix_receipts":39,"resets":1,"sessions":1,"windows":40},"kind":"end","roles":["changed.projection"],"session":3,"status":"ok","step":39,"time_ns":1798254876038335162}

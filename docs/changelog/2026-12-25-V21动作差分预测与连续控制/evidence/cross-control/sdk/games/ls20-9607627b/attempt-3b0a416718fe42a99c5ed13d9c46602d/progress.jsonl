@@ -1,0 +1,16 @@
+{"command":[3,-1,-1],"kind":"start","roles":["original","local","projection","shared","revised"],"session":1,"step":44,"time_ns":1798254867831488698}
+{"command":[3,-1,-1],"costs":{"interventions":1,"matched":44,"ordinary":44,"prefix_receipts":44,"resets":1,"sessions":1,"windows":55},"kind":"end","roles":["original","local","projection","shared","revised"],"session":1,"status":"ok","step":44,"time_ns":1798254867927990199}
+{"command":[4,-1,-1],"kind":"start","roles":["baseline","changed.shared"],"session":2,"step":44,"time_ns":1798254867928018822}
+{"command":[4,-1,-1],"costs":{"interventions":1,"matched":44,"ordinary":44,"prefix_receipts":44,"resets":1,"sessions":1,"windows":55},"kind":"end","roles":["baseline","changed.shared"],"session":2,"status":"ok","step":44,"time_ns":1798254867998143446}
+{"command":[1,-1,-1],"kind":"start","roles":["baseline"],"session":3,"step":46,"time_ns":1798254867998232543}
+{"command":[1,-1,-1],"costs":{"interventions":1,"matched":46,"ordinary":46,"prefix_receipts":46,"resets":1,"sessions":1,"windows":62},"kind":"end","roles":["baseline"],"session":3,"status":"ok","step":46,"time_ns":1798254868074747483}
+{"command":[2,-1,-1],"kind":"start","roles":["changed.shared"],"session":4,"step":46,"time_ns":1798254868074777108}
+{"command":[2,-1,-1],"costs":{"interventions":1,"matched":46,"ordinary":46,"prefix_receipts":46,"resets":1,"sessions":1,"windows":62},"kind":"end","roles":["changed.shared"],"session":4,"status":"ok","step":46,"time_ns":1798254868151510326}
+{"command":[3,-1,-1],"kind":"start","roles":["original","local","projection","shared","revised"],"session":5,"step":46,"time_ns":1798254868151542056}
+{"command":[3,-1,-1],"costs":{"interventions":1,"matched":46,"ordinary":46,"prefix_receipts":46,"resets":1,"sessions":1,"windows":62},"kind":"end","roles":["original","local","projection","shared","revised"],"session":5,"status":"ok","step":46,"time_ns":1798254868227261347}
+{"command":[4,-1,-1],"kind":"start","roles":["changed.shared"],"session":6,"step":46,"time_ns":1798254868227290421}
+{"command":[4,-1,-1],"costs":{"interventions":1,"matched":46,"ordinary":46,"prefix_receipts":46,"resets":1,"sessions":1,"windows":62},"kind":"end","roles":["changed.shared"],"session":6,"status":"ok","step":46,"time_ns":1798254868303416103}
+{"command":[1,-1,-1],"kind":"start","roles":["original","local","projection","shared","revised"],"session":7,"step":124,"time_ns":1798254868303506121}
+{"command":[1,-1,-1],"costs":{"interventions":1,"matched":124,"ordinary":124,"prefix_receipts":124,"resets":1,"sessions":1,"windows":155},"kind":"end","roles":["original","local","projection","shared","revised"],"session":7,"status":"ok","step":124,"time_ns":1798254868461133322}
+{"command":[2,-1,-1],"kind":"start","roles":["baseline","changed.shared"],"session":8,"step":124,"time_ns":1798254868461166113}
+{"command":[2,-1,-1],"costs":{"interventions":1,"matched":124,"ordinary":124,"prefix_receipts":124,"resets":1,"sessions":1,"windows":155},"kind":"end","roles":["baseline","changed.shared"],"session":8,"status":"ok","step":124,"time_ns":1798254868620533139}
