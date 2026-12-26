@@ -804,6 +804,8 @@ function tracked_join_result(evaluation,left,right,layout,header,left_rows,right
     return step.table
 end
 
+include("JoinOperands.jl")
+
 function exact_relation_join(evaluation,left,right,layout;reads=(),attribute_columns=(),route=nothing,
                              maintenance_request=nothing)
     if !isnothing(maintenance_request) && hasproperty(maintenance_request,:delivery)
@@ -848,17 +850,25 @@ function exact_relation_join(evaluation,left,right,layout;reads=(),attribute_col
             maintenance_request,work)
     end
     result = Dict{Tuple,Vector{String}}()
+    dense=length(joined.pairs)>64 && length(left_rows)+length(right_rows)<=2length(joined.pairs)
+    encoder=dense && isnothing(INGESTION_JOIN_REUSE[]) ?
+        JoinOperands(evaluation,shared,output,distinct,length(left_rows),length(right_rows)) : nothing
     for (l,r) in joined.pairs
         lrow,lref = left_rows[l]
         rrow,rref = right_rows[r]
         row = (lrow...,rrow...)
         all(row[a+1] != row[b+1] for (a,b) in distinct) || continue
         values = Tuple(row[i+1] for i in output)
-        witness = relation_witness!(evaluation,"and",[lref,rref];detail=[shared,output,distinct,row],
-            exact_join=(;left=lrow,right=rrow,lref,rref))
+        detail=[shared,output,distinct,row]
+        witness = if isnothing(encoder)
+            relation_witness!(evaluation,"and",[lref,rref];detail,exact_join=(;left=lrow,right=rrow,lref,rref))
+        else
+            join_conjunction!(evaluation,encoder,l,r,left_rows[l],right_rows[r],detail)
+        end
         push!(get!(Vector{String},result,values),witness)
     end
-    table = finite_relation_result(evaluation,"join",header,result,[left,right];detail=layout)
+    finished = isnothing(encoder) ? emit_relation_rows(evaluation,result) : emit_join_outputs!(evaluation,result,encoder.scope)
+    table = finite_relation_result(evaluation,"join",header,finished,[left,right];detail=layout,witnessed=true)
     live=current_join_result(evaluation,table,maintenance_request,capture)
     (live!==table || isnothing(capture)) && return live
     join=(;joined.request,joined.pairs,left=first.(left_rows),right=first.(right_rows),context)
