@@ -4,7 +4,7 @@
 module OnlineDriver
 Base.Experimental.@compiler_options infer=false optimize=0
 
-using ..TddESCat: NativeActionCategory
+using ..TddESCat: revisit_projection
 using ..TddESCat: NativeActionCategory, AdjacentEffects, adjacent_selection, adjacent_commitment, CommonControl, COMMON_ACTION_VERSION
 using ..TddESCat: bind_read_generation, bind_member_journal!, open_member_command!, record_member_decision!
 using ..TddESCat: record_effect_task!, effect_menu, bind_effect_menu, EFFECT_CONSTRUCTION_VERSION
@@ -923,7 +923,13 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
                 relations,obs,decision;meters,relation=relation_offers,
                 revalidate=transfer,withdrawn=target_withdrawals,guard_context)
         end
-        endpoint = relation_tasks ? transition_experiments(relations,obs,decision,context;service,before_ref=rec.before_ref) : NamedTuple[]
+        endpoint_projections=frozen || get(session_contract,"common_action_version",0)<54 ? nothing : NamedTuple[]
+        revisits=isnothing(endpoint_projections) ? nothing : revisit_projection(adjacent_memory,knowledge,entry)
+        if !isnothing(revisits)
+            adjacent_proposal=merge(adjacent_proposal,(;revisits))
+        end
+        endpoint = relation_tasks ? transition_experiments(relations,obs,decision,context;
+            service,before_ref=rec.before_ref,projections=endpoint_projections) : NamedTuple[]
         if (relation_tasks || transfer) && isnothing(relations.restart)
             isnothing(relation_offers) && (relation_offers=NamedTuple[])
             append!(relation_offers,query_experiments!(relations,obs,decision,meters;endpoint,service,slot_sources,
@@ -1056,7 +1062,7 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
             protect_opportunities=action_comparison && action_comparison_version==3,remaining_actions=remaining,
             joint_service=!frozen && revision_service_version>=3,
             control_collection,construction_offers,effect_offers,window_history,preservation,preservation_feedback_version,
-            control_routing,endpoint_preview=action->bind_transition_trials(relations,nothing,obs,action,
+            control_routing,revisits,endpoint_preview=action->bind_transition_trials(relations,nothing,obs,action,
                 decision.groups;context,before_ref=rec.before_ref,required_endpoint=true),
             share_observations=observe_omissions && get(session_contract,"unclaimed_version",0)>=3,
             source_routes=!frozen && get(session_contract,"source_route_version",0)==1,
@@ -1800,6 +1806,10 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
                 arbitration.shared_role_controls,
                 program_binding_questions=[b.question for b in arbitration.program_binding_offers],arbitration.service_index,
                 arbitration.scientific_questions,arbitration.literal_comparisons)
+            if !isnothing(endpoint_projections)
+                decision_record["task_arbitration"]=merge(decision_record["task_arbitration"],
+                    (;endpoint_projections,revisits))
+            end
             if !frozen && recursive_discovery_version>=6
                 decision_record["task_arbitration"]=merge(decision_record["task_arbitration"],
                     (;revision_service_version))

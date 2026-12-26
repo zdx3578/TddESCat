@@ -165,11 +165,20 @@ def verify_ticket(ticket, session, *, isolated=False):
     if version < 45:
         require(native is None and (not ticket or "category" not in ticket), "Unversioned category backend")
         return Counter()
+    if version >= 54:
+        require(native is not None, "Missing required native CAP identity")
     if native is not None:
-        require(isinstance(native, dict) and set(native) == {"version", "program", "binary"}
-                and integer(native["version"]) and native["version"] == 1 and all(
+        fields = {"version", "program", "binary"}
+        if version >= 54:
+            fields.update(("settings", "versions"))
+        require(isinstance(native, dict) and set(native) == fields and integer(native["version"])
+                and native["version"] == (2 if version >= 54 else 1) and all(
                     isinstance(native[k], str) and re.fullmatch("[0-9a-f]{64}", native[k])
-                    for k in ("program", "binary")), "Unsealed category program")
+                    for k in fields - {"version", "versions"}), "Unsealed category program")
+        if version >= 54:
+            require(isinstance(native["versions"], list) and len(native["versions"]) == 3
+                    and all(isinstance(v, str) and re.fullmatch(r"[0-9]+([.-][0-9]+)+", v)
+                            for v in native["versions"]), "Invalid native CAP version pin")
     if ticket is None:
         require(isolated, "Missing live category commitment")
         return Counter()
@@ -179,6 +188,10 @@ def verify_ticket(ticket, session, *, isolated=False):
         require(ticket["category"]["version"] == (2 if version >= 47 else 1),
                 "Wrong native binding protocol")
     counts = verify_category(ticket["category"]) if native else Counter()
+    if version >= 54:
+        from scripts.v21_projection import verify_continuation
+        require(ticket["category"]["versions"] == native["versions"], "Native CAP runtime version drift")
+        verify_continuation((ticket.get("control") or {}).get("plan") or {})
     if version >= 47:
         check_plan_diagrams(ticket, native)
     if version >= 48 and "forecast" in ticket:

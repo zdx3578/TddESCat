@@ -151,6 +151,13 @@ function freeze_question_contracts(arbitration,item,before_ref,proofs,relation_t
     claims=endpoint_observation_index(endpoints,before_ref,supports)
     bindings=Dict(b.question=>b.note for b in get(arbitration,:program_binding_offers,()))
     companion = get(arbitration,:phase_companion,nothing)
+    # Index the selected public command once, preserving first-occurrence
+    # lookup for repeated proposals and the leader/companion precedence.
+    addressed=Dict{String,NamedTuple}()
+    for p in arbitration.candidates
+        p.action==item.action && p.question in served && get(p,:ready,true) || continue
+        get!(addressed,p.question,p)
+    end
     result = NamedTuple[]
     for id in arbitration.served
         p = if arbitration.choice.question==id
@@ -159,7 +166,7 @@ function freeze_question_contracts(arbitration,item,before_ref,proofs,relation_t
             companion.action==item.action || error("Companion phase read changed its selected complete command")
             companion
         else
-            first(p for p in arbitration.candidates if p.question==id && p.action==item.action && get(p,:ready,true))
+            addressed[id]
         end
         distinction=get(p,:output_distinction,nothing)
         bound_distinction=!isnothing(distinction) && !isnothing(circuit) &&

@@ -67,10 +67,28 @@ class NativeTickets(unittest.TestCase):
         from scripts.v21_capture_identity import action_category_identity, check_action_category
 
         with TemporaryDirectory() as tmp, patch.dict(os.environ, {}, clear=True):
-            self.assertIsNone(action_category_identity())
-            os.environ.update(TDDE_ACTION_CAP_GAP=sys.executable, TDDE_ACTION_CAP_ROOTS=tmp)
-            seal = dict(native_action_category=action_category_identity())
             public = Path(tmp)
+            settings = public / "action-category.toml"
+            os.environ.update(TDDE_ACTION_CAP_GAP=sys.executable, TDDE_ACTION_CAP_ROOTS=tmp)
+            with self.assertRaisesRegex(ValueError, "Missing required"):
+                action_category_identity(settings)
+            content = (f'schema_version = 1\nexecutable = "{sys.executable}"\npackage_roots = ["{tmp}"]\n'
+                       '[versions]\ngap = "4.16.1"\ncap = "2026.12-24"\nfinsets_for_cap = "2026.12-05"\n')
+            settings.write_text(content)
+            identity = action_category_identity(settings)
+            self.assertEqual(identity["version"], 2)
+            self.assertEqual(identity["versions"], self.proof["versions"])
+            os.environ.clear()
+            self.assertEqual(identity, action_category_identity(settings))
+            for bad in (content.replace(sys.executable, "relative"), content.replace(tmp, tmp+"/missing"),
+                        content.replace("4.16.1", ""), content.replace("cap =", "oops ="),
+                        content.replace(" = 1", " = true"), content.replace(f'["{tmp}"]', f'["{tmp}", "{tmp}/."]')):
+                settings.write_text(bad)
+                with self.assertRaises(ValueError):
+                    action_category_identity(settings)
+            settings.write_text(content.replace("4.16.1", "4.16.2"))
+            self.assertNotEqual(identity["settings"], action_category_identity(settings)["settings"])
+            seal = dict(native_action_category=identity)
             (public / "learning").mkdir()
             pin = public / "learning/session.json"
             pin.write_text(json.dumps(seal))
@@ -80,19 +98,22 @@ class NativeTickets(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "sealed launch"):
                     check_action_category(public, seal)
 
-    def test_solver_only_runtime(self):
+    def test_native_protocol_requires_an_exact_loaded_version(self):
+        proof = dict(self.proof, version=2, bindings=[])
+        backend = dict(version=2, program="a"*64, binary="b"*64, settings="c"*64, versions=proof["versions"])
+        ticket = dict(version=54, category=proof)
+        session = dict(common_action_version=54, native_action_category=backend)
+        self.assertEqual(verify_ticket(ticket, session)["cap_pairs"], 8)
+        for changed in (None, self.session["native_action_category"], dict(backend, settings=""),
+                        dict(backend, versions=["4.16.2", *proof["versions"][1:]])):
+            with self.assertRaises(ValueError):
+                verify_ticket(ticket, dict(session, native_action_category=changed))
+
+    def test_no_backend_in_role_environment(self):
         from tddesc_tools import isolation
 
         with patch.object(isolation, "julia_depot_path", return_value="depot"), patch.dict(os.environ, {}, clear=True):
             keys = ("TDDE_ACTION_CAP_GAP", "TDDE_ACTION_CAP_ROOTS")
-            self.assertFalse(set(keys) & isolation.role_environment({}, "solver").keys())
-            os.environ[keys[0]] = sys.executable
-            with self.assertRaises(isolation.NativeAccessUnavailable):
-                isolation.role_environment({}, "solver")
-            os.environ[keys[1]] = str(Path.cwd())
-            self.assertFalse(set(keys) & isolation.role_environment({}, "service").keys())
-            env = isolation.role_environment({}, "solver")
-            self.assertEqual([env[k] for k in keys], [os.environ[k] for k in keys])
-            os.environ[keys[1]] += ";relative"
-            with self.assertRaises(isolation.NativeAccessUnavailable):
-                isolation.role_environment({}, "solver")
+            os.environ.update(dict(zip(keys, [sys.executable, str(Path.cwd())], strict=True)))
+            for role in ("solver", "service"):
+                self.assertFalse(set(keys) & isolation.role_environment({}, role).keys())

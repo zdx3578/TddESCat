@@ -14140,7 +14140,7 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
             process_gain = None
             if closure_session.get("common_action_version", 0) >= 46:
                 process_gain = process_audit.verify(event, prior, response, decision.get("adjacent_effect"),
-                                                    check.get("adjacent_effect"))
+                                                    check.get("adjacent_effect"), arbitration=arbitration)
             action_effect_tasks.verify(closure_session, decision, check, event, previous, response)
             effect_invention.verify(closure_session, decision, check, event, previous, response,
                                     confirmed_groups=control_groups)

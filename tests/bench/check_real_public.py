@@ -1034,6 +1034,8 @@ def frozen_offer_ranking(offers, ready, index, *, priority=(), compatible=False,
     experiment = None
     shared_guides = {}
     if not constraints and mode is None and not start and not coverage and not (schedule and schedule["due"]):
+        from scripts.v21_projection import project_exploration
+        admissible, selection = project_exploration(admissible, selection, ready, arbitration or {})
         active = [p for p in admissible if p["question"] in selection]
         fresh_visual = active and all(
             p["source"] == "spatial" and not p["control"] and "visual_continuation" not in p

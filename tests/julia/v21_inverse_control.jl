@@ -108,6 +108,23 @@ end
         Set([(:fixed,:other),(:fixed,:changed)])
     @test summary.reach_classes==2 && summary.distance_classes==10
     @test summary.partition.rounds==[1,7,10,12,14,16,18,20,22,24]
+    N=T.NativeActionCategory
+    N.with_backend(N.contract()) do
+        refined=G.continuation_classes(graph)
+        @test refined.rounds==summary.partition.rounds
+        @test refined.labels==summary.partition.labels
+        @test refined.quotient==summary.partition.quotient
+        @test first(refined.native_partition).members==80
+        @test first(refined.native_partition).classes==7
+        full=G.hold_view!(deepcopy(history),model,q)
+        @test full.cache.summary.partition==refined
+        if haskey(ENV,"TDDE_CONTINUATION_CASE")
+            holding=(;domain=length(graph.rows),classes=length(refined.quotient),
+                partition_checks=refined.examined,refined.rounds,refined.native_partition)
+            T.atomic_json(ENV["TDDE_CONTINUATION_CASE"],(;model.sites,moves=getproperty.(model.maps,:move),
+                question=q,purpose=(;holding)))
+        end
+    end
     @test G.hold_view!(history,model,q).update.mode==:reused
     for (i,row) in pairs(graph.rows),k in eachindex(row)
         previous=row[k]

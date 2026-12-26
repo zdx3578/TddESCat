@@ -27,6 +27,7 @@ rustc-ice-*.txt
 /.venv/
 /runs/
 /config/*.local.toml
+/config/action-category.toml
 __pycache__/
 .pytest_cache/
 *.egg-info/

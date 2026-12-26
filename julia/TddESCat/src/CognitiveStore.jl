@@ -5,7 +5,7 @@ constructors. Process objects, closures and worker handles have no wire encoding
 const COGNITIVE_TYPES = let
     table = Dict{String,Any}()
     for type in (Any,Nothing,Bool,Int8,UInt8,Int16,UInt16,Int32,UInt32,Int64,UInt64,
-            Int128,UInt128,BigInt,Float32,Float64,String,Symbol,Tuple,NamedTuple,Pair,Array,
+            Int128,UInt128,BigInt,Float32,Float64,String,AbstractString,SubString{String},Symbol,Tuple,NamedTuple,Pair,Array,
             AbstractDict,Dict,IdDict,Set,BitSet,BitArray,UnitRange,CartesianIndex,Rational,Char)
         table[string(nameof(type))] = type
     end
@@ -474,6 +474,9 @@ Base.@nospecializeinfer function pack_cognition(@nospecialize(value);store=nothi
     end
     function pack(@nospecialize(x),via_edge=false)
         (isnothing(x) || x isa Bool || x isa String || x isa Int) && return x
+        # Store only the visible text, never the backing string or Julia's
+        # internal byte offsets. Typed vectors still retain their element type.
+        x isa SubString{String} && return Any["substring",String(x)]
         x isa Char && return Any["char",Int(x)]
         x isa Rational && return Any["ratio",typeid(typeof(x)),string(numerator(x)),string(denominator(x))]
         x isa Symbol && return ["symbol",String(x)]
@@ -743,6 +746,10 @@ function unpack_cognition(wire;store=nothing,epoch=nothing)
     function unpack(row)
         !(row isa AbstractVector) && return row
         tag = row[1]
+        if tag=="substring"
+            length(row)==2 && row[2] isa String || error("Invalid cognitive substring")
+            return SubString(row[2])
+        end
         tag == "char" && return Char(row[2])
         tag == "ratio" && return types[row[2]](parse(BigInt,row[3]),parse(BigInt,row[4]))
         tag == "symbol" && return Symbol(row[2])
@@ -828,6 +835,7 @@ function unpack_cognition(wire;store=nothing,epoch=nothing)
             types[entry[2]]([unpack(v) for v in entry[3]])
         elseif kind == "struct"
             T = types[entry[2]]
+            T <: AbstractString && error("Strings require their closed value encoding")
             fields=entry[3]
             if T in (ActiveMechanism,JointTrialAssessment,MotionBinding,MotionExample,GuardSearch) && length(fields)==fieldcount(T)-1
                 T((unpack(v) for v in fields)...)

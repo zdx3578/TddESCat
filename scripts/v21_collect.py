@@ -17,10 +17,9 @@ from scripts.v14_public_validation import diagnostic_report_path, read_diagnosti
 from scripts.v18_public_pair import selected_public
 from scripts.v21_capture_identity import (
     AGENT, COMMON_PROFILE, PROFILE, ROOT, STAGES, SUITE, attempt_ledger, budget, capture_identity, runtime_template,
-    original_case, require_original,
+    original_case, require_original, action_category_identity,
 )
 from scripts.v21_public25 import batch
-from tddesc_tools.isolation import action_category_environment
 from tddesc_tools.resource_watch import watch_resources
 
 BUDGET = budget()
@@ -138,7 +137,10 @@ def collect(directory, report, bundle=None, jobs=1, *, profile=PROFILE):
         raise FileNotFoundError(source)
     limit = budget(profile)
     agent = runtime_template(profile)
+    backend = action_category_identity(probe=True)
     seal = capture_identity(source, games, profile=profile)
+    if seal["native_action_category"] != backend:
+        raise ValueError("Native CAP backend changed after preflight")
     if seal["budget"] != limit:
         raise ValueError("Budget changed during startup")
     report.mkdir(parents=True)
@@ -164,9 +166,12 @@ if __name__ == "__main__":
     parser.add_argument("--common-actions", action="store_true",
                         help="Use the shared longer budget including room for isolated actions")
     parser.add_argument("--native-cap", action="store_true",
-                        help="Require TDDE_ACTION_CAP_GAP and TDDE_ACTION_CAP_ROOTS for every solver")
+                        help="Check action-category.toml immediately (native CAP is required for all live learners)")
     args = parser.parse_args()
-    if args.native_cap and not action_category_environment():
-        parser.error("native CAP requires TDDE_ACTION_CAP_GAP and TDDE_ACTION_CAP_ROOTS")
+    if args.native_cap:
+        try:
+            action_category_identity()
+        except (ValueError, OSError) as exc:
+            parser.error(str(exc))
     selected = COMMON_PROFILE if args.common_actions else PROFILE
     raise SystemExit(0 if collect(args.directory, args.report, args.bundle, args.jobs, profile=selected) else 1)

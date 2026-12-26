@@ -809,7 +809,8 @@ function frozen_effect_queries(active,selected,frame,history,context,feedback;so
             training=plan.parents
         end
         output_origin=if typed_control_sources && !isempty(output_reads)
-            certificate=rule.effects[slot].output_relation.certificate
+            certificate=output_task_certificate(rule.effects[slot].output_relation)
+            isnothing(certificate) && error("Typed output reads lack a construction question and evidence")
             evidence_source=(question=certificate.question,evidence=certificate.evidence_ref)
             isnothing(training) || isempty(training.evidence) ? evidence_source :
                 merge(evidence_source,(ancestor_evidence=training.evidence,))
@@ -1260,13 +1261,25 @@ function disputed_control_channels(supports,forecasts)
     return disputed
 end
 
+# An open relation's rank factorization is a prediction witness, not a
+# typed construction question. Only the latter owns an observation port.
+function output_task_certificate(relation)
+    hasproperty(relation,:certificate) || return nothing
+    certificate=relation.certificate
+    isnothing(certificate) && return nothing
+    hasproperty(certificate,:question) && hasproperty(certificate,:evidence_ref) &&
+        hasproperty(relation,:structure) && hasproperty(relation.structure,:definition) || return nothing
+    return certificate
+end
+
 function output_observation_port(knowledge,effect,part,groups,role_index,domain,before,expected)
     (isnothing(part) || !hasproperty(part,:output_inputs)) && return nothing
     quantity=quantity_output(effect.family)
     (quantity || effect.family in (:translation,:pigment)) || return nothing
     relation=effect.output_relation
-    (isnothing(relation) || !hasproperty(relation,:certificate)) && return nothing
-    origin=relation.certificate.question
+    certificate=output_task_certificate(relation)
+    isnothing(certificate) && return nothing
+    origin=certificate.question
     task=get(knowledge.constructions.tasks,origin,nothing)
     isnothing(task) && return nothing
     # Only extend the original comparison domain. Older tasks have their
@@ -1296,7 +1309,7 @@ function output_observation_port(knowledge,effect,part,groups,role_index,domain,
         interface_rows=[interface_component_count(other,groups)]
     end
     operand=quantity ? program_input(part) : sort(part.basis)
-    probe=(;definition,evidence=relation.certificate.evidence_ref,origin,cell,operand,family=effect.family,reads)
+    probe=(;definition,evidence=certificate.evidence_ref,origin,cell,operand,family=effect.family,reads)
     isnothing(numeric_scope) || (probe=merge(probe,(;numeric_scope)))
     return (;probe,inputs=part.output_inputs,interface_rows)
 end
