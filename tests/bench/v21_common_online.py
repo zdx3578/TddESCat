@@ -585,7 +585,7 @@ def check_heading(programs, available, before, command, final):
             require(result.get((i, j), before[j, i]) == expected[j, i], "inconsistent heading output")
 
 def check_generation(ticket, before, command, *, history=None, clock_history=None,
-                     order_history=None, phase_predictions=None):
+                     order_history=None, phase_predictions=None, common_underlay=None):
     forecast = ticket["forecast"]
     trace = ticket["generation"]
     available = set(ticket["reads"])
@@ -657,6 +657,14 @@ def check_generation(ticket, before, command, *, history=None, clock_history=Non
     if ticket.get("version", 0) >= 56:
         from scripts.v22_commitment import original_domain as before_operational
         final = before_operational(ticket, final)
+        if common_underlay is not None:
+            require(final == common_underlay, "changed input before operational composition")
+        elif (trace.get("operational") or {}).get("version", 1) >= 2:
+            from scripts.v22_commitment import comparison_ticket
+            other = comparison_ticket(ticket)
+            if other is not None:
+                check_generation(other, before, command, history=history, clock_history=clock_history,
+                                 order_history=order_history, common_underlay=final)
     if ticket.get("version", 0) >= 34:
         require("transfer" in programs, "missing common transfer trace")
     if programs.get("transfer") is not None:

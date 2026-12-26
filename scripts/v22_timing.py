@@ -1,0 +1,92 @@
+"""Receipt-aligned timings for the real solver. Read-only, including retries and incomplete spans."""
+from collections import Counter, defaultdict
+import json
+from math import ceil
+from statistics import median
+
+from scripts.v21_common_actions import require
+
+
+def distribution(samples):
+    # Same units and nearest-rank p95 as the native CAP timing experiment.
+    values = sorted(samples)
+    if not values:
+        return None
+    n = len(values)
+    return dict(count=n, seconds=sum(values)/1e9, mean_ms=sum(values)/n/1e6, median_ms=median(values)/1e6,
+                p95_ms=values[ceil(.95*n)-1]/1e6, max_ms=values[-1]/1e6)
+
+
+def measure(records):
+    intervals, open_spans, generations = [], [], set()
+    prior = None
+    for r in records:
+        generation = r["generation"]
+        if prior is None or generation != prior["generation"]:
+            require(generation not in generations and r["sequence"] == 1 and r["previous_ns"] is None,
+                    "Crossed execution generation")
+            if prior is not None:
+                open_spans.append((prior["generation"], prior["command"], prior["stage"]))
+            generations.add(generation)
+        else:
+            dt = r["monotonic_ns"]-prior["monotonic_ns"]
+            require(dt >= 0 and r["previous_ns"] == dt and r["sequence"] == prior["sequence"]+1,
+                    "Non-contiguous stage trace")
+            # The new boundary may name another command. Its elapsed time
+            # and work belong to the previous command, including tail work.
+            item = dict(elapsed_ns=dt, **{k: prior[k] for k in ("generation", "sequence", "command", "stage")})
+            settlement = r.get("settlement")
+            if settlement:
+                phases = settlement["phases"]
+                require(settlement["start_ns"] == prior["monotonic_ns"] and prior["stage"] == "settle_queries"
+                        and sum(p["wall_ns"] for p in phases) == dt, "Dropped or overlapping query phases")
+                item["settlement"] = {k: sum(p[k] for p in phases)
+                                      for k in ("compile_ns", "recompile_ns", "gc_ns", "allocated_bytes",
+                                                "owner_lock_ns", "owner_wait_read_ns", "missing_wait_reports")}
+            for k, group in r["reuse"].items():
+                require(group["requests"] == group["first"]+group["same"]+group["unbound"]
+                        and group["same"] == group["eligible"]+group["unlicensed"]
+                        and group["eligible"] == group["reused"]+group["compared"]+group["declined"]
+                        and group["executions"] == group["requests"]-group["reused"],
+                        "Unbalanced reuse for "+k)
+            for field in ("counters", "reuse"):
+                if r[field]:
+                    item[field] = r[field]
+            intervals.append(item)
+        prior = r
+    if prior is not None:
+        open_spans.append((prior["generation"], prior["command"], prior["stage"]))
+    return intervals, open_spans
+
+
+def timing(public, commands, *, partial=False):
+    with (public/"learning/execution.jsonl").open() as src:
+        lines, gaps = measure(map(json.loads, src))
+    paid = set(commands)
+    require(len(paid) == len(commands), "Duplicate charged command")
+    rows = defaultdict(Counter)
+    overall = Counter()
+    calls = Counter()
+    totals = Counter()
+    samples = defaultdict(list)
+    for line in lines:
+        cmd, stage, amount = line["command"], line["stage"], line["elapsed_ns"]
+        if stage == "public_roundtrip":
+            calls[cmd] += 1
+        if cmd not in paid:
+            overall["outside_completed_commands"] += amount
+            continue
+        overall[stage] += amount
+        rows[cmd][stage] += amount
+        totals.update(line.get("settlement", {}))
+    incomplete = [c for c in commands if calls[c] != 1 or "persist_check" not in rows[c]]
+    require(partial or not incomplete, "Missing or repeated roundtrip or settlement")
+    for cmd in commands:
+        for k, value in rows[cmd].items():
+            samples[k].append(value)
+    series = [sum(rows[c].values()) for c in commands]
+    return dict(ledger=lines, unmeasured_tail=gaps, missing_or_repeated=incomplete,
+                unmatched_calls={k: n for k, n in calls.items() if k not in paid},
+                by_stage={k: distribution(v) for k, v in samples.items()}, total_ns=overall,
+                settlement_subset=totals, first=distribution(series[:1]), later=distribution(series[1:]),
+                per_command={c: rows[c] for c in commands})

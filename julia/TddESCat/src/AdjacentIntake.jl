@@ -228,17 +228,10 @@ function hold_commitment(memory,frame,command,menu,forecast,generation)
     merge(forecast,(;expects_empty=true,reads)),merge(generation,(;ordered)),proof
 end
 
-function adjacent_commitment(memory,entry,action,proposal,source;control=nothing,archive=nothing,claims=())
-    command=action_key(action)
-    # Other services can supersede our proposal. Always forecast the final
-    # command on its own prefix; never score the unissued action.
+# Both forecasts share the exact pre-composition program and observation.
+# Re-evaluate only downstream operators whose input changed.
+function adjacent_suffix(memory,entry,command,generated,archive)
     frame=last(entry.observation.frames)
-    prepared=get(proposal,:prepared,nothing)
-    reuse=!isnothing(prepared) && prepared.before==entry.event["event_id"] && prepared.command==command
-    common=reuse ? prepared.common : AdjacentEffects.common_forecast(memory.history,frame,command,entry.observation.available_actions)
-    generated=reuse ? prepared.generated : AdjacentEffects.generated_forecast(memory.generated,memory,frame,command,common;
-        equalize=action_equalizer(memory))
-    generated=compose_operational(memory,frame,command,generated,claims)
     generated,registration=registered_commitment(memory.generated.ordered,frame,command,generated)
     extended,transport=extend_transport(memory,entry,command,generated,archive)
     if !isnothing(transport) && !isnothing(registration) && registration.mode==:visible
@@ -254,10 +247,41 @@ function adjacent_commitment(memory,entry,action,proposal,source;control=nothing
     forecast,generation,holding=hold_commitment(memory,frame,command,entry.observation.available_actions,
                                                 forecast,generation)
     registration=AdjacentEffects.bind_domain(frame,registration,generation.programs,forecast)
+    (;forecast,generation,registration,transport,information,holding)
+end
+
+function adjacent_commitment(memory,entry,action,proposal,source;control=nothing,archive=nothing,claims=())
+    command=action_key(action)
+    # Other services can supersede our proposal. Always forecast the final
+    # command on its own prefix; never score the unissued action.
+    frame=last(entry.observation.frames)
+    prepared=get(proposal,:prepared,nothing)
+    reuse=!isnothing(prepared) && prepared.before==entry.event["event_id"] && prepared.command==command
+    common=reuse ? prepared.common : AdjacentEffects.common_forecast(memory.history,frame,command,entry.observation.available_actions)
+    generated=reuse ? prepared.generated : AdjacentEffects.generated_forecast(memory.generated,memory,frame,command,common;
+        equalize=action_equalizer(memory))
+    composed=compose_operational(memory,frame,command,generated,claims)
+    actual=adjacent_suffix(memory,entry,command,composed,archive)
+    (;forecast,generation,registration,transport,information,holding)=actual
+    overlay=get(generation,:operational,nothing)
+    audit_reads=String[]
+    if !isnothing(overlay)
+        without=nothing
+        if !isempty(overlay.extra)
+            ref=adjacent_suffix(memory,entry,command,generated,archive)
+            ordered=ref.generation.ordered
+            merge(generated.trace,(;ordered))==ref.generation ||
+                error("A postprocessor changed the underlying program")
+            without=(;ref.forecast,ordered,ref.registration,ref.transport,ref.information,ref.holding)
+            union!(audit_reads,ref.forecast.reads)
+            isnothing(ref.information) || union!(audit_reads,ref.information.sources)
+        end
+        generation=merge(generation,(operational=merge(overlay,(;version=2,without)),))
+    end
     combination=generation.combination
     route=proposal.route
     adopted=route.changed && route.proposal==command && source==:base
-    reads=union(route.reads,forecast.reads)
+    reads=union(route.reads,forecast.reads,audit_reads)
     revisits=get(proposal,:revisits,nothing)
     isnothing(revisits) || union!(reads,revisits.sources)
     coverage=get(proposal,:coverage,nothing)

@@ -66,6 +66,21 @@ def main():
     args = parser.parse_args()
     original = json.loads(args.file.read_bytes())
     results = verify(deepcopy(original))
+    from scripts.v22_receipts import make_pairs, prediction, edits
+    arb = original["arb"]
+    report = original["report"]
+    ticket = original["adjacent"]
+    prior = dict(frame=[original["frame"]], available_actions=report["stamp"]["menu"])
+    decision = dict(action=arb["choice"]["action"], before_ref="u", task_arbitration=arb,
+                    operational_domain=report, adjacent_effect=ticket)
+    pairs = make_pairs(decision, prior, 3, "prefix")
+    require(len(pairs) == 2 and pairs[0]["reasons"] == ["witness"] and pairs[1]["reasons"] == ["early", "late"]
+            and pairs[0]["goals"] == pairs[1]["goals"] and pairs[0]["alternative"] != pairs[1]["alternative"],
+            "collapsed different commands or double credited identical commands")
+    actual = edits(image(original["frame"]), image(original["confirmed"]))
+    diff, counts = prediction(ticket, actual)
+    require(counts["added_correct"] == len(diff["added_correct"]) == 2 and counts["previous_predicted"] == 0
+            and counts["hits"] == 2 and counts["actual"] == 4, "incorrect same-input delta")
     p = "adjacent.operational."
     corrupt = {p+"claims.0.positive": [], p+"claims.0.opponent.1": 4, p+"claims.0.negative": [1],
                p+"claims.0.targets.0.3": 4, p+"claims.0.subject.2": 99, p+"primary": None,
@@ -74,6 +89,11 @@ def main():
                p+"attempts.0.failures.1.kind": "adjacent", p+"attempts.0.blocked": [[5, 2]],
                p+"attempts.0.endpoint": [], p+"attempts.0.decision.action.id": 1,
                "adjacent.reads": ["a"], "adjacent.forecast.edits": [], "adjacent.generation.operational.blocked": [[5, 2]],
+               "adjacent.generation.operational.without": None,
+               "adjacent.generation.operational.without.forecast.command.0": 2,
+               "adjacent.generation.operational.without.forecast.reads": ["future"],
+               "adjacent.generation.operational.without.forecast.edits": [[0, 5, 2, 2, 3]],
+               "adjacent.generation.operational.without.forecast.predicted": 1,
                "adjacent.generation.operational.extra.0.3": 2, "arb.candidates": [], "arb.served": [],
                "contracts.0.operational_probe.slot": 30, "contracts.0.queries": ["borrowed"], "contracts": [],
                "verdict.operational.0.primary": False, "verdict.operational.0.event": "unissued",

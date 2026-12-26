@@ -1,0 +1,308 @@
+"""V22 action, population and prediction denominators recovered from signed decisions and public replies."""
+from collections import Counter, defaultdict
+from statistics import mean
+
+from scripts.v21_collect import save
+from scripts.v22_commitment import comparison_ticket
+from scripts.v22_operational import digest, legal, require
+from scripts.v22_timing import timing
+from tests.bench.v21_common_online import audit, binding, classify, edits, image
+
+METRICS = {
+    "precision": ("hits", "predicted"),
+    "recall": ("hits", "actual"),
+    "complete": ("exact_nonempty", "nonempty"),
+    "false_alarm": ("false_empty", "empty"),
+    "object_success": ("object_hits", "object_compared"),
+    "changed_success": ("changed_hits", "changed_compared"),
+}
+
+
+def ratios(counts):
+    return {k: counts.get(n, 0)/counts[d] if counts.get(d) else None for k, (n, d) in METRICS.items()}
+
+
+def endpoint(forecast):
+    return {tuple(e[1:]) for e in forecast["edits"] if e[0] == 0}
+
+
+def prediction(ticket, truth):
+    after = endpoint(ticket["forecast"])
+    other = comparison_ticket(ticket)
+    before = after if other is None else endpoint(other["forecast"])
+    plus, minus = after-before, before-after
+    diff = dict(added_correct=sorted(plus & truth), lost_correct=sorted(minus & truth),
+                added_wrong=sorted(plus-truth), removed_wrong=sorted(minus-truth))
+    tally = Counter(predicted=len(after), actual=len(truth), hits=len(after & truth),
+                    nonempty=int(bool(truth)), empty=int(not truth),
+                    false_empty=int(not truth and bool(after)), silent_nonempty=int(bool(truth) and not after),
+                    exact_nonempty=int(bool(truth) and after == truth),
+                    previous_exact_nonempty=int(bool(truth) and before == truth),
+                    second_compositions=int(other is not None), previous_hits=len(before & truth),
+                    previous_predicted=len(before), **{k: len(v) for k, v in diff.items()})
+    return diff, tally
+
+
+def route_contrast(arb, command):
+    rows = [c for c in (arb.get("source_replay") or {}).get("contrasts", ()) if c["source"] == "operational"]
+    require(len(rows) <= 1, "Repeated early remapping")
+    test = (arb.get("comparison") or {}).get("operational_experiment")
+    variants = {}
+    if rows:
+        row, = rows
+        variants.update(early=row["replay"]["choice"], late=row["late"],
+                        direct_only=(row.get("direct_only") or {}).get("choice"), restored=row.get("restored"))
+    if test:
+        variants["ranking"] = test["without"]
+    out = {name: binding(item["action"]) if item else None for name, item in variants.items()}
+    if rows:
+        require(rows[0]["changed_command"] == (None if out["early"] is None else out["early"] != command), "early comparison")
+    if test:
+        require(test["changed_command"] == (out["ranking"] != command), "ranking comparison")
+    return out
+
+
+def held_targets(ticket, prior):
+    # Explicitly promised holds only. Other unchanged pixels are not obligations.
+    sites = set(map(tuple, (ticket["forecast"].get("quotient") or {}).get("held", ())))
+    for b in ticket["generation"]["programs"]["bindings"]:
+        if b["status"] == "issued":
+            sites.update(tuple(p[1:3]) for p in b.get("held", ()))
+    return [(x, y, int(prior[y, x])) for x, y in sorted(sites)]
+
+
+def make_pairs(decision, prior, position, prefix):
+    """Select every eligible contrast using no contemporary receipt fields."""
+    ticket = decision.get("adjacent_effect")
+    if not ticket:
+        return []
+    proof = ticket.get("operational") or {}
+    command = binding(decision["action"])
+    menu = prior["available_actions"]
+    frame = image(prior["frame"][-1])
+    variants = route_contrast(decision["task_arbitration"], command)
+    rows = {}
+    for c in proof.get("claims", ()):
+        options = {}
+        if c["kind"] == "operational":
+            options["witness"] = c["opponent"]
+            if proof["primary"] == c["supplier"]:
+                options.update(variants)
+            offer = decision["operational_domain"]["offers"][c["slot"]-1]
+            p = decision["operational_domain"]["programs"][offer["program"]-1]
+            family = digest([c["kind"], p["axes"], p["pattern"], offer["group"]])
+            basis = offer["basis"]
+        else:
+            require(c["kind"] == "adjacent" and ticket["adopted"], "unpaid branch")
+            options["adjacent"] = ticket["route"]["baseline"]
+            family = digest([c["kind"], sorted(ticket["route"].keys())])
+            basis = "adjacent"
+        holds = held_targets(ticket, frame)
+        targets = sorted(c["targets"])
+        for reason, alt in options.items():
+            if alt is None or command == alt:
+                continue
+            require(legal(alt, frame, menu) and legal(command, frame, menu), "illegal branch")
+            key = digest([prefix, family, command, alt, targets, holds])
+            item = rows.setdefault(key, dict(id=key, prefix=prefix, step=position, before=decision["before_ref"],
+                                             family=family, kind=c["kind"], basis=basis, selected=command,
+                                             alternative=alt, goals=targets, holds=holds, horizon="endpoint",
+                                             excluded="isolated" if 7 in (command[0], alt[0]) else None,
+                                             reasons=[], suppliers=[]))
+            if reason not in item["reasons"]:
+                item["reasons"].append(reason)
+            if c["supplier"] not in item["suppliers"]:
+                item["suppliers"].append(c["supplier"])
+    return list(rows.values())
+
+
+def opportunities(d, menu, command, by_action):
+    record = d.get("action_opportunities")
+    if not record:
+        require(command[0] == 7 or d.get("isolated_probe") is not None, "missing opportunities")
+        for a in menu:
+            by_action[a].update(menus=1, unreported_offers=1)
+        return
+    rows = record["actions"]
+    require(sorted(r["id"] for r in rows) == sorted(menu) and record["command"] == command, "menu coverage")
+    for r in rows:
+        a = r["id"]
+        require(0 <= r["ready"] <= r["offered"] <= r["legal"] and r["selected"] == int(a == command[0]),
+                "action parameter census")
+        by_action[a].update(menus=1, legal=r["legal"], offered=r["offered"], ready=r["ready"],
+                            offers=int(bool(r["offered"])), admitted=int(bool(r["ready"])),
+                            unoffered=int(not r["offered"]), unselected=int(bool(r["ready"]) and not r["selected"]))
+
+
+def observation(row):
+    snapshot = {k: row[k] for k in ("state", "levels_completed", "win_levels", "full_reset",
+                                     "available_actions", "frame")}
+    snapshot["action_input"] = {k: row["action_input"][k] for k in ("id", "data")}
+    return snapshot
+
+
+def window_edges(prior, current):
+    before = image(prior["frame"][-1])
+    frames = [image(f) for f in current["frame"]]
+    touched, counts, old = set(), [], before
+    for f in frames:
+        edge = edits(old, f)
+        touched.update(t[:2] for t in edge)
+        counts.append(len(edge))
+        old = f
+    truth = edits(before, old)
+    return truth, counts, len(touched)-len(truth)
+
+
+class Receipts:
+    def __init__(self):
+        self.by_action = {a: Counter() for a in range(1, 8)}
+        self.rows = []
+        self.pairs = []
+        self.reset = []
+        self.uses = []
+        self.open = defaultdict(list)
+        self.prefix = None
+        self.step = 0
+        self.segment = 0
+
+    def __call__(self, event, decision, check, prior, data):
+        cmd = binding(event["action"])
+        event_id = event["event_id"]
+        if self.prefix is None:
+            self.prefix = digest([data["game_id"]])
+        prefix = self.prefix
+        self.prefix = digest([prefix, cmd, observation(data)])
+        if not cmd[0]:
+            self.reset.append(dict(event=event_id, step=self.step, prefix=prefix, state=data["state"]))
+            self.segment += 1
+            return
+        self.step += 1
+        a = cmd[0]
+        ticket = decision.get("adjacent_effect")
+        boundary = classify(prior, event, data)
+        if not ticket and boundary == "continuous":
+            boundary = "isolated_probe"
+        arb = decision["task_arbitration"]
+        report = decision.get("operational_domain") or {}
+        proof = (ticket or {}).get("operational") or {}
+        claims = proof.get("claims", ())
+        attempts = proof.get("attempts", ())
+        offers = report.get("offers", ())
+        variants = route_contrast(arb, cmd)
+        count = self.by_action[a]
+        opportunities(decision, prior["available_actions"], cmd, self.by_action)
+        count.update(issued=1, sealed=int(ticket is not None), attempts=len(attempts),
+                     excluded=sum(len(x["failures"]) for x in attempts), reopened=len(decision.get("unsent_revisions", ())),
+                     locked=int(report.get("stamp", {}).get("locked", False)), **{boundary: 1})
+        for o in offers:
+            self.by_action[o["command"][0]].update(object_proposals=1, object_admissions=int(o["admitted"]),
+                                                   capacity_exclusions=int(not o["admitted"]))
+        for test, instead in variants.items():
+            count[test+("_unknown" if instead is None else "_changed" if cmd != instead else "_same")] += 1
+        plans = make_pairs(decision, prior, self.step, prefix)
+        for plan in plans:
+            plan.update(decision_sha256=event["dispatch"]["decision_sha256"], command=event["command_ref"])
+        self.pairs.extend(plans)
+        results = {r["supplier"]: r for r in (check.get("adjacent_effect") or {}).get("operational", ())}
+        row = dict(step=self.step, event=event_id, prefix=prefix, before=event["before_ref"], command=event["command_ref"],
+                   action=cmd, decision=event["dispatch"]["decision_sha256"], segment=self.segment,
+                   progress=[prior["levels_completed"], data["levels_completed"]], boundary=boundary,
+                   source=arb["choice"]["source"], comparisons=variants, locked=report.get("stamp", {}).get("locked"),
+                   trials=len(offers), admitted=sum(o["admitted"] for o in offers),
+                   retries=len(attempts), failures=[f for x in attempts for f in x["failures"]],
+                   counts=report.get("counts"), census=report.get("census"), pairs=[p["id"] for p in plans])
+        self.rows.append(row)
+        for prog in report.get("programs", ()):
+            for ref, origin in prog["atoms"]:
+                for earlier in self.open.pop(ref, []):
+                    earlier["next_consumption"] = dict(step=self.step, event=event_id, program=prog["version"],
+                                                       binding=origin, changed_program=prog["version"] != earlier["program"],
+                                                       new_segment=self.segment != earlier["segment"])
+        for c in claims:
+            targets = c["targets"]
+            if c["kind"] != "operational":
+                count["adjacent_paid"] += 1
+                continue
+            offered = offers[c["slot"]-1]
+            p = report["programs"][offered["program"]-1]
+            hit = results[c["supplier"]]["hit"]
+            changed = results[c["supplier"]]["changed"]
+            count.update(object_paid=1, object_hits=int(hit is True), object_compared=int(hit is not None),
+                         object_unknown=int(hit is None), object_primary=int(c["supplier"] == proof["primary"]),
+                         object_changed=int(changed is True), changed_hits=int(changed is True and hit is True),
+                         changed_compared=int(changed is True and hit is not None))
+            use = dict(step=self.step, event=event_id, segment=self.segment, action=cmd, program=p["version"],
+                       readings=p["axes"], alternatives=p["alternatives"], source_atoms=p["atoms"], members=p["pattern"],
+                       requirements=p["deletions"], supplier=c["supplier"], origin=offered["origin"],
+                       basis=offered["basis"], question=c["question"], goals=targets, experiment=c["experiment"],
+                       positive=c["positive"], negative=c["negative"], opponent=c["opponent"],
+                       primary=c["supplier"] == proof["primary"], changed=changed, hit=hit, next_consumption=None)
+            self.uses.append(use)
+            self.open[event_id].append(use)
+        if boundary != "continuous":
+            self.segment += 1
+            return
+        truth, counts, restored = window_edges(prior, data)
+        diff, tally = prediction(ticket, truth)
+        count.update(tally)
+        count.update(windows=len(counts), restored=restored, static=int(not any(counts)),
+                     recovered=int(not truth and any(counts)), delayed=int(not counts[0] and any(counts)),
+                     unscoped_change=int(bool(truth) and not claims))
+        sites = {tuple(t[:2]) for c in claims for t in c["targets"]}
+        if sites:
+            count["outside_wrong"] += sum(t[:2] not in sites for t in endpoint(ticket["forecast"])-truth)
+        row.update(changes=counts, restored=restored, contribution=diff, prediction=tally)
+
+    def finish(self, audited, timings):
+        require(self.step == audited["totals"]["actions"] and len(self.reset) == audited["totals"]["reset"]
+                and len(self.uses) == audited["totals"]["operational_paid"]
+                and len({p["id"] for p in self.pairs}) == len(self.pairs), "lost payments or repeated contrasts")
+        totals = sum(self.by_action.values(), Counter())
+        require(totals["issued"] == self.step and totals["continuous"] == audited["totals"]["continuous"]
+                and totals["hits"] == audited["totals"]["hits"] and totals["actual"] == audited["totals"]["changed"]
+                and totals["hits"]-totals["previous_hits"] == totals["added_correct"]-totals["lost_correct"],
+                "inconsistent endpoint denominator")
+        windows = []
+        for first in range(0, self.step, 5):
+            part = self.rows[first:first+5]
+            counters = sum((Counter(r.get("counts") or {}) for r in part), Counter())
+            phases = sum((Counter(timings["per_command"][r["command"]]) for r in part), Counter())
+            windows.append(dict(first=first+1, last=first+len(part), tail=len(part)<5,
+                                checked=len(part), statuses=Counter(r["boundary"] for r in part),
+                                losses=sum(len(r["failures"]) for r in part), work=counters, phases_ns=phases,
+                                biggest_stage=max(phases, key=phases.get) if phases else None,
+                                progress=[part[0]["progress"][0], part[-1]["progress"][1]]))
+        return dict(game=audited["game"], peak=audited["peak"], actions=self.step, resets=len(self.reset),
+                    last_prefix=self.prefix, protocol=audited["version"], commitments=audited["commitment_sha256"],
+                    by_action={k: dict(counts=d, rates=ratios(d), opportunity="available" if d["menus"] else "none")
+                               for k, d in self.by_action.items()}, counts=totals, rates=ratios(totals),
+                    windows=windows, plans=len(self.pairs), consumption=sum(bool(u["next_consumption"]) for u in self.uses))
+
+
+def inspect(public, directory, *, partial=False):
+    directory.mkdir(parents=True, exist_ok=False)
+    ledger = Receipts()
+    result = audit(public, partial=partial, on_receipt=ledger)
+    require(result["version"] >= 56, "not a V22 ledger")
+    timed = timing(public, [r["command"] for r in ledger.rows], partial=partial)
+    summary = ledger.finish(result, timed)
+    summary["partial"] = partial
+    for name, item in (("audit", result), ("timing", timed), ("plans", ledger.pairs), ("uses", ledger.uses),
+                       ("steps", ledger.rows), ("resets", ledger.reset), ("summary", summary)):
+        save(directory/(name+".json"), item)
+    return summary
+
+
+def aggregate(rows):
+    require(rows and len({r["game"] for r in rows}) == len(rows) and not any(r["partial"] for r in rows),
+            "partial or repeated run")
+    counts = sum((Counter(r["counts"]) for r in rows), Counter())
+    per_game = {}
+    for k in METRICS:
+        values = [r["rates"][k] for r in rows if r["rates"][k] is not None]
+        per_game[k] = dict(games=len(values), mean=mean(values) if values else None)
+    return dict(games=len(rows), counts=counts, rates=ratios(counts), game_means=per_game,
+                actions=sum(r["actions"] for r in rows), peak_levels=sum(r["peak"] for r in rows),
+                by_action={a: sum((Counter(r["by_action"][a]["counts"]) for r in rows), Counter()) for a in range(1, 8)},
+                consumption=sum(r["consumption"] for r in rows), plans=sum(r["plans"] for r in rows))

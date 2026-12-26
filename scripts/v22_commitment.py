@@ -7,6 +7,35 @@ def removed_suppliers(ticket):
             for f in a["failures"] if f["kind"] == "operational"]
 
 
+def comparison_ticket(ticket):
+    """Recover the pre-dispatch same-command forecast with member additions removed."""
+    gen = ticket["generation"]
+    overlay = gen.get("operational")
+    if not overlay:
+        return None
+    require(overlay["version"] == 2 and "without" in overlay, "unmeasured member contribution")
+    ref = overlay["without"]
+    require(bool(overlay["extra"]) == (ref is not None), "missing or redundant second composition")
+    if ref is None:
+        return None
+    require(set(ref) == {"forecast", "ordered", "transport", "registration", "information", "holding"},
+            "unknown ablation")
+    original = dict(ticket)
+    original.pop("operational", None)
+    original.update({k: v for k, v in ref.items() if k != "ordered"})
+    original["generation"] = dict(gen, ordered=ref["ordered"])
+    del original["generation"]["operational"]
+    f, baseline = ticket["forecast"], ref["forecast"]
+    def stable(v):
+        return {k: x for k, x in v.items() if k not in ("reads", "edits", "predicted", "expects_empty")}
+    require(stable(f) == stable(baseline) and set(baseline["reads"]) <= set(ticket["reads"])
+            and set((ref["information"] or {}).get("sources", ())) <= set(ticket["reads"])
+            and [e for e in f["edits"] if e[0]] == [e for e in baseline["edits"] if e[0]]
+            and baseline["predicted"] == sum(not e[0] for e in baseline["edits"])
+            and not (baseline["expects_empty"] and baseline["predicted"]), "foreign ablation")
+    return original
+
+
 def original_domain(ticket, final):
     """Undo just the group writes, after undoing registration and transport."""
     gen = ticket["generation"]
@@ -21,7 +50,7 @@ def original_domain(ticket, final):
             for p in b.get("held", ())}
     held.update(map(tuple, (ticket["forecast"].get("quotient") or {}).get("held", ())))
     occupied = {tuple(e[1:3]) for e in gen["removed"] + gen["proposed"] + ticket["forecast"]["confirmed"]}
-    require(overlay["version"] == 1 and not overlay["blocked"] and extra <= wanted <= final
+    require(overlay["version"] in (1, 2) and not overlay["blocked"] and extra <= wanted <= final
             and len(extra) == len(overlay["extra"]) and not any(t[:2] in held for t in wanted)
             and not any(t[:2] in occupied for t in extra) and not ticket["forecast"]["expects_empty"]
             and not (extra and gen["programs"].get("exterior")), "overwritten group or borrowed proof")

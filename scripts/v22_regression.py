@@ -24,7 +24,7 @@ foreach(check,ARGS)
 println("syntax ",length(ARGS))"""
 PYTHON = """import json,unittest
 from pathlib import Path
-program=unittest.defaultTestLoader.discover("tests/python",pattern="test_v*.py")
+program=unittest.defaultTestLoader.discover("tests/python",pattern="test_*.py")
 def flatten(tests):
     for t in tests:
         if isinstance(t,unittest.TestSuite):
@@ -37,7 +37,8 @@ if not names or len(names)!=len(set(names)):
 result=unittest.TextTestRunner(verbosity=2).run(program)
 skipped=dict((case.id(),reason) for case,reason in result.skipped)
 required=("test_v21_projection.","test_v21_control_sufficiency.","test_v21_quotient_live.",
-          "test_v21_quotient_control.","test_v22_kernel.","test_v22_operational.")
+          "test_v21_quotient_control.","test_v22_kernel.","test_v22_operational.",
+          "test_v22_acceptance.","test_v22_receipts.")
 groups={g:[s for s in names if s.startswith(g)] for g in required}
 Path(sys.argv[1]).write_text(json.dumps(dict(tests=names,skipped=skipped,required=groups),indent=2))
 sys.exit(not result.wasSuccessful() or any(not rows or set(rows)&skipped.keys() for rows in groups.values()))

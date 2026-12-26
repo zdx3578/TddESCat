@@ -18,7 +18,7 @@ function supplier(id,command;version=string(id),attempts=0,width=2,contexts=1,x=
 end
 
 function decide(offers;service=T.ServiceRound(),locked=false,unvisited=false,other=1,
-                revisits=nothing,source=true,history=false)
+                revisits=nothing,source=true,history=false,confirmation=nothing)
     base=(action=Dict("id"=>other),reason="uncovered",unvisited=unvisited)
     temporal=(;action=Dict("id"=>4),intent=:test_history_response,
         obligation=(;history=(;ticket="history",continuation=false,window=2,answer="unknown")))
@@ -27,7 +27,7 @@ function decide(offers;service=T.ServiceRound(),locked=false,unvisited=false,oth
         conditional=locked,object_probes=false,service,action_comparison=true,action_tradeoffs=true,
         compatible_service_votes=true,coverage_service=true,protect_opportunities=true,
         remaining_actions=7,experiment_deadline_version=1,source_routes=source,scope_rotation_version=1,
-        spatial_start_version=1,operational_offers=offers,science_scope=(;before_ref="prefix"),revisits)
+        spatial_start_version=1,operational_offers=offers,confirmation,science_scope=(;before_ref="prefix"),revisits)
 end
 
 function export_row(a,s,revisits)
@@ -62,6 +62,19 @@ end
     @test_throws ErrorException decide([first,first])
     @test_throws ErrorException decide([merge(first,(row=merge(first.row,(;admitted=false)),))])
     @test_throws ErrorException decide([merge(first,(row=merge(first.row,(;target="changed")),))])
+    request=(;origin="pending",action=Dict("id"=>3),mode=:sequential)
+    protected=decide(all;confirmation=request)
+    confirm=only(p for p in protected.candidates if p.source===:repeat_confirmation)
+    @test confirm.ready && confirm.question in protected.ranking_ready
+    @test !hasproperty(protected.action_comparison_report,:operational_experiment)
+    @test count(p->p.source===:operational,protected.candidates)==length(all)
+    @test !isempty(protected.source_replay.contrasts)
+    pending=T.ServiceRound()
+    push!(pending.remaining,winning.row.question)
+    pending.number=1
+    overdue=decide(all;confirmation=request,service=pending)
+    @test confirm.question ∉ overdue.ranking_ready
+    @test overdue.choice.question==winning.row.question
     pool=NamedTuple[]
     for mode in (:ordinary,:coverage,:locked,:history,:pending,:same,:resolved,:alternative,:parameter,:one)
         s=T.ServiceRound()

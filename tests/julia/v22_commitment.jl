@@ -106,6 +106,13 @@ function exercise(worker)
     @test length(complete.claims)==3 && isempty(complete.attempts)
     @test length(complete.preview.generation.operational.extra)==4
     @test complete.preview.forecast.proven==0
+    ablated=complete.preview.generation.operational.without
+    @test complete.preview.generation.operational.version==2
+    @test ablated.forecast.command==complete.preview.forecast.command
+    @test isempty(ablated.forecast.edits)
+    other=T.adjacent_commitment(m,entry,complete.ar.choice.action,proposal,:operational;archive=k)
+    @test ablated.forecast==other.forecast && ablated.ordered==other.generation.ordered
+    @test !haskey(other.generation,:operational)
     @test isempty(s.receipts) && isempty(s.pending)
     revoked=resolve(:first)
     @test length(revoked.attempts)==1 && length(only(revoked.attempts).failures)==2

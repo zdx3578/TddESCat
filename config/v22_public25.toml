@@ -40,5 +40,5 @@ archive = "../docs/changelog/2026-12-26-V21共同程序与参照系/多维偏序
 mode = "native_process"
 jobs = 25
 reserve_gib = 12
-per_game_gib = 9
+per_game_gib = 7
 minimum_disk_gib = 10

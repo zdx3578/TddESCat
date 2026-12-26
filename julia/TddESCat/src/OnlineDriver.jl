@@ -486,7 +486,10 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
         original_cursors=(;continuation,goal_pending,contact_pending,program_cursor,policy_needs_review,
             pending_policy,policy_counterexample,relation_policy_cursor,policy_experiment_after,
             spatial,spatial_origin,consumed_depth)
-        role_locked=composing || !isnothing(continuation) || !isnothing(confirmation) ||
+        # A confirmation is a required legal candidate, not necessarily a
+        # paid continuation. Keep its click protected and let the service
+        # round test readiness before assigning any experiment priority.
+        role_locked=composing || !isnothing(continuation) ||
             !isnothing(program_cursor) || !isnothing(relation_policy_cursor)
         role_prefix=frozen ? nothing : prepare_response_prefix!(adjacent_memory,knowledge,entry,attempts;
             locked=role_locked,require_sources=get(session_contract,"common_action_version",0)==COMMON_ACTION_VERSION)
@@ -539,7 +542,7 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
         role_admission=frozen ? nothing :
             admit_response_roles(role_prefix,adjacent_memory,knowledge,entry,decision,coordinates)
         adjacent_proposal=frozen ? nothing : adjacent_selection(adjacent_memory,knowledge,entry,decision.ranked;
-            locked=role_locked,prefix=role_prefix)
+            locked=role_locked,prefix=role_prefix,force_baseline=!isnothing(confirmation))
         item = frozen ? first(decision.ranked) : adjacent_proposal.item
         policy_note = nothing
         goal_cursor = nothing

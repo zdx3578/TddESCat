@@ -2,6 +2,7 @@
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
+import json
 import os
 from pathlib import Path
 import platform
@@ -22,6 +23,7 @@ from scripts.v21_capture_identity import (COMMON_AGENT, COMMON_PROFILE, SUITE, a
 from scripts.v21_collect import collect_one, plan, save
 from scripts.v21_public25 import batch
 from scripts.v22_regression import Checks
+from scripts.v22_receipts import aggregate, inspect
 from tddesc_tools.run import runtime_paths
 from tddesc_tools.toolchain import runtime_config
 from tests.bench.v21_quotient_live import verify_bundle
@@ -142,7 +144,18 @@ def public(context, seal):
     save(directory/"collection-start.json", seal)
 
     def run(game):
-        return collect_one(game, directory, report, context.bundle, seal=seal, agent=COMMON_AGENT)
+        row = collect_one(game, directory, report, context.bundle, seal=seal, agent=COMMON_AGENT)
+        if row.get("public"):
+            try:
+                detail = inspect(Path(row["public"]), report/game/"receipts")
+                require(detail["game"] == game and detail["protocol"] == context.config["solver_protocol"],
+                        "Wrong receipt attribution")
+                row["receipts"] = detail
+            except Exception:
+                row["receipt_error"] = traceback.format_exc()
+                print(game, "receipt_error", row["receipt_error"], flush=True)
+        save(report/game/"status.json", row)
+        return row
 
     with ThreadPoolExecutor(max_workers=context.jobs) as pool:
         rows = list(pool.map(run, context.games))
@@ -151,9 +164,20 @@ def public(context, seal):
     save(directory/"collection-end.json", dict(ending=closing, rows=rows))
     require(seal == closing, "Production build changed during collection")
     passed = batch(directory, report/"batch")
-    if not passed:
+    planned = len(rows)*seal["budget"]
+    original = json.loads((report/"batch/summary.json").read_bytes())
+    audited = [r["receipts"] for r in rows if "receipts" in r]
+    totals = aggregate(audited) if audited else None
+    save(report/"receipts.json", dict(planned=planned, verified=totals,
+                                     unverified=[r["game"] for r in rows if "receipts" not in r]))
+    if not passed or len(audited) != len(rows):
         raise ValueError("Not all selected attempts passed the original and independent checks")
-    return dict(summary="checks/batch/summary.json", games=len(rows), planned_actions=len(rows)*seal["budget"])
+    require(totals["actions"] == original["actions"] and totals["peak_levels"] == original["peak_levels"],
+            "The two audits disagree on recorded results")
+    return dict(summary="checks/batch/summary.json", games=len(rows), planned_actions=planned,
+                actual=original["charged_actions"], selected=totals["actions"], wins=original["wins"],
+                full_horizon=original["charged_actions"] == planned, opportunities=totals["plans"],
+                comparison="checks/receipts.json")
 
 
 def run(args):
