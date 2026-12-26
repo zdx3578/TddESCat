@@ -272,6 +272,7 @@ include("ControlRelations.jl")
 include("ConditionalPlanning.jl")
 include("CommonExperiments.jl")
 include("CommonCommitments.jl")
+include("ContactOffers.jl")
 end
 
 const CommonActionJournal=CommonControl.CommonActionJournal
