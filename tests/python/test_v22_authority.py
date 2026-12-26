@@ -89,6 +89,29 @@ class Authority(unittest.TestCase):
                      [[1, 1, 0], [1, 0, 0]], [[1, 1, 0], [2, 0, 1], [1, 1, 1]]):
             self.assertEqual(self.ask(10, *rows)[0], 0)
 
+    def test_proof_is_only_as_strong_as_its_common_inputs(self):
+        def ask(i, n, old, votes):
+            return self.ask(11, [i, n], old, *[[j, v] for j, v in enumerate(votes, 1)])
+
+        self.assertEqual(ask(0, 0, [1, -1], []), [11, 0])
+        for votes in product([-1, 0, 1], repeat=5):
+            common, first, second = votes[0], votes[1:3], votes[3:5]
+            expected = min(common, max(min(first), min(second)))
+            self.assertEqual(ask(0, 0, [1, -1], votes), [11, min(votes)])
+            answer = ask(0, 2, [1, -1], [common])
+            if common < 0:
+                self.assertEqual(answer, [11, -1])
+                continue
+            self.assertEqual(answer, [11, 2, common, -1])
+            answer = ask(1, 2, answer[2:], first)
+            if min(first) < common:
+                self.assertEqual(answer, [11, 2, common, min(first)])
+                answer = ask(2, 2, answer[2:], second)
+            self.assertEqual(answer, [11, expected])
+        for rows in ([[0, 0]], [[1, 0], [1, -1]], [[1, 2], [0, 0]], [[0, 2], [-1, -1]],
+                     [[0, 2], [1, -1], [1, 2]], [[0, 2], [1, -1], [2, 0]]):
+            self.assertEqual(self.ask(11, *rows)[0], 0)
+
     def test_early_withdrawals(self):
         stale = [3, 11, 8, 9, 0]
         good = [3, 11, 9, 9, 9]

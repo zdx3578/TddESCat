@@ -330,6 +330,37 @@ function register_consumer!(index,id,origin;reads=String[],watches=(),proofs=Str
     return id
 end
 
+# A caller may ask only about the grant or relation on this exact version.
+# Materialize one group at a time. Shared inputs retain all their positions,
+# but the proof reader runs only once per input in this question.
+function native_proof_status(record,paths,vote)
+    common=isempty(paths) ? record.proofs : mandatory_proof_reads(record,paths)
+    memo=Dict{String,Int}()
+    bound=(1,-1)
+    for i in 0:length(paths)
+        i==0 && isempty(common) && !isempty(paths) && continue
+        group=i==0 ? common : paths[i]
+        rows=NTuple{2,Int}[(i,length(paths)),bound]
+        for (j,ref) in enumerate(group)
+            status=get!(memo,ref) do
+                value=vote(ref)
+                isequal(value,true) ? 1 : isequal(value,false) ? -1 : 0
+            end
+            push!(rows,(j,status))
+            # One actual counterexample refutes this conjunction.
+            status<0 && break
+        end
+        answer=authority_request(11,rows).reply
+        if length(answer)==2 && answer[1]==11 && answer[2] in -1:1
+            return (:withdrawn,:recheck,:preserved)[answer[2]+2]
+        end
+        length(answer)==4 && answer[1:2]==[11,2] && i<length(paths) ||
+            error("Invalid native proof continuation")
+        bound=(answer[3],answer[4])
+    end
+    error("Unresolved native proof")
+end
+
 # Flat proofs remain mandatory. Only explicitly recorded, complete paths
 # are alternatives. An unknown path cannot keep an authorization live.
 function dependency_proof_status(index,id,record,proof_live)
@@ -340,6 +371,10 @@ function dependency_proof_status(index,id,record,proof_live)
     end
     isnothing(proof_live) && return :recheck
     vote(ref)=ref in index.invalid ? false : proof_live(ref)
+    if !isnothing(NativeActionCategory.CHANNEL[])
+        return native_proof_status(record,paths,vote)
+    end
+    isnothing(LIVE_AUTHORITY[]) || error("Live proof query lost the native owner")
     if isempty(paths)
         isempty(record.proofs) && return :recheck
         votes=map(vote,record.proofs)

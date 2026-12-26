@@ -1,7 +1,7 @@
 # One state per native session. Values identifying events, payloads and
 # qualifications are lossless positive integers on the wire; 0 is absent.
 # No command can become eligible due to a lost acknowledgement or restart.
-BindGlobal("ACTransactionWidths",[11,14,7,8,11,10,7,4,5,3]);
+BindGlobal("ACTransactionWidths",[11,14,7,8,11,10,7,4,5,3,2]);
 
 ACCommandShape := function(cmd)
     if cmd[1]=6 then return Minimum(cmd{[2,3]})>=0 and Maximum(cmd{[2,3]})<64; fi;
@@ -183,6 +183,30 @@ ACGroundedConsumers := function(rows)
     return Concatenation([10],Set(ready));
 end;
 
+# Read one mandatory group (0) or one alternative. This is a pure fold:
+# -1 refuted, 0 unknown, 1 supported. A 2 in the result asks for the next
+# path only if it can still change the verdict. The common requirement
+# bounds the strongest possible answer, even for a perfect remaining path.
+ACProofVerdict := function(rows)
+    local i,total,common,best,part,k;
+    if Length(rows)<2 then return [0,0,31]; fi;
+    i:=rows[1][1]; total:=rows[1][2]; common:=rows[2][1]; best:=rows[2][2];
+    if i<0 or i>total or not common in [0,1] or not best in [-1,0] or
+       (i=0 and [common,best]<>[1,-1]) or (i=1 and best<>-1) or best>=common then
+        return [0,0,32];
+    fi;
+    part:=1;
+    if Length(rows)=2 and total=0 then part:=0; fi;
+    for k in [3..Length(rows)] do
+        if rows[k][1]<>k-2 or not rows[k][2] in [-1..1] then return [0,0,33]; fi;
+        part:=Minimum(part,rows[k][2]);
+    od;
+    if i=0 then common:=part; else best:=Maximum(best,part); fi;
+    if total=0 or best>=common then return [11,common]; fi;
+    if i=total then return [11,best]; fi;
+    return [11,2,common,best];
+end;
+
 ACTransaction := function(state,mode,rows)
     local t,r,k,i,bad,choice,rights,record;
     if IsEmpty(rows) or not mode in [1..Length(ACTransactionWidths)] or
@@ -191,6 +215,7 @@ ACTransaction := function(state,mode,rows)
     if mode=7 then return ACRemainingSuppliers(rows); fi;
     if mode=8 then return ACObservedGroups(rows); fi;
     if mode=10 then return ACGroundedConsumers(rows); fi;
+    if mode=11 then return ACProofVerdict(rows); fi;
     # Restart is only legal once in a fresh worker. The transport has
     # already validated all raw receipts against the public environment.
     if mode=1 then
