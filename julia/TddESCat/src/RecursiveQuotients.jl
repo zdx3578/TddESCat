@@ -1,4 +1,4 @@
-include("QuotientNative.jl")
+include("ActionTransport.jl")
 include("QuotientDimensions.jl")
 
 const QuotientScope=Tuple{Bool,Bool,Bool}
@@ -17,7 +17,7 @@ end
 include("QuotientMembers.jl")
 
 mutable struct QuotientLearning
-    worker::QuotientWorker
+    worker::ActionKernel
     samples::Dict{QuotientScope,Vector{QuotientSample}}
     rules::Dict{QuotientScope,Vector{QuotientRule}}
     trials::Dict{Any,Tuple{Int,Int}}

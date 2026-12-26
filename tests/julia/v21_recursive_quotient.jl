@@ -1,6 +1,7 @@
 using Test
 include(joinpath(@__DIR__,"../../julia/TddESCat/src/AdjacentEffects.jl"))
 const Effects=AdjacentEffects
+include(joinpath(@__DIR__,"../bench/v22_test_kernel.jl"))
 @testset "incomparable read programs" begin
     inputs=[Effects.QuotientInput((6,column,3),(6,4,3),(0,0),1,1,zeros(UInt8,8,8))
         for column in [2,3,5,6]]
@@ -13,7 +14,7 @@ const Effects=AdjacentEffects
     @test Effects.quotient_minima([[1,1,2,2],[2,2,1,1]],[1,1,2,1])==Vector{Int}[]
 end
 
-Effects.with_quotient_backend(only(ARGS)) do worker
+with_test_kernel(only(ARGS)) do worker
     @testset "native factor, inverse image and conflict" begin
         proof=Effects.quotient_factor!(worker,[[1,2,1,2],[2,1,2,1]],[2,1,2,1])
         @test proof.table[proof.classes]==[2,1,2,1]

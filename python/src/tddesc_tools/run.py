@@ -224,7 +224,7 @@ def worktree_files(root, *, sources_only=False):
     )
     for name in sorted(set(names.split(b"\0")) - {b""}):
         if sources_only and not (
-            name.startswith((b"config/", b"julia/", b"python/", b"protocol/", b"rust/",
+            name.startswith((b"config/", b"gap/", b"julia/", b"python/", b"protocol/", b"rust/",
                              b"scripts/", b"tests/", b"third_party/"))
             or name in (b"Cargo.lock", b"Cargo.toml", b"rust-toolchain.toml")
         ):

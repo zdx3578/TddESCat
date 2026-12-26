@@ -1,0 +1,52 @@
+"""Independent wire-level checks for the transactional native worker."""
+from pathlib import Path
+import subprocess
+import sys
+import tomllib
+import unittest
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path[:0] = [str(ROOT / "python/src"), str(ROOT)]
+from scripts.v21_action_category import ACTION_OPERATIONS, verify_ticket
+from scripts.v21_capture_identity import action_category_identity
+from tddesc_tools.toolchain import runtime_config
+
+
+class NativeKernel(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        path = runtime_config(ROOT).with_name("action-category.toml")
+        settings = tomllib.loads(path.read_text())
+        cls.identity = action_category_identity(path, probe=True)
+        cls.cmd = [settings["executable"], "-l", ";".join(settings["package_roots"]),
+                   "-b", "-q", "-r", "-A", "--quitonbreak", "--alwaystrace",
+                   str(ROOT / "gap/ActionCognition/bin/serve.g")]
+
+    def run_wire(self, body):
+        return subprocess.run(self.cmd, input="22 17 0 0 0\n"+body, text=True, capture_output=True, timeout=60)
+
+    def test_mixed_domain_and_successor(self):
+        result = self.run_wire("22 17 1 8 4\n3 3 5 3\n1 1 7 0\n1 2 1 0\n1 1 1 0\n22 17 2 0 0\n")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        ready, answer, finished = result.stdout.splitlines()
+        self.assertEqual(ready.split()[-1], ",".join(ACTION_OPERATIONS))
+        self.assertEqual(answer.split()[:5], ["finite", "22", "17", "1", "20"])
+        self.assertEqual(list(map(int, answer.split()[5:])),
+                         [2, 1, 2, 1, 1, 1, 2, 2, 1, 2, 2, 1, 2, 3, 1, 0, 1, 0, 0, 0])
+        self.assertEqual(finished.split()[:4], ["finished", "22", "17", "2"])
+
+    def test_reject_crossed_or_truncated_requests(self):
+        for body in ("22 18 1 0 0\n", "22 17 2 0 0\n", "22 17 1 1 1\n1 1\n22 17 1 0 0\n",
+                     "22 17 1 7 2\n1 2\n1\n", "22 17 1 99 1\n", "22 17 1 1 1\nPrint(4);\n"):
+            result = self.run_wire(body)
+            self.assertNotEqual(result.returncode, 0, body)
+            self.assertNotIn("finished", result.stdout)
+
+    def test_proof_and_version_not_interchangeable(self):
+        session = dict(common_action_version=56, native_action_category=self.identity)
+        self.assertFalse(verify_ticket(None, session, isolated=True))
+        for bad in (dict(version=2), dict(protocol=21),
+                    *(dict(operations=ACTION_OPERATIONS[:i]+ACTION_OPERATIONS[i+1:])
+                      for i in range(len(ACTION_OPERATIONS)))):
+            with self.assertRaises(ValueError):
+                verify_ticket(None, dict(session, native_action_category=dict(self.identity, **bad)), isolated=True)

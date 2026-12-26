@@ -3,7 +3,14 @@ module NativeActionCategory
 using ..TddESCat: AdjacentEffects, content_hash, runtime_config, require_keys
 import TOML
 
-const PROGRAM=joinpath(@__DIR__,"ActionCategories.g")
+function package_digest()
+    root=AdjacentEffects.ACTION_PACKAGE
+    paths=sort!([relpath(joinpath(dir,name),root) for (dir,_,files) in walkdir(root)
+                for name in files if splitext(name)[2] in (".g",".gd",".gi") &&
+                    !startswith(relpath(joinpath(dir,name),root),"tst/")])
+    isempty(paths) && error("Missing ActionCognition")
+    content_hash(join((name*"="*content_hash(read(joinpath(root,name)))*"\n" for name in paths)))
+end
 const ROOT=normpath(joinpath(@__DIR__,"../../.."))
 backend_file(root=ROOT)=joinpath(dirname(runtime_config(root)),"action-category.toml")
 const Signed=NTuple{8,Int}
@@ -27,8 +34,9 @@ function backend(path)
     expected=require_keys(cfg["versions"],names;at="native CAP.versions")
     all(k->expected[k] isa String && occursin(r"^[0-9]+([.-][0-9]+)+\z",expected[k]),names) ||
         error("Invalid native CAP version identity in $path")
-    identity=Dict{String,Any}("version"=>2,"settings"=>content_hash(bytes),
-        "program"=>content_hash(read(PROGRAM)),"binary"=>content_hash(read(gap)),
+    identity=Dict{String,Any}("version"=>3,"settings"=>content_hash(bytes),
+        "program"=>package_digest(),"binary"=>content_hash(read(gap)),
+        "protocol"=>AdjacentEffects.ACTION_PROTOCOL,"operations"=>collect(AdjacentEffects.ACTION_OPERATIONS),
         "versions"=>String[expected[k] for k in names])
     (;gap,roots=join(roots,';'),identity)
 end
@@ -50,7 +58,7 @@ end
 Ledger()=Ledger(NamedTuple[],NamedTuple[],Dict(),Dict(),Dict(),NamedTuple[],NamedTuple[],Dict())
 
 mutable struct Worker
-    process::Base.Process
+    kernel::AdjacentEffects.ActionKernel
     identity::Dict{String,Any}
     versions::Vector{String}
     ledger::Ledger
@@ -64,11 +72,7 @@ include("NativeProjection.jl")
 
 function exchange(w,request,tag)
     start=time_ns()
-    write(w.process,take!(request))
-    flush(w.process)
-    fields=split(readline(w.process))
-    !isempty(fields) && first(fields)==tag || error("Missing native action answer for $tag")
-    answer=parse.(Int,fields[2:end])
+    answer=AdjacentEffects.action_exchange(w.kernel,request,tag)
     w.elapsed_ns+=time_ns()-start
     answer
 end
@@ -82,43 +86,21 @@ function with_backend(f,expected;frozen=false,path=backend_file())
     identity==expected || error("Changed or missing required native CAP backend")
     parent=CHANNEL[]
     if !isnothing(parent)
-        parent.identity==identity && process_running(parent.process) ||
+        parent.identity==identity && process_running(parent.kernel.process) && AdjacentEffects.ACTIVE_QUOTIENT[]===parent.kernel ||
             error("Native CAP worker no longer matches the sealed launch")
         return f()
     end
     started=time_ns()
-    worker=open(`$gap -l $roots -b -q -r -A --quitonbreak --alwaystrace $PROGRAM`,"r+")
-    try
-        reply=split(readline(worker))
-        length(reply)==4 && first(reply)=="ready" && all(v->occursin(r"^[0-9.-]+$",v),reply[2:end]) ||
-            error("Missing native action category packages")
-        actual=String.(reply[2:end])
-        actual==identity["versions"] || error("Native CAP version mismatch: expected $(identity["versions"]), loaded $actual")
-        w=Worker(worker,identity,actual,Ledger(),zeros(Int,8),0)
+    return AdjacentEffects.with_action_kernel(gap,roots,identity["versions"]) do kernel
+        w=Worker(kernel,identity,kernel.versions,Ledger(),zeros(Int,8),0)
         startup=time_ns()-started
-        result=Base.ScopedValues.with(f,CHANNEL=>w)
-        println(worker,"0 0")
-        close(worker.in)
-        totals=split(readline(worker))
-        length(totals)==3 && first(totals)=="finished" || error("Incomplete native action session")
-        blocks,shapes=parse.(Int,totals[2:end])
-        0<=shapes<=min(blocks,254) || error("Invalid finite quotient count")
-        wait(worker)
-        success(worker) || error("Native action session failed")
+        result=Base.ScopedValues.with(f,CHANNEL=>w,AdjacentEffects.ACTIVE_QUOTIENT=>kernel)
         println(stderr,"action_cap versions=",join(w.versions,',')," covers=",w.counts[1],
                 " distinct_covers=",w.counts[2]," equalizers=",w.counts[3]," distinct_equalizers=",w.counts[4],
                 " bindings=",w.counts[5]," distinct_bindings=",w.counts[6],
                 " projections=",w.counts[7]," distinct_projections=",w.counts[8],
-                " quotient_blocks=",blocks," native_quotients=",shapes,
                 " startup_ns=",startup," bridge_ns=",w.elapsed_ns)
         return result
-    finally
-        # Terminate our own failed handshake before closing its request
-        # stream, so a version error cannot turn into a truncated question.
-        process_running(worker) && kill(worker)
-        isopen(worker.in) && close(worker.in)
-        wait(worker)
-        close(worker)
     end
 end
 

@@ -76,7 +76,7 @@ class NativeTickets(unittest.TestCase):
                        '[versions]\ngap = "4.16.1"\ncap = "2026.12-24"\nfinsets_for_cap = "2026.12-05"\n')
             settings.write_text(content)
             identity = action_category_identity(settings)
-            self.assertEqual(identity["version"], 2)
+            self.assertEqual(identity["version"], 3)
             self.assertEqual(identity["versions"], self.proof["versions"])
             os.environ.clear()
             self.assertEqual(identity, action_category_identity(settings))

@@ -9,7 +9,7 @@ const G=T.CommonControl
     @test_throws ErrorException N.projection([1],[1],[1])
     @test_throws ErrorException N.with_backend(()->nothing,nothing)
     identity=N.contract()
-    @test identity["version"]==2
+    @test identity["version"]==3
     mktempdir() do dir
         file=joinpath(dir,"pins.toml")
         @test_throws ErrorException N.contract(;path=file)

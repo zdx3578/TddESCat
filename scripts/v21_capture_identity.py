@@ -73,17 +73,30 @@ def action_category_identity(path=None, *, probe=False):
             or not all(isinstance(v, str) and re.fullmatch(r"[0-9]+([.-][0-9]+)+", v)
                        for v in versions.values())):
         raise ValueError(f"Invalid native CAP version identity in {settings}")
-    program = ROOT / "julia/TddESCat/src/ActionCategories.g"
+    from scripts.v21_action_category import ACTION_OPERATIONS
+
+    package = ROOT / "gap/ActionCognition"
+    program = package / "bin/serve.g"
     expected = [versions[k] for k in names]
+    paths = sorted(path for path in package.rglob("*") if path.is_file()
+                   and path.suffix in (".g", ".gd", ".gi") and path.relative_to(package).parts[0] != "tst")
+    if program not in paths:
+        raise ValueError("Missing ActionCognition package")
+    contents = "".join(f"{path.relative_to(package)}={file_digest(path)}\n" for path in paths)
     if probe:
+        if Path(roots[-1]).resolve() != Path(gap).resolve().parent:
+            raise ValueError("Invalid GAP root order")
         result = subprocess.run([gap, "-l", ";".join(roots), "-b", "-q", "-r", "-A",
                                  "--quitonbreak", "--alwaystrace", str(program)],
-                                input="0 0\n", text=True, capture_output=True, timeout=120)
-        if result.returncode or result.stdout.split() != ["ready", *expected, "finished", "0", "0"]:
+                                input="22 1 0 0 0\n22 1 1 0 0\n", text=True, capture_output=True, timeout=120)
+        ready = ["ready", "22", "1", "0", *expected, ",".join(ACTION_OPERATIONS)]
+        if (result.returncode or result.stderr or
+                result.stdout.split() != [*ready, "finished", "22", "1", "1", "0", "0"]):
             raise ValueError(f"Native CAP preflight failed, expected {expected}, "
                              f"loaded {result.stdout[:250]!r}, {result.stderr[:500]}")
-    return dict(version=2, settings=sha256(raw).hexdigest(), binary=file_digest(Path(gap)),
-                versions=expected, program=file_digest(program))
+    return dict(version=3, settings=sha256(raw).hexdigest(), binary=file_digest(Path(gap)),
+                versions=expected, program=sha256(contents.encode()).hexdigest(),
+                protocol=22, operations=ACTION_OPERATIONS.copy())
 
 
 def check_action_category(public, seal):

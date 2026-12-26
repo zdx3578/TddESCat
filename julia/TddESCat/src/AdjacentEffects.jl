@@ -194,7 +194,7 @@ include("CommonBindings.jl")
 include("ControlComparisons.jl")
 include("RecursiveQuotients.jl")
 include("QuotientControl.jl")
-const ACTIVE_QUOTIENT = Base.ScopedValues.ScopedValue{Union{Nothing,QuotientWorker}}(nothing)
+const ACTIVE_QUOTIENT = Base.ScopedValues.ScopedValue{Union{Nothing,ActionKernel}}(nothing)
 mutable struct Memory
     previous::Union{Nothing,Change}
     rules::Dict{Tuple{Command,Command},Bank}

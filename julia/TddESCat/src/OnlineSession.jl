@@ -1901,6 +1901,14 @@ function dispatch_measurement_key(tests)
         f.basis,f.value,f.expected) for f in test.fragments))
 end
 
+# Derive the obligations from the proposal before inspecting worker availability.
+function dispatch_proof_duties(tests)
+    role=any(t->t.scope in (:bound,:replicated),tests)
+    resource=role && any(t->t.scope in (:bound,:replicated) &&
+        any(f->!isnothing(f) && get(f,:family,nothing)===:measurement,t.fragments),tests)
+    (;role,resource)
+end
+
 function dispatch_proofs(backends,obs,before_ref,factor_role_memo)
     proofs=IdDict{Any,Any}()
     measurements=Dict{Tuple,NamedTuple}()
@@ -1916,11 +1924,14 @@ function dispatch_proofs(backends,obs,before_ref,factor_role_memo)
                 cached=get(measurements,key,nothing)
                 isnothing(cached) || return cached
             end
-            role=isnothing(factor) ? nothing : role_factor_proof!(factor,proposal,obs,before_ref;memo=factor_role_memo)
-            resource=isnothing(solver) ? nothing : resource_constraint_proof!(solver,proposal,before_ref)
-            complete_role=isnothing(role) || compute_has_value(role)
-            admitted=complete_role && (isnothing(role) || get(role.value,"entailed",false)===true) &&
-                (isnothing(resource) || resource.status==:proven)
+            duties=dispatch_proof_duties(proposal.tests)
+            role=!duties.role || isnothing(factor) || !factor.available ? nothing :
+                role_factor_proof!(factor,proposal,obs,before_ref;memo=factor_role_memo)
+            resource=!duties.resource || isnothing(solver) || !solver.available ? nothing :
+                resource_constraint_proof!(solver,proposal,before_ref)
+            complete_role=!duties.role || (!isnothing(role) && compute_has_value(role))
+            admitted=complete_role && (!duties.role || get(role.value,"entailed",false)===true) &&
+                (!duties.resource || (!isnothing(resource) && resource.status==:proven))
             result=(;role,resource,admitted)
             if !isnothing(key) && complete_role &&
                     (isnothing(resource) || resource.status in (:proven,:refuted,:empty_premise))

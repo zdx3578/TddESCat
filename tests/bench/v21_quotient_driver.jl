@@ -2,6 +2,7 @@
 # scores, captured predictions or future frames are exposed to the learner.
 include(joinpath(@__DIR__,"..","..","julia","TddESCat","src","AdjacentEffects.jl"))
 const Effects=AdjacentEffects
+include(joinpath(@__DIR__,"../bench/v22_test_kernel.jl"))
 const Command=Effects.Command
 const Edit=Effects.Edit
 
@@ -178,4 +179,4 @@ function serve(worker)
     end
     error("public protocol interrupted")
 end
-Effects.with_quotient_backend(serve,only(ARGS))
+with_test_kernel(serve,only(ARGS))

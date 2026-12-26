@@ -66,6 +66,7 @@ end
 @testset "启动前如实声明必要计数操作，未握手不选内核" begin
     T=TddESCat
     ops=T.required_factor_operations(nothing)
+    @test "common_experiment" in ops
     @test "count_models" in ops && "count_literals" ∉ ops && "evaluate_bool_batch" ∉ ops
     @test "evaluate_bool_batch" in T.required_factor_operations(Dict("competing_role_backend"=>"factor"))
     choose(worker)=T.literal_backend((;before_ref="prior"),(;domain=[1]),worker)

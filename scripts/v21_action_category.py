@@ -2,6 +2,8 @@
 from collections import Counter
 import re
 
+ACTION_OPERATIONS = ["matches", "cover", "binding", "visible", "preimage", "projection", "factor", "finite"]
+
 
 def require(test, message):
     if not test:
@@ -171,10 +173,14 @@ def verify_ticket(ticket, session, *, isolated=False):
         fields = {"version", "program", "binary"}
         if version >= 54:
             fields.update(("settings", "versions"))
+        if version >= 56:
+            fields.update(("protocol", "operations"))
+            require(version == 56 and isinstance(native, dict) and native.get("protocol") == 22
+                    and native.get("operations") == ACTION_OPERATIONS, "Invalid action kernel contract")
         require(isinstance(native, dict) and set(native) == fields and integer(native["version"])
-                and native["version"] == (2 if version >= 54 else 1) and all(
+                and native["version"] == (3 if version >= 56 else 2 if version >= 54 else 1) and all(
                     isinstance(native[k], str) and re.fullmatch("[0-9a-f]{64}", native[k])
-                    for k in fields - {"version", "versions"}), "Unsealed category program")
+                    for k in fields - {"version", "versions", "protocol", "operations"}), "Unsealed category program")
         if version >= 54:
             require(isinstance(native["versions"], list) and len(native["versions"]) == 3
                     and all(isinstance(v, str) and re.fullmatch(r"[0-9]+([.-][0-9]+)+", v)

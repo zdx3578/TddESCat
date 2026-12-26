@@ -169,6 +169,7 @@ function resource_constraint_proof!(worker,proposal,snapshot)
     consequences = Dict{String,Any}[]
     variables = Dict{String,String}()
     for (index,fragment) in enumerate(test.fragments)
+        isnothing(fragment) && return (;status=:unknown,feasible=nothing,counterexample=nothing)
         fragment.family == :measurement || continue
         isnothing(fragment.expected) && return (;status=:unknown,feasible=nothing,counterexample=nothing)
         name = "resource_" * string(index)

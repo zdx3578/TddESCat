@@ -6,7 +6,7 @@ action_equalizer(memory)=memory.solve===AdjacentEffects.julia_cover && isnothing
 # Public trial history is the durable log. The local index is a derived view,
 # never checkpointed or shared across runs. A restart rebuilds it from the exact
 # predecessor chain, before any action/color/component training projection.
-const COMMON_ACTION_VERSION=55
+const COMMON_ACTION_VERSION=56
 include("RevisitProjection.jl")
 include("TransferCatalog.jl")
 include("TransferEvaluation.jl")

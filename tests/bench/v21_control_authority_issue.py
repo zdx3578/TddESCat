@@ -38,7 +38,7 @@ def sources():
     project = root/"julia/TddESCat"
     code = [project/file for file in ("Project.toml", "Manifest.toml")]
     code.extend(sorted((project/"src").glob("*.jl")))
-    code.append(project/"src/ActionCategories.g")
+    code.extend(sorted((root/"gap/ActionCognition").rglob("*.g*")))
     paths = [Path(__file__), Path(__file__).with_suffix(".jl")]
     return {str(p.relative_to(root)): digest(p) for p in code+paths}
 

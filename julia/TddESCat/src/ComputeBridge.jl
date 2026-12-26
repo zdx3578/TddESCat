@@ -253,7 +253,7 @@ function native_compute_worker_command(path=nothing;root=normpath(joinpath(@__DI
 end
 
 function required_factor_operations(learning)
-    required=["compile_bool","entails_bool","release","contract_rational","count_models"]
+    required=["compile_bool","entails_bool","release","contract_rational","count_models","common_experiment"]
     if !isnothing(learning) && get(learning,"competing_role_backend","native")=="factor"
         push!(required,"evaluate_bool_batch")
     end

@@ -1,0 +1,11 @@
+DeclareGlobalFunction("ActionMatch");
+DeclareGlobalFunction("ActionPath");
+DeclareGlobalFunction("ActionMixed");
+DeclareGlobalFunction("ActionCover");
+DeclareGlobalFunction("ControlBinding");
+DeclareGlobalFunction("VisibleDiagram");
+DeclareGlobalFunction("JointGoalFiber");
+DeclareGlobalFunction("ActionProjection");
+DeclareGlobalFunction("ACCanonical");
+DeclareGlobalFunction("ACFiniteAction");
+DeclareGlobalFunction("ACFactor");

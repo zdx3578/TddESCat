@@ -2,6 +2,7 @@
 # This experiment never modifies the original live learner.
 include(joinpath(@__DIR__,"../../julia/TddESCat/src/AdjacentEffects.jl"))
 const Effects=AdjacentEffects
+include(joinpath(@__DIR__,"../bench/v22_test_kernel.jl"))
 codes(values)=Effects.quotient_codes(values)
 
 function read_observation()
@@ -93,7 +94,7 @@ function transfer(worker,train,test,groups)
         " correct=",correct," changes=",changes," changes_correct=",recovered)
 end
 
-Effects.with_quotient_backend(only(ARGS)) do worker
+with_test_kernel(only(ARGS)) do worker
     for _ in 1:parse(Int,readline())
         println("pair=",readline())
         train=read_observation()

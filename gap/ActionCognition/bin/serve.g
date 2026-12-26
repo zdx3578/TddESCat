@@ -1,0 +1,72 @@
+# Only fixed-width integer rows enter the service. Never evaluate client text.
+SetPackagePath("ActionCognition", INPUT_FILENAME(){[1..Length(INPUT_FILENAME())-Length("bin/serve.g")]});
+if LoadPackage("ActionCognition",false)<>true then Error("ActionCognition required"); fi;
+SetPrintFormattingStatus("*stdout*",false);
+
+ACRead := function(stream,n)
+    local line, row;
+    line := ReadLine(stream);
+    if line=fail then Error("truncated action question"); fi;
+    row := List(SplitString(line,""," \t\n\r"),Int);
+    if Length(row)<>n or fail in row then Error("invalid action question"); fi;
+    return row;
+end;
+
+ACRequest := function(stream,op,n)
+    local a,b,m,legs,answers,rows;
+    if n<0 or (n=0 and op<>8) then Error("empty action diagram"); fi;
+    if op=1 then
+        rows:=List([1..n],i->ACRead(stream,2));
+        return ActionMatch(List(rows,First),List(rows,Last));
+    elif op=2 then return ActionCover(List([1..n],i->ACRead(stream,8)));
+    elif op=3 then
+        legs:=List([1..3],i->ACRead(stream,n));
+        return CallFuncList(ControlBinding,legs);
+    elif op=4 then
+        if n>64 then Error("oversized visibility block"); fi;
+        m:=ACRead(stream,1)[1];
+        legs:=List([1..3],i->ACRead(stream,n));
+        return CallFuncList(VisibleDiagram,Concatenation([m],legs));
+    elif op=5 then
+        if n>32 then Error("oversized command block"); fi;
+        m:=ACRead(stream,1)[1];
+        if m<1 then Error("empty goal"); fi;
+        a:=ACRead(stream,n);
+        return JointGoalFiber(n,a,List([1..m],i->ACRead(stream,n)));
+    elif op=6 then
+        return CallFuncList(ActionProjection,List([1..3],i->ACRead(stream,n)));
+    elif op=7 then
+        return CallFuncList(ACFactor,List([1..2],i->ACRead(stream,n)));
+    elif op=8 then
+        return CallFuncList(ACFiniteAction,List([1..4],i->ACRead(stream,n)));
+    fi;
+    Error("unknown action operation");
+end;
+
+ACServe := function()
+    local stream, request, session, seq, ops, op, answer, n;
+    stream:=InputTextUser();
+    ops:=["matches","cover","binding","visible","preimage","projection","factor","finite"];
+    request:=ACRead(stream,5);
+    session:=request[2];
+    if request<>[22,session,0,0,0] or session<=0 then Error("invalid action handshake"); fi;
+    Print("ready 22 ",session," 0 ",GAPInfo.Version," ",GAPInfo.PackagesLoaded.cap[2]," ",
+          GAPInfo.PackagesLoaded.finsetsforcap[2]," ",JoinStringsWithSeparator(ops,","),"\n");
+    seq:=0;
+    while true do
+        request:=ACRead(stream,5);
+        seq:=seq+1;
+        if request{[1..3]}<>[22,session,seq] then Error("stale action request"); fi;
+        op:=request[4]; n:=request[5];
+        if op=0 and n=0 then break; fi;
+        if not op in [1..Length(ops)] then Error("undeclared action question"); fi;
+        answer:=ACRequest(stream,op,n);
+        Print(ops[op]," 22 ",session," ",seq," ",Length(answer)," ",
+              JoinStringsWithSeparator(List(answer,String)," "),"\n");
+    od;
+    Print("finished 22 ",session," ",seq," ",ActionMetrics.blocks," ",
+          Number([1..Length(ActionShapes)],k->IsBound(ActionShapes[k])),"\n");
+    CloseStream(stream);
+end;
+ACServe();
+QUIT_GAP(0);

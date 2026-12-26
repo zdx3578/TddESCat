@@ -3,6 +3,7 @@
 # can feed the real controller. Native CAP is required on the treatment arm.
 include(joinpath(@__DIR__,"../../julia/TddESCat/src/AdjacentEffects.jl"))
 const Effects=AdjacentEffects
+include(joinpath(@__DIR__,"../bench/v22_test_kernel.jl"))
 
 function generated(memory,frame,menu,command)
     common=Effects.common_forecast(memory.history,frame,command,menu)
@@ -67,4 +68,4 @@ function compare_chains(worker)
     end
     error("incomplete spectator session")
 end
-Effects.with_quotient_backend(compare_chains,only(ARGS))
+with_test_kernel(compare_chains,only(ARGS))
