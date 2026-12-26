@@ -65,6 +65,8 @@ end
 function authority_right(c)
     if c.reason===:member_methods
         return (1,1,authority_id(c.previous),authority_id(c.current),0,0,0)
+    elseif c.reason===:transfer_sources
+        return (4,1,authority_id(c.previous),authority_id(c.current),0,0,0)
     elseif c.reason===:grant
         return (2,authority_id(c.scope),authority_id(c.previous),authority_id(c.current),0,0,0)
     elseif c.reason===:response_sources
@@ -292,6 +294,8 @@ function review_ticket(rec,entry,state,ticket)
             prior_count=proof.stamp.trials,current_count=length(state.knowledge.trials),
             excluded=intersect(proof.scope.roots,index.invalid)))
     end
+    transfer=V22Transfer.revision(state.knowledge,entry,record;include_valid=true)
+    isnothing(transfer) || push!(rights,transfer)
     authority_review(rec,ticket.before,entry.event["response_blob"],ticket.decision_sha256,
         action_key(ticket.item.action),gate.command,gate.remaining,rights)
 end
@@ -304,9 +308,22 @@ function permit_prepared!(rec,command)
             error("An unbound native session cannot issue actions")
         return
     end
-    LIVE_AUTHORITY[]===rec && is_action_command(command) && !rec.frozen ||
-        error("Unowned native dispatch")
+    LIVE_AUTHORITY[]===rec && !rec.frozen || error("Unowned native dispatch")
     permit=NATIVE_PERMISSION[]
+    if command["kind"]=="close_scorecard"
+        # The recorder seals this final administrative POST. It must not
+        # issue an action, use an open permission or consume an action slot.
+        body=JSON.json(Dict("card_id"=>rec.card_id))
+        isnothing(permit) && !isnothing(rec.card_id) && command["path"]==SCORECARD_CLOSE &&
+            command["sequence"]==rec.next_sequence && command["command_id"]==command_id(rec.next_sequence) &&
+            command["before_ref"]==rec.before_ref && command["completion"]=="prepared" &&
+            command["request_body"]==body && command["request_sha256"]==content_hash(codeunits(body)) &&
+            isnothing(command["prediction_ref"]) && !haskey(command,"dispatch") &&
+            isnothing(command["expected_guid"]) && isnothing(command["expected_game_id"]) ||
+            error("Unbound scorecard closure")
+        return
+    end
+    is_action_command(command) || error("Unowned native dispatch")
     if command["kind"]=="reset"
         isnothing(permit) || error("Cannot replace a frozen action with RESET")
         prior=read_json(store_path(rec.store,"events",rec.before_ref*".json"))["response_blob"]
@@ -344,6 +361,13 @@ end
 function close_authority!(rec,command)
     isnothing(LIVE_AUTHORITY[]) && return
     LIVE_AUTHORITY[]===rec || error("Receipt for a different recorder")
+    if command["kind"]=="close_scorecard"
+        command["path"]==SCORECARD_CLOSE && command["sequence"]==rec.next_sequence-1 &&
+            command["completion"] in ("confirmed","outcome_unknown") && isnothing(NATIVE_PERMISSION[]) &&
+            (command["completion"]=="confirmed" ? isnothing(rec.card_id) : rec.frozen) ||
+            error("Unexpected scorecard receipt")
+        return
+    end
     id=command["command_id"]
     proof=read_json(store_path(rec.store,"learning","authority","issued",id*".json"))
     proof["request"]==command["request_sha256"] && proof["slot"]==id &&

@@ -450,14 +450,23 @@ function update_joint_condition(current, rule, trial, trials, limits;knowledge=n
         frame_components)
 end
 
-function active_id(model::ActiveMechanism)
+mechanism_numeric(model)=[numeric_meaning(m.numeric) for m in model.rule.effects if !isnothing(m.numeric)]
+
+active_id(model::ActiveMechanism)=mechanism_version(model,nothing)
+
+# A revision needs the ordered numeric alternatives both for its identity and
+# for its semantic evidence. Ordinary version checks still stream one effect.
+function mechanism_version(model::ActiveMechanism,numeric)
     fields = Any[model.rule.id,predicate_record.(model.condition.atoms),model.condition.feasible,model.condition.complete]
     isempty(model.condition.origins) || push!(fields,contrast_revisions(model.condition))
     isempty(model.meter_scopes) || push!(fields,sort!(collect(model.meter_scopes);by=repr))
+    index=0
     for effect in model.rule.effects
         if !isnothing(effect.numeric)
             frontier = effect.numeric
-            push!(fields,(frontier.order,numeric_meaning(frontier),
+            index+=1
+            terms=isnothing(numeric) ? numeric_meaning(frontier) : numeric[index]
+            push!(fields,(frontier.order,terms,
                 [let r=frontier.rows[e];semantic_hash([r.before,r.after,r.state,r.capacity,string(r.phase),r.reads]) end for e in frontier.order]))
         end
     end
@@ -469,8 +478,8 @@ predicate_meaning(p::CompetingGuards) = (;kind="competing_guards",
     alternatives=[predicate_meaning.(branch) for branch in p.alternatives])
 predicate_meaning(p::MotionPredicate) = predicate_record(p)
 
-function mechanism_meaning(model)
-    return (;effect=mechanism_key(model.rule),numeric=[numeric_meaning(m.numeric) for m in model.rule.effects if !isnothing(m.numeric)],
+function mechanism_meaning(model,numeric=mechanism_numeric(model))
+    return (;effect=mechanism_key(model.rule),numeric,
         conditions=predicate_meaning.(model.condition.atoms),
         feasible=model.condition.feasible,measurement_scopes=sort!(collect(model.meter_scopes);by=repr))
 end
@@ -1176,7 +1185,8 @@ function output_comparison_domain(seeds,observed,events)
 end
 
 """Use the same public quantity binding and receipt reader during construction and dispatch."""
-function register_quantity_output!(knowledge,schema,model,seeds,observed,events,corpus,library)
+function register_quantity_output!(knowledge,schema,model,seeds,observed,events,corpus,library;
+                                   seed_batch=IdDict{Any,Any}())
     effect=only(model.effects)
     family=effect.family
     first_source=first(seeds)
@@ -1241,7 +1251,7 @@ function register_quantity_output!(knowledge,schema,model,seeds,observed,events,
         [s.event for s in sources],[s.before for s in sources],mechanism_key(model)])
     language=output_construction_language(family,library;access=knowledge.access)
     return register_output_task!(knowledge,schema.ref,model,family,root,nothing,nothing,sources,language;
-        library_ready=!isnothing(library))
+        seed_batch,library_ready=!isnothing(library))
 end
 
 function activate_constructed_schemas!(knowledge,corpus,pairs,limits;library=nothing)
@@ -1252,6 +1262,7 @@ function activate_constructed_schemas!(knowledge,corpus,pairs,limits;library=not
     owners=Set(r.id for r in knowledge.rules)
     activated=String[]
     frame_components=trial_component_reader()
+    seed_batch=IdDict{Any,Any}()
     language_size=length(knowledge.role_language)
     has_parameter(t)=t isa Parameter || t isa Call && any(has_parameter,t.children)
     for schema in corpus.schemas
@@ -1288,11 +1299,11 @@ function activate_constructed_schemas!(knowledge,corpus,pairs,limits;library=not
             model=observed_joint_model(slice,before,after;references=[schema.ref])
             if !isempty(examples) && event==first(schema.sources)
                 if scalar
-                    register_quantity_output!(knowledge,schema,model,examples,observed,events,corpus,library)
+                    register_quantity_output!(knowledge,schema,model,examples,observed,events,corpus,library;seed_batch)
                 else
                     domain=output_comparison_domain(examples,observed,events)
                     src=[merge(row,(phase_proofs=get(get(corpus,:residual_proofs,Dict()),row.event,()),)) for row in domain]
-                    register_output_construction!(knowledge,schema,src,model,library)
+                    register_output_construction!(knowledge,schema,src,model,library;seed_batch)
                 end
             end
             value_is_open && isnothing(open_relation) && continue
@@ -1983,6 +1994,7 @@ function advance_output_constructions!(knowledge,work,directory,limits;query_wor
     library=suggestions ? current_learning_library(directory) : nothing
     suggestions && stage_join_attribute_suggestions!(knowledge,library)
     checked=Set{String}()
+    prediction_batch=IdDict{Any,Any}()
     for slice in 1:work
         isempty(bank.queue) && break
         key=slice==1 ? window_construction_slice(bank,diagnosis,feedback) : popfirst!(bank.queue)
@@ -2017,7 +2029,7 @@ function advance_output_constructions!(knowledge,work,directory,limits;query_wor
             f=task.front
             seed=f.seed_next
             queued=!isempty(task.seeds) && seed
-            candidate=queued ? take_output_seed!(task) : nothing
+            candidate=queued ? take_output_seed!(task,prediction_batch) : nothing
             f.seed_next=!seed
             queued ? candidate : next_construction_image!(f)
         end

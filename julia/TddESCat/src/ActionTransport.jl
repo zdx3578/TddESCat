@@ -1,6 +1,6 @@
 # One sealed worker for the entire learner. Only integers and a closed set of
 # reply tags cross the wire. Keep the lock through validation and accounting.
-const ACTION_OPERATIONS=("matches","cover","binding","visible","preimage","projection","factor","finite","minima","partitions","incidence","rebuild","offsets","inverse","rebind","restrict","trial_order","obligations","synthesize","interpret","derive","consume","retire","constructions","squares","glue","scope_train","scope_apply","leaders","service_plan","service_order","service_front","deadline","round","duties","comparison","preserve_scope","preserve","tied_probes","transfer","authority")
+const ACTION_OPERATIONS=("matches","cover","binding","visible","preimage","projection","factor","finite","minima","partitions","incidence","rebuild","offsets","inverse","rebind","restrict","trial_order","obligations","synthesize","interpret","derive","consume","retire","constructions","squares","glue","scope_train","scope_apply","leaders","service_plan","service_order","service_front","deadline","round","duties","comparison","preserve_scope","preserve","tied_probes","transfer","gain_program","modify_generator","authority","gain_select","reader_policy","information_orders","role_review","history_paths","history_feedback","projection_review","role_witnesses","revision_roots","revision_trial")
 const ACTION_PROTOCOL=22
 const ACTION_PACKAGE=normpath(joinpath(@__DIR__,"../../../gap/ActionCognition"))
 const ACTION_PROGRAM=joinpath(ACTION_PACKAGE,"bin","serve.g")

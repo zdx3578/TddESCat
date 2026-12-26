@@ -1,0 +1,74 @@
+{
+  "purpose": "total_single_valued_history_gain",
+  "stage": "child_review",
+  "source": "3b3f4596d671b7b00ed0b2eca61bbef3fd3e2620ef7824e9f5d167c5ae2e8677",
+  "graphs": {
+    "candidate": [
+      [
+        1,
+        0,
+        0
+      ],
+      [
+        5,
+        1,
+        0
+      ],
+      [
+        7,
+        2,
+        0
+      ],
+      [
+        2,
+        3,
+        0
+      ],
+      [
+        3,
+        4,
+        0
+      ],
+      [
+        4,
+        5,
+        0
+      ],
+      [
+        9,
+        6,
+        2
+      ]
+    ],
+    "parent": [
+      [
+        1,
+        0,
+        0
+      ],
+      [
+        2,
+        1,
+        0
+      ],
+      [
+        3,
+        2,
+        0
+      ],
+      [
+        4,
+        3,
+        0
+      ]
+    ]
+  },
+  "games": {
+    "sb26-7fbdac44": "e4f6b3f56f1ec7739b3a43261491da17e6824e4a41ca2b04eccb2ce9424aea84",
+    "dc22-4c9bff3e": "29ab0a1133cb8643d05ceffb0f8d8ae8901a0631c76a59280f308ac993861f95",
+    "g50t-5849a774": "395d52c8cd334878cc7a1e3c3bb43b9e081d0462b40525198619336b2c6d4d52",
+    "ft09-0d8bbf25": "902f2038a35f64bee79dbea05738eb0aa9127a2d4f4a4e7312cb21b37dcc0bec",
+    "lf52-271a04aa": "fb5f91f6360405f81f72c249daa27760e02276626d35de9286a1e9a5d8fd7b86"
+  },
+  "pairs": 4
+}

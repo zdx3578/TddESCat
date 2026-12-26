@@ -115,6 +115,15 @@ SPECIALIST = {
     "julia-v22_transfer_runtime": (34, 62),
     "julia-v22_gain_selection": (17, 53, 59, 71),
     "julia-v22_checkpoint_edges": (6, 58),
+    "julia-v22_checkpoint_chunks": (6, 58, 59),
+    "julia-v22_revision_conditions": (23, 58, 59),
+    "julia-v22_reader_runtime": (12, 14, 17, 19, 25, 71),
+    "julia-v22_information_orders": (31, 32, 53, 55),
+    "julia-v22_information_routes": (31, 32, 53, 55),
+    "julia-v22_role_review": (12, 13, 15, 17, 35),
+    "julia-v22_role_service": (3, 13, 15, 27, 42),
+    "julia-v22_history_paths": (55, 58, 59),
+    "julia-v22_history_feedback": (8, 30, 55),
     "julia-v22_initial_prediction": (4, 23, 59),
     "julia-intervention_learning": (7, 9, 10, 13),
     "julia-relation_use": (5, 15, 16, 69),
@@ -129,6 +138,13 @@ SPECIALIST = {
     "julia-v22_response_incidence": (9, 12, 20),
     "julia-v22_response_sources": (4, 18, 42),
     "julia-v22_role_contrasts": (12, 18, 26),
+    "julia-v22_projection_review": (15, 32, 66),
+    "julia-v22_policy": (28, 29, 31, 32, 39),
+    "julia-v22_guard_offsets": (47,),
+    "julia-v22_lineage": (60, 70, 73, 74),
+    "julia-v22_payments": (24, 27, 29, 31, 32, 42),
+    "julia-v22_relation_numeric_inputs": (11, 12, 33),
+    "julia-v22_confirmation": (3, 4, 24, 27, 29, 42),
     "julia-v22_round_service": (30, 31, 32),
     "julia-v22_service_agenda": (30, 31, 32),
     "julia-v22_ties": (31, 32),
@@ -146,6 +162,23 @@ SPECIALIST = {
 
 # Static links remain source locators. They convey no runtime evidence.
 BRIDGES = (
+    ((31, 32), "Transactions", "ACExperimentEntry", "PermutationRoutes", "authority_request(27,"),
+    ((28, 29, 39), "Transactions", "ACFinitePolicy", "Plan", "authority_request(26,"),
+    ((60, 70, 73), "Programs", "ACRevisionPair", "GeneratorPublication", 'input,"revision_roots"'),
+    ((70, 73, 74), "Programs", "ACRevisionTrial", "GeneratorLineage", 'input,"revision_trial"'),
+    ((24, 27, 42), "Transactions", "ACSourceVerdict", "ActionConfirmation", "authority_request(24,"),
+    ((29, 31, 32), "Transactions", "ACMotionPayment", "MotionSettlements", "authority_request(25,"),
+    ((18, 26, 32), "Decision", "ACRoleWitnesses", "RoleProposals", 'raw,"role_witnesses"'),
+    ((4, 29, 31), "Transactions", "ACGoalPermission", "GoalSettlements", "authority_request(21,"),
+    ((29, 31, 32), "Transactions", "ACGoalOffer", "ControlComponents", "authority_request(22,"),
+    ((29, 31, 32), "Transactions", "ACGoalOutcome", "ControlComponents", "authority_request(23,"),
+    ((3, 24, 27, 29), "Transactions", "ACRepeatQuestion", "ActionConfirmation", "authority_request(17,"),
+    ((4, 24, 27, 29, 42), "Transactions", "ACRepeatAuthorization", "ActionConfirmation", "authority_request(18,"),
+    ((3, 6, 24, 29), "Transactions", "ACRepeatRecovery", "ActionConfirmation", "authority_request(19,"),
+    ((4, 29, 31, 42, 69), "Transactions", "ACControlPreflight", "ControlQualifications", "authority_request(20,"),
+    ((15, 32, 66), "Decision", "ACProjectionReview", "RoleProposals", 'input,"projection_review"'),
+    ((3, 4, 24, 27, 29, 42), "Transactions", "ACSeriesProof", "EffectConfirmation", "authority_request(15,"),
+    ((3, 4, 24, 27, 29, 42), "Transactions", "ACStudyStep", "EffectConfirmation", "authority_request(16,"),
     ((2, 3, 6, 14, 25), "Transactions", "ACTransaction", "ActionAuthority", 'exchange(w,request,"authority")'),
     ((4, 42), "Transactions", "ACRightChange", "ActionAuthority", "authority_request(3,"),
     ((4, 31), "Transactions", "ACScreenGrants", "ActionAuthority", "answer=authority_request(9,"),
@@ -170,6 +203,24 @@ BRIDGES = (
     ((30,), "Decision", "ACDeadline", "NativeAgenda", 'input,"deadline"'),
     ((31,), "Decision", "ACServiceFront", "NativeAgenda", 'input,"service_front"'),
     ((32,), "Decision", "ACRound", "NativeAgenda", 'input,"round"'),
+    ((12, 14, 25), "Discovery", "ACInverseOffsets", "RoleBindings", 'request,"inverse"'),
+    ((12, 17, 19, 71), "Programs", "ACReaderPolicy", "RoleReaders", 'request,"reader_policy"'),
+    ((12, 21), "Programs", "ACInterpret", "RoleReaders", 'request,"interpret"'),
+    ((25, 31), "Decision", "ACOfferOrder", "RoleProposals", 'raw,"trial_order"'),
+    ((31, 32), "Decision", "ACLeadCommands", "NativeAgenda", 'input,"leaders"'),
+    ((29, 32), "Decision", "ACServicePlan", "NativeAgenda", 'input,"service_plan"'),
+    ((31, 32), "Decision", "ACServiceOrder", "NativeAgenda", 'input,"service_order"'),
+    ((5, 30, 32), "Decision", "ACDuties", "NativeAgenda", 'input,"duties"'),
+    ((26, 32), "Decision", "ACPreservation", "NativeTies", 'input,"preserve"'),
+    ((25, 31, 32), "Decision", "ACTiedProbes", "NativeTies", 'input,"tied_probes"'),
+    ((31, 32, 53, 55), "Decision", "ACInformationOrders", "InformationRoutes", 'input,"information_orders"'),
+    ((13, 15, 35), "Decision", "ACRoleReview", "RoleBindingExperiments", 'println(input,"47 ",length(trials))'),
+    ((12, 17), "Decision", "ACRoleReadout", "RoleBindingExperiments", 'println(input,"47 ",length(options))'),
+    ((55, 58, 59), "Programs", "ACHistoryPaths", "CircuitLearning", 'input,"history_paths"'),
+    ((8, 30, 55), "Decision", "ACHistoryFeedback", "CircuitLearning", 'input,"history_feedback"'),
+    ((34, 62), "Transfer", "ACTransferAdmission", "V22TransferRuntime", 'reply=ask(5,'),
+    ((34, 62), "Transfer", "ACTransferExplore", "V22TransferRuntime", 'reply=ask(6,'),
+    ((34, 62), "Transfer", "ACTransferResolve", "V22TransferRuntime", 'verdict=ask(7,'),
 )
 
 
@@ -230,7 +281,7 @@ def add_evidence(report, evidence, tasks, facets, **details):
     entry = dict(source=evidence, facets=list(facets), **details)
     report["evidence"].append(entry)
     index = len(report["evidence"]) - 1
-    current = report["stages"][evidence]["build"] == report["build"]
+    current = details.get("public", {}).get("build", report["stages"][evidence]["build"]) == report["build"]
     for task in tasks:
         row = report["items"][task-1]
         row["evidence"].append(index)
@@ -391,6 +442,70 @@ def supplemental(root, kind, summary, record):
         raise ValueError("no evidence reader for "+kind)
 
 
+def fork_batch(root, status, record):
+    import sys
+    sys.path[:0] = [str(ROOT), str(ROOT/"scripts"), str(ROOT/"python/src")]
+    from tests.bench.v22_fork_review import review
+
+    def verified(directory, name):
+        return json.loads(evidence_file(directory, name)[1])
+
+    manifest = verified(root, "manifest.json")
+    source = Path(status["summary"]["source"]).resolve(strict=True)
+    evidence, short = stage(source)
+    archive = verified(source, "manifest.json")
+    launch = archive["launch"]
+    final = verified(source, "captures/collection-end.json")
+    rows = final["rows"]
+    batch = verified(source, "checks/batch/summary.json")
+    require(evidence["stage"] == "public50" and launch["budget"] == 50 and
+            launch["commit"] == evidence["build"] == status["summary"]["public_commit"] and
+            short["summary"]["games"] == len(rows) == 25 and archive["games"] == manifest["games"] == launch["games"]
+            and batch["complete"] is True and batch["launch_identity"] == launch == final["ending"] ==
+            verified(source, "captures/collection-start.json") and rows == verified(source, "checks/collection.json")
+            and short["ended_ns"] < status["started_ns"], "unbound intervention source")
+    server = {"config": "config/bench_server.toml", "code": "python/src/tddesc_env/serve.py"}
+    code = snapshot(manifest["verifier"]["commit"], server.values())
+    expected = {key: sha256(code[path]).hexdigest() for key, path in server.items()}
+    sdk = {"arc-agi": launch["official"]["toolkit"], "arcengine": launch["official"]["engine"]}
+    for game in launch["games"]:
+        start = verified(root, game+"/start.json")
+        require(start["servers"] == expected and start["sdk"] == sdk, "different intervention environment")
+    actual = review(root, status, source, launch, rows, manifest["config"]["stages"])
+    details = dict(public=evidence, schedule=actual["schedule"], pairs=actual["arms"]//2,
+                   comparable=actual["all"]["comparable"], verified=actual["verified_prefix"],
+                   different=actual["divergent_prefix"], selected_reproduced=actual["selected_reproduced"],
+                   changed=actual["changed"], connected=actual["connected"], reissued=actual["reissued"])
+    record((75, 76), ["independent"], **details)
+    if actual["exercised"]:
+        record((25, 26, 27, 78), ["intervention"], **details)
+    if actual["connected"]:
+        record((18, 32), ["intervention"], **details)
+
+
+def transfer_batch(root, status, record):
+    import sys
+    sys.path[:0] = [str(ROOT), str(ROOT/"scripts"), str(ROOT/"python/src")]
+    from tests.bench.v22_transfer_review import check
+
+    original = Path(status["summary"]["source"]).resolve(strict=True)
+    source, original_status = stage(original)
+    require(source["stage"] == "public300" and original_status["ended_ns"] < status["started_ns"],
+            "transfer requires a completed earlier long collection")
+    checked = check(root, original)
+    require(checked["commit"] == source["build"] and checked["games"] == 25, "different paired solver")
+    sealed = checked["counts"]["sealed"]
+    details = dict(source_manifest=source["manifest"], receipts=status["summary"]["digest"],
+                   actions=checked["actions"], aligned=checked["aligned"],
+                   unmatched=checked["unmatched"], forecast_change=checked["forecast_change"])
+    record((62, 75, 76), ["independent"], **details)
+    if sealed["trials"]:
+        record((34, 62), ["production"], queries=sealed["trials"], **details)
+    if sealed["compared"]:
+        record((34, 62, 63), ["dispatch"], compared=sealed["compared"], exact=sealed["exact"],
+               failed=sealed["failed"], **details)
+
+
 def public_batch(root, kind, status, record, destination):
     """Inspect every original action again, with the active verifier suite."""
     import sys
@@ -484,7 +599,12 @@ def integration_notes(folder, build):
         paths = [x["path"] for x in json.loads(read(base+"network.json")) if x.get("backend_executed")]
         actions = ["/api/cmd/ACTION6", "/api/cmd/RESET", "/api/cmd/ACTION7"] if mode == "coordinates" else [
             "/api/cmd/ACTION1"]
-        require(paths == fault["network"][mode] == ["/api/scorecard/open", "/api/cmd/RESET", *actions],
+        suffix = ["/api/scorecard/close"] if mode == "coordinates" and audit.get("card_closed") == 1 else []
+        if suffix:
+            card = json.loads(read(base+"public/commands/c000000006.json"))
+            require(card["kind"] == "close_scorecard" and card["path"] == suffix[0] and
+                    card["completion"] == "confirmed" and "dispatch" not in card, "unbound scorecard close")
+        require(paths == fault["network"][mode] == ["/api/scorecard/open", "/api/cmd/RESET", *actions, *suffix],
                 "unexpected loopback transmission")
         public = base+"public/"
         contract = json.loads(read(public+"learning/session.json"))["native_action_category"]
@@ -547,6 +667,10 @@ def verify(build, roots, document, destination):
             regression(root, status, record)
         elif kind in ("readers", "derived", "refine"):
             interventions(root, kind, status["summary"], record)
+        elif kind == "transfer":
+            transfer_batch(root, status, record)
+        elif kind == "intervention":
+            fork_batch(root, status, record)
         elif kind in ("public50", "public300"):
             public_batch(root, kind, status, record, destination/f"public-{index}")
         else:
@@ -554,7 +678,8 @@ def verify(build, roots, document, destination):
     for row in items:
         row["unknown"] = [facet for facet, count in row["observed"].items() if not count]
         row["previous"] = [key for key in row["evidence"]
-                           if report["stages"][report["evidence"][key]["source"]]["build"] != commit]
+                           if report["evidence"][key].get("public", {}).get(
+                               "build", report["stages"][report["evidence"][key]["source"]]["build"]) != commit]
     report["summary"] = dict(owners=OWNERS, locators=Counter(row["locator"]["state"] for row in items),
                              bridges=sum(bool(row["bridges"]) for row in items),
                              observed={k: sum(bool(r["observed"][k]) for r in items) for k in FACETS},

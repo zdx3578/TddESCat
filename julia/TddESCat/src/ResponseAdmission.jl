@@ -48,6 +48,7 @@ function role_supplier_record(index,role)
     # original rows suffice to rebuild the answers after an interruption.
     atoms=[(index.records[e.id].change.event,e.origin) for e in role.examples]
     program=(;role.pattern,role.origins,alternatives=[string.(k) for k in role.alternatives],axes=string.(role.axes))
+    isnothing(role.reader) || (program=merge(program,(reader=role.reader.proof,)))
     (;program...,version=semantic_hash((;program,atoms)),atoms,role.obstruction,role.deletions,
        role.unresolved,conflicts=collect(role.conflict))
 end

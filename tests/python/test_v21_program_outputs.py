@@ -74,6 +74,34 @@ class ProgramStepEvidence(unittest.TestCase):
             with self.assertRaises(ValueError):
                 self.answer(**change)
 
+    def test_observed_value_does_not_bind_a_waiting_program(self):
+        self.program["confirmed_bindings"]["verified_outputs"] = {}
+        self.program["query_judgments"][0]["binding"] = "unknown"
+        self.program.update(feedback="output_binding_unproved", confirmed_waiting_observation=True,
+                            withdrawn_suffix=[2], observation_obligation=dict(scope="scope", event="receipt",
+                            reason="output_binding_unproved", queries=["translation-1-0"]))
+        row = dict(self.contract, event="receipt", attempted=True, status="pending",
+                   reason="requires_further_evidence")
+        check = dict(program=self.program, question_settlement=dict(questions=[row]))
+        def audit():
+            return checked_question_outcomes(self.decision, check, self.event, self.before, self.after, [],
+                                             list(self.answers.values()), prediction=self.prediction)
+        self.assertEqual(audit(), {"program": ("pending", "requires_further_evidence")})
+        for alter in (lambda p: p.update(withdrawn_suffix=[]),
+                      lambda p: p["confirmed_bindings"].update(verified_outputs={"1": []}),
+                      lambda p: p["query_judgments"][0].update(binding="observed"),
+                      lambda p: p["observation_obligation"].update(event="wrong"),
+                      lambda p: p["observation_obligation"].update(queries=[])):
+            changed = deepcopy(self.program)
+            alter(changed)
+            with self.assertRaises(ValueError):
+                self.answer(check=dict(program=changed))
+        with self.assertRaises(ValueError):
+            self.answer(facts={})
+        row.update(status="resolved", reason="required_step_outputs_observed")
+        with self.assertRaises(ValueError):
+            audit()
+
     def test_bound_meter_is_recomputed_only_for_the_served_step(self):
         from tests.bench.v14_numeric_process import binding_read, digest
 

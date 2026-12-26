@@ -1,0 +1,37 @@
+{
+  "purpose": "total_single_valued_history_gain",
+  "stage": "parent_training",
+  "source": null,
+  "graphs": {
+    "candidate": [
+      [
+        1,
+        0,
+        0
+      ],
+      [
+        2,
+        1,
+        0
+      ],
+      [
+        3,
+        2,
+        0
+      ],
+      [
+        4,
+        3,
+        0
+      ]
+    ]
+  },
+  "games": {
+    "s5i5-a48e4b1d": "3db72e2a842912fa20bcc00ac72e239ebe5812d91f3c23aa0293527be3c6c00e",
+    "wa30-ee6fef47": "ac2645a7771dd4a662ebf52e248934067f73ccae998db9f761c531ab8680ae8e",
+    "tn36-ab4f63cc": "10a78dc47610d22bb85b9a7f9fb996a09cd8315432e62d0e538d16e7981252fc",
+    "re86-4e57566e": "83df47ded13c8ca6b22e0fdb9675eeb9b6b24c63ab94a59bc6c1d72a963d4328",
+    "ar25-e3c63847": "2b2711ed89feeeefc6bb1e3d3b0eb72c77bbd996064ebc1fd29ab726d37be021"
+  },
+  "pairs": 4
+}

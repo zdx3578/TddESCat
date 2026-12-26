@@ -1,0 +1,87 @@
+{
+  "seal": "0abf5462754f7b1070d034c71947bc6e5d8e026e92d0c45c40bf87180f1d403c",
+  "trace": "4b12a98ff6b6b26c6623f82b00b7b6fa7450cd421caaa3bf92d1c3b08585f322",
+  "consumers": "a3585125d3eea60434bb9a6b0922ffa807a89fa3d7afc2e9bef991264d48f967",
+  "games": {
+    "s5i5-a48e4b1d": {
+      "aligned": 49,
+      "paid": 50,
+      "rows": 48,
+      "programs": 254,
+      "definitions": 499,
+      "readings": 254,
+      "ties": 499,
+      "windows": 10,
+      "unresolved": 0,
+      "factored": 10
+    },
+    "wa30-ee6fef47": {
+      "aligned": 50,
+      "paid": 50,
+      "rows": 49,
+      "windows": 10,
+      "unresolved": 4,
+      "factored": 8,
+      "programs": 15,
+      "definitions": 219,
+      "readings": 87,
+      "ties": 135
+    },
+    "tn36-ab4f63cc": {
+      "aligned": 49,
+      "paid": 50,
+      "rows": 47,
+      "programs": 155,
+      "definitions": 284,
+      "readings": 155,
+      "ties": 284,
+      "windows": 10,
+      "unresolved": 0,
+      "factored": 10
+    },
+    "re86-4e57566e": {
+      "aligned": 50,
+      "paid": 50,
+      "rows": 49,
+      "windows": 10,
+      "unresolved": 0,
+      "factored": 10,
+      "programs": 19,
+      "definitions": 1466,
+      "readings": 495,
+      "ties": 499
+    },
+    "ar25-e3c63847": {
+      "aligned": 49,
+      "paid": 50,
+      "rows": 48,
+      "windows": 10,
+      "unresolved": 0,
+      "factored": 10,
+      "programs": 12,
+      "definitions": 2031,
+      "readings": 263,
+      "ties": 904
+    }
+  },
+  "totals": {
+    "aligned": 247,
+    "paid": 250,
+    "rows": 241,
+    "programs": 455,
+    "definitions": 4499,
+    "readings": 1254,
+    "ties": 2321,
+    "windows": 50,
+    "factored": 48,
+    "unresolved": 4
+  },
+  "oracle_ns": 66755359,
+  "metrics": {
+    "sent": 196987,
+    "received": 159810,
+    "runtime_ns": 863099997,
+    "startup_ns": 2367954722
+  },
+  "cost": null
+}

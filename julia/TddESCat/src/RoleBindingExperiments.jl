@@ -102,7 +102,7 @@ function motion_role_evidence(trials)
     return [t for t in trials[start:end] if t.group ∉ parents]
 end
 
-function motion_role_state(trials,initial)
+function frozen_role_state(trials,initial)
     isempty(trials) && return (;status=:unobserved,possible=initial,distinct_groups=false)
     possible=reduce(intersect,[row.possible for row in trials])
     if isempty(possible) && any(row->!isempty(row.possible),trials)
@@ -115,16 +115,57 @@ function motion_role_state(trials,initial)
         length(Set(row.group for row in evidence if !isnothing(row.group)))>=2)
 end
 
-function motion_role_validation(agenda,trials,state)
+# Preserve the parents as constraints. The worker returns references into
+# the original trial vector, never validation rights for a shared label.
+function motion_role_review(trials,initial)
+    worker=NativeActionCategory.CHANNEL[]
+    if isnothing(worker) || isempty(trials)
+        return (;state=frozen_role_state(trials,initial),witnesses=nothing)
+    end
+    labels,origins=agenda_labels(p for t in trials for p in t.possible)
+    groups=Dict{Any,Int}()
+    input=IOBuffer()
+    println(input,"47 ",length(trials))
+    println(input,"1 ",sum(t->length(t.possible),trials))
+    for t in trials
+        group=isnothing(t.group) ? 0 : get!(groups,t.group,length(groups)+1)
+        print(input,Int(get(t,:residual_version,1)==2),' ',Int(t.status==:distinguished),
+            ' ',group,' ',length(t.possible),' ')
+    end
+    println(input)
+    for t in trials, p in t.possible
+        print(input,labels[p],' ')
+    end
+    println(input)
+    raw=NativeActionCategory.exchange(worker,input,"role_review")
+    statuses=(:refuted,:conflicted,:ambiguous,:distinguished)
+    length(raw)>=4 && 1<=raw[1]<=length(statuses) && raw[2] in (0,1) ||
+        error("Invalid role status")
+    status=statuses[raw[1]]
+    witnesses=filter(!iszero,raw[3:4])
+    all(i->1<=i<=length(trials),witnesses) && issorted(witnesses) && allunique(witnesses) &&
+        (isempty(witnesses) || status==:distinguished) && (raw[2]==1)==(length(witnesses)==2) ||
+        error("Invalid role witnesses")
+    possible=origins[raw[5:end]]
+    allunique(possible) && (isempty(possible)==(status==:refuted)) &&
+        (status!=:distinguished || length(possible)==1) || error("Invalid remaining origins")
+    return (;state=(;status,possible,distinct_groups=raw[2]==1),witnesses)
+end
+
+motion_role_state(trials,initial)=motion_role_review(trials,initial).state
+
+function motion_role_validation(agenda,trials,state,witnesses=nothing)
     state.status==:distinguished || return nothing
     groups=Set{String}()
     reads=String[]
-    for row in motion_role_evidence(trials)
+    evidence=isnothing(witnesses) ? motion_role_evidence(trials) : [trials[i] for i in witnesses]
+    for row in evidence
         row.status==:distinguished && !isnothing(row.group) && row.group ∉ groups || continue
         push!(groups,row.group)
         push!(reads,relation_ref(agenda.samples[row.index]))
         length(reads)==2 && break
     end
+    isnothing(witnesses) || length(reads)==length(witnesses) || error("Repeated role validation group")
     return isempty(reads) ? nothing : (;origin=only(state.possible),reads)
 end
 
@@ -218,18 +259,36 @@ function role_readout(premise,scope,origins,parents,used,frame)
     n=length(origins)
     options=[p for p in keys(sites) if p ∉ used]
     isempty(options) && return blocked(isempty(sites) ? :same_visible_support : :readouts_exhausted)
-    stationary=!any(p->length(sites[p])<n,options)
+    point,stationary,residual=role_readout_selection(sites,n,options)
     population=n+stationary
-    worst(p)=max(length(sites[p]),population-length(sites[p]))
-    point=first(sort!(options;by=p->(worst(p),p)))
     changed=BitSet(sites[point])
     answers=[[i in changed] for i in eachindex(origins)]
-    residual=worst(point)
     material=(;version=3,parent=scope,parents,origins,locations=[point],
         colors=[Int(frame[point[2]+1,point[1]+1])],answers,stationary,
         alternatives=length(options),population,worst=residual,guaranteed=population-residual,
         unresolved_pairs=binomial(length(changed),2)+binomial(population-length(changed),2))
     return (;reason=:proposed,reader=(;definition=semantic_hash(material),material))
+end
+
+function role_readout_selection(sites,n,options)
+    worker=NativeActionCategory.CHANNEL[]
+    if isnothing(worker)
+        stationary=!any(p->length(sites[p])<n,options)
+        worst(p)=max(length(sites[p]),n+stationary-length(sites[p]))
+        point=argmin(p->(worst(p),p),options)
+        return (point,stationary,worst(point))
+    end
+    input=IOBuffer()
+    println(input,"47 ",length(options))
+    println(input,"2 ",n)
+    for (x,y) in options
+        print(input,x,' ',y,' ',length(sites[(x,y)]),' ')
+    end
+    println(input)
+    raw=NativeActionCategory.exchange(worker,input,"role_review")
+    length(raw)==3 && 1<=raw[1]<=length(options) && raw[2] in (0,1) &&
+        1<=raw[3]<=n || error("Invalid role readout")
+    return (options[raw[1]],Bool(raw[2]),raw[3])
 end
 
 local_role_reader(probe)=hasproperty(probe,:residual) && probe.residual.material.version==3
@@ -368,8 +427,9 @@ function role_binding_offers(agenda,obs,decision;control_index=nothing,click_sit
             identity in compared && continue
             trials=motion_role_trials(agenda.producers[key],design.scope)
             possible=[c.origin for c in design.premise.cases if c.forecast!="outside_entry_scope"]
-            state=motion_role_state(trials,possible)
-            validation=motion_role_validation(agenda,trials,state)
+            review=motion_role_review(trials,possible)
+            state=review.state
+            validation=motion_role_validation(agenda,trials,state,review.witnesses)
             residual=role_refinement(agenda,design,trials,state,last(obs.frames);recursive,obligations)
             design.separation<=0 && isnothing(residual) && continue
             isnothing(residual) && any(t->hasproperty(t,:residual),trials) && continue
@@ -482,8 +542,9 @@ function settle_role_binding_probes!(agenda,contracts,before,after,index;groups,
         producer=agenda.producers[premise.producer]
         trials=motion_role_trials(producer,probe.scope)
         possible=[c.origin for c in premise.cases if c.forecast!="outside_entry_scope"]
-        previous=motion_role_state(trials,possible)
-        motion_role_validation(agenda,trials,previous)==probe.validation ||
+        review=motion_role_review(trials,possible)
+        previous=review.state
+        motion_role_validation(agenda,trials,previous,review.witnesses)==probe.validation ||
             error("Role experiment did not read the original binding evidence")
         residual=role_refinement(agenda,design,trials,previous,last(before.observation.frames);recursive)
         isnothing(residual) && any(t->hasproperty(t,:residual),trials) &&

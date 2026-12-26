@@ -407,39 +407,107 @@ end
 
 # An unchanged container still has mutable children. Match every scalar
 # and reference in storage order, then visit the old edges individually.
-const CheckedWireContainer = Union{Dict{String,Any},Vector{Any},Vector{Dict{String,Any}},Vector{NamedTuple}}
+const CheckedWireDictionary = Union{Dict{String,Any},Dict{String,NamedTuple},Dict{String,String}}
+const CheckedWireContainer = Union{CheckedWireDictionary,Vector{Any},Vector{Dict{String,Any}},
+                                   Vector{NamedTuple},Set{String},RelationConstructionFrontier}
 
-function same_wire_child(@nospecialize(v),@nospecialize(row),owners,edges,k)
+@inline function same_wire_child(@nospecialize(v),@nospecialize(row),owners,edges,k)
     if v isa Union{Nothing,Bool,Int,String}
         return v===row ? k : -1
     end
-    k<length(edges) && row isa AbstractVector && length(row)==2 && row[1]=="ref" || return -1
+    # Both the writer and the page decoder use a two-cell Any vector for a
+    # reference. A different representation takes the regular encoding path.
+    k<length(edges) && row isa Vector{Any} && length(row)==2 && row[1]==="ref" || return -1
     i=edges[k+1]
     row[2]===i && owners[i]===v ? k+1 : -1
 end
-function same_wire_container(x::Dict{String,Any},entry,edges,owners)
-    entry[1]=="dict" && length(x)==length(entry[3]) || return false
+
+# Pass the stored row vector across the function boundary so the inner
+# ordered scan can specialise on the concrete element type.
+function same_wire_container(x::CheckedWireDictionary,entry,edges,owners)
+    entry[1]=="dict" && same_wire_pairs(x,entry[3],edges,owners)
+end
+function same_wire_pairs(x,rows,edges,owners)
+    length(x)==length(rows) || return false
     k=0
-    rows=entry[3]
     i=0
     for (name,v) in x
         i+=1
         old=rows[i]
-        old[1]===name || return false
+        old isa Union{Vector{Any},Vector{String}} && length(old)==2 && old[1]===name || return false
         k=same_wire_child(v,old[2],owners,edges,k)
         k>=0 || return false
     end
     k==length(edges)
 end
 function same_wire_container(x::Vector,entry,edges,owners)
-    entry[1]=="array" && length(x)==length(entry[4]) || return false
+    entry[1]=="array" && same_wire_items(x,entry[4],edges,owners)
+end
+function same_wire_items(x,rows,edges,owners)
+    length(x)==length(rows) || return false
     k=0
-    rows=entry[4]
     for i in eachindex(x)
         k=same_wire_child(x[i],rows[i],owners,edges,k)
         k>=0 || return false
     end
     k==length(edges)
+end
+function same_wire_container(x::Set{String},entry,edges,owners)
+    entry[1]=="set" && isempty(edges) || return false
+    rows=entry[3]
+    length(x)==length(rows) && all(a===b for (a,b) in zip(x,rows))
+end
+function same_wire_container(x::RelationConstructionFrontier,entry,edges,owners)
+    entry[1]=="struct" || return false
+    rows=entry[3]
+    length(rows)==fieldcount(typeof(x)) || return false
+    k=0
+    for i in eachindex(rows)
+        k=same_wire_child(getfield(x,i),rows[i],owners,edges,k)
+        k>=0 || return false
+    end
+    k==length(edges)
+end
+
+# An unchanged parent already supplies its children's exact slots. Revisit
+# mutable JSON and leaf vectors directly, in the original DFS order. The
+# parent proves only identity. A child still has to match every value and
+# edge, even when it is also reachable through a sealed branch.
+function revisit_cognitive_edges!(pack,epoch::CognitiveEpoch,slots,seen,unchanged_vectors,
+                                  stable_owners,@nospecialize(dispatch_forecasts))
+    for slot in slots
+        slot in seen && continue
+        x=epoch.by_slot[slot]
+        entry=epoch.nodes[slot]
+        if !isnothing(entry) && x!==dispatch_forecasts &&
+                (isnothing(stable_owners) || x ∉ stable_owners)
+            children=epoch.edges[slot]
+            if x isa CheckedLeafVector && isempty(children) && isequal(x,entry[4])
+                push!(seen,slot)
+                unchanged_vectors[]+=1
+                continue
+            end
+            if x isa CheckedWireContainer && same_wire_container(x,entry,children,epoch.by_slot)
+                push!(seen,slot)
+                revisit_cognitive_edges!(pack,epoch,children,seen,unchanged_vectors,
+                    stable_owners,dispatch_forecasts)
+                continue
+            end
+        end
+        # Maintains special ownership, sealed-branch and changed-slot rules.
+        pack(x,slot)
+    end
+end
+
+# A ticket or a history tuple can change its concrete type at each write.
+# Traverse the same fields in order without specializing a generator on every
+# combination of evidence types. Wire cells carry their own type tags.
+Base.@nospecializeinfer function cognitive_record_fields(pack,@nospecialize(x))
+    fields=Vector{Any}(undef,fieldcount(typeof(x)))
+    for i in eachindex(fields)
+        fields[i]=pack(getfield(x,i))
+    end
+    fields
 end
 
 Base.@nospecializeinfer function pack_cognition(@nospecialize(value);store=nothing,epoch=nothing,stable_owners=nothing,
@@ -462,8 +530,10 @@ Base.@nospecializeinfer function pack_cognition(@nospecialize(value);store=nothi
     proof_references,proof_reuses,frozen_forecasts=Ref(0),Ref(0),Ref(0)
     reader_actions=IdDict{Any,Nothing}()
     retained_readers=Ref(0)
-    inspected_state = !isnothing(epoch) && value isa NamedTuple && haskey(value,:run) &&
-        value.run isa NamedTuple ? get(value.run,:state,nothing) : nothing
+    # The recursive pack closure must not capture the changing concrete
+    # state type. A local reference preserves its identity for attribution.
+    inspected_state = Ref{Any}(!isnothing(epoch) && value isa NamedTuple && haskey(value,:run) &&
+        value.run isa NamedTuple ? get(value.run,:state,nothing) : nothing)
     first_visits = Dict{String,NamedTuple}()
     pending=Tuple{Int,ScalarClaimTable,Vector{Any}}[]
     function typeid(t)
@@ -472,7 +542,7 @@ Base.@nospecializeinfer function pack_cognition(@nospecialize(value);store=nothi
             length(types)
         end
     end
-    function pack(@nospecialize(x),via_edge=false)
+    function pack(@nospecialize(x),edge_slot::Int=0)
         (isnothing(x) || x isa Bool || x isa String || x isa Int) && return x
         # Store only the visible text, never the backing string or Julia's
         # internal byte offsets. Typed vectors still retain their element type.
@@ -482,7 +552,7 @@ Base.@nospecializeinfer function pack_cognition(@nospecialize(value);store=nothi
         x isa Symbol && return ["symbol",String(x)]
         x isa Enum && return Any["enum",typeid(typeof(x)),Int(x)]
         x isa Number && return Any["number",typeid(typeof(x)),string(x)]
-        slot = get(objects,x,0)
+        slot = edge_slot==0 ? get(objects,x,0) : edge_slot
         if isnothing(epoch)
             slot != 0 && return Any["ref",slot]
             slot = length(nodes)+1
@@ -509,7 +579,7 @@ Base.@nospecializeinfer function pack_cognition(@nospecialize(value);store=nothi
                 objects[x] = slot
                 push!(epoch.live,slot)
             end
-            via_edge || isempty(enclosing) || push!(epoch.edges[last(enclosing)],slot)
+            edge_slot!=0 || isempty(enclosing) || push!(epoch.edges[last(enclosing)],slot)
             slot in seen && return Any["ref",slot]
             # Observations, historical samples, and owned receipt claims are sealed.
             # Scalar records cannot reach mutable owners, even if they carry strings.
@@ -548,14 +618,13 @@ Base.@nospecializeinfer function pack_cognition(@nospecialize(value);store=nothi
             # through the recorded slots, without duplicating parent edges.
             if !full_walk && !isnothing(nodes[slot]) && (
                     (x isa Tuple && nodes[slot][1]=="tuple") ||
-                    (x isa NamedTuple && x!==inspected_state && nodes[slot][1]=="named" &&
+                    (x isa NamedTuple && x!==inspected_state[] && nodes[slot][1]=="named" &&
                         (length(x)<4 || !isempty(epoch.edges[slot]) &&
                          epoch.by_slot[first(epoch.edges[slot])]===keys(x))) ||
                     (x isa CheckedWireContainer &&
                         same_wire_container(x,nodes[slot],epoch.edges[slot],epoch.by_slot)))
-                for child in epoch.edges[slot]
-                    child in seen || pack(epoch.by_slot[child],true)
-                end
+                revisit_cognitive_edges!(pack,epoch,epoch.edges[slot],seen,unchanged_vectors,
+                    stable_owners,dispatch_forecasts)
                 return Any["ref",slot]
             end
             empty!(epoch.edges[slot])
@@ -579,16 +648,21 @@ Base.@nospecializeinfer function pack_cognition(@nospecialize(value);store=nothi
             labels = if !isnothing(epoch) && length(x)>=4
                 pack(keys(x))
             else
-                get!(field_labels,typeof(x)) do
-                    String[String(key) for key in keys(x)]
+                names=get(field_labels,typeof(x),nothing)
+                if isnothing(names)
+                    names=String[String(key) for key in keys(x)]
+                    field_labels[typeof(x)]=names
                 end
+                names
             end
-            if x===inspected_state
+            if x===inspected_state[]
                 # Attribute shared nodes to the first state field traversed.
                 # Later readers still reference those nodes. This is only a
                 # breakdown of the walk, not an estimate of exclusive savings.
                 children=Any[]
-                for (name,owner) in pairs(x)
+                names=keys(x)
+                for i in eachindex(names)
+                    name,owner=names[i],getfield(x,i)
                     prior=length(seen)
                     started=time_ns()
                     push!(children,pack(owner))
@@ -597,10 +671,10 @@ Base.@nospecializeinfer function pack_cognition(@nospecialize(value);store=nothi
                 end
                 Any["named",labels,children]
             else
-                Any["named",labels,[pack(v) for v in values(x)]]
+                Any["named",labels,cognitive_record_fields(pack,x)]
             end
         elseif x isa Tuple
-            Any["tuple",[pack(v) for v in x]]
+            Any["tuple",cognitive_record_fields(pack,x)]
         elseif x isa FrozenReceiptClaims
             Any["struct",typeid(typeof(x)),[pack(x.rows)]]
         elseif x isa SharedReceiptClaims
@@ -995,12 +1069,16 @@ function write_cognitive_chunks(store,bytes,single;metrics=nothing)
     raw_chunks = Int[]
     large=length(bytes)>=131_072
     min_bytes,max_bytes,mask=large ? (131_072,1_048_576,0x3ffff) : (16_384,262_144,0xffff)
-    for i in eachindex(bytes)
-        byte = bytes[i]
-        single || (rolling = (rolling << 1) + COGNITIVE_GEAR[Int(byte)+1])
+    # Packed pages already supply their one exact boundary. No rolling
+    # hash, per-byte scan or temporary slice is needed for that case.
+    whole_digest=nothing
+    indices=single && !isempty(bytes) ? (lastindex(bytes):lastindex(bytes)) : eachindex(bytes)
+    for i in indices
+        single || (rolling = (rolling << 1) + COGNITIVE_GEAR[Int(bytes[i])+1])
         count = i-first+1
         if i==lastindex(bytes) || !single && (count>=max_bytes || (count>=min_bytes && iszero(rolling & mask)))
-            source = Vector{UInt8}(@view bytes[first:i])
+            source = count==length(bytes) && bytes isa Vector{UInt8} ? bytes :
+                Vector{UInt8}(@view bytes[first:i])
             # The raw receipt remains independently addressable. This choice
             # controls the physical representation read by cognitive recovery.
             encoded = () -> cognitive_duration(metrics,"codec_ns") do
@@ -1010,21 +1088,30 @@ function write_cognitive_chunks(store,bytes,single;metrics=nothing)
             decision = if isnothing(COMPRESSION_RUN[])
                 (;value=encoded(),alternate=true)
             else
-                digest = content_hash(source)
+                digest = if source===bytes
+                    whole_digest=cognitive_duration(()->content_hash(source),metrics,"raw_hash_ns")
+                else
+                    content_hash(source)
+                end
                 ledger=COMPRESSION_RUN[]
                 # Same run, codec, compression level and sealed byte string.
                 # The physical winner is reconsidered on every use: material
                 # already on disk and the metadata cost may have changed.
                 key=(store.public_dir,digest,length(source),1)
                 prior=lock(() -> get(ledger.certified_zlib,key,nothing),ledger.lock)
-                built = @timed if !isnothing(prior) && isfile(blob_path(store,prior))
+                hit=!isnothing(prior) && isfile(blob_path(store,prior))
+                built = @timed if hit
                     count_work!("chunk_encodes_skipped")
                     cognitive_duration(()->read_blob(store,prior),metrics,"codec_ns")
                 else
                     encoded()
                 end
                 raw_live = isfile(store_path(store,"blobs",digest))
-                coded_live = isfile(store_path(store,"blobs",content_hash(built.value)))
+                # read_blob verified the compressed bytes on this use.
+                # Recheck physical presence even when the bytes were reused.
+                hit && count_work!("checkpoint_codec_hash_reuses")
+                coded_id=hit ? prior : content_hash(built.value)
+                coded_live = isfile(store_path(store,"blobs",coded_id))
                 before = isempty(raw_chunks) ? (;codec="zlib-gear-v1") : (;codec="gear-v2",raw_chunks)
                 after = (;codec="gear-v2",raw_chunks=[raw_chunks;length(chunks)+1])
                 metadata = ncodeunits(JSON.json(after))-ncodeunits(JSON.json(before))
@@ -1053,8 +1140,9 @@ function write_cognitive_chunks(store,bytes,single;metrics=nothing)
             rolling = zero(UInt64)
         end
     end
-    owner = (;codec="zlib-gear-v1",chunks,bytes=length(bytes),
-        sha256=cognitive_duration(()->content_hash(bytes),metrics,"raw_hash_ns"))
+    isnothing(whole_digest) || count_work!("checkpoint_source_hash_reuses")
+    digest=isnothing(whole_digest) ? cognitive_duration(()->content_hash(bytes),metrics,"raw_hash_ns") : whole_digest
+    owner = (;codec="zlib-gear-v1",chunks,bytes=length(bytes),sha256=digest)
     return isempty(raw_chunks) ? owner : merge(owner,(;codec="gear-v2",raw_chunks))
 end
 
@@ -1110,7 +1198,9 @@ function source_watermarks!(store,event,phase,previous,parent)
     return (;confirmed,completed=confirmed,proof=content_hash(file),proof_storage="grounding",continuation=nothing)
 end
 
-function cognitive_progress(event,phase,previous,parent,run,work)
+# These checks read only selected fields. A new concrete ticket type
+# should not compile another copy of the whole progress calculation.
+Base.@nospecializeinfer function cognitive_progress(event,phase,previous,parent,@nospecialize(run),@nospecialize(work))
     prior = isnothing(previous) ? nothing : get(previous,"cognitive_progress",nothing)
     pending = isnothing(prior) ? Dict{String,Any}() : Dict{String,Any}(prior["open"])
     totals = Dict(k=>(isnothing(prior) ? 0 : prior["counts"][k]) for k in ("N","L","R","T","F","O"))
@@ -1223,7 +1313,7 @@ function mark_cognitive_write!(name)
     isnothing(writes) || push!(writes,name)
 end
 
-function stable_intervention_owners(owners,phase,previous,event)
+Base.@nospecializeinfer function stable_intervention_owners(@nospecialize(owners),phase,previous,event)
     writes=INTERVENTION_WRITES[]
     isnothing(writes) && return nothing
     isnothing(previous) && return nothing
@@ -1287,7 +1377,7 @@ function prior_dispatch_forecasts(epoch,previous,work,progress)
     return forecasts
 end
 
-function knowledge_release(owners,tx,previous)
+Base.@nospecializeinfer function knowledge_release(@nospecialize(owners),tx,previous)
     prior=isnothing(previous) ? Dict{String,Any}() : get(get(previous,"knowledge_release",Dict()),"library",Dict())
     tx.base==prior || error("Library preparation belongs to a different committed cognitive root")
     return release_descriptor(owners.run.state,tx.head)
@@ -1316,18 +1406,20 @@ end
 
 Base.@nospecializeinfer function checkpoint_cognition!(store,event,@nospecialize(owners),build;
         response_refs=nothing,epoch=CognitiveEpoch())
+    # Lock callbacks otherwise capture the entire concrete run type.
+    snapshot=Ref{Any}(owners)
     tx=library_transaction(store_path(store,"publication"))
     if isnothing(tx)
         dir=store_path(store,"publication")
         if !isnothing(committed_library_head(dir))
             return with_library_writer(store) do
-                checkpoint_cognition!(store,event,owners,build;response_refs,epoch)
+                checkpoint_cognition!(store,event,snapshot[],build;response_refs,epoch)
             end
         end
         return commit_cognitive_graph!(store,event,owners,build,response_refs,epoch,nothing)
     end
     return lock(tx.lock) do
-        state=owners.run.state
+        state=snapshot[].run.state
         if !isempty(tx.added)
             mark_cognitive_write!(:knowledge)
             stage_relation_reinterpretations!(state.knowledge,tx.directory,tx.added)
@@ -1338,7 +1430,7 @@ Base.@nospecializeinfer function checkpoint_cognition!(store,event,@nospecialize
             mark_cognitive_write!(:knowledge)
             sync_support_language!(state.relations.transitions,state.knowledge.role_language)
         end
-        digest=commit_cognitive_graph!(store,event,owners,build,response_refs,epoch,tx)
+        digest=commit_cognitive_graph!(store,event,snapshot[],build,response_refs,epoch,tx)
         empty!(tx.added)
         return digest
     end
@@ -1356,12 +1448,14 @@ function parent_checkpoint_timing(epoch,parent)
     return (;manifest=parent,total_before_publication_ns=total,stages_ns=stages,publish_and_sync_ns=sync)
 end
 
-Base.@nospecializeinfer function commit_cognitive_graph!(store,event,@nospecialize(owners),build,response_refs,epoch,tx)
+Base.@nospecializeinfer function commit_cognitive_graph!(store,event,@nospecialize(value),build,response_refs,epoch,tx)
     started=time_ns()
+    snapshot=Ref{Any}(value)
     lock(epoch.lock) do
         base = store_path(store,"learning")
         mkpath(base)
         open(joinpath(base,"cognitive-writer.lock"),"a") do gate
+            owners=snapshot[]
             systemerror("Acquire cognitive writer",ccall(:flock,Cint,(Cint,Cint),fd(gate),2) != 0)
             current = joinpath(base,"cognitive-current.json")
             pointer() = isfile(current) ? read_json(current)["manifest"] : nothing
@@ -1387,6 +1481,10 @@ Base.@nospecializeinfer function commit_cognitive_graph!(store,event,@nospeciali
                     error("Unsupported cognitive epoch parent")
                 end
             end
+            # These disjoint intervals exclude the walker and page writer.
+            # Measure at the call site to include first-use compilation too.
+            boundary=time_ns()
+            metrics=Dict{String,Int}("acquire_and_validate_parent_ns"=>Int(boundary-started))
             pending = haskey(owners,:run) && !isnothing(owners.run.ticket)
             work = haskey(owners,:run) ? get(owners.run,:intervention,nothing) : nothing
             if !isnothing(work)
@@ -1402,7 +1500,9 @@ Base.@nospecializeinfer function commit_cognitive_graph!(store,event,@nospeciali
                 source_watermarks!(store,event,phase,previous,parent)
             progress = haskey(owners,:run) && hasproperty(owners.run.state,:intervention_closure) ?
                 cognitive_progress(event,phase,previous,parent,owners.run,work) : nothing
-            metrics=Dict{String,Int}()
+            now=time_ns()
+            metrics["source_and_progress_ns"]=Int(now-boundary)
+            boundary=now
             revision=generator_transaction(store,event,phase,previous,owners,progress)
             to_pack=if isnothing(revision)
                 owners
@@ -1412,11 +1512,14 @@ Base.@nospecializeinfer function commit_cognitive_graph!(store,event,@nospeciali
             end
             stable=stable_intervention_owners(to_pack,phase,previous,event)
             forecasts=prior_dispatch_forecasts(epoch,previous,work,progress)
-            packed = cognitive_duration(()->pack_cognition(to_pack;store,epoch,stable_owners=stable,
-                dispatch_forecasts=forecasts),metrics,"walk_and_evidence_refs_ns")
+            metrics["prepare_checkpoint_owners_ns"]=Int(time_ns()-boundary)
+            walk_start=time_ns()
+            packed = pack_cognition(to_pack;store,epoch,stable_owners=stable,dispatch_forecasts=forecasts)
+            metrics["walk_and_evidence_refs_ns"]=Int(time_ns()-walk_start)
             changed = copy(epoch.dirty)
             pages = copy(epoch.pages)
             storage = publish_cognitive_pages!(pages,epoch,store,changed,metrics)
+            boundary=time_ns()
             count = cld(length(epoch.nodes),epoch.page_nodes)
             all(i->haskey(pages,i),1:count) || error("Missing cognitive node page")
             type_ref=length(epoch.types)==epoch.saved_types ? epoch.types_ref : write_blob(store,codeunits(JSON.json(epoch.types)))
@@ -1433,15 +1536,25 @@ Base.@nospecializeinfer function commit_cognitive_graph!(store,event,@nospeciali
             isnothing(revision) || (manifest=merge(manifest,(generator_revision=revision.receipt,)))
             parent_timing=parent_checkpoint_timing(epoch,parent)
             isnothing(parent_timing) || (manifest=merge(manifest,(;parent_timing)))
+            now=time_ns()
+            metrics["manifest_fields_ns"]=Int(now-boundary)
+            boundary=now
             release=isnothing(tx) ? nothing : knowledge_release(owners,tx,previous)
             if !isnothing(release)
                 manifest=merge(manifest,(knowledge_release=release,))
             end
+            now=time_ns()
+            metrics["knowledge_release_ns"]=Int(now-boundary)
+            boundary=now
             diagnosis=haskey(owners,:run) ? next_window_diagnosis(store,event,phase,progress,previous,parent,to_pack.run,release) : nothing
             isnothing(diagnosis) || (manifest=merge(manifest,(self_diagnosis=diagnosis,)))
+            now=time_ns()
+            metrics["window_diagnosis_ns"]=Int(now-boundary)
+            boundary=now
             digest = write_blob(store,codeunits(JSON.json(manifest)))
             pointer()==parent || error("Cognitive epoch changed during commit")
             ref=(;manifest=digest)
+            metrics["manifest_write_verify_ns"]=Int(time_ns()-boundary)
             timing=(;total_before_publication_ns=Int(time_ns()-started),stages_ns=copy(metrics))
             cognitive_duration(metrics,"publish_and_sync_ns") do
                 atomic_json(joinpath(base,"cognitive-journal",event["event_id"] * "-" * phase * ".json"),(;ref...,timing))

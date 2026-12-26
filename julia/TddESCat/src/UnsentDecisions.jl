@@ -86,6 +86,8 @@ function dispatch_claimed_action!(rec,entry,state,ticket,prediction,config)
                 authorize_and_issue!(rec,entry,state,ticket,prediction,config)
             end
         end
+        change=V22Transfer.revision(state.knowledge,entry,ticket.decision_record)
+        isnothing(change) || return archive_unissued!(rec,entry,ticket,change)
         change=membership_change(state,ticket.decision_record)
         isnothing(change) || return archive_unissued!(rec,entry,ticket,change)
         authorize_and_issue!(rec,entry,state,ticket,prediction,config)

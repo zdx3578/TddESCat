@@ -646,6 +646,21 @@ class Authority(unittest.TestCase):
         self.assertEqual(self.ask(2, [3, 11, 12, 48, 1]+TICKET[5:]), [1, 3, 1])
         self.assertEqual(self.ask(3, *VALID)[0], 0)
 
+    def test_transfer_retraction(self):
+        self.start()
+        lost = [4, 1, 172, 173, 0, 0, 0]
+        self.assertEqual(self.ask(2, TICKET), [1, 3, 0])
+        self.assertEqual(self.ask(3, *VALID, lost), [3, 3, 4])
+        self.assertEqual(self.ask(4, ISSUE)[0], 0)
+
+    def test_transfer_recovery(self):
+        self.start()
+        lost = [4, 1, 172, 173, 0, 0, 0]
+        self.assertEqual(self.ask(6, [3, 11, HUGE, *lost]), [1, 3, 1])
+        self.assertEqual(self.ask(2, [3, 11, 12, 48, 1]+TICKET[5:]), [1, 3, 1])
+        self.assertEqual(self.ask(3, changed(lost, 3, 172))[0], 0)
+        self.assertEqual(self.ask(3, *VALID, changed(lost, 2, 173)), [2, 3, 0])
+
     def test_unknown_quarantines_live(self):
         self.start()
         self.ask(2, TICKET)
@@ -672,6 +687,14 @@ class Authority(unittest.TestCase):
 
 
 class QualificationAudit(unittest.TestCase):
+    def test_transfer_right(self):
+        transfer = dict(version=2, active="active", archived=["a", "b"])
+        ticket = dict(task_arbitration={}, adjacent_effect=dict(transport=transfer))
+        self.assertEqual(rights(ticket), [
+            dict(kind=4, scope=None, version=digest(["active", ["a", "b"]]), count=0)])
+        transfer["version"] = 1
+        self.assertEqual(rights(ticket), [])
+
     def test_preserve_origins_and_binding(self):
         grant = dict(scope="b", grant="bb", mode="adopt")
         candidates = [dict(ready=True, question=1, control_use=grant),

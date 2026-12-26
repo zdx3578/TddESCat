@@ -15,6 +15,7 @@ from scripts.v22_operational import supplier_inventory
 from tests.bench.v14_program_process import Fairness
 from tests.bench.check_real_public import frozen_offer_ranking
 from test_v21_dispatch_inventory import DispatchInventory
+from test_v21_information_routes import InformationRoutes
 from test_v21_source_routes import SourceRoutes
 
 
@@ -85,8 +86,9 @@ def prior_cases(directory):
     DispatchInventory.inventory = directory / "inventory.json"
     SourceRoutes.routes = directory / "sources.json"
     SourceRoutes.phases = directory / "phases.json"
+    InformationRoutes.routes = directory / "information.json"
     loaded = unittest.defaultTestLoader
-    suite = unittest.TestSuite(loaded.loadTestsFromTestCase(cls) for cls in (DispatchInventory, SourceRoutes))
+    suite = unittest.TestSuite(loaded.loadTestsFromTestCase(cls) for cls in (DispatchInventory, SourceRoutes, InformationRoutes))
     checked = unittest.TextTestRunner(verbosity=2).run(suite)
     if checked.skipped or not checked.wasSuccessful():
         raise ValueError("unchecked predecessor fixtures")

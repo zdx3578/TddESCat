@@ -1810,8 +1810,16 @@ function relation_condition_view(knowledge,rec,history,obs)
     end
     receipts = IdDict{ActiveMechanism,Vector{String}}()
     reads(model) = get!(() -> recovery_reads(rec,model),receipts,model)
+    # This view lives for one public observation. Values of a numeric
+    # program are shared only under its full bound input. Neither the
+    # action's scope nor any effect witness is a cacheable conclusion.
+    keys = IdDict{JointMechanism,String}()
+    versions = IdDict{ActiveMechanism,String}()
+    condition_key(rule) = get!(() -> relation_condition_key(rule),keys,rule)
+    version(model) = get!(() -> active_id(model),versions,model)
+    numeric_cache = RelationNumericInputs()
     components=isnothing(knowledge.receipt) || knowledge.receipt.event!=rec.before_ref ? nothing : last(knowledge.receipt.frames)
-    return (;models,history,reads,source=rec.before_ref,components,
+    return (;models,history,reads,condition_key,version,numeric_cache,source=rec.before_ref,components,
         transients=isnothing(knowledge.receipt) ?
         receipt_transient_colors(obs.frames) : knowledge.receipt.transients)
 end

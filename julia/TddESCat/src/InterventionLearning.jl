@@ -155,7 +155,7 @@ end
 
 function intervention_offers(memory,scene,obs,ranked,attempts;
                              explore,goal_learning,confirmed_count,agenda=nothing,
-                             groups=nothing,meters=(),condition_view=nothing)
+                             groups=nothing,meters=(),condition_view=nothing,empty_followups=nothing)
     6 in obs.available_actions || (scene = ())
     level = obs.levels_completed
     offers = NamedTuple[]
@@ -188,7 +188,7 @@ function intervention_offers(memory,scene,obs,ranked,attempts;
     if !isnothing(agenda)
         # Coverage tracks representative visits. Comparisons below track the
         # currently bound effect's model and conditions at the same object.
-        for task in object_effect_followups(agenda,obs,context,scene;groups,meters,condition_view)
+        for task in object_effect_followups(agenda,obs,context,scene;groups,meters,condition_view,empty_followups)
             push!(offers,(action=click_action(task.candidate.point),probe=:representative,candidate=task.candidate,
                 task.tests,goal=nothing,fallback=nothing,effect_experiment=task.purpose,reason="extend_observed_object_effect"))
         end

@@ -151,7 +151,7 @@ end
 # Synthesize one additional necessary read from a concrete collision. Only
 # differing addresses on the two BEFORE screens may become candidates.
 # Rank by separated contradictory pairs in the current equal-input classes.
-function invent_quotient_axes!(axes,inputs,answers)
+function invent_quotient_axes!(axes,inputs,answers,learning=nothing)
     invented=0
     while true
         columns=[axis.column for axis in axes]
@@ -162,17 +162,11 @@ function invent_quotient_axes!(axes,inputs,answers)
         isnothing(separable) && return invented
         left,right=separable
         before,other=inputs[left].frame,inputs[right].frame
-        winner=0
-        best=0
-        for address in eachindex(before)
-            before[address]==other[address] && continue
-            gain=distinction_gain(groups,[input.frame[address] for input in inputs],answers)
-            if gain>best
-                best=gain
-                winner=address
-            end
-        end
-        winner==0 && return invented
+        sites=[i for i in eachindex(before) if before[i]!=other[i]]
+        columns=([input.frame[address] for input in inputs] for address in sites)
+        winners=separating_reads(learning,groups,columns,answers)
+        isempty(winners) && return invented
+        winner=sites[first(winners)]
         push!(axes,quotient_axis(inputs,(:public_cell,:at,winner)))
         invented+=1
     end

@@ -606,7 +606,12 @@ function numeric_meaning(f)
         by=x->(length(x.code),x.code,x.ports,x.guard))
 end
 
-function sort_numeric_images(images,work=nothing)
+function numeric_expression_text(expr,spellings)
+    isnothing(spellings) && return repr(expr)
+    return get!(() -> repr(expr),spellings,(typeof(expr),expr))
+end
+
+function sort_numeric_images(images,work=nothing,spellings=nothing)
     length(images) <= 1 && return images
     if !isnothing(work) && work.version==2
         # At equal codes the old printed expression is ordered by the printed
@@ -621,8 +626,14 @@ function sort_numeric_images(images,work=nothing)
         end
         return images[sortperm(order)]
     end
-    order = Tuple{Int,Int,String,String}[(length(e.guard),length(e.code),e.code,repr(e))
+    prior=isnothing(spellings) ? 0 : length(spellings)
+    order = Tuple{Int,Int,String,String}[(length(e.guard),length(e.code),e.code,numeric_expression_text(e,spellings))
         for e in (image.expression for image in images)]
+    if !isnothing(spellings)
+        built=length(spellings)-prior
+        count_work!("relation_numeric_spelling_builds",built)
+        count_work!("relation_numeric_spelling_reuses",length(images)-built)
+    end
     return images[sortperm(order)]
 end
 
@@ -821,7 +832,7 @@ function append_numeric_role!(refs,blocks,name,role)
     end
 end
 
-function numeric_images(f,state,input;lower=0,upper=nothing,scalar_binding=nothing,instance=nothing)
+function numeric_images(f,state,input;lower=0,upper=nothing,scalar_binding=nothing,instance=nothing,spellings=nothing)
     images = NamedTuple[]
     blocks=NumericReadBlocks()
     evaluations=ScopedReuse{ScalarProgram,Union{Nothing,BigInt}}(:numeric_term)
@@ -852,7 +863,7 @@ function numeric_images(f,state,input;lower=0,upper=nothing,scalar_binding=nothi
         count_work!("numeric_read_calibrations",Int(!isnothing(blocks.calibration)))
         count_work!("numeric_read_roles",length(blocks.roles))
     end
-    return sort_numeric_images(images,isnothing(scalar_binding) ? nothing : scalar_binding.work)
+    return sort_numeric_images(images,isnothing(scalar_binding) ? nothing : scalar_binding.work,spellings)
 end
 
 function scalar_images(rows,input,capacity)
@@ -1144,17 +1155,44 @@ function numeric_receipt_predecessor(id,prior,events)
     return prior.observation.action["id"]
 end
 
+# A relation view lives for one observation. Many producers and click
+# candidates read the same physical counts. Keep the independent per-frontier
+# image table and retain no condition, eligibility or action in the scene.
+mutable struct RelationNumericInputs
+    profiles::IdDict{ScalarFrontier,Dict{Any,NamedTuple}}
+    scene::Union{Nothing,NamedTuple}
+    spellings::Dict{Tuple,String}
+end
+RelationNumericInputs()=RelationNumericInputs(IdDict{ScalarFrontier,Dict{Any,NamedTuple}}(),nothing,Dict{Tuple,String}())
+
+function relation_numeric_scene!(inputs,frame,groups,meters)
+    previous=inputs.scene
+    bindings=Tuple(meters)
+    if !isnothing(previous) && previous.source===frame && previous.pixels==frame &&
+            previous.bindings==bindings && length(groups)==length(previous.members) &&
+            all(previous.members[i]===groups[i] && previous.cells[i]==groups[i] for i in eachindex(groups))
+        count_work!("relation_numeric_scene_reuses")
+        return previous.readings
+    end
+    readings=meter_role_projection(frame,groups,meters)
+    inputs.scene=(;source=frame,pixels=copy(frame),bindings,members=copy(groups),cells=copy.(groups),readings)
+    count_work!("relation_numeric_scene_builds")
+    return readings
+end
+
 # A finite interpretation of currently readable operands. Geometry is relative
 # to the named port. Discrete membership is kept as separate components.
 function bound_numeric_state(n,family,frame,groups,members,action;meters=(),history=nothing,language=nothing,
-                             work=nothing,training_projection=nothing)
+                             work=nothing,training_projection=nothing,relation_scene=nothing)
     state = numeric_state(n)
     features,slots = state.features,state.slots
     features["command"] = action["id"]
     previous=numeric_previous_action(action["id"],history)
     isnothing(previous) || (features["previous-public-action"]=previous)
     has_roles=!isnothing(language) && !isempty(language)
-    projection=if !isnothing(training_projection)
+    projection=if !isnothing(relation_scene)
+        relation_scene
+    elseif !isnothing(training_projection)
         training_projection
     elseif has_roles && !isnothing(work) && work.version==2
         plan=get!(work.projections,(frame,groups,meters)) do
@@ -1185,9 +1223,10 @@ function bound_numeric_state(n,family,frame,groups,members,action;meters=(),hist
         end
     end
     if has_roles
-        observed=isnothing(projection) ? group_by_shape(groups) : nothing
+        observed=isnothing(projection) ? group_by_shape(groups) :
+            isnothing(relation_scene) ? nothing : relation_scene.observed
         for (name,role) in language
-            count=isnothing(projection) ? length(get(observed,role.template,())) :
+            count=!isnothing(observed) ? length(get(observed,role.template,())) :
                 projected_role_count!(projection,name,role.template)
             features[name]=count
             family==:count && (slots[name]=count)

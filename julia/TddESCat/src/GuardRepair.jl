@@ -78,7 +78,12 @@ function component_color_at(frame,partition,at,offsets,pigment)
     checkbounds(Bool, frame, y + 1, x + 1) || return unknown_truth
     parts = guard_partition(frame,partition)
     shape = parts.groups[parts.owner[y + 1, x + 1]]
-    anchor(shape) == at && position_offsets(shape) == offsets || return unknown_truth
+    # Compare the ordered offsets once. The old position_offsets(shape)
+    # materialized two vectors even when only the first cell differed.
+    length(shape) == length(offsets) && anchor(shape) == at || return unknown_truth
+    for ((sx,sy,_),offset) in zip(shape,offsets)
+        (sx-x,sy-y) == offset || return unknown_truth
+    end
     return frame[y + 1, x + 1] == pigment ? proven : disproven
 end
 

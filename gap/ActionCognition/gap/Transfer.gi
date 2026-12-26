@@ -157,3 +157,257 @@ ACTransferRoles := function(rows)
     od;
     return output;
 end;
+
+# The bridge indexes the public prefix by the measured command and the
+# ordered, colour-labelled member correspondence. Row 1 is the question
+# (unknown answer = 0); all subsequent rows are earlier receipts of that
+# same correspondence. An obstruction affects only its own purpose.
+ACTransferAdmission := function(rows,p)
+    local query,key,answered,eligible,chosen,flags,used,denied,side,s,v,i,r,mask,result;
+    query:=rows[1];
+    key:=query{[1..4]};
+    if not (query[5]=0 and key[1] in [0,1] and key[2] in [0,1] and
+            key[3] in [-1..3] and key[4] in [0..15] and
+            ForAll(rows,r->Minimum(r{[6,7]})>=0 and Maximum(r{[6,7]})<64)) then
+        Error("invalid transfer assignment");
+    fi;
+    flags:=[p[1],p[3]]; answered:=[p[2],p[4]];
+    denied:=[[],[]]; used:=0;
+    for side in [1,2] do
+        s:=flags[side]; v:=answered[side];
+        if not (s in [1..8] and ((s<>1 and v=0) or
+                (s=1 and v in [1..4] and ACTransferSignature(Concatenation(key,[v]))))) then
+            Error("invalid prior outcome");
+        fi;
+    od;
+    for i in [2..Length(rows)] do
+        r:=rows[i];
+        if not ACTransferSignature(r) or r[5]=0 then Error("invalid witnessed outcome"); fi;
+        if r{[1..4]}<>key then continue; fi;
+        if r{[6,7]}=query{[6,7]} then used:=1; fi;
+        for side in [1,2] do
+            if flags[side]=1 and answered[side]<>r[5] then Add(denied[side],i-1); fi;
+        od;
+    od;
+    eligible:=[];
+    for side in [1,2] do
+        if not IsEmpty(denied[side]) then flags[side]:=9; fi;
+        if flags[side]=1 then Add(eligible,side); fi;
+    od;
+    mask:=Sum(eligible,i->2^(i-1));
+    if mask=0 then chosen:=0;
+    elif mask=3 and answered[1]<>answered[2] then chosen:=-1;
+    else chosen:=eligible[1]; fi;
+    result:=[flags[1],flags[2],mask,chosen,used,Length(denied[1]),Length(denied[2])];
+    return Concatenation(result,denied[1],denied[2]);
+end;
+
+# First ask which commands may be expanded. When eligible, the second
+# pass consumes only locally witnessed questions, in the original order.
+ACTransferExplore := function(rows,p)
+    local keys,candidates,i,slot;
+    keys:=List(rows,First);
+    if not (p[1] in [0,1] and p[2] in [0,1] and p[3]>=0 and p[4] in [0,1] and
+            IsSortedList(keys) and Last(keys)<=Length(keys) and Set(keys)=[1..Last(keys)] and
+            ForAll(rows,r->r[3] in [-1..2] and r[4] in [0,1])) then
+        Error("invalid transfer exploration domain");
+    fi;
+    if p[4]=0 and (not IsSet(keys) or ForAny(rows,r->r[3]<>0 or r[4]<>0)) then
+        Error("premature transfer expansion");
+    fi;
+    if p[1]<>0 or p[2]<>0 or p[3]<>0 or Last(keys)<2 or ForAny(rows,r->r[2]<>0) then
+        return [];
+    fi;
+    if p[4]=0 then return keys; fi;
+    candidates:=Filtered([1..Length(rows)],i->rows[i][3]>0 and rows[i][4]=0);
+    if IsEmpty(candidates) then return []; fi;
+    slot:=keys[First(candidates)];
+    return Concatenation([slot],candidates);
+end;
+
+# Reject a competing write as a whole. Only proposals that have survived
+# local validity and holds participate in the global overlap test.
+ACTransferResolve := function(rows,p)
+    local groups,status,locations,emitted,answers,slot,i,g,r,k,extra,
+          available,site,conflict;
+    if not ForAll(p,x->x in [0,1]) then Error("invalid prior safeguards"); fi;
+    groups:=[]; status:=[];
+    for i in [1..Length(rows)] do
+        r:=rows[i]; slot:=r[1];
+        if slot=Length(groups)+1 then Add(groups,[]); fi;
+        if slot<>Length(groups) or slot<1 or not r[2] in [-1..1] then
+            Error("noncontiguous prior groups");
+        fi;
+        if r[2]<>1 then
+            if not ForAll(r{[3..11]},IsZero) then Error("unadmitted write"); fi;
+        elif not (Minimum(r{[3,4]})>=0 and Maximum(r{[3,4]})<64 and r[5]<>r[6] and
+                Minimum(r{[5,6]})>=0 and Maximum(r{[5,6,7,8]})<256 and
+                (r{[7,8]}=[-1,-1] or Minimum(r{[7,8]})>=0 and r[7]<>r[8]) and
+                ForAll(r{[9..11]},x->x in [0,1])) then Error("invalid prior write"); fi;
+        Add(groups[slot],i);
+    od;
+    site:=r->r{[3,4]};
+    available:=r->r{[5,6]}=r{[7,8]};
+    conflict:=r->not available(r) and (r[10]=1 or r[7]>=0 or p[2]=1);
+    locations:=NewDictionary([1,1],true);
+    for slot in [1..Length(groups)] do
+        g:=rows{groups[slot]};
+        if Length(Set(List(g,r->r[2])))<>1 or (g[1][2]<>1 and Length(g)<>1)
+            or Length(Set(List(g,site)))<>Length(g) then Error("mixed prior group"); fi;
+        if g[1][2]=-1 then k:=1;
+        elif g[1][2]=0 then k:=2;
+        elif p[1]=1 then k:=3;
+        elif ForAny(g,r->r[9]=1) then k:=4;
+        elif ForAny(g,conflict) then k:=5;
+        elif ForAny(g,r->r[11]=1) then k:=6;
+        else
+            k:=7;
+            for r in g do
+                answers:=LookupDictionary(locations,site(r));
+                if answers=fail then
+                    answers:=[];
+                    AddDictionary(locations,site(r),answers);
+                fi;
+                AddSet(answers,r{[5,6]});
+            od;
+        fi;
+        Add(status,k);
+    od;
+    emitted:=NewDictionary([1,1],true);
+    extra:=[];
+    for slot in [1..Length(groups)] do
+        if status[slot]<>7 then continue; fi;
+        g:=groups[slot];
+        if ForAny(g,i->Length(LookupDictionary(locations,site(rows[i])))>1) then
+            status[slot]:=8;
+            continue;
+        fi;
+        for i in g do
+            r:=rows[i];
+            if available(r) or LookupDictionary(emitted,site(r))<>fail then continue; fi;
+            AddDictionary(emitted,site(r),true);
+            Add(extra,i);
+        od;
+    od;
+    return Concatenation(status,extra);
+end;
+
+# Keep a separate observation for every directed colour change. The inverse
+# pair, when present in the same transition, belongs to the reciprocal program.
+ACTransferDirected := function(rows)
+    local byPair, colours, r, pair, i;
+    byPair:=NewDictionary([1,1],true);
+    colours:=[];
+    if not IsSet(List(rows,r->r{[1,2]})) then Error("unordered directed endpoint"); fi;
+    for i in [1..Length(rows)] do
+        r:=rows[i];
+        if Minimum(r)<0 or Maximum(r{[1,2]})>=64 or Maximum(r{[3,4]})>=256 or r[3]=r[4] then
+            Error("invalid directed endpoint");
+        fi;
+        pair:=r{[3,4]};
+        if LookupDictionary(byPair,pair)=fail then
+            AddDictionary(byPair,pair,[]);
+            Add(colours,pair);
+        fi;
+        Add(LookupDictionary(byPair,pair),i);
+    od;
+    return rec(byPair:=byPair,keys:=Filtered(colours,p->LookupDictionary(byPair,Reversed(p))=fail));
+end;
+
+# Only observed outcomes may supply a step. No successor or a mismatching
+# support is a negative observation. Such rows must survive factorization.
+ACTransferSuccessions := function(rows,cut)
+    local now,prior,before,after,pair,left,right,shift,k,n,answer;
+    if cut<0 or cut>Length(rows) then Error("invalid succession cut"); fi;
+    before:=rows{[1..cut]};
+    after:=rows{[cut+1..Length(rows)]};
+    prior:=ACTransferDirected(before);
+    now:=ACTransferDirected(after);
+    answer:=[Length(prior.keys)];
+    for pair in prior.keys do
+        left:=List(LookupDictionary(prior.byPair,pair),i->before[i]{[1,2]});
+        right:=LookupDictionary(now.byPair,pair);
+        shift:=[0,0];
+        if right<>fail and Length(left)=Length(right) and
+           LookupDictionary(now.byPair,Reversed(pair))=fail then
+            right:=List(right,i->after[i]{[1,2]});
+            n:=Length(left);
+            k:=ACCanonical(Concatenation(List(left,p->p-left[1]),List(right,p->p-right[1])));
+            if Length(ActionMatch(k{[1..n]},k{[n+1..2*n]}))=n then
+                shift:=right[1]-left[1];
+            fi;
+        fi;
+        Append(answer,shift);
+    od;
+    for pair in now.keys do
+        right:=LookupDictionary(now.byPair,pair);
+        Add(answer,Length(right));
+        Append(answer,right);
+    od;
+    return answer;
+end;
+
+# A fresh target witness supplies the colour roles and current action. The
+# earlier level may supply the relative movement, never a command or a grant.
+ACContinuationBinding := function(query,source,u,v,actual,desired)
+    if ACTransferAgreement(query,v,u,actual,desired)<>Length(query) then return 6; fi;
+    if IsEmpty(source) then return 2; fi;
+    return 1;
+end;
+
+ACTransferContinuation := function(rows,params)
+    local n,u,v,history,query,source,observed,ones,proof,wrong,blank,
+          delta,blocked,status,out,r,point,peer,good;
+    n:=params[2]; u:=params[3]; v:=params[4];
+    if n<1 or n>Length(rows) or u=v or Minimum(u,v)<0 or Maximum(u,v)>255 then
+        Error("invalid continuation boundary");
+    fi;
+    history:=rows{[1..Length(rows)-n]};
+    query:=rows{[Length(rows)-n+1..Length(rows)]};
+    if not (List(history,First)=SortedList(List(history,First)) and
+            ForAll(history,r->r[1] in [0,1] and Maximum(List(r{[2,3]},AbsInt))<64
+                         and ForAll(r{[4..6]},IsZero)) and
+            IsSet(List(query,r->r{[1,2]})) and IsSet(List(query,r->r{[3,4]})) and
+            ForAll(query,r->Minimum(r{[1..4]})>=0 and Maximum(r{[1..4]})<64 and
+                r[5] in [0..255] and r[6] in [-1..255])) then Error("invalid continuation evidence"); fi;
+    source:=List(Filtered(history,r->r[1]=0),r->r{[2,3]});
+    observed:=List(Filtered(history,r->r[1]=1),r->r{[2,3]});
+    good:=ACContinuationBinding(query,source,u,v,v,u);
+    wrong:=ACContinuationBinding(query,source,u,v,u,v);
+    blank:=ACContinuationBinding(query,[],u,v,v,u);
+    if wrong=1 or blank=1 then Error("unearned continuation"); fi;
+    blocked:=[];
+    peer:=0;
+    if good<>1 then status:=good;
+    else
+        ones:=List(source,r->1);
+        proof:=ACFiniteAction(ones,ACCanonical(source),ones,ones);
+        delta:=source[1];
+        if proof[7]=2 then
+            status:=3;
+            peer:=proof[8];
+        elif delta=[0,0] then status:=4;
+        elif ForAny(query,r->r[6]<>u or Minimum(r{[1,2]}+delta)<0 or Maximum(r{[1,2]}+delta)>=64)
+            then status:=8;
+        else
+            blocked:=Filtered([1..Length(observed)],i->observed[i]<>delta);
+            if not IsEmpty(blocked) then status:=9;
+            elif not IsEmpty(observed) then status:=10;
+            else status:=1; fi;
+        fi;
+    fi;
+    out:=Concatenation([status,wrong,blank,peer,Length(blocked)],blocked);
+    if status=1 then
+        for r in query do
+            point:=r{[1,2]}+delta;
+            Append(out,[point[1],point[2],u,v]);
+        od;
+    fi;
+    return out;
+end;
+
+ACTransferSequence := function(rows,p)
+    if p[1]=1 and p[3]=0 and p[4]=0 then return ACTransferSuccessions(rows,p[2]); fi;
+    if p[1]=2 then return ACTransferContinuation(rows,p); fi;
+    Error("invalid sequence operation");
+end;

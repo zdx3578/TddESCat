@@ -6,6 +6,8 @@ import json
 
 import numpy as np
 
+from scripts.v22_reader_check import generated_word, reader_policy
+
 
 def require(ok, message):
     if not ok:
@@ -65,7 +67,7 @@ def match(frame, pattern, origin):
                for x, y, c in pattern)
 
 
-def features(pattern, origin, command, previous):
+def features(pattern, origin, command, previous, reader=None):
     a, x, y = command
     radius, word = -1, ()
     if a == 6:
@@ -73,7 +75,11 @@ def features(pattern, origin, command, previous):
         points = [(dx-i, dy-j) for i, j, _ in pattern]
         radius = min(abs(i) + abs(j) for i, j in points)
         word = tuple(sorted((i, j) for i, j in points if abs(i) + abs(j) == radius))
-    return dict(command=a, radius=radius, offsets=word, preceding=previous, binding=origin)
+    row = dict(command=a, radius=radius, offsets=word, preceding=previous, binding=origin)
+    if reader is not None:
+        require(a == 6, "non-pointer command in generated reader")
+        row["generated"] = generated_word(reader, pattern, (dx, dy))
+    return row
 
 
 def projection(row, names):
@@ -94,6 +100,8 @@ def check_program(p, history, patterns, by_event):
     origins = list(map(tuple, p["origins"]))
     require(pattern in patterns and sorted(patterns[pattern]) == origins, "invented member correspondence")
     program = {k: p[k] for k in ("pattern", "origins", "alternatives", "axes")}
+    if "reader" in p:
+        program["reader"] = p["reader"]
     require(p["version"] == digest(dict(program=program, atoms=p["atoms"])), "program version")
     rows, inputs, outputs = [], [], []
     for r in history:
@@ -108,8 +116,18 @@ def check_program(p, history, patterns, by_event):
     if any(row["command"] == 6 for row in inputs):
         names.append("radius")
     require(p["obstruction"] == conflict(inputs, outputs, names), "wrong initial conflict")
+    reader = None
     if len(names) == 2 and p["obstruction"] != [0, 0]:
+        if all(f["command"] == 6 for f in inputs):
+            points = [(r["command"][1]-o[0], r["command"][2]-o[1]) for r, o in rows]
+            reader = reader_policy(pattern, points, outputs)
+            if reader:
+                names.append("generated")
+                for f, point in zip(inputs, points, strict=True):
+                    f["generated"] = generated_word(reader, pattern, point)
         names.append("offsets")
+    require(reader == p.get("reader") and (reader is not None) == ("reader" in p),
+            "unverified reader frontier")
     if conflict(inputs, outputs, names) != [0, 0]:
         names.extend(["preceding", "binding"])
     full = defaultdict(set)
@@ -118,7 +136,7 @@ def check_program(p, history, patterns, by_event):
     values = [out if len(full[projection(f, names)]) == 1 else None for f, out in zip(inputs, outputs)]
     require(values.count(None) == p["unresolved"], "unresolved evidence")
     # The production learner refines at witnesses. Exhaust all subsets of
-    # the at most five actual readings here, including equivalent names.
+    # the actual readings here, including equivalent names.
     minima = []
     for size in range(len(names)+1):
         for key in combinations(names, size):
@@ -128,7 +146,7 @@ def check_program(p, history, patterns, by_event):
                                len({projection(f, k) for f in inputs}), tuple(map(names.index, k))))
     axes = p["axes"]
     require(list(map(list, minima)) == p["alternatives"] and axes == p["alternatives"][0]
-            and set(axes) & {"command", "radius", "offsets"}, "not minimal or missing alternatives")
+            and set(axes) & {"command", "radius", "offsets", "generated"}, "not minimal or missing alternatives")
     require([conflict(inputs, values, [a for a in axes if a != n]) for n in axes] == p["deletions"],
             "missing deletion witness")
     classes = {}
@@ -151,7 +169,7 @@ def check_offer(offer, p, proof, frame, menu, last, attempts):
         require(not any((i, j) != origin and match(frame, pattern, (int(i), int(j))) for i, j in zip(x, y)),
                 "ambiguous translation")
     prev = last["command"][0] if last else 0
-    f = features(pattern, origin, cmd, prev)
+    f = features(pattern, origin, cmd, prev, p.get("reader"))
     group = classes.get(projection(f, axes))
     require(group and group not in blocked and offer["group"] == group, "unseen response")
     positive, negative = [], []
@@ -161,14 +179,16 @@ def check_offer(offer, p, proof, frame, menu, last, attempts):
         a, x, y = r["command"]
         if cls[i] == group and a == cmd[0]:
             positive.append(i)
-        if a == cmd[0] and inputs[i]["offsets"] == f["offsets"] and all(
+        same = ((x-site[0], y-site[1]) == (cmd[1]-origin[0], cmd[2]-origin[1])
+                if "generated" in axes else inputs[i]["offsets"] == f["offsets"])
+        if a == cmd[0] and same and all(
                 p != q for p, q in zip(ref, (r["after"][v+site[1], u+site[0]] for u, v, _ in pattern))):
             inverse = True
         if values[i] != ref:
             continue
         alt = (a, x+origin[0]-site[0], y+origin[1]-site[1]) if a == 6 else (a, -1, -1)
         if alt != cmd and legal(alt, frame, menu) and classes.get(
-                projection(features(pattern, origin, alt, prev), axes)) == cls[i]:
+                projection(features(pattern, origin, alt, prev, p.get("reader")), axes)) == cls[i]:
             negative.append((i, alt))
     require(inverse and positive and negative and offer["positive"] == len(positive)
             and offer["negative"] == len(negative), "missing preimage or rival")

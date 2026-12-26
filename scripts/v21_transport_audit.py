@@ -69,7 +69,7 @@ def original_domain(ticket, final):
     if proof is None:
         return final
     extra = set(map(tuple, proof["extra"]))
-    require(len(extra) == len(proof["extra"]) and extra and extra <= final, "uncommitted transport claims")
+    require(len(extra) == len(proof["extra"]) and (extra or proof["version"] == 2) and extra <= final, "uncommitted transport claims")
     return final-extra
 
 
@@ -89,6 +89,9 @@ class TransportAudit:
         require(len(net) == len({row[:2] for row in net}) == prediction["predicted"], "overlapping net")
         proof = ticket["transport"]
         original = original_domain(ticket, set(net))
+        if proof is not None and proof["version"] == 2:
+            from tests.bench.v22_transfer_audit import verify_assignment
+            return verify_assignment(ticket, command, original, set(net), screen, width)
         menu = ports(raw)
         if (command in self.experienced or self.previous is None or self.previous[0] != key
                 or prediction["expects_empty"] or command[0] not in menu):

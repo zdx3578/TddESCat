@@ -2,7 +2,7 @@
 from collections import Counter
 import re
 
-ACTION_OPERATIONS = ["matches", "cover", "binding", "visible", "preimage", "projection", "factor", "finite", "minima", "partitions","incidence","rebuild","offsets","inverse","rebind","restrict","trial_order","obligations","synthesize","interpret","derive","consume","retire","constructions","squares","glue","scope_train","scope_apply","leaders","service_plan","service_order","service_front","deadline","round","duties","comparison","preserve_scope","preserve","tied_probes","transfer","authority"]
+ACTION_OPERATIONS = ["matches", "cover", "binding", "visible", "preimage", "projection", "factor", "finite", "minima", "partitions","incidence","rebuild","offsets","inverse","rebind","restrict","trial_order","obligations","synthesize","interpret","derive","consume","retire","constructions","squares","glue","scope_train","scope_apply","leaders","service_plan","service_order","service_front","deadline","round","duties","comparison","preserve_scope","preserve","tied_probes","transfer","gain_program","modify_generator","authority","gain_select","reader_policy","information_orders","role_review","history_paths","history_feedback","projection_review","role_witnesses","revision_roots","revision_trial"]
 
 
 def require(test, message):
@@ -202,8 +202,13 @@ def verify_ticket(ticket, session, *, isolated=False):
         check_plan_diagrams(ticket, native)
     if version >= 48 and "forecast" in ticket:
         from scripts.v21_transport_audit import contract
-        require(session.get("transport_library") == contract() and "transport" in ticket,
-                "unsealed transport protocol")
+        if type(session.get("transport_library")) is dict and session["transport_library"].get("version") == 2:
+            from tests.bench.v22_transfer_audit import verify_contract
+            verify_contract(session, ticket)
+        else:
+            require(session.get("transport_library") == contract() and "transport" in ticket
+                    and (ticket["transport"] is None or ticket["transport"]["version"] == 1),
+                    "unsealed transport protocol")
         if ticket["transport"] is not None:
             require(ticket["transport"]["library"] == session["transport_library"]["library"],
                     "changed transfer program")

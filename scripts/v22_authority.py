@@ -34,6 +34,10 @@ def rights(decision):
         version = digest([scope["events"], scope["roots"]])
         require(scope["version"] == version, "incorrect response scope")
         witnesses.append(dict(kind=3, scope=None, version=version, count=proof["stamp"]["trials"]))
+    transfer = (decision.get("adjacent_effect") or {}).get("transport") or {}
+    if transfer.get("version") == 2:
+        version = digest([transfer["active"], transfer["archived"]])
+        witnesses.append(dict(kind=4, scope=None, version=version, count=0))
     return witnesses
 
 

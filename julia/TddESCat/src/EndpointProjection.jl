@@ -58,6 +58,49 @@ function endpoint_projections(requests,projections)
     (;answer=(representative=collect(1:n),),version_ids)
 end
 
+# A proposal only needs entries addressed by this action's obligations.
+# Keep the original traversal and last-writer semantics for coincident
+# ports. The full selected trial is independently bound at commitment.
+function requested_endpoint_claims(memory,trials,requests,before_ref,action,context,supports)
+    demand=Dict{Tuple,Set{Tuple}}()
+    for r in requests
+        r.reading && continue
+        for m in r.obligation.models
+            push!(get!(Set{Tuple},demand,(m.definition,m.version)),r.obligation.endpoint_variable)
+        end
+    end
+    claims=Dict{Tuple,Tuple}()
+    for trial in trials
+        variables=get(demand,(trial.key,trial.version),nothing)
+        isnothing(variables) && continue
+        candidate=transition_candidate(memory,trial)
+        phase=candidate.phase==0 ? -1 : candidate.phase-1
+        window=candidate.phase==0 ? :final : :indexed
+        function consider(p,w,i)
+            prediction=endpoint_port_prediction(trial,p,w,i)
+            support=isempty(supports) || !p.independent || w==:recovery ? nothing :
+                support_observation(p.operand,p.expected,i)
+            selected=!isnothing(prediction) && prediction.variable in variables
+            retained=!isnothing(support) && support.variable in supports && support.variable in variables
+            selected || retained || return
+            query_ref=endpoint_query_ref(trial,p,before_ref,action,context,w,i)
+            if selected
+                claims[(prediction.variable,trial.key,trial.version)]=(merge(prediction,(;query_ref)),trial)
+            end
+            if retained
+                claims[(support.variable,trial.key,trial.version)]=(merge(support,(;query_ref)),trial)
+            end
+        end
+        for p in endpoint_ports(candidate.rule,trial.expected)
+            consider(p,window,phase)
+        end
+        for p in get(trial.expected,:recovery,())
+            consider(p,:recovery,-1)
+        end
+    end
+    claims
+end
+
 function build_endpoint_offers!(offers,requests,memory,trials,measurements,context,before_ref,action,
                                 supports,repetitions,projections;reading_index=nothing)
     isempty(requests) && return
@@ -92,8 +135,7 @@ function build_endpoint_offers!(offers,requests,memory,trials,measurements,conte
                 endpoint_reading_observation(obligation,reading_index)
             else
                 if isnothing(claims)
-                    frozen=(freeze_endpoint_trial(memory,t,context,before_ref,action) for t in trials)
-                    claims=endpoint_observation_index(frozen,before_ref,supports)
+                    claims=requested_endpoint_claims(memory,trials,requests,before_ref,action,context,supports)
                 end
                 endpoint_question_observation(obligation,claims)
             end

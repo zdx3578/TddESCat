@@ -35,7 +35,7 @@ def deletion_evidence(p, history):
             f["x"], f["y"] = (x-u, y-v) if a == 6 else (None, None)
         # Restrict clicks using raw relative coordinates. Neither radius nor
         # directions can survive the removal of an input coordinate unchanged.
-        base = [k for k in axes if k not in ("radius", "offsets")]
+        base = [k for k in axes if k not in ("radius", "offsets", "generated")]
         for name, kept in (("x", "y"), ("y", "x")):
             readings["click_"+name] = compare(inputs, answers, atoms, lambda f: projection(f, [*base, kept]))
     witnesses = {}
@@ -111,27 +111,42 @@ def link_uses(waiting, report, step, event, segment, issued):
 def classify_law(use, previous):
     from scripts.v22_operational import features
     # Output values are part of the learned claim. The actual reply is not.
-    f = features(use["members"], tuple(use["origin"]), use["action"], previous)
+    generated = "generated" in use["readings"]
+    require(generated == ("reader_code" in use), "missing or extraneous reader code")
+    reader = {"policies": [{"code": use["reader_code"]}]} if generated else None
+    f = features(use["members"], tuple(use["origin"]), use["action"], previous, reader)
     key = projection(f, use["readings"])
     u, v = use["origin"]
     outcome = sorted((x-u, y-v, c, value) for x, y, c, value in use["goals"])
     require({(x, y, c) for x, y, c, _ in outcome} == set(map(tuple, use["members"])),
             "contract changed its fixed target")
-    return digest([use["members"], use["readings"], key, outcome])
+    identity = [use["members"], use["readings"], key, outcome]
+    if generated:
+        identity.append(use["reader_code"])
+    return digest(identity)
 
 
 def history_report(uses):
     """Conditional descriptive rates. Neither cross-game training nor intervention credit."""
     laws = {}
     rows = []
-    seen = set()
+    seen = {}
+    paid = set()
+    for r in uses:
+        payment = r["event"], r["supplier"]
+        require(payment not in paid, "duplicate supplier payment")
+        paid.add(payment)
+        identity = r["event"], r["law"], tuple(r["origin"])
+        frozen = r["step"], r["level"], r["segment"], tuple(r["action"]), r["hit"]
+        # Count the observed result once but bind every alias to its own
+        # purchase, deletion proof and later consumption, regardless of order.
+        require(seen.setdefault(identity, frozen) == frozen, "inconsistent law observation")
+    reissued = set()
+    completed = set()
     for r in uses:
         identity = r["event"], r["law"], tuple(r["origin"])
-        if identity in seen:
-            continue
-        seen.add(identity)
         group = laws.setdefault(r["law"], dict(initial=r["event"], segments=set(), positions=set(),
-                                                levels=set(), counts=defaultdict(Counter)))
+                                                levels=set(), counts=defaultdict(Counter), strata={}))
         buckets = ["all", "first" if not group["segments"] else "later"]
         for dim, name, value in (("segments", "segment", r["segment"]),
                                  ("levels", "level", r["level"]),
@@ -139,17 +154,26 @@ def history_report(uses):
             if group[dim]:
                 buckets.append(("seen_" if value in group[dim] else "new_")+name)
             group[dim].add(value)
-        for bucket in buckets:
-            group["counts"][bucket].update(opportunities=1, hit=int(r["hit"] is True),
-                                            missed=int(r["hit"] is False), unknown=int(r["hit"] is None))
+        if identity not in group["strata"]:
+            for bucket in buckets:
+                group["counts"][bucket].update(opportunities=1, hit=int(r["hit"] is True),
+                                               missed=int(r["hit"] is False), unknown=int(r["hit"] is None))
+            group["strata"][identity] = buckets[1:]
+        status, *strata = group["strata"][identity]
         consumed = r["next_consumption"]
+        complete = bool(r["primary"] and r["changed"] and r["hit"] and consumed and consumed["ready"])
+        replayed = bool(consumed and consumed["served"])
+        if complete:
+            completed.add(identity)
+        if replayed:
+            reissued.add(identity)
         rows.append(dict(event=r["event"], law=r["law"], step=r["step"], supplier=r["supplier"],
-                         status=buckets[1], strata=buckets[2:], paired=r["pairs"],
+                         origin=r["origin"], action=r["action"], primary=r["primary"],
+                         status=status, strata=strata, paired=r["pairs"],
                          changed=r["changed"], hit=r["hit"], consumption=consumed,
-                         complete=bool(r["primary"] and r["changed"] and r["hit"] and consumed and consumed["ready"]),
-                         reissued=bool(consumed and consumed["served"])))
+                         complete=complete, reissued=replayed))
     return dict(suppliers=len(uses), unique=len(seen), chains=rows,
-                complete=sum(r["complete"] for r in rows), reissued=sum(r["reissued"] for r in rows),
+                complete=len(completed), reissued=len(reissued),
                 laws={key: dict(initial=g["initial"], counts=dict(g["counts"]),
                                 levels=sorted(g["levels"]), positions=sorted(g["positions"]),
                                 segments=sorted(g["segments"])) for key, g in laws.items()})
@@ -202,3 +226,32 @@ def pair_chains(history, trials, schedule):
     return dict(game=trials["game"], chains=linked, verified=sum(r["connected"] for r in linked),
                 different_position=sum(r["connected"] and r["consumption"]["shifted"] for r in linked),
                 reissued=sum(r["connected"] and r["reissued"] for r in linked), causal_authority=False)
+
+
+def law_stability(records):
+    """Report repeated observations, without assuming training across games."""
+    laws = defaultdict(dict)
+    games = set()
+    for game, report in records:
+        require(game and game not in games, "repeated stability input")
+        games.add(game)
+        total = 0
+        for key, row in report["laws"].items():
+            counts = row["counts"]["all"]
+            values = [counts[k] for k in ("hit", "missed", "unknown")]
+            require(all(type(v) is int and v >= 0 for v in values) and
+                    sum(values) == counts["opportunities"] > 0, "invalid law observation count")
+            laws[key][game] = dict(counts)
+            total += counts["opportunities"]
+        require(total == report["unique"], "detached stability totals")
+    repeated = {}
+    for key, by_game in sorted(laws.items()):
+        if len(by_game) < 2:
+            continue
+        totals = Counter()
+        for counts in by_game.values():
+            totals.update(counts)
+        repeated[key] = dict(games=len(by_game), by_game=by_game, counts=totals)
+    return dict(games=len(games), laws=len(laws), shared=len(repeated), repeated=repeated,
+                opportunities=sum(row["counts"]["opportunities"] for row in repeated.values()),
+                transfer_credit=False, causal_authority=False)

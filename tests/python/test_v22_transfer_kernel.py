@@ -90,12 +90,107 @@ class TransferKernel(unittest.TestCase):
         self.assertEqual(self.ask(4, rows), [])
         self.assertEqual(self.ask(4, rows[:3]), [])
 
+    def test_local_blockers_and_disagreement(self):
+        outcomes = [(2, 0), (3, 0), (4, 0), (5, 0), *((1, i) for i in range(1, 5))]
+        for (s1, a), (s2, b), observed in product(outcomes, outcomes, range(1, 7)):
+            rows = [[0, 1, 0, 15, 0, 3, 4], [0, 1, 0, 15, observed, 2, 4],
+                    [0, 1, 0, 15, observed, 3, 4], [1, 1, 0, 15, 5, 3, 4]]
+            blocked_a = [1, 2] if s1 == 1 and a != observed else []
+            blocked_b = [1, 2] if s2 == 1 and b != observed else []
+            first = 9 if blocked_a else s1
+            second = 9 if blocked_b else s2
+            mask = (first == 1) + 2*(second == 1)
+            answer = 1 if mask in (1, 3) else mask
+            expected = [first, second, mask, answer, 1, len(blocked_a), len(blocked_b),
+                        *blocked_a, *blocked_b]
+            self.assertEqual(self.ask(5, rows, [s1, a, s2, b]), expected)
+            fresh = [s1, s2, (s1 == 1)+2*(s2 == 1), 0, 0, 0, 0]
+            if s1 == s2 == 1 and a != b:
+                fresh[3] = -1
+            elif s1 == 1:
+                fresh[3] = 1
+            elif s2 == 1:
+                fresh[3] = 2
+            self.assertEqual(self.ask(5, [rows[0], rows[-1]], [s1, a, s2, b]), fresh)
+
+    def test_probe_before_and_after_expansion(self):
+        for coverage, changed, targets, score in product(range(2), repeat=4):
+            gate = [coverage, changed, targets]
+            can_use = not any(gate) and score == 0
+            inputs = [[1, score, 0, 0], [2, 0, 0, 0]]
+            self.assertEqual(self.ask(6, inputs, [*gate, 0]), [1, 2] if can_use else [])
+            self.assertEqual(self.ask(6, inputs[:1], [*gate, 0]), [])
+            queries = [[1, score, 1, 1], [1, score, -1, 0], [2, 0, 1, 0], [2, 0, 2, 0]]
+            self.assertEqual(self.ask(6, queries, [*gate, 1]), [2, 3, 4] if can_use else [])
+        for a, b, c in product(range(-1, 3), repeat=3):
+            actual = self.ask(6, [[1, 0, a, 0], [1, 0, b, 1], [2, 0, c, 0]], [0, 0, 0, 1])
+            known = [i for i, v in ((1, a), (3, c)) if v > 0]
+            self.assertEqual(actual, ([1 if known[0] == 1 else 2, *known] if known else []))
+
+    def test_resolve_against_independent_target_audit(self):
+        from tests.bench.v22_transfer_audit import eligibility
+        a, b, c, d = (1, 1, 3, 4), (2, 1, 4, 3), (1, 1, 3, 5), (4, 0, 5, 3)
+        labels = ("disputed_prior", "unbound", "expected_hold", "protected", "conflicting", "unseen", "bound", "overlap")
+        for hold, exterior, protect, remove, base_code, second in product(
+                range(2), range(2), range(2), range(2), range(3), range(3)):
+            base = (set(), {a}, {c})[base_code]
+            ticket = dict(forecast=dict(expects_empty=hold, quotient=dict(held=[b[:2]] if protect else [])),
+                          generation=dict(programs=dict(exterior="open" if exterior else None, bindings=[]),
+                                          removed=[(0, *a)] if remove else []), registration=None)
+            other = ([a, d], [c, d], [b, d])[second]
+            trials = [dict(dispute=True, changes=[]), dict(dispute=False, changes=[]),
+                      dict(dispute=False, changes=[a, b], providers=["game"]),
+                      dict(dispute=False, changes=other, providers=["level"])]
+            items, reasons = eligibility(trials, ticket, base, None)
+            rows = [[1, -1]+[0]*9, [2, 0]+[0]*9]
+            for i, trial in enumerate(trials[2:], 3):
+                for e in trial["changes"]:
+                    prior = next((r[2:] for r in base if e[:2] == r[:2]), (-1, -1))
+                    rows.append([i, 1, *e, *prior, int(protect and e == b), int(remove and e[:2] == a[:2]), 0])
+            result = self.ask(7, rows, [hold, exterior])
+            self.assertEqual([labels[i-1] for i in result[:4]], reasons)
+            expected = {e for item in items for e in item["changes"]} - base
+            self.assertEqual({tuple(rows[i-1][2:6]) for i in result[4:]}, expected)
+            self.assertEqual(len(result)-4, len(expected))
+        visible = [[1, 1, *a, -1, -1, 0, 0, 0], [1, 1, *b, -1, -1, 0, 0, 1]]
+        self.assertEqual(self.ask(7, visible, [0, 0]), [6])
+        visible.append([2, 1, *c, -1, -1, 0, 0, 0])
+        self.assertEqual(self.ask(7, visible, [0, 0]), [6, 7, 3])
+
+    def test_constant_translation_requires_the_complete_directed_group(self):
+        first = [[2, 3, 1, 0], [2, 6, 1, 0]]
+        following = [[3, 3, 1, 0], [3, 6, 1, 0]]
+        self.assertEqual(self.ask(8, first, [1, 0, 0, 0]), [0, 2, 1, 2])
+        self.assertEqual(self.ask(8, first+following, [1, 2, 0, 0]), [1, 1, 0, 2, 1, 2])
+        self.assertEqual(self.ask(8, first, [1, 2, 0, 0]), [1, 0, 0])
+        for changed in (following[:1], [following[0], [3, 8, 1, 0]]):
+            self.assertEqual(self.ask(8, first+changed, [1, 2, 0, 0])[:3], [1, 0, 0])
+        self.assertEqual(self.ask(8, first+following+[[5, 5, 0, 1]], [1, 2, 0, 0]), [1, 0, 0])
+
+    def test_continuation_or_its_independent_veto(self):
+        body = [[2, 3, 1, 1, 5, 2], [2, 6, 1, 4, 5, 2]]
+        def outcome(prior, local=(), query=body):
+            history = [[domain, x, y, 0, 0, 0] for domain, rows in enumerate((prior, local)) for x, y in rows]
+            return self.ask(8, history+query, [2, 2, 2, 5])
+        for dx, dy in ((-1, 0), (1, 0), (4, 4), (0, 2)):
+            move = [(dx, dy)]
+            self.assertEqual(outcome(move*2), [1, 6, 2, 0, 0, 2+dx, 3+dy, 2, 5, 2+dx, 6+dy, 2, 5])
+            self.assertEqual(outcome(move, move), [10, 6, 2, 0, 0])
+            self.assertEqual(outcome(move, [(0, 0), *move, (-dx, -dy)]), [9, 6, 2, 0, 2, 1, 3])
+            self.assertEqual(outcome(move*2+[(0, 0)]), [3, 6, 2, 3, 0])
+            self.assertEqual(outcome(move, query=[body[0], [2, 6, 1, 4, 5, -1]]), [8, 6, 2, 0, 0])
+            self.assertEqual(outcome(move, query=[body[0], [2, 6, 1, 5, 5, 2]])[0], 6)
+        self.assertEqual(outcome([]), [2, 6, 2, 0, 0])
+        self.assertEqual(outcome([(0, 0)]), [4, 6, 2, 0, 0])
+
     def test_reject_malformed_evidence(self):
         settings = tomllib.loads(self.path.read_text())
         argv = [settings["executable"], "-l", ";".join(settings["package_roots"]), "-b", "-q", "-r",
                 "-A", "--quitonbreak", "--alwaystrace", str(ROOT / "gap/ActionCognition/bin/serve.g")]
         for question in ("1\n0 0 1 1 3", "2\n0 0 1 0 1 0 3 2 3 2 1 2\n0 0 0 15 2 0 0 0 15 1\n1 1 1 1 3 2 2 2 2",
-                         "4\n2 3 1 1 1 5"):
+                         "4\n2 3 1 1 1 5", "5\n1 3 2 0\n0 1 0 1 0 2 2",
+                         "6\n0 0 0 0\n1 0 1 0", "7\n0 0\n1 1 66 1 2 0 -1 -1 0 0 0",
+                         "8\n1 2 0 0\n1 2 3 4", "8\n2 1 2 2\n1 2 3 4 2 5"):
             result = subprocess.run(argv, input=f"22 9 0 0 0\n22 9 1 40 1\n{question}\n22 9 2 0 0\n",
                                     text=True, capture_output=True, timeout=60)
             self.assertNotEqual(result.returncode, 0)

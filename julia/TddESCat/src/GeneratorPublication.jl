@@ -2,38 +2,87 @@
 # A settled checkpoint, final save or startup by itself is not such an event.
 const GENERATOR_SETTLEMENT=Base.ScopedValues.ScopedValue{Union{Nothing,String}}(nothing)
 
-function revision_roots(materials,groups;excluded=())
-    candidates=NamedTuple[]
-    repeated=NamedTuple[]
-    pair=nothing
-    for m in materials
-        haskey(m,"receipt") && !haskey(m["receipt"],"role_cover") || continue
-        m["family"] in ("numeric_guard","count_decoder") || continue
-        reads=unique(String[m["event"];m["reads"]])
-        origins=unique([confirmation_group(groups,e) for e in reads])
-        nothing in origins && continue
-        refs=sort!(String[origins...])
-        isdisjoint(excluded,refs) || continue
-        rows=[Int[r["columns"]...] for r in m["proof"]["requirements"]]
-        2<=length(rows)<=64 && all(r->!isempty(r) && issorted(r) && allunique(r),rows) || continue
-        unique_rows=unique(rows)
-        copies=length(unique_rows)==1
-        copies && !isnothing(pair) && continue
-        copies || any(a->any(b->length(a)<length(b) && issubset(a,b),unique_rows),unique_rows) || continue
-        id=response_digest(m)
-        root=(;id,reads,groups=refs,owner=method_owner(m["family"],id),reader=cover_reader(),rows)
+function eligible_revision_material(m,groups,excluded)
+    haskey(m,"receipt") && !haskey(m["receipt"],"role_cover") || return nothing
+    m["family"] in ("numeric_guard","count_decoder") || return nothing
+    conditions=m["proof"]["requirements"]
+    2<=length(conditions)<=64 || return nothing
+    reads=unique(String[m["event"];m["reads"]])
+    origins=unique([confirmation_group(groups,e) for e in reads])
+    nothing in origins && return nothing
+    refs=sort!(String[origins...])
+    isdisjoint(excluded,refs) || return nothing
+    rows=[Int[r["columns"]...] for r in conditions]
+    all(r->!isempty(r) && first(r)>0 && issorted(r) && allunique(r),rows) || return nothing
+    (;material=m,reads,groups=refs,rows,distinct=unique(rows))
+end
+
+# Offline recovery can read sealed evidence without opening a service.
+# Online selection must go through the active worker.
+function recorded_revision_pair(items)
+    candidates=Int[]
+    repeated=Int[]
+    pair=Int[]
+    for (i,item) in pairs(items)
+        rows=item.distinct
+        copies=length(rows)==1
+        copies && !isempty(pair) && continue
+        copies || any(a->any(b->length(a)<length(b) && issubset(a,b),rows),rows) || continue
         pool=copies ? repeated : candidates
         for prior in pool
-            isdisjoint(prior.groups,refs) || continue
-            !copies && return [prior,root]
-            pair=[prior,root]
+            isdisjoint(items[prior].groups,item.groups) || continue
+            copies || return [prior,i]
+            pair=[prior,i]
             break
         end
-        any(r->r.groups==refs,pool) || push!(pool,root)
+        any(j->items[j].groups==item.groups,pool) || push!(pool,i)
     end
-    isnothing(pair) || return pair
-    isempty(candidates) && !isempty(repeated) && return [first(repeated)]
-    return isempty(candidates) ? NamedTuple[] : [first(candidates)]
+    !isempty(pair) && return pair
+    pool=isempty(candidates) ? repeated : candidates
+    isempty(pool) ? Int[] : [first(pool)]
+end
+
+function native_revision_pair(worker,items)
+    isempty(items) && return Int[]
+    # Group numbers are local to a single comparison. No evidence or
+    # permission is inherited from another root with an equal row table.
+    groups=Dict{String,Int}()
+    input=IOBuffer()
+    println(input,"52 ",length(items))
+    for item in items
+        ids=[get!(groups,group,length(groups)+1) for group in item.groups]
+        println(input,length(ids),' ',length(item.distinct))
+        println(input,join(ids,' '))
+        for row in item.distinct
+            println(input,length(row))
+            println(input,join(row,' '))
+        end
+    end
+    result=NativeActionCategory.exchange(worker,input,"revision_roots")
+    length(result)<=2 && issorted(result) && allunique(result) && all(i->i in eachindex(items),result) &&
+        (length(result)<2 || isdisjoint(items[result[1]].groups,items[result[2]].groups)) ||
+        error("Unbound revision pair")
+    result
+end
+
+function revision_roots(materials,groups;excluded=())
+    items=NamedTuple[]
+    for m in materials
+        item=eligible_revision_material(m,groups,excluded)
+        isnothing(item) || push!(items,item)
+    end
+    isempty(items) && return NamedTuple[]
+    worker=NativeActionCategory.CHANNEL[]
+    isnothing(worker) && !isnothing(LIVE_AUTHORITY[]) && error("Missing revision worker")
+    selected=isnothing(worker) ? recorded_revision_pair(items) : native_revision_pair(worker,items)
+    roots=NamedTuple[]
+    for i in selected
+        item=items[i]
+        id=response_digest(item.material)
+        owner=method_owner(item.material["family"],id)
+        push!(roots,(;id,item.reads,item.groups,owner,reader=cover_reader(),item.rows))
+    end
+    roots
 end
 
 function revision_materials(sources,interventions)
@@ -176,7 +225,7 @@ function stage_cover_revisions(load,ledger,head,event,groups,invalid;guard_memo=
     return (;next,results)
 end
 
-function generator_transaction(store,event,phase,previous,owners,progress)
+Base.@nospecializeinfer function generator_transaction(store,event,phase,previous,@nospecialize(owners),progress)
     (isnothing(previous) || !haskey(owners,:run) || phase!="settled" || isnothing(GENERATOR_SETTLEMENT[]) ||
         GENERATOR_SETTLEMENT[]!=event["event_id"] || event["action"]["id"]==0 ||
         isnothing(progress) || !isempty(progress.open)) && return nothing

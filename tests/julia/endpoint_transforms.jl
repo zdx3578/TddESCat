@@ -1,6 +1,19 @@
 using Test, TddESCat
 const T = TddESCat
 
+@testset "点击程序按画面共享前缀并完整保留格点和有向偏移" begin
+    for n in (1,2,4,8)
+        image=repeat(UInt8[0 0 1; 0 2 1; 2 2 1];inner=(n,n))
+        groups=T.public_components(image)
+        cache=IdDict{T.MotionShape,NamedTuple}()
+        for group in groups, (x,y,_) in group
+            @test T.transition_binding(T.click_action((x,y)),groups,cache)==
+                T.transition_binding(T.click_action((x,y)),groups)
+        end
+        @test length(cache)==length(groups)
+    end
+end
+
 function screen(frame,action;level=0,state="NOT_FINISHED")
     T.PublicObservation("public","session",[frame],state,level,4,action,[3,6],nothing)
 end
