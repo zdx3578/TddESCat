@@ -450,14 +450,23 @@ function update_joint_condition(current, rule, trial, trials, limits;knowledge=n
         frame_components)
 end
 
-function active_id(model::ActiveMechanism)
+mechanism_numeric(model)=[numeric_meaning(m.numeric) for m in model.rule.effects if !isnothing(m.numeric)]
+
+active_id(model::ActiveMechanism)=mechanism_version(model,nothing)
+
+# A revision needs the ordered numeric alternatives both for its identity and
+# for its semantic evidence. Ordinary version checks still stream one effect.
+function mechanism_version(model::ActiveMechanism,numeric)
     fields = Any[model.rule.id,predicate_record.(model.condition.atoms),model.condition.feasible,model.condition.complete]
     isempty(model.condition.origins) || push!(fields,contrast_revisions(model.condition))
     isempty(model.meter_scopes) || push!(fields,sort!(collect(model.meter_scopes);by=repr))
+    index=0
     for effect in model.rule.effects
         if !isnothing(effect.numeric)
             frontier = effect.numeric
-            push!(fields,(frontier.order,numeric_meaning(frontier),
+            index+=1
+            terms=isnothing(numeric) ? numeric_meaning(frontier) : numeric[index]
+            push!(fields,(frontier.order,terms,
                 [let r=frontier.rows[e];semantic_hash([r.before,r.after,r.state,r.capacity,string(r.phase),r.reads]) end for e in frontier.order]))
         end
     end
@@ -469,8 +478,8 @@ predicate_meaning(p::CompetingGuards) = (;kind="competing_guards",
     alternatives=[predicate_meaning.(branch) for branch in p.alternatives])
 predicate_meaning(p::MotionPredicate) = predicate_record(p)
 
-function mechanism_meaning(model)
-    return (;effect=mechanism_key(model.rule),numeric=[numeric_meaning(m.numeric) for m in model.rule.effects if !isnothing(m.numeric)],
+function mechanism_meaning(model,numeric=mechanism_numeric(model))
+    return (;effect=mechanism_key(model.rule),numeric,
         conditions=predicate_meaning.(model.condition.atoms),
         feasible=model.condition.feasible,measurement_scopes=sort!(collect(model.meter_scopes);by=repr))
 end
@@ -1985,6 +1994,7 @@ function advance_output_constructions!(knowledge,work,directory,limits;query_wor
     library=suggestions ? current_learning_library(directory) : nothing
     suggestions && stage_join_attribute_suggestions!(knowledge,library)
     checked=Set{String}()
+    prediction_batch=IdDict{Any,Any}()
     for slice in 1:work
         isempty(bank.queue) && break
         key=slice==1 ? window_construction_slice(bank,diagnosis,feedback) : popfirst!(bank.queue)
@@ -2019,7 +2029,7 @@ function advance_output_constructions!(knowledge,work,directory,limits;query_wor
             f=task.front
             seed=f.seed_next
             queued=!isempty(task.seeds) && seed
-            candidate=queued ? take_output_seed!(task) : nothing
+            candidate=queued ? take_output_seed!(task,prediction_batch) : nothing
             f.seed_next=!seed
             queued ? candidate : next_construction_image!(f)
         end

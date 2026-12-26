@@ -469,15 +469,18 @@ end
 function mechanism_revisions!(syntax,pairs_to_check,checks,event_id,new_scene)
     revisions=Any[]
     readers=Dict{String,Vector{Vector{Any}}}()
+    conditions=Dict{String,RevisionConditionBytes}()
     for (prior,model) in pairs_to_check
         (isnothing(prior) || prior===model) && continue
-        parent=active_id(prior)
-        replacement=active_id(model)
+        prior_numeric=mechanism_numeric(prior)
+        next_numeric=mechanism_numeric(model)
+        parent=mechanism_version(prior,prior_numeric)
+        replacement=mechanism_version(model,next_numeric)
         parent==replacement && continue
         rejected=Any[]
         push!(get!(Vector{Vector{Any}},readers,parent),rejected)
-        prior_evidence=revision_evidence!(syntax,mechanism_meaning(prior))
-        next_evidence=revision_evidence!(syntax,mechanism_meaning(model))
+        prior_evidence=revision_evidence!(syntax,mechanism_meaning(prior,prior_numeric),conditions)
+        next_evidence=revision_evidence!(syntax,mechanism_meaning(model,next_numeric),conditions)
         push!(revisions,Dict("withdrawn"=>parent,"replacement"=>replacement,
             "parent_meaning"=>prior_evidence.meaning,"replacement_meaning"=>next_evidence.meaning,
             "parent_semantics"=>prior_evidence.digest,"replacement_semantics"=>next_evidence.digest,
@@ -487,6 +490,8 @@ function mechanism_revisions!(syntax,pairs_to_check,checks,event_id,new_scene)
             "outstanding"=>[model.condition.unresolved; model.condition.excluded; model.unknown]))
     end
     isempty(readers) && return revisions
+    count_work!("revision_condition_encodings",length(conditions))
+    count_work!("revision_condition_reuses",2length(revisions)-length(conditions))
     for q in checks
         dispatch_revision_refutation!(readers,q,event_id)
     end

@@ -1,0 +1,119 @@
+module V22RevisionConditions
+using Test,TddESCat
+const T=TddESCat
+
+@testset "修订中的公共条件只复用规范字节" begin
+    syntax=T.RevisionSyntax()
+    cache=Dict{String,T.RevisionConditionBytes}()
+    function evidence(item)
+        actual=T.revision_evidence!(syntax,item,cache)
+        @test actual.digest==T.semantic_hash(T.JSON.parse(T.JSON.json(item)))
+        @test actual.meaning.conditions===item.conditions
+        actual
+    end
+    term=(code="3",ports=("a",),guard=(("v",1),))
+    conditions=Any[Dict("kind"=>"point","offsets"=>[(0,1),(1,0)]),
+                   (;kind=:history,actions=(3,4))]
+    item=(;numeric=[[term]],effect="one",feasible=true,conditions)
+    left=evidence(item)
+    right=evidence(merge(deepcopy(item),(effect="two",feasible=false)))
+    @test left.digest!=right.digest
+    @test left.meaning.conditions!==right.meaning.conditions
+    @test length(cache)==1
+    reverse!(conditions)
+    @test evidence(item).digest!=left.digest
+    @test length(cache)==2
+    reverse!(conditions)
+    reverse!(conditions[1]["offsets"])
+    @test evidence(item).digest!=left.digest
+    @test length(cache)==3
+    @test right.meaning.conditions[1]["offsets"]==[(0,1),(1,0)]
+    reverse!(conditions[1]["offsets"])
+    @test evidence(item).digest==left.digest
+    @test length(cache)==3
+end
+
+@testset "数值与非数值端口交错时版本和语义沿原端口顺序" begin
+    function counter(n)
+        effect=T.EffectModel(:count,T.ColorCell[(0,0,0x03)],nothing,[1,n],T.ColorCell[],false,
+            nothing,T.CountDomain(),[(before=1,after=n,event="training")])
+        T.advance_numeric!(effect.numeric,4)
+        effect
+    end
+    plain=T.EffectModel(:translation,T.ColorCell[(0,0,0x03)],nothing,[1,2],T.ColorCell[],false)
+    first,second=counter(2),counter(3)
+    guard=T.GuardSearch(T.MotionPredicate[T.RecentAction(1)],["training"],String[],String[],true,true,1)
+    for effects in ([plain],[first,plain,second],[plain,second,first,plain])
+        rule=T.JointMechanism("scoped",1,effects,["lib"],"training",T.Pixel[],T.Pixel[],UInt8[],nothing,nothing)
+        model=T.ActiveMechanism(rule,guard,String[],String[])
+        numeric=T.mechanism_numeric(model)
+        @test length(numeric)==count(e->!isnothing(e.numeric),effects)
+        @test T.mechanism_version(model,numeric)==T.active_id(model)
+        @test T.mechanism_meaning(model,numeric)==T.mechanism_meaning(model)
+        @test T.revision_evidence!(T.RevisionSyntax(),T.mechanism_meaning(model,numeric),
+                Dict{String,T.RevisionConditionBytes}()).digest==T.mechanism_digest(model)
+    end
+end
+
+@testset "修改目录或待用预测必须逐项重新核验" begin
+    @test !T.same_prediction_input(Any[true],Any[1])
+    @test !T.same_prediction_input(Dict{String,Any}("a"=>1),Dict{String,Any}("b"=>1))
+    family=:translation
+    language=T.output_construction_language(family,nothing)
+    base=T.compile_relation_effect(family)
+    T.merge_semantic_signature!(language.sig,base.signature)
+    registry,_=T.registry_from(language.sig,[])
+    root=T.decode_program(base.program,registry)
+    atom=only(root["args"])
+    term=T.Call(root["operator"],T.Call(atom["operator"],T.Parameter(0)))
+    entry=T.constructed_definition(term,["SceneBefore"],registry[root["operator"]]["output"],registry)
+    front=(signature=language.sig,library=[entry],output=language.output)
+    image=only(filter(x->hasproperty(x,:prediction_probe),T.output_construction_seeds(front,family)))
+    seed=T.pending_prediction(family,image)
+    mktempdir() do dir
+        trace=T.ExecutionTrace(T.RunStore(dir))
+        Base.ScopedValues.with(T.ACTIVE_EXECUTION=>trace) do
+            seed_batch=IdDict{Any,Any}()
+            predictions=IdDict{Any,Any}()
+            for _ in 1:2
+                seeds=T.initial_output_seeds(front,family;seed_batch)
+                queue=(;front,family,seeds)
+                T.take_output_seed!(queue,predictions)
+                @test T.take_output_seed!(queue,predictions)==image
+            end
+        end
+        @test trace.counters["initial_output_catalog_builds"]==1
+        @test trace.counters["initial_output_catalog_reuses"]==1
+        @test trace.counters["initial_output_predictions_deferred"]==2
+        @test trace.counters["prediction_registry_builds"]==1
+        @test trace.counters["prediction_registry_reuses"]==1
+    end
+    task=(;family,front,seeds=NamedTuple[seed,seed,seed])
+    batch=IdDict{Any,Any}()
+    first=T.take_output_seed!(task,batch)
+    @test first==image
+    frozen=only(values(batch))
+    @test frozen.source.signature!==front.signature && frozen.source.library!==front.library
+    empty!(first.signature["operators"])
+    empty!(first.library)
+    @test T.take_output_seed!(task,batch)==image
+    @test frozen===only(values(batch))
+    # A successful earlier use cannot hide an in-place change or a forged digest.
+    front.signature["schema_version"]=2
+    @test_throws ErrorException T.take_output_seed!(task,batch)
+    @test only(task.seeds)===seed
+    front.signature["schema_version"]=3
+    old=entry["stable_id"]
+    entry["stable_id"]="altered"
+    @test_throws ErrorException T.take_output_seed!(task,batch)
+    @test only(task.seeds)===seed
+    entry["stable_id"]=old
+    task.seeds[1]=merge(seed,(pending_prediction="wrong",))
+    @test_throws ErrorException T.take_output_seed!(task,batch)
+    @test only(task.seeds).pending_prediction=="wrong"
+    task.seeds[1]=seed
+    peer=deepcopy(task)
+    @test T.take_output_seed!(task,batch)==T.take_output_seed!(peer,batch)==image
+    @test length(batch)==2
+end
+end
