@@ -157,6 +157,37 @@ function scoped_sources(native)
     reduce([paid,negative,pending])
 end
 
+function fresh_reproof()
+    g=T.DependencyIndex()
+    register(id;paths=[],reads=[],proofs=[])=T.register_consumer!(g,id,(;kind=:trial,proof_paths=paths);
+        reads,proofs)
+    register("relabel";reads=["old"])
+    register("drop";reads=["old","second"])
+    for id in ("broken","self","valid","mandatory")
+        register(id;paths=[["old"]])
+    end
+    T.track_reads!(g,"pending",["drop"])
+    T.invalidate_dependents!(g,["broken","self","valid","mandatory","relabel","drop","missing"])
+    register("broken";paths=[["old"],["missing","extra"]])
+    register("self";paths=[["old"],["self"]])
+    register("relabel";proofs=["old"])
+    register("drop";reads=["old"])
+    @test g.owners["drop"].retired_inputs==["second"]
+    @test !haskey(g.readers,"second")
+    g=T.unpack_cognition(T.parse_json(T.JSON.json(T.pack_cognition(g))))
+    generation=g.generation
+    register("drop";reads=["old"])
+    @test g.generation==generation && g.owners["drop"].retired_inputs==["second"]
+    register("drop";reads=["old","second"])
+    register("valid";paths=[["old"],["fresh"]])
+    register("mandatory";paths=[["old"]],proofs=["new-input"])
+    @test g.invalid==Set(["broken","self","relabel","drop","missing","pending"])
+    register("drop";reads=["latest"])
+    @test "drop" ∉ g.invalid && "pending" in g.invalid
+    @test !hasproperty(g.owners["drop"],:retired_inputs)
+    g.invalid
+end
+
 function check_reads()
     # Use raw order to distinguish a stopped query from an eager read.
     graph=T.DependencyIndex()
@@ -188,6 +219,7 @@ end
     @test isnothing(N.CHANNEL[])
     frozen=map(trial,drops)
     recovered=registrations()
+    reproof=fresh_reproof()
     observed=qualification_changes(false)
     supported=scoped_sources(false)
     @test "claim" ∉ frozen[1].invalid && "command" ∉ frozen[2].invalid
@@ -199,6 +231,7 @@ end
         @test w.sequence>previous && live==frozen
         @test registrations()==recovered
         registration_sharing()
+        @test fresh_reproof()==reproof
         @test qualification_changes(true)==observed
         @test scoped_sources(true)==supported
         check_reads()

@@ -115,4 +115,43 @@ end
     f.arguments=copy(f.arguments)
     @test check!().incremental.new_slots>0
 end
+
+@testset "异型元组和共享知识主干跨次提交保留全部字段与互斥耗时" begin
+    mktempdir() do dir
+        T.with_knowledge_run(dir) do store
+            build=(;writer="shapes")
+            epoch=T.CognitiveEpoch()
+            event=Dict("event_id"=>"varied","sequence"=>1,"response_blob"=>"frozen")
+            T.atomic_json(T.store_path(store,"events","varied.json"),event)
+            knowledge=T.OnlineKnowledge()
+            relations=T.RelationAgenda()
+            relations.transitions.dependencies=knowledge.dependencies
+            records=Any[]
+            previous=nothing
+            parent=nothing
+            for next in ((),(:slot,1,true,"test",0x04),(-0.0,nothing,(;name="nested")))
+                push!(records,next)
+                state=(;knowledge,relations,records,latest=next,alias=records)
+                owners=(;run=(;state,ticket=nothing))
+                id=T.checkpoint_cognition!(store,event,owners,build;epoch)
+                saved=T.parse_json(String(T.read_blob(store,id)))
+                @test saved["knowledge_release"]["library"]==Dict()
+                @test saved["parent"]==parent
+                @test get(saved,"parent_timing",nothing)==previous
+                @test saved["changes"]["first_visits"]["alias"]["examined"]==0
+                previous=T.parse_json(T.JSON.json(T.parent_checkpoint_timing(epoch,id)))
+                stages=previous["stages_ns"]
+                @test all(haskey(stages,name) for name in ("acquire_and_validate_parent_ns",
+                    "source_and_progress_ns","prepare_checkpoint_owners_ns","walk_and_evidence_refs_ns",
+                    "manifest_fields_ns","knowledge_release_ns","window_diagnosis_ns","manifest_write_verify_ns"))
+                @test all(>=(0),values(stages)) && sum(values(stages))<=previous["total_before_publication_ns"]
+                restored=T.unpack_epoch_graph(store,saved["graph"])["run"].state
+                @test restored.knowledge.dependencies===restored.relations.transitions.dependencies
+                @test restored.records===restored.alias && isequal(restored.records,records)
+                @test restored.latest===next
+                parent=id
+            end
+        end
+    end
+end
 end

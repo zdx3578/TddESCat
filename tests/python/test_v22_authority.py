@@ -140,6 +140,11 @@ class Authority(unittest.TestCase):
 
         for closed, hit in product(range(2), repeat=2):
             self.assertEqual(self.ask(12, [1, closed, 0, 0, 0, 0, hit, 0, 0]), [12, 2 if closed or hit else 1, 0])
+        # A new label confined to a blocked path is not a new witness.
+        self.assertEqual(self.ask(12, [2, 1, 0, 1, 3, 0, 0, 1, 1]), [12, 2, 0])
+        self.assertEqual(self.ask(12, [2, 1, 0, 1, 3, 0, 0, 1, 0]), [12, -1, 0])
+        self.assertEqual(self.ask(12, [2, 1, 0, 1, 3, 0, 0, 0, 0])[0], 0)
+        self.assertEqual(self.ask(12, [2, 1, 0, 1, 2, 0, 0, 1, 1]), [12, 1, 0])
         # Flat legacy proof vectors may need a posting. Missing declared
         # reads and damaged alternatives must never be silently repaired.
         for posting, flat in product(range(2), repeat=2):
