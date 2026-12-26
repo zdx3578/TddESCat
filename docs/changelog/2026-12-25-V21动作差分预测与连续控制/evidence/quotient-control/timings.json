@@ -1,0 +1,51 @@
+{
+  "audit-02": {
+    "elapsed": "0:24.23",
+    "exit_code": 0,
+    "rss_kib": 143592,
+    "system_seconds": 0.24,
+    "user_seconds": 23.98
+  },
+  "dual-a2": {
+    "elapsed": "0:37.26",
+    "exit_code": 0,
+    "rss_kib": 181236,
+    "system_seconds": 1.25,
+    "user_seconds": 36.09
+  },
+  "dual-p2": {
+    "elapsed": "0:37.42",
+    "exit_code": 0,
+    "rss_kib": 181356,
+    "system_seconds": 1.26,
+    "user_seconds": 36.25
+  },
+  "freeze-01": {
+    "elapsed": "0:06.03",
+    "exit_code": 0,
+    "rss_kib": 142848,
+    "system_seconds": 0.31,
+    "user_seconds": 5.7
+  },
+  "sdk-01": {
+    "elapsed": "4:21.99",
+    "exit_code": 0,
+    "rss_kib": 148468,
+    "system_seconds": 8.06,
+    "user_seconds": 259.01
+  },
+  "suite-03": {
+    "elapsed": "0:01.97",
+    "exit_code": 0,
+    "rss_kib": 181064,
+    "system_seconds": 0.17,
+    "user_seconds": 1.79
+  },
+  "verify-02": {
+    "elapsed": "0:03.58",
+    "exit_code": 0,
+    "rss_kib": 121888,
+    "system_seconds": 0.27,
+    "user_seconds": 3.31
+  }
+}
