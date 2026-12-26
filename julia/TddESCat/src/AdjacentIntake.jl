@@ -1,7 +1,7 @@
 # Public trial history is the durable log. The local index is a derived view,
 # never checkpointed or shared across runs. A restart rebuilds it from the exact
 # predecessor chain, before any action/color/component training projection.
-const COMMON_ACTION_VERSION=52
+const COMMON_ACTION_VERSION=53
 include("TransferCatalog.jl")
 include("TransferEvaluation.jl")
 
@@ -192,11 +192,20 @@ function adjacent_commitment(memory,entry,action,proposal,source;control=nothing
     generated=AdjacentEffects.generated_forecast(memory.generated,memory,frame,command,common;
         equalize=NativeActionCategory.equalize)
     generated,registration=registered_commitment(memory.generated.ordered,frame,command,generated)
-    generated,transport=extend_transport(memory,entry,command,generated,archive)
+    extended,transport=extend_transport(memory,entry,command,generated,archive)
+    if !isnothing(transport) && !isnothing(registration) && registration.mode==:visible
+        d=AdjacentEffects.reference_domain(frame,registration,generated.trace.programs)
+        if any(e->d.unknown[e[2]+1,e[1]+1],transport.extra)
+            # A transferred factor must remain whole, with every target bound.
+            extended,transport=generated,nothing
+        end
+    end
+    generated=extended
     forecast=generated.prediction
     information,generation=process_commitment(memory,entry,command,generated)
     forecast,generation,holding=hold_commitment(memory,frame,command,entry.observation.available_actions,
                                                 forecast,generation)
+    registration=AdjacentEffects.bind_domain(frame,registration,generation.programs,forecast)
     combination=generation.combination
     route=proposal.route
     adopted=route.changed && route.proposal==command && source==:base
@@ -234,7 +243,7 @@ function adjacent_settlement(frozen,entry,resulting,pattern,boundary)
     motion=AdjacentEffects.settle_motion(get(frozen,:common,nothing),prior,frames)
     transport=transport_settlement(get(frozen,:transport,nothing),frames,boundary.history==:continuous)
     registration=AdjacentEffects.settle_reference(get(frozen,:registration,nothing),frames,
-        boundary.history==:continuous;prior,programs=frozen.generation.programs)
+        boundary.history==:continuous;prior,programs=frozen.generation.programs,forecast=frozen.forecast)
     control=CommonControl.settle(get(frozen,:control,nothing),concrete,frames)
     if boundary.history!=:continuous
         return (;status=String(boundary.history),counts,frozen.adopted,target_hit=nothing,evidence,motion,control,

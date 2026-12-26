@@ -8,7 +8,7 @@ import numpy as np
 
 from scripts.v21_ordered import net_edits
 from scripts.v21_reference_course import origin, recount
-from scripts.v21_viewport_audit import frozen_layer, original_domain, verify_settlement
+from scripts.v21_viewport_audit import endpoint_account, frozen_layer, original_domain, verify_settlement
 
 
 class ReferenceCourseTests(unittest.TestCase):
@@ -40,6 +40,16 @@ class ReferenceCourseTests(unittest.TestCase):
         self.assertEqual(output, net_edits(before, image(fixture["localnet"])))
         raw = list(map(bytes.fromhex, fixture["actual"]))
         verify_settlement(ticket, fixture["settled"], True, width, raw[-1], prior=before.tobytes(), frames=raw)
+        domain = dict(version=1, overlap=224, independent=0, rebound=0, unknown=96)
+        signed = dict(ticket, version=53, registration=dict(proof, domain=domain))
+        self.assertEqual(original_domain(signed, before, command, target, examples), output)
+        result = endpoint_account(before, signed, image(fixture["actual"][-1]))
+        self.assertEqual(result["unknown"], dict(cells=96, changes=96))
+        self.assertTrue(result["known"]["exact"])
+        self.assertFalse(result["whole"]["exact"])
+        settled = deepcopy(fixture["settled"])
+        settled["registration"]["domain"] = result
+        verify_settlement(signed, settled, True, width, raw[-1], prior=before.tobytes(), frames=raw)
         t = ticket["generation"]
         metric = recount(before, list(map(image, fixture["actual"])), t["programs"]["heading"],
                          frozen_layer(before, t), proof["course"])

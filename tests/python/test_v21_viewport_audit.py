@@ -7,12 +7,41 @@ import unittest
 import numpy as np
 
 from scripts.v21_ordered import net_edits
-from scripts.v21_viewport_audit import (audit_prefix, composed_runs, matching_runs, motion, original_domain,
+from scripts.v21_viewport_audit import (audit_prefix, composed_runs, endpoint_account, matching_runs, motion, original_domain,
                                         registered, strongest, transverse, verify_native, verify_settlement)
 from tests.bench.v21_viewport_compare import partition
 
 
 class TestRegistration(unittest.TestCase):
+    def test_unobserved_cells_never_count_as_stable_or_as_hits(self):
+        before = np.zeros((5, 4), dtype=np.uint8)
+        task = dict(heading=dict(origin=[0, 1], step=[1, 0], output=[[0, 0, 4]]),
+                    sweeps=[dict(axis=[0, 0, 1, 0, 4, 1, 2])])
+        domain = dict(version=1, overlap=12, independent=5, rebound=0, unknown=3)
+        proof = dict(mode="visible", shift=[0, 2], source=None, changes=[], domain=domain)
+        t = dict(version=53, registration=proof, generation=dict(programs=task),
+                 forecast=dict(edits=[[0, 1, 1, 0, 4]]))
+        after = before.copy()
+        after[1, 1:3] = [4, 5]
+        result = endpoint_account(before, t, after)
+        self.assertEqual(result["unknown"], dict(cells=3, changes=1))
+        self.assertTrue(result["known"]["exact"])
+        self.assertEqual(result["known"]["hits"], 1)
+        self.assertEqual(result["independent"]["cells"], 5)
+        self.assertFalse(result["whole"]["exact"])
+        settled = dict(registration=dict(status="settled", original=0, revised=0, unresolved=0, domain=result))
+        verify_settlement(t, settled, True, 4, after.tobytes(), prior=before.tobytes())
+        result["unknown"]["changes"] = True
+        with self.assertRaises(ValueError):
+            verify_settlement(t, settled, True, 4, after.tobytes(), prior=before.tobytes())
+        t["forecast"]["edits"].append([0, 2, 1, 0, 5])
+        with self.assertRaises(ValueError):
+            endpoint_account(before, t, after)
+        t["forecast"]["edits"].pop()
+        domain["unknown"] = 0
+        with self.assertRaises(ValueError):
+            endpoint_account(before, t, after)
+
     def test_crop_every_direction(self):
         x = np.arange(60, dtype=np.uint8).reshape(10, 6)
         for dx, dy in ((1, 0), (-2, 0), (0, -1), (0, 3)):
@@ -87,6 +116,15 @@ class TestRegistration(unittest.TestCase):
         slot = ("scope", 0, w, before.tobytes(), (), cmd)
         history = {"src": ((*slot[:3], source.tobytes(), (), cmd), [x.tobytes() for x in frames])}
         audit_prefix(t, history, slot, before.tobytes(), w, cmd)
+        view = dict(t["registration"], course=None,
+                    domain=dict(version=1, overlap=81, rebound=18, unknown=0, independent=0))
+        signed = dict(t, registration=view, version=53)
+        audit_prefix(signed, history, slot, before.tobytes(), w, cmd)
+        result = endpoint_account(before, signed, frames[-1])
+        self.assertTrue(result["rebound"]["exact"])
+        self.assertEqual(result["whole"], result["known"])
+        with self.assertRaises(ValueError):
+            audit_prefix(signed, {}, slot, before.tobytes(), w, cmd)
         verify_settlement(t, fixture["settled"], True, w, frames[-1].tobytes())
         verify_settlement(t, {"registration": {"status": "boundary"}}, False, w, None)
         with self.assertRaises(ValueError):

@@ -48,6 +48,8 @@ function visible_evidence(r)
       entered=length(r.entered),lost=length(r.lost),classes=maximum(r.classes;init=0),r.blocks)
 end
 
+include("ReferenceDomains.jl")
+
 function reference_layer(prior,localnet,pose,mask,shift,diagram)
     cleaned=copy(prior)
     for (x,y,c) in pose.form
@@ -69,7 +71,11 @@ function reference_layer(prior,localnet,pose,mask,shift,diagram)
     for (u,v) in r.common
         independent[v] || (image[v]=cleaned[u])
     end
-    # A partial prediction never invents unseen newly entering values.
+    # Vacating an old object address cannot reveal the content of an
+    # incoming scene. Leave it outside the write set, including cleanup.
+    for v in r.entered
+        independent[v] || (image[v]=prior[v])
+    end
     (;image,shift,run=nothing,source=nothing,visibility=[visible_evidence(r)],windows=Vector{Edit}[])
 end
 
@@ -175,13 +181,16 @@ function reference_candidate(bank,prior,command,generated,diagram)
     merge(generated,(;prediction=revised,trace)),proof
 end
 
-function settle_reference(proof,frames,continuous;prior=nothing,programs=nothing)
+function settle_reference(proof,frames,continuous;prior=nothing,programs=nothing,forecast=nothing)
     isnothing(proof) && return nothing
     continuous || return (;status=:boundary)
     image=last(frames)
     revised=count(e->image[e[2]+1,e[1]+1]==e[4],proof.changes)
     original=count(e->image[e[2]+1,e[1]+1]==e[3],proof.changes)
     result=(;status=:settled,original,revised,unresolved=length(proof.changes)-original-revised)
+    if hasproperty(proof,:domain)
+        result=merge(result,(;domain=score_domain(prior,image,proof,programs,forecast)))
+    end
     isnothing(get(proof,:course,nothing)) && return result
     merge(result,(;course=settle_course(proof.course,prior,programs,frames)))
 end
