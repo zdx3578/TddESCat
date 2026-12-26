@@ -29,10 +29,12 @@ mutable struct Session
     archived::Vector{String}
     levels::History
     table::Vector{Row}
-    cached::Dict{Command,Vector{NamedTuple}}
+    cached::Dict{Command,NamedTuple}
+    witnesses::Dict{Tuple{Command,Role,NTuple{4,Int}},Vector{Int}}
+    earlier::Dict{NTuple{4,Int},Vector{Int}}
 end
 
-Session(p)=Session(p,"",History(),String[],String[],History(),Row[],Dict())
+Session(p)=Session(p,"",History(),String[],String[],History(),Row[],Dict(),Dict(),Dict())
 
 function with_prior(f,config,session,frozen)
     prior=configured(config,frozen)
@@ -79,6 +81,10 @@ function refresh!(state,earlier,current,before)
         for r in earlier
             advance!(state.levels,r.original,r.result,r.before,r.event,r.command)
         end
+        empty!(state.earlier)
+        for (i,a) in pairs(state.levels.atoms)
+            push!(get!(Vector{Int},state.earlier,a.row[1:4]),i)
+        end
         state.archived=old
         state.table=fit(Row[a.row for a in state.levels.atoms]).table
     end
@@ -96,10 +102,17 @@ function refresh!(state,earlier,current,before)
         any(i->state.events[i]!=segment[i].event,eachindex(state.events))
         state.current=History()
         empty!(state.events)
+        empty!(state.witnesses)
     end
     for i in length(state.events)+1:length(segment)
         r=segment[i]
+        offset=length(state.current.atoms)
         advance!(state.current,r.original,r.result,r.before,r.event,r.command)
+        for j in offset+1:length(state.current.atoms)
+            a=state.current.atoms[j]
+            role=(a.u,a.v,[p.-first(a.members) for p in a.members])
+            push!(get!(Vector{Int},state.witnesses,(a.command,role,a.row[1:4])),j)
+        end
         push!(state.events,r.event)
     end
     empty!(state.cached)
@@ -116,72 +129,144 @@ function prepare!(memory,knowledge,entry)
     refresh!(state,earlier,memory.generated.sweeps.history,entry.event["event_id"])
 end
 
-function rebind(state,member,witness,frame,table)
-    raw=bind(member,witness,frame;table)
-    # Negative evidence is local to this command, role, enabled landings
-    # and target context. Other roles and all source facts remain untouched.
-    blockers=String[]
-    if raw.status==1
-        for a in state.current.atoms
-            a.command==witness.command && a.row[1:4]==raw.key && a.row[5]!=raw.value &&
-                a.u==member.u && a.v==member.v &&
-                [p.-first(a.members) for p in a.members]==member.role[3] || continue
-            push!(blockers,a.event)
+# The original event ids stay with the caller. The service receives the
+# exact empirical fibre, and returns indices of all withdrawals in it.
+function rebind(state,member,witness,frame)
+    command=witness.command
+    # Every native binding already evaluates the empty-source control.
+    # Reuse its answer without sending the member graph a second time.
+    game_table=state.prior.table
+    level_table=state.table
+    blank(raw)=merge(raw,(;status=raw.blank,value=0,changes=Edit[]))
+    if isempty(game_table)
+        b=bind(member,witness,frame;table=level_table)
+        a=blank(b)
+    else
+        a=bind(member,witness,frame;table=game_table)
+        b=isempty(level_table) ? blank(a) : level_table==game_table ? a :
+            bind(member,witness,frame;table=level_table)
+    end
+    a.key==b.key || error("Different input under a prior ablation")
+    support=get(state.witnesses,(command,member.role,a.key),())
+    rows=NTuple{7,Int}[(a.key...,0,first(member.members)...)]
+    for slot in support
+        r=state.current.atoms[slot]
+        push!(rows,(r.row...,first(r.members)...))
+    end
+    reply=ask(5,rows;head=(a.status,a.value,b.status,b.value))
+    s1,s2,mask,choice,tested,n1,n2=reply[1:7]
+    length(reply)==7+n1+n2 && mask in 0:3 && choice in -1:2 && tested in 0:1 ||
+        error("Incomplete transfer decision")
+    function outcome(raw,status,block)
+        blockers=String[state.current.atoms[support[i]].event for i in block]
+        if status==9
+            !isempty(blockers) && raw.status==1 || error("Missing local obstruction")
+            return merge(raw,(;status,value=0,changes=Edit[],blockers))
         end
+        status==raw.status && isempty(blockers) || error("Changed transfer claim")
+        (;raw...,blockers)
     end
-    if !isempty(blockers)
-        raw=bind(member,witness,frame;table,live=false)
-        raw.status==9 && isempty(raw.changes) || error("Target veto lost")
-    end
-    (;raw...,blockers)
+    game=outcome(a,s1,@view reply[8:7+n1])
+    level=outcome(b,s2,@view reply[8+n1:end])
+    providers=String[("game","level")[i] for i in 1:2 if !iszero(mask & (1<<(i-1)))]
+    changes=choice>0 ? (game,level)[choice].changes : Edit[]
+    (;game,level,providers,changes,choice,tested)
 end
 
 function questions(state,frame,command)
     get!(state.cached,command) do
         trials=NamedTuple[]
+        tags=NTuple{2,Int}[]
         for member in state.current.recent
             witness=get(state.current.local_roles,(command,member.role),nothing)
             isnothing(witness) && continue
-            game=rebind(state,member,witness,frame,state.prior.table)
-            level=rebind(state,member,witness,frame,state.table)
-            game.key==level.key || error("Different input under a prior ablation")
-            providers=String[]
-            game.status==1 && push!(providers,"game")
-            level.status==1 && push!(providers,"level")
-            dispute=length(providers)==2 && game.changes!=level.changes
-            changes=isempty(providers) || dispute ? Edit[] : game.status==1 ? game.changes : level.changes
+            (;game,level,providers,changes,choice,tested)=rebind(state,member,witness,frame)
             reads=String[member.before,member.event,witness.before,witness.event]
             union!(reads,game.blockers,level.blockers)
-            for a in state.levels.atoms
-                a.row[1:4]==level.key || continue
+            for slot in get(state.earlier,level.key,())
+                a=state.levels.atoms[slot]
                 append!(reads,(a.start,a.before,a.event,a.origin,a.witness))
             end
             push!(trials,(;start=member.before,origin=witness.before,witness=witness.event,
-                member.u,member.v,member.members,game,level,providers,dispute,changes,
+                member.u,member.v,member.members,game,level,providers,dispute=choice<0,changes,
                 reads=sort!(unique!(reads))))
+            push!(tags,(choice,tested))
         end
-        trials
+        (;trials,tags)
     end
 end
 
-# A prior can suggest a previously untested binding only inside the base
-# solver's own unlocked tie. No change to eligibility or service ownership.
+# Ask before expansion. A protected route needs no candidate questions.
+# A second native decision names the exact cited candidates and the slot.
 function propose(frame,route,coverage)
     state=ACTIVE[]
-    (isnothing(state) || !isnothing(coverage) || route.changed || !isempty(route.target) ||
-        length(route.commands)<2 || any(s->!iszero(first(s)),route.scores)) && return nothing
-    plans=NamedTuple[]
-    for (i,command) in pairs(route.commands)
-        for t in questions(state,frame,command)
-            isempty(t.changes) && continue
-            tested=any(a->a.command==command && a.row[1:4]==t.game.key &&
-                a.u==t.u && a.v==t.v && a.members==t.members,state.current.atoms)
-            tested || push!(plans,(;index=i,t.witness,t.members,t.providers,t.changes))
+    (isnothing(state) || isempty(state.current.recent) || isempty(route.commands)) && return nothing
+    header=(Int(!isnothing(coverage)),Int(route.changed),length(route.target))
+    rows=NTuple{4,Int}[(i,first(s),0,0) for (i,s) in pairs(route.scores)]
+    domain=ask(6,rows;head=(header...,0))
+    isempty(domain) && return nothing
+    empty!(rows)
+    refs=Tuple{Int,Int}[]
+    for i in domain
+        command=route.commands[i]
+        (;trials,tags)=questions(state,frame,command)
+        score=first(route.scores[i])
+        if isempty(trials)
+            push!(rows,(i,score,0,0))
+            push!(refs,(i,0))
+        else
+            for j in eachindex(trials)
+                push!(rows,(i,score,tags[j]...))
+                push!(refs,(i,j))
+            end
         end
     end
-    isempty(plans) && return nothing
-    index=first(plans).index
+    reply=ask(6,rows;head=(header...,1))
+    isempty(reply) && return nothing
+    index=first(reply)
+    plans=NamedTuple[]
+    for r in @view reply[2:end]
+        i,j=refs[r]
+        t=state.cached[route.commands[i]].trials[j]
+        push!(plans,(;index=i,t.witness,t.members,t.providers,t.changes))
+    end
+    first(plans).index==index || error("Unlinked transfer proposal")
     (;version=1,index,proposal=route.commands[index],plans)
+end
+
+const FILTERS=(:disputed_prior,:unbound,:expected_hold,:protected,:conflicting,:unseen,:bound,:overlap)
+
+function resolve(trials,original,base,generated,registration,frame)
+    items=NamedTuple[]
+    reads=String[]
+    isempty(trials) && return (;items,reads,reasons=Symbol[],extra=Edit[])
+    held=T.protected_response_sites(generated)
+    removed=Set(e[2:3] for e in generated.trace.removed)
+    visible=!isnothing(registration) && registration.mode==:visible
+    mask=visible ? AdjacentEffects.reference_domain(frame,registration,generated.trace.programs).unknown : nothing
+    prior=Dict(e[1:2]=>e[3:4] for e in base)
+    rows=NTuple{11,Int}[]
+    for (slot,t) in pairs(trials)
+        union!(reads,t.reads)
+        if isempty(t.changes)
+            push!(rows,(slot,-Int(t.dispute),0,0,0,0,0,0,0,0,0))
+        else
+            for e in t.changes
+                location=e[1:2]
+                blind=visible && mask[e[2]+1,e[1]+1]
+                push!(rows,(slot,1,e...,get(prior,location,(-1,-1))...,
+                    Int(location in held),Int(location in removed),Int(blind)))
+            end
+        end
+    end
+    verdict=ask(7,rows;head=(Int(original.expects_empty),Int(!isnothing(generated.trace.programs.exterior))))
+    n=length(trials)
+    reasons=Symbol[FILTERS[i] for i in view(verdict,1:n)]
+    for (slot,t) in pairs(trials)
+        reasons[slot]===:bound && push!(items,(;slot,t.providers,t.changes))
+    end
+    extra=sort!(Edit[rows[i][3:6] for i in view(verdict,n+1:length(verdict))])
+    (;items,reads,reasons,extra)
 end
 
 function compose(memory,entry,command,generated,registration,baseline)
@@ -189,53 +274,10 @@ function compose(memory,entry,command,generated,registration,baseline)
     state.before==entry.event["event_id"] && command[1] in entry.observation.available_actions ||
         error("Transfer requires an unchanged legal prefix")
     frame=last(entry.observation.frames)
-    trials=questions(state,frame,command)
+    trials=questions(state,frame,command).trials
     original=baseline.forecast
     base=Set(Edit[Base.tail(e) for e in original.edits if e[1]==0])
-    occupied=Set(e[1:2] for e in base)
-    held=T.protected_response_sites(generated)
-    removed=Set(e[2:3] for e in generated.trace.removed)
-    visible=!isnothing(registration) && registration.mode==:visible
-    mask=visible ? AdjacentEffects.reference_domain(frame,registration,generated.trace.programs).unknown : nothing
-    eligible=Int[]
-    reasons=Symbol[]
-    proposals=Dict{Point,Int}()
-    disputed=Set{Point}()
-    reads=String[]
-    for (slot,t) in pairs(trials)
-        union!(reads,t.reads)
-        reason=if t.dispute
-            :disputed_prior
-        elseif isempty(t.changes)
-            :unbound
-        elseif original.expects_empty
-            :expected_hold
-        elseif any(e->e[1:2] in held,t.changes)
-            :protected
-        elseif any(e->e ∉ base && (e[1:2] in removed || e[1:2] in occupied ||
-                !isnothing(generated.trace.programs.exterior)),t.changes)
-            :conflicting
-        elseif visible && any(e->mask[e[2]+1,e[1]+1],t.changes)
-            :unseen
-        else
-            push!(eligible,slot)
-            for (x,y,_,v) in t.changes
-                get!(proposals,(x,y),v)==v || push!(disputed,(x,y))
-            end
-            :bound
-        end
-        push!(reasons,reason)
-    end
-    items=NamedTuple[]
-    for slot in eligible
-        t=trials[slot]
-        if any(e->e[1:2] in disputed,t.changes)
-            reasons[slot]=:overlap
-        else
-            push!(items,(;slot,t.providers,t.changes))
-        end
-    end
-    extra=sort!(unique!(Edit[e for item in items for e in item.changes if e ∉ base]))
+    (;items,reads,reasons,extra)=resolve(trials,original,base,generated,registration,frame)
     library=state.prior.seal
     program=digest((library,state.archived,state.table))
     proof=(;version=2,library,program,before=state.before,command,arm=state.prior.contract["arm"],

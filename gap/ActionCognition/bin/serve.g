@@ -263,6 +263,18 @@ ACRequest := function(stream,op,n,state)
         elif m=4 then
             a:=ACRead(stream,6*n);
             return ACTransferRoles(List([1..n],i->a{[6*i-5..6*i]}));
+        elif m=5 then
+            parameters:=ACRead(stream,4);
+            a:=ACRead(stream,7*n);
+            return ACTransferAdmission(List([1..n],i->a{[7*i-6..7*i]}),parameters);
+        elif m=6 then
+            parameters:=ACRead(stream,4);
+            a:=ACRead(stream,4*n);
+            return ACTransferExplore(List([1..n],i->a{[4*i-3..4*i]}),parameters);
+        elif m=7 then
+            parameters:=ACRead(stream,2);
+            a:=ACRead(stream,11*n);
+            return ACTransferResolve(List([1..n],i->a{[11*i-10..11*i]}),parameters);
         fi;
     fi;
     Error("unknown action operation");
