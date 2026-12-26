@@ -62,6 +62,33 @@ using Test, TddESCat
     merge!(t,deepcopy(original))
     issued=stage(offered,2)
     @test epoch(issued).claims==[first_run.proposal.id]
+    id=first_run.proposal.id
+    adoption=T.parse_json(issued["adopt/"*id])
+    claim=T.parse_json(issued["claim/"*id])
+    validate()=T.lineage_permission(issued,T.original_lineage(),claim,records["w1"],records["w2"],
+        adoption["record"],adoption["claimed"],adoption["sequence"],id,adoption["definition"])
+    @test validate()
+    for name in (claim["record"],claim["claimed"],adoption["record"],adoption["claimed"],id)
+        push!(claim["reads"],name)
+        @test !validate()
+        pop!(claim["reads"])
+    end
+    for name in (adoption["record"],adoption["claimed"])
+        push!(t["target"]["reads"],name)
+        @test !validate()
+        @test isempty(epoch(stage(offered,2;save=false)).claims)
+        @test isempty(epoch(issued).claims)
+        pop!(t["target"]["reads"])
+    end
+    mutated=copy(issued)
+    mutated["adopt/alias"]=pop!(mutated,"adopt/"*id)
+    @test isempty(epoch(mutated).claims)
+    for (field,value) in (("claimed",claim["claimed"]),("sequence",true),("sequence",10))
+        changed=copy(adoption)
+        changed[field]=value
+        @test isempty(epoch(merge(issued,Dict("adopt/"*id=>T.JSON.json(changed)))).claims)
+    end
+    @test validate()
     # A serialized status cannot replace the independent trial on restart.
     t["arms"][2]["supplied"]=0
     @test isempty(epoch(issued).claims)
@@ -92,6 +119,12 @@ using Test, TddESCat
     restored=Dict{String,String}(wire(second))
     child=window(restored,5,NamedTuple[])
     @test child.active.claims==[first_run.proposal.id,inherited.proposal.id]
+    # The child cannot use a proposal drafted before its parent's adoption.
+    order=records["w3"]["source_sequence"]
+    records["w3"]["source_sequence"]=adoption["sequence"]-1
+    @test epoch(restored).claims==[first_run.proposal.id]
+    records["w3"]["source_sequence"]=order
+    @test epoch(restored).claims==child.active.claims
     @test child.found.audit.execution.generator==inherited.proposal.child
     @test child.found.result==first_run.found.result
     @test any(r->r.mode==:learned && length(r.minima)==1,child.found.audit.execution.calls)

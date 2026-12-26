@@ -1,7 +1,7 @@
 # One state per native session. Values identifying events, payloads and
 # qualifications are lossless positive integers on the wire; 0 is absent.
 # No command can become eligible due to a lost acknowledgement or restart.
-BindGlobal("ACTransactionWidths",[11,14,7,8,11,10,7,4,5,3,2,9,13,9,3,9,3,17,6,8,9,14,7,3,10,11,13,6,4,3]);
+BindGlobal("ACTransactionWidths",[11,14,7,8,11,10,7,4,5,3,2,9,13,9,3,9,3,17,6,8,9,14,7,3,10,11,13,6,4,3,5]);
 
 ACCommandShape := function(cmd)
     if cmd[1]=6 then return Minimum(cmd{[2,3]})>=0 and Maximum(cmd{[2,3]})<64; fi;
@@ -828,6 +828,27 @@ ACOriginRoute := function(rows)
     return [30,3,r[1]];
 end;
 
+# Source window, comparison, independent proof and adoption are separate
+# commitments. Bit i names the i-th protected identity in row three. The
+# trial can cite the earlier proposal, its record and its issue event, but
+# it cannot read its own record or the future adoption event.
+ACLineagePermission := function(rows)
+    local clock,versions,names,publication;
+    if Length(rows)<>4 then return [0,0,106]; fi;
+    clock:=rows[1]; versions:=rows[2]; names:=rows[3]; publication:=rows[4];
+    if Minimum(clock)<0 or Minimum(versions)<=0 or Minimum(names)<=0 or
+       Minimum(publication{[1..3]})<=0 or Minimum(publication{[4,5]})<0 or
+       Maximum(publication{[4,5]})>31 then return [0,0,107]; fi;
+    if clock[2]=0 or clock[1]>clock[2] or clock[2]>=clock[3] or
+       clock[3]>=clock[4] or clock[4]>=clock[5] or
+       versions[1]<>versions[2] or versions[1]<>versions[3] or
+       versions[4]<>versions[5] or versions[1]=versions[4] or
+       Length(Set(names))<>5 or not ForAll(publication{[1..3]},x->x=names[1]) or
+       publication[4]<>0 or QuoInt(publication[5],4) mod 2=1 or
+       QuoInt(publication[5],16) mod 2=1 then return [31,0]; fi;
+    return [31,1];
+end;
+
 ACTransaction := function(state,mode,rows)
     local t,r,k,i,bad,choice,rights,record;
     if IsEmpty(rows) or not mode in [1..Length(ACTransactionWidths)] or
@@ -856,6 +877,7 @@ ACTransaction := function(state,mode,rows)
     if mode=28 then return ACProducerDomain(rows); fi;
     if mode=29 then return ACGroundPrograms(rows); fi;
     if mode=30 then return ACOriginRoute(rows); fi;
+    if mode=31 then return ACLineagePermission(rows); fi;
     # Restart is only legal once in a fresh worker. The transport has
     # already validated all raw receipts against the public environment.
     if mode=1 then
