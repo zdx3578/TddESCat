@@ -1,0 +1,189 @@
+"""Native V22 regression and immutable-input comparisons, with per-command evidence."""
+from builtins import ExceptionGroup
+from concurrent.futures import ThreadPoolExecutor
+import json
+from pathlib import Path
+import re
+import subprocess
+import sys
+from time import time_ns
+
+from scripts.v21_capture_identity import file_digest, ROOT
+from scripts.v21_collect import save
+from tddesc_tools.resource_watch import watch_resources
+from tddesc_tools.run import julia_command, julia_environment
+
+PY = [sys.executable, "-B"]
+IMPORTS = 'import sys;sys.path[:0]=["python/src","scripts","."];'
+SYNTAX = """function check(path)
+    expr=Meta.parseall(read(path,String);filename=path)
+    ok(e)=!(e isa Expr) || (e.head ∉ (:error,:incomplete) && all(ok,e.args))
+    ok(expr) || error(path)
+end
+foreach(check,ARGS)
+println("syntax ",length(ARGS))"""
+PYTHON = """import json,unittest
+from pathlib import Path
+program=unittest.defaultTestLoader.discover("tests/python",pattern="test_v*.py")
+def flatten(tests):
+    for t in tests:
+        if isinstance(t,unittest.TestSuite):
+            yield from flatten(t)
+        else:
+            yield t
+names=[case.id() for case in flatten(program)]
+if not names or len(names)!=len(set(names)):
+    raise ValueError("Missing or repeated test")
+result=unittest.TextTestRunner(verbosity=2).run(program)
+skipped=dict((case.id(),reason) for case,reason in result.skipped)
+required=("test_v21_projection.","test_v21_control_sufficiency.","test_v21_quotient_live.",
+          "test_v21_quotient_control.","test_v22_kernel.","test_v22_operational.")
+groups={g:[s for s in names if s.startswith(g)] for g in required}
+Path(sys.argv[1]).write_text(json.dumps(dict(tests=names,skipped=skipped,required=groups),indent=2))
+sys.exit(not result.wasSuccessful() or any(not rows or set(rows)&skipped.keys() for rows in groups.values()))
+"""
+
+
+class Checks:
+    def __init__(self, context):
+        self.ctx = context
+        self.root = context.output
+        self.native = context.runtime
+        self.base = context.tests
+        self.gap = context.settings
+        self.julia = Path(self.native["julia"]["executable"])
+        self.jobs = context.jobs
+        self.results = {}
+
+    def run(self, name, argv, *, env=None, stdout=None):
+        log = self.root/(name+".log")
+        command = [str(x) for x in argv]
+        path = self.root/(name+".command.json")
+        if path.exists():
+            raise FileExistsError(path)
+        item = dict(command=command, start_ns=time_ns(), log=log.name)
+        save(path, item)
+        with log.open("xb") as stream:
+            out = stdout.open("xb") if stdout else stream
+            try:
+                with subprocess.Popen(command, cwd=ROOT, env=env, stdout=out, stderr=stream) as proc:
+                    with watch_resources(self.root, proc.pid, name):
+                        code = proc.wait()
+            finally:
+                if stdout:
+                    out.close()
+        item.update(end_ns=time_ns(), code=code, log_sha256=file_digest(log))
+        if stdout:
+            item.update(result=str(stdout.relative_to(self.root)), sha256=file_digest(stdout))
+        if name.startswith("julia-"):
+            lines = log.read_text(errors="replace").splitlines()
+            rows = [int(m[1]) for line in lines if (m := re.search(r"\|\s*(\d+)\s+\d+\s+[\dm.]+s\s*$", line))]
+            item.update(passed=sum(rows), sections=len(rows))
+        save(path, item)
+        self.results[name] = item
+        print(name, code, round((item["end_ns"]-item["start_ns"])/1e9, 2), flush=True)
+        if code:
+            raise RuntimeError(f"{name} failed in {log}")
+
+    def parallel(self, tasks):
+        with ThreadPoolExecutor(max_workers=self.jobs) as pool:
+            results = [pool.submit(f, *args) for f, *args in tasks]
+        errors = [r.exception() for r in results if r.exception()]
+        if errors:
+            raise ExceptionGroup("Failed independent checks", errors)
+
+    def jl(self, name, *args):
+        source = self.base["julia"]/(name+".jl")
+        argv = julia_command(ROOT, self.native, "-O0", str(source), *map(str, args))
+        self.run("julia-"+name, argv, env=julia_environment(self.native))
+
+    def bench(self, name, *args):
+        self.run(name, [*PY, self.base["bench"]/(name+".py"), *args],
+                 stdout=self.root/(name+".json"))
+
+    def protocol(self):
+        folder = self.root/"transport"
+        (folder/"grade").mkdir(parents=True)
+        agent = (ROOT/"config/bench_agent.toml").read_text()
+        (folder/"agent.toml").write_text(agent.replace('memory_enforcement = "cooperative"',
+                                                      'memory_enforcement = "native_process"'))
+        task = folder/"task.toml"
+        task.write_text('schema_version = 1\nkind = "real_public"\noutput_name = "protocol"\nagent_config = "agent.toml"\n')
+        code = IMPORTS+'import runpy;runpy.run_module("tests.protocol.test_faults",run_name="__main__")'
+        self.run("transport", [*PY, "-c", code, task, folder])
+        checked = [json.loads(s) for s in (folder/"grade/assertions.jsonl").read_text().splitlines()]
+        if ([r["id"] for r in checked] != [f"P{i:02}" for i in range(1, 9)]
+                or any(r["status"] != "PASS" or not r["evidence"] for r in checked)):
+            raise ValueError("Unverified crash or transport behavior")
+
+    def regression(self):
+        out = self.root
+        paths = sorted(str(p.relative_to(ROOT)) for directory in ("julia/TddESCat/src", "tests/bench",
+                                                                  "tests/julia", "scripts")
+                       for p in (ROOT/directory).rglob("*.jl"))
+        runtime = self.ctx.backend
+        gap = [runtime["executable"], "-l", ";".join(runtime["package_roots"]), "-b", "-q", "-r", "-A",
+               "--quitonbreak", "--alwaystrace", self.base["gap"]]
+        self.parallel([
+            (self.run, "syntax", [self.julia, "--startup-file=no", "-O0", "-e", SYNTAX, *paths]),
+            (self.run, "gap", gap),
+            (self.run, "unittest", [*PY, "-c", IMPORTS+PYTHON, out/"tests.json"]),
+            (self.bench, "v22_partition_audit", self.gap),
+            (self.bench, "v22_response_audit", self.gap, "--fixture", out/"observations.txt"),
+            (self.bench, "v22_role_audit", self.gap),
+            (self.jl, "v22_kernel"),
+        ])
+        if "finite actions checked 4369" not in (out/"gap.log").read_text():
+            raise ValueError("Missing direct finite-action checks")
+        suites = [
+            ("v21_native_projection",), ("v21_service_projection",), ("v21_recursive_quotient", self.gap),
+            ("v21_control_service",), ("v21_slot_routes",), ("v21_native_control",),
+            ("v21_native_goal_fibers",), ("v21_capability_selection",), ("v13_exact",),
+            ("v21_repeated_coverage",), ("v21_scoped_claims",), ("v21_membership_learning",),
+            ("v21_recovery_protocol",), ("v21_member_checkpoint",), ("v22_response_sources",),
+            ("v21_source_routes", out/"sources.json", out/"phases.json"),
+            ("v21_dispatch_inventory", out/"inventory.json"),
+            ("v22_response_incidence", self.gap, out/"observations.txt"),
+            ("v22_role_contrasts", self.gap), ("v22_operational_round", out/"round.json"),
+            ("v22_response_admission", out/"admission.json"),
+            ("v22_commitment", out/"commitment.json", out/"unsent"),
+        ]
+        self.parallel([(self.jl, *args) for args in suites] + [(self.protocol,)])
+        self.bench("v22_commitment_audit", out/"commitment.json", "--withdrawal", out/"unsent")
+        self.bench("v22_round_audit", out)
+        if json.loads((out/"admission.json").read_bytes()) != json.loads(
+                (ROOT/"tests/fixtures/v22_admission.json").read_bytes()):
+            raise ValueError("Stale admission fixture")
+        expected = {"v21_native_projection": 84, "v21_service_projection": 33, "v21_recursive_quotient": 60}
+        for suite, minimum in expected.items():
+            if self.results["julia-"+suite]["passed"] < minimum:
+                raise ValueError("Missing original tests in "+suite)
+        inventory = json.loads((out/"tests.json").read_bytes())
+        return dict(julia={k: v["passed"] for k, v in self.results.items() if k.startswith("julia-")},
+                    python=dict(discovered=len(inventory["tests"]), skipped=len(inventory["skipped"]),
+                                required=inventory["required"]), gap=4369)
+
+    def fixed(self, mode):
+        folder = self.root/mode
+        folder.mkdir()
+        self.run("historical-"+mode, [*PY, self.base["bench"]/"v22_role_prefix.py", self.julia, self.gap,
+                                       folder/"ledger.jsonl.gz", "--mode", mode], stdout=folder/"summary.json")
+
+    def composition(self):
+        spec = self.ctx.backend
+        profile = self.root/"spectator.toml"
+        profile.write_text("[runtime]\njulia = "+json.dumps(str(self.julia))+"\ngap = "+json.dumps(spec["executable"])
+                           +"\ngap_roots = "+json.dumps(spec["package_roots"])+"\nversions = "+json.dumps(
+                               [spec["versions"][k] for k in ("gap", "cap", "finsets_for_cap")])
+                           +"\n[live]\nsteps = 50\ngames = "+json.dumps(self.ctx.games)+"\n")
+        self.run("composition", [*PY, "-m", "tests.bench.v21_quotient_composition",
+                                  profile, self.base["archive"], self.root/"composition"])
+
+    def replay(self):
+        self.parallel([(self.fixed, "restricted"), (self.fixed, "dense"), (self.composition,),
+                       (self.bench, "v22_domain_prefix", self.root/"domain.jsonl.gz")])
+        self.bench("v22_role_equivalence", self.root/"dense", self.root/"restricted")
+        return dict(archive=file_digest(self.base["archive"]/"summary.json"),
+                    common=json.loads((self.root/"composition/summary.json").read_bytes())["counts"],
+                    prefix=json.loads((self.root/"v22_domain_prefix.json").read_bytes())["totals"],
+                    services=json.loads((self.root/"v22_role_equivalence.json").read_bytes()))

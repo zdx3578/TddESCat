@@ -53,8 +53,9 @@ else
             if !isempty(refs)
                 reference = first(refs)
                 probe = (rule=(training_event=reference,),
-                    condition=(support=String[],atoms=[TddESCat.HistorySuffix([1,2])]),
-                    counterexamples=String[])
+                    condition=TddESCat.GuardSearch([TddESCat.HistorySuffix([1,2])],
+                        String[],String[],String[],true,true,1),
+                    port_conditions=Dict(),counterexamples=String[])
                 expected = sort!(unique([last(refs);reference;last(refs,min(length(refs),2))]))
                 TddESCat.recovery_reads(rec,probe) == expected || error("History reads differ from replay")
             end

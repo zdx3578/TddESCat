@@ -6,9 +6,11 @@ function with_test_kernel(f,path)
     if haskey(settings,"runtime")
         spec=settings["runtime"]
         resolve(p)=abspath(dirname(path),p)
-        # The isolated V21 comparison archive records these loaded versions.
+        # Preserve exact archive versions. New fixed-trajectory comparisons
+        # must declare the concrete versions used by production.
+        versions=get(spec,"versions",["4.16.1","2026.12-25","2026.12-05"])
         return Effects.with_action_kernel(f,resolve(spec["gap"]),join(resolve.(spec["gap_roots"]),';'),
-            ["4.16.1","2026.12-25","2026.12-05"])
+            String[versions...])
     end
     names=("gap","cap","finsets_for_cap")
     versions=String[settings["versions"][k] for k in names]

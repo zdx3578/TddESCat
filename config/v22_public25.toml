@@ -1,0 +1,44 @@
+# 共同主路只读既有全量求解器配置。构建标识在每批启动和结束各自核验。
+schema_version = 22
+suite = "acceptance/arc_public25.toml"
+solver = "v21_common_public25.toml"
+pins = "official-public25-sources.json"
+kernel = "../gap/ActionCognition/bin/serve.g"
+solver_protocol = 56
+document = "097bad3ab6516f0cee4bb3cc8ab509a58c7ae09f"
+parents = ["e98006040e62721e7677aeb30ef73ca9a4b6b129", "e31dac9f1c48716ad1d2e7b7c3943f96cf30c4c4"]
+merge = "03fb0170ecc80bfaac98ac3400c2240564ae0936"
+experiment = "8f12c2d86aacb5a67349a289c4c30ee7b04d5e20"
+
+[versions]
+gap = "4.16.1"
+cap = "2026.12-24"
+finsets_for_cap = "2026.12-05"
+
+[search]
+context_radii = [1, 2, 4]
+allow_full_frame_context = true
+history_lengths = [0, 1, 2, 4]
+max_action_coordinates = 512
+
+[stages]
+public50 = 50
+public300 = 300
+diagnosis = 5
+bootstrap_seed = 220526
+bootstrap_replicates = 10000
+
+[tests]
+julia = "../tests/julia"
+python = "../tests/python"
+bench = "../tests/bench"
+protocol = "../tests/protocol"
+gap = "../gap/ActionCognition/tst/testall.g"
+archive = "../docs/changelog/2026-12-26-V21共同程序与参照系/多维偏序递归商算子实发/evidence/final"
+
+[resources]
+mode = "native_process"
+jobs = 25
+reserve_gib = 12
+per_game_gib = 9
+minimum_disk_gib = 10

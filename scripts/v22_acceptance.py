@@ -1,0 +1,189 @@
+"""V22 native acceptance. Each invocation creates a new, sealed evidence directory."""
+import argparse
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timezone
+import os
+from pathlib import Path
+import platform
+import re
+import shutil
+import subprocess
+import sys
+from time import time_ns
+import tomllib
+import traceback
+
+ROOT = Path(__file__).resolve().parents[1]
+if __name__ == "__main__":
+    sys.path[:0] = [str(ROOT/"python/src"), str(ROOT), str(ROOT/"scripts")]
+
+from scripts.v21_capture_identity import (COMMON_AGENT, COMMON_PROFILE, SUITE, action_category_identity,
+                                          capture_identity, file_digest, runtime_template, verifier_identity)
+from scripts.v21_collect import collect_one, plan, save
+from scripts.v21_public25 import batch
+from scripts.v22_regression import Checks
+from tddesc_tools.run import runtime_paths
+from tddesc_tools.toolchain import runtime_config
+from tests.bench.v21_quotient_live import verify_bundle
+
+PROFILE = ROOT/"config/v22_public25.toml"
+PUBLIC = ("public50", "public300")
+STAGES = ("regression", "replay", *PUBLIC)
+
+
+def require(ok, message):
+    if not ok:
+        raise ValueError(message)
+
+
+def read(path):
+    return tomllib.loads(path.read_text(encoding="utf-8"))
+
+
+def git(*args):
+    return subprocess.check_output(["git", *args], cwd=ROOT, text=True).strip()
+
+
+def resources():
+    memory = dict(line.split(":", 1) for line in Path("/proc/meminfo").read_text().splitlines())
+    return dict(available=int(memory["MemAvailable"].split()[0])*1024,
+                cores=len(os.sched_getaffinity(0)), load=list(os.getloadavg()))
+
+
+def capacity(policy, measured, requested, stage):
+    require(requested is None or type(requested) is int and requested > 0, "Invalid parallel job count")
+    cpu = max(1, measured["cores"]//(4 if stage in PUBLIC else 2))
+    per_job = policy["per_game_gib"] if stage in PUBLIC else 4
+    memory = (measured["available"]//(1 << 30) - policy["reserve_gib"])//per_job
+    require(memory >= 1, "Insufficient free memory for one native process tree")
+    return min(requested or policy["jobs"], policy["jobs"], cpu, memory)
+
+
+def validate(profile, source):
+    require(profile == PROFILE and source == read(PROFILE), "Use the checked-in profile from this build")
+    main = runtime_template(COMMON_PROFILE)
+    require(source["schema_version"] == 22 and (profile.parent/source["suite"]).resolve() == SUITE
+            and (profile.parent/source["solver"]).resolve() == main == COMMON_AGENT
+            and (profile.parent/source["pins"]).resolve() == ROOT/"config/official-public25-sources.json"
+            and (profile.parent/source["kernel"]).resolve() == ROOT/"gap/ActionCognition/bin/serve.g",
+            "Unidentified production path")
+    solver = read(main)
+    execution = solver["execution"]
+    search = solver["search"]
+    require(source["search"] == search and search["context_radii"] == [1, 2, 4]
+            and search["history_lengths"] == [0, 1, 2, 4] and search["max_action_coordinates"] >= 512
+            and search["allow_full_frame_context"] is True and solver["planning"]["autonomous"] is True
+            and solver["learning"]["background_search"] is True, "Reduced solver search")
+    require(execution["max_public_commands"] == "unlimited" and "max_ordinary_actions" not in execution
+            and execution["one_inflight_per_guid"] and execution["post_retry"] is False
+            and execution["memory_enforcement"] == source["resources"]["mode"] == "native_process",
+            "Wrong native dispatch contract")
+    require([source["stages"][k] for k in (*PUBLIC, "diagnosis")] == [50, 300, 5], "Wrong observation horizon")
+    protocol = (ROOT/"julia/TddESCat/src/AdjacentIntake.jl").read_text()
+    require(re.search(r"(?m)^const COMMON_ACTION_VERSION="+str(source["solver_protocol"])+"$", protocol),
+            "Driver protocol differs from the profile")
+    require(git("show", "-s", "--format=%P", source["merge"]).split() == source["parents"]
+            and git("merge-base", source["merge"], "HEAD") == source["merge"], "Unidentified integration ancestry")
+
+
+class Context:
+    def __init__(self, args):
+        self.stage = args.stage
+        self.profile = args.profile.resolve(strict=True)
+        self.config = read(self.profile)
+        validate(self.profile, self.config)
+        self.tests = {key: (self.profile.parent/path).resolve(strict=True)
+                      for key, path in self.config["tests"].items()}
+        self.runtime = runtime_paths(ROOT)
+        require(Path(sys.executable).samefile(self.runtime["python"]["executable"]), "Use the shared native Python")
+        self.settings = runtime_config(ROOT).with_name("action-category.toml")
+        self.backend = read(self.settings)
+        require(self.backend["versions"] == self.config["versions"], "Unpinned native packages")
+        self.games, default = plan()
+        home = self.settings.parent
+        self.bundle = (args.bundle or default).resolve()
+        if self.stage in PUBLIC:
+            verify_bundle(self.bundle, self.games)
+        self.start = resources()
+        self.jobs = capacity(self.config["resources"], self.start, args.jobs, self.stage)
+        default_output = home/"v22"/(datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S.%fZ")+"-"+self.stage)
+        self.output = (args.output or default_output).resolve()
+        require(not self.output.is_relative_to(ROOT) and not self.output.is_relative_to(self.bundle),
+                "Keep new evidence outside the source and bundle")
+        self.output.mkdir(parents=True, exist_ok=False)
+        self.start["free_disk"] = shutil.disk_usage(self.output).free
+        require(self.start["free_disk"] >= self.config["resources"]["minimum_disk_gib"] << 30, "Insufficient disk")
+        print(self.output, flush=True)
+
+    def identity(self, probe=False):
+        verifier = verifier_identity()
+        require(not verifier["dirty"], "Launch requires a clean checkout")
+        data = dict(stage=self.stage, verifier=verifier, source_tree=git("rev-parse", "HEAD^{tree}"),
+                    machine=platform.node(), uid=os.getuid(), build_root=str(ROOT), profile=file_digest(self.profile),
+                    config=self.config, runtime=file_digest(runtime_config(ROOT)),
+                    backend=action_category_identity(probe=probe),
+                    agent=file_digest(COMMON_AGENT), suite=file_digest(SUITE), games=self.games,
+                    tools={k: self.runtime[k]["version"] for k in ("python","julia","rustc","cargo")})
+        if self.stage in PUBLIC:
+            launch = capture_identity(self.bundle, self.games, profile=COMMON_PROFILE)
+            require(data["backend"] == launch["native_action_category"], "CAP changed between checks")
+            launch.update(profile=data["profile"], budget=self.config["stages"][self.stage],
+                          budget_source=str(self.profile.relative_to(ROOT))+"#stages."+self.stage)
+            data["launch"] = launch
+        return data
+
+
+def public(context, seal):
+    directory = context.output/"captures"
+    report = context.output/"checks"
+    directory.mkdir()
+    report.mkdir()
+    save(report/"manifest.json", dict(seal, workers=context.jobs))
+    save(directory/"collection-start.json", seal)
+
+    def run(game):
+        return collect_one(game, directory, report, context.bundle, seal=seal, agent=COMMON_AGENT)
+
+    with ThreadPoolExecutor(max_workers=context.jobs) as pool:
+        rows = list(pool.map(run, context.games))
+    save(report/"collection.json", rows)
+    closing = context.identity()["launch"]
+    save(directory/"collection-end.json", dict(ending=closing, rows=rows))
+    require(seal == closing, "Production build changed during collection")
+    passed = batch(directory, report/"batch")
+    if not passed:
+        raise ValueError("Not all selected attempts passed the original and independent checks")
+    return dict(summary="checks/batch/summary.json", games=len(rows), planned_actions=len(rows)*seal["budget"])
+
+
+def run(args):
+    context = Context(args)
+    output = context.output
+    receipt = dict(schema=22, stage=args.stage, started_ns=time_ns(), workers=context.jobs, start=context.start)
+    save(output/"status.json", receipt)
+    try:
+        identity = context.identity(probe=True)
+        save(output/"manifest.json", identity)
+        if args.stage in PUBLIC:
+            result = public(context, identity["launch"])
+        else:
+            result = getattr(Checks(context), args.stage)()
+        require(identity == context.identity(), "Build or verifier changed during execution")
+        receipt.update(complete=True, summary=result, manifest=file_digest(output/"manifest.json"))
+    except BaseException:
+        receipt.update(complete=False, error=traceback.format_exc())
+        raise
+    finally:
+        receipt.update(ended_ns=time_ns(), end=resources())
+        receipt["end"].update(free_disk=shutil.disk_usage(output).free)
+        save(output/"status.json", receipt)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--profile", type=Path, default=PROFILE)
+    parser.add_argument("--stage", required=True, choices=STAGES)
+    parser.add_argument("--bundle", type=Path)
+    parser.add_argument("--output", type=Path)
+    parser.add_argument("--jobs", type=int)
+    run(parser.parse_args())
