@@ -737,7 +737,7 @@ function discovery_window(interventions)
         for r in interventions]
 end
 
-function next_window_diagnosis(store,event,phase,progress,prior,parent,run,release)
+Base.@nospecializeinfer function next_window_diagnosis(store,event,phase,progress,prior,parent,@nospecialize(run),release)
     isnothing(progress) && return nothing
     version=get(run,:diagnosis_version,0)
     version in (1,2,3) || return nothing

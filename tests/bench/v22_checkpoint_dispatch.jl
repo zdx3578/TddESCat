@@ -7,14 +7,30 @@ const WRITER_SHA="eb45d7c36ec40ef49f26470029dbf8ccf774387c70d63e0fe4c30b87f8bab2
 
 function old_dispatch_writer()
     root=normpath(joinpath(@__DIR__,"../.."))
-    file=read(`git -C $root show $(WRITER_REF):julia/TddESCat/src/CognitiveStore.jl`,String)
-    bytes2hex(sha256(file))==WRITER_SHA || error("Incorrect reference source")
-    section(a,b)=file[first(findfirst(a,file)):prevind(file,first(findfirst(b,file)))]
+    function pinned(name,expected)
+        path="julia/TddESCat/src/"*name*".jl"
+        file=read(`git -C $root show $(WRITER_REF):$path`,String)
+        bytes2hex(sha256(file))==expected || error("Incorrect reference source for "*name)
+        file
+    end
+    store=pinned("CognitiveStore",WRITER_SHA)
+    window=pinned("WindowDiagnosis","c68b07cf1e153d1916fd6ab50d52876ff68b3d9ef8f797bbb19b420413ea197a")
+    publication=pinned("GeneratorPublication","ef6a7fc5e7f9dd25fa7d5f992b0e09cd5234f8c5230e334815686a14e8096303")
+    section(file,a,b)=file[first(findfirst(a,file)):prevind(file,first(findfirst(b,file)))]
+    # Pin standalone functions as well as the writer. Two separately named
+    # methods must each pay for their own ticket-specific compilation.
     functions=join([
-        section("Base.@nospecializeinfer function pack_cognition(","function unpack_cognition("),
-        section("Base.@nospecializeinfer function checkpoint_cognition!(","\"\"\"Only a subsequent"),
-        section("Base.@nospecializeinfer function commit_cognitive_graph!(","function unpack_epoch_graph(")],"\n")
+        section(publication,"function generator_transaction(","function published_revision_probe("),
+        section(window,"function next_window_diagnosis(","function available_window_requests("),
+        section(store,"function cognitive_progress(","# Only bounded intervention writers"),
+        section(store,"function stable_intervention_owners(","# Follow a field in the previous"),
+        section(store,"function knowledge_release(","function release_descriptor("),
+        section(store,"Base.@nospecializeinfer function pack_cognition(","function unpack_cognition("),
+        section(store,"Base.@nospecializeinfer function checkpoint_cognition!(","\"\"\"Only a subsequent"),
+        section(store,"Base.@nospecializeinfer function commit_cognitive_graph!(","function unpack_epoch_graph(")],"\n")
+    # Only rename calls and definitions. Manifest keys stay unchanged.
     baseline=replace(functions,r"\bpack_cognition\b"=>"old_dispatch_pack",
+        r"\b(generator_transaction|next_window_diagnosis|cognitive_progress|stable_intervention_owners|knowledge_release)\("=>s"legacy_\1(",
         "checkpoint_cognition!"=>"old_dispatch_checkpoint!",
         "commit_cognitive_graph!"=>"old_dispatch_commit!")
     Base.include_string(T,baseline,"pinned_dispatch_writer.jl")
@@ -98,8 +114,10 @@ function real_prefix(source,output,n)
             flush(stdout)
         end
     end
-    src=joinpath(dirname(pathof(T)),"CognitiveStore.jl")
-    T.atomic_json(output,(;reference=WRITER_REF,writer_sha256=bytes2hex(sha256(read(src))),summaries))
+    source_hashes=Dict(name=>bytes2hex(sha256(read(joinpath(dirname(pathof(T)),name))))
+        for name in ("CognitiveStore.jl","GeneratorPublication.jl","WindowDiagnosis.jl"))
+    T.atomic_json(output,(;reference=WRITER_REF,writer_sha256=source_hashes["CognitiveStore.jl"],
+        source_hashes,summaries))
 end
 old_dispatch_writer()
 @testset "逐份恢复和重写原始公开派发检查点" begin
