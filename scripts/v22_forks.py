@@ -328,18 +328,20 @@ def select(folder, seal, row):
             and verified["totals"]["actions"] == row["receipts"]["actions"]
             and ledger.pairs == read(previous/"plans.json") and ledger.prefix == row["receipts"]["last_prefix"],
             "post-selection or incomplete decisions")
-    return target, ledger.pairs
+    return target, ledger
 
 
 def intervention(ctx, requested):
     from concurrent.futures import ThreadPoolExecutor
     folder, seal, rows = original(ctx, requested)
     out = ctx.output
-    approved = []
+    from scripts.v22_object_history import history_report, pair_chains
+    approved, proof = [], {}
     # Rebuild the entire schedule before opening either branch of any game.
     for row in rows:
-        target, plans = select(folder, seal, row)
-        approved.append(dict(public=str(target), game=row["game"], plans=plans))
+        target, ledger = select(folder, seal, row)
+        proof[row["game"]] = history_report(ledger.uses)
+        approved.append(dict(public=str(target), game=row["game"], plans=ledger.pairs))
     save(out/"schedule.json", dict(source=str(folder), commit=seal["commit"], attempts=approved))
     schedule = file_digest(out/"schedule.json")
 
@@ -352,6 +354,15 @@ def intervention(ctx, requested):
     with ThreadPoolExecutor(max_workers=ctx.jobs) as executor:
         reports = list(executor.map(per_game, approved))
     result = statistics(reports, ctx.config["stages"])
+    links = []
+    for report in reports:
+        game = report["game"]
+        path = out/game/"scheduled.json"
+        require(file_digest(path) == report["seal"], "changed selected branch order")
+        links.append(pair_chains(proof[game], report, read(path)))
+    save(out/"object-chains.json", links)
+    result.update(connected=sum(r["verified"] for r in links), reissued=sum(r["reissued"] for r in links),
+                  connected_games=sum(r["verified"] > 0 for r in links))
     require(result["planned"] == sum(r["receipts"]["plans"] for r in rows), "truncated plan set")
     require(original(ctx, folder)[1:] == (seal, rows) and file_digest(out/"schedule.json") == schedule,
             "mutated source")

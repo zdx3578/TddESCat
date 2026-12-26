@@ -7,6 +7,7 @@ from scripts.v22_commitment import comparison_ticket
 from scripts.v22_operational import digest, legal, require
 from scripts.v22_timing import timing
 from scripts.v22_projection import ProjectionLedger
+from scripts.v22_object_history import classify_law, deletion_evidence, history_report, link_uses, refusal_rows
 from tests.bench.v21_common_online import audit, binding, classify, edits, image
 
 METRICS = {
@@ -163,6 +164,8 @@ class Receipts:
         self.pairs = []
         self.reset = []
         self.uses = []
+        self.history = {}
+        self.deletions = {}
         self.open = defaultdict(list)
         self.prefix = None
         self.step = 0
@@ -183,7 +186,8 @@ class Receipts:
         a = cmd[0]
         ticket = decision.get("adjacent_effect")
         boundary = classify(prior, event, data)
-        if not ticket and boundary == "continuous":
+        valid_history = boundary == "continuous"
+        if not ticket and valid_history:
             boundary = "isolated_probe"
         arb = decision["task_arbitration"]
         report = decision.get("operational_domain") or {}
@@ -215,14 +219,11 @@ class Receipts:
                    retries=len(attempts), failures=[f for x in attempts for f in x["failures"]],
                    counts=report.get("counts"), census=report.get("census"), pairs=[p["id"] for p in plans])
         if self.projections is not None:
-            row["projection"] = self.projections.check(event, prior, report, data, boundary == "continuous")
+            row["projection"] = self.projections.check(event, prior, report, data, valid_history)
+        paid = {c["supplier"] for c in claims}
+        row["refused"] = refusal_rows(attempts, paid, cmd, row["decision"])
         self.rows.append(row)
-        for prog in report.get("programs", ()):
-            for ref, origin in prog["atoms"]:
-                for earlier in self.open.pop(ref, []):
-                    earlier["next_consumption"] = dict(step=self.step, event=event_id, program=prog["version"],
-                                                       binding=origin, changed_program=prog["version"] != earlier["program"],
-                                                       new_segment=self.segment != earlier["segment"])
+        link_uses(self.open, report, self.step, event_id, self.segment, paid)
         for c in claims:
             targets = c["targets"]
             if c["kind"] != "operational":
@@ -242,8 +243,22 @@ class Receipts:
                        basis=offered["basis"], question=c["question"], goals=targets, experiment=c["experiment"],
                        positive=c["positive"], negative=c["negative"], opponent=c["opponent"],
                        primary=c["supplier"] == proof["primary"], changed=changed, hit=hit, next_consumption=None)
+            support = report["events"]
+            require(event_id not in support, "post-action evidence entered the learned scope")
+            key = digest([p["version"], support])
+            if key not in self.deletions:
+                proof = deletion_evidence(p, [self.history[k] for k in support])
+                self.deletions[key] = dict(version=p["version"], support=support, **proof)
+            use.update(level=prior["levels_completed"], fixed_target=key,
+                       pairs=[plan["id"] for plan in plans if c["supplier"] in plan["suppliers"]])
+            before = event["before_ref"]
+            previous = self.history[before]["command"][0] if before in support else 0
+            use["law"] = classify_law(use, previous)
             self.uses.append(use)
             self.open[event_id].append(use)
+        if valid_history:
+            self.history[event_id] = dict(event=event_id, before=event["before_ref"], command=cmd,
+                                          prior=image(prior["frame"][-1]), after=image(data["frame"][-1]))
         if boundary != "continuous":
             self.segment += 1
             return
@@ -295,9 +310,12 @@ def inspect(public, directory, *, partial=False, require_projections=False):
     require(result["version"] >= 56, "not a V22 ledger")
     timed = timing(public, [r["command"] for r in ledger.rows], partial=partial)
     summary = ledger.finish(result, timed)
-    summary["partial"] = partial
+    history = history_report(ledger.uses)
+    summary.update(partial=partial, object_chains=history["complete"], reissued=history["reissued"],
+                   refusals=sum(len(row["refused"]) for row in ledger.rows))
     for name, item in (("audit", result), ("timing", timed), ("plans", ledger.pairs), ("uses", ledger.uses),
-                       ("steps", ledger.rows), ("resets", ledger.reset), ("summary", summary)):
+                       ("steps", ledger.rows), ("resets", ledger.reset), ("deletions", ledger.deletions),
+                       ("law_history", history), ("summary", summary)):
         save(directory/(name+".json"), item)
     return summary
 
@@ -313,4 +331,5 @@ def aggregate(rows):
     return dict(games=len(rows), counts=counts, rates=ratios(counts), game_means=per_game,
                 actions=sum(r["actions"] for r in rows), peak_levels=sum(r["peak"] for r in rows),
                 by_action={a: sum((Counter(r["by_action"][a]["counts"]) for r in rows), Counter()) for a in range(1, 8)},
-                consumption=sum(r["consumption"] for r in rows), plans=sum(r["plans"] for r in rows))
+                consumption=sum(r["consumption"] for r in rows), plans=sum(r["plans"] for r in rows),
+                **{k: sum(r.get(k, 0) for r in rows) for k in ("object_chains", "reissued", "refusals")})

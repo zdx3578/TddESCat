@@ -1,0 +1,204 @@
+"""Fixed-target deletion tests and links between actual uses of a bound object."""
+from collections import Counter, defaultdict
+
+from scripts.v22_operational import check_program, digest, members, projection, require
+
+
+def compare(inputs, answers, atoms, key):
+    # Work at a fixed target. A mixed class cannot prove that an additional
+    # condition is necessary. Keep unknowns separate from every observed hold.
+    seen = {}
+    unknown = 0
+    first = None
+    for row, out, atom in zip(inputs, answers, atoms, strict=True):
+        if out is None:
+            unknown += 1
+            continue
+        value = key(row)
+        old, witness = seen.setdefault(value, (out, atom))
+        if out != old and first is None:
+            first = dict(left=witness, right=atom, left_answer=old, right_answer=out)
+    return dict(comparable=len(inputs)-unknown, unknown=unknown, classes=len(seen),
+                status="separated" if first else ("unresolved" if unknown else "equivalent_here"), witness=first)
+
+
+def deletion_evidence(p, history):
+    """Keep all output addresses fixed, including sites with a dropped pre-value test."""
+    by_event = {r["event"]: r for r in history}
+    shape, locations, rows, inputs, answers, _, _, _ = check_program(p, history, members(history), by_event)
+    atoms, axes = p["atoms"], p["axes"]
+    readings = {name: compare(inputs, answers, atoms,
+                              lambda f: projection(f, [k for k in axes if k != name])) for name in axes}
+    if any(f["command"] == 6 for f in inputs):
+        for f, (r, (u, v)) in zip(inputs, rows, strict=True):
+            a, x, y = r["command"]
+            f["x"], f["y"] = (x-u, y-v) if a == 6 else (None, None)
+        # Restrict clicks using raw relative coordinates. Neither radius nor
+        # directions can survive the removal of an input coordinate unchanged.
+        base = [k for k in axes if k not in ("radius", "offsets")]
+        for name, kept in (("x", "y"), ("y", "x")):
+            readings["click_"+name] = compare(inputs, answers, atoms, lambda f: projection(f, [*base, kept]))
+    witnesses = {}
+    invalid = 0
+    for r in history:
+        prior = r["prior"]
+        for u, v in locations:
+            mismatch = None
+            for j, (dx, dy, expected) in enumerate(shape):
+                x, y = dx+u, dy+v
+                if not (0 <= x < prior.shape[1] and 0 <= y < prior.shape[0]):
+                    invalid += 1
+                    break
+                actual = int(prior[y, x])
+                if actual != expected:
+                    if mismatch is not None:
+                        break
+                    mismatch = j, x, y, expected, actual
+            else:
+                if mismatch is not None:
+                    j, x, y, expected, actual = mismatch
+                    if j not in witnesses:
+                        witnesses[j] = dict(atom=[r["event"], [u, v]], site=[x,y], expected=expected,
+                                            actual=actual, after=int(r["after"][y, x]))
+    return dict(readings=readings, goal_size=len(shape), goal_offsets=digest(p["pattern"]),
+                binding_witnesses=[dict(member=k+1, **v) for k, v in sorted(witnesses.items())],
+                indistinguishable_bindings=len(shape)-len(witnesses), invalid_positions=invalid,
+                # Even a distinguishing preimage does not license causal credit.
+                causal_authority=False)
+
+
+def sites(pattern, origin):
+    return {(origin[0]+dx, origin[1]+dy, c) for dx, dy, c in pattern}
+
+
+def link_uses(waiting, report, step, event, segment, issued):
+    """An event may belong to many other programs. Require the same bound preimage."""
+    if not waiting or not report.get("programs"):
+        return
+    offered = defaultdict(list)
+    for r in report["offers"]:
+        offered[r["program"]].append(r)
+    consumed = set()
+    for i, p in enumerate(report["programs"], 1):
+        for ref, origin in p["atoms"]:
+            if ref not in waiting:
+                continue
+            current = sites(p["pattern"], origin)
+            for earlier in waiting[ref]:
+                if earlier["next_consumption"]:
+                    continue
+                target = {tuple(t[:3]) for t in earlier["goals"]}
+                if target != current:
+                    overlap = len(current & target)
+                    if overlap:
+                        earlier.setdefault("related_revision", dict(event=event, step=step, overlap=overlap,
+                                           previous_size=len(target), new_size=len(current), program=p["version"]))
+                    continue
+                proposals = offered[i]
+                require(proposals, "uncited service in the program register")
+                earlier["next_consumption"] = dict(step=step, event=event, program=p["version"],
+                                                   binding=origin, changed_program=p["version"] != earlier["program"],
+                                                   new_segment=segment != earlier["segment"],
+                                                   proposals=len(proposals), ready=sum(r["admitted"] for r in proposals),
+                                                   served=sum(r["supplier"] in issued for r in proposals),
+                                                   shifted=any(r["origin"] != origin for r in proposals))
+            if all(u["next_consumption"] is not None for u in waiting[ref]):
+                consumed.add(ref)
+    for ref in consumed:
+        del waiting[ref]
+
+
+def classify_law(use, previous):
+    from scripts.v22_operational import features
+    # Output values are part of the learned claim. The actual reply is not.
+    f = features(use["members"], tuple(use["origin"]), use["action"], previous)
+    key = projection(f, use["readings"])
+    u, v = use["origin"]
+    outcome = sorted((x-u, y-v, c, value) for x, y, c, value in use["goals"])
+    require({(x, y, c) for x, y, c, _ in outcome} == set(map(tuple, use["members"])),
+            "contract changed its fixed target")
+    return digest([use["members"], use["readings"], key, outcome])
+
+
+def history_report(uses):
+    """Conditional descriptive rates. Neither cross-game training nor intervention credit."""
+    laws = {}
+    rows = []
+    seen = set()
+    for r in uses:
+        identity = r["event"], r["law"], tuple(r["origin"])
+        if identity in seen:
+            continue
+        seen.add(identity)
+        group = laws.setdefault(r["law"], dict(initial=r["event"], segments=set(), positions=set(),
+                                                levels=set(), counts=defaultdict(Counter)))
+        buckets = ["all", "first" if not group["segments"] else "later"]
+        for dim, name, value in (("segments", "segment", r["segment"]),
+                                 ("levels", "level", r["level"]),
+                                 ("positions", "position", tuple(r["origin"]))):
+            if group[dim]:
+                buckets.append(("seen_" if value in group[dim] else "new_")+name)
+            group[dim].add(value)
+        for bucket in buckets:
+            group["counts"][bucket].update(opportunities=1, hit=int(r["hit"] is True),
+                                            missed=int(r["hit"] is False), unknown=int(r["hit"] is None))
+        consumed = r["next_consumption"]
+        rows.append(dict(event=r["event"], law=r["law"], step=r["step"], supplier=r["supplier"],
+                         status=buckets[1], strata=buckets[2:], paired=r["pairs"],
+                         changed=r["changed"], hit=r["hit"], consumption=consumed,
+                         complete=bool(r["primary"] and r["changed"] and r["hit"] and consumed and consumed["ready"]),
+                         reissued=bool(consumed and consumed["served"])))
+    return dict(suppliers=len(uses), unique=len(seen), chains=rows,
+                complete=sum(r["complete"] for r in rows), reissued=sum(r["reissued"] for r in rows),
+                laws={key: dict(initial=g["initial"], counts=dict(g["counts"]),
+                                levels=sorted(g["levels"]), positions=sorted(g["positions"]),
+                                segments=sorted(g["segments"])) for key, g in laws.items()})
+
+
+def refusal_rows(attempts, paid, command, decision):
+    result = []
+    for i, trial in enumerate(attempts):
+        for failure in trial["failures"]:
+            require(failure["supplier"] not in paid, "withdrawn supplier received credit")
+            result.append(dict(order=i+1, attempted=trial["decision"]["action"], issued=command,
+                               issued_supplier=sorted(paid), decision=decision, **failure))
+    return result
+
+
+def pair_chains(history, trials, schedule):
+    """Match entire endpoints to the actual early ablation. Keep controls separate."""
+    arms, pairs = {}, {}
+    for n, (task, receipt) in enumerate(zip(schedule, trials["arms"], strict=True)):
+        require(receipt["index"] == n and task["game"] == trials["game"], "crossed physical experiment")
+        for plan in task["tasks"]:
+            key = plan["id"]
+            require(key not in arms, "arm assigned more than once")
+            arms[key] = (plan, receipt)
+    for case in trials["cases"]:
+        key = case["plan"]["id"]
+        require(key not in pairs and key in arms and case["plan"] == arms[key][0]
+                and case["game"] == trials["game"] and case["step"] == case["plan"]["step"],
+                "unbound experimental result")
+        pairs[key] = case
+    require(pairs.keys() == arms.keys(), "missing branch outcome")
+    excluded = {p["id"]: p for p in trials["excluded"]}
+    linked = []
+    for chain in history["chains"]:
+        outcomes = []
+        for key in chain["paired"]:
+            plan = excluded.get(key) or pairs[key]["plan"]
+            require(plan["step"] == chain["step"] and chain["supplier"] in plan["suppliers"],
+                    "intervention changed object or transaction")
+            if "early" not in plan["reasons"]:
+                continue
+            if key in excluded:
+                outcomes.append(dict(id=key, verdict="excluded", reproduced=False))
+            else:
+                outcomes.append(dict(id=key, verdict=pairs[key]["verdict"], arm=arms[key][1]["index"],
+                                     reproduced=arms[key][1]["selected_reproduced"]))
+        require(len(outcomes) <= 1, "multiple counterfactuals for the same early ablation")
+        paired = bool(outcomes and outcomes[0]["reproduced"] and outcomes[0]["verdict"] == "selected_only")
+        linked.append(dict(**chain, early=outcomes, discriminated=paired, connected=chain["complete"] and paired))
+    return dict(game=trials["game"], chains=linked, verified=sum(r["connected"] for r in linked),
+                different_position=sum(r["connected"] and r["consumption"]["shifted"] for r in linked),
+                reissued=sum(r["connected"] and r["reissued"] for r in linked), causal_authority=False)
