@@ -404,3 +404,17 @@ InstallGlobalFunction(ACRebuild, function(old,observed)
     if rebuilt<>observed then Error("lossy public change"); fi;
     return changed;
 end);
+
+# Pin additional operations to a purpose-specific session. No input is
+# interpreted as a package name, a program, a root path or a file name.
+ACExtraConstructions := function(state,compiled)
+    local names,name;
+    names:=["ToolsForCategoricalTowers","Toposes","LazyCategories","CompilerForCAP"];
+    for name in names do
+        if LoadPackage(name,false)<>true then Error("unavailable CAP extension ",name); fi;
+    od;
+    if not IsBoundGlobal("ACPrepareConstructions") then
+        ReadPackage("ActionCognition","gap/Constructions.gi");
+    fi;
+    return ValueGlobal("ACPrepareConstructions")(state,names,compiled);
+end;

@@ -1,0 +1,62 @@
+{
+  "AdditiveClosuresForCAP-2026.12-02": {
+    "sha256": "b8f235ca77e4bdc0588d1fa5dd8acfebf15c6610e2e01f00411041919c265902",
+    "url": "https://github.com/homalg-project/CAP_project/releases/download/AdditiveClosuresForCAP-2026.12-02/AdditiveClosuresForCAP-2026.12-02.tar.gz",
+    "tree": "fdd710eeca75dc894b72d84cd2cfe013d9d3d12b2863064f18b67f791665d116"
+  },
+  "CompilerForCAP-2026.12-04": {
+    "sha256": "8c74ff18d63acfb5f109e6bd2d24939635d40cb6da161f37f1e477964e783862",
+    "url": "https://github.com/homalg-project/CAP_project/releases/download/CompilerForCAP-2026.12-04/CompilerForCAP-2026.12-04.tar.gz",
+    "tree": "a2f279f4531555ad1dce66762ed7aa7d6dca89f1ef9860b85f439506b84e423f"
+  },
+  "Gauss-2026.12-01": {
+    "sha256": "22de774cf9e64b4261a547b3ec12232ee9434097d77de1fa1a62a82b164bcac2",
+    "url": "https://github.com/homalg-project/homalg_project/releases/download/Gauss-2026.12-01/Gauss-2026.12-01.tar.gz",
+    "tree": "8cd612f29b3400fc39dcbc8848d9bafa6f334216712ad1fd20909000504de4af"
+  },
+  "GaussForHomalg-2026.12-02": {
+    "sha256": "a916e6541961740b3e8b151c0cd6d0cca045653371a7ae7189bf04dbe1b7b6c9",
+    "url": "https://github.com/homalg-project/homalg_project/releases/download/GaussForHomalg-2026.12-02/GaussForHomalg-2026.12-02.tar.gz",
+    "tree": "bd04aa5e70496a2315b6810761dc69c31ba5cad5cd00f8dcd72fc1e66b4a933f"
+  },
+  "GradedRingForHomalg-2026.12-02": {
+    "sha256": "5181dcd6de071e8d5375a0d45b5c8cc486231a49a394e16a1d0a149bac6746c2",
+    "url": "https://github.com/homalg-project/homalg_project/releases/download/GradedRingForHomalg-2026.12-02/GradedRingForHomalg-2026.12-02.tar.gz",
+    "tree": "f77bd1ddfa51807ff719f291c2dd300b689cd2eba5c02aea73bc59e44bbfe9f8"
+  },
+  "HomalgToCAS-2026.12-02": {
+    "sha256": "bd36e98e31e1f9678ee723d76d9c1e7df636da32b8c7fdaf29d9b372fa004ff2",
+    "url": "https://github.com/homalg-project/homalg_project/releases/download/HomalgToCAS-2026.12-02/HomalgToCAS-2026.12-02.tar.gz",
+    "tree": "6f918196b69800d7016d42526d981fefd7f742fe1f1870bea8cbc69afc1b79a5"
+  },
+  "LazyCategories-2026.12-04": {
+    "sha256": "8676168b27e17c17aba37112f2c6ac2d7e7875bd22258a82f67c6f302b3989df",
+    "url": "https://github.com/homalg-project/CategoricalTowers/releases/download/LazyCategories-2026.12-04/LazyCategories-2026.12-04.tar.gz",
+    "tree": "dd36b48efc881050538ab823f9914ddec5d3ba379fcf529b9a8faaa0ca3332ec"
+  },
+  "MatricesForHomalg-2026.12-02": {
+    "sha256": "7ee235af620186a48c7c54cd32fc029d3723ee3209982cb375af6121a8aeb69a",
+    "url": "https://github.com/homalg-project/homalg_project/releases/download/MatricesForHomalg-2026.12-02/MatricesForHomalg-2026.12-02.tar.gz",
+    "tree": "eeae78f8a453c910d9bb9449ca0e6f7fe735c2985295c3203c45d65315b56ab6"
+  },
+  "Modules-2026.12-02": {
+    "sha256": "0b779d0e916834b41f9415df3b522d01d801795fe47b197425a7beaadc642fb8",
+    "url": "https://github.com/homalg-project/homalg_project/releases/download/Modules-2026.12-02/Modules-2026.12-02.tar.gz",
+    "tree": "700b1904e1116a8fba8a73ec2e0eaa2836639f1509fa0b04367ca539824f6d09"
+  },
+  "RingsForHomalg-2026.12-02": {
+    "sha256": "43325034a3242b32172fe8a80c3fd7e214d61db813363887fecb5ebd1c479f32",
+    "url": "https://github.com/homalg-project/homalg_project/releases/download/RingsForHomalg-2026.12-02/RingsForHomalg-2026.12-02.tar.gz",
+    "tree": "db321e6f14cb6d7ea0dbda7ad2c5bb5cd5de576b157319219096ddcc41490fe3"
+  },
+  "ToolsForCategoricalTowers-2026.12-14": {
+    "sha256": "dccc512873e74d31f13b059be338bf982d2476513faeb66b312ec7a52efa6538",
+    "url": "https://github.com/homalg-project/CategoricalTowers/releases/download/ToolsForCategoricalTowers-2026.12-14/ToolsForCategoricalTowers-2026.12-14.tar.gz",
+    "tree": "58ee9873356a847ed8f10537e169c05e68bc5d2817b73807371283e4876b87e4"
+  },
+  "homalg-2026.12-01": {
+    "sha256": "4eb5e744192cdbbe596e422c72ec783f360ca3b2fcd5468aad4a643b8205b2f8",
+    "url": "https://github.com/homalg-project/homalg_project/releases/download/homalg-2026.12-01/homalg-2026.12-01.tar.gz",
+    "tree": "461611e8ed2b783617b25aa4d06d4818ec65e68a264476a0feecc2cdc84122f2"
+  }
+}

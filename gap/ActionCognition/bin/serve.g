@@ -133,6 +133,23 @@ ACRequest := function(stream,op,n,state)
         return ACUseReaders(state,parameters[1],a,legs,rows);
     elif op=23 then
         return ACRemoveRoots(state,ACRead(stream,1)[1],ACRead(stream,n));
+    elif op=24 then
+        if not n in [1,2] then Error("bad construction purpose"); fi;
+        return ACExtraConstructions(state,n=2);
+    elif op=25 then
+        a:=ACRead(stream,1)[1];
+        rows:=[];
+        for m in [1..n] do
+            parameters:=ACRead(stream,4);
+            if Minimum(parameters)<1 then Error("empty square"); fi;
+            Add(rows,[parameters,ACRead(stream,parameters[1]),ACRead(stream,parameters[1]),
+                      ACRead(stream,parameters[2]),ACRead(stream,parameters[3])]);
+        od;
+        return ValueGlobal("ACSquareBatch")(state.constructions,rows,a);
+    elif op=26 then
+        if not IsBound(state.constructions) then Error("undeclared gluing"); fi;
+        a:=ACRead(stream,n); legs:=ACRead(stream,n);
+        return ValueGlobal("ACGlue")(a,legs);
     fi;
     Error("unknown action operation");
 end;
@@ -140,7 +157,7 @@ end;
 ACServe := function()
     local stream, request, session, seq, ops, op, answer, n, state;
     stream:=InputTextUser(); state:=rec(partitions:=[],readers:=fail,generation:=0);
-    ops:=["matches","cover","binding","visible","preimage","projection","factor","finite","minima","partitions","incidence","rebuild","offsets","inverse","rebind","restrict","trial_order","obligations","synthesize","interpret","derive","consume","retire"];
+    ops:=["matches","cover","binding","visible","preimage","projection","factor","finite","minima","partitions","incidence","rebuild","offsets","inverse","rebind","restrict","trial_order","obligations","synthesize","interpret","derive","consume","retire","constructions","squares","glue"];
     request:=ACRead(stream,5);
     session:=request[2];
     if request<>[22,session,0,0,0] or session<=0 then Error("invalid action handshake"); fi;

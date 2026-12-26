@@ -33,7 +33,7 @@ from tests.bench.v21_quotient_live import verify_bundle
 
 PROFILE = ROOT/"config/v22_public25.toml"
 PUBLIC = ("public50", "public300")
-STAGES = ("regression", "replay", "intervention", "readers", "derived", *PUBLIC)
+STAGES = ("regression", "replay", "intervention", "readers", "derived", "constructions", *PUBLIC)
 
 
 def require(ok, message):
@@ -137,6 +137,9 @@ class Context:
             from tests.bench.check_public25 import source_manifest
             data["official"] = source_manifest(self.bundle/"offline_public_games_manifest.json",
                                                self.bundle/"environment_files", self.games)
+        if self.stage == "constructions":
+            from scripts.v22_cap_extensions import identify
+            data["extensions"] = identify()
         if self.stage in PUBLIC:
             launch = capture_identity(self.bundle, self.games, profile=COMMON_PROFILE)
             require(data["backend"] == launch["native_action_category"], "CAP changed between checks")
@@ -215,6 +218,9 @@ def run(args):
         elif args.stage in ("readers", "derived"):
             from scripts.v22_fresh_readers import execute
             result = execute(context)
+        elif args.stage == "constructions":
+            from tests.bench.v22_constructions import run as constructions
+            result = constructions(context, args.source)
         elif args.stage == "intervention":
             from scripts.v22_forks import intervention
             result = intervention(context, args.source)
@@ -238,8 +244,10 @@ if __name__ == "__main__":
     parser.add_argument("--bundle", type=Path)
     parser.add_argument("--output", type=Path)
     parser.add_argument("--jobs", type=int)
-    parser.add_argument("--source", type=Path, help="Sealed public50 evidence directory")
+    parser.add_argument("--source", type=Path, help="Sealed upstream evidence directory for the selected stage")
     args = parser.parse_args()
-    if args.source is not None and args.stage != "intervention":
-        parser.error("--source is only used for paired intervention")
+    if args.source is not None and args.stage not in ("intervention", "constructions"):
+        parser.error("This stage takes no upstream evidence")
+    if args.source is None and args.stage == "constructions":
+        parser.error("Use --source with a sealed derived batch")
     run(args)
