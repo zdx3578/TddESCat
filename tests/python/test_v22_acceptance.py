@@ -45,3 +45,22 @@ class V22Acceptance(unittest.TestCase):
             capacity(policy, ram, -1, "public50")
         with self.assertRaises(ValueError):
             capacity(policy, dict(cpu, available=6 << 30), 1, "regression")
+
+    def test_native_collector_pid_and_order(self):
+        import os
+        from scripts.v22_acceptance import collectors
+        with collectors(2) as processes:
+            self.assertNotEqual(processes.submit(os.getpid).result(), os.getpid())
+            self.assertEqual(list(processes.map(abs, [-4, -1, -2], chunksize=1)), [4, 1, 2])
+
+    def test_collector_reports_unverified_attempts(self):
+        import tempfile
+        from unittest.mock import patch
+        from scripts.v22_acceptance import run_game
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            (root/"x").mkdir()
+            with patch("scripts.v22_acceptance.collect_one", return_value=dict(status="unsealed")):
+                r = run_game(("x", root, root, root, {}, 56))
+                self.assertEqual(r, {"status": "unsealed"})
+                self.assertTrue((root/"x/status.json").exists())

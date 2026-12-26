@@ -1,6 +1,7 @@
 """V22 native acceptance. Each invocation creates a new, sealed evidence directory."""
 import argparse
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ProcessPoolExecutor
+from multiprocessing import get_context
 from datetime import datetime, timezone
 import json
 import os
@@ -143,6 +144,27 @@ class Context:
         return data
 
 
+def collectors(jobs):
+    # Each independent monitor walks every task's children, start time and
+    # I/O counters. Do not serialize concurrent /proc scans on one GIL.
+    return ProcessPoolExecutor(max_workers=jobs, mp_context=get_context("spawn"))
+
+
+def run_game(work):
+    game, directory, report, bundle, seal, protocol = work
+    row = collect_one(game, directory, report, bundle, seal=seal, agent=COMMON_AGENT)
+    if row.get("public"):
+        try:
+            detail = inspect(Path(row["public"]), report/game/"receipts", require_projections=True)
+            require(detail["game"] == game and detail["protocol"] == protocol, "Wrong receipt attribution")
+            row["receipts"] = detail
+        except Exception:
+            row["receipt_error"] = traceback.format_exc()
+            print(game, "receipt_error", row["receipt_error"], flush=True)
+    save(report/game/"status.json", row)
+    return row
+
+
 def public(context, seal):
     directory = context.output/"captures"
     report = context.output/"checks"
@@ -151,22 +173,10 @@ def public(context, seal):
     save(report/"manifest.json", dict(seal, workers=context.jobs))
     save(directory/"collection-start.json", seal)
 
-    def run(game):
-        row = collect_one(game, directory, report, context.bundle, seal=seal, agent=COMMON_AGENT)
-        if row.get("public"):
-            try:
-                detail = inspect(Path(row["public"]), report/game/"receipts", require_projections=True)
-                require(detail["game"] == game and detail["protocol"] == context.config["solver_protocol"],
-                        "Wrong receipt attribution")
-                row["receipts"] = detail
-            except Exception:
-                row["receipt_error"] = traceback.format_exc()
-                print(game, "receipt_error", row["receipt_error"], flush=True)
-        save(report/game/"status.json", row)
-        return row
-
-    with ThreadPoolExecutor(max_workers=context.jobs) as pool:
-        rows = list(pool.map(run, context.games))
+    work = [(game, directory, report, context.bundle, seal, context.config["solver_protocol"])
+            for game in context.games]
+    with collectors(context.jobs) as pool:
+        rows = list(pool.map(run_game, work, chunksize=1))
     save(report/"collection.json", rows)
     closing = context.identity()["launch"]
     save(directory/"collection-end.json", dict(ending=closing, rows=rows))
