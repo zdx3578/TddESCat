@@ -1,0 +1,151 @@
+{
+  "archive_sha256": "941255ff3b2dfdd4d47f378ede8c497a5846fead406bc8b29e03d1094e975ad9",
+  "cpu_ms": {
+    "factor_only": [
+      8761,
+      9280,
+      9250,
+      9277,
+      8986,
+      9766
+    ],
+    "separate": [
+      9318,
+      9356,
+      9255,
+      9563,
+      9588,
+      9350
+    ],
+    "shared": [
+      117,
+      106,
+      116,
+      107,
+      113,
+      126
+    ]
+  },
+  "median_ms": {
+    "factor_only": 9263.5,
+    "separate": 9353.0,
+    "shared": 114.5
+  },
+  "packages": {
+    "cap": "2026.12-25",
+    "cartesiancategories": "2026.12-06",
+    "compilerforcap": "2026.12-04",
+    "finsetsforcap": "2026.12-05",
+    "gapdoc": "1.6.10",
+    "monoidalcategories": "2026.12-02",
+    "primgrp": "4.0.3",
+    "smallgrp": "1.7.0",
+    "toolsforhomalg": "2026.04-01",
+    "toposes": "2026.12-03",
+    "transgrp": "3.6.5"
+  },
+  "per_game": false,
+  "verified": {
+    "action_net": {
+      "conflicts": 90,
+      "groups": 95,
+      "retained": 71,
+      "rows": 1235
+    },
+    "action_ordered": {
+      "conflicts": 91,
+      "groups": 95,
+      "retained": 64,
+      "rows": 1235
+    },
+    "action_ordered_successor": {
+      "conflicts": 94,
+      "groups": 95,
+      "retained": 50,
+      "rows": 1235
+    },
+    "all_conflict": {
+      "conflicts": 2,
+      "groups": 2,
+      "retained": 0,
+      "rows": 4
+    },
+    "command_net": {
+      "conflicts": 88,
+      "groups": 407,
+      "retained": 403,
+      "rows": 1235
+    },
+    "command_ordered": {
+      "conflicts": 88,
+      "groups": 407,
+      "retained": 403,
+      "rows": 1235
+    },
+    "command_ordered_successor": {
+      "conflicts": 100,
+      "groups": 407,
+      "retained": 378,
+      "rows": 1235
+    },
+    "previous": {
+      "conflicts": 11,
+      "groups": 1126,
+      "retained": 1213,
+      "rows": 1235
+    },
+    "previous+recent_size": {
+      "conflicts": 0,
+      "groups": 1137,
+      "retained": 1235,
+      "rows": 1235
+    },
+    "recent_size": {
+      "conflicts": 2,
+      "groups": 1134,
+      "retained": 1231,
+      "rows": 1235
+    },
+    "renamed": {
+      "conflicts": 0,
+      "groups": 2,
+      "retained": 4,
+      "rows": 4
+    },
+    "single": {
+      "conflicts": 0,
+      "groups": 1,
+      "retained": 1,
+      "rows": 1
+    },
+    "visible_net": {
+      "conflicts": 20,
+      "groups": 1106,
+      "retained": 1195,
+      "rows": 1235
+    },
+    "visible_ordered": {
+      "conflicts": 20,
+      "groups": 1106,
+      "retained": 1195,
+      "rows": 1235
+    },
+    "visible_ordered_successor": {
+      "conflicts": 20,
+      "groups": 1106,
+      "retained": 1195,
+      "rows": 1235
+    },
+    "visit": {
+      "conflicts": 0,
+      "groups": 1189,
+      "retained": 1235,
+      "rows": 1235
+    }
+  },
+  "versions": [
+    "4.16.1",
+    "2026.12-25",
+    "2026.12-05"
+  ]
+}

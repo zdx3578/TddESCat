@@ -1,0 +1,2023 @@
+{
+  "archive_sha256": "941255ff3b2dfdd4d47f378ede8c497a5846fead406bc8b29e03d1094e975ad9",
+  "cpu_ms": {
+    "factor_only": [
+      780,
+      867,
+      790,
+      878,
+      757,
+      757
+    ],
+    "separate": [
+      1199,
+      1176,
+      1103,
+      1133,
+      1086,
+      1098
+    ],
+    "shared": [
+      283,
+      308,
+      361,
+      283,
+      278,
+      282
+    ]
+  },
+  "median_ms": {
+    "factor_only": 785.0,
+    "separate": 1118.0,
+    "shared": 283.0
+  },
+  "packages": {
+    "cap": "2026.12-25",
+    "cartesiancategories": "2026.12-06",
+    "compilerforcap": "2026.12-04",
+    "finsetsforcap": "2026.12-05",
+    "gapdoc": "1.6.10",
+    "monoidalcategories": "2026.12-02",
+    "primgrp": "4.0.3",
+    "smallgrp": "1.7.0",
+    "toolsforhomalg": "2026.04-01",
+    "toposes": "2026.12-03",
+    "transgrp": "3.6.5"
+  },
+  "per_game": true,
+  "verified": {
+    "action_net_ar25-e3c63847": {
+      "conflicts": 5,
+      "groups": 6,
+      "retained": 7,
+      "rows": 49
+    },
+    "action_net_bp35-0a0ad940": {
+      "conflicts": 3,
+      "groups": 3,
+      "retained": 0,
+      "rows": 45
+    },
+    "action_net_cd82-fb555c5d": {
+      "conflicts": 6,
+      "groups": 6,
+      "retained": 0,
+      "rows": 50
+    },
+    "action_net_cn04-65d47d14": {
+      "conflicts": 6,
+      "groups": 6,
+      "retained": 0,
+      "rows": 50
+    },
+    "action_net_dc22-4c9bff3e": {
+      "conflicts": 5,
+      "groups": 5,
+      "retained": 0,
+      "rows": 50
+    },
+    "action_net_ft09-0d8bbf25": {
+      "conflicts": 0,
+      "groups": 1,
+      "retained": 50,
+      "rows": 50
+    },
+    "action_net_g50t-5849a774": {
+      "conflicts": 5,
+      "groups": 5,
+      "retained": 0,
+      "rows": 50
+    },
+    "action_net_ka59-9f096b4a": {
+      "conflicts": 5,
+      "groups": 5,
+      "retained": 0,
+      "rows": 50
+    },
+    "action_net_lf52-271a04aa": {
+      "conflicts": 5,
+      "groups": 5,
+      "retained": 0,
+      "rows": 49
+    },
+    "action_net_lp85-305b61c3": {
+      "conflicts": 1,
+      "groups": 1,
+      "retained": 0,
+      "rows": 50
+    },
+    "action_net_ls20-9607627b": {
+      "conflicts": 4,
+      "groups": 4,
+      "retained": 0,
+      "rows": 50
+    },
+    "action_net_m0r0-dadda488": {
+      "conflicts": 6,
+      "groups": 6,
+      "retained": 0,
+      "rows": 50
+    },
+    "action_net_r11l-aa269680": {
+      "conflicts": 1,
+      "groups": 1,
+      "retained": 0,
+      "rows": 50
+    },
+    "action_net_re86-4e57566e": {
+      "conflicts": 5,
+      "groups": 5,
+      "retained": 0,
+      "rows": 50
+    },
+    "action_net_s5i5-a48e4b1d": {
+      "conflicts": 1,
+      "groups": 1,
+      "retained": 0,
+      "rows": 49
+    },
+    "action_net_sb26-7fbdac44": {
+      "conflicts": 1,
+      "groups": 2,
+      "retained": 3,
+      "rows": 49
+    },
+    "action_net_sc25-f9b21a2f": {
+      "conflicts": 4,
+      "groups": 5,
+      "retained": 7,
+      "rows": 50
+    },
+    "action_net_sk48-41055498": {
+      "conflicts": 4,
+      "groups": 5,
+      "retained": 4,
+      "rows": 49
+    },
+    "action_net_sp80-0ee2d095": {
+      "conflicts": 6,
+      "groups": 6,
+      "retained": 0,
+      "rows": 49
+    },
+    "action_net_su15-4c352900": {
+      "conflicts": 1,
+      "groups": 1,
+      "retained": 0,
+      "rows": 49
+    },
+    "action_net_tn36-ab4f63cc": {
+      "conflicts": 2,
+      "groups": 2,
+      "retained": 0,
+      "rows": 49
+    },
+    "action_net_tr87-cd924810": {
+      "conflicts": 4,
+      "groups": 4,
+      "retained": 0,
+      "rows": 50
+    },
+    "action_net_tu93-2b534c15": {
+      "conflicts": 4,
+      "groups": 4,
+      "retained": 0,
+      "rows": 49
+    },
+    "action_net_vc33-9851e02b": {
+      "conflicts": 1,
+      "groups": 1,
+      "retained": 0,
+      "rows": 49
+    },
+    "action_net_wa30-ee6fef47": {
+      "conflicts": 5,
+      "groups": 5,
+      "retained": 0,
+      "rows": 50
+    },
+    "action_ordered_ar25-e3c63847": {
+      "conflicts": 5,
+      "groups": 6,
+      "retained": 7,
+      "rows": 49
+    },
+    "action_ordered_bp35-0a0ad940": {
+      "conflicts": 3,
+      "groups": 3,
+      "retained": 0,
+      "rows": 45
+    },
+    "action_ordered_cd82-fb555c5d": {
+      "conflicts": 6,
+      "groups": 6,
+      "retained": 0,
+      "rows": 50
+    },
+    "action_ordered_cn04-65d47d14": {
+      "conflicts": 6,
+      "groups": 6,
+      "retained": 0,
+      "rows": 50
+    },
+    "action_ordered_dc22-4c9bff3e": {
+      "conflicts": 5,
+      "groups": 5,
+      "retained": 0,
+      "rows": 50
+    },
+    "action_ordered_ft09-0d8bbf25": {
+      "conflicts": 0,
+      "groups": 1,
+      "retained": 50,
+      "rows": 50
+    },
+    "action_ordered_g50t-5849a774": {
+      "conflicts": 5,
+      "groups": 5,
+      "retained": 0,
+      "rows": 50
+    },
+    "action_ordered_ka59-9f096b4a": {
+      "conflicts": 5,
+      "groups": 5,
+      "retained": 0,
+      "rows": 50
+    },
+    "action_ordered_lf52-271a04aa": {
+      "conflicts": 5,
+      "groups": 5,
+      "retained": 0,
+      "rows": 49
+    },
+    "action_ordered_lp85-305b61c3": {
+      "conflicts": 1,
+      "groups": 1,
+      "retained": 0,
+      "rows": 50
+    },
+    "action_ordered_ls20-9607627b": {
+      "conflicts": 4,
+      "groups": 4,
+      "retained": 0,
+      "rows": 50
+    },
+    "action_ordered_m0r0-dadda488": {
+      "conflicts": 6,
+      "groups": 6,
+      "retained": 0,
+      "rows": 50
+    },
+    "action_ordered_r11l-aa269680": {
+      "conflicts": 1,
+      "groups": 1,
+      "retained": 0,
+      "rows": 50
+    },
+    "action_ordered_re86-4e57566e": {
+      "conflicts": 5,
+      "groups": 5,
+      "retained": 0,
+      "rows": 50
+    },
+    "action_ordered_s5i5-a48e4b1d": {
+      "conflicts": 1,
+      "groups": 1,
+      "retained": 0,
+      "rows": 49
+    },
+    "action_ordered_sb26-7fbdac44": {
+      "conflicts": 1,
+      "groups": 2,
+      "retained": 3,
+      "rows": 49
+    },
+    "action_ordered_sc25-f9b21a2f": {
+      "conflicts": 5,
+      "groups": 5,
+      "retained": 0,
+      "rows": 50
+    },
+    "action_ordered_sk48-41055498": {
+      "conflicts": 4,
+      "groups": 5,
+      "retained": 4,
+      "rows": 49
+    },
+    "action_ordered_sp80-0ee2d095": {
+      "conflicts": 6,
+      "groups": 6,
+      "retained": 0,
+      "rows": 49
+    },
+    "action_ordered_su15-4c352900": {
+      "conflicts": 1,
+      "groups": 1,
+      "retained": 0,
+      "rows": 49
+    },
+    "action_ordered_successor_ar25-e3c63847": {
+      "conflicts": 6,
+      "groups": 6,
+      "retained": 0,
+      "rows": 49
+    },
+    "action_ordered_successor_bp35-0a0ad940": {
+      "conflicts": 3,
+      "groups": 3,
+      "retained": 0,
+      "rows": 45
+    },
+    "action_ordered_successor_cd82-fb555c5d": {
+      "conflicts": 6,
+      "groups": 6,
+      "retained": 0,
+      "rows": 50
+    },
+    "action_ordered_successor_cn04-65d47d14": {
+      "conflicts": 6,
+      "groups": 6,
+      "retained": 0,
+      "rows": 50
+    },
+    "action_ordered_successor_dc22-4c9bff3e": {
+      "conflicts": 5,
+      "groups": 5,
+      "retained": 0,
+      "rows": 50
+    },
+    "action_ordered_successor_ft09-0d8bbf25": {
+      "conflicts": 0,
+      "groups": 1,
+      "retained": 50,
+      "rows": 50
+    },
+    "action_ordered_successor_g50t-5849a774": {
+      "conflicts": 5,
+      "groups": 5,
+      "retained": 0,
+      "rows": 50
+    },
+    "action_ordered_successor_ka59-9f096b4a": {
+      "conflicts": 5,
+      "groups": 5,
+      "retained": 0,
+      "rows": 50
+    },
+    "action_ordered_successor_lf52-271a04aa": {
+      "conflicts": 5,
+      "groups": 5,
+      "retained": 0,
+      "rows": 49
+    },
+    "action_ordered_successor_lp85-305b61c3": {
+      "conflicts": 1,
+      "groups": 1,
+      "retained": 0,
+      "rows": 50
+    },
+    "action_ordered_successor_ls20-9607627b": {
+      "conflicts": 4,
+      "groups": 4,
+      "retained": 0,
+      "rows": 50
+    },
+    "action_ordered_successor_m0r0-dadda488": {
+      "conflicts": 6,
+      "groups": 6,
+      "retained": 0,
+      "rows": 50
+    },
+    "action_ordered_successor_r11l-aa269680": {
+      "conflicts": 1,
+      "groups": 1,
+      "retained": 0,
+      "rows": 50
+    },
+    "action_ordered_successor_re86-4e57566e": {
+      "conflicts": 5,
+      "groups": 5,
+      "retained": 0,
+      "rows": 50
+    },
+    "action_ordered_successor_s5i5-a48e4b1d": {
+      "conflicts": 1,
+      "groups": 1,
+      "retained": 0,
+      "rows": 49
+    },
+    "action_ordered_successor_sb26-7fbdac44": {
+      "conflicts": 2,
+      "groups": 2,
+      "retained": 0,
+      "rows": 49
+    },
+    "action_ordered_successor_sc25-f9b21a2f": {
+      "conflicts": 5,
+      "groups": 5,
+      "retained": 0,
+      "rows": 50
+    },
+    "action_ordered_successor_sk48-41055498": {
+      "conflicts": 5,
+      "groups": 5,
+      "retained": 0,
+      "rows": 49
+    },
+    "action_ordered_successor_sp80-0ee2d095": {
+      "conflicts": 6,
+      "groups": 6,
+      "retained": 0,
+      "rows": 49
+    },
+    "action_ordered_successor_su15-4c352900": {
+      "conflicts": 1,
+      "groups": 1,
+      "retained": 0,
+      "rows": 49
+    },
+    "action_ordered_successor_tn36-ab4f63cc": {
+      "conflicts": 2,
+      "groups": 2,
+      "retained": 0,
+      "rows": 49
+    },
+    "action_ordered_successor_tr87-cd924810": {
+      "conflicts": 4,
+      "groups": 4,
+      "retained": 0,
+      "rows": 50
+    },
+    "action_ordered_successor_tu93-2b534c15": {
+      "conflicts": 4,
+      "groups": 4,
+      "retained": 0,
+      "rows": 49
+    },
+    "action_ordered_successor_vc33-9851e02b": {
+      "conflicts": 1,
+      "groups": 1,
+      "retained": 0,
+      "rows": 49
+    },
+    "action_ordered_successor_wa30-ee6fef47": {
+      "conflicts": 5,
+      "groups": 5,
+      "retained": 0,
+      "rows": 50
+    },
+    "action_ordered_tn36-ab4f63cc": {
+      "conflicts": 2,
+      "groups": 2,
+      "retained": 0,
+      "rows": 49
+    },
+    "action_ordered_tr87-cd924810": {
+      "conflicts": 4,
+      "groups": 4,
+      "retained": 0,
+      "rows": 50
+    },
+    "action_ordered_tu93-2b534c15": {
+      "conflicts": 4,
+      "groups": 4,
+      "retained": 0,
+      "rows": 49
+    },
+    "action_ordered_vc33-9851e02b": {
+      "conflicts": 1,
+      "groups": 1,
+      "retained": 0,
+      "rows": 49
+    },
+    "action_ordered_wa30-ee6fef47": {
+      "conflicts": 5,
+      "groups": 5,
+      "retained": 0,
+      "rows": 50
+    },
+    "all_conflict": {
+      "conflicts": 2,
+      "groups": 2,
+      "retained": 0,
+      "rows": 4
+    },
+    "command_net_ar25-e3c63847": {
+      "conflicts": 5,
+      "groups": 12,
+      "retained": 7,
+      "rows": 49
+    },
+    "command_net_bp35-0a0ad940": {
+      "conflicts": 2,
+      "groups": 7,
+      "retained": 12,
+      "rows": 45
+    },
+    "command_net_cd82-fb555c5d": {
+      "conflicts": 5,
+      "groups": 13,
+      "retained": 8,
+      "rows": 50
+    },
+    "command_net_cn04-65d47d14": {
+      "conflicts": 5,
+      "groups": 13,
+      "retained": 8,
+      "rows": 50
+    },
+    "command_net_dc22-4c9bff3e": {
+      "conflicts": 4,
+      "groups": 10,
+      "retained": 6,
+      "rows": 50
+    },
+    "command_net_ft09-0d8bbf25": {
+      "conflicts": 0,
+      "groups": 7,
+      "retained": 50,
+      "rows": 50
+    },
+    "command_net_g50t-5849a774": {
+      "conflicts": 5,
+      "groups": 5,
+      "retained": 0,
+      "rows": 50
+    },
+    "command_net_ka59-9f096b4a": {
+      "conflicts": 4,
+      "groups": 10,
+      "retained": 6,
+      "rows": 50
+    },
+    "command_net_lf52-271a04aa": {
+      "conflicts": 4,
+      "groups": 13,
+      "retained": 9,
+      "rows": 49
+    },
+    "command_net_lp85-305b61c3": {
+      "conflicts": 1,
+      "groups": 24,
+      "retained": 47,
+      "rows": 50
+    },
+    "command_net_ls20-9607627b": {
+      "conflicts": 4,
+      "groups": 4,
+      "retained": 0,
+      "rows": 50
+    },
+    "command_net_m0r0-dadda488": {
+      "conflicts": 5,
+      "groups": 12,
+      "retained": 7,
+      "rows": 50
+    },
+    "command_net_r11l-aa269680": {
+      "conflicts": 1,
+      "groups": 48,
+      "retained": 47,
+      "rows": 50
+    },
+    "command_net_re86-4e57566e": {
+      "conflicts": 5,
+      "groups": 5,
+      "retained": 0,
+      "rows": 50
+    },
+    "command_net_s5i5-a48e4b1d": {
+      "conflicts": 3,
+      "groups": 46,
+      "retained": 43,
+      "rows": 49
+    },
+    "command_net_sb26-7fbdac44": {
+      "conflicts": 1,
+      "groups": 4,
+      "retained": 3,
+      "rows": 49
+    },
+    "command_net_sc25-f9b21a2f": {
+      "conflicts": 4,
+      "groups": 11,
+      "retained": 7,
+      "rows": 50
+    },
+    "command_net_sk48-41055498": {
+      "conflicts": 4,
+      "groups": 8,
+      "retained": 4,
+      "rows": 49
+    },
+    "command_net_sp80-0ee2d095": {
+      "conflicts": 5,
+      "groups": 10,
+      "retained": 8,
+      "rows": 49
+    },
+    "command_net_su15-4c352900": {
+      "conflicts": 5,
+      "groups": 37,
+      "retained": 39,
+      "rows": 49
+    },
+    "command_net_tn36-ab4f63cc": {
+      "conflicts": 3,
+      "groups": 46,
+      "retained": 43,
+      "rows": 49
+    },
+    "command_net_tr87-cd924810": {
+      "conflicts": 4,
+      "groups": 4,
+      "retained": 0,
+      "rows": 50
+    },
+    "command_net_tu93-2b534c15": {
+      "conflicts": 4,
+      "groups": 4,
+      "retained": 0,
+      "rows": 49
+    },
+    "command_net_vc33-9851e02b": {
+      "conflicts": 0,
+      "groups": 49,
+      "retained": 49,
+      "rows": 49
+    },
+    "command_net_wa30-ee6fef47": {
+      "conflicts": 5,
+      "groups": 5,
+      "retained": 0,
+      "rows": 50
+    },
+    "command_ordered_ar25-e3c63847": {
+      "conflicts": 5,
+      "groups": 12,
+      "retained": 7,
+      "rows": 49
+    },
+    "command_ordered_bp35-0a0ad940": {
+      "conflicts": 2,
+      "groups": 7,
+      "retained": 12,
+      "rows": 45
+    },
+    "command_ordered_cd82-fb555c5d": {
+      "conflicts": 5,
+      "groups": 13,
+      "retained": 8,
+      "rows": 50
+    },
+    "command_ordered_cn04-65d47d14": {
+      "conflicts": 5,
+      "groups": 13,
+      "retained": 8,
+      "rows": 50
+    },
+    "command_ordered_dc22-4c9bff3e": {
+      "conflicts": 4,
+      "groups": 10,
+      "retained": 6,
+      "rows": 50
+    },
+    "command_ordered_ft09-0d8bbf25": {
+      "conflicts": 0,
+      "groups": 7,
+      "retained": 50,
+      "rows": 50
+    },
+    "command_ordered_g50t-5849a774": {
+      "conflicts": 5,
+      "groups": 5,
+      "retained": 0,
+      "rows": 50
+    },
+    "command_ordered_ka59-9f096b4a": {
+      "conflicts": 4,
+      "groups": 10,
+      "retained": 6,
+      "rows": 50
+    },
+    "command_ordered_lf52-271a04aa": {
+      "conflicts": 4,
+      "groups": 13,
+      "retained": 9,
+      "rows": 49
+    },
+    "command_ordered_lp85-305b61c3": {
+      "conflicts": 1,
+      "groups": 24,
+      "retained": 47,
+      "rows": 50
+    },
+    "command_ordered_ls20-9607627b": {
+      "conflicts": 4,
+      "groups": 4,
+      "retained": 0,
+      "rows": 50
+    },
+    "command_ordered_m0r0-dadda488": {
+      "conflicts": 5,
+      "groups": 12,
+      "retained": 7,
+      "rows": 50
+    },
+    "command_ordered_r11l-aa269680": {
+      "conflicts": 1,
+      "groups": 48,
+      "retained": 47,
+      "rows": 50
+    },
+    "command_ordered_re86-4e57566e": {
+      "conflicts": 5,
+      "groups": 5,
+      "retained": 0,
+      "rows": 50
+    },
+    "command_ordered_s5i5-a48e4b1d": {
+      "conflicts": 3,
+      "groups": 46,
+      "retained": 43,
+      "rows": 49
+    },
+    "command_ordered_sb26-7fbdac44": {
+      "conflicts": 1,
+      "groups": 4,
+      "retained": 3,
+      "rows": 49
+    },
+    "command_ordered_sc25-f9b21a2f": {
+      "conflicts": 4,
+      "groups": 11,
+      "retained": 7,
+      "rows": 50
+    },
+    "command_ordered_sk48-41055498": {
+      "conflicts": 4,
+      "groups": 8,
+      "retained": 4,
+      "rows": 49
+    },
+    "command_ordered_sp80-0ee2d095": {
+      "conflicts": 5,
+      "groups": 10,
+      "retained": 8,
+      "rows": 49
+    },
+    "command_ordered_su15-4c352900": {
+      "conflicts": 5,
+      "groups": 37,
+      "retained": 39,
+      "rows": 49
+    },
+    "command_ordered_successor_ar25-e3c63847": {
+      "conflicts": 5,
+      "groups": 12,
+      "retained": 7,
+      "rows": 49
+    },
+    "command_ordered_successor_bp35-0a0ad940": {
+      "conflicts": 2,
+      "groups": 7,
+      "retained": 12,
+      "rows": 45
+    },
+    "command_ordered_successor_cd82-fb555c5d": {
+      "conflicts": 5,
+      "groups": 13,
+      "retained": 8,
+      "rows": 50
+    },
+    "command_ordered_successor_cn04-65d47d14": {
+      "conflicts": 5,
+      "groups": 13,
+      "retained": 8,
+      "rows": 50
+    },
+    "command_ordered_successor_dc22-4c9bff3e": {
+      "conflicts": 4,
+      "groups": 10,
+      "retained": 6,
+      "rows": 50
+    },
+    "command_ordered_successor_ft09-0d8bbf25": {
+      "conflicts": 0,
+      "groups": 7,
+      "retained": 50,
+      "rows": 50
+    },
+    "command_ordered_successor_g50t-5849a774": {
+      "conflicts": 5,
+      "groups": 5,
+      "retained": 0,
+      "rows": 50
+    },
+    "command_ordered_successor_ka59-9f096b4a": {
+      "conflicts": 4,
+      "groups": 10,
+      "retained": 6,
+      "rows": 50
+    },
+    "command_ordered_successor_lf52-271a04aa": {
+      "conflicts": 4,
+      "groups": 13,
+      "retained": 9,
+      "rows": 49
+    },
+    "command_ordered_successor_lp85-305b61c3": {
+      "conflicts": 11,
+      "groups": 24,
+      "retained": 26,
+      "rows": 50
+    },
+    "command_ordered_successor_ls20-9607627b": {
+      "conflicts": 4,
+      "groups": 4,
+      "retained": 0,
+      "rows": 50
+    },
+    "command_ordered_successor_m0r0-dadda488": {
+      "conflicts": 5,
+      "groups": 12,
+      "retained": 7,
+      "rows": 50
+    },
+    "command_ordered_successor_r11l-aa269680": {
+      "conflicts": 1,
+      "groups": 48,
+      "retained": 47,
+      "rows": 50
+    },
+    "command_ordered_successor_re86-4e57566e": {
+      "conflicts": 5,
+      "groups": 5,
+      "retained": 0,
+      "rows": 50
+    },
+    "command_ordered_successor_s5i5-a48e4b1d": {
+      "conflicts": 3,
+      "groups": 46,
+      "retained": 43,
+      "rows": 49
+    },
+    "command_ordered_successor_sb26-7fbdac44": {
+      "conflicts": 1,
+      "groups": 4,
+      "retained": 3,
+      "rows": 49
+    },
+    "command_ordered_successor_sc25-f9b21a2f": {
+      "conflicts": 4,
+      "groups": 11,
+      "retained": 7,
+      "rows": 50
+    },
+    "command_ordered_successor_sk48-41055498": {
+      "conflicts": 4,
+      "groups": 8,
+      "retained": 4,
+      "rows": 49
+    },
+    "command_ordered_successor_sp80-0ee2d095": {
+      "conflicts": 5,
+      "groups": 10,
+      "retained": 8,
+      "rows": 49
+    },
+    "command_ordered_successor_su15-4c352900": {
+      "conflicts": 7,
+      "groups": 37,
+      "retained": 35,
+      "rows": 49
+    },
+    "command_ordered_successor_tn36-ab4f63cc": {
+      "conflicts": 3,
+      "groups": 46,
+      "retained": 43,
+      "rows": 49
+    },
+    "command_ordered_successor_tr87-cd924810": {
+      "conflicts": 4,
+      "groups": 4,
+      "retained": 0,
+      "rows": 50
+    },
+    "command_ordered_successor_tu93-2b534c15": {
+      "conflicts": 4,
+      "groups": 4,
+      "retained": 0,
+      "rows": 49
+    },
+    "command_ordered_successor_vc33-9851e02b": {
+      "conflicts": 0,
+      "groups": 49,
+      "retained": 49,
+      "rows": 49
+    },
+    "command_ordered_successor_wa30-ee6fef47": {
+      "conflicts": 5,
+      "groups": 5,
+      "retained": 0,
+      "rows": 50
+    },
+    "command_ordered_tn36-ab4f63cc": {
+      "conflicts": 3,
+      "groups": 46,
+      "retained": 43,
+      "rows": 49
+    },
+    "command_ordered_tr87-cd924810": {
+      "conflicts": 4,
+      "groups": 4,
+      "retained": 0,
+      "rows": 50
+    },
+    "command_ordered_tu93-2b534c15": {
+      "conflicts": 4,
+      "groups": 4,
+      "retained": 0,
+      "rows": 49
+    },
+    "command_ordered_vc33-9851e02b": {
+      "conflicts": 0,
+      "groups": 49,
+      "retained": 49,
+      "rows": 49
+    },
+    "command_ordered_wa30-ee6fef47": {
+      "conflicts": 5,
+      "groups": 5,
+      "retained": 0,
+      "rows": 50
+    },
+    "previous+recent_size_ar25-e3c63847": {
+      "conflicts": 0,
+      "groups": 49,
+      "retained": 49,
+      "rows": 49
+    },
+    "previous+recent_size_bp35-0a0ad940": {
+      "conflicts": 0,
+      "groups": 19,
+      "retained": 45,
+      "rows": 45
+    },
+    "previous+recent_size_cd82-fb555c5d": {
+      "conflicts": 0,
+      "groups": 50,
+      "retained": 50,
+      "rows": 50
+    },
+    "previous+recent_size_cn04-65d47d14": {
+      "conflicts": 0,
+      "groups": 50,
+      "retained": 50,
+      "rows": 50
+    },
+    "previous+recent_size_dc22-4c9bff3e": {
+      "conflicts": 0,
+      "groups": 50,
+      "retained": 50,
+      "rows": 50
+    },
+    "previous+recent_size_ft09-0d8bbf25": {
+      "conflicts": 0,
+      "groups": 8,
+      "retained": 50,
+      "rows": 50
+    },
+    "previous+recent_size_g50t-5849a774": {
+      "conflicts": 0,
+      "groups": 50,
+      "retained": 50,
+      "rows": 50
+    },
+    "previous+recent_size_ka59-9f096b4a": {
+      "conflicts": 0,
+      "groups": 50,
+      "retained": 50,
+      "rows": 50
+    },
+    "previous+recent_size_lf52-271a04aa": {
+      "conflicts": 0,
+      "groups": 49,
+      "retained": 49,
+      "rows": 49
+    },
+    "previous+recent_size_lp85-305b61c3": {
+      "conflicts": 0,
+      "groups": 40,
+      "retained": 50,
+      "rows": 50
+    },
+    "previous+recent_size_ls20-9607627b": {
+      "conflicts": 0,
+      "groups": 50,
+      "retained": 50,
+      "rows": 50
+    },
+    "previous+recent_size_m0r0-dadda488": {
+      "conflicts": 0,
+      "groups": 50,
+      "retained": 50,
+      "rows": 50
+    },
+    "previous+recent_size_r11l-aa269680": {
+      "conflicts": 0,
+      "groups": 50,
+      "retained": 50,
+      "rows": 50
+    },
+    "previous+recent_size_re86-4e57566e": {
+      "conflicts": 0,
+      "groups": 50,
+      "retained": 50,
+      "rows": 50
+    },
+    "previous+recent_size_s5i5-a48e4b1d": {
+      "conflicts": 0,
+      "groups": 49,
+      "retained": 49,
+      "rows": 49
+    },
+    "previous+recent_size_sb26-7fbdac44": {
+      "conflicts": 0,
+      "groups": 49,
+      "retained": 49,
+      "rows": 49
+    },
+    "previous+recent_size_sc25-f9b21a2f": {
+      "conflicts": 0,
+      "groups": 50,
+      "retained": 50,
+      "rows": 50
+    },
+    "previous+recent_size_sk48-41055498": {
+      "conflicts": 0,
+      "groups": 49,
+      "retained": 49,
+      "rows": 49
+    },
+    "previous+recent_size_sp80-0ee2d095": {
+      "conflicts": 0,
+      "groups": 29,
+      "retained": 49,
+      "rows": 49
+    },
+    "previous+recent_size_su15-4c352900": {
+      "conflicts": 0,
+      "groups": 49,
+      "retained": 49,
+      "rows": 49
+    },
+    "previous+recent_size_tn36-ab4f63cc": {
+      "conflicts": 0,
+      "groups": 49,
+      "retained": 49,
+      "rows": 49
+    },
+    "previous+recent_size_tr87-cd924810": {
+      "conflicts": 0,
+      "groups": 50,
+      "retained": 50,
+      "rows": 50
+    },
+    "previous+recent_size_tu93-2b534c15": {
+      "conflicts": 0,
+      "groups": 49,
+      "retained": 49,
+      "rows": 49
+    },
+    "previous+recent_size_vc33-9851e02b": {
+      "conflicts": 0,
+      "groups": 49,
+      "retained": 49,
+      "rows": 49
+    },
+    "previous+recent_size_wa30-ee6fef47": {
+      "conflicts": 0,
+      "groups": 50,
+      "retained": 50,
+      "rows": 50
+    },
+    "previous_ar25-e3c63847": {
+      "conflicts": 0,
+      "groups": 49,
+      "retained": 49,
+      "rows": 49
+    },
+    "previous_bp35-0a0ad940": {
+      "conflicts": 0,
+      "groups": 19,
+      "retained": 45,
+      "rows": 45
+    },
+    "previous_cd82-fb555c5d": {
+      "conflicts": 0,
+      "groups": 50,
+      "retained": 50,
+      "rows": 50
+    },
+    "previous_cn04-65d47d14": {
+      "conflicts": 0,
+      "groups": 50,
+      "retained": 50,
+      "rows": 50
+    },
+    "previous_dc22-4c9bff3e": {
+      "conflicts": 0,
+      "groups": 50,
+      "retained": 50,
+      "rows": 50
+    },
+    "previous_ft09-0d8bbf25": {
+      "conflicts": 0,
+      "groups": 8,
+      "retained": 50,
+      "rows": 50
+    },
+    "previous_g50t-5849a774": {
+      "conflicts": 0,
+      "groups": 50,
+      "retained": 50,
+      "rows": 50
+    },
+    "previous_ka59-9f096b4a": {
+      "conflicts": 0,
+      "groups": 50,
+      "retained": 50,
+      "rows": 50
+    },
+    "previous_lf52-271a04aa": {
+      "conflicts": 0,
+      "groups": 49,
+      "retained": 49,
+      "rows": 49
+    },
+    "previous_lp85-305b61c3": {
+      "conflicts": 0,
+      "groups": 40,
+      "retained": 50,
+      "rows": 50
+    },
+    "previous_ls20-9607627b": {
+      "conflicts": 0,
+      "groups": 50,
+      "retained": 50,
+      "rows": 50
+    },
+    "previous_m0r0-dadda488": {
+      "conflicts": 1,
+      "groups": 49,
+      "retained": 48,
+      "rows": 50
+    },
+    "previous_r11l-aa269680": {
+      "conflicts": 0,
+      "groups": 50,
+      "retained": 50,
+      "rows": 50
+    },
+    "previous_re86-4e57566e": {
+      "conflicts": 0,
+      "groups": 50,
+      "retained": 50,
+      "rows": 50
+    },
+    "previous_s5i5-a48e4b1d": {
+      "conflicts": 0,
+      "groups": 49,
+      "retained": 49,
+      "rows": 49
+    },
+    "previous_sb26-7fbdac44": {
+      "conflicts": 0,
+      "groups": 49,
+      "retained": 49,
+      "rows": 49
+    },
+    "previous_sc25-f9b21a2f": {
+      "conflicts": 0,
+      "groups": 50,
+      "retained": 50,
+      "rows": 50
+    },
+    "previous_sk48-41055498": {
+      "conflicts": 7,
+      "groups": 42,
+      "retained": 35,
+      "rows": 49
+    },
+    "previous_sp80-0ee2d095": {
+      "conflicts": 0,
+      "groups": 29,
+      "retained": 49,
+      "rows": 49
+    },
+    "previous_su15-4c352900": {
+      "conflicts": 0,
+      "groups": 49,
+      "retained": 49,
+      "rows": 49
+    },
+    "previous_tn36-ab4f63cc": {
+      "conflicts": 0,
+      "groups": 49,
+      "retained": 49,
+      "rows": 49
+    },
+    "previous_tr87-cd924810": {
+      "conflicts": 0,
+      "groups": 50,
+      "retained": 50,
+      "rows": 50
+    },
+    "previous_tu93-2b534c15": {
+      "conflicts": 0,
+      "groups": 49,
+      "retained": 49,
+      "rows": 49
+    },
+    "previous_vc33-9851e02b": {
+      "conflicts": 0,
+      "groups": 49,
+      "retained": 49,
+      "rows": 49
+    },
+    "previous_wa30-ee6fef47": {
+      "conflicts": 3,
+      "groups": 47,
+      "retained": 44,
+      "rows": 50
+    },
+    "recent_size_ar25-e3c63847": {
+      "conflicts": 0,
+      "groups": 49,
+      "retained": 49,
+      "rows": 49
+    },
+    "recent_size_bp35-0a0ad940": {
+      "conflicts": 0,
+      "groups": 19,
+      "retained": 45,
+      "rows": 45
+    },
+    "recent_size_cd82-fb555c5d": {
+      "conflicts": 0,
+      "groups": 50,
+      "retained": 50,
+      "rows": 50
+    },
+    "recent_size_cn04-65d47d14": {
+      "conflicts": 2,
+      "groups": 47,
+      "retained": 46,
+      "rows": 50
+    },
+    "recent_size_dc22-4c9bff3e": {
+      "conflicts": 0,
+      "groups": 50,
+      "retained": 50,
+      "rows": 50
+    },
+    "recent_size_ft09-0d8bbf25": {
+      "conflicts": 0,
+      "groups": 8,
+      "retained": 50,
+      "rows": 50
+    },
+    "recent_size_g50t-5849a774": {
+      "conflicts": 0,
+      "groups": 50,
+      "retained": 50,
+      "rows": 50
+    },
+    "recent_size_ka59-9f096b4a": {
+      "conflicts": 0,
+      "groups": 50,
+      "retained": 50,
+      "rows": 50
+    },
+    "recent_size_lf52-271a04aa": {
+      "conflicts": 0,
+      "groups": 49,
+      "retained": 49,
+      "rows": 49
+    },
+    "recent_size_lp85-305b61c3": {
+      "conflicts": 0,
+      "groups": 40,
+      "retained": 50,
+      "rows": 50
+    },
+    "recent_size_ls20-9607627b": {
+      "conflicts": 0,
+      "groups": 50,
+      "retained": 50,
+      "rows": 50
+    },
+    "recent_size_m0r0-dadda488": {
+      "conflicts": 0,
+      "groups": 50,
+      "retained": 50,
+      "rows": 50
+    },
+    "recent_size_r11l-aa269680": {
+      "conflicts": 0,
+      "groups": 50,
+      "retained": 50,
+      "rows": 50
+    },
+    "recent_size_re86-4e57566e": {
+      "conflicts": 0,
+      "groups": 50,
+      "retained": 50,
+      "rows": 50
+    },
+    "recent_size_s5i5-a48e4b1d": {
+      "conflicts": 0,
+      "groups": 49,
+      "retained": 49,
+      "rows": 49
+    },
+    "recent_size_sb26-7fbdac44": {
+      "conflicts": 0,
+      "groups": 49,
+      "retained": 49,
+      "rows": 49
+    },
+    "recent_size_sc25-f9b21a2f": {
+      "conflicts": 0,
+      "groups": 50,
+      "retained": 50,
+      "rows": 50
+    },
+    "recent_size_sk48-41055498": {
+      "conflicts": 0,
+      "groups": 49,
+      "retained": 49,
+      "rows": 49
+    },
+    "recent_size_sp80-0ee2d095": {
+      "conflicts": 0,
+      "groups": 29,
+      "retained": 49,
+      "rows": 49
+    },
+    "recent_size_su15-4c352900": {
+      "conflicts": 0,
+      "groups": 49,
+      "retained": 49,
+      "rows": 49
+    },
+    "recent_size_tn36-ab4f63cc": {
+      "conflicts": 0,
+      "groups": 49,
+      "retained": 49,
+      "rows": 49
+    },
+    "recent_size_tr87-cd924810": {
+      "conflicts": 0,
+      "groups": 50,
+      "retained": 50,
+      "rows": 50
+    },
+    "recent_size_tu93-2b534c15": {
+      "conflicts": 0,
+      "groups": 49,
+      "retained": 49,
+      "rows": 49
+    },
+    "recent_size_vc33-9851e02b": {
+      "conflicts": 0,
+      "groups": 49,
+      "retained": 49,
+      "rows": 49
+    },
+    "recent_size_wa30-ee6fef47": {
+      "conflicts": 0,
+      "groups": 50,
+      "retained": 50,
+      "rows": 50
+    },
+    "renamed": {
+      "conflicts": 0,
+      "groups": 2,
+      "retained": 4,
+      "rows": 4
+    },
+    "single": {
+      "conflicts": 0,
+      "groups": 1,
+      "retained": 1,
+      "rows": 1
+    },
+    "visible_net_ar25-e3c63847": {
+      "conflicts": 0,
+      "groups": 49,
+      "retained": 49,
+      "rows": 49
+    },
+    "visible_net_bp35-0a0ad940": {
+      "conflicts": 0,
+      "groups": 19,
+      "retained": 45,
+      "rows": 45
+    },
+    "visible_net_cd82-fb555c5d": {
+      "conflicts": 1,
+      "groups": 49,
+      "retained": 48,
+      "rows": 50
+    },
+    "visible_net_cn04-65d47d14": {
+      "conflicts": 3,
+      "groups": 45,
+      "retained": 44,
+      "rows": 50
+    },
+    "visible_net_dc22-4c9bff3e": {
+      "conflicts": 0,
+      "groups": 50,
+      "retained": 50,
+      "rows": 50
+    },
+    "visible_net_ft09-0d8bbf25": {
+      "conflicts": 0,
+      "groups": 7,
+      "retained": 50,
+      "rows": 50
+    },
+    "visible_net_g50t-5849a774": {
+      "conflicts": 1,
+      "groups": 49,
+      "retained": 48,
+      "rows": 50
+    },
+    "visible_net_ka59-9f096b4a": {
+      "conflicts": 1,
+      "groups": 49,
+      "retained": 48,
+      "rows": 50
+    },
+    "visible_net_lf52-271a04aa": {
+      "conflicts": 0,
+      "groups": 49,
+      "retained": 49,
+      "rows": 49
+    },
+    "visible_net_lp85-305b61c3": {
+      "conflicts": 0,
+      "groups": 37,
+      "retained": 50,
+      "rows": 50
+    },
+    "visible_net_ls20-9607627b": {
+      "conflicts": 0,
+      "groups": 50,
+      "retained": 50,
+      "rows": 50
+    },
+    "visible_net_m0r0-dadda488": {
+      "conflicts": 2,
+      "groups": 48,
+      "retained": 46,
+      "rows": 50
+    },
+    "visible_net_r11l-aa269680": {
+      "conflicts": 0,
+      "groups": 50,
+      "retained": 50,
+      "rows": 50
+    },
+    "visible_net_re86-4e57566e": {
+      "conflicts": 0,
+      "groups": 50,
+      "retained": 50,
+      "rows": 50
+    },
+    "visible_net_s5i5-a48e4b1d": {
+      "conflicts": 0,
+      "groups": 49,
+      "retained": 49,
+      "rows": 49
+    },
+    "visible_net_sb26-7fbdac44": {
+      "conflicts": 0,
+      "groups": 49,
+      "retained": 49,
+      "rows": 49
+    },
+    "visible_net_sc25-f9b21a2f": {
+      "conflicts": 0,
+      "groups": 50,
+      "retained": 50,
+      "rows": 50
+    },
+    "visible_net_sk48-41055498": {
+      "conflicts": 8,
+      "groups": 41,
+      "retained": 33,
+      "rows": 49
+    },
+    "visible_net_sp80-0ee2d095": {
+      "conflicts": 0,
+      "groups": 29,
+      "retained": 49,
+      "rows": 49
+    },
+    "visible_net_su15-4c352900": {
+      "conflicts": 0,
+      "groups": 44,
+      "retained": 49,
+      "rows": 49
+    },
+    "visible_net_tn36-ab4f63cc": {
+      "conflicts": 0,
+      "groups": 49,
+      "retained": 49,
+      "rows": 49
+    },
+    "visible_net_tr87-cd924810": {
+      "conflicts": 0,
+      "groups": 50,
+      "retained": 50,
+      "rows": 50
+    },
+    "visible_net_tu93-2b534c15": {
+      "conflicts": 0,
+      "groups": 49,
+      "retained": 49,
+      "rows": 49
+    },
+    "visible_net_vc33-9851e02b": {
+      "conflicts": 0,
+      "groups": 49,
+      "retained": 49,
+      "rows": 49
+    },
+    "visible_net_wa30-ee6fef47": {
+      "conflicts": 4,
+      "groups": 46,
+      "retained": 42,
+      "rows": 50
+    },
+    "visible_ordered_ar25-e3c63847": {
+      "conflicts": 0,
+      "groups": 49,
+      "retained": 49,
+      "rows": 49
+    },
+    "visible_ordered_bp35-0a0ad940": {
+      "conflicts": 0,
+      "groups": 19,
+      "retained": 45,
+      "rows": 45
+    },
+    "visible_ordered_cd82-fb555c5d": {
+      "conflicts": 1,
+      "groups": 49,
+      "retained": 48,
+      "rows": 50
+    },
+    "visible_ordered_cn04-65d47d14": {
+      "conflicts": 3,
+      "groups": 45,
+      "retained": 44,
+      "rows": 50
+    },
+    "visible_ordered_dc22-4c9bff3e": {
+      "conflicts": 0,
+      "groups": 50,
+      "retained": 50,
+      "rows": 50
+    },
+    "visible_ordered_ft09-0d8bbf25": {
+      "conflicts": 0,
+      "groups": 7,
+      "retained": 50,
+      "rows": 50
+    },
+    "visible_ordered_g50t-5849a774": {
+      "conflicts": 1,
+      "groups": 49,
+      "retained": 48,
+      "rows": 50
+    },
+    "visible_ordered_ka59-9f096b4a": {
+      "conflicts": 1,
+      "groups": 49,
+      "retained": 48,
+      "rows": 50
+    },
+    "visible_ordered_lf52-271a04aa": {
+      "conflicts": 0,
+      "groups": 49,
+      "retained": 49,
+      "rows": 49
+    },
+    "visible_ordered_lp85-305b61c3": {
+      "conflicts": 0,
+      "groups": 37,
+      "retained": 50,
+      "rows": 50
+    },
+    "visible_ordered_ls20-9607627b": {
+      "conflicts": 0,
+      "groups": 50,
+      "retained": 50,
+      "rows": 50
+    },
+    "visible_ordered_m0r0-dadda488": {
+      "conflicts": 2,
+      "groups": 48,
+      "retained": 46,
+      "rows": 50
+    },
+    "visible_ordered_r11l-aa269680": {
+      "conflicts": 0,
+      "groups": 50,
+      "retained": 50,
+      "rows": 50
+    },
+    "visible_ordered_re86-4e57566e": {
+      "conflicts": 0,
+      "groups": 50,
+      "retained": 50,
+      "rows": 50
+    },
+    "visible_ordered_s5i5-a48e4b1d": {
+      "conflicts": 0,
+      "groups": 49,
+      "retained": 49,
+      "rows": 49
+    },
+    "visible_ordered_sb26-7fbdac44": {
+      "conflicts": 0,
+      "groups": 49,
+      "retained": 49,
+      "rows": 49
+    },
+    "visible_ordered_sc25-f9b21a2f": {
+      "conflicts": 0,
+      "groups": 50,
+      "retained": 50,
+      "rows": 50
+    },
+    "visible_ordered_sk48-41055498": {
+      "conflicts": 8,
+      "groups": 41,
+      "retained": 33,
+      "rows": 49
+    },
+    "visible_ordered_sp80-0ee2d095": {
+      "conflicts": 0,
+      "groups": 29,
+      "retained": 49,
+      "rows": 49
+    },
+    "visible_ordered_su15-4c352900": {
+      "conflicts": 0,
+      "groups": 44,
+      "retained": 49,
+      "rows": 49
+    },
+    "visible_ordered_successor_ar25-e3c63847": {
+      "conflicts": 0,
+      "groups": 49,
+      "retained": 49,
+      "rows": 49
+    },
+    "visible_ordered_successor_bp35-0a0ad940": {
+      "conflicts": 0,
+      "groups": 19,
+      "retained": 45,
+      "rows": 45
+    },
+    "visible_ordered_successor_cd82-fb555c5d": {
+      "conflicts": 1,
+      "groups": 49,
+      "retained": 48,
+      "rows": 50
+    },
+    "visible_ordered_successor_cn04-65d47d14": {
+      "conflicts": 3,
+      "groups": 45,
+      "retained": 44,
+      "rows": 50
+    },
+    "visible_ordered_successor_dc22-4c9bff3e": {
+      "conflicts": 0,
+      "groups": 50,
+      "retained": 50,
+      "rows": 50
+    },
+    "visible_ordered_successor_ft09-0d8bbf25": {
+      "conflicts": 0,
+      "groups": 7,
+      "retained": 50,
+      "rows": 50
+    },
+    "visible_ordered_successor_g50t-5849a774": {
+      "conflicts": 1,
+      "groups": 49,
+      "retained": 48,
+      "rows": 50
+    },
+    "visible_ordered_successor_ka59-9f096b4a": {
+      "conflicts": 1,
+      "groups": 49,
+      "retained": 48,
+      "rows": 50
+    },
+    "visible_ordered_successor_lf52-271a04aa": {
+      "conflicts": 0,
+      "groups": 49,
+      "retained": 49,
+      "rows": 49
+    },
+    "visible_ordered_successor_lp85-305b61c3": {
+      "conflicts": 0,
+      "groups": 37,
+      "retained": 50,
+      "rows": 50
+    },
+    "visible_ordered_successor_ls20-9607627b": {
+      "conflicts": 0,
+      "groups": 50,
+      "retained": 50,
+      "rows": 50
+    },
+    "visible_ordered_successor_m0r0-dadda488": {
+      "conflicts": 2,
+      "groups": 48,
+      "retained": 46,
+      "rows": 50
+    },
+    "visible_ordered_successor_r11l-aa269680": {
+      "conflicts": 0,
+      "groups": 50,
+      "retained": 50,
+      "rows": 50
+    },
+    "visible_ordered_successor_re86-4e57566e": {
+      "conflicts": 0,
+      "groups": 50,
+      "retained": 50,
+      "rows": 50
+    },
+    "visible_ordered_successor_s5i5-a48e4b1d": {
+      "conflicts": 0,
+      "groups": 49,
+      "retained": 49,
+      "rows": 49
+    },
+    "visible_ordered_successor_sb26-7fbdac44": {
+      "conflicts": 0,
+      "groups": 49,
+      "retained": 49,
+      "rows": 49
+    },
+    "visible_ordered_successor_sc25-f9b21a2f": {
+      "conflicts": 0,
+      "groups": 50,
+      "retained": 50,
+      "rows": 50
+    },
+    "visible_ordered_successor_sk48-41055498": {
+      "conflicts": 8,
+      "groups": 41,
+      "retained": 33,
+      "rows": 49
+    },
+    "visible_ordered_successor_sp80-0ee2d095": {
+      "conflicts": 0,
+      "groups": 29,
+      "retained": 49,
+      "rows": 49
+    },
+    "visible_ordered_successor_su15-4c352900": {
+      "conflicts": 0,
+      "groups": 44,
+      "retained": 49,
+      "rows": 49
+    },
+    "visible_ordered_successor_tn36-ab4f63cc": {
+      "conflicts": 0,
+      "groups": 49,
+      "retained": 49,
+      "rows": 49
+    },
+    "visible_ordered_successor_tr87-cd924810": {
+      "conflicts": 0,
+      "groups": 50,
+      "retained": 50,
+      "rows": 50
+    },
+    "visible_ordered_successor_tu93-2b534c15": {
+      "conflicts": 0,
+      "groups": 49,
+      "retained": 49,
+      "rows": 49
+    },
+    "visible_ordered_successor_vc33-9851e02b": {
+      "conflicts": 0,
+      "groups": 49,
+      "retained": 49,
+      "rows": 49
+    },
+    "visible_ordered_successor_wa30-ee6fef47": {
+      "conflicts": 4,
+      "groups": 46,
+      "retained": 42,
+      "rows": 50
+    },
+    "visible_ordered_tn36-ab4f63cc": {
+      "conflicts": 0,
+      "groups": 49,
+      "retained": 49,
+      "rows": 49
+    },
+    "visible_ordered_tr87-cd924810": {
+      "conflicts": 0,
+      "groups": 50,
+      "retained": 50,
+      "rows": 50
+    },
+    "visible_ordered_tu93-2b534c15": {
+      "conflicts": 0,
+      "groups": 49,
+      "retained": 49,
+      "rows": 49
+    },
+    "visible_ordered_vc33-9851e02b": {
+      "conflicts": 0,
+      "groups": 49,
+      "retained": 49,
+      "rows": 49
+    },
+    "visible_ordered_wa30-ee6fef47": {
+      "conflicts": 4,
+      "groups": 46,
+      "retained": 42,
+      "rows": 50
+    },
+    "visit_ar25-e3c63847": {
+      "conflicts": 0,
+      "groups": 49,
+      "retained": 49,
+      "rows": 49
+    },
+    "visit_bp35-0a0ad940": {
+      "conflicts": 0,
+      "groups": 19,
+      "retained": 45,
+      "rows": 45
+    },
+    "visit_cd82-fb555c5d": {
+      "conflicts": 0,
+      "groups": 50,
+      "retained": 50,
+      "rows": 50
+    },
+    "visit_cn04-65d47d14": {
+      "conflicts": 0,
+      "groups": 50,
+      "retained": 50,
+      "rows": 50
+    },
+    "visit_dc22-4c9bff3e": {
+      "conflicts": 0,
+      "groups": 50,
+      "retained": 50,
+      "rows": 50
+    },
+    "visit_ft09-0d8bbf25": {
+      "conflicts": 0,
+      "groups": 50,
+      "retained": 50,
+      "rows": 50
+    },
+    "visit_g50t-5849a774": {
+      "conflicts": 0,
+      "groups": 50,
+      "retained": 50,
+      "rows": 50
+    },
+    "visit_ka59-9f096b4a": {
+      "conflicts": 0,
+      "groups": 50,
+      "retained": 50,
+      "rows": 50
+    },
+    "visit_lf52-271a04aa": {
+      "conflicts": 0,
+      "groups": 49,
+      "retained": 49,
+      "rows": 49
+    },
+    "visit_lp85-305b61c3": {
+      "conflicts": 0,
+      "groups": 50,
+      "retained": 50,
+      "rows": 50
+    },
+    "visit_ls20-9607627b": {
+      "conflicts": 0,
+      "groups": 50,
+      "retained": 50,
+      "rows": 50
+    },
+    "visit_m0r0-dadda488": {
+      "conflicts": 0,
+      "groups": 50,
+      "retained": 50,
+      "rows": 50
+    },
+    "visit_r11l-aa269680": {
+      "conflicts": 0,
+      "groups": 50,
+      "retained": 50,
+      "rows": 50
+    },
+    "visit_re86-4e57566e": {
+      "conflicts": 0,
+      "groups": 50,
+      "retained": 50,
+      "rows": 50
+    },
+    "visit_s5i5-a48e4b1d": {
+      "conflicts": 0,
+      "groups": 49,
+      "retained": 49,
+      "rows": 49
+    },
+    "visit_sb26-7fbdac44": {
+      "conflicts": 0,
+      "groups": 49,
+      "retained": 49,
+      "rows": 49
+    },
+    "visit_sc25-f9b21a2f": {
+      "conflicts": 0,
+      "groups": 50,
+      "retained": 50,
+      "rows": 50
+    },
+    "visit_sk48-41055498": {
+      "conflicts": 0,
+      "groups": 49,
+      "retained": 49,
+      "rows": 49
+    },
+    "visit_sp80-0ee2d095": {
+      "conflicts": 0,
+      "groups": 29,
+      "retained": 49,
+      "rows": 49
+    },
+    "visit_su15-4c352900": {
+      "conflicts": 0,
+      "groups": 49,
+      "retained": 49,
+      "rows": 49
+    },
+    "visit_tn36-ab4f63cc": {
+      "conflicts": 0,
+      "groups": 49,
+      "retained": 49,
+      "rows": 49
+    },
+    "visit_tr87-cd924810": {
+      "conflicts": 0,
+      "groups": 50,
+      "retained": 50,
+      "rows": 50
+    },
+    "visit_tu93-2b534c15": {
+      "conflicts": 0,
+      "groups": 49,
+      "retained": 49,
+      "rows": 49
+    },
+    "visit_vc33-9851e02b": {
+      "conflicts": 0,
+      "groups": 49,
+      "retained": 49,
+      "rows": 49
+    },
+    "visit_wa30-ee6fef47": {
+      "conflicts": 0,
+      "groups": 50,
+      "retained": 50,
+      "rows": 50
+    }
+  },
+  "versions": [
+    "4.16.1",
+    "2026.12-25",
+    "2026.12-05"
+  ]
+}
