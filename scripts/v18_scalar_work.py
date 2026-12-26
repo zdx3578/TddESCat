@@ -253,17 +253,44 @@ def ranked_repeat_command(decision, prior, confirmation_history):
     return action_key(action)
 
 
-def checked_late_goal_commands(decision, prior, ordinary, extra, verified_goal_bindings, *, confirmation_history=None):
+def unprojected_click(reason, experimental):
+    if reason in ("uncovered", "click_role_unproved"):
+        return True
+    # MechanismPrediction joins the sorted, distinct refusals of all
+    # applicable models only when none supplies support. "uncovered"
+    # (no model) and positive or disputed supports cannot occur in a join.
+    if not experimental or not isinstance(reason, str):
+        return False
+    refusals = reason.split(",")
+    negative = {"click_role_unproved", "read_output_binding", "incomplete_effect_binding",
+                "unresolved_joint_output", "unresolved_joint_role_equality", "competing_measurement_successors",
+                "resource_precondition", "observed_color_precondition", "selection_already_matches",
+                "joint_role_placement", "resource_interaction_scope", "unobserved_destination",
+                "entry_colors_out_of_scope", "unverified_competing_binding", "measurement_interaction_unproved",
+                "unresolved_condition", "learned_condition_false", "learned_condition_unknown",
+                "shared_resource_binding_unproved"}
+    return refusals == sorted(set(refusals)) and set(refusals) <= negative
+
+
+def checked_late_goal_commands(decision, prior, ordinary, extra, verified_goal_bindings, *,
+                               confirmation_history=None, verified_effect_bindings=()):
     """Public goals are bound after scalar ranking. Only admit additional,
     unselected probes after independent source, menu and branch validation."""
     if not extra:
         return []
     require(prior is not None and 6 in prior["available_actions"]
-            and verified_goal_bindings and verified_goal_bindings == decision.get("public_goal_bindings"),
+            and (verified_goal_bindings or verified_effect_bindings)
+            and verified_goal_bindings == decision.get("public_goal_bindings"),
             "Unverified public goal outside scalar ranking")
     bound = {action_key(r["action"]): r for r in verified_goal_bindings}
-    require(len(bound) == len(verified_goal_bindings) and extra <= bound.keys()
-            and all(k[0] == 6 and (bound[k]["goals"] or bound[k]["continuation"]) for k in extra),
+    # bind_effect_command! runs after bind_public_goal_commands!. An
+    # unselected experimental probe has no control or scalar credit.
+    experiments = defaultdict(list)
+    for question, (op, action) in verified_effect_bindings:
+        experiments[action_key(action)].append(dict(question=question, operation=op))
+    require(len(bound) == len(verified_goal_bindings)
+            and all(k[0] == 6 and (k in experiments or k in bound and
+                                   (bound[k]["goals"] or bound[k]["continuation"])) for k in extra),
             "Spurious late goal command")
     # Reconstruct the complete visible shortlist before attributing any
     # difference to a late binding. A missing ordinary vote remains an error.
@@ -301,24 +328,25 @@ def checked_late_goal_commands(decision, prior, ordinary, extra, verified_goal_b
         _, x, y = key
         require(set(action) == {"id", "x", "y"} and all(natural(i) for i in key)
                 and x < 64 and y < 64 and y < len(frame) and x < len(frame[y])
-                # Both outcomes deny a projection. The latter records that a
-                # click model could not be bound, even on a legal coordinate.
-                and candidate["reason"] in ("uncovered", "click_role_unproved")
+                and unprojected_click(candidate["reason"], key in experiments)
                 and not candidate["projected_sources"]
                 and not candidate["projection_conflicts"] and not candidate["relation_reads"],
                 "Late goal command lacks a legal, unqualified current coordinate")
         pigment, cells = next((color, cells) for color, cells in groups if (x, y) in cells)
         # The exact public coordinate is legal here. A component identity,
         # effect or control grant cannot be transported by position alone.
+        binding = bound.get(key, dict(goals=[], continuation=None))
         additions.append(dict(action=action, before=decision["before_ref"], level=prior["levels_completed"],
-                              goals=bound[key]["goals"], continuation=bound[key]["continuation"],
+                              goals=binding["goals"], continuation=binding["continuation"],
                               pigment=pigment, component_size=len(cells), role="unselected_probe",
                               refusal=candidate["reason"], object_continuity=None, authorization=None))
+        if key in experiments:
+            additions[-1]["experiments"] = experiments[key]
     return additions
 
 
 def checked_scalar_work(decision, prediction, event, version, *, prior=None, previous_action=None, ledger=False,
-                        verified_goal_bindings=(), confirmation_history=None):
+                        verified_goal_bindings=(), confirmation_history=None, verified_effect_bindings=()):
     supplement = decision.get("scalar_supplement")
     require(("scalar_supplement" in decision) == ledger, "Unversioned or missing supplement outcome")
     if not ledger:
@@ -330,7 +358,8 @@ def checked_scalar_work(decision, prediction, event, version, *, prior=None, pre
     candidates = [action_key(c["action"]) for c in decision["candidates"]]
     extra = set(candidates) - ordinary - {selected}
     additions = checked_late_goal_commands(decision, prior, ordinary, extra, verified_goal_bindings,
-                                           confirmation_history=confirmation_history)
+                                           confirmation_history=confirmation_history,
+                                           verified_effect_bindings=verified_effect_bindings)
     require(len(candidates) == len(set(candidates)) and selected in candidates
             and (supplement is not None) == (selected not in ordinary)
             and set(candidates) == ordinary | {selected} | extra, "Missing or spurious scalar candidate")

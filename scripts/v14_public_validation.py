@@ -12949,7 +12949,8 @@ class EffectPreparationAudit:
                            condition=condition, reads=links[0]["reads"])
 
     def consume(self, event, prior, response, decision, prediction, check, raw, grants,
-                coverage=None, history_scopes=None, original_scope=None, *, route_evidence=None, check_at=None):
+                coverage=None, history_scopes=None, original_scope=None, *, route_evidence=None, check_at=None,
+                verified_effect_bindings=None):
         from scripts.v18_rebound_preparation import rebound_goal, rebound_outcome
         from tests.bench.v14_computation_process import action_key
         from scripts.v18_effect_route import checked_routes, operation_and_action, route_outcome, route_reads
@@ -13107,6 +13108,11 @@ class EffectPreparationAudit:
                 self.pending = dict(goal=successor, previous=event["event_id"])
             result.update(selected=goal["definition"], outcome=status, previous=cap["previous"], reads=reads)
         self.observe(event, prior, response, origin)
+        if verified_effect_bindings is not None:
+            # Only expose capabilities reconstructed from the prefix and
+            # checked against the complete frozen offer set above.
+            for proposal in seen.values():
+                verified_effect_bindings.append((proposal["question"], operation_and_action(proposal["capability"])))
         return result if expected or result.get("route_rejections") else None
 
 
@@ -14202,13 +14208,14 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
                                    or receipt_successor_version < 3 or typed_outputs_version < 2):
                 raise ValueError("Experimental route lacks the public projection and scoped receipt protocols")
             effect_preparation = None
+            verified_effect_bindings = []
             if effect_preparations is not None:
                 route_evidence = dict(history_version=preparation_before, receipt=receipt, visits=frontier_visits,
                                       ledger=typed_output_feedback, decision_at=effect_decision_at, receipt_checker=receipt_checker,
                                       refutations=projected_refutations or {})
                 effect_preparation = effect_preparations.consume(event, prior, response, decision, prediction, check,
                     raw_dispatch, control_grants, frontier_coverage, frontier_scopes, history_scope,
-                    route_evidence=route_evidence, check_at=effect_check_at)
+                    route_evidence=route_evidence, check_at=effect_check_at, verified_effect_bindings=verified_effect_bindings)
             # Revalidate before this action's effect readings can update the typed ledger.
             goal_recheck = None
             if public_goal_plan_version:
@@ -14317,6 +14324,7 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
             scalar_work = checked_scalar_work(decision, prediction, event, 0 if raw_dispatch else scalar_version,
                                               ledger=activation == 3 and not raw_dispatch and not closure_session.get("frozen", False),
                                               verified_goal_bindings=verified_goal_bindings,
+                                              verified_effect_bindings=verified_effect_bindings,
                                               confirmation_history=(receipt, decision_at, effect_check_at),
                                               prior=prior, previous_action=previous[0]["action"]["id"])
             if scalar_work is not None:

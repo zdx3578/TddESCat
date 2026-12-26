@@ -1,0 +1,54 @@
+{
+  "category": {
+    "julia_replay": {
+      "matched": 52,
+      "work_limit": []
+    },
+    "projected": 52,
+    "recorded": 52,
+    "runtime": {
+      "matched": 52,
+      "work_limit": []
+    },
+    "windows": 11
+  },
+  "original": {
+    "attempt_completed_or_won": true,
+    "commit": "6ecd2d69741c5fb76ea613ee16086ad137530c5d",
+    "config_sha256": "22d71584b0c7716a0950612e2c1e94ac471c7c7fc6d239abbcdaa9c08bc48af7",
+    "launch_identity": "verified",
+    "receipt_chain_sha256": "f4d23d0a7ec044c051314d0653bf522238888debfb2ab0e7abd7dec3e2c357b2",
+    "replay_verified": true,
+    "source_sha256": "f888c3f130fc7377bfc70c9f9e8b7884a3fbe19f7d49a87c119c5f4b51a02637",
+    "status": "verified_bounded_launch"
+  },
+  "readers": {
+    "scripts/v14_public_validation.py": "55ad6f717cf6c937a1e103a14033423838d883f3c34dafb3bfdbe20d174196f6",
+    "scripts/v18_scalar_work.py": "e5e8089c26ffd54e32af4b22b5e93dfde33faae79c3aa8d52464765709d4d7f2",
+    "scripts/v21_question_readings.py": "7cef039f2f9901787dd2d5b73410d2b632607dae731d30f574f12c00a5f31737"
+  },
+  "recheck": {
+    "origin_verifier_sha256": "ed8428824183676abbb549043091ebd5fd04d970767a8589312df1c91e60f59d",
+    "original_completed": false,
+    "original_origin": {
+      "detail": "Unverified public goal outside scalar ranking",
+      "error": "ValueError",
+      "stage": "audit_game",
+      "status": "unverified"
+    },
+    "original_report_sha256": "fd57a212e3eeaf7c51521106e759720515232fae16012a3a4fd77e3c428e22aa",
+    "reader_sha256": "3cfb36eca28796a3c5de0fadf38c7413d7589fb31eb98cce0478c6e9855c5839",
+    "verifier_sha256": "55ad6f717cf6c937a1e103a14033423838d883f3c34dafb3bfdbe20d174196f6"
+  },
+  "report_sha256": "691fa150cac2ebbb08f0d8ea2da63994ac750278f36aaa9484dc257d1f78dc19",
+  "window": {
+    "final_verdicts": 52,
+    "receipt_chain_sha256": "f4d23d0a7ec044c051314d0653bf522238888debfb2ab0e7abd7dec3e2c357b2",
+    "resets": 1,
+    "through": {
+      "event": "e-87891942211a31d7-c000000054",
+      "manifest": "09c9a34eb0b586060ffca678a8da094fc0125051d79966cf726ec93c31fe0780",
+      "sequence": 54
+    }
+  }
+}

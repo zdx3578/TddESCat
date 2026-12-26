@@ -213,6 +213,45 @@ class NumericQuestionReadings(unittest.TestCase):
 
 
 class PendingConcreteEffects(unittest.TestCase):
+    def paired(self, obligation):
+        from scripts.v14_public_validation import semantic_digest
+
+        key, args, prediction = self.data()
+        decision, check = args[:2]
+        task = decision["public_relation_task"]
+        task["obligation"] = obligation
+        contract = deepcopy(decision["question_contracts"][0])
+        subject = contract["subject"]
+        subject[4] = obligation
+        fields = [["producers", obligation["producers"]]]
+        other = semantic_digest(["relation", [*subject[:4], fields, None, None]])
+        contract["question"] = other
+        decision["question_contracts"].append(contract)
+        arb = decision["task_arbitration"]
+        arb["candidates"].append(arb["candidates"][0] | dict(question=other, subject=subject))
+        arb["served"].append(other)
+        rows = check["question_settlement"]["questions"]
+        rows.append(rows[0] | dict(question=other))
+        prediction["predicted_values"]["question-" + other] = deepcopy(contract)
+        return key, other, args, prediction
+
+    def test_competing_roles_and_plain_observation_keep_independent_keys(self):
+        key, other, args, prediction = self.paired(dict(comparison="distinguish_moving_roles", producers=["a"*64]))
+        self.assertNotEqual(key, other)
+        status = ("pending", "requires_further_evidence")
+        self.assertEqual(checked_question_outcomes(*args, prediction=prediction), {key: status, other: status})
+        args[0]["task_arbitration"]["served"].remove(other)
+        with self.assertRaises(ValueError):
+            checked_question_outcomes(*args, prediction=prediction)
+
+    def test_comparison_cannot_import_a_producer_or_another_obligation(self):
+        for change in (dict(comparison="unverified"), dict(producers=[]),
+                       dict(producers=["b"*64]), dict(context="unverified")):
+            with self.subTest(change=change), self.assertRaisesRegex(ValueError, "own tested producers"):
+                _, _, args, prediction = self.paired(
+                    dict(comparison="distinguish_moving_roles", producers=["a"*64]) | change)
+                checked_question_outcomes(*args, prediction=prediction)
+
     def data(self, selected=True):
         from scripts.v14_public_validation import semantic_digest
 
