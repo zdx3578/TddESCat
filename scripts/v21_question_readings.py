@@ -539,10 +539,11 @@ def local_motion_votes(missing, declarations, check, prediction, event, prior, r
     for row in check["effect_query_checks"]:
         ref = row["query_ref"]
         if (ref not in wanted or row.get("independent") is not False or row.get("observable") is not True
-                or row.get("observation_reason") != "observed" or row.get("joint_status") != "established"):
+                or row.get("observation_reason") != "observed"
+                or row.get("joint_status") not in ("established", "refuted")):
             continue
         q = declarations[ref]
-        if q.get("expression") is not None or q.get("binding") is not None:
+        if q.get("expression") is not None or q.get("binding") is not None or q.get("joint_prediction") is not None:
             continue
         positive = q["guard"] == "proven" and q["holds"] is True
         negative = q["guard"] == "disproven" and q["holds"] is False and q["semantics"] == "total"
@@ -556,6 +557,11 @@ def local_motion_votes(missing, declarations, check, prediction, event, prior, r
             continue
         raw = row["raw_value"]
         x, y = (min(c[i] for c in witness["support"]) for i in range(2))
+        # A failed tuple need not refute each member. Accept its negative
+        # local reading only when that exact public displacement failed.
+        # A disproven total condition can predict this absence correctly.
+        if row["joint_status"] == "refuted" and raw == q["value"]:
+            continue
         status = "supported" if (raw == q["value"]) == q["holds"] else "refuted"
         if (q["channel"] != f"translation-{x}-{y}" or row["actual"] != raw
                 or row["applicability"] != ("applicable" if positive else "inapplicable")

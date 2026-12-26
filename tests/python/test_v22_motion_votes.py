@@ -39,6 +39,28 @@ class MotionVotes(TestCase):
         self.declared["n"]["semantics"] = "sufficient"
         self.assertEqual(self.votes(), {"p": "supported"})
 
+    def test_failed_joint_motion_requires_a_measured_local_failure(self):
+        for row in self.rows:
+            row.update(joint_status="refuted")
+        self.assertEqual(self.votes(), {})
+        for ref, declaration in self.declared.items():
+            declaration.update(value=[1, 0])
+            self.frozen["claim-"+ref] = deepcopy(declaration)
+        for row in self.rows:
+            status = "refuted" if row["query_ref"] == "p" else "supported"
+            row.update(status=status, agreement=status, raw_effect=False)
+        self.assertEqual(self.votes(), {"n": "supported", "p": "refuted"})
+        self.assertEqual(self.votes(dict(self.frame, levels_completed=1)), {})
+        for row in self.rows:
+            row.update(joint_status="unresolved")
+        self.assertEqual(self.votes(), {})
+        self.rows[0].update(joint_status="refuted", actual=[-1, 0])
+        with self.assertRaises(ValueError):
+            self.votes()
+        self.rows[0].update(actual=[0, 0])
+        self.declared["n"]["joint_prediction"] = {"rows": []}
+        self.assertEqual(self.votes(), {})
+
     def test_damaged_evidence(self):
         for change in (dict(status="supported"), dict(event="other"), dict(raw_effect=False),
                        dict(actual=[0, 1]), dict(applicability="applicable")):
