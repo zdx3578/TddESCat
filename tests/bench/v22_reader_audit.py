@@ -60,17 +60,23 @@ def words(rows, key):
     return tuple(expected(*key, q) for q in rows)
 
 
-def matrix(rows, code=()):
+def question_matrix(rows):
     groups = {}
     examples = []
     for r in rows:
         members = tuple(map(tuple, r["members"]))
         require(members and sorted(set(members)) == list(members), "unordered binding")
         examples.append([groups.setdefault(members, len(groups)+1), *r["click"]])
-    data = [[len(groups), len(code)]]
+    data = []
     for g in groups:
         data.extend([[len(g)], list(chain.from_iterable(g))])
     data.extend(examples)
+    return len(groups), data
+
+
+def matrix(rows, code=()):
+    count, body = question_matrix(rows)
+    data = [[count, len(code)], *body]
     if code:
         data.extend(code)
     else:

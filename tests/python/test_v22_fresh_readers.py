@@ -1,7 +1,7 @@
 from copy import deepcopy
 import unittest
 
-from scripts.v22_fresh_readers import candidate_rows, evidence, prepare, scores
+from scripts.v22_fresh_readers import candidate_rows, evidence, expanded_scope, prepare, scores
 from tests.bench.v22_task_cut import archive, recover
 
 
@@ -25,6 +25,21 @@ class FrozenBranches(unittest.TestCase):
         locked = dict(start, available_actions=[1, 2])
         with self.assertRaisesRegex(ValueError, "no comparable"):
             prepare(cut, opening, locked, set())
+
+    def test_out_of_prefix_disjoint_bindings(self):
+        cut = recover()
+        history = list(archive(cut["source"]["game"], cut["source"]["prefix"]))
+        prefix, roots, next_command = expanded_scope(cut, history)
+        self.assertEqual((len(prefix), len(roots)), (15, 24))
+        self.assertEqual(next_command, history[len(prefix)]["action"])
+        self.assertTrue(all(root not in cut["unseen"]["roots"] for root in roots))
+        qs = candidate_rows(cut["train"], prefix[-1]["response"]["frame"][-1], roots)
+        self.assertEqual(len(qs), 264)
+        self.assertTrue(all("answer" not in q for q in qs))
+        members = [tuple(point) for q in qs[::11] for point in q["members"]]
+        self.assertEqual(len(members), len(set(members)))
+        with self.assertRaisesRegex(ValueError, "no independent binding"):
+            expanded_scope(cut, history[:len(prefix)])
 
     def test_competing_answers_and_incomplete_observations(self):
         shape = dict(shape=[[0, 0, 1], [2, 1, 1]], offsets=[[0, 0], [0, 1], [1, 2], [1, 1]])

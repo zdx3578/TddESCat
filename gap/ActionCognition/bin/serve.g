@@ -61,7 +61,7 @@ ACRequest := function(stream,op,n,state)
         if m<0 then Error("negative column count"); fi;
         if op=9 then revision:=ACRead(stream,3); answers:=ACRead(stream,n); fi;
         legs:=List([1..m],i->ACRead(stream,n));
-        if op=9 then return ACSearchDelta(state,revision[1],revision[2],revision[3],legs,answers); fi;
+        if op=9 then return ACSearchDelta(state.partitions,revision[1],revision[2],revision[3],legs,answers); fi;
         return ACPartitions(n,legs);
     elif op=11 then
         parameters:=ACRead(stream,4); m:=parameters[1];
@@ -120,14 +120,27 @@ ACRequest := function(stream,op,n,state)
             return ACSynthesize(legs,rows,answers);
         fi;
         return ACProgramWire(List([1..parameters[2]],i->ACRead(stream,3)),legs,rows);
+    elif op=21 then
+        rows:=List([1..n],i->ACReadGroup(stream,3));
+        legs:=List([1..n],i->Flat(ACReadGroup(stream,1)));
+        return ACDerive(state,rows,legs);
+    elif op=22 then
+        parameters:=ACRead(stream,3);
+        if Minimum(parameters)<1 then Error("empty binding or reader"); fi;
+        a:=ACRead(stream,parameters[3]);
+        legs:=List([1..parameters[2]],i->ACReadGroup(stream,2));
+        rows:=List([1..n],i->ACRead(stream,3));
+        return ACUseReaders(state,parameters[1],a,legs,rows);
+    elif op=23 then
+        return ACRemoveRoots(state,ACRead(stream,1)[1],ACRead(stream,n));
     fi;
     Error("unknown action operation");
 end;
 
 ACServe := function()
     local stream, request, session, seq, ops, op, answer, n, state;
-    stream:=InputTextUser(); state:=[];
-    ops:=["matches","cover","binding","visible","preimage","projection","factor","finite","minima","partitions","incidence","rebuild","offsets","inverse","rebind","restrict","trial_order","obligations","synthesize","interpret"];
+    stream:=InputTextUser(); state:=rec(partitions:=[],readers:=fail,generation:=0);
+    ops:=["matches","cover","binding","visible","preimage","projection","factor","finite","minima","partitions","incidence","rebuild","offsets","inverse","rebind","restrict","trial_order","obligations","synthesize","interpret","derive","consume","retire"];
     request:=ACRead(stream,5);
     session:=request[2];
     if request<>[22,session,0,0,0] or session<=0 then Error("invalid action handshake"); fi;

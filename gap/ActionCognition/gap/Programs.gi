@@ -199,3 +199,131 @@ ACSynthesize := function(shapes,examples,answers)
     for proof in graph.proofs do Add(output,Length(proof)); Append(output,proof); od;
     return output;
 end;
+
+# Abstract only corresponding, type-equal instructions in an already
+# checked expression. A varying column becomes a parameter. Correlated
+# parameters keep their original substitutions, not their product.
+ACDerivedCode := function(family,slot)
+    local k,i,inst,code;
+    code:=[];
+    for inst in family.body do
+        i:=inst[1];
+        if i<0 then
+            k:=family.bindings[slot][-i];
+            if ACReadTypes[k]<>family.types[-i] then Error("rebound parameter changed type"); fi;
+        else k:=i; fi;
+        Add(code,[k,inst[2],inst[3]]);
+    od;
+    return code;
+end;
+
+ACDerive := function(state,programs,roots)
+    local skeletons,code,ids,group,first,i,j,types,family,definitions,parameters,
+          ops,pos,row,wire,catalog,indices;
+    skeletons:=[];
+    for code in programs do
+        types:=ACTypeGraph(code,ACReadTypes);
+        if Last(types)<>7 or ACSlice(code,Length(code))<>code then Error("unverified reader shape"); fi;
+        Add(skeletons,List(code,r->[ACReadTypes[r[1]],r[2],r[3]]));
+    od;
+    if Length(programs)<>Length(roots) or not ForAll(roots,s->not IsEmpty(s) and Set(s)=s and Minimum(s)>0)
+    then Error("missing reader support"); fi;
+    ids:=ACClassRows(ACPartitionKey(skeletons));
+    wire:=[state.generation+1,Length(ids)];
+    catalog:=[]; indices:=[];
+    for group in ids do
+        first:=programs[group[1]];
+        family:=rec(members:=group,body:=[],types:=[],bindings:=[]);
+        parameters:=[];
+        for i in [1..Length(first)] do
+            row:=ShallowCopy(first[i]);
+            ops:=List(group,j->programs[j][i][1]);
+            if Length(Set(ops))>1 then
+                pos:=Position(parameters,ops);
+                if pos=fail then
+                    Add(parameters,ops); pos:=Length(parameters);
+                    Add(family.types,ACReadTypes[row[1]]);
+                fi;
+                row[1]:=-pos;
+            fi;
+            Add(family.body,row);
+        od;
+        definitions:=[];
+        for i in [1..Length(group)] do
+            j:=group[i];
+            Add(family.bindings,List(parameters,v->v[i]));
+            code:=ACDerivedCode(family,i);
+            if code<>programs[j] then Error("failed concrete reconstruction"); fi;
+            indices[j]:=[Length(catalog)+1,i];
+            AddSet(definitions,code);
+        od;
+        Append(wire,[Length(group),Length(first),Length(parameters),Length(definitions)]);
+        Append(wire,group); Append(wire,Flat(family.body)); Append(wire,Flat(family.bindings));
+        Add(catalog,family);
+    od;
+    state.generation:=state.generation+1;
+    state.readers:=rec(catalog:=catalog,indices:=indices,roots:=roots,withdrawn:=[]);
+    return wire;
+end;
+
+ACRemoveRoots := function(state,generation,removed)
+    local bank,before,after,lost;
+    if generation<>state.generation or state.readers=fail then Error("stale program generation"); fi;
+    if removed<>Set(removed) or IsEmpty(removed) or Minimum(removed)<1 then Error("invalid evidence cut"); fi;
+    bank:=state.readers;
+    before:=bank.withdrawn;
+    after:=Union(before,removed);
+    lost:=Filtered([1..Length(bank.roots)],i->IsEmpty(Intersection(before,bank.roots[i])) and
+        not IsEmpty(Intersection(after,bank.roots[i])));
+    bank.withdrawn:=after;
+    return Concatenation([generation,Length(lost)],lost);
+end;
+
+ACDemandGraph := function(state,generation,wanted)
+    local bank,code,leaves,k,slot,reader,r,row,to,pos,full;
+    if state.generation<>generation or state.readers=fail then Error("crossed reader generation"); fi;
+    if Length(Set(wanted))<>Length(wanted) or IsEmpty(wanted) then Error("repeated or missing purpose"); fi;
+    bank:=state.readers;
+    code:=[]; leaves:=[]; full:=0;
+    for k in wanted do
+        if not k in [1..Length(bank.indices)] or not IsEmpty(Intersection(bank.roots[k],bank.withdrawn))
+        then Error("withdrawn or unknown reader"); fi;
+        slot:=bank.indices[k];
+        reader:=ACDerivedCode(bank.catalog[slot[1]],slot[2]);
+        full:=full+Length(reader);
+        to:=[0];
+        for r in reader do
+            row:=[r[1],to[r[2]+1],to[r[3]+1]];
+            pos:=Position(code,row);
+            if pos=fail then Add(code,row); pos:=Length(code); fi;
+            Add(to,pos);
+        od;
+        Add(leaves,Last(to));
+    od;
+    return rec(code:=code,leaves:=leaves,full:=full);
+end;
+
+# Bind the same derived operation at multiple real sites. Keep the
+# concrete question map even when several observations ask the same
+# mathematical question, and keep all original suppliers for settlement.
+ACUseReaders := function(state,generation,wanted,shapes,examples)
+    local plan,reps,answers,k,q,values,ins,row,id,answer,j;
+    ACCheckRoles(shapes,examples);
+    plan:=ACDemandGraph(state,generation,wanted);
+    reps:=ACPartitionKey(examples); answers:=[];
+    for k in [1..Length(examples)] do
+        id:=reps[k];
+        if IsBound(answers[id]) then continue; fi;
+        q:=examples[k]; values:=[[]];
+        for ins in plan.code do
+            Add(values,ACReadValue(ins[1],values[ins[2]+1],values[ins[3]+1],shapes[q[1]],q{[2,3]}));
+        od;
+        answers[id]:=List(plan.leaves,j->values[j+1]);
+    od;
+    answer:=[generation,Length(wanted),Length(answers),plan.full,Length(plan.code)];
+    Append(answer,reps); Append(answer,wanted);
+    for row in answers do
+        for j in row do Add(answer,Length(j)); Append(answer,j); od;
+    od;
+    return answer;
+end;

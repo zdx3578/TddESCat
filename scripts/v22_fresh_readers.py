@@ -51,7 +51,7 @@ def prepare(cut, initial, current, old_commands):
     require(current and current["state"] == "NOT_FINISHED" and 6 in current["available_actions"]
             and current["levels_completed"] == before["levels_completed"], "no comparable click after branch")
     image = current["frame"][-1]
-    # The roots came from the public reset. A new object after the
+    # The roots came from the sealed public prefix. A new object after the
     # introductory action cannot be silently added to the test.
     roots = cut["unseen"]["roots"]
     visible = novel_scope(cut["train"], image)
@@ -64,6 +64,64 @@ def prepare(cut, initial, current, old_commands):
             commands.append(cmd)
     return dict(roots=roots, questions=questions, commands=commands,
                 historical_commands=[cmd for cmd in commands if tuple(cmd) in old_commands])
+
+
+def expanded_scope(cut, history):
+    """First pre-action image with distinct, previously unused complete bindings."""
+    seen = cut["unseen"]["roots"]
+    for n, turn in enumerate(history[:-1], 1):
+        before = turn["response"]
+        if before["state"] != "NOT_FINISHED" or 6 not in before["available_actions"]:
+            continue
+        frame = before["frame"][-1]
+        groups = [o for o in novel_scope(cut["train"], frame) if o not in seen]
+        if len(groups) < 2:
+            continue
+        used, disjoint = set(), []
+        for u, v in groups:
+            sites = {(u+i, v+j) for i, j, _ in cut["train"]["shape"]}
+            if used.isdisjoint(sites):
+                disjoint.append([u, v])
+                used.update(sites)
+        if len(disjoint) >= 2:
+            return history[:n], disjoint, history[n]["action"]
+    raise ValueError("no independent binding on any pre-action image")
+
+
+def derived_predictions(ask, model, questions, admitted=None):
+    from tests.bench.v22_derived import consume, derive
+    from tests.bench.v22_reader_audit import words
+    usable = [r for r in model["recipes"] if r["sufficient"]]
+    codes = [r["code"] for r in usable]
+    generation, families = derive(ask, codes, [[1] for _ in codes])
+    require(len(families) < len(codes) and any(f["parameters"] for f in families), "no common operation")
+    if admitted is not None:
+        require(digest(families) == admitted, "changed derived program")
+    columns, cost = consume(ask, generation, list(range(1, len(codes)+1)), codes, questions)
+    proposals = []
+    for r, column in zip(usable, columns, strict=True):
+        require(column == words(questions, r["key"]), "different projection on rebinding")
+        action = {tuple(k): v for k, v in r["action"]}
+        proposals.append(dict(definition=r["definition"], key=r["key"], guesses=[action.get(v) for v in column]))
+    require(cost["executed"] < cost["expanded"], "no shared work")
+    return proposals, dict(templates=families, cost=cost)
+
+
+def expanded_prefix(ask, cut, model, history):
+    scope, roots, old = expanded_scope(cut, history)
+    # Use the first disjoint binding only to establish a new public prefix.
+    # All remaining bindings were reserved before its response is available.
+    anchor, *reserved = roots
+    questions = candidate_rows(cut["train"], scope[-1]["response"]["frame"][-1], [anchor])
+    proposals, proof = derived_predictions(ask, model, questions)
+    for i, q in enumerate(questions):
+        guesses = [p["guesses"][i] for p in proposals]
+        cmd = [6, *q["click"]]
+        if cmd != old and guesses[0] is not None and guesses[0] != q["before"] and all(g == guesses[0] for g in guesses):
+            return scope, dict(first=cmd, roots=reserved, archived_next=old, anchor=anchor,
+                               steps=len(scope), prefix=digest(scope), guesses=guesses, expected=guesses[0],
+                               introduction=q, derivation=proof)
+    raise ValueError("no supported novel command for the first binding")
 
 
 def execute(ctx):
@@ -79,29 +137,41 @@ def execute(ctx):
     # Only the 22 previously confirmed interventions enter discovery.
     with kernel(settings) as (ask, discovery):
         model = frozen(ask, cut["train"]["rows"])
+        derived = ctx.stage == "derived"
+        if derived:
+            beginning, branch_plan = expanded_prefix(ask, cut, model, history)
+        else:
+            beginning = [dict(action=RESET, response=history[0]["response"])]
+            branch_plan = cut["unseen"]
     save(out/"definition.json", model)
     model_digest = file_digest(out/"definition.json")
-    start = dict(program=model_digest, sdk=versions(), entrypoint="PublicSDK", source=source, cut=file_digest(cut_path/"seal.json"), branch=cut["unseen"])
+    start = dict(program=model_digest, sdk=versions(), entrypoint="PublicSDK", source=source, cut=file_digest(cut_path/"seal.json"), branch=branch_plan)
     save(out/"entry.json", start)
     preparation = file_digest(out/"entry.json")
-    beginning = [dict(action=RESET, response=history[0]["response"])]
-    command = tuple(cut["unseen"]["first"])
-    require(command != tuple(history[1]["action"]), "repeated old prefix")
+    command = tuple(branch_plan["first"])
+    require(command != tuple(history[len(beginning)]["action"]), "repeated old prefix")
     with TrialEnvironments(ctx.bundle, out) as sessions:
         wire = out/"branch.jsonl.gz"
         sessions.capture(game, beginning, command, wire, preparation)
         intro, current = read_arm(game, beginning, command, wire, preparation)
         save(out/"intro.json", intro)
         require(intro["status"] == "aligned", "new prefix not aligned")
-        tests = prepare(cut, beginning[0], current, old_commands)
+        anchor_hit = None
+        if derived:
+            anchor_hit = evidence(branch_plan["introduction"], current["frame"][-1]) == branch_plan["expected"]
+        tests = prepare(dict(cut, unseen=branch_plan), beginning[-1], current, old_commands)
         prefix = beginning + [dict(action=command, response=current)]
         # A clean worker has no access to the training session.
         with kernel(settings) as (ask, interpretation):
             frozen_model = json.loads((out/"definition.json").read_bytes())
             require(frozen_model == json.loads(json.dumps(model)), "program changed on restart")
-            predictions = predict(ask, frozen_model, tests["questions"])
+            if derived:
+                admitted = digest(branch_plan["derivation"]["templates"])
+                predictions, proof = derived_predictions(ask, frozen_model, tests["questions"], admitted)
+            else:
+                predictions, proof = predict(ask, frozen_model, tests["questions"]), None
         schedule = dict(preparation=preparation, prefix=digest(prefix), branch=intro["sha256"],
-                        predictions=predictions, **tests)
+                        predictions=predictions, derivation=proof, **tests)
         save(out/"schedule.json", schedule)
         seal = file_digest(out/"schedule.json")
         start_ns = monotonic_ns()
@@ -135,5 +205,7 @@ def execute(ctx):
                 historical_command_overlap=len(tests["historical_commands"]),
                 confirmed=sum(t["status"] == "aligned" for t in trials),
                 rivals=len(counts), scores=counts, skipped_ordinary_credit=True,
+                bindings=len(tests["roots"]), anchor_hit=anchor_hit,
+                derived_work=proof["cost"] if derived else None,
                 elapsed_ns=elapsed_ns, discovery=discovery, interpretation=interpretation,
                 published=False, authority=False)
