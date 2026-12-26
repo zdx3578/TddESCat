@@ -1,0 +1,127 @@
+# One state per native session. Values identifying events, payloads and
+# qualifications are lossless positive integers on the wire; 0 is absent.
+# No command can become eligible due to a lost acknowledgement or restart.
+BindGlobal("ACTransactionWidths",[11,14,7,8,11,10]);
+
+ACCommandShape := function(cmd)
+    if cmd[1]=6 then return Minimum(cmd{[2,3]})>=0 and Maximum(cmd{[2,3]})<64; fi;
+    return cmd[1] in [0..7] and cmd{[2,3]}=[-1,-1];
+end;
+
+# kind, subject, frozen version, current version, counts, excluded reads.
+# The first three fields identify a right; the others are witnesses for its
+# continued use or removal. A stale right cannot return with a new witness.
+ACRightChange := function(rows)
+    local i,r,firstBad;
+    if rows=[[0,0,0,0,0,0,0]] then return 0; fi;
+    firstBad:=0;
+    for i in [1..Length(rows)] do
+        r:=rows[i];
+        if not r[1] in [1..3] or Minimum(r{[2,3]})<=0 or Minimum(r{[4..7]})<0 or
+           (r[1]<>3 and r{[5..7]}<>[0,0,0]) or (r[1]<>2 and r[4]=0) then
+            return fail;
+        fi;
+        if firstBad=0 and (r[3]<>r[4] or r[5]<>r[6] or r[7]>0) then firstBad:=i; fi;
+    od;
+    return firstBad;
+end;
+
+# Row: slot, previous event and response, decision and prediction,
+# (action,x,y), completion, observed event and response.
+# Special actions -1 and 8 mark a local rejection and the opened card.
+ACConsumeCommand := function(t,r)
+    local a;
+    if r[1]<>t.slot or r[2]<>t.before or r[3]<>t.reply or t.phase=5 then return false; fi;
+    a:=r[6];
+    if r[9]=0 then
+        t.phase:=5;
+        return true;
+    elif r[9]=2 then
+        if r{[4..8]}<>[0,0,-1,-1,-1] or r{[10,11]}<>[0,0] then return false; fi;
+    elif r[9]<>1 then return false;
+    elif a=8 then
+        if t.slot<>1 or r{[4..8]}<>[0,0,8,-1,-1] or r{[10,11]}<>[0,0] then return false; fi;
+    else
+        if t.slot=1 or not ACCommandShape(r{[6..8]}) or
+           (a=0 and r{[4,5]}<>[0,0]) or (a>0 and Minimum(r{[2..5]})<=0) or
+           Minimum(r{[10,11]})<=0 or r[10] in t.events then return false; fi;
+        t.before:=r[10]; t.reply:=r[11]; AddSet(t.events,t.before);
+        t.sent:=t.sent+1;
+        if a>0 then t.ordinary:=t.ordinary+1; fi;
+    fi;
+    t.slot:=t.slot+1;
+    t.phase:=1; t.withdrawn:=[]; t.lost:=[];
+    return true;
+end;
+
+ACTransaction := function(state,mode,rows)
+    local t,r,k,i,bad,choice,rights,record;
+    if IsEmpty(rows) or not mode in [1..Length(ACTransactionWidths)] or
+       not ForAll(rows,x->Length(x)=ACTransactionWidths[mode]) then Error("bad transaction frame"); fi;
+    # Restart is only legal once in a fresh worker. The transport has
+    # already validated all raw receipts against the public environment.
+    if mode=1 then
+        if IsBound(state.authority) then return [0,0,1]; fi;
+        t:=rec(slot:=1,before:=0,reply:=0,sent:=0,ordinary:=0,phase:=1,events:=[]);
+        for r in rows do
+            if not ACConsumeCommand(t,r) then return [0,t.slot,2]; fi;
+        od;
+        if t.phase<>5 and t.before=0 then return [0,t.slot,3]; fi;
+        state.authority:=t;
+        return [t.phase,t.slot,t.sent,t.ordinary];
+    fi;
+    if not IsBound(state.authority) then return [0,0,4]; fi;
+    t:=state.authority;
+    if t.phase=5 then return [0,t.slot,5]; fi;
+    if mode=6 then
+        # Reattach unsent tombstones, never an authorization to reissue.
+        if t.phase<>1 or not IsEmpty(t.withdrawn) then return [0,t.slot,6]; fi;
+        rights:=[]; record:=[];
+        for r in rows do
+            if r[1]<>t.slot or r[2]<>t.before or r[3]<=0 or r[3] in record or
+               ACRightChange([r{[4..10]}])<>1 or r{[4..6]} in rights then return [0,t.slot,7]; fi;
+            Add(record,r[3]); Add(rights,r{[4..6]});
+        od;
+        t.withdrawn:=record; t.lost:=rights;
+        return [1,t.slot,Length(record)];
+    fi;
+    if mode=3 then
+        if t.phase<>2 then return [0,t.slot,8]; fi;
+        bad:=ACRightChange(rows);
+        if bad=fail or ForAny(rows,x->x{[1..3]} in t.lost) then return [0,t.slot,9]; fi;
+        if bad>0 then
+            Add(t.withdrawn,t.bound[4]); Add(t.lost,rows[bad]{[1..3]}); t.phase:=1;
+            return [3,t.slot,bad];
+        fi;
+        t.phase:=3;
+        return [2,t.slot,0];
+    fi;
+    if Length(rows)<>1 then return [0,t.slot,10]; fi;
+    r:=rows[1];
+    if r{[1..3]}<>[t.slot,t.before,t.reply] then return [0,t.slot,11]; fi;
+    if mode=2 then
+        # Freeze the selected command *and* the separately bound command.
+        # Require matching public predecessor, menu and remaining budget.
+        choice:=r{[9..11]};
+        if t.phase<>1 or r[5]<>Length(t.withdrawn) or r[4] in t.withdrawn or
+           r[6]<=0 or r[6]<>r[7] or not r[8] in [0..127] or
+           choice<>r{[12..14]} or not ACCommandShape(choice) or
+           (choice[1]=0 and (r[4]<>0 or r[5]<>0)) or
+           (choice[1]>0 and (r[4]<=0 or QuoInt(r[8],2^(choice[1]-1)) mod 2=0))
+        then return [0,t.slot,12]; fi;
+        t.bound:=Concatenation(r{[1..4]},choice); t.phase:=2;
+        return [1,t.slot,Length(t.withdrawn)];
+    elif mode=4 then
+        # Only the prepared action and sealed prediction can consume this
+        # permission. After this point every failure requires a raw receipt.
+        if t.phase<>3 or r{[1,2,3,4,6,7,8]}<>t.bound or
+           (r[6]=0 and r[5]<>0) or (r[6]>0 and r[5]<=0) then return [0,t.slot,13]; fi;
+        t.flight:=r; t.phase:=4;
+        return Concatenation([4,t.slot],r{[6..8]});
+    elif mode=5 then
+        if t.phase<>4 or r{[1..8]}<>t.flight or not r[9] in [0,1] or
+           not ACConsumeCommand(t,r) then return [0,t.slot,14]; fi;
+        return [t.phase,t.slot,t.sent,t.ordinary];
+    fi;
+    Error("unknown action transaction");
+end;
