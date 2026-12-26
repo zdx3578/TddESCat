@@ -32,8 +32,10 @@ function measured_coordinate(option,key)
     claim=get(option.common_probe,:binding,nothing)
     candidate=get(option,:candidate,nothing)
     (isnothing(claim) || isnothing(candidate) || isempty(claim.button)) && return false
+    repeated=get(claim,:evidence,nothing)==:repeated_coordinate
     claim.mode==:coordinate && claim.command==key && key in claim.aliases &&
-        claim.representative ∉ claim.aliases && length(claim.aliases)>1 &&
+        claim.representative ∉ claim.aliases && length(claim.sources)>1 &&
+        (repeated ? length(claim.aliases)==1 : length(claim.aliases)>1) &&
         allunique(claim.aliases) && allunique(claim.sources) &&
         length(claim.sources)>=length(claim.aliases) && claim.representative==(6,candidate.point...) &&
         A.binding_center(claim.button)==candidate.point && key[2:3] in claim.button &&

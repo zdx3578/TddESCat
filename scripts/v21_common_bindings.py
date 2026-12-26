@@ -47,7 +47,8 @@ def binding_scope(claim, frame, history, *, continued=False):
     cmd = tuple(claim["command"])
     aliases = list(map(tuple, claim["aliases"]))
     button = list(map(tuple, claim["button"]))
-    require(len(aliases) > 1 and aliases == sorted(set(aliases)) and
+    repeated = claim.get("evidence") == "repeated_coordinate"
+    require((len(aliases) == 1 if repeated else len(aliases) > 1) and aliases == sorted(set(aliases)) and
             cmd in aliases and cmd[1:] in button, "missing measured member")
     require(component(frame, cmd[1:]) == button, "changed trigger")
     representative = (6, *center(button))
@@ -58,6 +59,7 @@ def binding_scope(claim, frame, history, *, continued=False):
     require(tuple(claim["representative"]) == representative and cmd == actual and claim["mode"] == mode and
             all(k == 6 and x in xs and y in ys for k, x, y in aliases), "unjustified click permission")
     sources = claim["sources"]
+    require(not repeated or (mode == "coordinate" and len(sources) > 1), "not a measured repeat")
     require(len(sources) >= len(aliases) and len(set(sources)) == len(sources), "missing alias evidence")
     if history is None:
         return
@@ -234,6 +236,8 @@ def check_measurements(claim, rule, frame, history):
         after = [(*old, int(value)) for old, value in zip(after, new, strict=True)]
         require(Counter(before) == Counter(after), "unbalanced historical signatures")
         counts.append(str(prod(factorial(k) for k in Counter(before).values())))
+    if claim.get("evidence") == "repeated_coordinate":
+        require(any(len(set(labels)) > 1 for labels in before), "duplicated input")
     require(counts == rule["counts"], "incorrect running ambiguity")
     expected_blocks = [dict(sources=[i for i, x in enumerate(before, 1) if x == label],
                             targets=[i for i, x in enumerate(after, 1) if x == label])
