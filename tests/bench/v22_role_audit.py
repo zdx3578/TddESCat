@@ -36,6 +36,32 @@ def trial_order(talk):
     return count
 
 
+def obligations(talk):
+    rng = random.Random(212642)
+    counts = [0]*4
+    domain = list(product([0, 1, 2, 5, 63], repeat=2))
+    for _ in range(160):
+        writes = {p: (*p, *rng.sample([0, 1, 143, 255], 2)) for p in rng.sample(domain, rng.randrange(26))}
+        inputs = group(writes.values()) if writes else [[0]]
+        expected = []
+        n = rng.randint(1, 12)
+        for _ in range(n):
+            task = []
+            for p in rng.sample(domain, rng.randint(1, len(domain))):
+                effect = (*p, *rng.sample([0, 1, 143, 255], 2))
+                if p in writes and rng.getrandbits(1):
+                    effect = writes[p]
+                valid = rng.randint(0, 1)
+                task.append((*effect, valid))
+                result = 1 if not valid else 2 if p not in writes else 3 if writes[p] != effect else 0
+                expected.append(result)
+                counts[result] += 1
+            inputs += group(task)
+        require(talk(18, n, "obligations", inputs) == expected, "incorrect postprocessor mask")
+    require(min(counts) > 0, "missing obligation outcomes")
+    return dict(zip(("satisfied", "protected", "omitted", "overwritten"), counts))
+
+
 def verify(talk):
     rng = random.Random(220104)
     readings = candidates = bindings = absent = tied = overlaps = 0
@@ -117,7 +143,7 @@ def verify(talk):
                         and len(selected) == count and visited <= seeds, "restriction changed eligible bindings")
     require(min(absent, tied, overlaps) > 0, "insufficient negative coverage")
     return dict(readings=readings, tied=tied, inverse_sites=candidates, rebound=bindings, absent=absent,
-                multiple=overlaps, trials=trial_order(talk))
+                multiple=overlaps, trials=trial_order(talk), obligations=obligations(talk))
 
 
 if __name__ == "__main__":

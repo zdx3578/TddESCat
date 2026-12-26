@@ -48,7 +48,8 @@ def verifier_identity():
                 scripts={f: file_digest(ROOT / "scripts" / f) for f in (
                     "v21_capture_identity.py", "v21_public25.py", "v21_collect.py", "v21_native_report.py",
                     "v14_public_validation.py", "v14_public_windows.py", "v21_action_category.py",
-                    "v21_projection.py", "v21_process_audit.py", "v14_public_prefix.py")})
+                    "v21_projection.py", "v21_process_audit.py", "v14_public_prefix.py",
+                    "v22_operational.py", "v22_commitment.py")})
 
 
 def action_category_identity(path=None, *, probe=False):

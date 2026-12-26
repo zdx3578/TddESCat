@@ -11,7 +11,7 @@ def digest(value):
 
 
 def experiments(contract):
-    return contract["source"] in ("experiment", "effect_discrimination", "intervention") or any(
+    return contract["source"] in ("experiment", "effect_discrimination", "intervention", "operational") or any(
         key in contract for key in ("projected_distinction", "construction_probe", "repair_probe",
                                     "role_binding_probe", "residual_omission_probe", "spatial_probe"))
 

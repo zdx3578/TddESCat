@@ -303,20 +303,34 @@ class OperationalAudit:
     def __init__(self):
         self.attempts = Counter()
         self.histories = defaultdict(list)
+        self.blobs = {}
+        self.roots = {}
 
     def reset(self, prior, current):
         if not prior or prior["state"] == "GAME_OVER" or prior["levels_completed"] != current["levels_completed"]:
             self.attempts.clear()
 
-    def verify(self, decision, prior, event, current, continuous):
+    def verify(self, decision, prior, event, current, continuous, check):
+        from scripts.v22_commitment import audit_commitment
         frame = prior["frame"][-1]
         history = self.histories[prior["levels_completed"], len(frame), len(frame[0])]
-        require(isinstance(decision.get("operational_domain"), dict), "missing V22 domain")
-        report = decision["operational_domain"]
-        result = audit_domain(report, history, frame, decision["candidates"], before=event["before_ref"],
-                              menu=prior["available_actions"], attempts=self.attempts)
         key = action(event["action"])
-        require(decision["tried_after_previous"] == self.attempts[key], "attempt history")
+        report = decision.get("operational_domain")
+        ticket = decision.get("adjacent_effect")
+        if ticket is None and decision.get("isolated_probe") is not None:
+            require(report is None and not supplier_inventory(decision["task_arbitration"]),
+                    "isolated probe consumed operational authority")
+            result = {}
+        else:
+            require(isinstance(report, dict), "missing V22 domain")
+            result = audit_domain(report, history, frame, decision["candidates"], before=event["before_ref"],
+                                  menu=prior["available_actions"], attempts=self.attempts)
+            require(decision["tried_after_previous"] == self.attempts[key], "attempt history")
+            audit_commitment(report, decision["task_arbitration"], ticket, decision["question_contracts"], result,
+                             check.get("adjacent_effect"), event, frame, current["frame"][-1], continuous, self.roots)
+        eid, before = event["event_id"], event["before_ref"]
+        self.roots[eid] = ["action-object/"+eid, before, eid, self.blobs[before], event["response_blob"],
+                           event["dispatch"]["decision_sha256"]]
         self.attempts[key] += 1
         if continuous:
             history.append(dict(event=event["event_id"], before=event["before_ref"], command=key,

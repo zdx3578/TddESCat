@@ -1,6 +1,6 @@
 # One sealed worker for the entire learner. Only integers and a closed set of
 # reply tags cross the wire. Keep the lock through validation and accounting.
-const ACTION_OPERATIONS=("matches","cover","binding","visible","preimage","projection","factor","finite","minima","partitions","incidence","rebuild","offsets","inverse","rebind","restrict","trial_order")
+const ACTION_OPERATIONS=("matches","cover","binding","visible","preimage","projection","factor","finite","minima","partitions","incidence","rebuild","offsets","inverse","rebind","restrict","trial_order","obligations")
 const ACTION_PROTOCOL=22
 const ACTION_PACKAGE=normpath(joinpath(@__DIR__,"../../../gap/ActionCognition"))
 const ACTION_PROGRAM=joinpath(ACTION_PACKAGE,"bin","serve.g")

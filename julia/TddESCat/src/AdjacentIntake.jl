@@ -145,14 +145,15 @@ function coverage_proposal(memory,frame,menu,route)
 end
 
 include("ResponseAdmission.jl")
+include("OperationalCommitment.jl")
 
-function adjacent_selection(memory,knowledge,entry,ranked;locked,prefix)
+function adjacent_selection(memory,knowledge,entry,ranked;locked,prefix,force_baseline=false)
     before=entry.event["event_id"]
     verify_response_prefix(prefix,memory,knowledge,entry,locked)
     baseline=first(ranked)
     uncommitted(row)=row.rank==baseline.rank && isnothing(row.follow) && isnothing(row.experiment) &&
         isnothing(row.chosen) && 1<=row.action["id"]<=6
-    choices=locked || !uncommitted(baseline) ? [baseline] : filter(uncommitted,ranked)
+    choices=locked || force_baseline || !uncommitted(baseline) ? [baseline] : filter(uncommitted,ranked)
     frame=last(entry.observation.frames)
     decision=AdjacentEffects.choose(memory,frame,action_key.(getproperty.(choices,:action));
         menu=entry.observation.available_actions,equalize=action_equalizer(memory))
@@ -227,7 +228,7 @@ function hold_commitment(memory,frame,command,menu,forecast,generation)
     merge(forecast,(;expects_empty=true,reads)),merge(generation,(;ordered)),proof
 end
 
-function adjacent_commitment(memory,entry,action,proposal,source;control=nothing,archive=nothing)
+function adjacent_commitment(memory,entry,action,proposal,source;control=nothing,archive=nothing,claims=())
     command=action_key(action)
     # Other services can supersede our proposal. Always forecast the final
     # command on its own prefix; never score the unissued action.
@@ -237,6 +238,7 @@ function adjacent_commitment(memory,entry,action,proposal,source;control=nothing
     common=reuse ? prepared.common : AdjacentEffects.common_forecast(memory.history,frame,command,entry.observation.available_actions)
     generated=reuse ? prepared.generated : AdjacentEffects.generated_forecast(memory.generated,memory,frame,command,common;
         equalize=action_equalizer(memory))
+    generated=compose_operational(memory,frame,command,generated,claims)
     generated,registration=registered_commitment(memory.generated.ordered,frame,command,generated)
     extended,transport=extend_transport(memory,entry,command,generated,archive)
     if !isnothing(transport) && !isnothing(registration) && registration.mode==:visible
@@ -293,8 +295,9 @@ function adjacent_settlement(frozen,entry,resulting,pattern,boundary)
     registration=AdjacentEffects.settle_reference(get(frozen,:registration,nothing),frames,
         boundary.history==:continuous;prior,programs=frozen.generation.programs,forecast=frozen.forecast)
     control=CommonControl.settle(get(frozen,:control,nothing),concrete,frames)
+    operational=settle_operational(frozen,concrete,frames,boundary.history)
     if boundary.history!=:continuous
-        return (;status=String(boundary.history),counts,frozen.adopted,target_hit=nothing,evidence,motion,control,
+        return (;status=String(boundary.history),operational,counts,frozen.adopted,target_hit=nothing,evidence,motion,control,
                 ordered,transport,registration)
     end
     change=adjacent_from_receipt(pattern,command,prior,last(resulting.observation.frames))
@@ -309,6 +312,6 @@ function adjacent_settlement(frozen,entry,resulting,pattern,boundary)
     target_hit=frozen.adopted && !isempty(frozen.route.target) &&
         all(row->Base.tail(row) in actual,frozen.route.target)
     information=settle_process(frozen,change)
-    (;status="settled",counts,score...,frozen.adopted,target_hit,evidence,motion,control,ordered,
+    (;status="settled",counts,score...,frozen.adopted,target_hit,evidence,motion,control,ordered,operational,
        information,transport,registration)
 end

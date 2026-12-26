@@ -99,6 +99,15 @@ ACRequest := function(stream,op,n,state)
         return ACRebind(parameters[1],parameters[2],a,legs,List([1..n],i->ACReadGroup(stream,2)));
     elif op=17 then
         return ACOfferOrder(List([1..n],i->ACRead(stream,10)));
+    elif op=18 then
+        m:=ACRead(stream,1)[1];
+        if m<0 then Error("negative outcome size"); fi;
+        rows:=[];
+        if m>0 then
+            a:=ACRead(stream,4*m);
+            rows:=List([1..m],i->a{[4*i-3..4*i]});
+        fi;
+        return ACObligations(rows,List([1..n],i->ACReadGroup(stream,5)));
     fi;
     Error("unknown action operation");
 end;
@@ -106,7 +115,7 @@ end;
 ACServe := function()
     local stream, request, session, seq, ops, op, answer, n, state;
     stream:=InputTextUser(); state:=[];
-    ops:=["matches","cover","binding","visible","preimage","projection","factor","finite","minima","partitions","incidence","rebuild","offsets","inverse","rebind","restrict","trial_order"];
+    ops:=["matches","cover","binding","visible","preimage","projection","factor","finite","minima","partitions","incidence","rebuild","offsets","inverse","rebind","restrict","trial_order","obligations"];
     request:=ACRead(stream,5);
     session:=request[2];
     if request<>[22,session,0,0,0] or session<=0 then Error("invalid action handshake"); fi;

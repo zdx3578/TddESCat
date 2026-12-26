@@ -590,6 +590,7 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
         adjacent_settlement(decision_record["adjacent_effect"],entry,resulting,after_regions.pattern,boundary) : nothing
     if !frozen && !isnothing(adjacent_verdict)
         process_learning!(learning_changes,decision_record["adjacent_effect"],adjacent_verdict,event["event_id"])
+        operational_learning!(learning_changes,adjacent_verdict.operational,event["event_id"])
     end
     endpoint_view = receipt_endpoint_view(after_regions.pattern;
         track_readers=relation_tasks && get(decision_record,"receipt_endpoint_reuse_version",0)==1)
@@ -1391,7 +1392,8 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
         read_regulation_test(contracts,operator_verdict,event,confirmations.seen) : nothing
     service_result = settle_service!(service,arbitration,event;checks=Iterators.flatten((query_checks,endpoint_checks,reading_checks)),
         recovered_validations,recovered_refutations=getproperty.(required_recovered_programs,:refutation),
-        observations=(;observation_readings,regulation_test,invention,query_feedback,public=public_results,goal_readings,confirmation=confirmation_feedback,circuit=circuit_feedback,history=history_feedback,spatial_probes,role_readings,repair_readings,output_observations,control_answers_by_question,
+        observations=(;operational=isnothing(adjacent_verdict) ? () : adjacent_verdict.operational,
+            observation_readings,regulation_test,invention,query_feedback,public=public_results,goal_readings,confirmation=confirmation_feedback,circuit=circuit_feedback,history=history_feedback,spatial_probes,role_readings,repair_readings,output_observations,control_answers_by_question,
             history_routes,frontier_preparations,scientific=scientific.responses,abstraction=abstraction_feedback,
             role_bindings,typed_control_validations,construction_answers,click_trace,visual_continuations=visual_continuation_answers,
             program_bindings=Dict(b.question=>b.result for b in program_binding_observations),
@@ -2154,6 +2156,7 @@ function check_dispatch_permissions(index,ticket,action,before;obs=nothing,known
     check_motion_priority(index,record,withhold_priority)
     check_member_permissions(index,record,action,before;obs,known)
     check_exact_permissions(index,obs,before,action,record)
+    check_operational_permissions(index,obs,before,action,record,arbitration;context)
     return nothing
 end
 

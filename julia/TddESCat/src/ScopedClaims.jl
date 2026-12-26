@@ -18,7 +18,7 @@ function scoped_services(contracts,adopted)
         c.question in seen && error("A served question has two contracts")
         push!(seen,c.question)
         use=get(c,:control_use,nothing)
-        experiment=c.source in (:experiment,:effect_discrimination,:intervention) ||
+        experiment=c.source in (:experiment,:effect_discrimination,:intervention,:operational) ||
             any(k->hasproperty(c,k),(:projected_distinction,:construction_probe,:repair_probe,
                 :role_binding_probe,:residual_omission_probe,:spatial_probe))
         roles=String["service"]

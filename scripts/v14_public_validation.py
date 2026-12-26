@@ -8476,6 +8476,9 @@ def checked_question_outcomes(decision, check, event, prior, response, endpoint_
                     expected = ("resolved", "distinguished_predictions")
                 else:
                     expected = ("pending", "requires_further_evidence")
+        elif source == "operational":
+            from scripts.v22_commitment import checked_outcome
+            expected = checked_outcome(c, decision, check, event, prior, response)
         elif source == "base" and c["queries"]:
             votes={ref:facts[ref]["status"] for ref in c["queries"] if ref in facts}
             votes.update({ref:question_effects[ref] for ref in c["queries"] if ref in (question_effects or {})})
@@ -11768,6 +11771,15 @@ def checked_event_closure(public,manifest,event,source,decision,check,verified_p
     learning_changes=[]
     if signed_learning and process_gain is not None and not session["frozen"]:
         record_learning_change(learning_changes,ref,*process_gain)
+    if signed_learning and not session["frozen"] and session.get("common_action_version",0)>=56:
+        for r in (check.get("adjacent_effect") or {}).get("operational", ()):
+            if r["hit"] is None:
+                continue
+            outcome="supported" if r["hit"] else "refuted"
+            if (verified_questions or {}).get(r["question"]) != ("resolved","operational_"+outcome):
+                raise ValueError("Unverified operational learning")
+            record_learning_change(learning_changes,ref,"operational_observation",r["supplier"],
+                                   [r["command"],r["target"]],"untested",outcome,r["observed"])
     history_protocol_version=session.get("history_protocol_learning_version",0)
     if history_protocol_version not in (0,1,2):
         raise ValueError("Unsupported history protocol learning contract")
@@ -13215,6 +13227,8 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
     effect_invention = InventionAudit()
     from scripts.v21_process_audit import ProcessAudit
     process_audit = ProcessAudit()
+    from scripts.v22_operational import OperationalAudit
+    operational_audit = OperationalAudit()
     action_effect_tasks = EffectAudit()
     response_operator = OperatorAudit()
     receipt_dimensions = ReceiptAudit()
@@ -13751,6 +13765,7 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
             action_effect_tasks.reset()
             effect_invention.reset()
             process_audit.reset()
+            operational_audit.reset(previous[1] if previous else None, response)
             response_operator.reset(previous[1] if previous else None, response, event)
             contact_history.reset()
             stationary.reset(previous[1] if previous else None, response)
@@ -14138,6 +14153,10 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
             if closure_session.get("common_action_version", 0) >= 46:
                 process_gain = process_audit.verify(event, prior, response, decision.get("adjacent_effect"),
                                                     check.get("adjacent_effect"), arbitration=arbitration)
+            if closure_session.get("common_action_version", 0) >= 56 and not closure_session["frozen"]:
+                from scripts.v21_queries import continuous
+                operational_audit.blobs[previous[0]["event_id"]] = previous[0]["response_blob"]
+                operational_audit.verify(decision, prior, event, response, continuous(event, prior, response), check)
             action_effect_tasks.verify(closure_session, decision, check, event, previous, response)
             effect_invention.verify(closure_session, decision, check, event, previous, response,
                                     confirmed_groups=control_groups)

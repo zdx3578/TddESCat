@@ -321,6 +321,7 @@ function freeze_question_contracts(arbitration,item,before_ref,proofs,relation_t
         hasproperty(p,:output_observation) && (record=merge(record,(;p.output_observation)))
         hasproperty(p,:regulation_probe) && (record=merge(record,(;p.regulation_probe)))
         hasproperty(p,:observation_probe) && (record=merge(record,(;p.observation_probe)))
+        hasproperty(p,:operational_probe) && (record=merge(record,(;p.operational_probe)))
         hasproperty(p,:effect_probe) && (record=merge(record,(;p.effect_probe)))
         hasproperty(p,:construction_probe) && (record=merge(record,(;p.construction_probe)))
         hasproperty(p,:residual_omission_probe) && (record=merge(record,(;p.residual_omission_probe)))
@@ -559,6 +560,13 @@ end
 
 function question_result(contract,checks,observations;event=nothing)
     source = contract.source
+    if source===:operational
+        row=only(x for x in observations.operational if x.question==contract.question)
+        row.event==event && row.supplier==contract.operational_probe.supplier &&
+            row.target==contract.operational_probe.target || error("Mismatched operational settlement")
+        return isnothing(row.hit) ? (:pending,:operational_boundary) :
+            (:resolved,row.hit ? :operational_supported : :operational_refuted)
+    end
     if hasproperty(contract,:effect_probe)
         probe=contract.effect_probe
         result=observations.invention

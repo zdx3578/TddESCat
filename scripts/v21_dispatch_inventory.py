@@ -113,7 +113,9 @@ def checked_inventory(decision, event, prior, *, isolated):
     arb = decision["task_arbitration"]
     if "operational_domain" in decision:
         from scripts.v22_operational import supplier_inventory
-        supplier_inventory(arb)
+        from scripts.v22_commitment import removed_suppliers
+        supplier_inventory(arb, decision["operational_domain"],
+                           removed=removed_suppliers(decision.get("adjacent_effect")))
     supplied = decision["dispatch_inventory"]
     early = supplied["early"]
     check_early(arb, early)

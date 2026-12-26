@@ -654,6 +654,9 @@ def check_generation(ticket, before, command, *, history=None, clock_history=Non
     elif ticket.get("version", 0) >= 42:
         require(trace["ordered"]["status"] not in ("registered", "incomplete_view"),
                 "unversioned view")
+    if ticket.get("version", 0) >= 56:
+        from scripts.v22_commitment import original_domain as before_operational
+        final = before_operational(ticket, final)
     if ticket.get("version", 0) >= 34:
         require("transfer" in programs, "missing common transfer trace")
     if programs.get("transfer") is not None:
@@ -1010,6 +1013,7 @@ def audit(public, *, partial=False, on_receipt=None):
     for path in ordered_event_paths(public):
         event = json.loads(path.read_bytes())
         key = event["event_id"]
+        operational.blobs[key] = event["response_blob"]
         require(key not in seen and path.stem == key and event["completion"] == "confirmed", "invalid receipt")
         data = json.loads(public_blob(public, event["response_blob"]))
         command = binding(event["action"])
@@ -1057,9 +1061,18 @@ def audit(public, *, partial=False, on_receipt=None):
         stats["issued"] += 1
         ticket = decision.get("adjacent_effect")
         if version >= 56:
-            suppliers = operational.verify(decision, prior, event, data, classify(prior, event, data) == "continuous")
+            same = classify(prior, event, data) == "continuous"
+            suppliers = operational.verify(decision, prior, event, data, same, check)
             totals["operational_suppliers"] += len(suppliers)
-            totals["operational_admissions"] += sum(x["admitted"] for x in decision["operational_domain"]["offers"])
+            domain = decision.get("operational_domain") or {}
+            totals["operational_admissions"] += sum(x["admitted"] for x in domain.get("offers", ()))
+            proof = (ticket or {}).get("operational") or {}
+            totals["operational_retries"] += len(proof.get("attempts", ()))
+            for row in (check.get("adjacent_effect") or {}).get("operational", ()):
+                totals["operational_paid"] += 1
+                totals["operational_changed"] += int(row["changed"])
+                totals["operational_hits"] += row["hit"] is True
+                totals["operational_unknown"] += row["hit"] is None
         if version >= 46:
             gain = process_audit.verify(event, prior, data, ticket, check.get("adjacent_effect"),
                                         arbitration=decision.get("task_arbitration"))

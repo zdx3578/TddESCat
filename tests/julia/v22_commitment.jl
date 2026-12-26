@@ -1,0 +1,159 @@
+module CommitmentTests
+using TddESCat, Test
+const T=TddESCat
+const A=T.AdjacentEffects
+const N=T.NativeActionCategory
+include(joinpath(@__DIR__,"../bench/v22_response_fixture.jl"))
+
+function decide(service,base,allowed)
+    T.task_arbitration(base,nothing,nothing,nothing,nothing;program=false,continuing_contact=false,
+        conditional=false,object_probes=false,service,action_comparison=true,action_tradeoffs=true,
+        compatible_service_votes=true,coverage_service=true,protect_opportunities=true,
+        remaining_actions=7,experiment_deadline_version=1,source_routes=true,scope_rotation_version=1,
+        spatial_start_version=1,operational_offers=allowed,science_scope=(;before_ref="u"))
+end
+
+function exercise(worker)
+    k=T.OnlineKnowledge()
+    m=A.Memory(solve=N.solve)
+    initial=fill(UInt8(9),6,8)
+    initial[2:3,3].=1
+    initial[2:3,5].=2
+    after=copy(initial)
+    after[2:3,3].=0
+    after[2:3,5].=3
+    start=observation("s",nothing,initial,Dict("id"=>0),1)
+    change=observation("a","s",after,Dict("id"=>6,"x"=>3,"y"=>1),2)
+    record!(k,start,change)
+    root=observation("t",nothing,initial,Dict("id"=>0),3)
+    held=observation("b","t",initial,Dict("id"=>6,"x"=>0,"y"=>0),4)
+    record!(k,root,held)
+    frame=circshift(initial,(1,1))
+    entry=observation("u",nothing,frame,Dict("id"=>0),5)
+    obs=entry.observation
+    prefix=T.prepare_response_prefix!(m,k,entry,Dict();locked=false)
+    visible=T.public_action_candidates(obs,1;role_points=prefix.points)
+    ranked=[(;action,rank=(0,),reason="uncovered",follow=nothing,experiment=nothing,chosen=nothing)
+            for action in visible.actions]
+    admission=T.admit_response_roles(prefix,m,k,entry,(;ranked,visible.click_domain),1)
+    allowed=admission.allowed
+    @test length(allowed)==3 && unique(c.row.command for c in allowed)==[(6,4,2)]
+    @test sort([length(c.offer.targets) for c in allowed])==[2,2,4]
+    proposal=T.adjacent_selection(m,k,entry,ranked;locked=false,prefix)
+    s=T.ServiceRound()
+    choose=(item,options)->decide(s,item,options)
+    function resolve(drop)
+        function predict(ar,live,local_offer)
+            trial=T.preview_operational(m,k,entry,ar,live,local_offer,nothing)
+            (drop===:none || isempty(trial.claims) || length(live)!=length(allowed)) && return trial
+            p=trial.adjacent.forecast
+            # Fault injected after the complete postprocessor chain.
+            edits=filter(e->first(e)!=0 || !(drop===:all || e[2]==3),p.edits)
+            forecast=merge(p,(;edits,predicted=count(e->first(e)==0,edits)))
+            failures=T.obligation_failures(worker,trial.claims,forecast,trial.blocked)
+            merge(trial,(;failures,adjacent=merge(trial.adjacent,(;forecast))))
+        end
+        T.resolve_response_round(choose,predict,first(ranked),proposal,allowed,()->error("illegal base retry"))
+    end
+    complete=resolve(:none)
+    @test length(complete.claims)==3 && isempty(complete.attempts)
+    @test length(complete.preview.generation.operational.extra)==4
+    @test complete.preview.forecast.proven==0
+    @test isempty(s.receipts) && isempty(s.pending)
+    revoked=resolve(:first)
+    @test length(revoked.attempts)==1 && length(only(revoked.attempts).failures)==2
+    @test length(revoked.claims)==1 && revoked.ar.choice.action==complete.ar.choice.action
+    @test length(revoked.ar.served)==1
+    @test only(revoked.claims).targets==[(5,2,2,3),(5,3,2,3)]
+    @test all(r->all(m->m.reason===:omitted,r.missing),only(revoked.attempts).failures)
+    @test isempty(s.receipts) && isempty(s.pending)
+    lost=resolve(:all)
+    @test isempty(lost.claims) && length(only(lost.attempts).failures)==3
+    @test lost.ar.choice.source===:base && lost.ar.choice.action==first(ranked).action
+    @test !any(x->x.source===:operational,lost.ar.candidates)
+    @test_throws ErrorException T.resolve_response_round((a,b)->nothing,nothing,first(ranked),proposal,allowed,nothing)
+    claim=only(revoked.claims)
+    fallback=T.adjacent_commitment(m,entry,lost.ar.choice.action,lost.proposal,:base;archive=k)
+    fallback=T.freeze_response_commitment(m,k,prefix,lost,fallback)
+    @test isempty(fallback.operational.claims) && fallback.operational.scope.events==["a","b"]
+    @test isempty(T.obligation_failures(worker,[claim],revoked.preview.forecast,Set{T.Pixel}()))
+    f=T.obligation_failures(worker,[claim],revoked.preview.forecast,Set([(5,2)]))
+    @test only(only(f).missing).reason===:protected
+    altered=merge(revoked.preview.forecast,(edits=[(0,5,2,2,8),(0,5,3,2,3)],))
+    @test only(only(T.obligation_failures(worker,[claim],altered,Set())).missing).reason===:overwritten
+    actual=revoked.ar
+    adjacent=T.freeze_response_commitment(m,k,prefix,revoked,revoked.preview)
+    @test adjacent.operational.changed_by_supplier && adjacent.operational.primary==claim.supplier
+    @test all(in(adjacent.reads),["a","b"])
+    command=actual.choice.action
+    contracts=T.freeze_question_contracts(actual,(;action=command),"u",(),nothing)
+    @test only(contracts).operational_probe.supplier==claim.supplier
+    ar=merge(actual,(;contracts))
+    function check(x;at=obs,arb=ar)
+        T.check_operational_permissions(k.dependencies,at,"u",command,Dict("adjacent_effect"=>x),
+            arb;context=(;knowledge=k,entry))
+    end
+    @test isnothing(check(adjacent))
+    @test only(T.scoped_services(contracts,())).roles==["service","experiment"]
+    @test_throws ErrorException check(merge(adjacent,(;operational=merge(adjacent.operational,(;claims=NamedTuple[],attempts=NamedTuple[])))))
+    @test_throws ErrorException check(merge(adjacent,(;forecast=altered)))
+    @test_throws ErrorException check(merge(adjacent,(;operational=nothing)))
+    @test_throws ErrorException check(adjacent;at=start.observation)
+    @test_throws ErrorException check(adjacent;arb=merge(ar,(;contracts=NamedTuple[])))
+    push!(k.dependencies.invalid,"read-b")
+    @test_throws ErrorException check(adjacent)
+    delete!(k.dependencies.invalid,"read-b")
+    @test isnothing(check(adjacent))
+    restored=T.unpack_cognition(T.parse_json(T.JSON.json(T.pack_cognition(adjacent))))
+    @test restored==adjacent && isnothing(check(restored))
+    final=circshift(after,(1,1))
+    result=observation("v","u",final,command,6)
+    function grade(image)
+        real=observation("v","u",image,command,6)
+        T.adjacent_settlement(restored,entry,real,T.observed_effects(entry,real).pattern,
+            T.receipt_query_boundary(obs,real.observation))
+    end
+    verdict=grade(final)
+    @test only(verdict.operational).hit
+    @test !only(grade(frame).operational).hit
+    effects=T.observed_effects(entry,result).pattern
+    bound=T.adjacent_settlement(restored,entry,result,effects,(;history=:terminal))
+    @test isnothing(only(bound.operational).hit)
+    @test T.question_result(only(contracts),Dict(),(;operational=bound.operational);event="v")==
+        (:pending,:operational_boundary)
+    @test_throws ErrorException T.question_result(only(contracts),Dict(),(;verdict.operational);event="w")
+    observations=(;verdict.operational)
+    settled=T.settle_service!(s,ar,result.event;observations)
+    @test only(settled.questions).reason===:operational_supported
+    @test isempty(T.settle_service!(s,ar,result.event;observations).questions)
+    @test length(s.receipts)==1
+    changes=NamedTuple[]
+    T.operational_learning!(changes,verdict.operational,"v")
+    @test only(changes).consumer=="operational_observation"
+    if !isempty(ARGS)
+        pack(t)=(;before=t.sample.before_id,event=t.sample.event_id,command=T.action_key(t.action),
+                 prior=collect.(eachrow(t.sample.before)),after=collect.(eachrow(t.sample.after)))
+        report=T.freeze_response_domain(admission,ranked)
+        candidates=[(;el.action) for el in ranked]
+        arb=(;actual.choice,actual.candidates,actual.served,actual.source_replay)
+        T.atomic_json(only(ARGS),(;report,candidates,history=pack.(k.trials),frame=collect.(eachrow(frame)),
+            confirmed=collect.(eachrow(final)),arb,adjacent,contracts,verdict,settled))
+    end
+    # A contrary observation is trained only after the receipt. The same
+    # history now contains an example contradicting the first binding.
+    conflict=observation("c","s",initial,change.event["action"],7)
+    record!(k,start,conflict)
+    disputed=T.prepare_response_prefix!(m,k,entry,Dict();locked=false)
+    @test isempty(disputed.plan.offers)
+    @test_throws ErrorException check(adjacent)
+    push!(k.dependencies.invalid,"read-c")
+    repaired=T.prepare_response_prefix!(m,k,entry,Dict();locked=false)
+    @test length(repaired.plan.offers)==length(prefix.plan.offers)
+end
+
+N.with_backend(N.contract()) do
+    @testset "完整组合、后置撤回、独立同令、签发及回执恢复" begin
+        exercise(N.CHANNEL[].kernel)
+    end
+end
+end

@@ -4,6 +4,7 @@
 module OnlineDriver
 Base.Experimental.@compiler_options infer=false optimize=0
 
+using ..TddESCat: resolve_response_round, preview_operational, freeze_response_commitment, verify_response_prefix
 using ..TddESCat: revisit_projection, prepare_response_prefix!, admit_response_roles, freeze_response_domain
 using ..TddESCat: NativeActionCategory, AdjacentEffects, adjacent_selection, adjacent_commitment, CommonControl, COMMON_ACTION_VERSION
 using ..TddESCat: bind_read_generation, bind_member_journal!, open_member_command!, record_member_decision!
@@ -1050,12 +1051,15 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
         phase_methods=get(session_contract,"effect_invention_version",0)===EFFECT_CONSTRUCTION_VERSION ?
             effect_menu(knowledge,entry,decision.ranked;frozen,release=get(session_contract,"effect_transport_version",0)===6) : nothing
         effect_offers=isnothing(phase_methods) ? () : phase_methods.offers
-        arbitration = task_arbitration(item,spatial_choice,interventions,relation_offers,experiment_offers;
+        # Only recompute the service domain and the winner's commitment.
+        # Neither selection nor a rejected preview consumes the service.
+        choose_round = (base,operational_offers)->task_arbitration(base,spatial_choice,interventions,relation_offers,experiment_offers;
+            operational_offers,
             contrast=contrast_rows,circuit=circuit_offers,distinguish_outputs,
             information_routing,information_order=information_routing ? information_order[] : nothing,
             qualify=p->declared_proofs(p).admitted,assess_use=declared_proofs,evidence_frame=last(obs.frames),
             program=false,program_offers,goal_offers,continuing_contact,open_questions,repair_offers,
-            conditional=!isnothing(goal_cursor) || !isnothing(item.follow) ||
+            conditional=!isnothing(goal_cursor) || !isnothing(base.follow) ||
                 get(something(policy_note,Dict()),"status",nothing) == "ready",
             object_probes,policy=isnothing(relation_policy) ? nothing : relation_policy.proposal,
             continuing_policy=!transfer && !isnothing(relation_policy_cursor) && isnothing(policy_gap),
@@ -1079,6 +1083,22 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
             withhold_priority=get(session_contract,"withhold_motion_priority_sequence",nothing),
             scope_rotation_version,permutation_routes=!frozen && get(session_contract,"permutation_route_version",0)==1,
             coverage_service=coverage_service_version==1 && !frozen,experiment_deadline_version,spatial_start_version)
+        response_round=nothing
+        if !frozen && !isnothing(adjacent_memory.quotient)
+            preview=(ar,live,proposal)->preview_operational(adjacent_memory,knowledge,entry,ar,live,proposal,common_offer)
+            restore_base=()->begin
+                role_locked && error("Cannot substitute an authorized continuation")
+                baseline=adjacent_selection(adjacent_memory,knowledge,entry,decision.ranked;
+                    locked=false,prefix=role_prefix,force_baseline=true)
+                isnothing(revisits) || (baseline=merge(baseline,(;revisits)))
+                baseline.item,baseline
+            end
+            response_round=resolve_response_round(choose_round,preview,item,adjacent_proposal,
+                role_admission.allowed,restore_base)
+            item=response_round.item
+            adjacent_proposal=response_round.proposal
+        end
+        arbitration=isnothing(response_round) ? choose_round(item,()) : response_round.ar
         arbitration = attach_phase_response(arbitration,phase_reader)
         output_distinctions=something(arbitration.output_distinctions,(;compared=Dict(),prepared=Dict(),sources=Dict()))
         execution_stage!("prediction")
@@ -1762,9 +1782,17 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
             prediction.payload["query_scope"] = sort!(collect(keys(prediction.payload["predicted_values"])))
         end
         if !frozen
-            control=CommonControl.commitment(common_offer,arbitration.choice,action_key(item.action))
-            adjacent=adjacent_commitment(adjacent_memory,entry,item.action,adjacent_proposal,arbitration.choice.source;
-                                         control,archive=knowledge)
+            verify_response_prefix(role_prefix,adjacent_memory,knowledge,entry,role_locked)
+            adjacent=isnothing(response_round) ? nothing : response_round.preview
+            if isnothing(adjacent)
+                control=CommonControl.commitment(common_offer,arbitration.choice,action_key(item.action))
+                adjacent=adjacent_commitment(adjacent_memory,entry,item.action,adjacent_proposal,arbitration.choice.source;
+                                             control,archive=knowledge)
+            end
+            adjacent.forecast.command==action_key(item.action) || error("Unissued adjacent command")
+            if !isnothing(response_round)
+                adjacent=freeze_response_commitment(adjacent_memory,knowledge,role_prefix,response_round,adjacent)
+            end
             decision_record["adjacent_effect"]=adjacent
             if !isnothing(prediction)
                 union!(prediction.payload["event_reads"],adjacent.reads)
