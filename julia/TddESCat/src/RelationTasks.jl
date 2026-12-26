@@ -1093,9 +1093,12 @@ function prepare_relation_tests(agenda,context,obs,groups,action;meters=(),condi
     isnothing(role_index) && !isnothing(competition) && (role_index = EffectRoleIndex(competition))
     previous = agenda.previous
     tests = NamedTuple[]
+    numeric_cache = isnothing(condition_view) ? nothing : get(condition_view,:numeric_cache,nothing)
+    condition_key = isnothing(condition_view) ? relation_condition_key : get(condition_view,:condition_key,relation_condition_key)
+    version = isnothing(condition_view) ? active_id : get(condition_view,:version,active_id)
     for key in ids
         producer = agenda.producers[key]
-        models = isnothing(condition_view) ? () : get(condition_view.models,relation_condition_key(producer.rule),())
+        models = isnothing(condition_view) ? () : get(condition_view.models,condition_key(producer.rule),())
         if competing_only && !any(m->!isnothing(role_boundary_condition(m.condition)),models)
             targets = [role.target for role in enclosure]
             ambiguous(effect) = effect.family == :translation &&
@@ -1122,28 +1125,33 @@ function prepare_relation_tests(agenda,context,obs,groups,action;meters=(),condi
             history = isnothing(before_ref) ? nothing : get(condition_view,:history,nothing)
             settled_commands(history,1) && last(history)==obs.action["id"] || (history=nothing)
             eval = evaluate_joint_rule(rule,frame,groups,enclosure,action;meters,relative_transfer=true,role_index,
-                history=guard_input(history,action["id"]),before_ref)
+                history=guard_input(history,action["id"]),before_ref,numeric_cache)
             assessable_binding(eval) || reject(eval.reason;result=eval) || continue
         else
             matches = NamedTuple[]
             for model in models
                 known = candidate_evaluation(model,frame,groups,enclosure,action,condition_view.history;
-                    meters,transients=condition_view.transients,role_index,relative_transfer=true,source=get(condition_view,:source,nothing),
+                    meters,numeric_cache,transients=condition_view.transients,role_index,relative_transfer=true,source=get(condition_view,:source,nothing),
                     components=get(condition_view,:components,nothing))
-                assessable_binding(known) || reject(known.reason;result=known,rule=model.rule,
-                    condition=rejected_condition(model,known,action,frame,condition_view)) || continue
+                if !assessable_binding(known)
+                    isnothing(rejections) || reject(known.reason;result=known,rule=model.rule,
+                        condition=rejected_condition(model,known,action,frame,condition_view))
+                    continue
+                end
                 # The condition may be shared with another training instance. Bind this
                 # producer's roles as well before attributing that instance's prediction.
                 bound = if model.rule === rule
                     known
                 else
                     candidate_evaluation(model,frame,groups,enclosure,action,condition_view.history;rule,
-                        meters,transients=condition_view.transients,role_index,relative_transfer=true,
+                        meters,numeric_cache,transients=condition_view.transients,role_index,relative_transfer=true,
                         source=get(condition_view,:source,nothing),components=get(condition_view,:components,nothing))
                 end
-                assessable_binding(bound) && plan_channels(bound.fragments) == plan_channels(known.fragments) ||
-                    reject(assessable_binding(bound) ? "channel_mismatch" : bound.reason;result=bound,
-                        condition=(;version=active_id(model),reads=condition_view.reads(model))) || continue
+                if !assessable_binding(bound) || plan_channels(bound.fragments) != plan_channels(known.fragments)
+                    isnothing(rejections) || reject(assessable_binding(bound) ? "channel_mismatch" : bound.reason;result=bound,
+                        condition=(;version=version(model),reads=condition_view.reads(model)))
+                    continue
+                end
                 push!(matches,(;model,bound))
             end
             isempty(matches) && continue
@@ -1152,7 +1160,7 @@ function prepare_relation_tests(agenda,context,obs,groups,action;meters=(),condi
                 reject("competing_channels") || continue
             for match in matches
                 model = match.model
-                push!(conditions,(;version=active_id(model),reads=condition_view.reads(model)))
+                push!(conditions,(;version=version(model),reads=condition_view.reads(model)))
                 if scope == :unverified && !isempty(model.condition.excluded)
                     scope = verified_instance(agenda,producer,context,point,previous,obs.levels_completed;
                         condition=model.condition)

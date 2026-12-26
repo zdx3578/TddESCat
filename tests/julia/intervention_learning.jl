@@ -236,6 +236,15 @@ end
     @test isempty(TC.prepare_relation_tests(agenda,context,next.observation,groups,choice.action;condition_view=isolated))
     withdrawn = merge(view,(history=[5],))
     @test isempty(TC.prepare_relation_tests(agenda,context,next.observation,groups,choice.action;condition_view=withdrawn))
+    reads = Ref(0)
+    monitored = merge(withdrawn,(reads=(_ -> (reads[] += 1; ["revision-source"])),))
+    @test isempty(TC.prepare_relation_tests(agenda,context,next.observation,groups,choice.action;condition_view=monitored))
+    @test reads[] == 0
+    rejected = NamedTuple[]
+    @test isempty(TC.prepare_relation_tests(agenda,context,next.observation,groups,choice.action;
+        condition_view=monitored,rejections=rejected))
+    @test reads[] == 1 && only(rejected).condition.reads == ["revision-source"]
+    @test only(rejected).condition.version == TC.active_id(active)
     refused = TC.choose_intervention(memory,scene,next.observation,[],Dict{String,Int}();
         explore=true,goal_learning=true,confirmed_count=2,agenda,groups,condition_view=withdrawn)
     @test refused.probe == :representative && refused.reason == "probe_visible_object"
