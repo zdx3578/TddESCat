@@ -84,12 +84,94 @@ function recovered_right(row)
     (parse(Int,row["slot"][2:end]),authority_id(row["before"]),authority_id(row["decision"]),right...)
 end
 
+# A preflight rejection has no decision or predicted outcome. Store its
+# exact grant, owner and observed replacement separately from unsent tickets.
+screen_path(store,slot)=store_path(store,"learning","authority","screened",slot*".json")
+
+function prior_screening(rec)
+    slot=command_id(rec.next_sequence)
+    path=screen_path(rec.store,slot)
+    isfile(path) || return Any[]
+    record=read_json(path)
+    record["version"]==1 && record["slot"]==slot && !isempty(record["grants"]) ||
+        error("Invalid preflight rejection record")
+    for g in record["grants"]
+        g["before"]==rec.before_ref && g["sequence"]>0 && g["session"]>0 ||
+            error("Preflight crossed the public prefix")
+    end
+    record["grants"]
+end
+
+function screened_command(slot,before,scope,grant,current)
+    (slot,authority_id(before),authority_id(scope),authority_id(grant),authority_id(current))
+end
+
+function restore_screening!(rec)
+    records=prior_screening(rec)
+    isempty(records) && return
+    rows=[screened_command(rec.next_sequence,g["before"],g["scope"],g["grant"],g["current"]) for g in records]
+    verdict=authority_request(9,rows)
+    verdict.reply==[9,rec.next_sequence,eachindex(rows)...] || error("Unverified early withdrawal")
+    nothing
+end
+
+function screen_control_grants!(pending,rec,index,grants,frozen)
+    before=rec.before_ref
+    if frozen
+        isnothing(LIVE_AUTHORITY[]) || error("Frozen trial with live grant authority")
+        changed=false
+        for (scope,grant) in grants
+            live=active_control_grant(index,scope)
+            !isnothing(live) && live.id==grant && continue
+            stale=(;before,scope,grant)
+            stale in pending && error("Repeated frozen withdrawal")
+            push!(pending,stale)
+            changed=true
+        end
+        return changed
+    end
+    LIVE_AUTHORITY[]===rec && !rec.frozen || error("No active owner of grant screening")
+    empty!(pending)
+    previous=prior_screening(rec)
+    for g in previous
+        push!(pending,(;before,scope=g["scope"],grant=g["grant"]))
+    end
+    isempty(grants) && return false
+    current=map(grants) do (scope,_)
+        live=active_control_grant(index,scope)
+        isnothing(live) ? nothing : live.id
+    end
+    rows=[screened_command(rec.next_sequence,before,s,g,c) for ((s,g),c) in zip(grants,current)]
+    answer=authority_request(9,rows)
+    answer.reply[1:2]==[9,rec.next_sequence] || error("Missing grant screen")
+    rejected=answer.reply[3:end]
+    isempty(rejected) && return false
+    allunique(rejected) && issorted(rejected) && all(in(eachindex(grants)),rejected) ||
+        error("Foreign preflight rejection")
+    sealed=Any[previous...]
+    for i in rejected
+        scope,grant=grants[i]
+        stale=(;before,scope,grant)
+        push!(pending,stale)
+        push!(sealed,(;stale...,current=current[i],answer.session,answer.sequence))
+    end
+    slot=command_id(rec.next_sequence)
+    atomic_json(screen_path(rec.store,slot),(;version=1,slot,grants=sealed))
+    true
+end
+
 # A confirmed receipt can be durable while the process dies before the
 # authority acknowledges it. Only this single tail can lack a close record.
-function checked_authority_tail(store,command,prior,final)
+function checked_authority_tail(store,command,prior,final,sent,ordinary)
     slot=command["command_id"]
     p=read_json(store_path(store,"learning","authority","issued",slot*".json"))
     seal=get(command,"dispatch",nothing)
+    screen=screen_path(store,slot)
+    get(p,"screened",nothing)==(isfile(screen) ? content_hash(read(screen)) : nothing) ||
+        error("Changed preflight revocations")
+    boot=read_json(store_path(store,"learning","authority","sessions",string(p["session"])*".json"))
+    boot["session"]==p["session"] && boot["version"]==1 && boot["reply"][2]<=command["sequence"] &&
+        0<boot["sequence"]<p["freeze"] || error("Unbound issue session")
     p["version"]==1 && p["slot"]==slot && p["before_response"]==prior &&
         p["request"]==command["request_sha256"] && p["before"]==command["before_ref"] &&
         p["command"]==collect(action_key(action_from_request(command))) &&
@@ -102,8 +184,17 @@ function checked_authority_tail(store,command,prior,final)
         return (;path,slot,event=command["event_id"],response=command["response_blob"],issued=p["session"])
     end
     closed=read_json(path)
-    closed["event"]==command["event_id"] && closed["response"]==command["response_blob"] &&
-        closed["slot"]==slot && closed["reply"][1:2]==[1,command["sequence"]+1] &&
+    if haskey(closed,"issued")
+        recovery=read_json(store_path(store,"learning","authority","sessions",string(closed["session"])*".json"))
+        closed["issued"]!=closed["session"]==recovery["session"] && recovery["version"]==1 &&
+            recovery["before"]==closed["event"] && recovery["prior"]==closed["response"] &&
+            recovery["reply"]==closed["reply"] && recovery["sequence"]==closed["sequence"]>0 ||
+            error("Invalid tail recovery")
+    else
+        closed["sequence"]>p["issue"] || error("Misordered native closure")
+    end
+    closed["version"]==1 && closed["event"]==command["event_id"] && closed["response"]==command["response_blob"] &&
+        closed["slot"]==slot && closed["reply"]==[1,command["sequence"]+1,sent,ordinary] &&
         get(closed,"issued",closed["session"])==p["session"] ||
         error("Rebound native acknowledgement")
     nothing
@@ -117,12 +208,15 @@ function restore_authority!(rec)
     prior=nothing
     before=nothing
     tail=nothing
+    sent=ordinary=0
     commands=sort!(records(rec.store,"commands");by=c->c["sequence"])
     for c in commands
         push!(rows,authority_receipt(c,prior))
         if c["completion"]=="confirmed" && is_action_command(c)
+            sent+=1
+            ordinary+=Int(c["kind"]=="action")
             if !isnothing(before)
-                tail=checked_authority_tail(rec.store,c,prior,c===last(commands))
+                tail=checked_authority_tail(rec.store,c,prior,c===last(commands),sent,ordinary)
             end
             before=c["event_id"]
             prior=c["response_blob"]
@@ -136,6 +230,7 @@ function restore_authority!(rec)
         seal=authority_request(6,recovered_right.(previous))
         seal.reply==[1,rec.next_sequence,length(previous)] || error("Lost withdrawal on recovery")
     end
+    restore_screening!(rec)
     file=store_path(rec.store,"learning","authority","sessions",string(ack.session)*".json")
     ispath(file) && error("Repeated authority session")
     atomic_json(file,(;version=1,ack.session,ack.sequence,ack.reply,before,prior,withdrawals=length(previous)))
@@ -179,6 +274,8 @@ end
 
 function review_ticket(rec,entry,state,ticket)
     record=ticket.decision_record
+    early=[(;before=g["before"],scope=g["scope"],grant=g["grant"]) for g in prior_screening(rec)]
+    early==get(record,"withdrawn_before_dispatch",NamedTuple[]) || error("Lost early grant revocation")
     rights=NamedTuple[]
     method=membership_change(state,record;include_valid=true)
     isnothing(method) || push!(rights,method)
@@ -242,6 +339,8 @@ function permit_prepared!(rec,command)
         "before_response"=>permit.prior,"decision_sha256"=>permit.decision,
         "prediction_sha256"=>get(get(command,"dispatch",Dict()),"prediction_sha256",nothing),
         "command"=>collect(permit.command),"slot"=>id,"before"=>rec.before_ref,"request"=>command["request_sha256"])
+    screen=screen_path(rec.store,id)
+    isfile(screen) && (proof["screened"]=content_hash(read(screen)))
     atomic_json(path,proof)
     nothing
 end
