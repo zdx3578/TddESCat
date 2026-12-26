@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from fractions import Fraction
 from hashlib import sha256
 import json
+from math import gcd
 from time import perf_counter_ns
 
 from scripts.v21_receipt_dimensions import UNITS
@@ -59,6 +60,14 @@ fields("learning", "final", maintenance_ns="nanosecond", maintenance_bytes="byte
        evaluated="count", frontier="count", splits="count", repairs="count", baseline_hits="pixel")
 fields("condition", "before", last_action="count", last_column="slot-or-absent", last_row="slot-or-absent",
        last_delta="slot-or-absent", menu_code="count", contrast_first="color", contrast_second="color")
+# Keep receipt descriptions distinct from the same readings on a proposed
+# binding. The identical computation graph can be compiled for either phase.
+for prefix, instant in (("settled", "final"), ("proposed", "before")):
+    fields("effect", instant, **{prefix+"_"+name: unit for name, unit in (
+        ("origin", "screen-coordinate"), ("offset", "screen-offset"), ("members", "relative-support"),
+        ("substrate", "color"), ("content", "color"), ("pitch", "count"),
+        ("old_port", "count"), ("new_port", "count"), ("menu_size", "count"),
+        ("capacity", "pixel"), ("previous_edit_count", "pixel"))})
 # Restrict future uses of derived values even if another operand exists earlier.
 USES = ("experiment", "filter", "plan", "predict", "recall", "verify")
 RECEIPT_USES = ("experiment", "predict", "verify")
@@ -79,6 +88,11 @@ def valid(unit, raw):
         return integer(raw) and raw >= -1
     if unit == "condition-key":
         return integers(raw) and all(x >= -1 for x in raw)
+    if unit in ("screen-offset", "screen-coordinate", "direction"):
+        return integers(raw) and len(raw) == 2 and (unit != "screen-coordinate" or min(raw) >= 0)
+    if unit == "relative-support":
+        return (isinstance(raw, list) and bool(raw) and all(valid("screen-offset", p) for p in raw)
+                and raw == sorted(raw) and len(set(map(tuple, raw))) == len(raw))
     if unit in ("game-state", "category"):
         return isinstance(raw, str) and bool(raw)
     if unit == "command":
@@ -102,6 +116,19 @@ def valid(unit, raw):
 
 
 def result_unit(op, units):
+    spatial = {
+        "position_delta": (["screen-coordinate", "screen-coordinate"], "screen-offset"),
+        "relative_offset": (["screen-offset", "screen-offset"], "screen-offset"),
+        "primitive_direction": (["screen-offset"], "direction"),
+        "step_count": (["screen-offset"], "count"),
+        "member_count": (["relative-support"], "pixel"),
+        "along_extent": (["relative-support", "direction"], "count"),
+        "across_extent": (["relative-support", "direction"], "count"),
+    }
+    if op in spatial:
+        expected, unit = spatial[op]
+        require(units == expected, "incompatible spatial operands")
+        return unit
     if op == "project":
         require(units and set(units) <= {"slot-or-absent", "count", "color"}, "invalid condition")
         return "condition-key"
@@ -132,6 +159,21 @@ def result_unit(op, units):
 
 
 def calculate(op, values):
+    if op in ("position_delta", "relative_offset"):
+        return [a-b for a, b in zip(*values, strict=True)]
+    if op in ("primitive_direction", "step_count"):
+        count = gcd(*values[0])
+        if op == "step_count":
+            return count
+        return None if count == 0 else [x//count for x in values[0]]
+    if op == "member_count":
+        return len(values[0])
+    if op in ("along_extent", "across_extent"):
+        dx, dy = values[1]
+        if op == "across_extent":
+            dx, dy = -dy, dx
+        projections = [dx*x+dy*y for x, y in values[0]]
+        return max(projections)-min(projections)+1
     if op == "project":
         return values
     if op == "equal":
@@ -181,10 +223,15 @@ class Catalog:
                 and type(version) is int and version > 0, "invalid versioned name")
         primitive = "inputs" not in program
         response = program["op"] == "public_receipt"
+        spatial = role == "effect" or any(self.nodes[k]["role"] == "effect"
+                                         for k in program.get("inputs", ()))
+        frame = "screen" if response or spatial else "subject"
+        if unit in ("relative-support", "screen-offset", "direction"):
+            frame = "screen-relative"
         signature = dict(name=name, role=role, unit=unit, phase=phase, program=program, version=version,
                          comparison="none" if primitive else "projection" if program["op"] == "project" else "refines",
-                         clock="response" if response else "command",
-                         frame="screen" if response else "subject", uses=sorted(uses))
+                         clock="response" if response or (spatial and phase == "final") else "command",
+                         frame=frame, uses=sorted(uses))
         key = identify(signature)
         require(self.by_name.get((name, version), key) == key, "definition version conflict")
         self.by_name[name, version] = key
@@ -275,7 +322,8 @@ class Evaluation:
             value, reason = None, "missing_input"
         else:
             value = calculate(program["op"], [x.value for x in args])
-            reason = "nonpositive_denominator" if value is None else None
+            reason = ("zero_displacement" if program["op"] == "primitive_direction"
+                      else "nonpositive_denominator") if value is None else None
         require((value is None and reason) or (reason is None and valid(node["unit"], value)),
                 f"invalid input for {node['name']} ({node['unit']})")
         result = Reading(value, reason, perf_counter_ns()-start)

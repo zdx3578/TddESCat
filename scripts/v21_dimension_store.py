@@ -316,6 +316,85 @@ class Library:
         require(set(db.execute("SELECT reading,source FROM blocked")) == expected, "stale invalidation")
         return count
 
+    def backfill(self, keys, bindings=None):
+        """Extend old instances from stored operands only. Never acquire a new input."""
+        require(not self.readonly, "read-only materialization")
+        wanted = set()
+
+        def visit(key):
+            require(key in self.ids, "unpublished dimension")
+            if key not in wanted:
+                wanted.add(key)
+                for parent in self.catalog.inputs[key]:
+                    visit(parent)
+
+        for key in keys:
+            visit(key)
+        require(wanted, "no requested dimension")
+        db = self.db
+        # Do not mix scopes: a missing port on this binding cannot be borrowed
+        # from another binding, even if it is at the very same action.
+        where = ""
+        if bindings is not None:
+            db.execute("CREATE TEMP TABLE IF NOT EXISTS restrict_bind(id INTEGER PRIMARY KEY)")
+            db.execute("DELETE FROM restrict_bind")
+            db.executemany("INSERT INTO restrict_bind VALUES(?)", ((b,) for b in set(bindings)))
+            where = " AND r.binding IN (SELECT id FROM restrict_bind)"
+        order = [key for key in self.catalog.nodes if key in wanted]
+        terms = {self.ids[k]: k for k in order}
+        primary = [i for i, k in terms.items() if not self.catalog.inputs[k]]
+        created = Counter()
+        # Scan raw ports only. Derived rows may be appended during the scan.
+        rows = db.execute("""SELECT r.binding,r.definition,r.value,r.unknown FROM reading r
+            WHERE r.definition IN (SELECT value FROM json_each(?))""" + where + " ORDER BY r.binding",
+                          (encode(primary),))
+        for binding, group in groupby(rows, lambda row: row[0]):
+            fields, missing, ready = {}, {}, set()
+            for _, uid, value, reason in group:
+                key = terms[uid]
+                ready.add(key)
+                name = self.catalog.nodes[key]["name"]
+                if reason:
+                    missing[name] = reason
+                else:
+                    fields[name] = json.loads(value)
+            evaluation = self.catalog.bind(fields, unknown=missing)
+            for key in order:
+                parents = self.catalog.inputs[key]
+                if not parents or not all(p in ready for p in parents):
+                    continue
+                ready.add(key)
+                uid = self.ids[key]
+                if db.execute("SELECT 1 FROM reading WHERE binding=? AND definition=?", (binding, uid)).fetchone():
+                    continue
+                result = evaluation.get(key)
+                data = None if result.reason else encode(result.value)
+                rid = db.execute("""INSERT INTO reading(binding,definition,value,unknown,elapsed_ns)
+                    VALUES(?,?,?,?,?)""", (binding, uid, data, result.reason, result.elapsed_ns)).lastrowid
+                db.execute("""INSERT INTO blocked SELECT DISTINCT ?,b.source FROM argument a
+                    JOIN reading p ON p.definition=a.input AND p.binding=?
+                    JOIN blocked b ON b.reading=p.id WHERE a.definition=?""", (rid, binding, uid))
+                created[key] += 1
+        return dict(created)
+
+    def vectors(self, keys, *, purpose="recall", phase="final", bindings=None):
+        """Return complete, visible, supported bindings with the requested projection."""
+        keys = tuple(keys)
+        require(keys and len(set(keys)) == len(keys) and set(keys) <= set(self.catalog.select(purpose, phase)),
+                "invalid or invisible projection")
+        allowed = None if bindings is None else set(bindings)
+        terms = {self.ids[k]: k for k in keys}
+        rows = self.db.execute("""SELECT r.binding,r.definition,r.value FROM reading r
+            WHERE r.definition IN (SELECT value FROM json_each(?)) AND r.unknown IS NULL
+            AND NOT EXISTS (SELECT 1 FROM blocked b WHERE b.reading=r.id)
+            ORDER BY r.binding,r.definition""", (encode(list(terms)),))
+        for binding, group in groupby(rows, lambda row: row[0]):
+            if allowed is not None and binding not in allowed:
+                continue
+            values = {terms[k]: json.loads(v) for _, k, v in group}
+            if len(values) == len(terms):
+                yield binding, {k: values[k] for k in keys}
+
     def counts(self, key, run=None):
         result = Counter()
         for value, missing, lost, count in self.db.execute("""SELECT r.value,r.unknown,
