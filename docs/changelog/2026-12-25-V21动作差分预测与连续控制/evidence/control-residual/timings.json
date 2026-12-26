@@ -1,0 +1,86 @@
+{
+  "audit-03": {
+    "elapsed": "0:41.76",
+    "exit_code": 0,
+    "rss_kib": 169700,
+    "system_seconds": 0.21,
+    "user_seconds": 41.54
+  },
+  "direct-01": {
+    "elapsed": "5:32.01",
+    "exit_code": 0,
+    "rss_kib": 1680276,
+    "system_seconds": 22.31,
+    "user_seconds": 323.15
+  },
+  "dual-a": {
+    "elapsed": "1:10.89",
+    "exit_code": 0,
+    "rss_kib": 169680,
+    "system_seconds": 1.86,
+    "user_seconds": 69.26
+  },
+  "dual-p": {
+    "elapsed": "1:09.98",
+    "exit_code": 0,
+    "rss_kib": 169092,
+    "system_seconds": 1.71,
+    "user_seconds": 68.47
+  },
+  "freeze-01": {
+    "elapsed": "0:07.04",
+    "exit_code": 1,
+    "rss_kib": 142976,
+    "system_seconds": 0.24,
+    "user_seconds": 6.8
+  },
+  "freeze-02": {
+    "elapsed": "0:07.20",
+    "exit_code": 1,
+    "rss_kib": 142720,
+    "system_seconds": 0.18,
+    "user_seconds": 7.01
+  },
+  "freeze-03": {
+    "elapsed": "0:09.38",
+    "exit_code": 0,
+    "rss_kib": 142848,
+    "system_seconds": 0.23,
+    "user_seconds": 9.15
+  },
+  "reverse-01": {
+    "elapsed": "5:09.67",
+    "exit_code": 0,
+    "rss_kib": 1676188,
+    "system_seconds": 24.84,
+    "user_seconds": 297.91
+  },
+  "suite-01": {
+    "elapsed": "0:08.21",
+    "exit_code": 1,
+    "rss_kib": 142848,
+    "system_seconds": 0.61,
+    "user_seconds": 7.58
+  },
+  "suite-02": {
+    "elapsed": "0:07.77",
+    "exit_code": 0,
+    "rss_kib": 142848,
+    "system_seconds": 0.66,
+    "user_seconds": 7.09
+  },
+  "suite-04": {
+    "elapsed": "0:12.07",
+    "exit_code": 0,
+    "rss_kib": 142848,
+    "system_seconds": 0.95,
+    "user_seconds": 11.11
+  },
+  "verify-03": {
+    "elapsed": "0:05.45",
+    "exit_code": 0,
+    "rss_kib": 28136,
+    "system_seconds": 0.05,
+    "user_seconds": 5.39
+  }
+}
