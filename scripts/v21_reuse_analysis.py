@@ -40,10 +40,12 @@ def check_group(group):
     return costs, diagnosis
 
 
-def audit_reuse(public, ledger, enabled):
+def audit_reuse(public, ledger, enabled, *, node_witness=False):
+    from scripts.v22_producer_nodes import check_nodes
+    physical = {}
     rows = [r for r in ledger if r["kind"] == "reuse_analysis"]
     if not enabled:
-        require(not rows and "reuse_version" not in ledger[0], "Unversioned reuse analysis")
+        require(not node_witness and not rows and "reuse_version" not in ledger[0], "Unversioned reuse analysis")
         return None
     require(type(ledger[0].get("reuse_version")) is int and ledger[0]["reuse_version"] == 1,
             "Missing reuse monitor")
@@ -62,6 +64,13 @@ def audit_reuse(public, ledger, enabled):
         work = current.get("reuse")
         require(type(current.get("reuse_version")) is int and current["reuse_version"] == 1
                 and isinstance(work, dict) and work.keys() <= operations.keys(), "Unknown producer or protocol")
+        if node_witness:
+            nodes = current.get("reuse_nodes")
+            require(type(current.get("reuse_nodes_version")) is int and current["reuse_nodes_version"] == 1
+                    and type(nodes) is dict and nodes.keys() == work.keys(), "Missing native producer nodes")
+        else:
+            require("reuse_nodes" not in current and "reuse_nodes_version" not in current,
+                    "Unregistered consumer witness")
         if old is None:
             require(not work and current["stage"] == "startup", "Work before startup")
             continue
@@ -102,9 +111,14 @@ def audit_reuse(public, ledger, enabled):
             index += 1
             expected = {key: old[key] for key in ("generation", "command", "before", "sequence", "stage")}
             expected.update(operation=operation, body=operations[operation], accounting=group, diagnosis=diagnosis)
+            if node_witness:
+                digest, actual = check_nodes(nodes[operation], group)
+                expected["nodes_sha256"] = digest
+                physical.setdefault(operation, Counter()).update(actual)
             reported = {k: v for k, v in item.items() if k not in ("elapsed_seconds", "time_ns", "kind")}
             require(json.dumps(expected, sort_keys=True) == json.dumps(reported, sort_keys=True),
                     "Changed reuse source or conclusion")
             summaries.setdefault(operation, Counter()).update(counts)
     require(index == len(rows), "Spurious reuse review")
-    return dict(reviews=index, by_operation=summaries, saved_ns=None)
+    return dict(reviews=index, by_operation=summaries, saved_ns=None,
+                **({"consumer_graphs": physical} if node_witness else {}))

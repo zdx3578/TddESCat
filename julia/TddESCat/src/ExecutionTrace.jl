@@ -229,7 +229,8 @@ function execution_stage!(stage,rec=nothing;sample=false,projection=nothing)
         t.previous=now
         calls=[(;worker,operation,status,counts) for ((worker,operation,status),counts) in t.calls]
         row=(;t.generation,t.command,t.before,t.sequence,stage,monotonic_ns=now,previous_ns,t.counters,calls,
-            settlement_version=1,reuse_version=1,
+            settlement_version=1,reuse_version=1,reuse_nodes_version=1,
+            reuse_nodes=Dict(name=>producer_witness(work) for (name,work) in t.reuse),
             reuse=Dict(name=>reuse_summary(work) for (name,work) in t.reuse))
         isnothing(projection) || (row=merge(row,(member_projection=projection,)))
         membership=drain_member_trace!()

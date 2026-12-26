@@ -1,6 +1,8 @@
 """Analyze completed, scope-local substitutions. No access to actions or solver state."""
 
 from collections import Counter
+import hashlib
+import json
 
 
 # The vocabulary describes precisely the body covered by each key. Logical
@@ -66,11 +68,19 @@ def inspect_reuse(previous, current):
             or goal["executions"] != counters["goal_producer_evaluations"]
             or goal["scopes"] != goal["first"] or goal["unbound"] or goal["unlicensed"] or goal["invalidations"]):
         raise ValueError("Inconsistent goal producer scope")
+    nodes = current.get("reuse_nodes")
+    if ("reuse_nodes_version" in current or "reuse_nodes_version" in previous or nodes is not None):
+        if (current.get("reuse_nodes_version") != 1 or previous.get("reuse_nodes_version") != 1
+                or type(nodes) is not dict or nodes.keys() != work.keys()):
+            raise ValueError("Incomplete reuse node channel")
     evidence = []
     for op, item in sorted(work.items()):
         evidence.append(dict(generation=previous["generation"], command=previous["command"], before=previous["before"],
                              sequence=previous["sequence"], stage=previous["stage"], operation=op, body=BODIES[op],
                              accounting=item, diagnosis=analyze_reuse(item)))
+        if nodes is not None:
+            blob = json.dumps(nodes[op], sort_keys=True, separators=(",", ":")).encode()
+            evidence[-1]["nodes_sha256"] = hashlib.sha256(blob).hexdigest()
     return evidence
 
 
