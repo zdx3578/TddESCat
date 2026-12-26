@@ -173,3 +173,10 @@ function frozen_scores(rows,merits;tradeoffs=false,compact=false,finite_route=fa
         return (;unit=:fair_service,values=zeros(Int,length(rows)))
     (;unit=:fair_service,values=merits)
 end
+
+function frozen_probes(leaders,tied,allow)
+    motion=motion_frontier(leaders,tied)
+    form=isnothing(motion) && allow ? form_frontier(leaders,tied) : nothing
+    placement=isnothing(motion) && isnothing(form) && allow ? placement_frontier(leaders,tied) : nothing
+    (;motion,form,placement)
+end

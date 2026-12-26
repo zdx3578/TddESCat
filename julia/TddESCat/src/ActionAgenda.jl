@@ -132,6 +132,7 @@ end
 
 include("ServiceProjection.jl")
 include("NativeAgenda.jl")
+include("NativeTies.jl")
 include("FrozenAgenda.jl")
 
 """Compute which leaders can actually serve every live continuation.
@@ -415,7 +416,8 @@ function select_action_group(offers,ready_questions,service_ready,service_index,
           diagrams=domain.diagrams,commands=length(keys_in_order))
     winner=keys_in_order[first(order)]
     if !isnothing(comparison)
-        review=preserving_root_choice(rows,order,counts,leaders,offers,service_ready,comparison_inputs)
+        review=isnothing(worker) ? preserving_root_choice(rows,order,counts,leaders,offers,service_ready,comparison_inputs) :
+            native_preservation(worker,rows,order,counts,leaders,offers,service_ready,comparison_inputs)
         if !isnothing(review)
             winner=review.winner
             comparison=merge(comparison,(;preservation=review))
@@ -429,22 +431,18 @@ function select_action_group(offers,ready_questions,service_ready,service_index,
             # counts, deadline and proof-preservation rules remain intact.
             tied=[keys_in_order[i] for i in order if scores[i]==scores[first(order)] &&
                 counts[keys_in_order[i]]==counts[winner]]
-            motion=motion_frontier(leaders,tied)
+            allow=isempty(get(comparison_inputs,:branches,())) && isempty(get(comparison_inputs,:history,()))
+            trial=isnothing(worker) ? frozen_probes(leaders,tied,allow) : native_probes(worker,leaders,tied,allow)
+            (;motion,form,placement)=trial
             if !isnothing(motion)
                 winner=motion.winner
                 comparison=merge(comparison,(motion_experiment=motion.trial,))
-            elseif isempty(get(comparison_inputs,:branches,())) && isempty(get(comparison_inputs,:history,()))
-                form=form_frontier(leaders,tied)
-                if !isnothing(form)
-                    winner=form.winner
-                    comparison=merge(comparison,(form_experiment=form.trial,))
-                else
-                    placement=placement_frontier(leaders,tied)
-                    if !isnothing(placement)
-                        winner=placement.winner
-                        comparison=merge(comparison,(placement_experiment=placement.trial,))
-                    end
-                end
+            elseif !isnothing(form)
+                winner=form.winner
+                comparison=merge(comparison,(form_experiment=form.trial,))
+            elseif !isnothing(placement)
+                winner=placement.winner
+                comparison=merge(comparison,(placement_experiment=placement.trial,))
             end
         end
         reason=!isnothing(motion) ? :unvisited_landing : !isnothing(form) ? :matched_form :

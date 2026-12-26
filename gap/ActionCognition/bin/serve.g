@@ -211,6 +211,35 @@ ACRequest := function(stream,op,n,state)
         parameters:=ACRead(stream,2);
         a:=ACRead(stream,8*n);
         return ACComparison(List([1..n],i->a{[8*i-7..8*i]}),parameters);
+    elif op=37 then
+        parameters:=ACRead(stream,2);
+        a:=ACRead(stream,7*n);
+        return ACPreservationScope(List([1..n],i->a{[7*i-6..7*i]}),parameters[1],parameters[2]);
+    elif op=38 then
+        parameters:=ACRead(stream,2);
+        if parameters[2]<1 then Error("missing preservation requests"); fi;
+        rows:=List([1..n],i->Flat(ACReadGroup(stream,1)));
+        legs:=[];
+        for m in [1..parameters[2]] do
+            width:=ACRead(stream,1)[1];
+            if width<0 then Error("invalid request width"); fi;
+            if width=0 then Add(legs,[]); else Add(legs,ACRead(stream,width)); fi;
+        od;
+        return ACPreservation(rows,legs,parameters[1]);
+    elif op=39 then
+        parameters:=ACRead(stream,1);
+        a:=ACRead(stream,6*n);
+        legs:=[];
+        for m in [1..n] do
+            width:=ACRead(stream,1)[1];
+            if width<0 then Error("invalid number of landings"); fi;
+            if width=0 then Add(legs,[]);
+            else
+                rows:=ACRead(stream,2*width);
+                Add(legs,List([1..width],i->rows{[2*i-1..2*i]}));
+            fi;
+        od;
+        return ACTiedProbes(List([1..n],i->a{[6*i-5..6*i]}),legs,parameters[1]);
     fi;
     Error("unknown action operation");
 end;
@@ -218,7 +247,7 @@ end;
 ACServe := function()
     local stream, request, session, seq, ops, op, answer, n, state;
     stream:=InputTextUser(); state:=rec(partitions:=[],readers:=fail,generation:=0);
-    ops:=["matches","cover","binding","visible","preimage","projection","factor","finite","minima","partitions","incidence","rebuild","offsets","inverse","rebind","restrict","trial_order","obligations","synthesize","interpret","derive","consume","retire","constructions","squares","glue","scope_train","scope_apply","leaders","service_plan","service_order","service_front","deadline","round","duties","comparison"];
+    ops:=["matches","cover","binding","visible","preimage","projection","factor","finite","minima","partitions","incidence","rebuild","offsets","inverse","rebind","restrict","trial_order","obligations","synthesize","interpret","derive","consume","retire","constructions","squares","glue","scope_train","scope_apply","leaders","service_plan","service_order","service_front","deadline","round","duties","comparison","preserve_scope","preserve","tied_probes"];
     request:=ACRead(stream,5);
     session:=request[2];
     if request<>[22,session,0,0,0] or session<=0 then Error("invalid action handshake"); fi;

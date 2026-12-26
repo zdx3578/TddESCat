@@ -411,3 +411,82 @@ ACComparison := function(rows,policy)
     else return [0]; fi;
     return Concatenation([unit],List(values,NumeratorRat),List(values,DenominatorRat));
 end;
+
+# Proof conservation over *all* comparable leaders, in the original
+# command order after the vote. Unbound, experimental or shorter-horizon
+# roots cannot gain a new authorization from a preservation request.
+ACPreservationScope := function(rows,remaining,compare)
+    local base,tied;
+    if not compare in [0,1] or ForAny(rows,r->r[1]<0 or r[2]< -1 or r[4]<0 or
+        not ForAll(r{[3,5,6,7]},x->x in [0,1])) then Error("invalid proof scope"); fi;
+    base:=rows[1];
+    if base[1]=0 or base[2]>=remaining or ForAny(rows,
+        r->r[1]<>base[1] or r[2]<0 or r[3]=1) then return [0]; fi;
+    tied:=Filtered([1..Length(rows)],i->rows[i][2]=base[2] and rows[i][4]=base[4]
+        and rows[i]{[5..7]}=[1,1,1]);
+    if not 1 in tied or Length(tied)<1+compare then return [0]; fi;
+    return Concatenation([Length(tied)],tied);
+end;
+
+# Each column retains its requirement identity. Equal legal menus in
+# distinct reachable states can share their intersection, not the states.
+ACPreservation := function(menus,asks,compare)
+    local universal,i,needs,missing,keep,r,unavailable;
+    if not compare in [0,1] or ForAny(menus,m->IsEmpty(m) or
+        ForAny(m,mask->mask<0 or mask>255)) then Error("invalid legal menu"); fi;
+    universal:=List(menus,m->Filtered([0..7],a->ForAll(m,mask->QuoInt(mask,2^a) mod 2=1)));
+    for i in [1..Length(asks)] do
+        needs:=asks[i];
+        if ForAny(needs,a->a<0 or a>7) then Error("invalid public command"); fi;
+        missing:=List(universal,m->Filtered([1..Length(needs)],j->not needs[j] in m));
+        keep:=Position(missing,[]);
+        if keep<>fail or compare=0 then
+            if keep=fail then keep:=0; fi;
+            unavailable:=[i,keep];
+            for r in missing do Add(unavailable,Length(r)); Append(unavailable,r); od;
+            return unavailable;
+        fi;
+    od;
+    return [0];
+end;
+
+# Preserve the exact tie, then discharge one of the three independently
+# evidenced postconditions. Command coordinates are represented by slots in
+# that tie. A matched peer outside it is never a substitute.
+ACTiedProbes := function(rows,visits,allow)
+    local n,base,known,i,r,improved,test,winner,best;
+    n:=Length(rows); base:=rows[1];
+    if not allow in [0,1] or ForAny(rows,r->not r[1] in [0..2] or not r[2] in [0..2]
+        or r[3]<0 or r[4]<0 or r[4]>n or r[5]<0)
+        or ForAny(visits,g->ForAny(g,v->v[1]<1 or not v[2] in [0,1]))
+    then Error("invalid probe tie"); fi;
+    if n<2 then return [0]; fi;
+    if ForAll(rows,r->r[1]=1) and ForAny(visits[1],v->v[2]=1) then
+        known:=[];
+        for r in visits[1] do known[r[1]]:=r[2]; od;
+        for i in [2..n] do
+            test:=visits[i];
+            if Length(test)=Number(known) and ForAll(test,v->IsBound(known[v[1]]) and v[2]<=known[v[1]]) then
+                improved:=List(Filtered(test,v->v[2]<known[v[1]]),First);
+                if not IsEmpty(improved) then return Concatenation([1,i],improved); fi;
+            fi;
+        od;
+    fi;
+    if allow=0 or base[1]<>2 then return [0]; fi;
+    if base[2]=1 then
+        for i in [2..n] do
+            r:=rows[i];
+            if r[1]=2 and r[2]=2 and r[3]=base[3] and r[4]>0 and rows[r[4]][1]=2
+            then return [2,i,r[4]]; fi;
+        od;
+    fi;
+    if base[5]>0 then
+        best:=Maximum(0,base[6]); winner:=1;
+        for i in [2..n] do
+            r:=rows[i];
+            if r[1]=2 and r[5]=base[5] and r[6]>best then winner:=i; best:=r[6]; fi;
+        od;
+        if winner>1 then return [3,winner]; fi;
+    fi;
+    return [0];
+end;
