@@ -4,9 +4,9 @@ import numpy as np
 from scripts.v21_common_actions import require
 
 
-ISSUED = {"shared", "repeat", "direct", "bound", "separated", "process"}
+ISSUED = {"shared", "repeat", "direct", "bound", "separated", "process", "registered"}
 UNRESOLVED = {"isolated", "no_source", "unknown_net", "conflict", "uncertain",
-              "transient_conflict", "timing_conflict", "ambiguous"}
+              "transient_conflict", "timing_conflict", "ambiguous", "incomplete_view"}
 
 
 def net_edits(prior, after):

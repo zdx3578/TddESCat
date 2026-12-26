@@ -190,4 +190,9 @@ def verify_ticket(ticket, session, *, isolated=False):
                     "changed transfer program")
             counts["transport_programs"] = len(ticket["transport"]["items"])
             counts["transport_added"] = len(ticket["transport"]["extra"])
+    if version >= 49 and "forecast" in ticket:
+        from scripts.v21_viewport_audit import verify_native
+        require("registration" in ticket, "missing view protocol")
+        if ticket["registration"] is not None:
+            counts.update(verify_native(ticket["registration"], native is not None))
     return counts

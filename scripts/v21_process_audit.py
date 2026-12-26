@@ -106,6 +106,7 @@ class ProcessAudit:
     def __init__(self):
         self.table = defaultdict(list)
         self.transport = TransportAudit()
+        self.views = {}
         self.reset()
 
     def reset(self):
@@ -167,9 +168,20 @@ class ProcessAudit:
         slot, before, width, command, _, _ = plan
         start = event["before_ref"]
         self.transport.prepare(ticket, slot[0], start, before, width, slot[4], command)
+        registered = ticket is not None and ticket.get("version", 0) >= 49
+        if registered:
+            from scripts.v21_viewport_audit import audit_prefix
+            audit_prefix(ticket, self.views, slot, before, width, command)
         aligned = continuous_history(event, prior, response)
         frames = tuple(map(pixels, response["frame"])) if aligned else ()
         check_settlement(ticket, settled, aligned, width, frames[-1] if aligned else None)
+        if registered:
+            from scripts.v21_viewport_audit import verify_settlement
+            verify_settlement(ticket, settled, aligned, width, frames[-1] if aligned else None)
+            if aligned:
+                self.views[event["event_id"]] = (slot, frames)
+        if prior["levels_completed"] != response["levels_completed"]:
+            self.views.clear()
         self.transport.observe(command, start, event["event_id"], before, aligned)
         result, gain = self.observe(plan, event["event_id"], aligned, frames)
         if not aligned:

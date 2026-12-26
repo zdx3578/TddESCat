@@ -1,7 +1,7 @@
 # Public trial history is the durable log. The local index is a derived view,
 # never checkpointed or shared across runs. A restart rebuilds it from the exact
 # predecessor chain, before any action/color/component training projection.
-const COMMON_ACTION_VERSION=48
+const COMMON_ACTION_VERSION=49
 include("TransferCatalog.jl")
 include("TransferEvaluation.jl")
 
@@ -122,6 +122,20 @@ function process_learning!(changes,frozen,settled,event)
         String(effect.outcome),(issued.sources,issued.labels,issued.cuts,issued.separate,effect.actual))
 end
 
+function registered_commitment(bank,frame,command,generated)
+    N=NativeActionCategory
+    p=generated.trace.programs
+    isnothing(p.heading) && (isnothing(p.section) || p.section.mode!=:replaced) && return generated,nothing
+    diagram=isnothing(N.CHANNEL[]) ? nothing : N.SectionMemo()
+    outcome=AdjacentEffects.reference_candidate(bank,frame,command,generated,diagram)
+    isnothing(outcome) && return generated,nothing
+    result,proof=outcome
+    # Timings belong in runtime metrics, never in a replayable decision.
+    native=isnothing(diagram) ? nothing :
+        (;diagram.calls,diagram.queries,diagram.sent,diagram.received)
+    result,merge(proof,(;native))
+end
+
 function adjacent_commitment(memory,entry,action,proposal,source;control=nothing,archive=nothing)
     command=action_key(action)
     # Other services can supersede our proposal. Always forecast the final
@@ -130,6 +144,7 @@ function adjacent_commitment(memory,entry,action,proposal,source;control=nothing
     common=AdjacentEffects.common_forecast(memory.history,frame,command,entry.observation.available_actions)
     generated=AdjacentEffects.generated_forecast(memory.generated,memory,frame,command,common;
         equalize=NativeActionCategory.equalize)
+    generated,registration=registered_commitment(memory.generated.ordered,frame,command,generated)
     generated,transport=extend_transport(memory,entry,command,generated,archive)
     forecast=generated.prediction
     information,generation=process_commitment(memory,entry,command,generated)
@@ -144,7 +159,7 @@ function adjacent_commitment(memory,entry,action,proposal,source;control=nothing
         isnothing(common.rule.condition) || union!(reads,common.rule.condition.rejected)
     end
     (;version=COMMON_ACTION_VERSION,before=entry.event["event_id"],forecast,route,adopted,
-        common,combination,control,generation,information,transport,category=NativeActionCategory.certificate(),
+        common,combination,control,generation,information,transport,registration,category=NativeActionCategory.certificate(),
         history=memory.history.last,derived_from=memory.last_report,reads=sort!(reads))
 end
 
@@ -163,9 +178,11 @@ function adjacent_settlement(frozen,entry,resulting,pattern,boundary)
     ordered=AdjacentEffects.settle_ordered(frozen.generation.ordered,prior,frames,concrete)
     motion=AdjacentEffects.settle_motion(get(frozen,:common,nothing),prior,frames)
     transport=transport_settlement(get(frozen,:transport,nothing),frames,boundary.history==:continuous)
+    registration=AdjacentEffects.settle_reference(get(frozen,:registration,nothing),frames,boundary.history==:continuous)
     control=CommonControl.settle(get(frozen,:control,nothing),concrete,frames)
     if boundary.history!=:continuous
-        return (;status=String(boundary.history),counts,frozen.adopted,target_hit=nothing,evidence,motion,control,ordered,transport)
+        return (;status=String(boundary.history),counts,frozen.adopted,target_hit=nothing,evidence,motion,control,
+                ordered,transport,registration)
     end
     change=adjacent_from_receipt(pattern,command,prior,last(resulting.observation.frames))
     earlier=prior
@@ -179,5 +196,6 @@ function adjacent_settlement(frozen,entry,resulting,pattern,boundary)
     target_hit=frozen.adopted && !isempty(frozen.route.target) &&
         all(row->Base.tail(row) in actual,frozen.route.target)
     information=settle_process(frozen,change)
-    (;status="settled",counts,score...,frozen.adopted,target_hit,evidence,motion,control,ordered,information,transport)
+    (;status="settled",counts,score...,frozen.adopted,target_hit,evidence,motion,control,ordered,
+       information,transport,registration)
 end
