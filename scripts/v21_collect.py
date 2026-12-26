@@ -20,6 +20,7 @@ from scripts.v21_capture_identity import (
     original_case, require_original, action_category_identity,
 )
 from scripts.v21_public25 import batch
+from scripts import v22_window_archive as windows
 from tddesc_tools.resource_watch import watch_resources
 
 BUDGET = budget()
@@ -38,7 +39,7 @@ def plan():
     return games, source
 
 
-def arguments(stage, game, capture, reports, *, bundle=None, public=None, limit=BUDGET, agent=AGENT):
+def arguments(stage, game, capture, reports, *, bundle=None, public=None, limit=BUDGET, agent=AGENT, seal=None):
     common = [sys.executable, "-B", "-u", "-m", "scripts.v14_public_validation", stage]
     if stage == "diagnostic" and bundle is not None:
         return [*common, "--game", game, "--budget", str(limit), "--agent", str(agent),
@@ -48,6 +49,8 @@ def arguments(stage, game, capture, reports, *, bundle=None, public=None, limit=
         return [*common, "--capture", str(capture), "--output", dest, "--check-windows",
                 "--recheck-context", "--recheck-categories", "--recheck-discovery"]
     if stage in ("windows", "action-categories") and public is not None:
+        if stage == "windows" and windows.report_name(seal) == windows.ARCHIVE:
+            return [*common, "--public", str(public), "--seal-windows", "--output", str(reports/windows.ARCHIVE)]
         return [*common, "--public", str(public), "--output", dest]
     raise ValueError("Invalid stage or missing selected attempt")
 
@@ -83,9 +86,11 @@ def collect_one(game, directory, report, bundle, *, execute=invoke, seal=None, a
             raise FileExistsError("Retain existing capture without sending commands")
         row.update(status="running", stage=stage)
         save(receipt, row)
-        cmd = arguments(stage, game, capture, out, bundle=bundle, public=public, limit=limit, agent=agent)
+        cmd = arguments(stage, game, capture, out, bundle=bundle, public=public, limit=limit, agent=agent, seal=seal)
         code = execute(stage, cmd, out)
         row["stages"][stage] = code
+        if stage == "windows" and code == 0 and windows.report_name(seal) == windows.ARCHIVE:
+            row["window_archive"] = windows.verify(out, seal)
         save(receipt, row)
 
     try:

@@ -12,6 +12,7 @@ if __name__ == "__main__":
     sys.path[:0] = [str(root/"python/src"), str(root/"scripts"), str(root)]
 
 from scripts.v14_public_prefix import checked_payment_seal, ordered_event_paths, public_blob, read_public_file
+from scripts import v22_window_archive as windows
 from tests.bench.v22_transfer_audit import digest, require, verify_frozen
 from tests.bench.v22_transfer_evidence import collection, load, recorded_case, recorded_root, terminal
 from tests.bench.v22_transfer_receipts import audit_target, command_of, dispatch
@@ -94,6 +95,52 @@ def pair_boundary(cold, sealed):
     return first, shared
 
 
+def pairing_metrics(cold, sealed):
+    first, shared = pair_boundary(cold, sealed)
+    limit = shared["actions"] + shared["resets"]
+    mismatch = None
+    if first:
+        mismatch = dict(index=limit, kind=first)
+        if first != "end":
+            a, b = cold[limit], sealed[limit]
+            field = "command" if first == "command" else "after"
+            mismatch.update(step=a["step"], prefix=a["prefix"], cold=a[field], sealed=b[field])
+
+    delta = Counter()
+    groups = {"cold": Counter(), "sealed": Counter()}
+    examples = []
+    for a, b in zip(cold[:limit], sealed[:limit], strict=True):
+        if not a["command"][0]:
+            continue
+        require(a["step"] == b["step"] and a["valid"] == b["valid"], "different receipt boundaries")
+        if not a["valid"]:
+            continue
+        groups["cold"].update(a.get("counts", {}))
+        groups["sealed"].update(b.get("counts", {}))
+        if b.get("groups"):
+            examples.append(dict(step=b["step"], before=b["prefix"], command=b["command"],
+                                 signatures=[a["decision"], b["decision"]], usage=b["groups"]))
+        if "predicted" not in a or "predicted" not in b:
+            continue
+        # Reconstruct four disjoint sets of edits from the common outcome.
+        require(a["changed"] == b["changed"], "changed truth on common prefix")
+        left, right = (set(map(tuple, r["predicted"])) for r in (a, b))
+        old, new = (set(map(tuple, r["correct"])) for r in (a, b))
+        require(old <= left and new <= right and (old & right) == (new & left), "inconsistent forecast truth")
+        delta.update(added_correct=len((right-left) & new), lost_correct=len((left-right) & old),
+                     added_wrong=len((right-left)-new), removed_wrong=len((left-right)-old))
+    unmatched = {arm: sum(bool(r["command"][0]) for r in data[limit:])
+                 for arm, data in (("cold", cold), ("sealed", sealed))}
+    return dict(first_difference=mismatch, aligned=shared, forecast_change=delta, same_prefix=groups,
+                unmatched=unmatched, usage=examples)
+
+
+def check_pairing(game, audits, comparison):
+    actual = dict(game=game, **pairing_metrics(audits["cold"], audits["sealed"]))
+    require(digest(actual) == digest(comparison), "changed paired prefix or forecast increments")
+    return actual
+
+
 def check(root, source=None):
     stage = load(root, "status.json")
     require(stage["complete"] is True and stage["stage"] == "transfer", "unsealed transfer stage")
@@ -135,6 +182,7 @@ def check(root, source=None):
         case = load(source, Path("checks/batch")/(game+".json"))
         paid = terminal(path, capture["original"], case, game, upstream_pin["launch"]["budget"])
         checks = Path("checks")/game
+        windows.verify(source/checks, upstream_pin["launch"], capture)
         receipts = load(source, checks/"receipts/summary.json")
         require(load(source, checks/"status.json") == capture and receipts == capture["receipts"]
                 and receipts["protocol"] == pin["config"]["solver_protocol"] and receipts["partial"] is False
@@ -155,8 +203,9 @@ def check(root, source=None):
     total = {"cold": Counter(), "sealed": Counter()}
     costs = {arm: Counter() for arm in total}
     wins = Counter()
+    archives = {arm: [] for arm in total}
     target_root = None
-    aligned = Counter()
+    aligned, improvements, unmatched = Counter(), Counter(), Counter()
     for index, game in enumerate(ordered):
         order = plan["schedule"][index]["arms"]
         expected = ["sealed", "cold"] if (index + baseline) % 2 else ["cold", "sealed"]
@@ -179,6 +228,8 @@ def check(root, source=None):
                     == dict(launch, agent=agent, transfer=dict(arm=arm, library=checksum))
                     and payment["game"] == status["game"] == game, "different solver profile")
             recorded, previous = recorded_case(root/arm, seal, status, arm=arm, after=previous, before=stage["ended_ns"])
+            windows.verify(checks, seal, status)
+            archives[arm].append(status)
             target_root = target_root or recorded_root(status).parent
             public, charges = paid_attempts(root/arm/"captures", game, status["original"]["attempts"])
             require(public == recorded and recorded_root(status) == target_root/arm,
@@ -206,12 +257,17 @@ def check(root, source=None):
             wins[arm] += case["win"]
             total[arm].update(audit["counts"])
             audits[arm] = audit["rows"]
-        first, shared = pair_boundary(audits["cold"], audits["sealed"])
-        require(first == (pair["comparison"]["first_difference"] or {}).get("kind")
-                and shared == Counter(pair["comparison"]["aligned"]), "paired after divergence")
-        aligned.update(shared)
+        comparison = check_pairing(game, audits, pair["comparison"])
+        aligned.update(comparison["aligned"])
+        improvements.update(comparison["forecast_change"])
+        unmatched.update(comparison["unmatched"])
     summary = stage["summary"]
-    require(aligned == Counter(report["aligned"]) == Counter(summary["paired"])
+    if windows.report_name(launch) == windows.ARCHIVE:
+        require(all(windows.summary(archives[a]) == report["arms"][a]["window_archives"]
+                    == summary["window_archives"][a] for a in total), "changed target window reports")
+    require(dict(improvements) == report["forecast_change"] == summary["forecast_change"]
+            and dict(unmatched) == report["unmatched"] == summary["unmatched"]
+            and aligned == Counter(report["aligned"]) == Counter(summary["paired"])
             and report["planned_per_arm"] == len(games)*launch["budget"] and len(games) == summary["games"]
             and summary["source_actions"] == review["source"]["actions"] == sum(row["actions"] for row in priors)
             and all(total[a] == Counter(report["arms"][a]["counts"])
@@ -220,7 +276,7 @@ def check(root, source=None):
                                                   actual=costs[a]["charged_actions"], selected=total[a]["actions"],
                                                   wins=wins[a]) for a in total), "altered totals")
     return dict(games=len(games), commit=launch["commit"], actions={k: c["actions"] for k, c in total.items()},
-                aligned=aligned, counts=total)
+                aligned=aligned, counts=total, forecast_change=improvements, unmatched=unmatched)
 
 
 if __name__ == "__main__":

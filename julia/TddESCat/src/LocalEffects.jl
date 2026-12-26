@@ -61,8 +61,9 @@ function in_display(shape, binding)
     return all(cell -> in_window(binding.face.box, cell[1], cell[2]), shape)
 end
 
-function discrete_members(domain::CountDomain, template, frame, groups, meters)
-    candidates = filter(shape -> shape_template(shape) == template, groups)
+function discrete_members(domain::CountDomain, template, frame, groups, meters;observed=nothing)
+    candidates = isnothing(observed) ? filter(shape -> shape_template(shape) == template, groups) :
+        get(Vector{MotionShape},observed,template)
     domain.include_displays && return unique(candidates)
     live = Dict(meter_identity(b) => b for b in meters)
     excluded = Set{MotionShape}()

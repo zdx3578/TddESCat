@@ -71,6 +71,11 @@ function motion_priority_read(index,reader,target,payment,excluded)
                 applied.event==fact.event && source.sequence==fact.sequence
         end
     end
+    if goal_authority_active()
+        priority=motion_payment_rule(8,isempty(issued),status==:supported,length(issued)==length(live)==1,
+            !isnothing(excluded) && length(live)==1 && only(live).sequence==excluded,withheld)
+        return (;reader,target,scope,payment,issued,status,withheld=priority==:withheld,first=priority in (:fresh,:withheld))
+    end
     return (;reader,target,scope,payment,issued,status,withheld,first=isempty(issued) || withheld)
 end
 

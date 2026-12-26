@@ -1,7 +1,7 @@
 # One state per native session. Values identifying events, payloads and
 # qualifications are lossless positive integers on the wire; 0 is absent.
 # No command can become eligible due to a lost acknowledgement or restart.
-BindGlobal("ACTransactionWidths",[11,14,7,8,11,10,7,4,5,3,2,9,13,9,3,9,3,17,6,8,9,14,7]);
+BindGlobal("ACTransactionWidths",[11,14,7,8,11,10,7,4,5,3,2,9,13,9,3,9,3,17,6,8,9,14,7,3,10]);
 
 ACCommandShape := function(cmd)
     if cmd[1]=6 then return Minimum(cmd{[2,3]})>=0 and Maximum(cmd{[2,3]})<64; fi;
@@ -556,6 +556,53 @@ ACGoalOutcome := function(rows)
     return [23,2,5];
 end;
 
+# The columns survive renaming and copying events: observed origin,
+# missing origin, same event or group. A known overlap is conclusive.
+ACSourceVerdict := function(rows)
+    local r;
+    if Length(rows)<>1 or not ForAll(rows[1],x->x in [0,1]) then return [0,0,77]; fi;
+    r:=rows[1];
+    if r[3]=1 then return [24,2]; fi;
+    if r[2]=1 or r[1]=0 then return [24,0]; fi;
+    return [24,1];
+end;
+
+# The outgoing observation cannot pay for the return. Each stage asks
+# only for evidence required by the preceding stage.
+ACMotionPayment := function(rows)
+    local r,stage,width,out;
+    if Length(rows)<>1 then return [0,0,78]; fi;
+    r:=rows[1]; stage:=r[1];
+    if not stage in [1..8] or not ForAll(r{[2..10]},x->x in [0,1]) then return [0,0,79]; fi;
+    width:=[2,3,9,1,2,7,2,5][stage];
+    if Sum(r{[width+2..10]})<>0 then return [0,0,80]; fi;
+    out:=0;
+    if stage=1 or stage=6 or stage=7 then
+        if Minimum(r{[2..width+1]})=1 then out:=1; fi;
+    elif stage=2 then
+        if r[2]=1 then
+            if r[4]=0 then return [0,0,81]; fi;
+            out:=2;
+        elif r[3]=0 then out:=3;
+        elif r[4]=1 then out:=4;
+        else out:=5; fi;
+    elif stage=3 then
+        if r[2]=0 then out:=6;
+        elif Minimum(r{[3..6]})=0 then out:=7;
+        elif Minimum(r{[7..10]})=0 then out:=8;
+        else out:=9; fi;
+    elif stage=4 then
+        if r[2]=1 then out:=10; else out:=8; fi;
+    elif stage=5 then
+        if r[2]=1 and r[3]=1 then out:=1;
+        elif r[2]=1 then out:=11; fi;
+    elif stage=8 then
+        if r[2]=1 then out:=12;
+        elif Minimum(r{[3..6]})=1 then out:=13; fi;
+    fi;
+    return [25,stage,out];
+end;
+
 ACTransaction := function(state,mode,rows)
     local t,r,k,i,bad,choice,rights,record;
     if IsEmpty(rows) or not mode in [1..Length(ACTransactionWidths)] or
@@ -577,6 +624,8 @@ ACTransaction := function(state,mode,rows)
     if mode=21 then return ACGoalPermission(rows); fi;
     if mode=22 then return ACGoalOffer(rows); fi;
     if mode=23 then return ACGoalOutcome(rows); fi;
+    if mode=24 then return ACSourceVerdict(rows); fi;
+    if mode=25 then return ACMotionPayment(rows); fi;
     # Restart is only legal once in a fresh worker. The transport has
     # already validated all raw receipts against the public environment.
     if mode=1 then

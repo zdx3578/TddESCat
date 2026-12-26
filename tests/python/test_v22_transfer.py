@@ -14,7 +14,7 @@ from scripts.v21_collect import arguments, save
 from scripts.v21_capture_identity import file_digest, attempt_ledger
 from scripts.v22_transfer import compare, schedule, summarize, upstream, verify_plan, ARMS
 from scripts.v22_transfer_target import prepare_target
-from tests.bench.v22_transfer_review import paid_attempts, pair_boundary
+from tests.bench.v22_transfer_review import check_pairing, paid_attempts, pair_boundary
 from tests.bench.v22_transfer_evidence import build_identity, recorded_case, terminal
 
 
@@ -57,6 +57,13 @@ class Pairing(unittest.TestCase):
                     target["rows"] = target["rows"][:2]
                     target["counts"]["actions"] = 1
                 result = compare(cold, target)
+                rows = {"cold": cold["rows"], "sealed": target["rows"]}
+                self.assertEqual(result, check_pairing("f", rows, result))
+                for key, value in (("first_difference", {"kind": "command", "index": 228}),
+                                   ("forecast_change", {"added_correct": 9}), ("usage", ["forged"]),
+                                   ("unmatched", {"sealed": 1}), ("same_prefix", {}), ("aligned", {})):
+                    with self.assertRaises(ValueError):
+                        check_pairing("f", rows, dict(result, **{key: value}))
                 reason, shared = pair_boundary(cold["rows"], target["rows"])
                 self.assertEqual(shared, result["aligned"])
                 self.assertEqual(reason, (result["first_difference"] or {}).get("kind"))
