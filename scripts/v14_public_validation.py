@@ -7940,6 +7940,7 @@ def checked_program_outputs(contract, decision, check, event, prior, response, p
     step = call["index"]
     params = call.get("parameter_binding") or {}
     bound = settled.get("confirmed_bindings") or {}
+    waiting = settled.get("feedback") == "output_binding_unproved"
     ref, before = event["event_id"], event["before_ref"]
     arbitration = decision.get("task_arbitration") or {}
     candidates = [p for p in arbitration.get("candidates", ()) if p["question"] == contract["question"]
@@ -7954,7 +7955,7 @@ def checked_program_outputs(contract, decision, check, event, prior, response, p
                                                        "use_scope", "purpose", "index", "length"))
             or (bound.get("before"), bound.get("event"), bound.get("step")) != (before, ref, step)
             or params.get("stage") != step or bound.get("interface") != params["interface"]
-            or settled["feedback"] != ("completed" if step == call["length"] or settled.get("terminated_at_goal")
+            or not waiting and settled["feedback"] != ("completed" if step == call["length"] or settled.get("terminated_at_goal")
                                        else "advance")):
         raise ValueError("Program step did not serve its own confirmed invocation")
     outputs = candidates[0].get("model_outputs", ())
@@ -7975,12 +7976,27 @@ def checked_program_outputs(contract, decision, check, event, prior, response, p
         votes.update(program_port_measurements(missing, declarations, check, prediction, event, prior, response,
                                                earlier, receipt))
     if set(votes) != set(refs) or any(v != "supported" for v in votes.values()):
+        if waiting:
+            raise ValueError("Unproved binding lacks its independent supported readings")
         return pending
     domains = {d["port"]: d for d in params["domains"]}
     claims = {c["port"]: c for c in settled["query_judgments"]}
     verified = bound["verified_outputs"]
+    # The raw value can be observed even when no unique program output
+    # has been bound. Audit the obligation, never promote it to a step.
+    missing = [c for c in settled["query_judgments"] if c["binding"] != "observed"]
+    if waiting:
+        due = dict(scope=call["use_scope"], event=ref, reason="output_binding_unproved",
+                   queries=[c["query"] for c in missing])
+        if (not missing or not any(c["binding"] == "unknown" for c in missing)
+                or any(c["binding"] not in ("unknown", "unobserved") for c in missing)
+                or settled.get("confirmed_waiting_observation") is not True
+                or settled.get("terminated_at_goal") or settled.get("observation_obligation") != due
+                or settled.get("withdrawn_suffix") != list(range(step+1, call["length"]+1))):
+            raise ValueError("Unbound program did not preserve its observation and withdrawal")
+    expected_ports = set(domains) - {c["port"] for c in missing} if waiting else set(domains)
     if (not domains or len(domains) != len(params["domains"]) or len(claims) != len(settled["query_judgments"])
-            or domains.keys() != claims.keys() or set(verified) != set(map(str, domains))
+            or domains.keys() != claims.keys() or set(verified) != set(map(str, expected_ports))
             or {c["query"] for c in claims.values()} != {declarations[r]["channel"] for r in refs}):
         raise ValueError("Missing or duplicated program output port")
     for port, domain in domains.items():
@@ -7989,7 +8005,7 @@ def checked_program_outputs(contract, decision, check, event, prior, response, p
         value = claim["expected"]
         if ((claim["before"], claim["event"]) != (before, ref)
                 or channel != domain["effect"] and not channel.endswith("-" + domain["effect"])
-                or claim["result"] != "supported" or claim["binding"] != "observed"
+                or claim["result"] != "supported" or (not waiting and claim["binding"] != "observed")
                 or claim["raw_effect"] is not True or claim["raw_value"] != value
                 or channel not in prediction["query_scope"] or prediction["predicted_values"].get(channel) != value
                 or any(q["before_ref"] != before or q["action"] != event["action"]
@@ -8003,8 +8019,13 @@ def checked_program_outputs(contract, decision, check, event, prior, response, p
             numeric = prediction["predicted_values"]["numeric-scope-" + key] if key else None
             witness = macro_port_witness(domain, claim, prior["frame"][-1], response["frame"][-1],
                                          prediction, event["action"], numeric_scope=numeric)
-            if witness is None or witness != verified[str(port)]:
+            if waiting and port not in expected_ports:
+                if witness is not None or "witness" in claim:
+                    raise ValueError("Unbound program claimed a verified witness")
+            elif witness is None or witness != verified[str(port)]:
                 raise ValueError("Program output is not visible in the original public receipt")
+    if waiting:
+        return pending
     return "resolved", "required_step_outputs_observed"
 
 
@@ -8226,7 +8247,7 @@ def checked_question_outcomes(decision, check, event, prior, response, endpoint_
                 raise ValueError("Program question lacks an original adopted counterexample")
             expected=("resolved","required_step_output_refuted")
         elif (source == "program" and c["queries"] and prediction is not None
-              and (check.get("program") or {}).get("feedback") in ("advance", "completed")):
+              and (check.get("program") or {}).get("feedback") in ("advance", "completed", "output_binding_unproved")):
             expected = checked_program_outputs(c, decision, check, event, prior, response, prediction, declarations,
                                                facts, question_effects or {}, earlier=query_local, receipt=receipt)
         elif c.get("capability"):
