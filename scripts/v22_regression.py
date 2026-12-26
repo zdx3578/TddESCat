@@ -149,6 +149,7 @@ class Checks:
             raise ValueError("Missing direct finite-action or generator checks")
         suites = [
             ("v21_native_projection",), ("v21_service_projection",), ("v21_recursive_quotient", self.gap),
+            ("v22_gain_selection", self.gap),
             ("v21_control_service",), ("v21_slot_routes",), ("v21_native_control",),
             ("v21_native_goal_fibers",), ("v21_capability_selection",), ("v13_exact",),
             ("v21_repeated_coverage",), ("v21_scoped_claims",), ("v21_membership_learning",),

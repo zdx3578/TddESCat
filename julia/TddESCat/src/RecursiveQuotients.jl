@@ -85,11 +85,9 @@ function fit_quotient!(learning,samples,reference,rules)
         # Keep the least distinguishing reads covering the most actual
         # disagreements. Multiple tied programs can define the same column.
         if !isempty(candidates)
-            gains=[distinction_gain(coarse.classes,axis.column,answers) for axis in candidates]
-            maximum_gain=maximum(gains)
-            for (axis,gain) in zip(candidates,gains)
-                gain==maximum_gain || continue
-                push!(axes,axis)
+            winners=separating_reads(learning,coarse.classes,(axis.column for axis in candidates),answers)
+            for k in winners
+                push!(axes,candidates[k])
                 count_quotient!(learning,:relative_inventions)
             end
         end
@@ -98,7 +96,7 @@ function fit_quotient!(learning,samples,reference,rules)
     initial=quotient_factor!(worker,primitive,answers)
     if initial.witness!=(0,0)
         count_quotient!(learning,:counterexamples)
-        invented=invent_quotient_axes!(axes,inputs,answers)
+        invented=invent_quotient_axes!(axes,inputs,answers,learning)
         count_quotient!(learning,:invented_reads,invented)
     end
     # Equal observable inputs with different endpoints remain undecided.

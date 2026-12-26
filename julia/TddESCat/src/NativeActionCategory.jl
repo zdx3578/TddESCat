@@ -6,7 +6,7 @@ import TOML
 function package_digest()
     root=AdjacentEffects.ACTION_PACKAGE
     paths=sort!([relpath(joinpath(dir,name),root) for (dir,_,files) in walkdir(root)
-                for name in files if splitext(name)[2] in (".g",".gd",".gi") &&
+                for name in files if splitext(name)[2] in (".g",".gd",".gi",".proof") &&
                     !startswith(relpath(joinpath(dir,name),root),"tst/")])
     isempty(paths) && error("Missing ActionCognition")
     content_hash(join((name*"="*content_hash(read(joinpath(root,name)))*"\n" for name in paths)))

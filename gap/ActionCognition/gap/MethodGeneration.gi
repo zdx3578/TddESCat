@@ -195,3 +195,37 @@ ACModifierWire := function(code,profile)
     edit:=ACModifyGenerator(code,profile);
     return Concatenation([edit.site,Length(edit.sites),Length(edit.code)],Flat(edit.sites),Flat(edit.code));
 end;
+
+# Load only the two independently accepted sets of numeric profiles.
+# Reapply the very same modifier to its own previous output. A missing
+# ancestor, malformed record or different generated graph fails closed.
+ACReleaseGain := function(payload)
+    local lines,code,line,data,columns,edit;
+    lines:=SplitString(payload,"","\n");
+    if Length(lines)<3 or Int(lines[1])<>Length(lines)-2 then Error("missing method ancestor"); fi;
+    code:=ACGainRoot;
+    for line in lines{[2..Length(lines)-1]} do
+        data:=List(SplitString(line,""," "),Int);
+        if not ForAll(data,IsPosInt) or Length(data)<>5*data[1]+1 then Error("unsealed method"); fi;
+        columns:=List([1..data[1]],i->data{[5*i-3..5*i+1]});
+        edit:=ACModifyGenerator(code,columns);
+        if edit.site=0 then Error("no closed improvement"); fi;
+        code:=edit.code;
+    od;
+    if Concatenation([Length(code)],Flat(code))<>List(SplitString(Last(lines),""," "),Int) then
+        Error("stale published method");
+    fi;
+    return code;
+end;
+
+BindGlobal("ACPublishedGain",Immutable(ACReleaseGain(StringFile(
+    Filename(DirectoriesPackageLibrary("ActionCognition","gap"),"gain.proof")))));
+
+ACGainSelect := function(group,columns,aliases,answer)
+    local p,result,best,winners;
+    p:=ACGenerateGain(ACPublishedGain,group,columns,aliases,answer);
+    result:=ACRunGain(p);
+    best:=Maximum(result.gains);
+    winners:=Positions(result.gains,best);
+    return Concatenation([Length(p.readings),Length(p.terms),best],winners);
+end;

@@ -67,6 +67,14 @@ class GeneratedPrograms(unittest.TestCase):
             with self.assertRaises(ValueError):
                 verify(altered, self.q, result)
 
+    def test_published_profiles_rebuild_from_the_original_receipts(self):
+        from scripts.v22_publish_gain import release
+        payload = release(ROOT/"tests/fixtures/v22_gain_proof")
+        self.assertEqual(payload, (ROOT/"gap/ActionCognition/gap/gain.proof").read_bytes())
+        body = [[len(self.q["origin"])], self.q["group"], self.q["answer"], [len(self.q["columns"])],
+                [x for col in self.q["columns"] for x in col], self.q["origin"]]
+        self.assertEqual(type(self).ask(44, 4, "gain_select", body), [2, 6, 2, 1, 2, 3, 4])
+
     def test_retire_descendants_only(self):
         from scripts.v22_method_trials import withdrawal
         roots = [dict(closed="a", review="b", generator="child", consumed="use1"),

@@ -1,0 +1,75 @@
+{
+  "proposed_ns": 1798318692772223845,
+  "closed": "61315ee9d5c1f6fbdb29750b87bf9e4806192e6b48fb746d4482add9d3c6c367",
+  "modifier": {
+    "parent": "4fe4fd238533b6efc3f1044ecc6825a5d5bb36c8281627b20a9bcd53f85d6e85",
+    "evidence": "bf02db9440bf7d3fa2b6d379c15a2c25fef8e5f2e452baad8e2eb72b697844a2",
+    "site": 3,
+    "candidates": [
+      [
+        5,
+        3,
+        37316
+      ]
+    ],
+    "graph": [
+      [
+        1,
+        0,
+        0
+      ],
+      [
+        5,
+        1,
+        0
+      ],
+      [
+        7,
+        2,
+        0
+      ],
+      [
+        2,
+        3,
+        0
+      ],
+      [
+        6,
+        4,
+        0
+      ],
+      [
+        8,
+        5,
+        0
+      ],
+      [
+        3,
+        6,
+        0
+      ],
+      [
+        10,
+        7,
+        5
+      ],
+      [
+        4,
+        8,
+        0
+      ],
+      [
+        9,
+        9,
+        2
+      ]
+    ]
+  },
+  "metrics": {
+    "sent": 867,
+    "received": 111,
+    "runtime_ns": 1929020,
+    "startup_ns": 3776235902
+  },
+  "purpose": "total_single_valued_history_gain"
+}

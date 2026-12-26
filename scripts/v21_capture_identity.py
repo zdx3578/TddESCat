@@ -85,7 +85,7 @@ def action_category_identity(path=None, *, probe=False):
     program = package / "bin/serve.g"
     expected = [versions[k] for k in names]
     paths = sorted(path for path in package.rglob("*") if path.is_file()
-                   and path.suffix in (".g", ".gd", ".gi") and path.relative_to(package).parts[0] != "tst")
+                   and path.suffix in (".g", ".gd", ".gi", ".proof") and path.relative_to(package).parts[0] != "tst")
     if program not in paths:
         raise ValueError("Missing ActionCognition package")
     contents = "".join(f"{path.relative_to(package)}={file_digest(path)}\n" for path in paths)
