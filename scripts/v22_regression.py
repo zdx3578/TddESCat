@@ -38,7 +38,7 @@ result=unittest.TextTestRunner(verbosity=2).run(program)
 skipped=dict((case.id(),reason) for case,reason in result.skipped)
 required=("test_v21_projection.","test_v21_control_sufficiency.","test_v21_quotient_live.",
           "test_v21_quotient_control.","test_v22_kernel.","test_v22_operational.",
-          "test_v22_transfer_runtime.","test_v22_transfer_seal.","test_v22_transfer_kernel.",
+          "test_v22_current_probes.", "test_v22_transfer_runtime.","test_v22_transfer_seal.","test_v22_transfer_kernel.",
           "test_v22_acceptance.","test_v22_receipts.","test_v22_authority.","test_v22_constructions.","test_v22_scope.")
 groups={g:[s for s in names if s.startswith(g)] for g in required}
 Path(sys.argv[1]).write_text(json.dumps(dict(tests=names,skipped=skipped,required=groups),indent=2))
@@ -164,6 +164,8 @@ class Checks:
             ("v19_execution_trace",), ("v19_finite_route",), ("v22_comparison",),
             ("v18_preservation",), ("v21_placement_effects",), ("v21_operator_monitor",), ("v22_ties",),
             ("v22_service_agenda",), ("v22_front",), ("v22_round_service",), ("v22_live_round", out/"live-round.json"),
+            ("v22_checkpoint_edges",), ("v22_initial_prediction",), ("intervention_learning",), ("relation_use",),
+            ("competitive_role_binding",), ("role_boundary_contrasts",),
             ("v22_transfer",), ("v22_transfer_runtime", out/"transfer.json"),
             ("v22_commitment", out/"commitment.json", out/"unsent"),
         ]

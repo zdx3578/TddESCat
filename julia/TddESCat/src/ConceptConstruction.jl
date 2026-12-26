@@ -3679,14 +3679,15 @@ function settle_construction_consumers!(knowledge,forecasts,checks,event,group,d
     return results
 end
 
-function register_output_task!(knowledge,source_schema,model,family,root,selector,layout,sources,language;library_ready)
+function register_output_task!(knowledge,source_schema,model,family,root,selector,layout,sources,language;library_ready,
+                               seed_batch=IdDict{Any,Any}())
     count(s->s.readable && !isempty(s.rows),sources)>=2 || return
     question=semantic_hash([root,selector])
     bank=knowledge.constructions
     haskey(bank.tasks,question) && return
     front=typed_relation_catalog(question,language.sig,language.entries,output_atoms(family),language.output,sources;
         methods=get(language,:methods,()),share_catalog=true)
-    seeds=initial_output_seeds(front,family)
+    seeds=initial_output_seeds(front,family;seed_batch)
     bank.tasks[question]=(;front,selector,role_layout=layout,root,family,model,parent=source_schema,accepted=Set{String}(),
         accepted_proofs=Set{String}(),seeds,
         inherited=Set{String}(),base_question=question,domain=knowledge.trial_scope,
@@ -3716,7 +3717,8 @@ function register_output_construction_interest!(knowledge,task)
         reads=unique([task.parent;[s.before for s in sources];[s.event for s in sources];role]),watches)
 end
 
-function register_output_construction!(knowledge,schema,examples,model,library;new_roles=nothing)
+function register_output_construction!(knowledge,schema,examples,model,library;new_roles=nothing,
+                                       seed_batch=IdDict{Any,Any}())
     length(examples)>=2 || return
     family=first(examples).effect.family
     family in (:pigment,:translation) && all(r->r.effect.family==family,examples) || return
@@ -3772,7 +3774,7 @@ function register_output_construction!(knowledge,schema,examples,model,library;n
         haskey(bank.tasks,semantic_hash([root,selector])) && continue
         isnothing(language) && (language=output_construction_language(family,library;access=knowledge.access))
         register_output_task!(knowledge,schema.ref,model,family,root,selector,layout,sources,language;
-            library_ready=!isnothing(library))
+            seed_batch,library_ready=!isnothing(library))
     end
 end
 
@@ -3812,10 +3814,27 @@ end
 const BASE_OUTPUT_IMAGES=(lock=ReentrantLock(), by_family=Dict{Symbol,NamedTuple}())
 base_image_digest(image)=semantic_hash((image.program,image.signature))
 
-function initial_output_seeds(front,family)
-    # Learned definitions can introduce additional candidates, probes and
-    # ordered generation paths. Their original producer owns the complete list.
-    isempty(front.library) || return output_construction_seeds(front,family)
+function initial_output_seeds(front,family;seed_batch=IdDict{Any,Any}())
+    if !isempty(front.library)
+        # Initial tasks see the entire declared vocabulary. Only a reopened
+        # task filters against previously tested programs and fresh entries.
+        # The cache dies with this registration batch. Each task owns a
+        # separate queue, its evidence, generation paths and withdrawal state.
+        seeds=NamedTuple[]
+        for row in output_catalog_candidates!(seed_batch,front,family)
+            image=row.image
+            if !isnothing(row.pending)
+                push!(seeds,row.pending)
+            elseif hasproperty(image,:catalog_template)
+                push!(seeds,(;signature=deepcopy(image.signature),image.program,image.library))
+            else
+                # Match the eager constructor's aliasing. A fresh vector of
+                # selected definitions still points into this task's library.
+                push!(seeds,merge(deepcopy(image),(library=copy(image.library),)))
+            end
+        end
+        return seeds
+    end
     template=lock(BASE_OUTPUT_IMAGES.lock) do
         get!(BASE_OUTPUT_IMAGES.by_family,family) do
             base=compile_relation_effect(family)
@@ -4733,11 +4752,12 @@ function admit_partition_roles!(knowledge,roles,directory)
     isempty(updates) && return
     index_partition_access!(knowledge.access,roles)
     library=nothing
+    seed_batch=IdDict{Any,Any}()
     for hit in affected_by(knowledge.dependencies;updates)
         hit.origin.kind==:typed_roles || continue
         problem=knowledge.constructions.role_problems[hit.origin.key]
         isnothing(library) && (library=current_learning_library(directory))
         register_output_construction!(knowledge,problem.schema,problem.examples,problem.model,library;
-            new_roles=[c.id for c in hit.causes])
+            seed_batch,new_roles=[c.id for c in hit.causes])
     end
 end
