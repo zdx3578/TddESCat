@@ -59,6 +59,32 @@ end
     @test A.settle_reference(proof,[final],true).revised==length(proof.changes)
     @test A.settle_reference(proof,[g],true).original==length(proof.changes)
     @test A.settle_reference(proof,[],false)==(;status=:boundary)
+    programs=pred.trace.programs
+    forecast=out.prediction
+    signed=A.bind_domain(f,proof,programs,forecast)
+    @test signed.domain==(;version=1,overlap=120,independent=0,rebound=0,unknown=48)
+    observed=copy(final)
+    observed[1:3,:].=101
+    account=A.settle_reference(signed,[observed],true;prior=f,programs,forecast).domain
+    @test account.unknown==(;cells=48,changes=36)
+    @test account.known==account.overlap && account.known.exact && !account.whole.exact
+    @test account.whole.hits==account.known.hits==account.known.changes
+    @test !account.rebound.exact && !account.independent.exact
+    observed[5,3]=102
+    @test !A.score_domain(f,observed,signed,programs,forecast).known.exact
+    @test A.settle_reference(signed,[],false)==(;status=:boundary)
+    bad=merge(forecast,(;edits=[(0,0,0,1,101)]))
+    @test_throws ErrorException A.bind_domain(f,proof,programs,bad)
+    changed=merge(signed,(;domain=merge(signed.domain,(;unknown=0))))
+    @test_throws ErrorException A.score_domain(f,observed,changed,programs,forecast)
+    for delta in [(0,-4),(-3,0),(3,0)]
+        cells=(14-abs(delta[2]))*(12-abs(delta[1]))
+        view=merge(proof,(;shift=delta,visibility=[(;common=cells,entered=168-cells)]))
+        d=A.reference_domain(f,view,programs)
+        @test count(d.overlap)==cells
+        @test count(d.independent)==(delta[2]<0 ? 12 : 3)
+        @test all(d.overlap .+ d.independent .+ d.rebound .+ d.unknown .== 1)
+    end
     x=copy(g)
     x[5,3]=17
     @test isnothing(A.reference_candidate(bank,f,command,assembled(f,x,h),nothing))
@@ -104,6 +130,11 @@ end
         end
         @test A.settle_reference(w,frames,true).original==1
         @test A.settle_reference(w,frames,true).revised==0
+        domain=A.bind_domain(current,w,p.trace.programs,r.prediction)
+        @test domain.domain==(;version=1,overlap=81,independent=0,rebound=18,unknown=0)
+        score=A.score_domain(current,b,domain,p.trace.programs,r.prediction)
+        @test score.rebound.exact && score.whole==score.known && !score.known.exact
+        @test score.unknown==(;cells=0,changes=0)
         if haskey(ENV,"TDDE_VIEW_CASE")
             encode(q)=bytes2hex(vec(permutedims(q)))
             ticket=(;version=49,forecast=r.prediction,generation=r.trace,registration=w,

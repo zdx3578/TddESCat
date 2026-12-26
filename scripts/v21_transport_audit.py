@@ -104,11 +104,18 @@ class TransportAudit:
         if not bound:
             require(proof is None, "unsupported transport")
             return
-        require(proof is not None and {start, event} <= set(ticket["reads"]),
-                "missing transport or evidence")
         programs = [table[p.ports] for p in bound]
         items = sorted([expand(p, width, screen) for p in bound], key=lambda i: i["members"][0])
         extra = sorted({tuple(e) for i in items for e in i["changes"]}-original)
+        if ticket["version"] >= 53 and ticket.get("registration"):
+            import numpy as np
+            from scripts.v21_viewport_audit import checked_domain
+            unknown = checked_domain(np.frombuffer(screen, np.uint8).reshape(-1, width), ticket)["unknown"]
+            if any(unknown[y, x] for x, y, _, _ in extra):
+                require(proof is None, "transfer into unobserved scenery")
+                return
+        require(proof is not None and {start, event} <= set(ticket["reads"]),
+                "missing transport or evidence")
         expected = dict(version=1, library=library, policy=policy["digest"], guard=policy["guard"]["proof"],
                         source=event, start=start, previous=list(old), program=programs[0]["proof"],
                         ports=programs[0]["ports"], power=programs[0]["power"], items=items,

@@ -1,0 +1,609 @@
+{
+  "frozen": "d7fa4df4375ecfd2fd8f34b906a1444eb7fe0c72d95f4d0db3187f623a8569f1",
+  "recomputed": true,
+  "rows": [
+    {
+      "mode": "visible",
+      "result": {
+        "independent": {
+          "cells": 0,
+          "changes": 0,
+          "exact": false,
+          "hits": 0,
+          "writes": 0
+        },
+        "known": {
+          "cells": 2944,
+          "changes": 940,
+          "exact": true,
+          "hits": 940,
+          "writes": 940
+        },
+        "overlap": {
+          "cells": 2944,
+          "changes": 940,
+          "exact": true,
+          "hits": 940,
+          "writes": 940
+        },
+        "rebound": {
+          "cells": 0,
+          "changes": 0,
+          "exact": false,
+          "hits": 0,
+          "writes": 0
+        },
+        "unknown": {
+          "cells": 1152,
+          "changes": 511
+        },
+        "whole": {
+          "cells": 4096,
+          "changes": 1451,
+          "exact": false,
+          "hits": 940,
+          "writes": 940
+        }
+      },
+      "shift": [
+        0,
+        18
+      ],
+      "source": null,
+      "step": 9,
+      "ticket": "05910f0daddf6eb0163aee64738d9f4cf42d4dee83d7c5617da6d83f163e0612"
+    },
+    {
+      "mode": "rebound",
+      "result": {
+        "independent": {
+          "cells": 0,
+          "changes": 0,
+          "exact": false,
+          "hits": 0,
+          "writes": 0
+        },
+        "known": {
+          "cells": 4096,
+          "changes": 1141,
+          "exact": true,
+          "hits": 1141,
+          "writes": 1141
+        },
+        "overlap": {
+          "cells": 2944,
+          "changes": 630,
+          "exact": true,
+          "hits": 630,
+          "writes": 630
+        },
+        "rebound": {
+          "cells": 1152,
+          "changes": 511,
+          "exact": true,
+          "hits": 511,
+          "writes": 511
+        },
+        "unknown": {
+          "cells": 0,
+          "changes": 0
+        },
+        "whole": {
+          "cells": 4096,
+          "changes": 1141,
+          "exact": true,
+          "hits": 1141,
+          "writes": 1141
+        }
+      },
+      "shift": [
+        0,
+        18
+      ],
+      "source": "9",
+      "step": 26,
+      "ticket": "a1bc5345a988d600d8cb85cd014c4cb0c438bae43a2e6f590a05fe8d273e03f3"
+    },
+    {
+      "mode": "rebound",
+      "result": {
+        "independent": {
+          "cells": 0,
+          "changes": 0,
+          "exact": false,
+          "hits": 0,
+          "writes": 0
+        },
+        "known": {
+          "cells": 4096,
+          "changes": 1605,
+          "exact": true,
+          "hits": 1605,
+          "writes": 1605
+        },
+        "overlap": {
+          "cells": 2944,
+          "changes": 1094,
+          "exact": true,
+          "hits": 1094,
+          "writes": 1094
+        },
+        "rebound": {
+          "cells": 1152,
+          "changes": 511,
+          "exact": true,
+          "hits": 511,
+          "writes": 511
+        },
+        "unknown": {
+          "cells": 0,
+          "changes": 0
+        },
+        "whole": {
+          "cells": 4096,
+          "changes": 1605,
+          "exact": true,
+          "hits": 1605,
+          "writes": 1605
+        }
+      },
+      "shift": [
+        0,
+        18
+      ],
+      "source": "9",
+      "step": 75,
+      "ticket": "7f3ac8b691019055de49fa0ce0bb13ba71956d86c24e772639ddce617df059aa"
+    },
+    {
+      "mode": "rebound",
+      "result": {
+        "independent": {
+          "cells": 0,
+          "changes": 0,
+          "exact": false,
+          "hits": 0,
+          "writes": 0
+        },
+        "known": {
+          "cells": 4096,
+          "changes": 1141,
+          "exact": true,
+          "hits": 1141,
+          "writes": 1141
+        },
+        "overlap": {
+          "cells": 2944,
+          "changes": 630,
+          "exact": true,
+          "hits": 630,
+          "writes": 630
+        },
+        "rebound": {
+          "cells": 1152,
+          "changes": 511,
+          "exact": true,
+          "hits": 511,
+          "writes": 511
+        },
+        "unknown": {
+          "cells": 0,
+          "changes": 0
+        },
+        "whole": {
+          "cells": 4096,
+          "changes": 1141,
+          "exact": true,
+          "hits": 1141,
+          "writes": 1141
+        }
+      },
+      "shift": [
+        0,
+        18
+      ],
+      "source": "9",
+      "step": 92,
+      "ticket": "82632dfaba9f7a2d516f3013d956d693ac7519041866362fd98027df2e8653c7"
+    },
+    {
+      "mode": "rebound",
+      "result": {
+        "independent": {
+          "cells": 0,
+          "changes": 0,
+          "exact": false,
+          "hits": 0,
+          "writes": 0
+        },
+        "known": {
+          "cells": 4096,
+          "changes": 1867,
+          "exact": true,
+          "hits": 1867,
+          "writes": 1867
+        },
+        "overlap": {
+          "cells": 2944,
+          "changes": 1356,
+          "exact": true,
+          "hits": 1356,
+          "writes": 1356
+        },
+        "rebound": {
+          "cells": 1152,
+          "changes": 511,
+          "exact": true,
+          "hits": 511,
+          "writes": 511
+        },
+        "unknown": {
+          "cells": 0,
+          "changes": 0
+        },
+        "whole": {
+          "cells": 4096,
+          "changes": 1867,
+          "exact": true,
+          "hits": 1867,
+          "writes": 1867
+        }
+      },
+      "shift": [
+        0,
+        18
+      ],
+      "source": "9",
+      "step": 131,
+      "ticket": "e73c289b39d3e6b54b89395444b25cead2654451b910d3493e16f81661860960"
+    },
+    {
+      "mode": "rebound",
+      "result": {
+        "independent": {
+          "cells": 0,
+          "changes": 0,
+          "exact": false,
+          "hits": 0,
+          "writes": 0
+        },
+        "known": {
+          "cells": 4096,
+          "changes": 1436,
+          "exact": true,
+          "hits": 1436,
+          "writes": 1436
+        },
+        "overlap": {
+          "cells": 2944,
+          "changes": 945,
+          "exact": true,
+          "hits": 945,
+          "writes": 945
+        },
+        "rebound": {
+          "cells": 1152,
+          "changes": 491,
+          "exact": true,
+          "hits": 491,
+          "writes": 491
+        },
+        "unknown": {
+          "cells": 0,
+          "changes": 0
+        },
+        "whole": {
+          "cells": 4096,
+          "changes": 1436,
+          "exact": true,
+          "hits": 1436,
+          "writes": 1436
+        }
+      },
+      "shift": [
+        0,
+        18
+      ],
+      "source": "9",
+      "step": 173,
+      "ticket": "99f904e3b19ace68a6b141ee309c8fa5467a5f14a957f132b2607d1c47481fa9"
+    },
+    {
+      "mode": "visible",
+      "result": {
+        "independent": {
+          "cells": 0,
+          "changes": 0,
+          "exact": false,
+          "hits": 0,
+          "writes": 0
+        },
+        "known": {
+          "cells": 2560,
+          "changes": 872,
+          "exact": true,
+          "hits": 872,
+          "writes": 872
+        },
+        "overlap": {
+          "cells": 2560,
+          "changes": 872,
+          "exact": true,
+          "hits": 872,
+          "writes": 872
+        },
+        "rebound": {
+          "cells": 0,
+          "changes": 0,
+          "exact": false,
+          "hits": 0,
+          "writes": 0
+        },
+        "unknown": {
+          "cells": 1536,
+          "changes": 537
+        },
+        "whole": {
+          "cells": 4096,
+          "changes": 1409,
+          "exact": false,
+          "hits": 872,
+          "writes": 872
+        }
+      },
+      "shift": [
+        0,
+        24
+      ],
+      "source": null,
+      "step": 174,
+      "ticket": "b8e25b7ddd2b8776f462f59c5421040ccfd598fa7cd065a9e625701aafcc663d"
+    },
+    {
+      "mode": "rebound",
+      "result": {
+        "independent": {
+          "cells": 0,
+          "changes": 0,
+          "exact": false,
+          "hits": 0,
+          "writes": 0
+        },
+        "known": {
+          "cells": 4096,
+          "changes": 1141,
+          "exact": true,
+          "hits": 1141,
+          "writes": 1141
+        },
+        "overlap": {
+          "cells": 2944,
+          "changes": 630,
+          "exact": true,
+          "hits": 630,
+          "writes": 630
+        },
+        "rebound": {
+          "cells": 1152,
+          "changes": 511,
+          "exact": true,
+          "hits": 511,
+          "writes": 511
+        },
+        "unknown": {
+          "cells": 0,
+          "changes": 0
+        },
+        "whole": {
+          "cells": 4096,
+          "changes": 1141,
+          "exact": true,
+          "hits": 1141,
+          "writes": 1141
+        }
+      },
+      "shift": [
+        0,
+        18
+      ],
+      "source": "9",
+      "step": 204,
+      "ticket": "7303f7936b774304982a44ea96184230e02f8a9d1bf04c52a8b7c3627e15fe4a"
+    },
+    {
+      "mode": "rebound",
+      "result": {
+        "independent": {
+          "cells": 0,
+          "changes": 0,
+          "exact": false,
+          "hits": 0,
+          "writes": 0
+        },
+        "known": {
+          "cells": 4096,
+          "changes": 1141,
+          "exact": true,
+          "hits": 1141,
+          "writes": 1141
+        },
+        "overlap": {
+          "cells": 2944,
+          "changes": 630,
+          "exact": true,
+          "hits": 630,
+          "writes": 630
+        },
+        "rebound": {
+          "cells": 1152,
+          "changes": 511,
+          "exact": true,
+          "hits": 511,
+          "writes": 511
+        },
+        "unknown": {
+          "cells": 0,
+          "changes": 0
+        },
+        "whole": {
+          "cells": 4096,
+          "changes": 1141,
+          "exact": true,
+          "hits": 1141,
+          "writes": 1141
+        }
+      },
+      "shift": [
+        0,
+        18
+      ],
+      "source": "9",
+      "step": 233,
+      "ticket": "34a1698224bca8fde0d98124759dd36a3bd545b38f24e133db3a48c932271462"
+    },
+    {
+      "mode": "rebound",
+      "result": {
+        "independent": {
+          "cells": 0,
+          "changes": 0,
+          "exact": false,
+          "hits": 0,
+          "writes": 0
+        },
+        "known": {
+          "cells": 4096,
+          "changes": 1141,
+          "exact": true,
+          "hits": 1141,
+          "writes": 1141
+        },
+        "overlap": {
+          "cells": 2944,
+          "changes": 630,
+          "exact": true,
+          "hits": 630,
+          "writes": 630
+        },
+        "rebound": {
+          "cells": 1152,
+          "changes": 511,
+          "exact": true,
+          "hits": 511,
+          "writes": 511
+        },
+        "unknown": {
+          "cells": 0,
+          "changes": 0
+        },
+        "whole": {
+          "cells": 4096,
+          "changes": 1141,
+          "exact": true,
+          "hits": 1141,
+          "writes": 1141
+        }
+      },
+      "shift": [
+        0,
+        18
+      ],
+      "source": "9",
+      "step": 255,
+      "ticket": "07123c7eff0320eb2758cbb1bd377393fecea0b451244409eca6645a2f33b2f2"
+    },
+    {
+      "mode": "rebound",
+      "result": {
+        "independent": {
+          "cells": 0,
+          "changes": 0,
+          "exact": false,
+          "hits": 0,
+          "writes": 0
+        },
+        "known": {
+          "cells": 4096,
+          "changes": 1141,
+          "exact": true,
+          "hits": 1141,
+          "writes": 1141
+        },
+        "overlap": {
+          "cells": 2944,
+          "changes": 630,
+          "exact": true,
+          "hits": 630,
+          "writes": 630
+        },
+        "rebound": {
+          "cells": 1152,
+          "changes": 511,
+          "exact": true,
+          "hits": 511,
+          "writes": 511
+        },
+        "unknown": {
+          "cells": 0,
+          "changes": 0
+        },
+        "whole": {
+          "cells": 4096,
+          "changes": 1141,
+          "exact": true,
+          "hits": 1141,
+          "writes": 1141
+        }
+      },
+      "shift": [
+        0,
+        18
+      ],
+      "source": "9",
+      "step": 279,
+      "ticket": "ddfaffced4fd4cd08a9c7850ff36bae3d385c1feba5291bfe25e147ed1e01b5f"
+    }
+  ],
+  "total": {
+    "independent": {
+      "cells": 0,
+      "changes": 0,
+      "exact": 0,
+      "hits": 0,
+      "writes": 0
+    },
+    "known": {
+      "cells": 42368,
+      "changes": 13566,
+      "exact": 11,
+      "hits": 13566,
+      "writes": 13566
+    },
+    "overlap": {
+      "cells": 32000,
+      "changes": 8987,
+      "exact": 11,
+      "hits": 8987,
+      "writes": 8987
+    },
+    "rebound": {
+      "cells": 10368,
+      "changes": 4579,
+      "exact": 9,
+      "hits": 4579,
+      "writes": 4579
+    },
+    "unknown": {
+      "cells": 2688,
+      "changes": 1048
+    },
+    "whole": {
+      "cells": 45056,
+      "changes": 14614,
+      "exact": 9,
+      "hits": 13566,
+      "writes": 13566
+    }
+  },
+  "version": 52
+}

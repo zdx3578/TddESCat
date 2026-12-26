@@ -4,6 +4,7 @@ from collections import Counter
 import numpy as np
 
 from scripts.v21_action_category import require, integer
+from scripts.v21_dimension_program import encode
 from scripts.v21_ordered import net_edits
 
 
@@ -126,6 +127,59 @@ def frozen_layer(before, generation):
     return mask
 
 
+def endpoint_masks(before, ticket):
+    """Compute the endpoint partition without seeing the next receipt."""
+    proof = ticket["registration"]
+    entering = np.ones(before.shape, dtype=bool)
+    entering[overlap(before.shape, proof["shift"])[1]] = False
+    layer = frozen_layer(before, ticket["generation"])
+    opened = proof["mode"] == "visible"
+    require(proof["mode"] in ("visible", "rebound") and opened == (proof["source"] is None),
+            "unwitnessed reference domain")
+    if opened:
+        pose = ticket["generation"]["programs"]["heading"]
+        x, y = pose["origin"]
+        u, v = pose["step"]
+        for a, b, _ in pose["output"]:
+            i, j = y+v+b, x+u+a
+            require(0 <= i < layer.shape[0] and 0 <= j < layer.shape[1], "out of view landing")
+            layer[i, j] = True
+    exposed = entering & ~layer
+    empty = np.zeros(before.shape, dtype=bool)
+    return dict(overlap=~entering, independent=entering & layer, rebound=empty if opened else exposed,
+                unknown=exposed if opened else empty)
+
+
+def checked_domain(before, ticket):
+    masks = endpoint_masks(before, ticket)
+    sizes = {k: int(m.sum()) for k, m in masks.items()}
+    require(encode(ticket["registration"].get("domain")) == encode(dict(version=1, **sizes)),
+            "wrong pre-action reference domain")
+    for phase, x, y, _, _ in ticket["forecast"]["edits"]:
+        if phase == 0:
+            require(0 <= y < before.shape[0] and 0 <= x < before.shape[1] and not masks["unknown"][y, x],
+                    "claim outside the bound endpoint")
+    return masks
+
+
+def endpoint_account(before, ticket, actual):
+    masks = checked_domain(before, ticket)
+    announced = before.copy()
+    for phase, x, y, a, b in ticket["forecast"]["edits"]:
+        if phase == 0:
+            require(announced[y, x] == before[y, x] == a and 0 <= b <= 255 and a != b, "invalid bound edit")
+            announced[y, x] = b
+    unknown = masks.pop("unknown")
+    masks.update(known=~unknown, whole=np.ones_like(unknown))
+    account = {"unknown": dict(cells=int(unknown.sum()), changes=int((before[unknown] != actual[unknown]).sum()))}
+    for name, region in masks.items():
+        old, pred, new = before[region], announced[region], actual[region]
+        account[name] = dict(cells=old.size, changes=int((old != new).sum()), writes=int((pred != old).sum()),
+                             hits=int(((new != old) & (pred == new)).sum()),
+                             exact=bool(old.size and np.array_equal(pred, new)))
+    return account
+
+
 def registered(a, b, shift, native):
     start, stop = overlap(a.shape, shift)
     same = a[start] == b[stop]
@@ -240,6 +294,11 @@ def original_domain(ticket, before, command, final, history):
                 and np.all(mask | (frames[-1] == local)), "incompatible view")
         expected, charts, windows = bind_view(before, local, mask, prior, frames, proof)
         status, key = "registered", source
+    if ticket.get("version", 0) >= 53:
+        unknown = checked_domain(before, ticket)["unknown"]
+        expected[unknown] = before[unknown]
+    else:
+        require("domain" not in proof, "unversioned view commitment")
     sources = [key]
     if course is not None:
         from scripts.v21_reference_course import verify_course
@@ -281,6 +340,11 @@ def verify_settlement(ticket, settled, aligned, width, endpoint, *, prior=None, 
                            for x, y, a, b in proof["changes"])
             result = dict(status="settled", original=hits["original"], revised=hits["revised"],
                           unresolved=hits["unresolved"])
+            if ticket.get("version", 0) >= 53:
+                require(prior is not None and len(prior) == len(endpoint), "missing pre-action image")
+                before = np.frombuffer(prior, np.uint8).reshape(-1, width)
+                actual = np.frombuffer(endpoint, np.uint8).reshape(before.shape)
+                result["domain"] = endpoint_account(before, ticket, actual)
             if proof.get("course") is not None:
                 from scripts.v21_reference_course import recount
                 require(prior is not None and frames and frames[-1] == endpoint, "missing ordered registration")
@@ -289,7 +353,7 @@ def verify_settlement(ticket, settled, aligned, width, endpoint, *, prior=None, 
                 t = ticket["generation"]
                 result["course"] = recount(image, actual, t["programs"]["heading"], frozen_layer(image, t),
                                            proof["course"])
-    require(settled and "registration" in settled and settled["registration"] == result,
+    require(settled and "registration" in settled and encode(settled["registration"]) == encode(result),
             "wrong registration settlement")
 
 
