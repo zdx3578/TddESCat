@@ -16,7 +16,7 @@ if __name__ == "__main__":
 from scripts.v14_public_validation import diagnostic_report_path, read_diagnostic_report
 from scripts.v18_public_pair import selected_public
 from scripts.v21_capture_identity import (
-    AGENT, COMMON_PROFILE, PROFILE, ROOT, STAGES, SUITE, attempt_ledger, budget, capture_identity,
+    AGENT, COMMON_PROFILE, PROFILE, ROOT, STAGES, SUITE, attempt_ledger, budget, capture_identity, runtime_template,
     original_case, require_original,
 )
 from scripts.v21_public25 import batch
@@ -39,10 +39,10 @@ def plan():
     return games, source
 
 
-def arguments(stage, game, capture, reports, *, bundle=None, public=None, limit=BUDGET):
+def arguments(stage, game, capture, reports, *, bundle=None, public=None, limit=BUDGET, agent=AGENT):
     common = [sys.executable, "-B", "-u", "-m", "scripts.v14_public_validation", stage]
     if stage == "diagnostic" and bundle is not None:
-        return [*common, "--game", game, "--budget", str(limit), "--agent", str(AGENT),
+        return [*common, "--game", game, "--budget", str(limit), "--agent", str(agent),
                 "--bundle", str(bundle), "--output", str(capture)]
     dest = str(reports / f"{stage}.json")
     if stage == "verify-diagnostic":
@@ -71,7 +71,7 @@ def invoke(stage, argv, report):
     return code
 
 
-def collect_one(game, directory, report, bundle, *, execute=invoke, seal=None):
+def collect_one(game, directory, report, bundle, *, execute=invoke, seal=None, agent=AGENT):
     capture = directory / game
     out = report / game
     out.mkdir()
@@ -84,7 +84,7 @@ def collect_one(game, directory, report, bundle, *, execute=invoke, seal=None):
             raise FileExistsError("Retain existing capture without sending commands")
         row.update(status="running", stage=stage)
         save(receipt, row)
-        cmd = arguments(stage, game, capture, out, bundle=bundle, public=public, limit=limit)
+        cmd = arguments(stage, game, capture, out, bundle=bundle, public=public, limit=limit, agent=agent)
         code = execute(stage, cmd, out)
         row["stages"][stage] = code
         save(receipt, row)
@@ -137,6 +137,7 @@ def collect(directory, report, bundle=None, jobs=1, *, profile=PROFILE):
     if not (source / "offline_public_games_manifest.json").is_file():
         raise FileNotFoundError(source)
     limit = budget(profile)
+    agent = runtime_template(profile)
     seal = capture_identity(source, games, profile=profile)
     if seal["budget"] != limit:
         raise ValueError("Budget changed during startup")
@@ -145,7 +146,7 @@ def collect(directory, report, bundle=None, jobs=1, *, profile=PROFILE):
     save(report / "manifest.json", dict(seal, workers=jobs))
     save(directory / "collection-start.json", seal)
     with ThreadPoolExecutor(max_workers=jobs) as pool:
-        rows = list(pool.map(lambda game: collect_one(game, directory, report, source, seal=seal), games))
+        rows = list(pool.map(lambda game: collect_one(game, directory, report, source, seal=seal, agent=agent), games))
     save(report / "collection.json", rows)
     ending = capture_identity(source, games, profile=profile)
     save(directory / "collection-end.json", dict(ending=ending, rows=rows))
