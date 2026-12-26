@@ -10,6 +10,7 @@ const COMMON_ACTION_VERSION=56
 include("RevisitProjection.jl")
 include("TransferCatalog.jl")
 include("TransferEvaluation.jl")
+include("V22Transfer.jl")
 
 function adjacent_trial_continuous(trial)
     sample=trial.sample
