@@ -1,3 +1,4 @@
 ReadPackage("ActionCognition","gap/FiniteActions.gi");
 ReadPackage("ActionCognition","gap/Discovery.gi");
 ReadPackage("ActionCognition","gap/Decision.gi");
+ReadPackage("ActionCognition","gap/Programs.gi");

@@ -133,6 +133,7 @@ class Checks:
             (self.bench, "v22_response_audit", self.gap, "--fixture", out/"observations.txt"),
             (self.bench, "v22_role_audit", self.gap),
             (self.bench, "v22_task_cut", out/"cut"),
+            (self.bench, "v22_reader_audit", self.gap),
             (self.jl, "v22_kernel"),
         ])
         if "finite actions checked 4369" not in (out/"gap.log").read_text():
