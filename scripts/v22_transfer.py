@@ -8,6 +8,7 @@ from scripts.v21_capture_identity import file_digest
 from scripts.v21_collect import save
 from scripts.v22_forks import read, select
 from scripts.v22_receipts import aggregate
+from scripts import v22_window_archive as archive
 from scripts.v22_transfer_seal import extract, public_stream
 from scripts.v22_transfer_target import prepare_target, run_target, check_case
 from tests.bench.v22_transfer_audit import digest, family, require, verify_frozen
@@ -154,6 +155,7 @@ def recheck(job, pin):
             "changed target result")
     status = read(directory/"target.json")
     public = check_case(job, status)
+    archive.verify(directory, job["seal"], status)
     audit = audit_target(public, game, job["packet"], job["checksum"])
     census = read(directory/"census.json")
     require(digest(audit) == digest(read(directory/"transfer.json")) and audit["arm"] == arm
@@ -236,6 +238,9 @@ def summarize(rows, launch, root):
         result["arms"][arm] = dict(counts=counts, costs=costs, providers=providers, solver=totals,
                                   wins=sum(c["official"]["win"] for c in cases),
                                   reasons=sum((Counter(c["reasons"]) for c in cases), Counter()))
+        if archive.report_name(launch) == archive.ARCHIVE:
+            published = [read(root/arm/"checks"/case["game"]/"target.json") for case in cases]
+            result["arms"][arm]["window_archives"] = archive.summary(published)
         cohort = [r for r in rows if r["order"][0] == arm]
         result["order"][arm+"_first"] = dict(games=len(cohort), **{
             a: dict(actions=sum(r["targets"][a]["counts"]["actions"] for r in cohort),
@@ -340,7 +345,8 @@ def execute(context, requested):
                   pairs={g: file_digest(review_dir/(g+".json")) for g in games})
     save(out/"summary.json", report)
     return dict(games=len(games), source=str(folder), source_actions=review["source"]["actions"],
-                summary="summary.json", digest=file_digest(out/"summary.json"), arms={
+                summary="summary.json", digest=file_digest(out/"summary.json"),
+                window_archives={a: report["arms"][a]["window_archives"] for a in ARMS}, arms={
                     a: dict(planned_actions=report["planned_per_arm"],
                             actual=report["arms"][a]["costs"]["charged_actions"],
                             selected=report["arms"][a]["counts"]["actions"],

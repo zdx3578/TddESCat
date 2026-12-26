@@ -12,6 +12,7 @@ if __name__ == "__main__":
     sys.path[:0] = [str(root/"python/src"), str(root/"scripts"), str(root)]
 
 from scripts.v14_public_prefix import checked_payment_seal, ordered_event_paths, public_blob, read_public_file
+from scripts import v22_window_archive as windows
 from tests.bench.v22_transfer_audit import digest, require, verify_frozen
 from tests.bench.v22_transfer_evidence import collection, load, recorded_case, recorded_root, terminal
 from tests.bench.v22_transfer_receipts import audit_target, command_of, dispatch
@@ -181,6 +182,7 @@ def check(root, source=None):
         case = load(source, Path("checks/batch")/(game+".json"))
         paid = terminal(path, capture["original"], case, game, upstream_pin["launch"]["budget"])
         checks = Path("checks")/game
+        windows.verify(source/checks, upstream_pin["launch"], capture)
         receipts = load(source, checks/"receipts/summary.json")
         require(load(source, checks/"status.json") == capture and receipts == capture["receipts"]
                 and receipts["protocol"] == pin["config"]["solver_protocol"] and receipts["partial"] is False
@@ -201,6 +203,7 @@ def check(root, source=None):
     total = {"cold": Counter(), "sealed": Counter()}
     costs = {arm: Counter() for arm in total}
     wins = Counter()
+    archives = {arm: [] for arm in total}
     target_root = None
     aligned, improvements, unmatched = Counter(), Counter(), Counter()
     for index, game in enumerate(ordered):
@@ -225,6 +228,8 @@ def check(root, source=None):
                     == dict(launch, agent=agent, transfer=dict(arm=arm, library=checksum))
                     and payment["game"] == status["game"] == game, "different solver profile")
             recorded, previous = recorded_case(root/arm, seal, status, arm=arm, after=previous, before=stage["ended_ns"])
+            windows.verify(checks, seal, status)
+            archives[arm].append(status)
             target_root = target_root or recorded_root(status).parent
             public, charges = paid_attempts(root/arm/"captures", game, status["original"]["attempts"])
             require(public == recorded and recorded_root(status) == target_root/arm,
@@ -257,6 +262,9 @@ def check(root, source=None):
         improvements.update(comparison["forecast_change"])
         unmatched.update(comparison["unmatched"])
     summary = stage["summary"]
+    if windows.report_name(launch) == windows.ARCHIVE:
+        require(all(windows.summary(archives[a]) == report["arms"][a]["window_archives"]
+                    == summary["window_archives"][a] for a in total), "changed target window reports")
     require(dict(improvements) == report["forecast_change"] == summary["forecast_change"]
             and dict(unmatched) == report["unmatched"] == summary["unmatched"]
             and aligned == Counter(report["aligned"]) == Counter(summary["paired"])

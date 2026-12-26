@@ -320,6 +320,8 @@ def select(folder, seal, row):
     current = original_case(case, game, seal)
     require_original(current, game, seal["budget"], row)
     require(current == row["original"], "retrospectively changed captures")
+    from scripts.v22_window_archive import verify as verify_windows
+    verify_windows(folder/"checks"/game, seal, row)
     target = case/game/("transport-retry" if current["selected"] == "transport-retry" else "")/"public"
     require(Path(row["public"]).resolve() == target.resolve() and target.is_dir(), "incorrect selected attempt")
     ledger = Receipts()

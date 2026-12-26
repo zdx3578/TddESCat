@@ -11,6 +11,7 @@ from scripts.v18_public_pair import remaining_budget, selected_public
 from scripts.v20_target_audit import load, require
 from scripts.v21_native_report import summarize, totals
 from scripts.v21_capture_identity import SUITE, original_case, require_original, verifier_identity
+from scripts import v22_window_archive as windows
 
 
 def check_census(row):
@@ -129,6 +130,8 @@ def batch(directory, output):
                 original = original_case(case, game, seal)
                 originals[game] = dict(original=original, stages=status[game]["stages"])
                 require_original(original, game, seal["budget"], status[game])
+                if windows.report_name(seal) == windows.ARCHIVE:
+                    windows.verify(directory.parent/"checks"/game, seal, status[game])
             report = inspect_case(case, game)
         except (AssertionError, KeyError, IndexError, TypeError, ValueError, RuntimeError, OSError,
                 EOFError, zlib.error) as exc:
@@ -143,6 +146,8 @@ def batch(directory, output):
     if sealed:
         result["launch_identity"] = seal
         result["collection_rows"] = status
+        if result["complete"] and windows.report_name(seal) == windows.ARCHIVE:
+            result["window_archives"] = windows.summary(closing["rows"])
     require(verifier_identity() == reviewer, "Verifier changed during audit")
     (output / "summary.json").write_text(json.dumps(result, indent=2) + "\n")
     return result["complete"]
