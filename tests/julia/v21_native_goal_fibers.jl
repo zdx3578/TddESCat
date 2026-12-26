@@ -27,6 +27,10 @@ end
     @test_throws ArgumentError N.goal_fiber([true],[[true]])
     @test_throws ArgumentError N.goal_fiber([true,false],[[1],[1,0]])
     @test_throws ArgumentError N.goal_fiber([true,false],[[1],[1]];block=33)
+    for width in (true,false,2.0,0,-1,nothing,missing,1//1)
+        @test_throws ArgumentError N.goal_fiber([true],[[1]];block=width)
+    end
+    @test N.goal_fiber([true],[[1]];block=UInt8(3)).block===3
     @test_throws ArgumentError N.goal_fiber([true,false],[Int[],Int[]])
     @test_throws ArgumentError N.goal_fiber([0],[[1]])
     rows=[Int8[1,0,1,1],Int8[1,-1,1,1],Int8[1,1,1,1],Int8[1,1,1,1],Int8[1,0,1,1]]

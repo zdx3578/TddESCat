@@ -52,7 +52,7 @@ function goal_block(access,answers;worker=CHANNEL[])
     end
     classes=AdjacentEffects.feature_classes([(allowed[i],answers[i]) for i in 1:n])
     if !isnothing(result)
-        result.counts==counts && result.selected==active &&
+        result.counts==counts && result.selected==active && Set(result.classes)==Set(classes) &&
             AdjacentEffects.feature_classes(result.classes)==classes ||
             error("non-commuting goal projection")
     else
@@ -63,8 +63,10 @@ end
 
 """Pull back the complete goal through legal commands, with independent block verification."""
 function goal_fiber(access,answers;block=32)
-    1<=block<=32 && !isempty(answers) && length(answers)==length(access) &&
+    block isa Integer && !(block isa Bool) && 1<=block<=32 &&
+        !isempty(answers) && length(answers)==length(access) &&
         all(v->length(v)==length(first(answers)),answers) || throw(ArgumentError("invalid goal fiber"))
+    block=Int(block)
     pieces=NamedTuple[]
     selected=Int[]
     for i in 1:block:length(answers)
