@@ -10,55 +10,14 @@ import sys
 ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT/"python/src"), str(ROOT), str(ROOT/"scripts")]
 from scripts.v22_operational import digest, require
+from scripts.v21_action_category import ACTION_OPERATIONS
+from scripts.v22_reader_check import METRICS, expected, generated_word, reader_policy, signature, words
 from tests.bench.v22_partition_audit import canonical, kernel
 from tests.bench.v22_task_cut import recover
 
 NAMES = ("", "members", "click", "subtract", "L1", "max_norm", "abs_x", "abs_y", "minimizers",
          "restrict", "projection_x", "projection_y", "minimum", "intervals", "coordinates",
          "magnitudes", "indices", "marked")
-METRICS = {4: lambda x, y: abs(x)+abs(y), 5: lambda x, y: max(abs(x), abs(y)),
-           6: lambda x, y: abs(x), 7: lambda x, y: abs(y)}
-
-
-def signature(metric, reading):
-    # Construct the typed expression from its output demand, independently
-    # of node order. No dependence on the implementation's graph enumeration.
-    delta = (3, (2,), (1,))
-    if reading == 13:
-        return (reading, delta)
-    cost = (metric, delta)
-    if reading == 12:
-        return (reading, cost)
-    select = (8, cost)
-    return (reading, select if reading == 16 else (9, delta, select))
-
-
-def expected(metric, reading, q):
-    x, y = q["click"]
-    offsets = [(x-i, y-j) for i, j in q["members"]]
-    if reading == 13:
-        return (sum(max(0, min(col), -max(col)) for col in zip(*offsets)),)
-    distances = [METRICS[metric](*p) for p in offsets]
-    d = min(distances)
-    if reading == 12:
-        return (d,)
-    positions = tuple(k for k, value in enumerate(distances, 1) if value == d)
-    if reading == 16:
-        return positions
-    tied = sorted((*offsets[k-1], k) for k in positions)
-    if reading == 17:
-        return tuple(chain.from_iterable(tied))
-    if reading in (10, 11):
-        return tuple(sorted(r[reading-10] for r in tied))
-    if reading == 15:
-        return tuple(chain.from_iterable(sorted((abs(i), abs(j)) for i, j, _ in tied)))
-    require(reading == 14, "undeclared output")
-    return tuple(chain.from_iterable((i, j) for i, j, _ in tied))
-
-
-def words(rows, key):
-    return tuple(expected(*key, q) for q in rows)
-
 
 def question_matrix(rows):
     groups = {}
@@ -209,6 +168,28 @@ def check_history(talk):
     return dict(seal=seal, model=model, scores=scores)
 
 
+def check_policy(talk, shape, rows):
+    points = [tuple(r["click"]) for r in rows]
+    outputs = [tuple(r["answer"]) for r in rows]
+    matrix = [[len(shape)], list(chain.from_iterable(shape)), *points, canonical(outputs)]
+    op = ACTION_OPERATIONS.index("reader_policy")+1
+    raw = iter(talk(op, len(rows), "reader_policy", matrix))
+    sizes = (next(raw), next(raw), next(raw))
+    policy = reader_policy(shape, points, outputs)
+    if not policy:
+        require(sizes[2] == 0 and next(raw, None) is None, "solved conflicting policy")
+        return
+    require(sizes == (policy["definitions"], policy["partitions"], len(policy["policies"])), "lost policy")
+    for p in policy["policies"]:
+        require(next(raw) == p["classes"] and next(raw) == len(p["code"]), "wrong priority")
+        for node in p["code"]:
+            require([next(raw) for _ in node] == node, "changed policy definition")
+    for point in points:
+        word = tuple(next(raw) for _ in range(next(raw)))
+        require(word == generated_word(policy, shape, point), "incorrect live reading")
+    require(next(raw, None) is None, "trailing policy")
+
+
 def validate(talk, rounds=80):
     rng = random.Random(220526)
     totals = defaultdict(int)
@@ -219,6 +200,7 @@ def validate(talk, rounds=80):
         if i % 2 == 0:
             for q in rows:
                 q["answer"] = [int(expected(4, 12, q)[0] > 1)]
+        check_policy(talk, shape, rows)
         result = discover(talk, rows)
         for r in result["recipes"]:
             require(run(talk, r["code"], rows) == words(rows, r["key"]), "wrong generated word")

@@ -287,6 +287,11 @@ ACRequest := function(stream,op,n,state)
         a:=ACRead(stream,n); answers:=ACRead(stream,n);
         legs:=ACReadGroup(stream,n);
         return ACGainSelect(a,legs,ACRead(stream,m),answers);
+    elif op=45 then
+        a:=ACReadGroup(stream,2);
+        rows:=List([1..n],i->Concatenation([1],ACRead(stream,2)));
+        answers:=ACRead(stream,n);
+        return ACReaderPolicy([a],rows,answers);
     fi;
     Error("unknown action operation");
 end;
@@ -294,7 +299,7 @@ end;
 ACServe := function()
     local stream, request, session, seq, ops, op, answer, n, state;
     stream:=InputTextUser(); state:=rec(partitions:=[],readers:=fail,generation:=0);
-    ops:=["matches","cover","binding","visible","preimage","projection","factor","finite","minima","partitions","incidence","rebuild","offsets","inverse","rebind","restrict","trial_order","obligations","synthesize","interpret","derive","consume","retire","constructions","squares","glue","scope_train","scope_apply","leaders","service_plan","service_order","service_front","deadline","round","duties","comparison","preserve_scope","preserve","tied_probes","transfer","gain_program","modify_generator","authority","gain_select"];
+    ops:=["matches","cover","binding","visible","preimage","projection","factor","finite","minima","partitions","incidence","rebuild","offsets","inverse","rebind","restrict","trial_order","obligations","synthesize","interpret","derive","consume","retire","constructions","squares","glue","scope_train","scope_apply","leaders","service_plan","service_order","service_front","deadline","round","duties","comparison","preserve_scope","preserve","tied_probes","transfer","gain_program","modify_generator","authority","gain_select","reader_policy"];
     request:=ACRead(stream,5);
     session:=request[2];
     if request<>[22,session,0,0,0] or session<=0 then Error("invalid action handshake"); fi;

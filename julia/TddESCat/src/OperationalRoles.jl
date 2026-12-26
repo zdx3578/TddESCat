@@ -1,6 +1,7 @@
 # Executable effects are fitted to a finite, prefix-bounded relation.
 # A program can supply a local trial. Independent causality, migration
 # and authority to dispatch are deliberately outside this type.
+include("RoleReaders.jl")
 struct ObservedRole
     pattern::RolePattern
     origins::Vector{Address}
@@ -9,6 +10,7 @@ struct ObservedRole
     # Names of the minimal read programs. A key can have several names.
     alternatives::Vector{Vector{Symbol}}
     axes::Vector{Symbol}
+    reader::Union{Nothing,RoleReader}
     proof::QuotientProof
     labels::Vector{Int}
     classes::Dict{Tuple,Int}
@@ -114,8 +116,8 @@ function role_feature(name,command,origin,word,previous)
     error("unregistered or posterior role reading")
 end
 
-function role_key(axes,command,origin,word,previous)
-    Tuple(role_feature(name,command,origin,word,previous) for name in axes)
+function role_key(axes,command,origin,word,previous,generated=nothing)
+    Tuple(name===:generated ? generated : role_feature(name,command,origin,word,previous) for name in axes)
 end
 
 function role_column(name,examples,offsets)
@@ -123,7 +125,7 @@ function role_column(name,examples,offsets)
         for (item,word) in zip(examples,offsets)])
 end
 
-function fit_role(worker,pattern,origins,examples,cutoff)
+function fit_role(worker,pattern,origins,examples,cutoff;invent=true)
     isempty(examples) && return nothing
     all(x->1<=x.id<=cutoff && x.origin in origins && length(x.answer)==length(pattern),examples) ||
         throw(ArgumentError("post-cutoff or unbound role example"))
@@ -139,7 +141,15 @@ function fit_role(worker,pattern,origins,examples,cutoff)
     click && push!(names,:radius)
     columns=[role_column(name,examples,offsets) for name in names]
     obstruction=quotient_conflict(columns,labels)
+    reader=nothing
     if obstruction!=(0,0) && click
+        if invent
+            reader=grow_role_reader(worker,pattern,questions,labels)
+            if !isnothing(reader)
+                push!(names,:generated)
+                push!(columns,quotient_codes([reader.observed[q[3:4]] for q in questions]))
+            end
+        end
         push!(names,:offsets)
         push!(columns,role_column(:offsets,examples,offsets))
     end
@@ -181,12 +191,13 @@ function fit_role(worker,pattern,origins,examples,cutoff)
     blocked=BitSet()
     for (i,example) in pairs(examples)
         c=proof.classes[i]
-        value=role_key(axes,example.command,example.origin,offsets[i],example.previous)
+        value=role_key(axes,example.command,example.origin,offsets[i],example.previous,
+            relative_read(reader,example.command,example.origin))
         get!(classes,value,c)==c || error("nonfunctional local key")
         push!(support[c],i)
         i in failed && push!(blocked,c)
     end
-    ObservedRole(pattern,origins,examples,offsets,[names[k] for k in keys],axes,proof,labels,
+    ObservedRole(pattern,origins,examples,offsets,[names[k] for k in keys],axes,reader,proof,labels,
         classes,support,blocked,obstruction,deletions,cutoff,length(failed))
 end
 
@@ -196,8 +207,8 @@ function fit_role(worker,index,pattern,origins;cutoff=length(index.records))
     fit_role(worker,pattern,sites,examples,cutoff)
 end
 
-function role_result(role,origin,command,word,previous)
-    key=role_key(role.axes,command,origin,word,previous)
+function role_result(role,origin,command,word,previous;generated=relative_read(role.reader,command,origin))
+    key=role_key(role.axes,command,origin,word,previous,generated)
     c=get(role.classes,key,0)
     (c==0 || c in role.conflict) && return nothing
     support=role.support[c]
@@ -225,6 +236,12 @@ function apply_role(worker,role,frame,origin,command;previous=0)
     (1<=a<=5 && x==y==-1 || a==6 && checkbounds(Bool,frame,y+1,x+1)) || return nothing
     query=a==6 ? (1,a,x-origin[1],y-origin[2]) : (1,a,-1,-1)
     word=only(role_offsets(worker,[role_geometry(role.pattern)],[query]))
+    if :generated in role.axes
+        a==6 || return nothing
+        point=query[3:4]
+        value=read_role_points(worker,role.pattern,role.reader,[point])[point]
+        return role_result(role,origin,command,word,previous;generated=value)
+    end
     role_result(role,origin,command,word,previous)
 end
 
@@ -270,6 +287,25 @@ end
 # license an opponent prediction, never an intervention for a change.
 function role_preimages(worker,role,previous,menu)
     prior=last.(role.pattern)
+    if :generated in role.axes
+        # Invert only the measured relative points. A novel point in a
+        # larger predicted fibre has no support for changing the command.
+        result=Tuple{Command,OffsetWord}[]
+        6 in menu || return result
+        points=Address[]
+        seen=Set{Address}()
+        for (i,e) in pairs(role.examples)
+            all(e.answer .!= prior) || continue
+            point=role_query(e)[3:4]
+            point in seen && continue
+            push!(seen,point)
+            push!(points,point)
+            push!(result,((6,point...),role.offsets[i]))
+        end
+        readings=read_role_points(worker,role.pattern,role.reader,points)
+        all(p->readings[p]==role.reader.observed[p],points) || error("Reader no longer binds")
+        return result
+    end
     words=OffsetWord[]
     ordinary=Set{Command}()
     for (i,row) in pairs(role.examples)
