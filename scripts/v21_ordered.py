@@ -4,7 +4,7 @@ import numpy as np
 from scripts.v21_common_actions import require
 
 
-ISSUED = {"shared", "repeat", "direct", "bound", "separated", "process", "registered"}
+ISSUED = {"shared", "repeat", "direct", "bound", "separated", "process", "registered", "induced_hold"}
 UNRESOLVED = {"isolated", "no_source", "unknown_net", "conflict", "uncertain",
               "transient_conflict", "timing_conflict", "ambiguous", "incomplete_view"}
 
@@ -25,6 +25,8 @@ def check_order(order, prior, net, hold, available, command, history=None):
     require(order["unknown"] == unknown and status in (ISSUED if windows else UNRESOLVED),
             "inconsistent phase scope")
     sources = order["sources"]
+    if status == "induced_hold":
+        require(len(sources) == 3 and hold and not net and not any(windows), "invalid induced hold")
     rejected = order["counterexamples"]
     if status == "process":
         require(len(sources) >= 2, "missing process witnesses")

@@ -1,0 +1,18 @@
+tests/julia/v21_hold_conditions.jl
+tests/julia/v21_process_conditions.jl
+tests/julia/v21_reference_programs.jl
+tests/julia/v21_registration.jl
+tests/julia/v21_foreign_transport.jl
+tests/julia/v21_heading_programs.jl
+tests/julia/v21_ordered_programs.jl
+tests/julia/v21_generated_effects.jl
+Precompiling packages...
+    TddESCat Being precompiled by another process (pid: 3174944, pidfile: /home/zdx/github/VSAHDC/.runtime/TddESCat/julia-depot/compiled/v1.12/TddESCat/qXFiq_M4zKS.ji.pidfile)
+ 188955.9 ms  ✓ TddESCat
+  1 dependency successfully precompiled in 190 seconds. 171 already precompiled.
+action_cap versions=4.16.1,2026.12-24,2026.12-05 covers=3 distinct_covers=3 equalizers=4 distinct_equalizers=3 bindings=0 distinct_bindings=0 quotient_blocks=6 native_quotients=4 startup_ns=3400523547 bridge_ns=57234238
+action_cap versions=4.16.1,2026.12-24,2026.12-05 covers=2 distinct_covers=1 equalizers=7 distinct_equalizers=7 bindings=0 distinct_bindings=0 quotient_blocks=2 native_quotients=2 startup_ns=3808989183 bridge_ns=4823422
+action_cap versions=4.16.1,2026.12-24,2026.12-05 covers=0 distinct_covers=0 equalizers=0 distinct_equalizers=0 bindings=0 distinct_bindings=0 quotient_blocks=0 native_quotients=0 startup_ns=3467382955 bridge_ns=86951794
+action_cap versions=4.16.1,2026.12-24,2026.12-05 covers=0 distinct_covers=0 equalizers=0 distinct_equalizers=0 bindings=0 distinct_bindings=0 quotient_blocks=0 native_quotients=0 startup_ns=2393191483 bridge_ns=724289476
+Test Summary: | Pass  Total     Time
+专项          | 1446   1446  2m38.5s

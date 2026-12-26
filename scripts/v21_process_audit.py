@@ -6,6 +6,7 @@ import json
 
 from scripts.v14_public_prefix import continuous_history
 from scripts.v21_action_category import minimal, require
+from scripts.v21_hold_audit import HoldAudit
 from scripts.v21_transport_audit import TransportAudit, check_settlement
 
 
@@ -106,10 +107,12 @@ class ProcessAudit:
     def __init__(self):
         self.table = defaultdict(list)
         self.transport = TransportAudit()
+        self.holds = HoldAudit()
         self.views = {}
         self.reset()
 
     def reset(self):
+        self.holds.restart()
         self.segment = self.last = None
         self.transport.previous = None
         self.register = (-1, -1, -1, -1, -1, -1, 0)
@@ -168,6 +171,7 @@ class ProcessAudit:
         slot, before, width, command, _, _ = plan
         start = event["before_ref"]
         self.transport.prepare(ticket, slot[0], start, before, width, slot[4], command)
+        self.holds.prepare(ticket, before, width, slot[4], command)
         registered = ticket is not None and ticket.get("version", 0) >= 49
         if registered:
             from scripts.v21_viewport_audit import audit_prefix
@@ -180,8 +184,12 @@ class ProcessAudit:
             verify_settlement(ticket, settled, aligned, width, frames[-1] if aligned else None)
             if aligned:
                 self.views[event["event_id"]] = (slot, frames)
-        if prior["levels_completed"] != response["levels_completed"]:
+        self.holds.observe(event["event_id"], before, width, slot[4], command, frames)
+        final = response["frame"][-1]
+        if (prior["levels_completed"] != response["levels_completed"] or
+                width != len(final[0]) or len(before) != len(final)*width):
             self.views.clear()
+            self.holds.restart(clear=True)
         self.transport.observe(command, start, event["event_id"], before, aligned)
         result, gain = self.observe(plan, event["event_id"], aligned, frames)
         if not aligned:

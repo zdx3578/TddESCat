@@ -195,4 +195,8 @@ def verify_ticket(ticket, session, *, isolated=False):
         require("registration" in ticket, "missing view protocol")
         if ticket["registration"] is not None:
             counts.update(verify_native(ticket["registration"], native is not None))
+    if version >= 50 and "forecast" in ticket:
+        require("holding" in ticket, "missing hold protocol")
+        if ticket["holding"] is not None:
+            counts["induced_holds"] += 1
     return counts
