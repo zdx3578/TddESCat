@@ -84,6 +84,15 @@ function click_distinction(rule,binding,records,observed,target)
     nothing
 end
 
+# A point program always addresses the clicked site. A transported member
+# program also needs a witnessed binding of the WHOLE role to this click.
+# Translate both together. Never transfer permission between two equal
+# colours at different offsets, or between a whole and a clipped member set.
+function member_binding(scope,sites,command)
+    (scope[2]===:port && command[1]==6) || return nothing
+    sort!(Address[(column-command[2],row-command[3]) for (column,row) in sites])
+end
+
 function member_predictions(learning,input,reads)
     projections=NamedTuple[]
     for (binding_scope,sites) in member_readings(learning,input)
@@ -92,6 +101,7 @@ function member_predictions(learning,input,reads)
         rules=get(learning.members.rules,scope,nothing)
         candidates=NamedTuple[]
         if !isnothing(rules) && !isempty(rules)
+            relative=member_binding(scope,sites,input.command)
             append!(reads,first(rules).dependencies)
             for rule in rules
                 binding=bind_quotient(rule,input)
@@ -100,6 +110,7 @@ function member_predictions(learning,input,reads)
                 value>=0 || continue
                 value==256 && (value=observed)
                 identity=(scope,observed,binding.identity)
+                isnothing(relative) || (identity=(identity,relative))
                 successes,failures=get(learning.trials,identity,(0,0))
                 sensitive=scope[2]===:point || any(axis->axis.program[1] in
                     (:current_kind,:click,:displacement,:from_effect),rule.axes)

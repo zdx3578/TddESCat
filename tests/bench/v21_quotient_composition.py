@@ -3,6 +3,7 @@ import argparse
 from collections import Counter
 import gzip
 import json
+import time
 from pathlib import Path
 import tomllib
 from tests.bench.v21_quotient_live import (
@@ -63,23 +64,33 @@ def compare(path, send, steps):
     return dict(counts=counts, effects=events)
 
 
-def evaluate(config, source, output):
+def evaluate(config, source, output, follow=False):
     settings = tomllib.loads(config.read_text())
-    summary = json.loads((source / "summary.json").read_bytes())
-    require(summary["complete"] and summary["mode"] == "live", "incomplete live batch")
-    require(len(summary["captures"]) == 25 and settings["live"]["steps"] == 50, "wrong cohort")
+    games = settings["live"]["games"]
+    require(len(set(games)) == len(games) == 25 and settings["live"]["steps"] == 50, "wrong cohort")
+    manifest = source / "summary.json"
+    require(follow or manifest.is_file(), "missing summary")
     output.mkdir()
     command = [str((config.parent / settings["runtime"]["julia"]).resolve(strict=True)),
                "--startup-file=no", str(ROOT / "tests/bench/v21_quotient_composition.jl"), str(config.resolve())]
-    total, by_game = Counter(), {}
+    total, by_game, captures = Counter(), {}, {}
     with worker(command, output) as send:
-        for game in settings["live"]["games"]:
+        for index, game in enumerate(games):
+            # Start only on closed recordings. The next file opens after
+            # the previous stream has closed. Verify every digest at exit.
+            if follow:
+                successor = source / "public" / (games[index+1] + ".jsonl.gz") if index+1 < len(games) else manifest
+                while not successor.exists() and not manifest.exists():
+                    time.sleep(1)
             path = source / "public" / (game + ".jsonl.gz")
-            require(digest(path) == summary["captures"][game], "trajectory changed")
+            captures[game] = digest(path)
             result = compare(path, send, 50)
             by_game[game] = result
             total.update(result["counts"])
             print(game, total["commands"], flush=True)
+    summary = json.loads(manifest.read_bytes())
+    require(summary["complete"] and summary["mode"] == "live" and captures == summary["captures"],
+            "incomplete or changed trajectory")
     require(total["commands"] == 1250 and total["continuous"] == summary["counts"]["continuous"],
             "incomplete replay")
     report = dict(mode="generated_forecast_same_commands", source=digest(source / "summary.json"),
@@ -90,6 +101,7 @@ def evaluate(config, source, output):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--follow", action="store_true", help="read only fully closed game recordings")
     for name in ("config", "source", "output"):
         parser.add_argument(name, type=Path)
     evaluate(**vars(parser.parse_args()))

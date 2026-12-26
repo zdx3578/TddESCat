@@ -126,3 +126,16 @@ end
     @test result.index==2 && result.without_distinction==first(commands)
     @test result.targets==[(0,1,0,4,1)]
 end
+
+@testset "click transports only a witnessed whole-member binding" begin
+    scope=((true,true,true),:port,0,3)
+    point=(scope[1],:point,-1,-1)
+    sites=[(2,4),(4,6)]
+    reference=Effects.member_binding(scope,sites,(6,1,3))
+    @test reference==[(1,1),(3,3)]
+    @test reference==Effects.member_binding(scope,[(6,9),(4,7)],(6,3,6))
+    @test reference!=Effects.member_binding(scope,sites,(6,1,4))
+    @test reference!=Effects.member_binding(scope,sites[1:1],(6,1,3))
+    @test isnothing(Effects.member_binding(point,sites,(6,1,3)))
+    @test isnothing(Effects.member_binding(scope,sites,(3,-1,-1)))
+end

@@ -55,7 +55,7 @@ def verify_issue(stamp, prior, sequence, boundary):
     before = prior[3]
     check(stamp["input"] == sha256(before).hexdigest(), "stale input")
     compare(stamp["action"], decision["command"], "frozen action")
-    for key in ("command", "base"):
+    for key in ("command", "base", *(("without_distinction",) if "without_distinction" in decision else ())):
         command = decision[key]
         check(type(command) is list and len(command) == 3 and all(type(value) is int for value in command),
               "invalid command")
@@ -90,6 +90,8 @@ def verify_issue(stamp, prior, sequence, boundary):
             occupied.add(address)
         claims[field] = frozenset(map(tuple, decision[field]))
     check(all(claims[name] <= claims["edits"] for name in FIELDS[1:]), "unsupported claim")
+    witnesses = decision.get("distinctions", [])
+    check(type(witnesses) is list and len(witnesses) <= 1, "duplicate click evidence")
     check(not decision["held"] or not claims["edits"], "write on held endpoint")
     if selected:
         check(changed and claims["lift_targets"] == claims["targets"] and
@@ -254,9 +256,6 @@ def inspect_game(game, path, versions, changed_goals):
             for witness in decision.get("distinctions", []):
                 verify_distinction(decision, claims, prior, history, witness)
                 trace["click_distinctions"] += 1
-                if tuple(witness["target"]) in claims["lift_targets"]:
-                    trace["click_distinction_goals"] += 1
-                    trace["click_rank_changed"] += int(decision["without_distinction"] != decision["command"])
             command = tuple(stamp["action"])
             versions.add(tuple(decision["versions"]))
             route = decision["route"]
@@ -281,6 +280,12 @@ def inspect_game(game, path, versions, changed_goals):
             counts, truth = measure(stamp, claims, prior, after, aligned)
             by_action["ACTION" + str(command[0])].update(counts)
             if aligned:
+                for witness in decision.get("distinctions", []):
+                    target = tuple(witness["target"])
+                    if target in claims["lift_targets"]:
+                        trace["click_distinction_goals"] += 1
+                        trace["click_distinction_hits"] += int(target in truth)
+                        trace["click_rank_changed"] += int(decision["without_distinction"] != decision["command"])
                 authorized = decision["authorized"]
                 trace.update(whole_enabled=int(authorized), whole_correct=int(authorized and claims["edits"] == truth),
                              enabled_hold=int(authorized and decision["held"]),
