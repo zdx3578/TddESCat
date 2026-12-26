@@ -92,6 +92,9 @@ end
     waiting=T.frozen_goal_offer(r,merge(a,(ranking_ready=String[],)))
     @test f(waiting,merge(p,(question="other",))).disposition==:suspended
     @test_throws ErrorException f(waiting)
+    @test_throws ErrorException f(merge(offer,(;offer=merge(offer.offer,(;action=merge(action,Dict("x"=>5)))))))
+    @test_throws ErrorException f(offer,p,merge(event,Dict("event_id"=>"settled")))
+    @test_throws ErrorException f(merge(offer,(;reason="goal_permission_withdrawn")))
     @test_throws ErrorException f(offer,p,merge(event,Dict("before_ref"=>"stale")))
     @test_throws ErrorException f(offer,p,merge(event,Dict("action"=>merge(action,Dict("x"=>5)))))
     @test_throws ErrorException T.frozen_goal_offer(r,merge(a,(candidates=[p,p],)))

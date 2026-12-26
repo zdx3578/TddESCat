@@ -629,3 +629,23 @@ ACProjectionReview := function(widths,n,rows)
     od;
     return Concatenation([Position(widths,Maximum(widths))],ListBlist([1..n],conflicts));
 end;
+
+# Complete support for the signed offer. The last two columns encode
+# the rebound class (-1 denotes change) and equality to the chosen action.
+ACRoleWitnesses := function(group,action,rows)
+    local positive,negative,last,r;
+    if group<1 or not action in [1..6] then Error("unbound response"); fi;
+    positive:=[]; negative:=[]; last:=0;
+    for r in rows do
+        if r[1]<=last or r[2]<1 or not r[3] in [1..6] or r[4]<-1 or not r[5] in [0,1] then
+            Error("invalid witness row");
+        fi;
+        last:=r[1];
+        if r[4]=-1 then
+            if r[2]=group and r[3]=action then Add(positive,last); fi;
+        elif r[4]=r[2] and r[5]=0 then
+            Add(negative,last);
+        fi;
+    od;
+    return Concatenation([Length(positive)],positive,negative);
+end;

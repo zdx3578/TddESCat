@@ -176,7 +176,7 @@ function stage_cover_revisions(load,ledger,head,event,groups,invalid;guard_memo=
     return (;next,results)
 end
 
-function generator_transaction(store,event,phase,previous,owners,progress)
+Base.@nospecializeinfer function generator_transaction(store,event,phase,previous,@nospecialize(owners),progress)
     (isnothing(previous) || !haskey(owners,:run) || phase!="settled" || isnothing(GENERATOR_SETTLEMENT[]) ||
         GENERATOR_SETTLEMENT[]!=event["event_id"] || event["action"]["id"]==0 ||
         isnothing(progress) || !isempty(progress.open)) && return nothing

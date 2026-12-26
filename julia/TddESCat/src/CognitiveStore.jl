@@ -1198,7 +1198,9 @@ function source_watermarks!(store,event,phase,previous,parent)
     return (;confirmed,completed=confirmed,proof=content_hash(file),proof_storage="grounding",continuation=nothing)
 end
 
-function cognitive_progress(event,phase,previous,parent,run,work)
+# These checks read only selected fields. A new concrete ticket type
+# should not compile another copy of the whole progress calculation.
+Base.@nospecializeinfer function cognitive_progress(event,phase,previous,parent,@nospecialize(run),@nospecialize(work))
     prior = isnothing(previous) ? nothing : get(previous,"cognitive_progress",nothing)
     pending = isnothing(prior) ? Dict{String,Any}() : Dict{String,Any}(prior["open"])
     totals = Dict(k=>(isnothing(prior) ? 0 : prior["counts"][k]) for k in ("N","L","R","T","F","O"))
@@ -1311,7 +1313,7 @@ function mark_cognitive_write!(name)
     isnothing(writes) || push!(writes,name)
 end
 
-function stable_intervention_owners(owners,phase,previous,event)
+Base.@nospecializeinfer function stable_intervention_owners(@nospecialize(owners),phase,previous,event)
     writes=INTERVENTION_WRITES[]
     isnothing(writes) && return nothing
     isnothing(previous) && return nothing
@@ -1375,7 +1377,7 @@ function prior_dispatch_forecasts(epoch,previous,work,progress)
     return forecasts
 end
 
-function knowledge_release(owners,tx,previous)
+Base.@nospecializeinfer function knowledge_release(@nospecialize(owners),tx,previous)
     prior=isnothing(previous) ? Dict{String,Any}() : get(get(previous,"knowledge_release",Dict()),"library",Dict())
     tx.base==prior || error("Library preparation belongs to a different committed cognitive root")
     return release_descriptor(owners.run.state,tx.head)
@@ -1511,8 +1513,9 @@ Base.@nospecializeinfer function commit_cognitive_graph!(store,event,@nospeciali
             stable=stable_intervention_owners(to_pack,phase,previous,event)
             forecasts=prior_dispatch_forecasts(epoch,previous,work,progress)
             metrics["prepare_checkpoint_owners_ns"]=Int(time_ns()-boundary)
-            packed = cognitive_duration(()->pack_cognition(to_pack;store,epoch,stable_owners=stable,
-                dispatch_forecasts=forecasts),metrics,"walk_and_evidence_refs_ns")
+            walk_start=time_ns()
+            packed = pack_cognition(to_pack;store,epoch,stable_owners=stable,dispatch_forecasts=forecasts)
+            metrics["walk_and_evidence_refs_ns"]=Int(time_ns()-walk_start)
             changed = copy(epoch.dirty)
             pages = copy(epoch.pages)
             storage = publish_cognitive_pages!(pages,epoch,store,changed,metrics)

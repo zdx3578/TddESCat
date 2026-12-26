@@ -64,11 +64,39 @@ function scoped_control_services!(work,contracts,answers,components,services,eve
     return request
 end
 
+function native_goal_permission(index,prior;boundary=false)
+    rows=Tuple[]
+    while true
+        request=get(prior.result,:request,nothing)
+        isnothing(request) && error("Detached goal permissions")
+        head=(prior.sequence,authority_id(prior.event),authority_id(request.id),authority_id(request.link.root_command))
+        if boundary
+            push!(rows,(head...,0,0,0,0,1))
+            break
+        end
+        grant=isnothing(request.grant) ? nothing : active_control_grant(index,request.link.scope)
+        paid=get(prior.result,:payment,nothing)
+        linked=!isnothing(paid) && paid.result==:continued
+        push!(rows,(head...,authority_id(request.grant),isnothing(grant) ? 0 : authority_id(grant.id),
+            linked ? authority_id(paid.previous) : 0,linked ? authority_id(paid.request) : 0,0))
+        linked || break
+        parent=scoped_receipt(index,paid.previous)
+        !isnothing(parent) && parent.sequence<prior.sequence || error("Detached or cyclic goal permissions")
+        prior=parent
+    end
+    answer=authority_request(21,rows).reply
+    length(answer)==2 && answer[1]==21 && answer[2] in 0:2 || error("Invalid native goal permission")
+    (nothing,"goal_permission_withdrawn","goal_boundary_or_unavailable")[answer[2]+1]
+end
+
 function blocked_goal_reason(index,event)
     prior=scoped_receipt(index,event)
     isnothing(prior) && return nothing
     request=get(prior.result,:request,nothing)
     isnothing(request) && return nothing
+    if goal_authority_active()
+        return native_goal_permission(index,prior;boundary=request.status in (:boundary,:suspended))
+    end
     request.status in (:boundary,:suspended) && return "goal_boundary_or_unavailable"
     return current_goal_permission(index,event) ? nothing : "goal_permission_withdrawn"
 end
@@ -76,6 +104,8 @@ end
 function current_goal_permission(index,event)
     prior=scoped_receipt(index,event)
     isnothing(prior) && return true # pre-protocol, or an unlearned evaluation
+    isnothing(get(prior.result,:request,nothing)) && return true
+    goal_authority_active() && return isnothing(native_goal_permission(index,prior))
     while true
         request=get(prior.result,:request,nothing)
         isnothing(request) && return true
@@ -113,13 +143,21 @@ function measured_goal_payment(request,paid,contracts,controls,components,next)
         c.progress==paid.progress || error("Continuation paid a different goal")
     if terminal
         paid.action==request.goal_action && isnothing(next) || error("Goal ended on the wrong action")
-        paid.progress==:unread && return :unread
-        answer.result.advanced===(paid.progress==:advanced) &&
-            !(answer.status==:supported && paid.progress!=:advanced) ||
+        paid.progress==:unread || answer.result.advanced===(paid.progress==:advanced) ||
             error("Goal result contradicts public progress")
     else
         !isnothing(next) && next.link.root_command==link.root_command && next.reader==paid.question ||
             error("Issued preparation lost its remaining suffix")
+    end
+    if goal_authority_active()
+        progress=paid.progress==:unread ? 0 : paid.progress==:advanced ? 1 : 2
+        binding=c.binding in (:located,:not_required) ? 1 : goal_verdict(c.binding)
+        joint=c.joint==:not_required ? 1 : goal_verdict(c.joint)
+        return native_goal_outcome((2,Int(terminal),goal_verdict(answer.status),progress,binding,joint,Int(answer.scope_conflict)))
+    end
+    if terminal
+        paid.progress==:unread && return :unread
+        answer.status==:supported && paid.progress!=:advanced && error("Goal result contradicts public progress")
     end
     answer.scope_conflict && return :conflict
     (answer.status==:refuted || c.binding==:refuted || c.joint==:refuted) && return :refuted

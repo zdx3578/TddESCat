@@ -26,6 +26,23 @@ function goal_next_action(expected,answer)
     return answer.status==:supported ? answer.result.next_action : nothing
 end
 
+function goal_authority_active()
+    !isnothing(NativeActionCategory.CHANNEL[]) && return true
+    isnothing(LIVE_AUTHORITY[]) || error("Live continuation lost its native worker")
+    false
+end
+
+goal_verdict(status)=status===:supported ? 1 : status===:refuted ? 2 : 0
+
+function native_goal_outcome(row)
+    answer=authority_request(23,(row,)).reply
+    results=row[1]==1 ? (:not_selected,:withdrawn,:suspended,:pending) :
+        (:unread,:conflict,:refuted,:supported,:continued)
+    length(answer)==3 && answer[1]==23 && answer[2]==row[1] && answer[3] in eachindex(results) ||
+        error("Invalid native successor result")
+    results[answer[3]]
+end
+
 function control_successor(use,answer,after)
     target=get(use.definition,:target,nothing)
     expected=use.definition.owner==:public_goal && !isnothing(target) ? get(target,:successor,nothing) : nothing
@@ -43,9 +60,13 @@ function control_successor(use,answer,after)
     continuation=goal_next_action(expected,answer)
     available=!isnothing(continuation) && after.state=="NOT_FINISHED" &&
         continuation["id"] in after.available_actions
-    status=answer.participation!=:dispatch ? :not_selected :
-        answer.status==:refuted ? :withdrawn :
-        answer.status!=:supported || !available ? :suspended : :pending
+    status=if goal_authority_active()
+        native_goal_outcome((1,Int(answer.participation==:dispatch),goal_verdict(answer.status),Int(available),0,0,0))
+    else
+        answer.participation!=:dispatch ? :not_selected :
+            answer.status==:refuted ? :withdrawn :
+            answer.status!=:supported || !available ? :suspended : :pending
+    end
     request=(;kind=branch ? :branch : :single,planned,available)
     return (;request,continuation,continuation_status=status)
 end
@@ -68,15 +89,30 @@ end
 
 function settle_goal_offer(frozen,pending,choice,event,progress)
     (;link,offer,reason)=frozen
-    link==pending && event["before_ref"]==link.event && event["action"]==choice.action ||
+    link==pending ||
         error("Goal payment lost its frozen predecessor")
-    eligible=!isnothing(offer) && offer.ready && offer.voting
     chosen=!isnothing(offer) && choice.question==offer.question
-    chosen && !(eligible && choice.source==:public_goal && choice.action==link.next_action) &&
-        error("Goal command does not serve the confirmed continuation")
-    reason=="goal_permission_withdrawn" && !isnothing(offer) && error("Revoked continuation entered ranking")
-    disposition=link.status==:refuted || reason=="goal_permission_withdrawn" ? :withdrawn :
-        !eligible ? :suspended : chosen ? :issued : :switched
+    withdrawn=reason=="goal_permission_withdrawn"
+    disposition=if goal_authority_active()
+        offered=!isnothing(offer)
+        command(a)=isnothing(a) ? 0 : authority_id(response_digest(a))
+        row=(goal_verdict(link.status),Int(offered && offer.ready),Int(offered && offer.voting),
+            offered ? authority_id(offer.question) : 0,authority_id(choice.question),Int(choice.source==:public_goal),
+            command(choice.action),command(link.next_action),offered ? command(offer.action) : 0,Int(withdrawn),
+            authority_id(event["before_ref"]),authority_id(link.event),command(event["action"]),authority_id(event["event_id"]))
+        answer=authority_request(22,(row,)).reply
+        length(answer)==2 && answer[1]==22 && answer[2] in 1:4 || error("Invalid native goal offer")
+        (:withdrawn,:suspended,:issued,:switched)[answer[2]]
+    else
+        event["before_ref"]==link.event!=event["event_id"] && event["action"]==choice.action ||
+            error("Goal payment lost its frozen predecessor")
+        eligible=!isnothing(offer) && offer.ready && offer.voting
+        chosen && !(eligible && choice.source==:public_goal && choice.action==link.next_action) &&
+            error("Goal command does not serve the confirmed continuation")
+        !isnothing(offer) && (withdrawn || link.status!=:supported || offer.action!=link.next_action) &&
+            error("Unconfirmed continuation entered ranking")
+        link.status==:refuted || withdrawn ? :withdrawn : !eligible ? :suspended : chosen ? :issued : :switched
+    end
     return (;version=1,link.root_command,previous=link.event,link.scope,link.next_action,reason,offer,
         disposition,event=event["event_id"],choice.question,action=event["action"],
         progress=chosen ? progress : :unread)

@@ -157,6 +157,10 @@ SPECIALIST = {
 
 # Static links remain source locators. They convey no runtime evidence.
 BRIDGES = (
+    ((18, 26, 32), "Decision", "ACRoleWitnesses", "RoleProposals", 'raw,"role_witnesses"'),
+    ((4, 29, 31), "Transactions", "ACGoalPermission", "GoalSettlements", "authority_request(21,"),
+    ((29, 31, 32), "Transactions", "ACGoalOffer", "ControlComponents", "authority_request(22,"),
+    ((29, 31, 32), "Transactions", "ACGoalOutcome", "ControlComponents", "authority_request(23,"),
     ((3, 24, 27, 29), "Transactions", "ACRepeatQuestion", "ActionConfirmation", "authority_request(17,"),
     ((4, 24, 27, 29, 42), "Transactions", "ACRepeatAuthorization", "ActionConfirmation", "authority_request(18,"),
     ((3, 6, 24, 29), "Transactions", "ACRepeatRecovery", "ActionConfirmation", "authority_request(19,"),
