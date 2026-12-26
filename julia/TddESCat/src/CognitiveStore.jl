@@ -407,36 +407,63 @@ end
 
 # An unchanged container still has mutable children. Match every scalar
 # and reference in storage order, then visit the old edges individually.
-const CheckedWireContainer = Union{Dict{String,Any},Vector{Any},Vector{Dict{String,Any}},Vector{NamedTuple}}
+const CheckedWireDictionary = Union{Dict{String,Any},Dict{String,NamedTuple},Dict{String,String}}
+const CheckedWireContainer = Union{CheckedWireDictionary,Vector{Any},Vector{Dict{String,Any}},
+                                   Vector{NamedTuple},Set{String},RelationConstructionFrontier}
 
-function same_wire_child(@nospecialize(v),@nospecialize(row),owners,edges,k)
+@inline function same_wire_child(@nospecialize(v),@nospecialize(row),owners,edges,k)
     if v isa Union{Nothing,Bool,Int,String}
         return v===row ? k : -1
     end
-    k<length(edges) && row isa AbstractVector && length(row)==2 && row[1]=="ref" || return -1
+    # Both the writer and the page decoder use a two-cell Any vector for a
+    # reference. A different representation takes the regular encoding path.
+    k<length(edges) && row isa Vector{Any} && length(row)==2 && row[1]==="ref" || return -1
     i=edges[k+1]
     row[2]===i && owners[i]===v ? k+1 : -1
 end
-function same_wire_container(x::Dict{String,Any},entry,edges,owners)
-    entry[1]=="dict" && length(x)==length(entry[3]) || return false
+
+# Pass the stored row vector across the function boundary so the inner
+# ordered scan can specialise on the concrete element type.
+function same_wire_container(x::CheckedWireDictionary,entry,edges,owners)
+    entry[1]=="dict" && same_wire_pairs(x,entry[3],edges,owners)
+end
+function same_wire_pairs(x,rows,edges,owners)
+    length(x)==length(rows) || return false
     k=0
-    rows=entry[3]
     i=0
     for (name,v) in x
         i+=1
         old=rows[i]
-        old[1]===name || return false
+        old isa Union{Vector{Any},Vector{String}} && length(old)==2 && old[1]===name || return false
         k=same_wire_child(v,old[2],owners,edges,k)
         k>=0 || return false
     end
     k==length(edges)
 end
 function same_wire_container(x::Vector,entry,edges,owners)
-    entry[1]=="array" && length(x)==length(entry[4]) || return false
+    entry[1]=="array" && same_wire_items(x,entry[4],edges,owners)
+end
+function same_wire_items(x,rows,edges,owners)
+    length(x)==length(rows) || return false
     k=0
-    rows=entry[4]
     for i in eachindex(x)
         k=same_wire_child(x[i],rows[i],owners,edges,k)
+        k>=0 || return false
+    end
+    k==length(edges)
+end
+function same_wire_container(x::Set{String},entry,edges,owners)
+    entry[1]=="set" && isempty(edges) || return false
+    rows=entry[3]
+    length(x)==length(rows) && all(a===b for (a,b) in zip(x,rows))
+end
+function same_wire_container(x::RelationConstructionFrontier,entry,edges,owners)
+    entry[1]=="struct" || return false
+    rows=entry[3]
+    length(rows)==fieldcount(typeof(x)) || return false
+    k=0
+    for i in eachindex(rows)
+        k=same_wire_child(getfield(x,i),rows[i],owners,edges,k)
         k>=0 || return false
     end
     k==length(edges)

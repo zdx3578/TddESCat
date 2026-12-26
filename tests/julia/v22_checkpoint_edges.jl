@@ -69,4 +69,50 @@ end
     @test test.first_visits["b"].examined==1
     compare!(epoch,owners)
 end
+
+@testset "构造游标、目录、撤回集合及可变证据逐字段和全遍历对照" begin
+    lang=T.output_construction_language(:count,nothing)
+    f=T.typed_relation_catalog("x",lang.sig,lang.entries,T.output_atoms(:count),lang.output,NamedTuple[])
+    tags=Dict("field"=>"version","fact"=>"source")
+    payload=Any[true,"x"]
+    push!(f.sources,(;event="one",payload,tags))
+    owners=(front=f,again=f,readers=Any[f.tested,f.introduced,tags])
+    epoch=T.CognitiveEpoch()
+    T.pack_cognition(owners;epoch)
+    function check!()
+        empty!(epoch.dirty)
+        x=T.pack_cognition(owners;epoch)
+        saved=deepcopy((epoch.nodes,epoch.edges,epoch.live))
+        y=T.pack_cognition(owners;epoch,full_walk=true)
+        @test x.root==y.root && x.reachable==y.reachable
+        @test y.incremental.changed_slots==y.incremental.new_slots==0
+        @test saved==(epoch.nodes,epoch.edges,epoch.live)
+        wire=T.parse_json(T.JSON.json((;schema_version=1,epoch.types,epoch.nodes,x.root)))
+        restored=T.unpack_cognition(wire)
+        @test restored.front===restored.again
+        @test restored.front.introduced===restored.readers[2]
+        @test restored.front.tested===restored.readers[1]
+        @test only(restored.front.sources).tags===restored.readers[3]
+        @test only(restored.front.sources).payload==payload
+        @test restored.front.arguments==f.arguments
+        @test restored.front.size==f.size && restored.front.seed_next==f.seed_next
+        @test restored.front.tested==f.tested && restored.front.introduced==f.introduced
+        x
+    end
+    @test check!().incremental.changed_slots==0
+    f.size+=1
+    f.seed_next=!f.seed_next
+    @test check!().incremental.changed_slots==1
+    push!(f.introduced,"rule")
+    push!(f.arguments,3)
+    f.tested["candidate"]=(;status=:unknown,payload)
+    tags["fact"]="update"
+    check!()
+    payload[1]=1
+    empty!(f.introduced)
+    delete!(tags,"field")
+    check!()
+    f.arguments=copy(f.arguments)
+    @test check!().incremental.new_slots>0
+end
 end
