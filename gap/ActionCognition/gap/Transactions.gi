@@ -1,7 +1,7 @@
 # One state per native session. Values identifying events, payloads and
 # qualifications are lossless positive integers on the wire; 0 is absent.
 # No command can become eligible due to a lost acknowledgement or restart.
-BindGlobal("ACTransactionWidths",[11,14,7,8,11,10,7,4,5,3,2,9,13]);
+BindGlobal("ACTransactionWidths",[11,14,7,8,11,10,7,4,5,3,2,9,13,9]);
 
 ACCommandShape := function(cmd)
     if cmd[1]=6 then return Minimum(cmd{[2,3]})>=0 and Maximum(cmd{[2,3]})<64; fi;
@@ -276,6 +276,46 @@ ACControlEvidence := function(rows)
     return [13,0];
 end;
 
+# One input row per distinct fact. The transport interns group, proof,
+# reader and scope independently. Only a complete, later successor can
+# consume a pending fact. Multiple proofs from one group are one vote.
+ACScopedFacts := function(rows)
+    local r,i,n,j,base,replaced,support,against,proofs,unread,status;
+    if rows=[[0,0,0,0,0,0,0,0,0]] then return [14,0,0,0,0,0]; fi;
+    n:=Length(rows);
+    replaced:=BlistList([1..n],[]);
+    for i in [1..n] do
+        r:=rows[i];
+        # Scope, proof, purpose, reader, sequence, group, eligible, outcome,
+        # fact replaced (zero when not a successor).
+        if not ForAll(r{[1,2,4]},x->x in [1..n]) or not r[3] in [0..2] or
+           r[5]<0 or not r[6] in [0..n] or not r[7] in [0,1] or
+           not r[8] in [-1..2] or not r[9] in [0..n] or
+           (r[6]=0 and r[7]=1 and r[8] in [-1,1]) then return [0,0,43]; fi;
+        j:=r[9];
+        if j<>0 then
+            base:=rows[j];
+            if replaced[j] or base[8]<>2 or base[5]>=r[5] or r[3]=0 or
+               base{[1..4]}<>r{[1..4]} then return [0,0,44]; fi;
+            replaced[j]:=true;
+        fi;
+    od;
+    support:=[]; against:=[]; proofs:=[]; unread:=[];
+    for i in [1..n] do
+        if replaced[i] then continue; fi;
+        r:=rows[i];
+        if r[7]=0 or not r[8] in [-1,1] then Add(unread,i);
+        elif r[8]=-1 then Add(against,r[6]);
+        else Add(support,r[6]); Add(proofs,r[2]); fi;
+    od;
+    support:=Set(support); against:=Set(against); proofs:=Set(proofs);
+    status:=0;
+    if not IsEmpty(support) then status:=1; fi;
+    if not IsEmpty(against) then status:=status+2; fi;
+    return Concatenation([14,status,Length(support),Length(against),Length(proofs),Length(unread)],
+        support,against,proofs,unread);
+end;
+
 ACTransaction := function(state,mode,rows)
     local t,r,k,i,bad,choice,rights,record;
     if IsEmpty(rows) or not mode in [1..Length(ACTransactionWidths)] or
@@ -287,6 +327,7 @@ ACTransaction := function(state,mode,rows)
     if mode=11 then return ACProofVerdict(rows); fi;
     if mode=12 then return ACRegistration(rows); fi;
     if mode=13 then return ACControlEvidence(rows); fi;
+    if mode=14 then return ACScopedFacts(rows); fi;
     # Restart is only legal once in a fresh worker. The transport has
     # already validated all raw receipts against the public environment.
     if mode=1 then

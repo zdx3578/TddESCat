@@ -127,6 +127,36 @@ function qualification_changes(native)
     old.invalid,changes,g.owners[scope].origin.withdrawal
 end
 
+function scoped_sources(native)
+    pending=(;id="first",scope="control",proof="proof",reader="r",purpose="control",sequence=10,
+        group="one",eligible=true,outcome=:awaiting_successor)
+    paid=merge(pending,(;id="second",sequence=11,group="two",outcome=:supported,resolves="first"))
+    negative=merge(pending,(;id="third",sequence=12,group="other",outcome=:refuted))
+    reduce=T.reduce_scoped_facts
+    @test reduce([]).status==:unresolved
+    @test reduce([pending]).unread==["first"]
+    @test reduce([pending,paid,paid])==reduce([paid,pending])==
+        (;status=:supported,support=["two"],against=String[],proofs=["proof"],unread=String[])
+    @test_throws ErrorException reduce([pending,paid,merge(paid,(;id="double",))])
+    @test_throws ErrorException reduce([pending,merge(paid,(;reader="other",))])
+    @test_throws ErrorException reduce([pending,merge(paid,(;proof="other",))])
+    @test_throws ErrorException reduce([pending,merge(paid,(;purpose="motion_return",))])
+    @test_throws ErrorException reduce([pending,merge(paid,(;sequence=10,))])
+    @test reduce([negative,pending,paid]).status==:conflict
+    if native
+        N.begin_dispatch!()
+        before=N.CHANNEL[].kernel.sequence
+        for i in 1:128
+            claim=merge(pending,(;id="id-$i",scope="scope-$i",group="g-$i",proof="p-$i",outcome=:supported))
+            judgment=reduce([claim])
+            @test judgment.support==[claim.group] && judgment.proofs==[claim.proof]
+        end
+        @test N.CHANNEL[].kernel.sequence==before+1
+        N.begin_dispatch!()
+    end
+    reduce([paid,negative,pending])
+end
+
 function check_reads()
     # Use raw order to distinguish a stopped query from an eager read.
     graph=T.DependencyIndex()
@@ -159,6 +189,7 @@ end
     frozen=map(trial,drops)
     recovered=registrations()
     observed=qualification_changes(false)
+    supported=scoped_sources(false)
     @test "claim" ∉ frozen[1].invalid && "command" ∉ frozen[2].invalid
     @test all(t->all(in(t.invalid),("claim","child","command")),frozen[3:end])
     N.with_backend(N.contract()) do
@@ -169,6 +200,7 @@ end
         @test registrations()==recovered
         registration_sharing()
         @test qualification_changes(true)==observed
+        @test scoped_sources(true)==supported
         check_reads()
         for file in ("v21_order_invalidation.jl","v21_dependency_reproof.jl","v21_control_service.jl","v21_control.jl")
             Base.include(Module(),joinpath(@__DIR__,file))

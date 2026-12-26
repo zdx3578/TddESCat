@@ -151,7 +151,7 @@ class Checks:
         if "finite actions checked 4369" not in direct or "generated gain definitions checked 21388" not in direct:
             raise ValueError("Missing direct finite-action or generator checks")
         suites = [
-            ("v22_history_paths",), ("v19_history",), ("v19_conditional_history",),
+            ("v22_history_paths",), ("v22_history_feedback",), ("v19_history",), ("v19_conditional_history",),
             ("v22_role_review",), ("v22_role_service",),
             ("v22_information_orders",), ("v22_information_routes", out/"information.json"),
             ("v21_native_projection",), ("v21_service_projection",), ("v21_recursive_quotient", self.gap),
@@ -169,7 +169,7 @@ class Checks:
             ("v19_execution_trace",), ("v19_finite_route",), ("v22_comparison",),
             ("v18_preservation",), ("v21_placement_effects",), ("v21_operator_monitor",), ("v22_ties",),
             ("v22_service_agenda",), ("v22_front",), ("v22_round_service",), ("v22_live_round", out/"live-round.json"),
-            ("v22_checkpoint_edges",), ("v22_initial_prediction",), ("intervention_learning",), ("relation_use",),
+            ("v22_checkpoint_chunks",), ("v22_checkpoint_edges",), ("v22_initial_prediction",), ("intervention_learning",), ("relation_use",),
             ("competitive_role_binding",), ("role_boundary_contrasts",),
             ("v22_transfer",), ("v22_transfer_runtime", out/"transfer.json"),
             ("v22_commitment", out/"commitment.json", out/"unsent"),
