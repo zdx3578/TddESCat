@@ -144,9 +144,11 @@ function coverage_proposal(memory,frame,menu,route)
     (;version=1,index,alternative=commands[index],query=q,sources=sort!(sources))
 end
 
-function adjacent_selection(memory,knowledge,entry,ranked;locked)
+include("ResponseAdmission.jl")
+
+function adjacent_selection(memory,knowledge,entry,ranked;locked,prefix)
     before=entry.event["event_id"]
-    refresh_adjacent!(memory,knowledge,before)
+    verify_response_prefix(prefix,memory,knowledge,entry,locked)
     baseline=first(ranked)
     uncommitted(row)=row.rank==baseline.rank && isnothing(row.follow) && isnothing(row.experiment) &&
         isnothing(row.chosen) && 1<=row.action["id"]<=6

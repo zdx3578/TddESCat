@@ -16,12 +16,16 @@ function add!(k,label;v=9)
 end
 offer(id;chosen=nothing,rank=(3,0))=(;rank,action=Dict("id"=>id),follow=nothing,experiment=nothing,
                                    chosen,unvisited=true)
+function select(m,k,entry,offers;locked)
+    prefix=T.prepare_response_prefix!(m,k,entry,Dict();locked,require_sources=false)
+    T.adjacent_selection(m,k,entry,offers;locked,prefix)
+end
 function test_coverage()
     m=A.Memory(;solve=N.solve)
     k=T.OnlineKnowledge()
     head=entry("now",nothing,copy(f))
     choices=[offer(1),offer(2),offer(3)]
-    run(offers=choices;locked=false)=T.adjacent_selection(m,k,head,offers;locked)
+    run(offers=choices;locked=false)=select(m,k,head,offers;locked)
     @test isnothing(run().coverage)
     add!(k,"a")
     @test isnothing(run().coverage)
@@ -68,12 +72,12 @@ function public_replay()
     @test length(choices)==28
     for sample in data["samples"]
         start,finish=public_entry.(sample)
-        @test isnothing(T.adjacent_selection(m,k,start,choices;locked=false).coverage)
+        @test isnothing(select(m,k,start,choices;locked=false).coverage)
         push!(k.trials,T.PublicTrial(T.motion_example(start,finish),finish.observation.action,
                                      T.observed_effects(start,finish)))
     end
     head=public_entry(data["head"])
-    pick=T.adjacent_selection(m,k,head,choices;locked=false)
+    pick=select(m,k,head,choices;locked=false)
     @test pick.route.baseline==(6,9,52)
     @test pick.coverage.index==2 && pick.coverage.alternative==(6,10,51)
     @test pick.coverage.query.sources==[s[2]["event_id"] for s in data["samples"]]

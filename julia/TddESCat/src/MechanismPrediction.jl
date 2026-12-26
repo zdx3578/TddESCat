@@ -1179,7 +1179,35 @@ function ranking_disagreement(forecasts;work=nothing,action=nothing,activation=n
     return isempty(channels) ? 0 : worst_disagreement(domains)
 end
 
+# Choose the public domain once. Mandatory task positions survive any
+# optional cap. Preserve the former visible ordering for shared positions.
+function public_click_domain(frame,limit,components,mandatory,object_points)
+    limit>=0 || throw(ArgumentError("negative click capacity"))
+    legal(p)=length(p)==2 && all(coord,p) && checkbounds(Bool,frame,p[2]+1,p[1]+1)
+    all(legal,components) && all(legal,mandatory) && all(legal,object_points) ||
+        throw(ArgumentError("out-of-domain click"))
+    protected=unique(collect(Pixel,mandatory))
+    visible=unique(collect(Pixel,components))
+    introduced=unique(collect(Pixel,object_points))
+    prior=unique!(vcat(visible[1:min(limit,end)],protected))
+    # An unrestricted question may need more protected positions than
+    # the optional budget. Keep them, and record the exact excess.
+    spare=max(0,limit-length(protected))
+    priority=unique!(vcat(introduced,visible))
+    eligible=Set(protected)
+    for p in priority
+        p in eligible && continue
+        spare<=0 && break
+        push!(eligible,p)
+        spare-=1
+    end
+    selected=filter(in(eligible),unique!(vcat(visible,protected,introduced)))
+    dropped=filter(!in(eligible),priority)
+    (;selected,prior,protected,visible,introduced,dropped,excess=max(0,length(protected)-limit))
+end
+
 function public_action_candidates(observation, max_action_coordinates;object_probes=false,regions=nothing,
+                                  role_points=Pixel[],required_points=Pixel[],program_points=nothing,
                                   partition=isnothing(regions) ? nothing : last(regions.frames),
                                   menu=observation.available_actions)
     frame = last(observation.frames)
@@ -1188,6 +1216,9 @@ function public_action_candidates(observation, max_action_coordinates;object_pro
     enclosure = enclosure_pairs(groups)
     actions = Dict{String,Int}[]
     click_count = 0
+    domain=nothing
+    6 in menu || (isempty(role_points) && isempty(required_points)) ||
+        throw(ArgumentError("missing click permission"))
     for id in menu
         if id != 6
             push!(actions,Dict("id"=>id))
@@ -1199,12 +1230,14 @@ function public_action_candidates(observation, max_action_coordinates;object_pro
         coordinates = unique(object_probes ? component_probe(shape) : (first(shape)[1],first(shape)[2])
             for shape in visually_bound)
         isempty(coordinates) && (coordinates = Pixel[(0,0)])
-        for (x,y) in Iterators.take(coordinates,max_action_coordinates)
+        mandatory=isnothing(program_points) ? required_points : vcat(required_points,program_points(groups))
+        domain=public_click_domain(frame,max_action_coordinates,coordinates,mandatory,role_points)
+        for (x,y) in domain.selected
             push!(actions,Dict("id"=>6,"x"=>x,"y"=>y))
             click_count += 1
         end
     end
-    return (; frame,groups,enclosure,actions,click_count)
+    return (; frame,groups,enclosure,actions,click_count,click_domain=domain)
 end
 
 action_key(a) = (a["id"],get(a,"x",-1),get(a,"y",-1))
@@ -1386,7 +1419,7 @@ function ranked_public_actions(knowledge, observation, history, attempts, max_ac
         observe_unseen_outputs=true,confirmation_groups=nothing,trace_effect_choices=false,complete_effect_choices=false,
         compare_residual_omissions=false,prediction_training=nothing,committed_effect_refits=nothing,
         receipt_successors=nothing,review_successors=false,scalar_work_version=0,meter_activation=false,
-        step_demand=false,identities=nothing,identity_mode=:reuse,goal_versions=nothing)
+        step_demand=false,identities=nothing,identity_mode=:reuse,goal_versions=nothing,role_points=Pixel[])
     isnothing(goal_versions) || isempty(goal_versions) || error("Goal versions crossed a ranking")
     isnothing(identities) || composing || error("Only frozen projections may share mechanism names")
     isnothing(NUMERIC_TRIAL_PROJECTIONS[]) || empty!(NUMERIC_TRIAL_PROJECTIONS[])
@@ -1400,15 +1433,18 @@ function ranked_public_actions(knowledge, observation, history, attempts, max_ac
             error("A private program demand cannot limit a public competition")
     end
     menu=step_demand ? () : observation.available_actions
-    values = public_action_candidates(observation,max_action_coordinates;object_probes,partition,menu)
+    step_demand && !isempty(role_points) && error("Private program step cannot add public role candidates")
+    required_points=isnothing(required_action) || required_action["id"]!=6 ?
+        Pixel[] : Pixel[Base.tail(action_key(required_action))]
+    program_points=if !step_demand && programs_pending
+        groups->Pixel[Base.tail(action_key(a)) for a in program_click_actions(knowledge,program_cursor,
+            groups,observation.available_actions;continuations=program_continuations,include_starts=include_program_starts)]
+    end
+    values = public_action_candidates(observation,max_action_coordinates;
+        object_probes,partition,menu,role_points,required_points,program_points)
     transients = isnothing(regions) ? receipt_transient_colors(observation.frames) : regions.transients
     if step_demand
         append!(values.actions,program_step_actions(program_cursor,observation,values.groups))
-    elseif programs_pending
-        for action in program_click_actions(knowledge,program_cursor,values.groups,observation.available_actions;
-                continuations=program_continuations,include_starts=include_program_starts)
-            action in values.actions || push!(values.actions,action)
-        end
     end
     if !isnothing(required_action) && required_action ∉ values.actions
         required_action["id"] in observation.available_actions || error("Unavailable experiment action")
@@ -1719,7 +1755,7 @@ function ranked_public_actions(knowledge, observation, history, attempts, max_ac
         end
     end
     sort!(judged;by=row->row.rank,alg=Base.Sort.MergeSort)
-    decision=(;ranked=judged,values.click_count,values.groups,values.enclosure,evaluate_action,supplement,
+    decision=(;ranked=judged,values.click_count,values.click_domain,values.groups,values.enclosure,evaluate_action,supplement,
         public_observation=observation,public_history=history,state_history,effect_choice_context)
     return isnothing(work) ? decision : merge(decision,(;scalar_work=scalar_work_snapshot(work)))
 end

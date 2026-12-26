@@ -47,7 +47,10 @@ function click_menu(episode)
     append!(commands,sort!([location for location in keys(episode.attempts) if location[1]==6]))
     unique!(commands)
     sort!(commands;by=command->get(episode.attempts,command,0))
-    probe=Effects.quotient_click_probe(episode.learner,frame,episode.attempts)
+    probes=Effects.quotient_click_candidates(episode.learner,frame,episode.attempts)
+    previous=episode.learner.previous
+    # Preserve the V21 archive's single-site comparison and click prerequisite.
+    probe=isnothing(previous) || previous.command[1]!=6 || isempty(probes) ? nothing : first(probes).command
     isnothing(probe) || probe in commands || push!(commands,probe)
     commands
 end

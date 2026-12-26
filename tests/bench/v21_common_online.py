@@ -1004,6 +1004,8 @@ def audit(public, *, partial=False, on_receipt=None):
     require(version in range(2, 57), "not a common control run")
     from scripts.v21_process_audit import ProcessAudit
     process_audit = ProcessAudit()
+    from scripts.v22_operational import OperationalAudit
+    operational = OperationalAudit()
     category_versions = None
     for path in ordered_event_paths(public):
         event = json.loads(path.read_bytes())
@@ -1017,6 +1019,7 @@ def audit(public, *, partial=False, on_receipt=None):
         if not command[0]:
             reset_primitive_schedule(deadlines, prior, data)
             process_audit.reset()
+            operational.reset(prior, data)
             if on_receipt is not None:
                 on_receipt(event, None, None, prior, data)
             peak = max(peak, data["levels_completed"])
@@ -1053,6 +1056,10 @@ def audit(public, *, partial=False, on_receipt=None):
         stats = by_action[command[0]]
         stats["issued"] += 1
         ticket = decision.get("adjacent_effect")
+        if version >= 56:
+            suppliers = operational.verify(decision, prior, event, data, classify(prior, event, data) == "continuous")
+            totals["operational_suppliers"] += len(suppliers)
+            totals["operational_admissions"] += sum(x["admitted"] for x in decision["operational_domain"]["offers"])
         if version >= 46:
             gain = process_audit.verify(event, prior, data, ticket, check.get("adjacent_effect"),
                                         arbitration=decision.get("task_arbitration"))

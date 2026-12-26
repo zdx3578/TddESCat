@@ -1,0 +1,324 @@
+"""Independent V22 reconstruction on public images, without calling the planner or GAP."""
+from collections import Counter, defaultdict
+from hashlib import sha256
+from itertools import combinations
+import json
+
+import numpy as np
+
+
+def require(ok, message):
+    if not ok:
+        raise ValueError("operational domain: " + message)
+
+
+def digest(value):
+    return sha256(json.dumps(value, sort_keys=True, ensure_ascii=False,
+                             separators=(",", ":")).encode()).hexdigest()
+
+
+def action(cmd):
+    return (cmd["id"], cmd.get("x", -1), cmd.get("y", -1))
+
+
+def legal(cmd, frame, menu):
+    a, x, y = cmd
+    return a in menu and (0 <= x < frame.shape[1] and 0 <= y < frame.shape[0]
+                          if a == 6 else x == y == -1)
+
+
+def members(history):
+    """Block membership by concrete point signatures, not reported partitions."""
+    changes = defaultdict(list)
+    for i, r in enumerate(history):
+        if "edits" not in r:
+            before, after = r["prior"], r["after"]
+            ys, xs = np.nonzero(before != after)
+            r["edits"] = [(int(x), int(y), int(p), int(q))
+                          for x, y, p, q in zip(xs, ys, before[ys, xs], after[ys, xs])]
+        for x, y, p, q in r["edits"]:
+            changes[x, y].append((i, p, q))
+    patterns = defaultdict(set)
+    blocks = set()
+    for exact in (True, False):
+        cells = defaultdict(list)
+        for site, sig in changes.items():
+            cells[tuple(sig) if exact else tuple(s[0] for s in sig)].append(site)
+        for group in cells.values():
+            if len(group) < 2:
+                continue
+            group = tuple(sorted(group))
+            if group in blocks:
+                continue
+            blocks.add(group)
+            u, v = group[0]
+            for i, _, _ in changes[u, v]:
+                prior = history[i]["prior"]
+                pattern = tuple((x-u, y-v, int(prior[y, x])) for x, y in group)
+                patterns[pattern].add((u, v))
+    return patterns
+
+
+def match(frame, pattern, origin):
+    u, v = origin
+    return all(0 <= y+v < frame.shape[0] and 0 <= x+u < frame.shape[1] and frame[v+y, u+x] == c
+               for x, y, c in pattern)
+
+
+def features(pattern, origin, command, previous):
+    a, x, y = command
+    radius, word = -1, ()
+    if a == 6:
+        dx, dy = x-origin[0], y-origin[1]
+        points = [(dx-i, dy-j) for i, j, _ in pattern]
+        radius = min(abs(i) + abs(j) for i, j in points)
+        word = tuple(sorted((i, j) for i, j in points if abs(i) + abs(j) == radius))
+    return dict(command=a, radius=radius, offsets=word, preceding=previous, binding=origin)
+
+
+def projection(row, names):
+    return tuple(row[name] for name in names)
+
+
+def conflict(inputs, answers, names):
+    seen = {}
+    for i, row in enumerate(inputs):
+        j = seen.setdefault(projection(row, names), i)
+        if answers[i] != answers[j]:
+            return [j+1, i+1]
+    return [0, 0]
+
+
+def check_program(p, history, patterns, by_event):
+    pattern = tuple(map(tuple, p["pattern"]))
+    origins = list(map(tuple, p["origins"]))
+    require(pattern in patterns and sorted(patterns[pattern]) == origins, "invented member correspondence")
+    program = {k: p[k] for k in ("pattern", "origins", "alternatives", "axes")}
+    require(p["version"] == digest(dict(program=program, atoms=p["atoms"])), "program version")
+    rows, inputs, outputs = [], [], []
+    for r in history:
+        for origin in origins:
+            if match(r["prior"], pattern, origin):
+                rows.append((r, origin))
+                previous = by_event.get(r["before"])
+                inputs.append(features(pattern, origin, r["command"], previous["command"][0] if previous else 0))
+                outputs.append(tuple(int(r["after"][y+origin[1], x+origin[0]]) for x, y, _ in pattern))
+    require(rows and [[r["event"], list(o)] for r, o in rows] == p["atoms"], "incomplete response source")
+    names = ["command"]
+    if any(row["command"] == 6 for row in inputs):
+        names.append("radius")
+    require(p["obstruction"] == conflict(inputs, outputs, names), "wrong initial conflict")
+    if len(names) == 2 and p["obstruction"] != [0, 0]:
+        names.append("offsets")
+    if conflict(inputs, outputs, names) != [0, 0]:
+        names.extend(["preceding", "binding"])
+    full = defaultdict(set)
+    for f, out in zip(inputs, outputs):
+        full[projection(f, names)].add(out)
+    values = [out if len(full[projection(f, names)]) == 1 else None for f, out in zip(inputs, outputs)]
+    require(values.count(None) == p["unresolved"], "unresolved evidence")
+    # The production learner refines at witnesses. Exhaust all subsets of
+    # the at most five actual readings here, including equivalent names.
+    minima = []
+    for size in range(len(names)+1):
+        for key in combinations(names, size):
+            if not any(set(s) <= set(key) for s in minima) and conflict(inputs, values, key) == [0, 0]:
+                minima.append(key)
+    minima.sort(key=lambda k: ("binding" in k, len(k), "preceding" in k,
+                               len({projection(f, k) for f in inputs}), tuple(map(names.index, k))))
+    axes = p["axes"]
+    require(list(map(list, minima)) == p["alternatives"] and axes == p["alternatives"][0]
+            and set(axes) & {"command", "radius", "offsets"}, "not minimal or missing alternatives")
+    require([conflict(inputs, values, [a for a in axes if a != n]) for n in axes] == p["deletions"],
+            "missing deletion witness")
+    classes = {}
+    cls = [classes.setdefault(projection(f, axes), len(classes)+1) for f in inputs]
+    blocked = {c for c, v in zip(cls, values) if v is None}
+    require(sorted(blocked) == p["conflicts"], "conflict classes")
+    return pattern, origins, rows, inputs, values, classes, cls, blocked
+
+
+def check_offer(offer, p, proof, frame, menu, last, attempts):
+    pattern, origins, rows, inputs, values, classes, cls, blocked = proof
+    axes = p["axes"]
+    origin, cmd = tuple(offer["origin"]), tuple(offer["command"])
+    require(1 <= cmd[0] <= 6 and legal(cmd, frame, menu) and match(frame, pattern, origin),
+            "invisible or unauthorized binding")
+    basis = "fixed" if origin in origins else "translated"
+    require(offer["basis"] == basis, "misreported binding")
+    if basis == "translated":
+        y, x = np.where(frame == pattern[0][2])
+        require(not any((i, j) != origin and match(frame, pattern, (int(i), int(j))) for i, j in zip(x, y)),
+                "ambiguous translation")
+    prev = last["command"][0] if last else 0
+    f = features(pattern, origin, cmd, prev)
+    group = classes.get(projection(f, axes))
+    require(group and group not in blocked and offer["group"] == group, "unseen response")
+    positive, negative = [], []
+    ref = tuple(c for _, _, c in pattern)
+    inverse = False
+    for i, (r, site) in enumerate(rows):
+        a, x, y = r["command"]
+        if cls[i] == group and a == cmd[0]:
+            positive.append(i)
+        if a == cmd[0] and inputs[i]["offsets"] == f["offsets"] and all(
+                p != q for p, q in zip(ref, (r["after"][v+site[1], u+site[0]] for u, v, _ in pattern))):
+            inverse = True
+        if values[i] != ref:
+            continue
+        alt = (a, x+origin[0]-site[0], y+origin[1]-site[1]) if a == 6 else (a, -1, -1)
+        if alt != cmd and legal(alt, frame, menu) and classes.get(
+                projection(features(pattern, origin, alt, prev), axes)) == cls[i]:
+            negative.append((i, alt))
+    require(inverse and positive and negative and offer["positive"] == len(positive)
+            and offer["negative"] == len(negative), "missing preimage or rival")
+    context = {rows[i][0]["before"] for i in positive}
+    bindings = {rows[i][1] for i in positive}
+    targets = [(x+origin[0], y+origin[1], old, new)
+               for (x, y, old), new in zip(pattern, values[positive[0]])]
+    require(all(old != new for x, y, old, new in targets) and digest(targets) == offer["target"], "target")
+    restores = bool(last) and all(last["prior"][y, x] == new and last["after"][y, x] == old
+                                  for x, y, old, new in targets)
+    tries = attempts.get(cmd, 0)
+    priority = [int(tries == 0), int(len(context) > 1), int(len(bindings) > 1), int(restores),
+                len(context), len(targets), -tries]
+    require(offer["priority"] == priority and offer["experiment"] == (
+        "local_repeat" if len(context) > 1 else "probe"), "unsupported rank or authority")
+    question = digest(["operational", [p["version"], origin, group]])
+    require(question == offer["question"] and digest(["operational", [question, cmd]]) == offer["supplier"],
+            "crossed supplier")
+    return dict(targets=targets, positive=positive, negative=negative, events=list(dict.fromkeys(
+        r["event"] for r, _ in rows)), order=(tuple(-n for n in priority), cmd, origin, pattern))
+
+
+def check_capacity(report, frame, menu, candidates):
+    commands = [action(x["action"]) for x in candidates]
+    actual = set(commands)
+    require(len(commands) == len(actual) and all(legal(q, frame, menu) for q in actual), "illegal ranking")
+    late = list(map(tuple, report["supplements"]))
+    require(late == sorted(set(late)) and set(late) <= actual and all(q[0] == 6 for q in late),
+            "unreported late command")
+    actual.difference_update(late)
+    require({q[0] for q in actual if q[0] != 6} == set(menu)-{6}, "ordinary command exclusion")
+    domain, capacity = report["domain"], report["capacity"]
+    require((domain is not None) == (6 in menu) and type(capacity) is int and capacity >= 0, "menu or capacity")
+    requests = report["offers"] + report["probes"]
+    points = {}
+    for row in requests:
+        q = tuple(row["command"])
+        require(legal(q, frame, menu) and row["admitted"] is (q in actual), "inconsistent admission")
+        if q[0] == 6:
+            points[q[1:]] = None
+    if domain is None:
+        return
+    visible, protected, introduced = (list(map(tuple, domain[k])) for k in ("visible", "protected", "introduced"))
+    require(visible and len(set(visible)) == len(visible) and len(set(protected)) == len(protected)
+            and list(points) == introduced and all(legal((6, *x), frame, menu) for x in visible + protected),
+            "corrupt click sources")
+    eligible = set(protected)
+    order = list(dict.fromkeys(introduced + visible))
+    for site in order:
+        if len(eligible) < capacity:
+            eligible.add(site)
+    require(domain["prior"] == list(map(list, dict.fromkeys(visible[:capacity]+protected))) and
+            domain["dropped"] == [list(x) for x in order if x not in eligible] and
+            domain["selected"] == [list(x) for x in dict.fromkeys(visible+protected+introduced) if x in eligible]
+            and domain["excess"] == max(0, len(protected)-capacity) and
+            {x[1:] for x in actual if x[0] == 6} == eligible, "capacity or compulsory click drift")
+
+
+def audit_domain(report, history, frame, candidates, *, before, menu, attempts=None):
+    frame = np.asarray(frame, dtype=np.uint8)
+    stamp = report["stamp"]
+    ids = report["events"]
+    require(report["version"] == 1 and stamp["before"] == before and stamp["menu"] == menu
+            and stamp["extent"] == list(frame.shape) and stamp["frame"] == sha256(frame.tobytes(order="F")).hexdigest(),
+            "wrong prefix")
+    require(stamp["settled"] == len(ids) <= stamp["trials"] and stamp["previous"] == (ids[-1] if ids else None)
+            and len(set(ids)) == len(ids), "stale or repeated event")
+    ids_set = set(ids)
+    source = [r for r in history if r["event"] in ids_set]
+    require([r["event"] for r in source] == ids, "post-cutoff or foreign history")
+    if stamp["locked"]:
+        require(not report["offers"] and not report["probes"] and not report["programs"], "locked expansion")
+    check_capacity(report, frame, menu, candidates)
+    attempts = attempts or {}
+    by_event = {r["event"]: r for r in source}
+    for row in report["probes"]:
+        a, x, y = row["command"]
+        require(a == 6 and frame[y, x] == row["prior"] != row["value"] and
+                0 <= row["value"] <= 255 and not attempts.get((a, x, y)) and row["witness"] is not None,
+                "spurious probe")
+        witness = row["witness"]
+        dx, dy = witness["offset"]
+
+        def read_at(image, u, v):
+            u, v = u+dx, v+dy
+            return int(image[v][u]) if 0 <= v < len(image) and 0 <= u < len(image[v]) else None
+
+        require(witness["support"] >= 2 and witness["alternate"] != witness["reading"] and
+                witness["opposite"] != row["value"] and read_at(frame, x, y) == witness["reading"],
+                "invalid relative reading")
+        for ref, field, target in (("source", "reading", row["value"]),
+                                   ("obstruction", "alternate", witness["opposite"])):
+            e = by_event.get(witness[ref])
+            require(e and e["command"][0] == 6, "invalid point witness")
+            u, v = e["command"][1:]
+            require(ref != "source" or int(e["prior"][v][u]) == row["prior"], "wrong source colour")
+            if target == 256:  # The evidence alphabet uses 256 for identity, including colour zero.
+                target = int(e["prior"][v][u])
+            require(read_at(e["prior"], u, v) == witness[field] and int(e["after"][v][u]) == target,
+                    "wrong point effect")
+    if not report["offers"]:
+        require(not report["programs"], "unused program")
+        return {}
+    for r in source:
+        r["prior"] = np.asarray(r["prior"], dtype=np.uint8)
+        r["after"] = np.asarray(r["after"], dtype=np.uint8)
+        require(r["prior"].shape == r["after"].shape == frame.shape and 1 <= r["command"][0] <= 6,
+                "invalid response domain")
+    patterns = members(source)
+    programs = report["programs"]
+    proofs = [check_program(p, source, patterns, by_event) for p in programs]
+    offers = {}
+    ordered = []
+    writes = {}
+    used = set()
+    for i, row in enumerate(report["offers"], 1):
+        index = row["program"] - 1
+        require(row["slot"] == i and 0 <= index < len(programs) and row["supplier"] not in offers,
+                "duplicate or unknown supplier")
+        used.add(index)
+        checked = check_offer(row, programs[index], proofs[index], frame, menu, by_event.get(before), attempts)
+        ordered.append(checked["order"])
+        for x, y, old, value in checked["targets"]:
+            require(writes.setdefault((tuple(row["command"]), x, y), value) == value, "incompatible targets")
+        offers[row["supplier"]] = checked
+    require(ordered == sorted(ordered) and len(used) == len(programs), "priority or program orphan")
+    return offers
+
+
+class OperationalAudit:
+    """Histories are level and extent specific. Attempts follow the public reset contract."""
+    def __init__(self):
+        self.attempts = Counter()
+        self.histories = defaultdict(list)
+
+    def reset(self, prior, current):
+        if not prior or prior["state"] == "GAME_OVER" or prior["levels_completed"] != current["levels_completed"]:
+            self.attempts.clear()
+
+    def verify(self, decision, prior, event, current, continuous):
+        frame = prior["frame"][-1]
+        history = self.histories[prior["levels_completed"], len(frame), len(frame[0])]
+        require(isinstance(decision.get("operational_domain"), dict), "missing V22 domain")
+        report = decision["operational_domain"]
+        result = audit_domain(report, history, frame, decision["candidates"], before=event["before_ref"],
+                              menu=prior["available_actions"], attempts=self.attempts)
+        key = action(event["action"])
+        require(decision["tried_after_previous"] == self.attempts[key], "attempt history")
+        self.attempts[key] += 1
+        if continuous:
+            history.append(dict(event=event["event_id"], before=event["before_ref"], command=key,
+                                prior=frame, after=current["frame"][-1]))
+        return result

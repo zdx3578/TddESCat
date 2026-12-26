@@ -61,19 +61,19 @@ function verify_quotient_goal(prepared,targets)
     !isempty(targets) && all(in(edits),targets)
 end
 
-# Only call where the public action domain contains the entire screen.
-# Invert an independently confirmed point program first. Never freeze all
-# pixels to find a new target, never extend a caller's restricted tie set.
-function quotient_click_probe(memory,frame,attempts)
+# Invert observed click reads by intersecting their visible postings.
+# A previous movement may supply the context. The nominal command here
+# determines the scope only; it is never sent or used as an observation.
+function quotient_click_candidates(memory,frame,attempts;permitted=nothing)
     learning,previous=memory.quotient,memory.previous
-    (isnothing(learning) || isnothing(previous) || previous.command[1]!=6) && return nothing
-    anchor=previous.command
-    basis=quotient_input(previous,frame,anchor)
+    result=NamedTuple[]
+    (isnothing(learning) || isnothing(previous)) && return result
+    basis=quotient_input(previous,frame,(6,-1,-1))
     scope=(quotient_scope(basis),:point,-1,-1)
     rules=get(learning.members.rules,scope,nothing)
-    isnothing(rules) && return nothing
+    isnothing(rules) && return result
     records=learning.members.samples[scope]
-    profiles=Tuple{QuotientRule,Int,Tuple}[]
+    profiles=NamedTuple[]
     for rule in rules
         any(axis->axis.program[1:2]==(:relative_cell,:click),rule.axes) || continue
         seen=Set{Tuple{Int,Int}}()
@@ -92,30 +92,37 @@ function quotient_click_probe(memory,frame,attempts)
             successes>0 && failures==0 || continue
             binding=(;representative=index,support=count(==(group),rule.proof.classes))
             binding.support>=2 || continue
-            isnothing(click_distinction(rule,binding,records,prior,value)) && continue
-            push!(profiles,(rule,prior,values))
+            witness=click_distinction(rule,binding,records,prior,value)
+            isnothing(witness) && continue
+            push!(profiles,(;rule,prior,values,witness,value))
         end
     end
-    isempty(profiles) && return nothing
-    height,width=size(frame)
-    for distance in 1:height+width-2
-        for vertical in max(-distance,-anchor[3]):min(distance,height-1-anchor[3])
-            offset=distance-abs(vertical)
-            for horizontal in (offset==0 ? (0,) : (-offset,offset))
-                command=(6,anchor[2]+horizontal,anchor[3]+vertical)
-                (0<=command[2]<width && !haskey(attempts,command)) || continue
-                observed=Int(frame[command[3]+1,command[2]+1])
-                input=QuotientInput(command,basis.previous,basis.center,basis.count,basis.windows,frame)
-                for (rule,prior,values) in profiles
-                    prior==observed || continue
-                    all(quotient_read(input,axis.program)==value for (axis,value) in zip(rule.axes,values)) &&
-                        return command
-                end
-            end
+    isempty(profiles) && return result
+    postings=Dict{Int,Vector{Address}}()
+    for i in CartesianIndices(frame)
+        push!(get!(Vector{Address},postings,Int(frame[i])),(i[2]-1,i[1]-1))
+    end
+    for profile in profiles
+        (;rule,prior,values,witness,value)=profile
+        required=[((0,0),prior)]
+        for (axis,v) in zip(rule.axes,values)
+            !isnothing(v) && axis.program[1:2]==(:relative_cell,:click) && push!(required,(axis.program[3],v))
+        end
+        offset,reading=argmin(pair->length(get(postings,pair[2],())),required)
+        for site in get(postings,reading,())
+            x,y=site .- offset
+            command=(6,x,y)
+            checkbounds(Bool,frame,y+1,x+1) && frame[y+1,x+1]==prior &&
+                !haskey(attempts,command) && (isnothing(permitted) || command in permitted) || continue
+            input=QuotientInput(command,basis.previous,basis.center,basis.count,basis.windows,frame)
+            all(quotient_read(input,axis.program)==v for (axis,v) in zip(rule.axes,values)) || continue
+            push!(result,(;command,prior,value,witness,reads=rule.dependencies))
         end
     end
-    nothing
+    anchor=previous.command[1]==6 ? previous.command : (6,basis.center...)
+    sort!(result;by=r->(click_distance(r.command,anchor),r.command[3],r.command[2]))
 end
+
 
 # Prefer a tested, observable reversal. A target supported only by a
 # conjecture is an experiment, not a demonstration of exclusive causation.

@@ -4,7 +4,7 @@
 module OnlineDriver
 Base.Experimental.@compiler_options infer=false optimize=0
 
-using ..TddESCat: revisit_projection
+using ..TddESCat: revisit_projection, prepare_response_prefix!, admit_response_roles, freeze_response_domain
 using ..TddESCat: NativeActionCategory, AdjacentEffects, adjacent_selection, adjacent_commitment, CommonControl, COMMON_ACTION_VERSION
 using ..TddESCat: bind_read_generation, bind_member_journal!, open_member_command!, record_member_decision!
 using ..TddESCat: record_effect_task!, effect_menu, bind_effect_menu, EFFECT_CONSTRUCTION_VERSION
@@ -476,6 +476,11 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
         execution_stage!("ranking")
         ranking_started = time_ns()
         next_effect_definition_prefix!()
+        role_locked=composing || !isnothing(continuation) || !isnothing(confirmation) ||
+            !isnothing(program_cursor) || !isnothing(relation_policy_cursor)
+        role_prefix=frozen ? nothing : prepare_response_prefix!(adjacent_memory,knowledge,entry,attempts;
+            locked=role_locked,require_sources=get(session_contract,"common_action_version",0)==COMMON_ACTION_VERSION)
+        role_points=frozen ? Tuple{Int,Int}[] : role_prefix.points
         competition = (worker=get(backends,"factor_kernel",nothing),memo=factor_role_memo,
             backend=role_backend,snapshot=rec.before_ref)
         guard_source = GuardQueryFrame(rec.before_ref,last(obs.frames))
@@ -494,7 +499,7 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
         projected_guard_source=qualify_projected_effects ? guard_source : nothing
         producer_audit=!frozen && get(session_contract,"goal_batch_version",0)==1 ? GoalProducerAudit() : nothing
         goal_versions=programs_pending && !isnothing(producer_audit) ? producer_audit.ranked : nothing
-        decision = ranked_public_actions(knowledge,obs,history,attempts,coordinates;effect_evidence...,scalar_work_version,meter_activation,goal_versions,
+        decision = ranked_public_actions(knowledge,obs,history,attempts,coordinates;role_points,effect_evidence...,scalar_work_version,meter_activation,goal_versions,
             guard_source,state_history=live_history,composing,programs_pending,program_cursor,meters,object_probes,regions=knowledge.receipt,competition,
             program_continuations,include_program_starts=true,observe_unseen_outputs=relation_tasks && !frozen,
             trace_effect_choices=!frozen,complete_effect_choices,compare_residual_omissions=residual_omission_experiments,
@@ -521,9 +526,10 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
         isempty(decision.ranked) && break
         execution_stage!("spatial")
         spatial_started = time_ns()
+        role_admission=frozen ? nothing :
+            admit_response_roles(role_prefix,adjacent_memory,knowledge,entry,decision,coordinates)
         adjacent_proposal=frozen ? nothing : adjacent_selection(adjacent_memory,knowledge,entry,decision.ranked;
-            locked=composing || !isnothing(continuation) || !isnothing(confirmation) ||
-                !isnothing(program_cursor) || !isnothing(relation_policy_cursor))
+            locked=role_locked,prefix=role_prefix)
         item = frozen ? first(decision.ranked) : adjacent_proposal.item
         policy_note = nothing
         goal_cursor = nothing
@@ -1470,6 +1476,9 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
             "coordinate_domain"=>Dict("visible_candidates"=>decision.click_count,
                 "protocol_points"=>6 in obs.available_actions ? 4096 : 0,
                 "attempted"=>sum(key[1] == 6 for key in keys(attempts);init=0)))
+        if !isnothing(role_admission)
+            decision_record["operational_domain"]=freeze_response_domain(role_admission,decision.ranked)
+        end
         if !isnothing(startup_measurement) && rec.ordinary_sent==0 && entry.event["before_ref"]===nothing
             decision_record["online_startup"]=startup_measurement
         end

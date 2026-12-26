@@ -133,12 +133,15 @@ end
     trials=Dict{Any,Tuple{Int,Int}}()
     members=(rules=Dict(scope=>[rule]),samples=Dict(scope=>records))
     memory=(quotient=(;trials,members),previous=(endpoint=[(0,0,1,0)],windows=[1],command=anchor))
-    @test isnothing(Effects.quotient_click_probe(memory,screen,Dict()))
+    @test isempty(Effects.quotient_click_candidates(memory,screen,Dict()))
     trials[(scope,4,binding.identity)]=(1,0)
-    @test Effects.quotient_click_probe(memory,screen,Dict())==(6,1,0)
-    @test Effects.quotient_click_probe(memory,screen,Dict((6,1,0)=>1))==(6,2,0)
+    @test first(Effects.quotient_click_candidates(memory,screen,Dict())).command==(6,1,0)
+    @test first(Effects.quotient_click_candidates(memory,screen,Dict((6,1,0)=>1))).command==(6,2,0)
+    allowed=Effects.quotient_click_candidates(memory,screen,Dict();permitted=[(6,3,0)])
+    @test only(allowed).command==(6,3,0) && only(allowed).witness==witness
+    @test isempty(Effects.quotient_click_candidates(memory,screen,Dict();permitted=[]))
     trials[(scope,4,binding.identity)]=(1,1)
-    @test isnothing(Effects.quotient_click_probe(memory,screen,Dict()))
+    @test isempty(Effects.quotient_click_candidates(memory,screen,Dict()))
     commands=[(6,3,0),(6,1,0)]
     edits=[(3,0,4,1),(1,0,4,1)]
     forecasts=[(expects_empty=false,edits=[(0,edit...,)],quotient=(eligible=[edit],

@@ -1,0 +1,96 @@
+module ResponseAdmissionTests
+using TddESCat, Test
+const T=TddESCat
+const A=T.AdjacentEffects
+const N=T.NativeActionCategory
+
+function observation(id,prior,frame,action,sequence;menu=[1,2,5,6,7])
+    obs=T.PublicObservation("public","admission",[frame],"NOT_FINISHED",0,1,action,menu,false)
+    event=Dict("event_id"=>id,"before_ref"=>prior,"sequence"=>sequence,"action"=>action,
+        "command_ref"=>"command-"*id,"response_blob"=>"blob-"*id,"completion"=>"confirmed")
+    (;event,observation=obs)
+end
+
+function record!(knowledge,start,after)
+    facts=T.observed_effects(start,after)
+    push!(knowledge.trials,T.PublicTrial(T.motion_example(start,after),after.observation.action,facts))
+    T.read_action_object!(knowledge.dependencies,start,after,facts.pattern,"read-"*after.event["event_id"],(),Dict())
+end
+
+@testset "click capacity and compulsory positions" begin
+    frame=zeros(UInt8,4,4)
+    d=T.public_click_domain(frame,2,[(0,0),(1,1),(2,2)],[(2,2)],[(3,3),(3,3),(0,0)])
+    @test T.OnlineDriver.freeze_response_domain === T.freeze_response_domain
+    @test d.selected==[(2,2),(3,3)] && d.dropped==[(0,0),(1,1)]
+    @test d.introduced==[(3,3),(0,0)] && d.excess==0
+    @test T.public_click_domain(frame,1,[(3,3)],[(2,2),(0,0)],[(1,2)]).excess==1
+    @test_throws ArgumentError T.public_click_domain(frame,3,[(4,1)],[],[])
+    @test_throws ArgumentError T.public_click_domain(frame,3,[(1,1)],[],[(1,-1)])
+    obs=observation("root",nothing,frame,Dict("id"=>0),1).observation
+    @test_throws ArgumentError T.public_action_candidates(obs,4;menu=[1],role_points=[(3,2)])
+    listing=T.public_action_candidates(obs,3;menu=[6],required_points=[(1,0)],
+        role_points=[(2,2),(3,1)],program_points=_->[(3,1)])
+    @test Set(T.action_key.(listing.actions))==Set([(6,2,2),(6,1,0),(6,3,1)])
+    @test listing.click_count==3
+    @test_throws ErrorException T.ranked_public_actions(T.OnlineKnowledge(),obs,Int[],Dict(),3;
+        role_points=[(3,1)],step_demand=true)
+end
+
+N.with_backend(N.contract()) do
+    @testset "same-prefix refresh, role preimage, full rank and protected step" begin
+        k=T.OnlineKnowledge()
+        m=A.Memory(solve=N.solve)
+        initial=fill(UInt8(9),6,7)
+        initial[2:3,3].=1
+        after=copy(initial);after[2:3,3].=0
+        start=observation("s",nothing,initial,Dict("id"=>0),1)
+        change=observation("a","s",after,Dict("id"=>6,"x"=>3,"y"=>1),2)
+        record!(k,start,change)
+        root=observation("t",nothing,initial,Dict("id"=>0),3)
+        held=observation("b","t",initial,Dict("id"=>6,"x"=>4,"y"=>1),4)
+        record!(k,root,held)
+        shifted=observation("u",nothing,circshift(initial,(1,1)),Dict("id"=>0),5)
+        prefix=T.prepare_response_prefix!(m,k,shifted,Dict();locked=false)
+        @test prefix.stamp.settled==2 && (4,2) in prefix.points
+        @test all(x->x.basis==:translated,prefix.plan.offers)
+        before=deepcopy(m.quotient.responses.counters)
+        decision=T.ranked_public_actions(k,shifted.observation,[0],Dict{T.PublicActionKey,Int}(),1;
+            role_points=prefix.points)
+        @test decision.click_count==1 && length(decision.ranked)==5
+        @test (6,4,2) in T.action_key.(getproperty.(decision.ranked,:action))
+        @test !isempty(decision.click_domain.dropped)
+        assigned=T.admit_response_roles(prefix,m,k,shifted,decision,1)
+        @test length(assigned.allowed)==1
+        @test length(assigned.report.programs)==1
+        @test length(assigned.report.offers)==2
+        @test assigned.report.offers[1].supplier!=assigned.report.offers[2].supplier
+        @test assigned.report.offers[1].question==assigned.report.offers[2].question
+        @test T.verify_response_prefix(prefix,m,k,shifted,false)
+        report=T.freeze_response_domain(assigned,decision.ranked)
+        @test isempty(report.supplements)
+        added=[(;action=Dict("id"=>6,"x"=>4,"y"=>3))]
+        supplement=T.freeze_response_domain(assigned,vcat(decision.ranked,added))
+        @test supplement.supplements==[(6,4,3)]
+        @test !last(supplement.offers).admitted
+        if !isempty(ARGS)
+            pack(t)=(;before=t.sample.before_id,event=t.sample.event_id,command=T.action_key(t.action),
+                 prior=collect.(eachrow(t.sample.before)),after=collect.(eachrow(t.sample.after)))
+            T.atomic_json(only(ARGS),(;report,history=pack.(k.trials),
+                frame=collect.(eachrow(last(shifted.observation.frames))),
+                candidates=[(;row.action) for row in decision.ranked]))
+        end
+        @test_throws ErrorException T.verify_response_prefix(prefix,m,k,shifted,true)
+        @test_throws ErrorException T.verify_response_prefix(prefix,m,k,start,false)
+        changed=observation("u",nothing,initial,Dict("id"=>0),5)
+        @test_throws ErrorException T.verify_response_prefix(prefix,m,k,changed,false)
+        locked=T.prepare_response_prefix!(m,k,shifted,Dict();locked=true)
+        @test isempty(locked.points) && isempty(locked.plan.offers)
+        @test before==m.quotient.responses.counters
+        @test_throws ErrorException T.verify_response_prefix(locked,m,k,shifted,false)
+        push!(k.dependencies.invalid,"read-b")
+        new=T.prepare_response_prefix!(m,k,shifted,Dict();locked=false)
+        @test isempty(new.points) && new.stamp.settled==1
+        @test_throws ErrorException T.verify_response_prefix(prefix,m,k,shifted,false)
+    end
+end
+end
