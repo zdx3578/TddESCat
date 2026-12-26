@@ -1,7 +1,6 @@
 """Independent program recovery, adversarial receipts and graph edits."""
 from copy import deepcopy
 from itertools import product
-from pathlib import Path
 import unittest
 
 from scripts.v22_methods import ROOT_GRAPH, issue, modify
@@ -67,6 +66,16 @@ class GeneratedPrograms(unittest.TestCase):
             altered[-1][offset] += 1
             with self.assertRaises(ValueError):
                 verify(altered, self.q, result)
+
+    def test_retire_descendants_only(self):
+        from scripts.v22_method_trials import withdrawal
+        roots = [dict(closed="a", review="b", generator="child", consumed="use1"),
+                 dict(closed="c", review="d", generator="grandchild", consumed="use2")]
+        one, two = withdrawal(roots)
+        self.assertTrue({"child", "grandchild", "use1", "use2"} <= set(one["retired"]))
+        self.assertEqual(set(two["retired"]), {"c", "grandchild", "use2"})
+        self.assertIn("answer-0", one["retained"])
+        self.assertIn("answer-1", two["retained"])
 
     def test_consumption_wakes_only_remaining_conflicts(self):
         rows = [Observation(i, (1, 1), bytes([a, b]), (i,))

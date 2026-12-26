@@ -33,7 +33,7 @@ from tests.bench.v21_quotient_live import verify_bundle
 
 PROFILE = ROOT/"config/v22_public25.toml"
 PUBLIC = ("public50", "public300")
-STAGES = ("regression", "replay", "intervention", "readers", "derived", "constructions", "refine", *PUBLIC)
+STAGES = ("regression", "replay", "intervention", "readers", "derived", "constructions", "refine", "methods", *PUBLIC)
 
 
 def require(ok, message):
@@ -217,6 +217,9 @@ def run(args):
             result = public(context, identity["launch"])
         elif args.stage in ("readers", "derived"):
             from scripts.v22_fresh_readers import execute
+            result = execute(context)
+        elif args.stage == "methods":
+            from scripts.v22_method_trials import execute
             result = execute(context)
         elif args.stage == "refine":
             from scripts.v22_scope_trials import execute
