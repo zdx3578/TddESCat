@@ -173,3 +173,196 @@ ACServiceOrder := function(rows)
     ties:=Filtered(order,i->values[i]=top);
     return Concatenation([Length(ties)],order,ties);
 end;
+
+# Eligibility before merit. Only attributes that can affect a predicate
+# enter the quotient. Do not merge tickets when reattaching the answer.
+ACServiceFront := function(rows,policy)
+    local fields,indices,priority,ready,active,subset,fresh,keep,
+          admissible,extended,mask,candidates,best,k,
+          mode,positions,retained,eligible,visual;
+    if Length(policy)<>7 or not ForAll(policy,j->j in [0,1]) then Error("invalid service policy"); fi;
+    if Length(Set(rows))<>Length(rows) or ForAny(rows,r->r[1]<0 or r[1]>=2^24)
+    then Error("invalid service classes"); fi;
+    fields:=List(rows,r->List([0..23],j->QuoInt(r[1],2^j) mod 2=1));
+    if ForAny(fields,r->(r[4] and not r[3]) or (r[8] and not r[7]) or (r[12] and not r[11]))
+    then Error("unjustified service attribute"); fi;
+    indices:=[1..Length(rows)];
+    subset:=function(domain,bit) return Filtered(domain,i->fields[i][bit]); end;
+    priority:=subset(indices,1); ready:=subset(indices,2);
+    if IsEmpty(priority) then Error("no available priority"); fi;
+    if policy[1]=1 and not ForAny(priority,i->fields[i][6] or (fields[i][5] and not fields[i][7])) then
+        for k in [8,9,10] do
+            active:=subset(priority,k);
+            if not IsEmpty(active) then return Concatenation([k+2,0,0],active); fi;
+        od;
+    fi;
+    extended:=false; admissible:=indices; retained:=0;
+    if policy[2]=1 and ForAny(indices,i->fields[i][3]) then
+        fresh:=ForAny(ready,i->not fields[i][3]);
+        keep:=function(i)
+            local v;
+            v:=fields[i];
+            return not v[3] or v[5] or v[6] or v[13] or v[14] or v[15] or v[16] or v[17] or
+                (v[11] and not (fresh and v[4] and v[12]));
+        end;
+        if not ForAll(priority,keep) then
+            active:=Filtered(indices,keep);
+            if ForAny(active,i->fields[i][1]) then admissible:=active;
+            elif ForAny(active,i->fields[i][2]) then admissible:=active; extended:=true; fi;
+            retained:=Length(indices)-Length(admissible);
+        fi;
+    fi;
+    if extended then active:=subset(admissible,2); else active:=subset(admissible,1); fi;
+    visual:=not IsEmpty(active) and ForAll(active,i->fields[i][18]);
+    if visual then eligible:=subset(admissible,2); else eligible:=active; fi;
+    if not ForAny(eligible,i->fields[i][5] or fields[i][6]) then
+        # Reactivated question, learned role, common, repeated endpoint,
+        # permutation, rebound slot, pulse, same-command guide, operator.
+        positions:=[19,20,13,14,15,21,22,23,24];
+        mask:=[1,policy[3],policy[4],1,policy[5],policy[6],policy[7],policy[7],1];
+        for mode in [1..Length(positions)] do
+            if mode>1 and policy[2]=0 then break; fi;
+            if mask[mode]=0 then continue; fi;
+            candidates:=subset(eligible,positions[mode]);
+            if IsEmpty(candidates) then continue; fi;
+            if mode=2 then
+                best:=Maximum(List(candidates,i->rows[i]{[2..8]}));
+                candidates:=Filtered(candidates,i->rows[i]{[2..8]}=best);
+            fi;
+            return Concatenation([mode,ACDecisionBit(extended or visual),retained],candidates);
+        od;
+    fi;
+    return Concatenation([0,ACDecisionBit(extended),retained],active);
+end;
+
+# An exact preparation deadline competes with a coverage turn, first
+# by complete command, then by the distinct tickets for that command.
+ACDeadline := function(rows,coverage,remaining,turn)
+    local due,actions,slot,cycle,questions,selected,ticket,mode,rotation;
+    if not coverage in [0,1] or turn<0 or remaining<1 or
+       ForAny(rows,r->r[4]<1 or not r[5] in [0,1] or r[6]<1 or r[6]>remaining)
+    then Error("ineligible preparation"); fi;
+    due:=Filtered(rows,r->r[5]=1 and r[6]=remaining);
+    actions:=Set(List(due,r->r{[1..3]}));
+    mode:=0; rotation:=-1; ticket:=0; slot:=0;
+    if coverage=1 and not IsEmpty(actions) then
+        rotation:=QuoInt(turn,2);
+        mode:=1+turn mod 2;
+        if mode=2 then
+            slot:=1+rotation mod Length(actions);
+            cycle:=QuoInt(rotation,Length(actions));
+            selected:=Filtered(due,r->r{[1..3]}=actions[slot]);
+            questions:=Set(List(selected,r->r[4]));
+            ticket:=questions[1+cycle mod Length(questions)];
+        fi;
+    fi;
+    return Concatenation([mode,rotation,slot,ticket],Flat(actions));
+end;
+
+# One flag word per distinct question profile. Multiplicity matters
+# only for a pending reversible move, not for gaining an extra vote.
+# 1 prior residual, 2 resumed, 3 history, 4 visual, 5 branch,
+# 6 funded control, 7 any control/confirmation, 8 unmetered,
+# 9 first metered recheck, 10 revision, 11 proved local opening,
+# 12 operational, 13 history start. Last fields count ordered motion.
+ACRound := function(rows)
+    local fields,domain,has,fresh,marked,history,visual,branches,ready,free,
+          stage,total,positions,committed,start,eligible;
+    if Length(rows)<>Length(Set(rows)) then Error("repeated round class"); fi;
+    if ForAny(rows,r->r[1]<0 or r[1]>=2^13 or Minimum(r{[2,3]})<0) then Error("bad round state"); fi;
+    fields:=List(rows,r->List([0..12],j->QuoInt(r[1],2^j) mod 2=1));
+    domain:=[1..Length(rows)];
+    marked:=function(k) return Filtered(domain,i->fields[i][k]); end;
+    has:=function(subset,k) return ForAny(subset,i->fields[i][k]); end;
+    if ForAny(fields,r->(r[8] or r[9]) and not r[7]) then Error("unbound control priority"); fi;
+    fresh:=not has(domain,1);
+    history:=marked(3); visual:=marked(4); branches:=marked(5);
+    ready:=Filtered(domain,i->fresh or ForAny([1,2,3,5,6],j->fields[i][j]));
+    free:=function() return IsEmpty(history) and IsSubset(visual,branches); end;
+    if free() and not has(ready,8) then
+        UniteSet(branches,marked(9)); UniteSet(ready,marked(9));
+    fi;
+    if free() and not has(ready,7) then
+        for stage in [2,3] do
+            total:=Sum(rows,r->r[stage]);
+            if total>0 then
+                if total=1 then
+                    positions:=Filtered(domain,i->rows[i][stage]=1);
+                    UniteSet(branches,positions); UniteSet(ready,positions);
+                fi;
+                break;
+            fi;
+        od;
+    fi;
+    committed:=has(ready,7);
+    if not committed then
+        UniteSet(branches,marked(10)); UniteSet(ready,marked(10));
+    fi;
+    if not committed and IsEmpty(history) and IsEmpty(branches) then
+        UniteSet(ready,marked(11));
+    else
+        SubtractSet(ready,marked(12));
+        if IsEmpty(ready) then Error("lost protected supplier"); fi;
+    fi;
+    start:=[];
+    if not committed and IsEmpty(history) then start:=marked(13); fi;
+    eligible:=List(domain,i->ACDecisionBit(i in ready)+2*ACDecisionBit(i in branches)+4*ACDecisionBit(i in start));
+    return Concatenation([ACDecisionBit(fresh),ACDecisionBit(committed)],eligible);
+end;
+
+# Choose a deterministic inclusion-minimal set of missed obligations.
+# A source index refers to the first original leader in the class.
+ACDutyWitness := function(rows)
+    local ordered,chosen,row,key,restricted,index,payload;
+    ordered:=ShallowCopy(rows);
+    SortBy(ordered,r->[Length(r),r]);
+    chosen:=[];
+    for row in ordered do
+        if IsEmpty(Intersection(chosen,row)) then AddSet(chosen,row[1]); fi;
+    od;
+    for key in Reversed(chosen) do
+        restricted:=Difference(chosen,[key]);
+        if ForAll(rows,r->not IsEmpty(Intersection(restricted,r))) then chosen:=restricted; fi;
+    od;
+    payload:=[Length(chosen)];
+    for key in chosen do
+        index:=PositionProperty(rows,r->Intersection(r,chosen)=[key]);
+        if index=fail then Error("missing duty counterexample"); fi;
+        Append(payload,[key,index]);
+    od;
+    return payload;
+end;
+
+# Only losses of already required duties are comparable. The non-joint
+# protocol preserves each earlier tier whenever feasible. In joint mode
+# no arbitrary content digest may break equal coverage.
+ACDuties := function(tiers,missing,joint)
+    local available,t,r,k,usable,ranked,eligible,best,loss,rest;
+    if not joint in [0,1] or IsEmpty(tiers) or not ForAll(tiers,x->x in [1..6])
+    then Error("missing duty tiers"); fi;
+    available:=[1..Length(missing)];
+    if ForAny(missing,v->Set(v)<>v or not IsSubset([1..Length(tiers)],v))
+    then Error("unbound duty"); fi;
+    usable:=Filtered(available,i->IsEmpty(missing[i]));
+    if not IsEmpty(usable) then return Concatenation([0],usable); fi;
+    if joint=0 then
+        for k in [1..Length(tiers)] do
+            rest:=Filtered(available,i->not k in missing[i]);
+            if not IsEmpty(rest) then available:=rest; fi;
+        od;
+        return Concatenation([1],ACDutyWitness(missing),available);
+    fi;
+    ranked:=[];
+    for r in missing do
+        loss:=[0,0,0,0,0,0];
+        for k in r do
+            t:=tiers[k];
+            loss[t]:=loss[t]+1;
+            if t=5 then loss[4]:=loss[4]+1; fi;
+        od;
+        Add(ranked,loss);
+    od;
+    best:=Minimum(ranked);
+    eligible:=Positions(ranked,best);
+    return Concatenation([2],best,ACDutyWitness(missing),eligible);
+end;

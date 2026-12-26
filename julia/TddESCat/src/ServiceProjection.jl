@@ -55,6 +55,42 @@ function service_obligations(offers,grouped,ready,inputs,labels,duties,exclusive
     owners=service_owners(offers,leaders[active],exclusive,get(inputs,:service_projection,nothing))
     all_missing=BitSet(eachindex(duties))
     missing=fill(all_missing,length(leaders))
+    worker=NativeActionCategory.CHANNEL[]
+    bound=Dict{Int,NamedTuple}()
+    if !isnothing(worker) && !isempty(planned)
+        requested=Int[slot for (i,slot) in pairs(active) if owners[i]==i &&
+            action_key(offers[leaders[slot]].action) in planned]
+        if !isempty(requested)
+            # Only the plan is demanded here. Non-ticket providers
+            # cannot change it except for a leader's receipt obligation.
+            # Keep the full group for the actual vote later.
+            owners_by_kind=Dict{Tuple{PublicActionKey,Int,Bool},Int}()
+            tickets=Dict{PublicActionKey,Vector{NamedTuple}}()
+            groups=Vector{NamedTuple}[]
+            choices=NamedTuple[]
+            indices=Int[]
+            for slot in requested
+                p=offers[leaders[slot]]
+                command=action_key(p.action)
+                group=get!(tickets,command) do
+                    filter(s->hasproperty(s,:planning_service),grouped[command])
+                end
+                idx=hasproperty(p,:planning_service) ? something(findfirst(t->t===p,group)) : 0
+                signature=(command,idx,hasproperty(p,:receipt_goal))
+                n=length(owners_by_kind)
+                id=get!(owners_by_kind,signature,n+1)
+                if id>n
+                    push!(choices,p)
+                    push!(groups,idx==0 ? push!(copy(group),p) : group)
+                end
+                push!(indices,id)
+            end
+            companion=native_plans(worker,groups,choices,ready,ready,true)
+            for (slot,id) in zip(requested,indices)
+                bound[slot]=companion.results[id].plan
+            end
+        end
+    end
     for (i,slot) in pairs(active)
         if owners[i]!=i
             missing[slot]=missing[active[owners[i]]]
@@ -62,7 +98,7 @@ function service_obligations(offers,grouped,ready,inputs,labels,duties,exclusive
         end
         p=offers[leaders[slot]]
         key=action_key(p.action)
-        plan=key in planned ? planning_service(grouped[key],p,ready) : nothing
+        plan=key ∉ planned ? nothing : isnothing(worker) ? planning_service(grouped[key],p,ready) : bound[slot]
         gaps=copy(all_missing)
         for t in required[key]
             q=t.question

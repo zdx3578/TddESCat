@@ -32,3 +32,85 @@ end
 
 frozen_service_order(commands,scores,counts)=
     sortperm(eachindex(commands);by=i->(-scores[i],-counts[commands[i]],commands[i]))
+
+function frozen_front(admissible,priority,service_ready,offers,grouped,comparison_inputs)
+    opportunities=start=deadline=nothing
+    cover=false
+    recheck=if get(comparison_inputs,:control_routing,false) && isnothing(opportunities) &&
+            !cover && isnothing(start) && (isnothing(deadline) || isempty(deadline.due))
+        recheck_front(admissible,priority)
+    end
+    if !isnothing(recheck)
+        admissible=recheck.front
+    elseif isnothing(opportunities) && isnothing(start) && !cover &&
+            (isnothing(deadline) || isempty(deadline.due))
+        admissible,priority=project_exploration(admissible,priority,service_ready,comparison_inputs)
+    end
+    operational_experiment=false
+    common_experiment=false
+    permutation_experiment=false
+    slot_experiment=false
+    pulse_experiment=false
+    shared_guides=nothing
+    operator_experiment=false
+    # Only a previously blocked, now measurable question can take this
+    # turn. Protected continuations, deadlines and control retain priority.
+    if isnothing(opportunities) && isnothing(recheck) && isnothing(start) && !cover &&
+            (isnothing(deadline) || isempty(deadline.due))
+        active=filter(p->p.question in priority,admissible)
+        # A new visual experiment has no paid continuation yet. Give an
+        # outstanding discrimination a turn before opening another chain.
+        fresh_visual=!isempty(active) && all(p->spatial_start_candidate(p) &&
+            p.reason!="test_unbound_spatial_action" && !hasproperty(p,:contact_retry),active)
+        eligible_round=fresh_visual ? filter(p->p.question in service_ready,admissible) : active
+        if !any(p->p.control || p.source==:repeat_confirmation,eligible_round)
+            reopened=filter(p->p.source==:relation && p.reason=="probe_blocked_query" &&
+                !isempty(last(p.subject).reopened),eligible_round)
+            if !isempty(reopened)
+                fresh_visual && (priority=service_ready)
+                admissible=reopened
+            elseif isempty(get(comparison_inputs,:branches,())) && isempty(get(comparison_inputs,:history,()))
+                tests=get(comparison_inputs,:operational_experiments,true) ?
+                    filter(p->hasproperty(p,:operational_probe),eligible_round) : NamedTuple[]
+                if !isempty(tests)
+                    # Only rank within this unrestricted trial domain. CAP
+                    # commitments and protected opportunities have already
+                    # restricted eligibility. Retain all equal frontiers.
+                    best=maximum(p.operational_probe.priority for p in tests)
+                    filter!(p->p.operational_probe.priority==best,tests)
+                    operational_experiment=true
+                elseif get(comparison_inputs,:common_experiments,true)
+                    tests=filter(p->hasproperty(p,:common_probe),eligible_round)
+                    common_experiment=!isempty(tests)
+                end
+                isempty(tests) && (tests=filter(p->hasproperty(p,:endpoint_repetition),eligible_round))
+                if isempty(tests) && get(comparison_inputs,:permutation_experiments,true)
+                    tests=filter(p->hasproperty(p,:permutation_probe),eligible_round)
+                    permutation_experiment=!isempty(tests)
+                end
+                if isempty(tests) && get(comparison_inputs,:slot_experiments,true)
+                    tests=filter(p->hasproperty(p,:slot_probes),eligible_round)
+                    slot_experiment=!isempty(tests)
+                end
+                if isempty(tests) && get(comparison_inputs,:pulse_experiments,true)
+                    tests=filter(p->hasproperty(p,:pulse_probe),eligible_round)
+                    if isempty(tests) && isempty(get(comparison_inputs,:pulse_reopened,())) &&
+                            any(p->hasproperty(p,:pulse_probe) && hasproperty(p.pulse_probe,:same_command),offers)
+                        tests,shared_guides=transferred_contrasts(grouped,eligible_round)
+                    end
+                    pulse_experiment=!isempty(tests)
+                end
+                if isempty(tests) && !isempty(get(comparison_inputs,:operator_reopened,()))
+                    tests=filter(p->hasproperty(p,:operator_probe) && p.question in comparison_inputs.operator_reopened,eligible_round)
+                    operator_experiment=!isempty(tests)
+                end
+                if !isempty(tests)
+                    fresh_visual && (priority=service_ready)
+                    admissible=tests
+                end
+            end
+        end
+    end
+    (;admissible,priority,recheck,operational_experiment,common_experiment,permutation_experiment,
+        slot_experiment,pulse_experiment,shared_guides,operator_experiment)
+end

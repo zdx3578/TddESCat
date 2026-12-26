@@ -185,6 +185,28 @@ ACRequest := function(stream,op,n,state)
     elif op=31 then
         a:=ACRead(stream,6*n);
         return ACServiceOrder(List([1..n],i->a{[6*i-5..6*i]}));
+    elif op=32 then
+        parameters:=ACRead(stream,7);
+        a:=ACRead(stream,8*n);
+        return ACServiceFront(List([1..n],i->a{[8*i-7..8*i]}),parameters);
+    elif op=33 then
+        parameters:=ACRead(stream,3);
+        a:=ACRead(stream,6*n);
+        return ACDeadline(List([1..n],i->a{[6*i-5..6*i]}),parameters[1],parameters[2],parameters[3]);
+    elif op=34 then
+        a:=ACRead(stream,3*n);
+        return ACRound(List([1..n],i->a{[3*i-2..3*i]}));
+    elif op=35 then
+        parameters:=ACRead(stream,2);
+        if parameters[2]<1 then Error("empty obligations"); fi;
+        legs:=ACRead(stream,parameters[2]);
+        rows:=[];
+        for m in [1..n] do
+            width:=ACRead(stream,1)[1];
+            if width<0 then Error("invalid duty count"); fi;
+            if width=0 then Add(rows,[]); else Add(rows,ACRead(stream,width)); fi;
+        od;
+        return ACDuties(legs,rows,parameters[1]);
     fi;
     Error("unknown action operation");
 end;
@@ -192,7 +214,7 @@ end;
 ACServe := function()
     local stream, request, session, seq, ops, op, answer, n, state;
     stream:=InputTextUser(); state:=rec(partitions:=[],readers:=fail,generation:=0);
-    ops:=["matches","cover","binding","visible","preimage","projection","factor","finite","minima","partitions","incidence","rebuild","offsets","inverse","rebind","restrict","trial_order","obligations","synthesize","interpret","derive","consume","retire","constructions","squares","glue","scope_train","scope_apply","leaders","service_plan","service_order"];
+    ops:=["matches","cover","binding","visible","preimage","projection","factor","finite","minima","partitions","incidence","rebuild","offsets","inverse","rebind","restrict","trial_order","obligations","synthesize","interpret","derive","consume","retire","constructions","squares","glue","scope_train","scope_apply","leaders","service_plan","service_order","service_front","deadline","round","duties"];
     request:=ACRead(stream,5);
     session:=request[2];
     if request<>[22,session,0,0,0] or session<=0 then Error("invalid action handshake"); fi;

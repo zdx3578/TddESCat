@@ -173,3 +173,236 @@ function native_service_order(worker,commands,scores,counts)
     isperm(order) && raw[n+2:end]==order[1:tied] || error("Lost service or tie")
     (;order,ties=raw[n+2:end])
 end
+
+function native_deadline(worker,rows,coverage,remaining,index)
+    ids,names=agenda_labels(r.question for r in rows)
+    input=IOBuffer()
+    println(input,"33 ",length(rows))
+    println(input,Int(!isempty(coverage)),' ',remaining,' ',index)
+    for r in rows
+        a,x,y=r.action
+        print(input,a,' ',x,' ',y,' ',ids[r.question],' ',Int(r.admitted),' ',r.required,' ')
+    end
+    println(input)
+    raw=NativeActionCategory.exchange(worker,input,"deadline")
+    mode,rotation,slot,ticket=raw[1:4]
+    mode in 0:2 && (length(raw)-4)%3==0 || error("Invalid native deadline")
+    due=PublicActionKey[(raw[k],raw[k+1],raw[k+2]) for k in 5:3:length(raw)]
+    issorted(due) && allunique(due) || error("Repeated experimental turn")
+    if mode==0
+        (rotation,slot,ticket)==(-1,0,0) || error("Unbound deadline")
+        return (;due,turn=nothing,rotation=nothing,selected=nothing)
+    elseif mode==1
+        slot==ticket==0 || error("Coverage acquired an experiment")
+        return (;due,turn=:coverage,rotation,selected=nothing)
+    end
+    selected=(action=due[slot],question=names[ticket])
+    any(r->r.question==selected.question && r.action==selected.action &&
+        r.admitted && r.required==remaining,rows) || error("Unbound experimental rotation")
+    (;due,turn=:experiment,rotation,selected)
+end
+
+function native_front_row(p,priority,ready,resolved,reproduced,guided,operators)
+    key=action_key(p.action)
+    known=key in resolved
+    hist=known && p.source==:relation && p.reason=="test_history_response"
+    qualified=get(something(get(p,:control_use,nothing),(;)),:mode,nothing)==:adopt
+    revived=p.source==:relation && p.reason=="probe_blocked_query" && !isempty(get(last(p.subject),:reopened,()))
+    visual=spatial_start_candidate(p) && p.reason!="test_unbound_spatial_action" && !hasproperty(p,:contact_retry)
+    flags=(p.question in priority,p.question in ready,known,key in reproduced,p.control,
+        p.source==:repeat_confirmation,hasproperty(p,:control_use),p.control && qualified,
+        hasproperty(p,:policy_conflict_probe),hasproperty(p,:control_recheck),hist,
+        hist && observational_history_start(p),hasproperty(p,:common_probe),
+        hasproperty(p,:endpoint_repetition),hasproperty(p,:permutation_probe),
+        hasproperty(p,:goal_continuation),hasproperty(p,:visual_continuation),visual,revived,
+        hasproperty(p,:operational_probe),hasproperty(p,:slot_probes),hasproperty(p,:pulse_probe),
+        guided,hasproperty(p,:operator_probe) && p.question in operators)
+    word=0
+    for j in eachindex(flags)
+        word|=Int(flags[j])<<(j-1)
+    end
+    rank=hasproperty(p,:operational_probe) ? Tuple(p.operational_probe.priority) : (0,0,0,0,0,0,0)
+    (word,rank...)::NTuple{8,Int}
+end
+
+function native_front(worker,admissible,priority,service_ready,offers,grouped,settings)
+    open=isempty(get(settings,:branches,())) && isempty(get(settings,:history,()))
+    policy=(get(settings,:control_routing,false),open,get(settings,:operational_experiments,true),
+        get(settings,:common_experiments,true),get(settings,:permutation_experiments,true),
+        get(settings,:slot_experiments,true),get(settings,:pulse_experiments,true))
+    history=get(settings,:revisits,nothing)
+    resolved=isnothing(history) ? Set{PublicActionKey}() : Set(history.resolved)
+    reproduced=isnothing(history) ? Set{PublicActionKey}() : Set(get(history,:reproduced,()))
+    operators=Set(get(settings,:operator_reopened,()))
+    guides=nothing
+    if open && last(policy) && isempty(get(settings,:pulse_reopened,())) &&
+            any(p->hasproperty(p,:pulse_probe) && hasproperty(p.pulse_probe,:same_command),offers)
+        _,guides=transferred_contrasts(grouped,admissible)
+    end
+    labels=Dict{NTuple{8,Int},Int}()
+    ids=Int[]; payload=IOBuffer()
+    for p in admissible
+        guided=!isnothing(guides) && p.unit==:controlled_contrast && !p.control && p.action["id"]==6 &&
+            (p.source==:relation && p.reason=="probe_blocked_query" ||
+             p.source==:endpoint && p.reason=="test_endpoint_transform") &&
+            !isempty(get(guides,action_key(p.action),()))
+        row=native_front_row(p,priority,service_ready,resolved,reproduced,guided,operators)
+        n=length(labels)
+        id=get!(labels,row,n+1)
+        push!(ids,id)
+        if id>n
+            for x in row
+                print(payload,x,' ')
+            end
+        end
+    end
+    input=IOBuffer()
+    println(input,"32 ",length(labels))
+    println(input,join(Int.(policy),' '))
+    write(input,take!(payload))
+    println(input)
+    wire=NativeActionCategory.exchange(worker,input,"service_front")
+    mode,wider,deferred=wire[1:3]
+    chosen=wire[4:end]
+    mode in 0:12 && wider in 0:1 && 0<=deferred<length(labels) &&
+        !isempty(chosen) && allunique(chosen) && all(i->1<=i<=length(labels),chosen) ||
+        error("Invalid service restriction")
+    selected=BitSet(chosen)
+    domain=admissible[findall(i->i in selected,ids)]
+    preferred=wider==1 ? service_ready : priority
+    all(p->p.question in preferred,domain) || error("Service outside the frozen round")
+    recheck=mode<10 ? nothing : (purpose=(:qualified,:control_conflict,:local_recheck)[mode-9],)
+    (;admissible=domain,priority=preferred,recheck,operational_experiment=mode==2,common_experiment=mode==3,
+        permutation_experiment=mode==5,slot_experiment=mode==6,pulse_experiment=mode in (7,8),
+        shared_guides=mode==8 ? guides : nothing,operator_experiment=mode==9)
+end
+
+# Bind exact historical evidence first. Equal boolean profiles can use
+# a common decision while retaining all of their independent questions.
+function native_round(worker,available,service,endpoint_pending,protect,remaining,control_index,priorities,
+                      history,visual,branches,starts_history)
+    facts=Dict{String,NTuple{3,Int}}()
+    for p in available
+        q=p.question
+        v=get(facts,q,(0,0,0))
+        root=get(p,:root_consequence,nothing)
+        funded=protect && p.control && !isnothing(root) && !isnothing(root.guaranteed) &&
+            root.guaranteed<remaining
+        metered=hasproperty(p,:metered_offer)
+        confirmation=p.source==:repeat_confirmation
+        first_check=p.control && metered && p.reason==REVISIT_SPATIAL_CONTROL &&
+            first_metered_encounter(control_index,p,priorities)
+        review=p.source==:relation && p.reason=="test_context_transfer" &&
+            get(last(p.subject),:revision_review,false)
+        opening=hasproperty(p,:endpoint_repetition) || hasproperty(p,:common_probe) ||
+            hasproperty(p,:operational_probe) && first(p.operational_probe.priority)==1
+        flags=(q in service.remaining,haskey(service.blocked,q) || q in endpoint_pending,
+            q in history,q in visual,q in branches,funded,p.control || confirmation,
+            confirmation || p.control && !metered,first_check,review,opening,p.source===:operational,
+            starts_history(p))
+        mask=v[1]
+        for k in eachindex(flags)
+            mask|=Int(flags[k])<<(k-1)
+        end
+        phase=motion_phase(p)
+        facts[q]=(mask,v[2]+(phase===:restore_input),v[3]+(phase===:validate_return))
+    end
+    # Only uniqueness matters for immediate reversal. Two identical
+    # witnesses are two options, so count them before interning.
+    classes=Dict{NTuple{3,Int},Vector{String}}()
+    for (q,(mask,a,b)) in facts
+        push!(get!(Vector{String},classes,(mask,min(a,2),min(b,2))),q)
+    end
+    profile=sort!(collect(keys(classes)))
+    # If one class has multiple questions carrying a motion witness,
+    # mark it as nonexclusive. Do not let grouping create uniqueness.
+    rows=NTuple{3,Int}[]
+    inverse=Dict{NTuple{3,Int},Int}()
+    ids=Int[]
+    for key in profile
+        mask,a,b=key
+        n=length(classes[key])
+        row=(mask,min(n*a,2),min(n*b,2))
+        slot=get!(inverse,row,length(inverse)+1)
+        slot>length(rows) && push!(rows,row)
+        push!(ids,slot)
+    end
+    isempty(rows) && error("Empty public service round")
+    input=IOBuffer()
+    println(input,"34 ",length(rows))
+    for (mask,a,b) in rows
+        print(input,mask,' ',a,' ',b,' ')
+    end
+    println(input)
+    wire=NativeActionCategory.exchange(worker,input,"round")
+    length(wire)==length(rows)+2 && all(x->x in 0:1,wire[1:2]) && all(x->x in 0:7,@view wire[3:end]) ||
+        error("Invalid native service round")
+    ready=Set{String}(); next=Set{String}(); starts=Set{String}()
+    for (key,slot) in zip(profile,ids)
+        code=wire[2+slot]
+        code&1!=0 && union!(ready,classes[key])
+        code&2!=0 && union!(next,classes[key])
+        code&4!=0 && union!(starts,classes[key])
+    end
+    !isempty(ready) && issubset(branches,next) || error("Native round lost a paid continuation")
+    (;round_ready=ready,fresh=wire[1]==1,committed_control=wire[2]==1,
+       branch_continuations=next,history_starts=starts)
+end
+function native_duties(worker,leaders,missing,duties,joint,deferred)
+    tiers=map(duties) do d
+        k=Int(first(d)-'0')+1
+        k==5 ? 6 : k==4 && d ∉ deferred ? 5 : k
+    end
+    classes=Dict{BitSet,Int}()
+    ids=Int[]
+    payload=IOBuffer()
+    for gaps in missing
+        n=length(classes)
+        id=get!(classes,gaps,n+1)
+        if id>n
+            println(payload,length(gaps))
+            isempty(gaps) || println(payload,join(gaps,' '))
+        end
+        push!(ids,id)
+    end
+    input=IOBuffer()
+    println(input,"35 ",length(classes))
+    println(input,Int(joint),' ',length(tiers))
+    println(input,join(tiers,' '))
+    write(input,take!(payload))
+    wire=NativeActionCategory.exchange(worker,input,"duties")
+    status=first(wire)
+    status in (0,1+Int(joint)) && (status==0)==any(isempty,missing) || error("Wrong service obligation verdict")
+    cut=status==2 ? 8 : 2
+    conflict=nothing
+    if status!=0
+        n=wire[cut]
+        cut+=1
+        0<n<=length(duties) && cut+2n<=length(wire) || error("Missing duty witnesses")
+        selected=wire[cut:2:cut+2n-1]
+        slots=wire[cut+1:2:cut+2n-1]
+        cut+=2n
+        issorted(selected) && allunique(selected) && last(selected)<=length(duties) && first(selected)>0 ||
+            error("Invalid duty conflict")
+        representatives=zeros(Int,length(classes))
+        for i in eachindex(ids)
+            representatives[ids[i]]==0 && (representatives[ids[i]]=i)
+        end
+        chosen=BitSet(selected)
+        all(row->!isdisjoint(chosen,row),keys(classes)) || error("Duty set did not cover the conflict")
+        deletion=NamedTuple[]
+        for (column,id) in zip(selected,slots)
+            row=representatives[id]
+            intersect(chosen,missing[row])==BitSet([column]) || error("Wrong deletion witness")
+            push!(deletion,(;column,source=leaders[row]))
+        end
+        requirements=[(;source=i,columns=collect(gaps)) for (i,gaps) in zip(leaders,missing)]
+        conflict=(;status=:covered,selected,requirements,deletion,unresolved=Int[])
+    end
+    winners=BitSet(@view wire[cut:end])
+    !isempty(winners) && first(winners)>0 && last(winners)<=length(classes) &&
+        length(winners)==length(wire)-cut+1 || error("Unbound continuation winner")
+    eligible=leaders[findall(i->i in winners,ids)]
+    status==2 && return (;duties,eligible,conflict,unserved_by_priority=Tuple(wire[2:7]))
+    (;duties,eligible,conflict)
+end
