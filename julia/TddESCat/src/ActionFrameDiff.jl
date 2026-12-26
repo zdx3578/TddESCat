@@ -181,3 +181,18 @@ function expand_program(program)
     end
     (sort!(left),sort!(right))
 end
+
+"""Factor one net effect or one ordered step, retaining its raw residual."""
+function factor_window(change,initial,phase=0;options...)
+    0<=phase<=length(change.windows) || throw(ArgumentError("unknown public window"))
+    change isa ActionFrameDiff && change.boundary!=:continuous &&
+        throw(ArgumentError("incomparable window"))
+    frame=copy(initial)
+    for i in 1:phase-1
+        write_edits!(frame,change.windows[i])
+    end
+    rows=phase==0 ? change.endpoint : change.windows[phase]
+    diagram=effect_diagram(rows;options...)
+    parts=factor_edits(diagram,frame,rows)
+    (;event=change.event,command=change.command,phase,diagram,parts...)
+end
