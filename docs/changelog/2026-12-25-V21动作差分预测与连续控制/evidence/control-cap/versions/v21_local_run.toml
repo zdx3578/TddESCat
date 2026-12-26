@@ -1,0 +1,16 @@
+# 路径相对本文件所在目录，也可填写绝对路径。只改本机副本即可。
+bundle = "../../arc3wm/offline_bundle/arc_agi3_public25_bundle"
+julia = "/opt/julia-1.12.6/bin/julia"
+gap = "/opt/gap-4.16.1/gap"
+# 按顺序列出含 pkg 子目录的 GAP 根目录，安装根目录也必须在列。
+gap_roots = ["/opt/gap-4.16.1"]
+output_parent = "../artifacts/v21-local"
+
+[versions]
+arc-agi = "0.9.10"
+arcengine = "0.9.3"
+numpy = "2.2.6"
+julia = "1.12.6"
+gap = "4.16.1"
+CAP = "2026.12-24"
+FinSetsForCAP = "2026.12-05"
