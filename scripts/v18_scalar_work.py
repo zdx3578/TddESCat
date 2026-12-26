@@ -273,7 +273,7 @@ def unprojected_click(reason, experimental):
 
 
 def checked_late_goal_commands(decision, prior, ordinary, extra, verified_goal_bindings, *,
-                               confirmation_history=None, verified_effect_bindings=()):
+                               confirmation_history=None, verified_effect_bindings=(), verified_operational=None):
     """Public goals are bound after scalar ranking. Only admit additional,
     unselected probes after independent source, menu and branch validation."""
     if not extra:
@@ -315,9 +315,17 @@ def checked_late_goal_commands(decision, prior, ordinary, extra, verified_goal_b
         if previous["id"] == 6 and action_key(previous) not in expected:
             group = check_at(last).get("repeat_confirmation") or {}
             pending = group.get("schema_version") == 2 and group["status"] == "pending"
-    if pending or ordinary - expected:
-        expected.add(ranked_repeat_command(decision, prior, confirmation_history))
-    require(natural(count) and count == len(visible) and ordinary == expected,
+    if verified_operational is not None:
+        from scripts.v22_ranking import verified_ranking
+        offered = any(p["source"] == "repeat_confirmation" and p["action"]["id"] == 6
+                      for p in decision["task_arbitration"]["candidates"])
+        repeat = ranked_repeat_command(decision, prior, confirmation_history) if pending or offered else None
+        expected, expected_count = verified_ranking(decision, verified_operational, groups, menu, repeat)
+    else:
+        if pending or ordinary - expected:
+            expected.add(ranked_repeat_command(decision, prior, confirmation_history))
+        expected_count = len(visible)
+    require(natural(count) and count == expected_count and ordinary == expected,
             "Incomplete ordinary scalar ranking before goal binding")
     additions = []
     for candidate in decision["candidates"]:
@@ -346,7 +354,8 @@ def checked_late_goal_commands(decision, prior, ordinary, extra, verified_goal_b
 
 
 def checked_scalar_work(decision, prediction, event, version, *, prior=None, previous_action=None, ledger=False,
-                        verified_goal_bindings=(), confirmation_history=None, verified_effect_bindings=()):
+                        verified_goal_bindings=(), confirmation_history=None, verified_effect_bindings=(),
+                        verified_operational=None):
     supplement = decision.get("scalar_supplement")
     require(("scalar_supplement" in decision) == ledger, "Unversioned or missing supplement outcome")
     if not ledger:
@@ -359,7 +368,8 @@ def checked_scalar_work(decision, prediction, event, version, *, prior=None, pre
     extra = set(candidates) - ordinary - {selected}
     additions = checked_late_goal_commands(decision, prior, ordinary, extra, verified_goal_bindings,
                                            confirmation_history=confirmation_history,
-                                           verified_effect_bindings=verified_effect_bindings)
+                                           verified_effect_bindings=verified_effect_bindings,
+                                           verified_operational=verified_operational)
     require(len(candidates) == len(set(candidates)) and selected in candidates
             and (supplement is not None) == (selected not in ordinary)
             and set(candidates) == ordinary | {selected} | extra, "Missing or spurious scalar candidate")

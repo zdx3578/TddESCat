@@ -14153,12 +14153,14 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
             if closure_session.get("common_action_version", 0) >= 46:
                 process_gain = process_audit.verify(event, prior, response, decision.get("adjacent_effect"),
                                                     check.get("adjacent_effect"), arbitration=arbitration)
+            verified_operational = None
             if closure_session.get("common_action_version", 0) >= 56 and not closure_session["frozen"]:
                 from scripts.v21_queries import continuous
                 operational_audit.blobs[previous[0]["event_id"]] = previous[0]["response_blob"]
                 from scripts.v22_commitment import audit_unsent
                 audit_unsent(public, decision, event, operational_audit.roots)
                 operational_audit.verify(decision, prior, event, response, continuous(event, prior, response), check)
+                verified_operational = decision.get("operational_domain")
             action_effect_tasks.verify(closure_session, decision, check, event, previous, response)
             effect_invention.verify(closure_session, decision, check, event, previous, response,
                                     confirmed_groups=control_groups)
@@ -14373,6 +14375,7 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
                                               verified_goal_bindings=verified_goal_bindings,
                                               verified_effect_bindings=verified_effect_bindings,
                                               confirmation_history=(receipt, decision_at, effect_check_at),
+                                              verified_operational=verified_operational,
                                               prior=prior, previous_action=previous[0]["action"]["id"])
             if scalar_work is not None:
                 if any("meter_activation" in r and (not activation or closure_session.get("frozen", False)

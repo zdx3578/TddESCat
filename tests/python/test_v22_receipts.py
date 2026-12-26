@@ -1,8 +1,9 @@
 from collections import Counter
 from copy import deepcopy
 import unittest
+from unittest.mock import patch
 
-from scripts.v22_receipts import aggregate, prediction, ratios, route_contrast, window_edges
+from scripts.v22_receipts import Receipts, aggregate, prediction, ratios, route_contrast, window_edges
 from scripts.v22_timing import ARBITRATION_PHASES, METRICS, design_cost, distribution, measure
 
 
@@ -77,6 +78,37 @@ class ReceiptTests(unittest.TestCase):
         self.assertEqual(counts["false_empty"], 1)
         self.assertEqual(ratios(counts)["false_alarm"], 1)
         self.assertIsNone(ratios(counts)["recall"])
+
+    def test_multiple_paid_suppliers_keep_one_original_primary(self):
+        action = dict(id=6, x=0, y=0)
+        event = dict(event_id="paid", before_ref="p", command_ref="c", action=action,
+                     dispatch=dict(decision_sha256="decision"))
+        data = dict(game_id="blind", levels_completed=0, win_levels=1, state="NOT_FINISHED", full_reset=False,
+                    frame=[[[0, 0]]], available_actions=[6], action_input=dict(id=6, data={}))
+        offers = [dict(supplier=i, program=1, command=[6, 0, 0], origin=[i, 0], basis=[], admitted=True)
+                  for i in range(2)]
+        program = dict(axes=["command"], version="shared", alternatives=[], atoms=[], pattern=[[0, 0, 0]], deletions=[])
+        claims = [dict(supplier=i, kind="operational", slot=i+1, targets=[[i, 0, 0, 1]], question=str(i),
+                       experiment="contrast", positive=[], negative=[], opponent=None) for i in range(2)]
+        report = dict(offers=offers, events=[], programs=[program])
+        proof = dict(primary=1, claims=claims)
+        menu = dict(command=[6, 0, 0], actions=[dict(id=6, ready=1, offered=1, legal=2, selected=1)])
+        decision = dict(operational_domain=report, action_opportunities=menu, task_arbitration=dict(
+            choice=dict(source="operational")), adjacent_effect=dict(operational=proof))
+        outcomes = [dict(supplier=i, hit=i == 1, changed=i == 1) for i in range(2)]
+        check = dict(adjacent_effect=dict(operational=outcomes))
+        with patch("scripts.v22_receipts.make_pairs", return_value=[]), patch(
+                "scripts.v22_receipts.classify", return_value="terminal"), patch(
+                "scripts.v22_receipts.deletion_evidence", return_value=dict(witnesses=[])) as deletion:
+            ledger = Receipts()
+            ledger(event, decision, check, data, data)
+            self.assertEqual([u["primary"] for u in ledger.uses], [False, True])
+            self.assertEqual(ledger.by_action[6]["object_primary"], 1)
+            self.assertEqual(ledger.by_action[6]["object_paid"], 2)
+            self.assertEqual(deletion.call_count, 1)
+            proof["primary"] = 3
+            with self.assertRaises(ValueError):
+                Receipts()(event, decision, check, data, data)
 
     def test_unknown_source_removal_credit(self):
         arb = dict(source_replay=dict(contrasts=[

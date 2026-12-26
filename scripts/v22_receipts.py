@@ -226,7 +226,11 @@ class Receipts:
                    counts=report.get("counts"), census=report.get("census"), pairs=[p["id"] for p in plans])
         if self.projections is not None:
             row["projection"] = self.projections.check(event, prior, report, data, valid_history)
+        primary = proof.get("primary")
         paid = {c["supplier"] for c in claims}
+        require(len(paid) == len(claims) and
+                (primary is None or any(c["kind"] == "operational" and c["supplier"] == primary for c in claims)),
+                "Repeated supplier or unbound primary")
         row["refused"] = refusal_rows(attempts, paid, cmd, row["decision"])
         self.rows.append(row)
         link_uses(self.open, report, self.step, event_id, self.segment, paid)
@@ -240,7 +244,7 @@ class Receipts:
             hit = results[c["supplier"]]["hit"]
             changed = results[c["supplier"]]["changed"]
             count.update(object_paid=1, object_hits=int(hit is True), object_compared=int(hit is not None),
-                         object_unknown=int(hit is None), object_primary=int(c["supplier"] == proof["primary"]),
+                         object_unknown=int(hit is None), object_primary=int(c["supplier"] == primary),
                          object_changed=int(changed is True), changed_hits=int(changed is True and hit is True),
                          changed_compared=int(changed is True and hit is not None))
             use = dict(step=self.step, event=event_id, segment=self.segment, action=cmd, program=p["version"],
@@ -248,13 +252,13 @@ class Receipts:
                        requirements=p["deletions"], supplier=c["supplier"], origin=offered["origin"],
                        basis=offered["basis"], question=c["question"], goals=targets, experiment=c["experiment"],
                        positive=c["positive"], negative=c["negative"], opponent=c["opponent"],
-                       primary=c["supplier"] == proof["primary"], changed=changed, hit=hit, next_consumption=None)
+                       primary=c["supplier"] == primary, changed=changed, hit=hit, next_consumption=None)
             support = report["events"]
             require(event_id not in support, "post-action evidence entered the learned scope")
             key = digest([p["version"], support])
             if key not in self.deletions:
-                proof = deletion_evidence(p, [self.history[k] for k in support])
-                self.deletions[key] = dict(version=p["version"], support=support, **proof)
+                witnesses = deletion_evidence(p, [self.history[k] for k in support])
+                self.deletions[key] = dict(version=p["version"], support=support, **witnesses)
             use.update(level=prior["levels_completed"], fixed_target=key,
                        pairs=[plan["id"] for plan in plans if c["supplier"] in plan["suppliers"]])
             before = event["before_ref"]
