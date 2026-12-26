@@ -45,6 +45,8 @@ def file_digest(path):
 def verifier_identity():
     return dict(commit=subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip(),
                 dirty=bool(subprocess.check_output(["git", "status", "--porcelain"], cwd=ROOT)),
+                benchmarks={p.name: file_digest(p) for p in sorted((ROOT/"tests/bench").glob("v22_*"))
+                            if p.is_file() and p.suffix in (".py", ".jl")},
                 scripts={f: file_digest(ROOT / "scripts" / f) for f in (
                     "v21_capture_identity.py", "v21_public25.py", "v21_collect.py", "v21_native_report.py",
                     "v14_public_validation.py", "v14_public_windows.py", "v21_action_category.py",

@@ -132,6 +132,7 @@ class Checks:
             (self.bench, "v22_partition_audit", self.gap),
             (self.bench, "v22_response_audit", self.gap, "--fixture", out/"observations.txt"),
             (self.bench, "v22_role_audit", self.gap),
+            (self.bench, "v22_task_cut", out/"cut"),
             (self.jl, "v22_kernel"),
         ])
         if "finite actions checked 4369" not in (out/"gap.log").read_text():
@@ -160,7 +161,7 @@ class Checks:
             if self.results["julia-"+suite]["passed"] < minimum:
                 raise ValueError("Missing original tests in "+suite)
         inventory = json.loads((out/"tests.json").read_bytes())
-        return dict(julia={k: v["passed"] for k, v in self.results.items() if k.startswith("julia-")},
+        return dict(task_cut=file_digest(out/"cut"/"seal.json"), julia={k: v["passed"] for k, v in self.results.items() if k.startswith("julia-")},
                     python=dict(discovered=len(inventory["tests"]), skipped=len(inventory["skipped"]),
                                 required=inventory["required"]), gap=4369)
 
