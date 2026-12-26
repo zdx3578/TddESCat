@@ -250,7 +250,7 @@ def run_diagnostic(root, args, suite, out):
     try:
         actual = (audit_game(public, args.game, measure_costs=result.get("verified") is True)
                   if (public / "events").is_dir() else {"error": "no_confirmed_trace"})
-    except (OSError, KeyError, IndexError, AssertionError, RuntimeError, TypeError, ValueError) as exc:
+    except (ImportError, OSError, KeyError, IndexError, AssertionError, RuntimeError, TypeError, ValueError) as exc:
         actual = {"error": type(exc).__name__, "detail": str(exc)}
     try:
         ending = learning_build_identity(root, runtime, compute_paths=paths)

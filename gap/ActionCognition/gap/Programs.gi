@@ -584,3 +584,52 @@ ACRevisionTrial := function(arms)
     if arms[1][1]=arms[3][1] and arms[2][1]<arms[1][1] then return [2]; fi;
     return [3];
 end;
+
+# The diagonal is independent of the set of measurements. Only abstract
+# port positions enter this code. No evidence, observed target or authority
+# is included in a compiled expression.
+ACScalarPair := function(code)
+    local d,y;
+    d:=QuoInt(RootInt(8*code+1,2)-1,2);
+    y:=code-QuoInt(d*(d+1),2);
+    return [d-y,y];
+end;
+
+ACScalarArity := function(code)
+    local tag,payload,children;
+    if code=0 then return 1; fi;
+    tag:=(code-1) mod 8;
+    if tag=0 then return 0; fi;
+    payload:=QuoInt(code-1,8);
+    if tag<=2 then return ACScalarArity(payload); fi;
+    children:=ACScalarPair(payload);
+    return ACScalarArity(children[1])+ACScalarArity(children[2]);
+end;
+
+ACIntegerExpressions := function(units)
+    local result,u,pair,mask,arity,ports,next;
+    if ForAny(units,u->u<0) or Length(Set(units))<>Length(units) then
+        Error("invalid integer syntax batch");
+    fi;
+    result:=[];
+    for u in units do
+        pair:=ACScalarPair(u);
+        Append(result,pair);
+        mask:=pair[2]; ports:=[];
+        if mask>0 then
+            arity:=ACScalarArity(pair[1]);
+            while mask>0 and Length(ports)<arity do
+                next:=ACScalarPair(mask-1);
+                Add(ports,next[2]);
+                mask:=next[1];
+            od;
+        fi;
+        if mask>0 then
+            Add(result,-1);
+        else
+            while not IsEmpty(ports) and Last(ports)=0 do Remove(ports); od;
+            Add(result,Length(ports)); Append(result,ports);
+        fi;
+    od;
+    return result;
+end;

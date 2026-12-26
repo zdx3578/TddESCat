@@ -50,8 +50,20 @@ def mutate(suite):
         row[path[-1]] = value
         return case
 
+    # Preserve the proof body, but place the second draft before the
+    # first adoption. Its parent did not exist at the stated cutoff.
+    case = deepcopy(suite)
+    case["records"]["w3"]["source_sequence"] = case["receipts"][1]["event"]["sequence"] - 1
+    yield case
     for n in (2, 4):
         prefix = ["generator", "transfer"]
+        proof = suite["records"][f"w{n}"]
+        trial = proof["discovery"]["generator"]["transfer"]
+        for own_output in (f"w{n}", suite["receipts"][n-1]["event"]["event_id"]):
+            yield change(n, prefix+["target", "reads"], trial["target"]["reads"] + [own_output])
+        case = deepcopy(suite)
+        case["records"][f"w{n}"]["source_sequence"] = trial["claim"]["sequence"]
+        yield case
         for k in ("sources", "groups", "reads"):
             yield change(n, prefix+["target", k], [])
         for i in range(3):

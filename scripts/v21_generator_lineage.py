@@ -13,10 +13,34 @@ def original():
     return dict(generator=dict(body=body, definition=digest(body)), claims=[], reads=[], groups=[])
 
 
+def publication_order(current, ledger, claim, offer, proof, ref, event, sequence, uid, definition):
+    """Only an earlier output can justify a later revision. Reconstruct using full source names."""
+    parent = current["generator"]["definition"]
+    previous = ledger["adopt/" + current["claims"][-1]]["sequence"] if current["claims"] else 0
+    draft, issue, trial = offer["source_sequence"], claim["sequence"], proof["source_sequence"]
+    proposal = offer["discovery"]["generator"]["proposal"]
+    witness = proof["discovery"]["generator"]
+    transfer = witness["transfer"]
+    protected = {uid, claim["record"], ref, claim["claimed"], event}
+    return (all(type(t) is int for t in (previous, draft, issue, trial, sequence))
+            and 0 <= previous <= draft and 0 < draft < issue < trial < sequence
+            and uid == claim["id"] == proposal["id"] == transfer["claim"]["id"]
+            and canonical(claim) == canonical(transfer["claim"])
+            and proposal["parent"] == parent == witness["parent"]
+            and definition == proposal["child"]["definition"] != parent
+            and len(protected) == 5 and protected.isdisjoint(claim["reads"])
+            and {ref, event}.isdisjoint(transfer["target"]["reads"]))
+
+
 def active_lineage(ledger, invalid, load):
     current = original()
-    commits = sorted((v for k, v in ledger.items() if k.startswith("adopt/")),
-                     key=lambda r: (r["sequence"], r["id"]))
+    commits = []
+    for key, row in ledger.items():
+        if key.startswith("adopt/"):
+            require(key == "adopt/" + row["id"] and type(row["sequence"]) is int,
+                    "Generator adoption key or receipt changed")
+            commits.append(row)
+    commits.sort(key=lambda r: (r["sequence"], r["id"]))
     for row in commits:
         if (row["status"] != "adopted" or not invalid.isdisjoint(row["reads"])
                 or row["ancestors"] != current["claims"] or row["parent"] != current["generator"]["definition"]):
@@ -24,8 +48,11 @@ def active_lineage(ledger, invalid, load):
         claim = ledger["claim/" + row["id"]]
         if claim["status"] != "comparison" or not invalid.isdisjoint(claim["reads"]):
             continue
-        child = load(claim["record"])["discovery"]["generator"]["proposal"]["child"]
-        require(row["definition"] == child["definition"], "Parent changed its committed program")
+        source, proof = load(claim["record"]), load(row["record"])
+        require(publication_order(current, ledger, claim, source, proof, row["record"], row["claimed"],
+                                  row["sequence"], row["id"], row["definition"]),
+                "Generator adoption depends on an uncommitted output")
+        child = source["discovery"]["generator"]["proposal"]["child"]
         current = dict(generator=child, claims=current["claims"]+[row["id"]], reads=row["reads"], groups=row["groups"])
     return current
 

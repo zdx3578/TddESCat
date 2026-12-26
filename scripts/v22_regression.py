@@ -40,7 +40,7 @@ required=("test_v21_projection.","test_v21_control_sufficiency.","test_v21_quoti
           "test_v21_quotient_control.","test_v22_kernel.","test_v22_operational.",
           "test_v22_current_probes.", "test_v22_capabilities.", "test_v22_reader_runtime.", "test_v22_object_history.",
           "test_v22_transfer.", "test_v22_notebook.", "test_v22_transfer_runtime.","test_v22_transfer_seal.","test_v22_transfer_kernel.","test_v22_transfer_sequences.",
-          "test_v22_acceptance.","test_v22_receipts.","test_v22_authority.","test_v22_constructions.","test_v22_scope.")
+          "test_v22_acceptance.","test_v22_receipts.","test_v22_circuit_audit.","test_v22_authority.","test_v22_constructions.","test_v22_scope.")
 groups={g:[s for s in names if s.startswith(g)] for g in required}
 Path(sys.argv[1]).write_text(json.dumps(dict(tests=names,skipped=skipped,required=groups),indent=2))
 sys.exit(not result.wasSuccessful() or any(not rows or set(rows)&skipped.keys() for rows in groups.values()))
@@ -148,9 +148,13 @@ class Checks:
         if "test_design_batch." not in compute or "skipped" in compute or not compute.rstrip().endswith("OK"):
             raise ValueError("Incomplete circuit worker tests")
         direct = (out/"gap.log").read_text().splitlines()
-        if "finite actions checked 4369" not in direct or "generated gain definitions checked 21388" not in direct:
+        if not {"finite actions checked 4369", "finite startup requirements checked 14",
+                "generated gain definitions checked 21388"}.issubset(direct):
             raise ValueError("Missing direct finite-action or generator checks")
         suites = [
+            ("v21_response_clocks",), ("v21_stroke_clocks",), ("v21_role_interfaces",),
+            ("v18_partition_rewrite",), ("v21_role_vectors",), ("v21_role_functions",),
+            ("v21_goal_probability",), ("v22_literal_batch",),
             ("v22_lineage",), ("v22_history_paths",), ("v22_history_feedback",), ("v19_history",), ("v19_conditional_history",),
             ("v22_role_review",), ("v22_role_service",),
             ("v22_information_orders",), ("v22_information_routes", out/"information.json"),
@@ -160,6 +164,7 @@ class Checks:
             ("v21_control_service",), ("v21_slot_routes",), ("v21_native_control",), ("v22_grounded",),
             ("v22_confirmation",), ("v22_payments",), ("v22_policy",), ("v22_relation_numeric_inputs",),
             ("v22_guard_offsets",), ("v22_grounding",), ("v22_concepts",),
+            ("v22_joint_search",), ("v22_join_support",), ("v22_integer_expressions",),
             ("v21_native_goal_fibers",), ("v21_capability_selection",), ("v13_exact",),
             ("v21_repeated_coverage",), ("v21_scoped_claims",), ("v21_membership_learning",),
             ("v21_recovery_protocol",), ("v21_member_checkpoint",), ("v22_response_sources",),

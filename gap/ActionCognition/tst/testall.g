@@ -39,5 +39,12 @@ ACTestFinite := function()
     Print("finite actions checked ",total,"\n");
 end;
 ACTestFinite();
+ACRequireFiniteOperations(CanCompute);
+for unavailable in ACFiniteRequirements do
+    if ACMissingFiniteOperations(function(cat,op)
+        return op<>unavailable and CanCompute(cat,op);
+    end)<>[unavailable] then Error("missing operation escaped startup check"); fi;
+od;
+Print("finite startup requirements checked ",Length(ACFiniteRequirements),"\n");
 ReadPackage("ActionCognition","tst/generators.g");
 QUIT_GAP(0);

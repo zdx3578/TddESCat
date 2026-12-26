@@ -52,16 +52,36 @@ class LineageTests(unittest.TestCase):
     def test_withdrawal_skips_entire_descendant_chain(self):
         root = original()["generator"]["definition"]
         programs = ["copy", "inclusion"]
-        def load(ref):
-            return dict(discovery=dict(generator=dict(proposal=dict(child=dict(definition=ref)))))
-        ledger = {}
+        records, ledger = {}, {}
+        load = records.__getitem__
         for i, uid in enumerate(programs):
-            ledger["claim/"+uid] = dict(status="comparison", record=uid, reads=[uid])
+            n = 4*i+1
+            offer, proof = "offer/" + uid, "proof/" + uid
+            parent = root if not i else programs[0]
+            proposal = dict(id=uid, parent=parent, child=dict(definition=uid))
+            claim = dict(id=uid, status="comparison", record=offer, reads=["root/" + uid],
+                         claimed="claim-event/" + uid, sequence=n+1)
+            transfer = dict(claim=claim, target=dict(reads=["later/" + uid]))
+            records[offer] = dict(source_sequence=n, discovery=dict(generator=dict(proposal=proposal)))
+            records[proof] = dict(source_sequence=n+2, discovery=dict(generator=dict(parent=parent, transfer=transfer)))
+            ledger["claim/"+uid] = claim
             ledger["adopt/"+uid] = dict(status="adopted", id=uid, definition=uid, ancestors=programs[:i],
-                                         parent=root if not i else programs[0], reads=[uid], groups=[], sequence=i+6)
+                                         parent=parent, reads=[uid], groups=[], sequence=n+3, record=proof,
+                                         claimed="adoption-event/" + uid)
         self.assertEqual(active_lineage(ledger, set(), load)["claims"], programs)
         self.assertEqual(active_lineage(ledger, {"copy"}, load), original())
         self.assertEqual(active_lineage(ledger, {"inclusion"}, load)["claims"], ["copy"])
-        ledger["adopt/copy"]["definition"] = "forged"
-        with self.assertRaises(ValueError):
-            active_lineage(ledger, set(), load)
+        for change in (
+                lambda d, r: d["adopt/copy"].update(definition="forged"),
+                lambda d, r: d["adopt/copy"].update(sequence=True),
+                lambda d, r: d["adopt/copy"].update(claimed=d["claim/copy"]["claimed"]),
+                lambda d, r: d["claim/copy"]["reads"].append("proof/copy"),
+                lambda d, r: r["proof/copy"]["discovery"]["generator"]["transfer"]["target"]["reads"]
+                .append("adoption-event/copy"),
+                lambda d, r: r["proof/copy"].update(source_sequence=d["claim/copy"]["sequence"]),
+                lambda d, r: r["offer/inclusion"].update(source_sequence=d["adopt/copy"]["sequence"]-1),
+                lambda d, r: d.update({"adopt/forged": d.pop("adopt/copy")})):
+            d, r = deepcopy((ledger, records))
+            change(d, r)
+            with self.assertRaises(ValueError):
+                active_lineage(d, set(), r.__getitem__)

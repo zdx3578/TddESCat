@@ -81,7 +81,7 @@ function select_transfer(load,ledger,active,groups,invalid,game,observed)
             isdisjoint(blocked,target.groups) && isdisjoint([target.id;target.owner;target.reads;target.groups],invalid) ||
                 continue
             transfer_applicable(t.rows,active.generator,p.child) || continue
-            return (;claim,p,t,blocked)
+            return (;claim,p,t,blocked,proposed=record)
         end
     end
     return nothing
@@ -143,6 +143,36 @@ function adopted_dependency(active,claim,transfer,ref)
         t["reads"],t["groups"])
 end
 
+# Re-evaluate the same publication rule before installing a child and
+# after restoring it. Keep only reads that intersect a protected output.
+function lineage_permission(ledger,active,claim,proposed,proof,ref,claimed,sequence,id,definition)
+    prior=isempty(active.claims) ? 0 : parse_json(ledger["adopt/"*last(active.claims)])["sequence"]
+    clock=(prior,proposed["source_sequence"],claim["sequence"],proof["source_sequence"],sequence)
+    all(t->strict_integer(t) && t>=0,clock) || return false
+    candidate=proposed["discovery"]["generator"]["proposal"]
+    witness=proof["discovery"]["generator"]
+    trial=witness["transfer"]
+    tokens=(claim["id"],claim["record"],ref,claim["claimed"],claimed)
+    earlier=claim["reads"]
+    target=trial["target"]["reads"]
+    versions=(active.generator.definition,candidate["parent"],witness["parent"],
+        candidate["child"]["definition"],definition)
+    ids=(candidate["id"],trial["claim"]["id"],id)
+    if !goal_authority_active()
+        return 0<clock[2]<clock[3]<clock[4]<clock[5] && prior<=clock[2] &&
+            versions[1]==versions[2]==versions[3] && versions[4]==versions[5]!=versions[1] &&
+            allunique(tokens) && all(==(claim["id"]),ids) && isdisjoint(tokens,earlier) &&
+            ref ∉ target && claimed ∉ target
+    end
+    names=Dict{String,Int}()
+    slot(s)=get!(names,s,length(names)+1)
+    mask(reads)=sum(1<<(i-1) for (i,t) in pairs(tokens) if t in reads;init=0)
+    rows=(clock,map(slot,versions),map(slot,tokens),(map(slot,ids)...,mask(earlier),mask(target)))
+    result=authority_request(31,rows).reply
+    length(result)==2 && result[1]==31 && result[2] in 0:1 || error("Invalid lineage permission")
+    return result[2]==1
+end
+
 function activate_transfer!(next,results,load,ledger,record,ref,event,groups,invalid,active)
     c=record["discovery"]["generator"]
     t=c["transfer"]
@@ -155,7 +185,10 @@ function activate_transfer!(next,results,load,ledger,record,ref,event,groups,inv
     selected=select_transfer(load,ledger,active,groups,invalid,record["game"],record["interventions"])
     isnothing(selected) && return
     claim=selected.claim
-    claim["id"]==id && claim["sequence"]<record["source_sequence"]<event["sequence"] || return
+    lineage_permission(ledger,active,claim,selected.proposed,record,ref,event["event_id"],
+        event["sequence"],id,selected.p.child.definition) || return
+    proposal=selected.proposed["discovery"]["generator"]["proposal"]
+    claim["reads"]==union(proposal_reads(proposal),active.reads) || return
     reads=adopted_dependency(active,claim,t,ref)
     isdisjoint(reads,invalid) || return
     transfer_evidence(measure_transfer(active,selected))==transfer_evidence(t) || return
@@ -169,7 +202,12 @@ end
 
 function active_lineage(load,ledger,groups,invalid,game)
     current=original_lineage()
-    adopted=[parse_json(v) for (k,v) in ledger if startswith(k,"adopt/")]
+    adopted=Dict{String,Any}[]
+    for (key,v) in ledger
+        startswith(key,"adopt/") || continue
+        a=parse_json(v)
+        key=="adopt/"*a["id"] && strict_integer(a["sequence"]) && push!(adopted,a)
+    end
     for a in sort!(adopted;by=r->(r["sequence"],r["id"]))
         a["status"]=="adopted" && isdisjoint(a["reads"],invalid) &&
             a["ancestors"]==current.claims && a["parent"]==current.generator.definition || continue
@@ -177,15 +215,16 @@ function active_lineage(load,ledger,groups,invalid,game)
         claim=parse_json(ledger["claim/"*a["id"]])
         claim["status"]=="comparison" && isdisjoint(claim["reads"],invalid) || continue
         proposed=load(claim["record"])
-        claim["id"]==a["id"] && claim["window"]==proposed["id"] &&
-            proposed["source_sequence"]<claim["sequence"] && claim["record"]!=a["record"] || continue
+        claim["id"]==a["id"] && claim["window"]==proposed["id"] || continue
         proof=load(a["record"])
         proof["phase"]=="settled" && !proof["frozen"] && isempty(proof["cognition"]["open"]) &&
-            proof["game"]==game && claim["sequence"]<proof["source_sequence"]<a["sequence"] || continue
+            proof["game"]==game || continue
         c=proof["discovery"]["generator"]
         t=c["transfer"]
         t["status"]=="fewer_rows" && same_lineage(c,current) && t["claim"]==claim &&
             c["parent"]==current.generator.definition || continue
+        lineage_permission(ledger,current,claim,proposed,proof,a["record"],a["claimed"],
+            a["sequence"],a["id"],a["definition"]) || continue
         # Rebuild this claim alone. Later proposals are not witnesses for
         # an earlier adoption. The target must still be independently present.
         eligible=Dict("claim/"*a["id"]=>ledger["claim/"*a["id"]])

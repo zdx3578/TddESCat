@@ -133,6 +133,14 @@ function advance_relation_product!(run,evaluation,node,f)
             i=f.build
             push!(get!(Vector{Int},f.right_index,key(first(f.inputs[2][i]),2)),i)
             f.build+=1
+            if f.build>length(f.inputs[2])
+                worker=NativeActionCategory.CHANNEL[]
+                if isnothing(worker)
+                    isnothing(LIVE_AUTHORITY[]) || error("Missing native join support")
+                else
+                    restrict_join_support!(worker,f,key)
+                end
+            end
             return
         end
         lrow,lref=f.inputs[1][f.left]
@@ -361,3 +369,36 @@ function relation_execution_position(run)
 end
 
 include("RelationRequests.jl")
+
+function restrict_join_support!(worker,frontier,key)
+    left=Tuple[]
+    ids=Dict{Tuple,Int}()
+    for (row,_) in frontier.inputs[1]
+        k=key(row,1)
+        if !haskey(ids,k)
+            push!(left,k)
+            ids[k]=length(left)
+        end
+    end
+    right=collect(keys(frontier.right_index))
+    isempty(left) || isempty(right) || begin
+        # Send one label per distinct right key. Left keys are numbered
+        # by first occurrence, independent of the original row identity.
+        input=IOBuffer()
+        println(input,"57 ",length(left))
+        println(input,length(right))
+        println(input,join((get(ids,k,length(left)+i) for (i,k) in pairs(right)),' '))
+        raw=NativeActionCategory.exchange(worker,input,"join_support")
+        width=length(raw)÷2
+        length(raw)==2width && width<=min(length(left),length(right)) ||
+            error("Invalid pullback projections")
+        selected=Dict{Tuple,Vector{Int}}()
+        for i in 1:width
+            l=left[raw[i]]
+            r=right[raw[width+i]]
+            isequal(l,r) && !haskey(selected,l) || error("Wrong join correspondence")
+            selected[l]=frontier.right_index[r]
+        end
+        frontier.right_index=selected
+    end
+end

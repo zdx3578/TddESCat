@@ -11,6 +11,7 @@ import re
 import statistics
 import struct
 import subprocess
+import sys
 import tempfile
 import tomllib
 
@@ -21,6 +22,11 @@ from tddesc_tools.run import julia_command, julia_environment, runtime_paths
 from tddesc_tools.stitch import frozen_search_job, verified_search_exit
 
 ROOT = Path(__file__).resolve().parents[2]
+# The diagnostic and window verifiers run independently of the compute
+# daemon. Resolve the same checkout without eagerly loading PyTorch.
+_COMPUTE_SOURCE = str(ROOT / "python/compute/src")
+if _COMPUTE_SOURCE not in sys.path:
+    sys.path.insert(0, _COMPUTE_SOURCE)
 IDS = ("P28", "P29", "P30", "P31", "P35", "P41", "I08", "I09", "I10", "I13", "I16",
        "learned_probabilistic_state", "public_circuit_choice", "public_history_choice", "stitch_growth")
 
@@ -3622,7 +3628,8 @@ def design_information(design, blob, cache, *, ledger=None):
         key=(stored["artifact"],stored["posterior"],tuple(evidence),tuple(targets),tuple(design["random"]))
         if key not in cache:
             cache[key]=enumerated(value["artifact"],post,evidence,targets,design["random"])
-        probability,part,_,_,_=cache[key]
+        probability,part,_,_,_,projection=cache[key]
+        insist(projection is None,"Projected posterior reused in an unprojected comparison")
         weights.append(member["weight"])
         rows.append(probability)
         parameter.append(part)

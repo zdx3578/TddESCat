@@ -1,6 +1,6 @@
 # One sealed worker for the entire learner. Only integers and a closed set of
 # reply tags cross the wire. Keep the lock through validation and accounting.
-const ACTION_OPERATIONS=("matches","cover","binding","visible","preimage","projection","factor","finite","minima","partitions","incidence","rebuild","offsets","inverse","rebind","restrict","trial_order","obligations","synthesize","interpret","derive","consume","retire","constructions","squares","glue","scope_train","scope_apply","leaders","service_plan","service_order","service_front","deadline","round","duties","comparison","preserve_scope","preserve","tied_probes","transfer","gain_program","modify_generator","authority","gain_select","reader_policy","information_orders","role_review","history_paths","history_feedback","projection_review","role_witnesses","revision_roots","revision_trial","concepts","rational_rank")
+const ACTION_OPERATIONS=("matches","cover","binding","visible","preimage","projection","factor","finite","minima","partitions","incidence","rebuild","offsets","inverse","rebind","restrict","trial_order","obligations","synthesize","interpret","derive","consume","retire","constructions","squares","glue","scope_train","scope_apply","leaders","service_plan","service_order","service_front","deadline","round","duties","comparison","preserve_scope","preserve","tied_probes","transfer","gain_program","modify_generator","authority","gain_select","reader_policy","information_orders","role_review","history_paths","history_feedback","projection_review","role_witnesses","revision_roots","revision_trial","concepts","rational_rank","joint_search","join_support","integer_expressions")
 const ACTION_PROTOCOL=22
 const ACTION_PACKAGE=normpath(joinpath(@__DIR__,"../../../gap/ActionCognition"))
 const ACTION_PROGRAM=joinpath(ACTION_PACKAGE,"bin","serve.g")
@@ -19,6 +19,8 @@ mutable struct ActionKernel
     cache_hits::Int
     failures::Int
     search_windows::Dict{Tuple{UInt,Symbol},NamedTuple}
+    # Completed protocol exchanges, without any bindings or model identity.
+    traffic::Vector{NTuple{4,Int}}
     guard::ReentrantLock
 end
 
@@ -36,6 +38,7 @@ function action_exchange(w::ActionKernel,request,tag,::Type{T}=Int) where T<:Int
         !isnothing(operation) && startswith(String(copy(@view payload[1:min(end,16)])),"$operation ") ||
             error("Undeclared native operation $tag")
         w.sequence+=1
+        started=time_ns()
         frame=IOBuffer()
         write(frame,"$ACTION_PROTOCOL $(w.session) $(w.sequence) ",payload)
         bytes=take!(frame)
@@ -45,7 +48,18 @@ function action_exchange(w::ActionKernel,request,tag,::Type{T}=Int) where T<:Int
         line=readline(w.process;keep=true)
         endswith(line,'\n') || error("Truncated native action reply")
         w.received+=sizeof(line)
-        action_reply(split(line),tag,w.session,w.sequence,T)
+        answer=action_reply(split(line),tag,w.session,w.sequence,T)
+        requests,sent,received,elapsed=w.traffic[operation]
+        w.traffic[operation]=(requests+1,sent+length(bytes),received+sizeof(line),
+                              elapsed+Int(time_ns()-started))
+        answer
+    end
+end
+
+function operation_traffic(w::ActionKernel)
+    lock(w.guard) do
+        [(;operation=ACTION_OPERATIONS[i],requests=row[1],sent=row[2],received=row[3],wall_ns=row[4])
+         for (i,row) in enumerate(w.traffic) if row[1]>0]
     end
 end
 
@@ -60,7 +74,8 @@ function with_action_kernel(f,gap,roots,versions)
         ready=split(readline(process))
         expected=["ready",string(ACTION_PROTOCOL),string(session),"0",versions...,join(ACTION_OPERATIONS,',')]
         ready==expected || error("Native CAP identity mismatch: expected $expected, loaded $ready")
-        kernel=ActionKernel(process,copy(versions),session,0,0,0,Dict(),0,0,0,0,Dict(),ReentrantLock())
+        kernel=ActionKernel(process,copy(versions),session,0,0,0,Dict(),0,0,0,0,Dict(),
+                            fill((0,0,0,0),length(ACTION_OPERATIONS)),ReentrantLock())
         result=f(kernel)
         lock(kernel.guard) do
             write(process,"$ACTION_PROTOCOL $session $(kernel.sequence+1) 0 0\n")
@@ -74,6 +89,10 @@ function with_action_kernel(f,gap,roots,versions)
             isempty(read(process,String)) || error("Duplicate native reply")
             wait(process)
             success(process) || error("Native action session failed")
+            for row in operation_traffic(kernel)
+                println(stderr,"action_cap_work session=",session," operation=",row.operation,
+                        " requests=",row.requests," sent=",row.sent," received=",row.received," wall_ns=",row.wall_ns)
+            end
             println(stderr,"action_cap session=",session," requests=",kernel.sequence,
                 " sent=",kernel.sent," received=",kernel.received," quotient_blocks=",blocks,
                 " native_quotients=",shapes," factors=",kernel.native_calls," hits=",kernel.cache_hits)

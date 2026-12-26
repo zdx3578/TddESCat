@@ -8,7 +8,7 @@ from scripts.v18_numeric_dispatch import DispatchGraph
 from scripts.v20_target_audit import require
 from scripts.v21_cover_readers import publish_reader, verify_reader
 from scripts.v21_cover_revisions import checked_proposal
-from scripts.v21_generator_lineage import active_lineage, original, successor, unique, verify_transfer
+from scripts.v21_generator_lineage import active_lineage, original, publication_order, successor, unique, verify_transfer
 from scripts.v21_modifier_publication import account_execution, publish_modifier, verify_record
 from tests.bench.v14_computation_process import canonical, digest
 
@@ -87,10 +87,12 @@ def check_transition(before, after, ticket, source, event, sequence, invalid, lo
                 and certificate["active"]["claims"] == current["claims"]):
             claim = transfer["claim"]
             key = "adopt/" + claim["id"]
-            proposal = load(claim["record"])["discovery"]["generator"]["proposal"]
+            offer = load(claim["record"])
+            proposal = offer["discovery"]["generator"]["proposal"]
             child = successor(current, claim, proposal, ref, transfer)
-            if (key not in expected and claim["sequence"] < record["source_sequence"]
-                    and invalid.isdisjoint(child["reads"])):
+            if (key not in expected and invalid.isdisjoint(child["reads"])
+                    and publication_order(current, previous, claim, offer, record, ref, event, sequence,
+                                          claim["id"], child["generator"]["definition"])):
                 verify_transfer(record, current, previous, groups, invalid, load)
                 receipt = dict(id=claim["id"], record=ref, status="adopted")
                 expected[key] = dict(receipt, reads=child["reads"], groups=child["groups"],

@@ -70,6 +70,10 @@ end
 # Each field owns a fresh, typed collection for this prefix.
 Ledger()=Ledger(ntuple(i->fieldtype(Ledger,i)(),Val(fieldcount(Ledger)))...)
 
+# Syntax is shared for one kernel lifetime. Neither slot names nor answers
+# are cached, so a later observation can bind a previously unknown port.
+const ScalarTemplate=Tuple{BigInt,BigInt,Union{Nothing,Vector{BigInt}}}
+
 mutable struct Worker
     kernel::AdjacentEffects.ActionKernel
     identity::Dict{String,Any}
@@ -77,6 +81,7 @@ mutable struct Worker
     ledger::Ledger
     counts::Vector{Int}
     elapsed_ns::UInt64
+    scalar_templates::Dict{BigInt,ScalarTemplate}
 end
 
 include("NativeSections.jl")
@@ -105,7 +110,7 @@ function with_backend(f,expected;frozen=false,path=backend_file())
     end
     started=time_ns()
     return AdjacentEffects.with_action_kernel(gap,roots,identity["versions"]) do kernel
-        w=Worker(kernel,identity,kernel.versions,Ledger(),zeros(Int,8),0)
+        w=Worker(kernel,identity,kernel.versions,Ledger(),zeros(Int,8),0,Dict())
         startup=time_ns()-started
         result=Base.ScopedValues.with(f,CHANNEL=>w,AdjacentEffects.ACTIVE_QUOTIENT=>kernel)
         println(stderr,"action_cap versions=",join(w.versions,',')," covers=",w.counts[1],

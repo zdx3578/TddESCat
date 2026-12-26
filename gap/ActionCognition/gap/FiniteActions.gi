@@ -418,3 +418,60 @@ ACExtraConstructions := function(state,compiled)
     fi;
     return ValueGlobal("ACPrepareConstructions")(state,names,compiled);
 end;
+
+# Compute a pullback of two key inclusions through the characteristic
+# map of the right support. At most one pair per left key. Concrete
+# preimages (including repeated keys) stay in the resumable row cursor.
+ACJoinSupport := function(n,right)
+    local carrier,images,r,k,label,query,truth,keep,locations,p,q;
+    if n<1 or IsEmpty(right) or Length(Set(right))<>Length(right) or
+       Minimum(right)<1 or Maximum(right)>n+Length(right) then Error("invalid join support"); fi;
+    carrier:=FinSet1(n+Length(right));
+    images:=List([1..n+Length(right)],i->1);
+    locations:=[];
+    for k in [1..Length(right)] do
+        images[right[k]]:=2; locations[right[k]]:=k;
+    od;
+    label:=MapOfFinSets(carrier,images,FinSet1(2));
+    query:=MapOfFinSets(FinSet1(n),[1..n],carrier);
+    r:=MapOfFinSets(FinSet1(Length(right)),right,carrier);
+    truth:=MapOfFinSets(FinSet1(1),[2],FinSet1(2));
+    keep:=[PreCompose(query,label),truth];
+    p:=ProjectionInFactorOfFiberProduct(keep,1);
+    q:=MapOfFinSets(Source(p),locations{AsList(p)},Source(r));
+    if PreCompose(p,query)<>PreCompose(q,r) then Error("invalid join pullback"); fi;
+    return Concatenation(AsList(p),AsList(q));
+end;
+
+# Resolve the operations on the actual category after CAP finalized its
+# derivations. Version and effect checks remain separate from availability.
+ACFiniteRequirements := Immutable([
+    "PreCompose",
+    "CoastrictionToImage",
+    "EmbeddingOfEqualizer",
+    "ImageEmbedding",
+    "ProjectionInFactorOfFiberProduct",
+    "ProjectionOntoCoequalizer",
+    "UniversalMorphismIntoDirectProduct",
+    "ClassifyingMorphismOfSubobject",
+    "EmbeddingOfIntersectionSubobject",
+    "EmbeddingOfUnionSubobject",
+    "IsIsomorphism",
+    "Lift",
+    "Colift",
+    "IsColiftable"
+]);
+
+ACMissingFiniteOperations := function(available)
+    local category;
+    category:=CapCategory(FinSet1(1));
+    return Filtered(ACFiniteRequirements,op->not available(category,op));
+end;
+
+ACRequireFiniteOperations := function(available)
+    local missing;
+    missing:=ACMissingFiniteOperations(available);
+    if not IsEmpty(missing) then
+        Error("missing required finite operations: ",JoinStringsWithSeparator(missing,","));
+    fi;
+end;

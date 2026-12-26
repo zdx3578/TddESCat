@@ -554,6 +554,30 @@ class Authority(unittest.TestCase):
         for row in ([0, 0, 0], [2, -1, 0], [2, 3, 0], [2, 1, 2]):
             self.assertEqual(self.ask(30, row)[0], 0)
 
+    def test_generator_dependencies_cannot_consume_their_own_result(self):
+        versions = [1, 1, 1, 2, 2]
+        tokens = [10, 11, 12, 13, 14]
+        publication = [10, 10, 10, 0, 0]
+
+        def permit(clock, defs=versions, names=tokens, reads=publication):
+            return self.ask(31, clock, defs, names, reads)
+
+        for times in product(range(1, 5), repeat=4):
+            a, b, c, d = times
+            self.assertEqual(permit([0, *times]), [31, int(a < b < c < d)])
+        clock = [5, 5, 6, 8, 9]
+        self.assertEqual(permit([6, *clock[1:]]), [31, 0])
+        for i in range(5):
+            self.assertEqual(permit(clock, defs=changed(versions, i, 3)), [31, 0])
+            self.assertEqual(permit(clock, names=changed(tokens, i, tokens[(i+1) % 5])), [31, 0])
+        self.assertEqual(permit(clock, defs=[1]*5), [31, 0])
+        for before, trial in product(range(32), repeat=2):
+            allowed = before == 0 and not trial & (4 | 16)
+            self.assertEqual(permit(clock, reads=[10, 10, 10, before, trial]), [31, int(allowed)])
+        for invalid in (changed(publication, 3, -1), changed(publication, 4, 32)):
+            self.assertEqual(permit(clock, reads=invalid)[0], 0)
+        self.assertEqual(self.ask(31, clock)[0], 0)
+
     def test_early_withdrawals(self):
         stale = [3, 11, 8, 9, 0]
         good = [3, 11, 9, 9, 9]
