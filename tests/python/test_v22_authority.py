@@ -112,6 +112,77 @@ class Authority(unittest.TestCase):
                      [[0, 2], [1, -1], [1, 2]], [[0, 2], [1, -1], [2, 0]]):
             self.assertEqual(self.ask(11, *rows)[0], 0)
 
+    def test_registration_uses_only_fresh_evidence(self):
+        # Reconstruct whole owner records. Dropping one obligation, merely
+        # changing its audience, or replaying a tombstone cannot reopen it.
+        old = ("q", "door", {"r"}, {"p"})
+
+        def relation(before, now, closed):
+            if before == now:
+                return 0
+            return 2 if closed and now - before else 1
+
+        for closed, origin, watch, reads, proofs in product(
+                (0, 1), ("q", "r"), ("door", "lamp"), ({"r"}, set(), {"r", "s"}), ({"p"}, set(), {"t"})):
+            new = (origin, watch, reads, proofs)
+            inputs = [2, closed, int(origin == old[0]), int(watch == old[1]),
+                      relation(old[2], reads, closed), relation(old[3], proofs, closed)]
+            for hit, alternatives, intact in ((0, 0, 0), (1, 0, 0), (0, 1, 0), (1, 1, 0), (0, 1, 1)):
+                if old == new:
+                    decision = 0
+                elif alternatives and (hit or not intact):
+                    decision = -1
+                elif hit or closed and reads <= old[2] and proofs <= old[3]:
+                    decision = 2
+                else:
+                    decision = 1
+                self.assertEqual(self.ask(12, inputs+[hit, alternatives, intact]), [12, decision, 0])
+
+        for closed, hit in product(range(2), repeat=2):
+            self.assertEqual(self.ask(12, [1, closed, 0, 0, 0, 0, hit, 0, 0]), [12, 2 if closed or hit else 1, 0])
+        # Flat legacy proof vectors may need a posting. Missing declared
+        # reads and damaged alternatives must never be silently repaired.
+        for posting, flat in product(range(2), repeat=2):
+            self.assertEqual(self.ask(12, [3, posting, flat, 0, 0, 0, 0, 0, 0]), [12, 1+posting, flat])
+        for posting, *faults in product(range(2), repeat=6):
+            self.assertEqual(self.ask(12, [3, posting, 0, 1, *faults]),
+                             [12, 2 if posting or any(faults) else 1, 0])
+        row = [1, 0, 0, 0, 0, 0, 0, 0, 0]
+        self.assertEqual(self.ask(12, row, row)[0], 0)
+        for i, value in enumerate((4, -1, 1, 1, 2, 2, -1, 2, 1)):
+            self.assertEqual(self.ask(12, changed(row, i, value))[0], 0)
+        for invalid in ([2, 0, 1, 1, 2, 0, 0, 0, 0], [3, 0, 1, 1, 0, 0, 0, 0, 0], [3, 0, 1, 0, 0, 0, 0, 1, 0]):
+            self.assertEqual(self.ask(12, invalid)[0], 0)
+
+    def test_control_changes_and_recovery(self):
+        # Build an independent ledger of accepted grants, refusals and
+        # withdrawals. The receipt identity is preserved across every replay.
+        for live, support, outside, paths, invalid in product(range(2), range(-1, 2), range(2), (0, 1, 3), range(2)):
+            row = [live, support, outside, paths, invalid, HUGE, HUGE, 31, 31, 0, 0, 0, 0]
+            expected = 0
+            if live and support < 0:
+                expected = 2
+            if live and support > 0 and outside and paths and not invalid:
+                expected = 1
+            self.assertEqual(self.ask(13, row), [13, expected])
+            stored = row[:9]+[HUGE, 16, 0, HUGE]
+            self.assertEqual(self.ask(13, stored), [13, 3 if live and support < 0 else 0])
+            self.assertEqual(self.ask(13, changed(stored, 12, 0)), [13, 0])
+            self.assertEqual(self.ask(13, changed(stored, 11, 30)), [13, 0])
+            self.assertEqual(self.ask(13, changed(row, 11, 30)), [13, 0])
+        valid = [1, 1, 1, 1, 0, HUGE, HUGE, 31, 31, 0, 0, 0, 0]
+        self.assertEqual(self.ask(13, valid[:9]+[HUGE, 31, 32, 0]), [13, 4])
+        self.assertEqual(self.ask(13, valid[:9]+[HUGE, 31, 0, 0]), [13, 4])
+        refuted = changed(valid, 1, -1)
+        self.assertEqual(self.ask(13, refuted[:9]+[0, 0, 31, 0]), [13, 5])
+        self.assertEqual(self.ask(13, refuted[:9]+[HUGE, 30, 31, HUGE]), [13, 6])
+        for corrupt in ([0, 0, 31, HUGE], [HUGE, 31, 31, 0], [HUGE, 0, 0, HUGE], [HUGE, 31, 0, HUGE],
+                        [HUGE, 30, 31, 0], [HUGE, 30, 0, HUGE+1]):
+            self.assertEqual(self.ask(13, refuted[:9]+corrupt)[0], 0)
+        self.assertEqual(self.ask(13, valid, valid)[0], 0)
+        for i, value in enumerate((2, 2, 2, -1, -1, 0, HUGE+1, 0, 30, -1, -1, -1, -1)):
+            self.assertEqual(self.ask(13, changed(valid, i, value))[0], 0)
+
     def test_early_withdrawals(self):
         stale = [3, 11, 8, 9, 0]
         good = [3, 11, 9, 9, 9]

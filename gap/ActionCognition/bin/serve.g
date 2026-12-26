@@ -263,6 +263,18 @@ ACRequest := function(stream,op,n,state)
         elif m=4 then
             a:=ACRead(stream,6*n);
             return ACTransferRoles(List([1..n],i->a{[6*i-5..6*i]}));
+        elif m=5 then
+            parameters:=ACRead(stream,4);
+            a:=ACRead(stream,7*n);
+            return ACTransferAdmission(List([1..n],i->a{[7*i-6..7*i]}),parameters);
+        elif m=6 then
+            parameters:=ACRead(stream,4);
+            a:=ACRead(stream,4*n);
+            return ACTransferExplore(List([1..n],i->a{[4*i-3..4*i]}),parameters);
+        elif m=7 then
+            parameters:=ACRead(stream,2);
+            a:=ACRead(stream,11*n);
+            return ACTransferResolve(List([1..n],i->a{[11*i-10..11*i]}),parameters);
         fi;
     elif op=41 then
         parameters:=ACRead(stream,2); m:=parameters[1];
@@ -292,6 +304,28 @@ ACRequest := function(stream,op,n,state)
         rows:=List([1..n],i->Concatenation([1],ACRead(stream,2)));
         answers:=ACRead(stream,n);
         return ACReaderPolicy([a],rows,answers);
+    elif op=46 then
+        a:=ACRead(stream,6*n);
+        return ACInformationOrders(List([1..n],i->a{[6*i-5..6*i]}));
+    elif op=47 then
+        parameters:=ACRead(stream,2);
+        if parameters[1]=1 then
+            a:=ACRead(stream,4*n);
+            legs:=ACRead(stream,parameters[2]);
+            return ACRoleReview(List([1..n],i->a{[4*i-3..4*i]}),legs);
+        elif parameters[1]=2 then
+            a:=ACRead(stream,3*n);
+            return ACRoleReadout(List([1..n],i->a{[3*i-2..3*i]}),parameters[2]);
+        fi;
+        Error("unknown role question");
+    elif op=48 then
+        parameters:=ACRead(stream,3);
+        if Minimum(parameters)<0 then Error("invalid history graph"); fi;
+        a:=ACRead(stream,4*parameters[2]);
+        rows:=List([1..parameters[2]],i->a{[4*i-3..4*i]});
+        a:=ACRead(stream,3*parameters[3]);
+        legs:=List([1..parameters[3]],i->a{[3*i-2..3*i]});
+        return ACHistoryPaths(parameters[1],rows,legs,ACRead(stream,n));
     fi;
     Error("unknown action operation");
 end;
@@ -299,7 +333,7 @@ end;
 ACServe := function()
     local stream, request, session, seq, ops, op, answer, n, state;
     stream:=InputTextUser(); state:=rec(partitions:=[],readers:=fail,generation:=0);
-    ops:=["matches","cover","binding","visible","preimage","projection","factor","finite","minima","partitions","incidence","rebuild","offsets","inverse","rebind","restrict","trial_order","obligations","synthesize","interpret","derive","consume","retire","constructions","squares","glue","scope_train","scope_apply","leaders","service_plan","service_order","service_front","deadline","round","duties","comparison","preserve_scope","preserve","tied_probes","transfer","gain_program","modify_generator","authority","gain_select","reader_policy"];
+    ops:=["matches","cover","binding","visible","preimage","projection","factor","finite","minima","partitions","incidence","rebuild","offsets","inverse","rebind","restrict","trial_order","obligations","synthesize","interpret","derive","consume","retire","constructions","squares","glue","scope_train","scope_apply","leaders","service_plan","service_order","service_front","deadline","round","duties","comparison","preserve_scope","preserve","tied_probes","transfer","gain_program","modify_generator","authority","gain_select","reader_policy","information_orders","role_review","history_paths"];
     request:=ACRead(stream,5);
     session:=request[2];
     if request<>[22,session,0,0,0] or session<=0 then Error("invalid action handshake"); fi;

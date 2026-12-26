@@ -70,7 +70,8 @@ def held_targets(ticket, prior):
     for b in ticket["generation"]["programs"]["bindings"]:
         if b["status"] == "issued":
             sites.update(tuple(p[1:3]) for p in b.get("held", ()))
-    return [(x, y, int(prior[y, x])) for x, y in sorted(sites)]
+    # Plans are compared again after the sealed schedule is read as JSON.
+    return [[x, y, int(prior[y, x])] for x, y in sorted(sites)]
 
 
 def make_pairs(decision, prior, position, prefix):

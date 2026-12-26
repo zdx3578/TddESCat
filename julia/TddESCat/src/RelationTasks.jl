@@ -1570,29 +1570,18 @@ function relation_experiments(agenda,obs,decision,interventions,context;meters=(
         priority(row) = (row.action["id"] == 6,
             !isnothing(intervention) && row.action != intervention.action,
             length(get(agenda.visits,(context,action_key(row.action)),Int[])))
-        baseline = argmin(row->(priority(row),row.rank),rows)
         scored=!isnothing(circuit_ref) && (isnothing(information_order) || comparable_information(rows,uncertainty))
-        information(row) = scored ? experimental_response_score(uncertainty,row.action,decision.groups) : 0.0
-        circuit = !scored ? baseline : argmin(row->(priority(row),-information(row),row.rank),rows)
-        preferred = isnothing(history_model) ? circuit :
-            argmin(row->(priority(row),!unseen(row),-information(row),row.rank),rows)
-        if !isnothing(information_order)
-            order=relation_order_record(rows,priority,unseen,uncertainty,relation_ref(prior),prior.unchanged,
-                !isnothing(history_model),scored)
-            (order.baseline,order.circuit,order.preferred)==(baseline.action,circuit.action,preferred.action) ||
-                error("Detached information order")
-            information_order[]=order
-        end
+        order=relation_order_record(rows,priority,unseen,uncertainty,relation_ref(prior),prior.unchanged,
+            !isnothing(history_model),scored;score=r->experimental_response_score(uncertainty,r.action,decision.groups))
+        isnothing(information_order) || (information_order[]=order)
         if scored && !isnothing(circuit_comparison)
-            circuit_comparison[]=(;baseline=baseline.action,circuit=circuit.action,preferred=preferred.action,
-                history_active=!isnothing(history_model),rows=[(;row.action,row.rank,priority=priority(row),
-                    unseen=unseen(row),information=information(row)) for row in rows])
+            circuit_comparison[]=(;order.baseline,order.circuit,order.preferred,order.history_active,order.rows)
         end
         prefix_reads = isnothing(history_model) ? String[] : unique!([
             [s.event for s in recorded_history_prefix(agenda,context).steps];get(history_model,:reads,String[])])
-        for row in sort(rows;by=r->r.action!=preferred.action,alg=Base.Sort.MergeSort)
+        for row in sort(rows;by=r->r.action!=order.preferred,alg=Base.Sort.MergeSort)
             history = if unseen(row)
-                (;scope=history_model.scope,state=history_model.state,answer="unknown",changed_action=row.action != circuit.action)
+                (;scope=history_model.scope,state=history_model.state,answer="unknown",changed_action=row.action != order.circuit)
             end
             prior.unchanged || !isnothing(history) || continue
             tests = prepare_relation_tests(agenda,context,obs,decision.groups,row.action;meters,condition_view)
@@ -1600,13 +1589,13 @@ function relation_experiments(agenda,obs,decision,interventions,context;meters=(
             if prior.unchanged
                 push!(offers,(;action=row.action,intent=:test_delayed_effect,tests,reads,
                     obligation=(prefix=relation_ref(prior),prefix_before=prior.effects.before_id,
-                        action=prior.effects.action,history=nothing,baseline=baseline.action)))
+                        action=prior.effects.action,history=nothing,baseline=order.baseline)))
             end
             if !isnothing(history)
                 # The model content address identifies a derived prediction. The
                 # event ledger retains the public steps actually read to bind it.
                 push!(offers,(;action=row.action,intent=:test_history_response,tests,reads=union(reads,prefix_reads),
-                    obligation=(prefix=relation_ref(prior),action=prior.effects.action,history,baseline=baseline.action)))
+                    obligation=(prefix=relation_ref(prior),action=prior.effects.action,history,baseline=order.baseline)))
             end
         end
     end

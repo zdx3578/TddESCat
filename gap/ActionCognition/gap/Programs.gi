@@ -501,3 +501,41 @@ ACScopeApply := function(state,generation,revision,frames,origins,questions)
 end;
 
 ReadPackage("ActionCognition","gap/MethodGeneration.gi");
+
+# Evaluate a partial Mealy machine only on observed paths. A missing edge is
+# unknown, not a contradiction. A failed parent closes every descendant
+# without looking up another edge or replacing the first witness.
+ACHistoryPaths := function(initial,edges,nodes,leaves)
+    local table,r,key,answers,depths,parent,from,step,edge,evaluated,answer,i;
+    table:=NewDictionary([1,1],true);
+    for r in edges do
+        key:=r{[1,2]};
+        if Minimum(r)<0 or r[2]=0 or LookupDictionary(table,key)<>fail then
+            Error("nondeterministic history graph");
+        fi;
+        AddDictionary(table,key,r{[3,4]});
+    od;
+    answers:=[[1,initial,0]]; depths:=[0]; evaluated:=0;
+    for r in nodes do
+        parent:=r[1]+1;
+        if parent<1 or parent>Length(answers) or Minimum(r[2],r[3])<1 then
+            Error("unbound history prefix");
+        fi;
+        from:=answers[parent]; step:=depths[parent]+1; Add(depths,step);
+        if from[1]<>1 then
+            Add(answers,from);
+        else
+            edge:=LookupDictionary(table,[from[2],r[2]]);
+            evaluated:=evaluated+1;
+            if edge=fail then Add(answers,[2,from[2],step]);
+            elif edge[1]<>r[3] then Add(answers,[3,from[2],step]);
+            else Add(answers,[1,edge[2],0]); fi;
+        fi;
+    od;
+    answer:=[evaluated];
+    for i in leaves do
+        if i<0 or i>Length(nodes) then Error("invalid history leaf"); fi;
+        Append(answer,answers[i+1]);
+    od;
+    return answer;
+end;

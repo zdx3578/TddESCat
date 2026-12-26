@@ -1,4 +1,6 @@
 """Notebook ZIP boundaries, dependencies, and clean vs full evidence."""
+from copy import deepcopy
+from hashlib import sha256
 import json
 from pathlib import Path
 import sys
@@ -11,6 +13,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT/"python/src"), str(ROOT/"scripts"), str(ROOT)]
 from scripts.v22_notebook import archive, notebook, report_files, sequence
 from scripts.v22_notebook_bootstrap import Session, checkout, fingerprint, git, read, save, unpack
+from tests.bench.v22_notebook_review import compare_probe, performance, plan, resource
 
 
 def sample():
@@ -125,3 +128,73 @@ class Package(unittest.TestCase):
             (root/"manifest.json").write_text(json.dumps(data))
             with self.assertRaises(ValueError):
                 report_files([root], pin)
+
+
+def readings():
+    return [dict(kind="start", role="python", time_ns=2),
+            dict(kind="sample", time_ns=3, values={"tree.rss_bytes": 91}),
+            dict(kind="end", time_ns=4, coverage=dict(samples=1, status="observed"), alerts=0, samples=1,
+                 peaks={"tree.rss_bytes": 91})]
+
+
+class NotebookReview(unittest.TestCase):
+    def test_repetition_or_unbound_stage(self):
+        pin = sample()
+        book = notebook(pin)
+        self.assertEqual(plan(book, pin), pin["stages"])
+        broken = deepcopy(book)
+        broken["cells"].insert(4, broken["cells"][4])
+        with self.assertRaises(ValueError):
+            plan(broken, pin)
+        altered = deepcopy(book)
+        altered["cells"][1]["source"].insert(0, 'V22_MODE = "all"\n')
+        with self.assertRaises(ValueError):
+            plan(altered, pin)
+        for stage in ("transfer", "intervention", "refine", "constructions"):
+            unbound = deepcopy(pin)
+            del unbound["dependencies"][stage]
+            with self.assertRaises(ValueError):
+                plan(book, unbound)
+        removed = deepcopy(pin)
+        removed["stages"].remove("methods")
+        with self.assertRaises(ValueError):
+            plan(notebook(removed), removed)
+
+    def test_sample_clock_and_peak(self):
+        self.assertEqual(resource(readings(), "python", 1, 5)["coverage"]["samples"], 1)
+        for index, changes in ((0, dict(role="julia")), (1, dict(time_ns=1)),
+                               (2, dict(samples=2)), (2, dict(peaks={"tree.rss_bytes": 90}))):
+            rows = readings()
+            rows[index].update(changes)
+            with self.assertRaises(ValueError):
+                resource(rows, "python", 1, 5)
+
+    def test_probe_receipts(self):
+        argv = ["python", "-c", "test_v22_acceptance test_v22_transfer_runtime"]
+        start = dict(command=argv, start_ns=1, interpreter="python")
+        result = dict(start, returncode=0, end_ns=5, log=sha256(b"unaltered").hexdigest())
+        files = {"preflight/python.command.json": json.dumps(start).encode(),
+                 "preflight/python.result.json": json.dumps(result).encode(),
+                 "preflight/python.log": b"unaltered",
+                 "preflight/resources-python-sample.jsonl":
+                     b"\n".join(json.dumps(row).encode() for row in readings())}
+
+        def validate(inputs):
+            return compare_probe(inputs, inputs.__getitem__, "python", 0, 6)
+
+        self.assertEqual(validate(files)[1], 5)
+        for name, content in (("python.log", b"other"), ("resources-python-second.jsonl", b""),
+                              ("python.result.json", json.dumps(dict(result, returncode=1)).encode())):
+            with self.assertRaises(ValueError):
+                validate(files | {"preflight/"+name: content})
+
+    def test_clean_start_cannot_claim_formal_actions(self):
+        pin = sample()
+        run = dict(mode="check", commit=pin["commit"], clean_start=True, planned=pin["stages"],
+                   completed=["public300"], all_stages=False)
+        with self.assertRaisesRegex(ValueError, "formal run"):
+            performance([], lambda name: json.dumps(run).encode(), pin, {})
+
+
+if __name__ == "__main__":
+    unittest.main()

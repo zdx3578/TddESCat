@@ -56,7 +56,16 @@ end
 
 stamp(r)=(;r.time,r.bytes,r.gctime,r.compile_time)
 
-function measure(problems,compact)
+function measure(problems,compact,work)
+    mktempdir() do scratch
+        trace=T.ExecutionTrace(T.RunStore(scratch))
+        Base.ScopedValues.with(T.ACTIVE_EXECUTION=>trace) do
+            measure(problems,compact,work,trace)
+        end
+    end
+end
+
+function measure(problems,compact,work,trace)
     GC.gc()
     prepared=@timed prepare(problems,compact)
     drafts=prepared.value.drafts
@@ -70,36 +79,57 @@ function measure(problems,compact)
     # ask for those candidates. Report that cost separately.
     current=0
     reads=0
+    batches=0
+    checked=work==0 ? nothing : IdDict{Any,Any}()
     review=@timed for p in problems
         for _ in 1:p.n
             current+=1
             task=drafts[current]
             for target in p.expected
-                image=T.take_output_seed!(task)
+                if !isnothing(checked) && reads%work==0
+                    batches+=length(checked)
+                    empty!(checked)
+                end
+                image=T.take_output_seed!(task,checked)
                 @test image==target
                 reads+=1
             end
             @test isempty(task.seeds)
         end
     end
-    return (;queues=length(drafts),prepared.value.catalogs,prepared=stamp(prepared),initial=stamp(first),
+    probes=compact ? sum(p->p.n*p.probes,problems) : 0
+    registries=get(trace.counters,"prediction_registry_builds",0)
+    reuses=get(trace.counters,"prediction_registry_reuses",0)
+    @test registries==(isnothing(checked) ? probes : batches+length(checked))
+    @test registries+reuses==probes
+    if compact
+        @test trace.counters["initial_output_predictions_deferred"]==probes
+        @test trace.counters["initial_output_catalog_builds"]==prepared.value.catalogs
+        @test get(trace.counters,"initial_output_catalog_reuses",0)+prepared.value.catalogs==length(drafts)
+    end
+    return (;work,registries,reuses,queues=length(drafts),prepared.value.catalogs,prepared=stamp(prepared),initial=stamp(first),
         repeated=stamp(follow),follow.value.examined,follow.value.reachable,consumed=reads,review=stamp(review))
 end
 
-function main(source,output)
+function main(source,output,argument="0")
+    # Zero is the individual check for every item. Positive numbers cap
+    # consecutive take calls per batch, without cutting a candidate.
+    work=parse(Int,argument)
+    work>=0 || error("Negative batch size")
     ispath(output) && error("Existing measurement")
     data=T.read_json(source)
     problems=queue_problems(data)
     sample=[merge(first(problems),(n=2,))]
     for compact in (false,true)
-        measure(sample,compact)
+        measure(sample,compact,work)
     end
-    before=measure(problems,false)
+    before=measure(problems,false,work)
     @show before
     flush(stdout)
-    after=measure(problems,true)
+    after=measure(problems,true,work)
     @show after
     @test before.queues==after.queues && before.consumed==after.consumed
+    @test work<=1 || after.registries<data["summary"]["counts"]["probes"]
     @test before.reachable>after.reachable && before.examined>after.examined
     T.atomic_json(output,(;source=data["summary"],before,after))
 end
