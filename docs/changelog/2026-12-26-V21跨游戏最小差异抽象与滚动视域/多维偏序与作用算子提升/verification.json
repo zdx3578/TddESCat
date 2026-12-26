@@ -1,0 +1,17 @@
+{
+  "first": {
+    "pairs": 6397,
+    "receipts_including_resets": 7598,
+    "signatures": 8314
+  },
+  "second": {
+    "pairs": 6433,
+    "receipts_including_resets": 7596,
+    "signatures": 7833
+  },
+  "third": {
+    "pairs": 6433,
+    "receipts_including_resets": 7596,
+    "signatures": 7452
+  }
+}

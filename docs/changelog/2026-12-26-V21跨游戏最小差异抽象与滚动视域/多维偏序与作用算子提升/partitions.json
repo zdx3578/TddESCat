@@ -1,0 +1,119 @@
+{
+  "extended": {
+    "bindings": 12946,
+    "comparable": 2059,
+    "covers": 448,
+    "direction_stride_incomparable": true,
+    "distinct": 128,
+    "minimal_full_separators": [
+      [
+        "offset",
+        "content",
+        "substrate",
+        "size",
+        "along",
+        "across"
+      ],
+      [
+        "content",
+        "substrate",
+        "direction",
+        "stride",
+        "size",
+        "along",
+        "across"
+      ]
+    ],
+    "offset_equals_direction_and_stride": true,
+    "offset_immediate_coarsenings": [
+      [
+        "direction"
+      ],
+      [
+        "stride"
+      ]
+    ],
+    "redundant": 128,
+    "single_classes": {
+      "across": 32,
+      "along": 30,
+      "content": 14,
+      "direction": 43,
+      "offset": 92,
+      "size": 23,
+      "stride": 20,
+      "substrate": 14
+    },
+    "subsets": 256,
+    "vectors": 365
+  },
+  "initial": {
+    "bindings": 12946,
+    "comparable": 19,
+    "covers": 12,
+    "distinct": 8,
+    "minimal_full_separators": [
+      [
+        "offset",
+        "content",
+        "substrate"
+      ]
+    ],
+    "redundant": 0,
+    "single_classes": {
+      "content": 14,
+      "offset": 92,
+      "substrate": 14
+    },
+    "subsets": 8,
+    "vectors": 286
+  },
+  "withdrawn": {
+    "bindings": 12938,
+    "comparable": 2059,
+    "covers": 448,
+    "direction_stride_incomparable": true,
+    "distinct": 128,
+    "minimal_full_separators": [
+      [
+        "offset",
+        "content",
+        "substrate",
+        "size",
+        "along",
+        "across"
+      ],
+      [
+        "content",
+        "substrate",
+        "direction",
+        "stride",
+        "size",
+        "along",
+        "across"
+      ]
+    ],
+    "offset_equals_direction_and_stride": true,
+    "offset_immediate_coarsenings": [
+      [
+        "direction"
+      ],
+      [
+        "stride"
+      ]
+    ],
+    "redundant": 128,
+    "single_classes": {
+      "across": 32,
+      "along": 30,
+      "content": 14,
+      "direction": 43,
+      "offset": 92,
+      "size": 23,
+      "stride": 20,
+      "substrate": 14
+    },
+    "subsets": 256,
+    "vectors": 364
+  }
+}
