@@ -1,0 +1,101 @@
+1 ar25-e3c63847 {'issued': 300, 'aligned': 256, 'roles': 0}
+2 bp35-0a0ad940 {'issued': 300, 'aligned': 216, 'roles': 246, 'offers': 189, 'matched': 114}
+3 cd82-fb555c5d {'issued': 300, 'aligned': 297, 'roles': 0}
+4 cn04-65d47d14 {'issued': 300, 'aligned': 298, 'roles': 124, 'offers': 300, 'matched': 50}
+5 dc22-4c9bff3e {'issued': 300, 'aligned': 298, 'roles': 238, 'offers': 555, 'matched': 177}
+6 ft09-0d8bbf25 {'issued': 300, 'aligned': 300, 'roles': 0}
+7 g50t-5849a774 {'issued': 300, 'aligned': 298, 'roles': 176, 'offers': 378, 'matched': 0}
+8 ka59-9f096b4a {'issued': 300, 'aligned': 297, 'roles': 360, 'offers': 1140, 'matched': 240}
+9 lf52-271a04aa {'issued': 300, 'aligned': 247, 'roles': 0}
+10 lp85-305b61c3 {'issued': 300, 'aligned': 299, 'roles': 0}
+11 ls20-9607627b {'issued': 300, 'aligned': 298, 'roles': 590, 'offers': 1684, 'matched': 576}
+12 m0r0-dadda488 {'issued': 300, 'aligned': 299, 'roles': 99, 'offers': 346, 'matched': 49}
+13 r11l-aa269680 {'issued': 300, 'aligned': 295, 'roles': 0}
+14 re86-4e57566e {'issued': 300, 'aligned': 297, 'roles': 240, 'offers': 948, 'matched': 180}
+15 s5i5-a48e4b1d {'issued': 300, 'aligned': 294, 'roles': 0}
+16 sb26-7fbdac44 {'issued': 300, 'aligned': 199, 'roles': 0}
+17 sc25-f9b21a2f {'issued': 300, 'aligned': 296, 'roles': 231, 'offers': 116, 'matched': 59}
+18 sk48-41055498 {'issued': 300, 'aligned': 249, 'roles': 309, 'offers': 757, 'matched': 155}
+19 sp80-0ee2d095 {'issued': 300, 'aligned': 290, 'roles': 200, 'offers': 420, 'matched': 100}
+20 su15-4c352900 {'issued': 300, 'aligned': 147, 'roles': 0}
+21 tn36-ab4f63cc {'issued': 300, 'aligned': 296, 'roles': 0}
+22 tr87-cd924810 {'issued': 300, 'aligned': 298, 'roles': 148, 'offers': 145, 'matched': 73}
+23 tu93-2b534c15 {'issued': 300, 'aligned': 294, 'roles': 147, 'offers': 168, 'matched': 63}
+24 vc33-9851e02b {'issued': 300, 'aligned': 294, 'roles': 0}
+25 wa30-ee6fef47 {'issued': 300, 'aligned': 299, 'roles': 244, 'offers': 611, 'matched': 0}
+26 ar25-e3c63847 {'issued': 300, 'aligned': 254, 'roles': 22, 'offers': 36, 'matched': 5}
+27 bp35-0a0ad940 {'issued': 300, 'aligned': 221, 'roles': 289, 'offers': 226, 'matched': 70}
+28 cd82-fb555c5d {'issued': 300, 'aligned': 297, 'roles': 0}
+29 cn04-65d47d14 {'issued': 300, 'aligned': 298, 'roles': 122, 'offers': 270, 'matched': 23}
+30 dc22-4c9bff3e {'issued': 300, 'aligned': 298, 'roles': 234, 'offers': 607, 'matched': 189}
+31 ft09-0d8bbf25 {'issued': 300, 'aligned': 300, 'roles': 0}
+32 g50t-5849a774 {'issued': 300, 'aligned': 298, 'roles': 221, 'offers': 466, 'matched': 103}
+33 ka59-9f096b4a {'issued': 300, 'aligned': 297, 'roles': 338, 'offers': 789, 'matched': 210}
+34 lf52-271a04aa {'issued': 300, 'aligned': 247, 'roles': 0}
+35 lp85-305b61c3 {'issued': 300, 'aligned': 299, 'roles': 0}
+36 ls20-9607627b {'issued': 300, 'aligned': 298, 'roles': 568, 'offers': 1818, 'matched': 530}
+37 m0r0-dadda488 {'issued': 300, 'aligned': 299, 'roles': 102, 'offers': 266, 'matched': 35}
+38 r11l-aa269680 {'issued': 300, 'aligned': 295, 'roles': 0}
+39 re86-4e57566e {'issued': 300, 'aligned': 297, 'roles': 238, 'offers': 944, 'matched': 187}
+40 s5i5-a48e4b1d {'issued': 300, 'aligned': 294, 'roles': 0}
+41 sb26-7fbdac44 {'issued': 300, 'aligned': 199, 'roles': 0}
+42 sc25-f9b21a2f {'issued': 300, 'aligned': 296, 'roles': 222, 'offers': 187, 'matched': 42}
+43 sk48-41055498 {'issued': 300, 'aligned': 249, 'roles': 734, 'offers': 1188, 'matched': 156}
+44 sp80-0ee2d095 {'issued': 300, 'aligned': 290, 'roles': 198, 'offers': 341, 'matched': 47}
+45 su15-4c352900 {'issued': 300, 'aligned': 147, 'roles': 0}
+46 tn36-ab4f63cc {'issued': 300, 'aligned': 296, 'roles': 0}
+47 tr87-cd924810 {'issued': 300, 'aligned': 298, 'roles': 149, 'offers': 230, 'matched': 47}
+48 tu93-2b534c15 {'issued': 300, 'aligned': 294, 'roles': 184, 'offers': 273, 'matched': 28}
+49 vc33-9851e02b {'issued': 300, 'aligned': 294, 'roles': 0}
+50 wa30-ee6fef47 {'issued': 300, 'aligned': 299, 'roles': 222, 'offers': 566, 'matched': 10}
+51 ar25-e3c63847 {'issued': 300, 'aligned': 254, 'roles': 22, 'offers': 36, 'matched': 5}
+52 bp35-0a0ad940 {'issued': 300, 'aligned': 221, 'roles': 289, 'offers': 226, 'matched': 70}
+53 cd82-fb555c5d {'issued': 300, 'aligned': 297, 'roles': 0}
+54 cn04-65d47d14 {'issued': 300, 'aligned': 298, 'roles': 104, 'offers': 226, 'matched': 25}
+55 dc22-4c9bff3e {'issued': 300, 'aligned': 298, 'roles': 237, 'offers': 571, 'matched': 186}
+56 ft09-0d8bbf25 {'issued': 300, 'aligned': 300, 'roles': 0}
+57 g50t-5849a774 {'issued': 300, 'aligned': 298, 'roles': 214, 'offers': 459, 'matched': 70}
+58 ka59-9f096b4a {'issued': 300, 'aligned': 297, 'roles': 303, 'offers': 773, 'matched': 188}
+59 lf52-271a04aa {'issued': 300, 'aligned': 247, 'roles': 0}
+60 lp85-305b61c3 {'issued': 300, 'aligned': 299, 'roles': 0}
+61 ls20-9607627b {'issued': 300, 'aligned': 298, 'roles': 570, 'offers': 1988, 'matched': 532}
+62 m0r0-dadda488 {'issued': 300, 'aligned': 299, 'roles': 107, 'offers': 270, 'matched': 32}
+63 r11l-aa269680 {'issued': 300, 'aligned': 295, 'roles': 0}
+64 re86-4e57566e {'issued': 300, 'aligned': 297, 'roles': 237, 'offers': 940, 'matched': 185}
+65 s5i5-a48e4b1d {'issued': 300, 'aligned': 294, 'roles': 0}
+66 sb26-7fbdac44 {'issued': 300, 'aligned': 199, 'roles': 0}
+67 sc25-f9b21a2f {'issued': 300, 'aligned': 296, 'roles': 201, 'offers': 168, 'matched': 44}
+68 sk48-41055498 {'issued': 300, 'aligned': 249, 'roles': 734, 'offers': 1188, 'matched': 156}
+69 sp80-0ee2d095 {'issued': 300, 'aligned': 290, 'roles': 195, 'offers': 335, 'matched': 43}
+70 su15-4c352900 {'issued': 300, 'aligned': 147, 'roles': 0}
+71 tn36-ab4f63cc {'issued': 300, 'aligned': 296, 'roles': 0}
+72 tr87-cd924810 {'issued': 300, 'aligned': 298, 'roles': 148, 'offers': 230, 'matched': 47}
+73 tu93-2b534c15 {'issued': 300, 'aligned': 294, 'roles': 176, 'offers': 302, 'matched': 21}
+74 vc33-9851e02b {'issued': 300, 'aligned': 294, 'roles': 0}
+75 wa30-ee6fef47 {'issued': 300, 'aligned': 299, 'roles': 264, 'offers': 714, 'matched': 104}
+76 ar25-e3c63847 {'issued': 300, 'aligned': 290, 'roles': 1, 'offers': 2, 'matched': 0}
+77 bp35-0a0ad940 {'issued': 300, 'aligned': 259, 'roles': 432, 'offers': 661, 'matched': 161}
+78 cd82-fb555c5d {'issued': 300, 'aligned': 297, 'roles': 0}
+79 cn04-65d47d14 {'issued': 300, 'aligned': 298, 'roles': 107, 'offers': 220, 'matched': 56}
+80 dc22-4c9bff3e {'issued': 300, 'aligned': 298, 'roles': 274, 'offers': 762, 'matched': 253}
+81 ft09-0d8bbf25 {'issued': 300, 'aligned': 298, 'roles': 0}
+82 g50t-5849a774 {'issued': 300, 'aligned': 297, 'roles': 304, 'offers': 601, 'matched': 186}
+83 ka59-9f096b4a {'issued': 300, 'aligned': 297, 'roles': 432, 'offers': 1288, 'matched': 352}
+84 lf52-271a04aa {'issued': 300, 'aligned': 277, 'roles': 73, 'offers': 126, 'matched': 61}
+85 lp85-305b61c3 {'issued': 300, 'aligned': 299, 'roles': 0}
+86 ls20-9607627b {'issued': 300, 'aligned': 298, 'roles': 459, 'offers': 1132, 'matched': 384}
+87 m0r0-dadda488 {'issued': 300, 'aligned': 299, 'roles': 230, 'offers': 519, 'matched': 167}
+88 r11l-aa269680 {'issued': 300, 'aligned': 295, 'roles': 0}
+89 re86-4e57566e {'issued': 300, 'aligned': 297, 'roles': 243, 'offers': 809, 'matched': 217}
+90 s5i5-a48e4b1d {'issued': 300, 'aligned': 294, 'roles': 0}
+91 sb26-7fbdac44 {'issued': 300, 'aligned': 258, 'roles': 0}
+92 sc25-f9b21a2f {'issued': 300, 'aligned': 293, 'roles': 294, 'offers': 412, 'matched': 163}
+93 sk48-41055498 {'issued': 300, 'aligned': 291, 'roles': 1237, 'offers': 2729, 'matched': 754}
+94 sp80-0ee2d095 {'issued': 300, 'aligned': 290, 'roles': 215, 'offers': 481, 'matched': 80}
+95 su15-4c352900 {'issued': 300, 'aligned': 257, 'roles': 0}
+96 tn36-ab4f63cc {'issued': 300, 'aligned': 295, 'roles': 0}
+97 tr87-cd924810 {'issued': 300, 'aligned': 298, 'roles': 137, 'offers': 211, 'matched': 73}
+98 tu93-2b534c15 {'issued': 300, 'aligned': 294, 'roles': 195, 'offers': 415, 'matched': 12}
+99 vc33-9851e02b {'issued': 300, 'aligned': 295, 'roles': 0}
+100 wa30-ee6fef47 {'issued': 300, 'aligned': 299, 'roles': 501, 'offers': 1700, 'matched': 398}
+Counter({'offers': 36458, 'issued': 30000, 'aligned': 28122, 'roles': 16130, 'matched': 8543})

@@ -1,0 +1,4 @@
+{"command":[2,-1,-1],"kind":"start","roles":["original","local","projection","shared","revised"],"session":1,"step":267,"time_ns":1798254858008630462}
+{"command":[2,-1,-1],"costs":{"interventions":1,"matched":268,"ordinary":267,"prefix_receipts":268,"resets":2,"sessions":1,"windows":270},"kind":"end","roles":["original","local","projection","shared","revised"],"session":1,"status":"ok","step":267,"time_ns":1798254858078461518}
+{"command":[3,-1,-1],"kind":"start","roles":["baseline","changed.shared"],"session":2,"step":267,"time_ns":1798254858078507814}
+{"command":[3,-1,-1],"costs":{"interventions":1,"matched":268,"ordinary":267,"prefix_receipts":268,"resets":2,"sessions":1,"windows":270},"kind":"end","roles":["baseline","changed.shared"],"session":2,"status":"ok","step":267,"time_ns":1798254858146361320}
