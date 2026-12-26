@@ -104,7 +104,7 @@ ACGainImage := function(table)
     return rec(values:=image,projection:=List(table,x->PositionSorted(image,x)));
 end;
 
-ACGenerateGain := function(code,group,readings,answer)
+ACGenerateGain := function(code,group,readings,aliases,answer)
     local n,program,i,r,op,table,maps,j;
     ACCheckGenerator(code);
     n:=Length(group);
@@ -112,11 +112,12 @@ ACGenerateGain := function(code,group,readings,answer)
        v->Length(v)=n and ForAll(v,x->IsInt(x) and x>0 and x<=n)) then
         Error("expected a total bounded categorical table");
     fi;
+    if Set(aliases)<>[1..Length(readings)] then Error("missing gain definition"); fi;
     program:=rec(group:=group,answer:=answer,readProjection:=[],termProjection:=[]);
     maps:=[];
     for i in [1..Length(code)] do
         r:=code[i]; op:=r[1];
-        if op=1 then table:=List(readings,ACGainKey);
+        if op=1 then table:=List(readings,ACGainKey){aliases};
         elif op=2 then
             program.readings:=table;
             table:=[];
@@ -125,7 +126,10 @@ ACGenerateGain := function(code,group,readings,answer)
             od;
         elif op=3 then program.terms:=table;
         elif op=4 then program.signs:=[1,-1,-1,1];
-        elif op in [5,6] then maps[i]:=ACGainImage(table);
+        elif op in [5,6] then
+            if (op=5 and Length(table)=1) or (op=6 and Length(table)=4) then
+                maps[i]:=rec(values:=table,projection:=[1..Length(table)]);
+            else maps[i]:=ACGainImage(table); fi;
         elif op in [7,8] then table:=maps[r[2]].values;
         elif op=9 then program.readProjection:=maps[r[3]].projection;
         elif op=10 then program.termProjection:=maps[r[3]].projection;
@@ -161,10 +165,10 @@ ACRunGain := function(p)
     return rec(counts:=counts,gains:=gains);
 end;
 
-ACGainReport := function(code,group,readings,answer,verbose)
+ACGainReport := function(code,group,readings,aliases,answer,verbose)
     local start,compiled,ended,program,result,header,stats;
     start:=NanosecondsSinceEpoch();
-    program:=ACGenerateGain(code,group,readings,answer);
+    program:=ACGenerateGain(code,group,readings,aliases,answer);
     compiled:=NanosecondsSinceEpoch();
     result:=ACRunGain(program);
     ended:=NanosecondsSinceEpoch();
@@ -177,4 +181,17 @@ ACGainReport := function(code,group,readings,answer,verbose)
         [Length(program.readProjection)],program.readProjection,
         [Length(program.termProjection)],program.termProjection,
         Flat(program.terms),result.counts);
+end;
+
+ACPackedGain := function(code,group,keys,aliases,answer,verbose)
+    if not verbose in [0,1] then
+        Error("unknown gain mode");
+    fi;
+    return ACGainReport(code,group,keys,aliases,answer,verbose=1);
+end;
+
+ACModifierWire := function(code,profile)
+    local edit;
+    edit:=ACModifyGenerator(code,profile);
+    return Concatenation([edit.site,Length(edit.sites),Length(edit.code)],Flat(edit.sites),Flat(edit.code));
 end;
