@@ -211,7 +211,8 @@ class ProcessAudit:
         check_settlement(ticket, settled, aligned, width, frames[-1] if aligned else None)
         if registered:
             from scripts.v21_viewport_audit import verify_settlement
-            verify_settlement(ticket, settled, aligned, width, frames[-1] if aligned else None)
+            verify_settlement(ticket, settled, aligned, width, frames[-1] if aligned else None,
+                              prior=before, frames=frames)
             if aligned:
                 self.views[event["event_id"]] = (slot, frames)
         self.holds.observe(event["event_id"], before, width, slot[4], command, frames)

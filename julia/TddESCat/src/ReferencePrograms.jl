@@ -119,6 +119,8 @@ function reference_replay(s,prior,localnet,mask,shift,diagram)
     (;image,shift=net.shift,run,source=s.event,visibility,windows)
 end
 
+include("ReferenceCourses.jl")
+
 function reference_candidate(bank,prior,command,generated,diagram)
     p=generated.trace.programs
     (;heading,section)=p
@@ -155,10 +157,16 @@ function reference_candidate(bank,prior,command,generated,diagram)
     isempty(changes) && isempty(claim.windows) && return nothing
     anchor=isnothing(shift) ? nothing : heading.source
     mode=reuse ? :rebound : :visible
-    proof=(;version=1,mode,anchor,claim.shift,claim.run,claim.source,claim.visibility,changes)
+    course=reuse ? nothing : reference_course(bank,prior,command,heading,mask,localnet,claim,
+        generated.trace.ordered,diagram)
+    proof=(;version=1,mode,anchor,claim.shift,claim.run,claim.source,claim.visibility,changes,course)
     sources=String[reuse ? claim.source : anchor]
+    if !isnothing(course)
+        union!(sources,[course.seed])
+        isnothing(course.loop) || union!(sources,[course.loop.source])
+    end
     candidate=(;status=reuse ? :registered : :incomplete_view,
-        count=reuse ? length(claim.windows) : nothing,claim.windows,sources)
+        count=reuse ? length(claim.windows) : isnothing(course) ? nothing : course.duration,claim.windows,sources)
     ordered=ordered_predict(bank,prior,command,net,false,p.sweeps;candidate)
     prediction=generated.prediction
     full=sort!(vcat(filter(e->e[1]!=0,prediction.edits),[(0,e...) for e in net]))
@@ -167,11 +175,13 @@ function reference_candidate(bank,prior,command,generated,diagram)
     merge(generated,(;prediction=revised,trace)),proof
 end
 
-function settle_reference(proof,frames,continuous)
+function settle_reference(proof,frames,continuous;prior=nothing,programs=nothing)
     isnothing(proof) && return nothing
     continuous || return (;status=:boundary)
     image=last(frames)
     revised=count(e->image[e[2]+1,e[1]+1]==e[4],proof.changes)
     original=count(e->image[e[2]+1,e[1]+1]==e[3],proof.changes)
-    (;status=:settled,original,revised,unresolved=length(proof.changes)-original-revised)
+    result=(;status=:settled,original,revised,unresolved=length(proof.changes)-original-revised)
+    isnothing(get(proof,:course,nothing)) && return result
+    merge(result,(;course=settle_course(proof.course,prior,programs,frames)))
 end

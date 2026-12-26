@@ -1,0 +1,1 @@
+{"actual":25,"changes":1091,"command":[4,-1,-1],"complete":5,"correct":20470,"duration":null,"exact":1,"first_error":2,"game":"bp35-0a0ad940","hits":101,"known":20480,"loop":null,"native":{"calls":336,"queries":100,"received":18116,"sent":15826},"predicted":5,"sources":["86"],"step":90,"stopped":null,"writes":101}

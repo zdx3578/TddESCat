@@ -1,0 +1,5 @@
+action_cap versions=4.16.1,2026.12-24,2026.12-05 covers=1 distinct_covers=1 equalizers=3 distinct_equalizers=3 bindings=0 distinct_bindings=0 quotient_blocks=0 native_quotients=0 startup_ns=2151645466 bridge_ns=1830817
+action_cap versions=4.16.1,2026.12-24,2026.12-05 covers=0 distinct_covers=0 equalizers=1 distinct_equalizers=1 bindings=0 distinct_bindings=0 quotient_blocks=0 native_quotients=0 startup_ns=2414863194 bridge_ns=911727
+action_cap versions=4.16.1,2026.12-24,2026.12-05 covers=2 distinct_covers=1 equalizers=7 distinct_equalizers=7 bindings=0 distinct_bindings=0 quotient_blocks=2 native_quotients=2 startup_ns=3048243047 bridge_ns=3523104
+Test Summary: | Pass  Total     Time
+专项          | 1410   1410  3m00.9s
