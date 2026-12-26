@@ -4,6 +4,25 @@
 motion_return_scope(grant)=semantic_hash(["motion-return",grant])
 motion_return_key(grant)="motion-payment/"*grant
 
+function motion_payment_rule(stage,bits...)
+    widths=(2,3,9,1,2,7,2,5)
+    length(bits)==widths[stage] || error("Invalid motion settlement query")
+    row=ntuple(i->i==1 ? stage : i<=length(bits)+1 ? Int(bits[i-1]) : 0,10)
+    w=NativeActionCategory.CHANNEL[]
+    lock(w.kernel.guard) do
+        process_running(w.kernel.process) || error("Missing native motion worker")
+        get!(w.ledger.motion,row) do
+            reply=authority_request(25,(row,)).reply
+            outcomes=(:denied,:eligible,:measure,:withdrawn,:suspended,:switched,:interrupted,
+                :unread,:refuted,:compare,:supported,:dependent,:fresh,:withheld)
+            valid=((0,1),(2,3,4,5),(6,7,8,9),(8,10),(0,1,11),(0,1),(0,1),(0,12,13))
+            length(reply)==3 && reply[1]==25 && reply[2]==stage && reply[3] in valid[stage] ||
+                error("Invalid native motion settlement")
+            outcomes[reply[3]+1]
+        end
+    end
+end
+
 function motion_request(index,ref)
     isnothing(ref) && return nothing
     previous=scoped_receipt(index,ref)
@@ -22,7 +41,12 @@ function motion_obligation!(work,use,answer,part,event,root)
         !answer.scope_conflict && answer.source_outside && answer.status==:supported &&
         !isempty(answer.proof_paths) && all(p->p.mode==:replication,answer.proof_paths) ||
         error("Detached reversible experiment")
-    part.binding in (:supported,:located) && part.joint==:not_required || return nothing
+    permitted=if goal_authority_active()
+        motion_payment_rule(1,part.binding in (:supported,:located),part.joint==:not_required)==:eligible
+    else
+        part.binding in (:supported,:located) && part.joint==:not_required
+    end
+    permitted || return nothing
     reader=use.question
     authority=grant.scope
     proof=grant.id
@@ -47,9 +71,19 @@ function return_judgment(request,use,answer,part,definition,before,after)
         before.action==definition.action && after.action==intent.reverse &&
         use.participation==part.participation==answer.participation==:dispatch ||
         error("Return changed its original action, cost, or role")
-    receipt_query_boundary(before,after).history==:continuous && after.state=="NOT_FINISHED" ||
-        return (:interrupted,nothing)
-    measurement=metered_result(t.role,t.destination,t.binding.point,m,before,after)
+    continuous=receipt_query_boundary(before,after).history==:continuous && after.state=="NOT_FINISHED"
+    measurement=continuous ? metered_result(t.role,t.destination,t.binding.point,m,before,after) : nothing
+    if goal_authority_active()
+        known=!isnothing(measurement) && length(after.frames)==1 && !isnothing(measurement.observed)
+        result=motion_payment_rule(3,continuous,known,!answer.scope_conflict,part.binding!=:unread,
+            answer.status!=:unread,part.binding in (:located,:supported),part.joint==:not_required,
+            answer.status==:supported,known && measurement.complete && measurement.observed==proposal.expected)
+        if result==:compare
+            result=motion_payment_rule(4,control_input_context(definition,after)==definition.context)
+        end
+        return (result,measurement)
+    end
+    continuous || return (:interrupted,nothing)
     if isnothing(measurement) || length(after.frames)!=1 || isnothing(measurement.observed) ||
             answer.scope_conflict || part.binding==:unread || answer.status==:unread
         return (:unread,measurement)
@@ -67,8 +101,16 @@ function motion_resolution!(work,index,request,event,root,groups,result,measurem
         prior.outcome==:awaiting_successor && prior.purpose=="motion_return" &&
         prior.reader==request.reader && prior.proof==request.grant && prior.scope==request.scope ||
         error("Foreign motion predecessor")
-    independent=result in (:supported,:refuted) && outside_confirmation_sources(groups,ref,request.sources)
-    outcome=!independent && result in (:supported,:refuted) ? :dependent : result
+    measured=result in (:supported,:refuted)
+    separate=measured && outside_confirmation_sources(groups,ref,request.sources)
+    if goal_authority_active()
+        status=motion_payment_rule(5,measured,separate)
+        independent=status==:eligible
+        outcome=status==:dependent ? :dependent : result
+    else
+        independent=separate
+        outcome=!independent && measured ? :dependent : result
+    end
     id=scoped_fact_key(ref,semantic_hash([root,request.id,request.scope]))
     group=confirmation_group(groups,ref)
     fact=merge(prior,(;id,event=ref,sequence=event["sequence"],group,eligible=independent,outcome,resolves=request.id))
@@ -95,15 +137,18 @@ function scoped_motion!(work,index,event,root,groups,contracts,answers,component
     end
     live=active_control_grant(index,previous.authority)
     question=isnothing(selected) ? nothing : selected.question
-    result,measurement=if restoring
+    current=!isnothing(live) && live.id==previous.grant
+    reverse=event["action"]==previous.intent.reverse
+    status=if goal_authority_active()
+        motion_payment_rule(2,restoring,current,reverse)
+    else
+        restoring ? :measure : !current ? :withdrawn : reverse ? :suspended : :switched
+    end
+    result,measurement=if status==:measure
         definition=index.owners[previous.authority].origin.spatial_use.definition
         return_judgment(previous,use,answers[question],selected,definition,before,after)
-    elseif isnothing(live) || live.id!=previous.grant
-        (:withdrawn,nothing)
-    elseif event["action"]==previous.intent.reverse
-        (:suspended,nothing)
     else
-        (:switched,nothing)
+        (status,nothing)
     end
     payment=motion_resolution!(work,index,previous,event,root,groups,result,measurement,question)
     return merge(extra,(motion_payment=payment,))
@@ -136,12 +181,22 @@ function motion_return_read(index,grant)
     owner=get(index.owners,motion_return_key(grant.id),nothing)
     isnothing(owner) && return nothing
     p=owner.origin.payment
-    p.grant==grant.id && p.authority==grant.scope && p.previous==grant.event &&
-        p.scope==motion_return_scope(grant.id) && p.outcome==:supported && p.independent &&
-        isdisjoint((p.id,p.request,p.event,p.previous,p.grant,motion_return_key(grant.id)),index.invalid) ||
-        return nothing
-    state=current_scoped_claim(index,p.scope)
-    !isnothing(state) && state.status==:supported && state.proofs==[grant.id] || return nothing
+    if goal_authority_active()
+        motion_payment_rule(6,p.grant==grant.id,p.authority==grant.scope,p.previous==grant.event,
+            p.scope==motion_return_scope(grant.id),p.outcome==:supported,p.independent,
+            isdisjoint((p.id,p.request,p.event,p.previous,p.grant,motion_return_key(grant.id)),index.invalid))==:eligible ||
+            return nothing
+        state=current_scoped_claim(index,p.scope)
+        motion_payment_rule(7,!isnothing(state) && state.status==:supported,
+            !isnothing(state) && state.proofs==[grant.id])==:eligible || return nothing
+    else
+        p.grant==grant.id && p.authority==grant.scope && p.previous==grant.event &&
+            p.scope==motion_return_scope(grant.id) && p.outcome==:supported && p.independent &&
+            isdisjoint((p.id,p.request,p.event,p.previous,p.grant,motion_return_key(grant.id)),index.invalid) ||
+            return nothing
+        state=current_scoped_claim(index,p.scope)
+        !isnothing(state) && state.status==:supported && state.proofs==[grant.id] || return nothing
+    end
     return (;p.scope,p.grant,p.request,p.previous,p.event,resolution=p.id)
 end
 

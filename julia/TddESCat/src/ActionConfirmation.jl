@@ -33,6 +33,24 @@ confirmation_group(::Nothing,ref) = nothing
 
 const CONFIRMATION_SOURCE_VERSION=2
 
+# Share the rule for the finite origin diagram, never its group names,
+# source list or permission. The independent witness still reads each ref.
+function source_verdict(known,missing,overlap)
+    if !native_confirmation_active()
+        return overlap ? :overlap : missing || !known ? :unknown : :separate
+    end
+    key=(known,missing,overlap)
+    w=NativeActionCategory.CHANNEL[]
+    lock(w.kernel.guard) do
+        process_running(w.kernel.process) || error("Missing native origin worker")
+        get!(w.ledger.origins,key) do
+            answer=authority_request(24,(Int.(key),)).reply
+            length(answer)==2 && first(answer)==24 && answer[2] in 0:2 || error("Unknown origin verdict")
+            (:unknown,:separate,:overlap)[answer[2]+1]
+        end
+    end
+end
+
 """Missing origins cannot establish independence. A known overlap takes precedence.
 An empty training set supplies no intervention. Pure, untrained computations
 can be evaluated separately but cannot sign a confirmation proof.
@@ -48,21 +66,23 @@ function assess_source_independence(groups,event,sources)
         isnothing(origin) ? push!(missing,ref) : push!(known,origin)
         (ref==event || (!isnothing(group) && origin==group)) && push!(overlap,ref)
     end
-    status=!isempty(overlap) ? :overlap : !isempty(missing) || isempty(known) ? :unknown : :separate
+    status=source_verdict(!isempty(known),!isempty(missing),!isempty(overlap))
     return (;status,group,source_groups=sort!(collect(known)),missing=sort!(unique!(missing)),overlap=sort!(unique!(overlap)))
 end
 
-# Keep the hot path allocation-free, with the same admission rule.
+# A permission query only needs the first missing or overlapping
+# origin. The detailed assessment above preserves the full witness.
 function outside_confirmation_sources(groups,event,sources)
     group=confirmation_group(groups,event)
-    isnothing(group) && return false
+    isnothing(group) && return source_verdict(false,true,false)==:separate
     observed=false
     for ref in sources
         source=confirmation_group(groups,ref)
-        (isnothing(source) || source==group) && return false
+        isnothing(source) && return source_verdict(observed,true,false)==:separate
+        source==group && return source_verdict(true,false,true)==:separate
         observed=true
     end
-    return observed
+    return source_verdict(observed,false,false)==:separate
 end
 
 function native_confirmation_active()

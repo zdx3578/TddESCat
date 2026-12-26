@@ -399,6 +399,36 @@ class Authority(unittest.TestCase):
         for bad in ([0, 0, 0, 0, 0, 0, 0], [1, 1, 1, 2, 0, 0, 0], [1, 1, 1, 1, 0, 0, 1]):
             self.assertEqual(self.ask(23, bad)[0], 0)
 
+    def test_source_and_motion_payment(self):
+        for observed, missing, overlap in product(range(2), repeat=3):
+            expected = 2 if overlap else int(observed and not missing)
+            self.assertEqual(self.ask(24, [observed, missing, overlap]), [24, expected])
+        self.assertEqual(self.ask(24, [1, 0, -1])[0], 0)
+        for stage, width in enumerate((2, 3, 9, 1, 2, 7, 2, 5), 1):
+            for bits in product(range(2), repeat=width):
+                row = [stage, *bits, *([0] * (9-width))]
+                outcome = self.ask(25, row)
+                if stage in (1, 6, 7):
+                    expected = int(all(bits))
+                elif stage == 2:
+                    restoring, live, reverse = bits
+                    if restoring and not reverse:
+                        self.assertEqual(outcome[0], 0)
+                        continue
+                    expected = 2 if restoring else 3 if not live else 4 if reverse else 5
+                elif stage == 3:
+                    expected = (6 if not bits[0] else 7 if not all(bits[1:5])
+                                else 8 if not all(bits[5:]) else 9)
+                elif stage == 4:
+                    expected = 10 if bits[0] else 8
+                elif stage == 5:
+                    expected = 0 if not bits[0] else 1 if bits[1] else 11
+                else:
+                    expected = 12 if bits[0] else 13 if all(bits[1:]) else 0
+                self.assertEqual(outcome, [25, stage, expected])
+            for i in range(10):
+                self.assertEqual(self.ask(25, changed(row, i, 0 if i == 0 else 2 if i <= width else 1))[0], 0)
+
     def test_early_withdrawals(self):
         stale = [3, 11, 8, 9, 0]
         good = [3, 11, 9, 9, 9]
