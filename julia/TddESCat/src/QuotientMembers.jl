@@ -61,6 +61,29 @@ function learn_members!(learning,input,change,report)
     end
 end
 
+# With this coordinate of the reading removed, the actual target must
+# become ambiguous. A different label on a still-identical response is
+# insufficient. A witness is local to this rule, not a global uniqueness claim.
+function click_distinction(rule,binding,records,observed,target)
+    target==observed && return nothing
+    representative=binding.representative
+    for axis in rule.axes
+        axis.program[1:2]==(:relative_cell,:click) || continue
+        for other in eachindex(rule.proof.classes)
+            other in rule.unresolved && continue
+            axis.column[other]!=axis.column[representative] || continue
+            all(read->read===axis || read.column[other]==read.column[representative],rule.axes) || continue
+            answer=only(rule.answers[rule.proof.table[rule.proof.classes[other]]])
+            opposite=answer[4]
+            (opposite<0 || opposite==target || opposite==answer[3]) && continue
+            return (;source=records[representative].event,obstruction=records[other].event,
+                offset=axis.program[3],reading=axis.values[representative],
+                alternate=axis.values[other],opposite,support=binding.support)
+        end
+    end
+    nothing
+end
+
 function member_predictions(learning,input,reads)
     projections=NamedTuple[]
     for (binding_scope,sites) in member_readings(learning,input)
@@ -80,7 +103,10 @@ function member_predictions(learning,input,reads)
                 successes,failures=get(learning.trials,identity,(0,0))
                 sensitive=scope[2]===:point || any(axis->axis.program[1] in
                     (:current_kind,:click,:displacement,:from_effect),rule.axes)
-                push!(candidates,(;value,identity,sensitive,verified=successes>0 && failures==0,
+                verified=successes>0 && failures==0
+                distinction=verified && scope[2]===:point ?
+                    click_distinction(rule,binding,learning.members.samples[scope],observed,value) : nothing
+                push!(candidates,(;value,identity,sensitive,verified,distinction,
                     invented=any(is_invented_read,rule.axes)))
             end
         end
@@ -89,7 +115,8 @@ function member_predictions(learning,input,reads)
         value=verified ? first(candidates).value : -1
         sensitive=verified && any(item->item.verified && item.sensitive,candidates)
         invented=verified && any(item->item.verified && item.invented,candidates)
-        push!(projections,(;scope,sites,candidates,observed,value,sensitive,invented))
+        distinctions=verified ? [item.distinction for item in candidates if !isnothing(item.distinction)] : []
+        push!(projections,(;scope,sites,candidates,observed,value,sensitive,invented,distinctions))
     end
     projections
 end

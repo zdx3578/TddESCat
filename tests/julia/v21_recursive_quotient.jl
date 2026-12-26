@@ -90,3 +90,39 @@ end
     opposed=(expects_empty=true,edits=NTuple{5,Int}[],)
     @test Effects.quotient_control(evidence,[opposed,option],choices,1,owners).reason==:quotient_contrast
 end
+
+@testset "a competing response and the smallest positive intervention" begin
+    anchor=(6,0,0)
+    screen=UInt8[0 4 4 4]
+    inputs=[Effects.QuotientInput((6,column,0),anchor,(0,0),1,1,screen) for column in (0,1,2)]
+    axis=Effects.quotient_axis(inputs,(:relative_cell,:click,(0,0)))
+    proof=(classes=[1,2,2],table=[1,2],witness=(0,0))
+    answers=[[(0,0,-1,256)],[(0,0,-1,1)]]
+    rule=Effects.QuotientRule(:port,[axis],proof,answers,BitSet(),String[],[6,6,6])
+    records=[(event=string(position),input=inputs[position]) for position in 1:3]
+    binding=Effects.bind_quotient(rule,last(inputs))
+    witness=Effects.click_distinction(rule,binding,records,4,1)
+    @test witness.obstruction=="1" && witness.source=="2"
+    @test witness.reading==4 && witness.alternate==0 && witness.support==2
+    push!(rule.unresolved,1)
+    @test isnothing(Effects.click_distinction(rule,binding,records,4,1))
+    empty!(rule.unresolved)
+    scope=(Effects.quotient_scope(last(inputs)),:point,-1,-1)
+    trials=Dict{Any,Tuple{Int,Int}}()
+    members=(rules=Dict(scope=>[rule]),samples=Dict(scope=>records))
+    memory=(quotient=(;trials,members),previous=(endpoint=[(0,0,1,0)],windows=[1],command=anchor))
+    @test isnothing(Effects.quotient_click_probe(memory,screen,Dict()))
+    trials[(scope,4,binding.identity)]=(1,0)
+    @test Effects.quotient_click_probe(memory,screen,Dict())==(6,1,0)
+    @test Effects.quotient_click_probe(memory,screen,Dict((6,1,0)=>1))==(6,2,0)
+    trials[(scope,4,binding.identity)]=(1,1)
+    @test isnothing(Effects.quotient_click_probe(memory,screen,Dict()))
+    commands=[(6,3,0),(6,1,0)]
+    edits=[(3,0,4,1),(1,0,4,1)]
+    forecasts=[(expects_empty=false,edits=[(0,edit...,)],quotient=(eligible=[edit],
+        distinctions=[(;target=edit)],enabled=false,held=[])) for edit in edits]
+    owners=Dict((0,edit...)=>Set([command]) for (command,edit) in zip(commands,edits))
+    result=Effects.quotient_control(memory,forecasts,commands,1,owners)
+    @test result.index==2 && result.without_distinction==first(commands)
+    @test result.targets==[(0,1,0,4,1)]
+end

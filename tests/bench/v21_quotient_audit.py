@@ -195,6 +195,32 @@ def feedback(start, counts, counters, routes, trace):
     return dict(start=start, end=start + 4, counts=counts, counters=counters, routes=routes, evidence=trace)
 
 
+def verify_distinction(decision, claims, prior, history, witness):
+    """Re-read both earlier clicks and the current binding, using only the public prefix."""
+    def reading(command, image):
+        action, column, row = command
+        horizontal, vertical = witness["offset"]
+        column += horizontal
+        row += vertical
+        check(action == 6 and 0 <= column < 64 and 0 <= row < 64, "invalid learned click offset")
+        return image[64 * row + column]
+
+    target = tuple(witness["target"])
+    check(target in claims["eligible"] & claims["invented"] and
+          list(target[:2]) == decision["command"][1:], "unissued click claim")
+    check(witness["support"] >= 2 and witness["reading"] != witness["alternate"]
+          and reading(decision["command"], prior[3]) == witness["reading"], "unsupported test")
+    for field, colour, answer in (("source", witness["reading"], target[3]),
+                                  ("obstruction", witness["alternate"], witness["opposite"])):
+        event = witness[field]
+        check(event in history and event in decision["witnesses"], "missing prior click witness")
+        command, image, outcome = history[event]
+        position = command[2] * 64 + command[1]
+        actual = 256 if outcome[position] == image[position] else outcome[position]
+        check(reading(command, image) == colour and actual == answer, "wrong historical response")
+    check(target[3] != witness["opposite"], "identical response after removing the distinction")
+
+
 def inspect_game(game, path, versions, changed_goals):
     source = events(path)
     totals, counters, routes = Counter(), Counter(), Counter()
@@ -203,6 +229,7 @@ def inspect_game(game, path, versions, changed_goals):
     part, work, routing, trace = Counter(), Counter(), Counter(), Counter()
     step, sequence, boundary = 0, 0, 0
     prior = None
+    history = {}
 
     def take(kind):
         event = next(source, None)
@@ -215,6 +242,7 @@ def inspect_game(game, path, versions, changed_goals):
         if opening:
             compare(take("reset"), {"initial": prior is None}, "reset origin")
             sequence = 0
+            history.clear()
             command = (0, -1, -1)
             totals["resets"] += 1
             part["resets"] += 1
@@ -223,6 +251,12 @@ def inspect_game(game, path, versions, changed_goals):
             stamp = take("dispatch")
             decision = stamp["decision"]
             claims = verify_issue(stamp, prior, sequence, boundary)
+            for witness in decision.get("distinctions", []):
+                verify_distinction(decision, claims, prior, history, witness)
+                trace["click_distinctions"] += 1
+                if tuple(witness["target"]) in claims["lift_targets"]:
+                    trace["click_distinction_goals"] += 1
+                    trace["click_rank_changed"] += int(decision["without_distinction"] != decision["command"])
             command = tuple(stamp["action"])
             versions.add(tuple(decision["versions"]))
             route = decision["route"]
@@ -237,6 +271,9 @@ def inspect_game(game, path, versions, changed_goals):
                        and after[0] == "NOT_FINISHED" and after[:2] == prior[:2])
         if not aligned:
             boundary = sequence
+            history.clear()
+        elif command[0] == 6:
+            history[str(sequence)] = command, prior[3], after[3]
         if opening:
             check(after[0] == "NOT_FINISHED", "unplayable reset")
             counts = Counter()

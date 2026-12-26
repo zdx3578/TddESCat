@@ -569,7 +569,7 @@ function choose(memory,frame,commands)
         scores,commands,target,excluded=selected.proven-length(targets[chosen]),
         reads=sort!(unique!([evidence;reduce(vcat,[row.reads for row in forecasts])])))
     if !isnothing(promotion)
-        route=merge(route,(;quotient=promotion.reason))
+        route=merge(route,(;quotient=promotion.reason,without_distinction=promotion.without_distinction))
     end
     (;index=chosen,forecast=selected,route)
 end

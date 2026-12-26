@@ -35,8 +35,73 @@ function integrate_quotient!(memory,frame,command,output,reads,unchanged,contest
     if enabled && any(item->any(is_invented_read,item.rule.axes),report.confirmed)
         sort!(union!(usage,report.edits))
     end
-    (;enabled,allocation.extra,allocation.eligible,allocation.held,invented=usage,candidate_count,report.conflict,
+    distinctions=NamedTuple[]
+    for item in report.members
+        isempty(item.distinctions) && continue
+        target=(only(item.sites)...,item.observed,item.value)
+        target in allocation.eligible || continue
+        push!(distinctions,(;target,first(item.distinctions)...))
+    end
+    (;enabled,allocation.extra,allocation.eligible,allocation.held,invented=usage,distinctions,candidate_count,report.conflict,
       confirmed=length(report.confirmed),versions=memory.quotient.worker.versions)
+end
+
+click_distance(command,anchor)=abs(command[2]-anchor[2])+abs(command[3]-anchor[3])
+
+# Only call where the public action domain contains the entire screen.
+# Invert an independently confirmed point program first. Never freeze all
+# pixels to find a new target, never extend a caller's restricted tie set.
+function quotient_click_probe(memory,frame,attempts)
+    learning,previous=memory.quotient,memory.previous
+    (isnothing(learning) || isnothing(previous) || previous.command[1]!=6) && return nothing
+    anchor=previous.command
+    basis=quotient_input(previous,frame,anchor)
+    scope=(quotient_scope(basis),:point,-1,-1)
+    rules=get(learning.members.rules,scope,nothing)
+    isnothing(rules) && return nothing
+    records=learning.members.samples[scope]
+    profiles=Tuple{QuotientRule,Int,Tuple}[]
+    for rule in rules
+        any(axis->axis.program[1:2]==(:relative_cell,:click),rule.axes) || continue
+        seen=Set{Tuple{Int,Int}}()
+        for (index,group) in pairs(rule.proof.classes)
+            # The common point role intentionally erases the old colour
+            # from its output. Recover the binding from the public input.
+            prior=quotient_read(records[index].input,(:relative_cell,:click,(0,0)))
+            (group,prior) in seen && continue
+            push!(seen,(group,prior))
+            answer=rule.answers[rule.proof.table[group]]
+            value=only(answer)[4]
+            (index in rule.unresolved || value==prior || !(0<=value<256)) && continue
+            values=Tuple(axis.values[index] for axis in rule.axes)
+            identity=quotient_identity(scope[1],rule,values,answer)
+            successes,failures=get(learning.trials,(scope,prior,identity),(0,0))
+            successes>0 && failures==0 || continue
+            binding=(;representative=index,support=count(==(group),rule.proof.classes))
+            binding.support>=2 || continue
+            isnothing(click_distinction(rule,binding,records,prior,value)) && continue
+            push!(profiles,(rule,prior,values))
+        end
+    end
+    isempty(profiles) && return nothing
+    height,width=size(frame)
+    for distance in 1:height+width-2
+        for vertical in max(-distance,-anchor[3]):min(distance,height-1-anchor[3])
+            offset=distance-abs(vertical)
+            for horizontal in (offset==0 ? (0,) : (-offset,offset))
+                command=(6,anchor[2]+horizontal,anchor[3]+vertical)
+                (0<=command[2]<width && !haskey(attempts,command)) || continue
+                observed=Int(frame[command[3]+1,command[2]+1])
+                input=QuotientInput(command,basis.previous,basis.center,basis.count,basis.windows,frame)
+                for (rule,prior,values) in profiles
+                    prior==observed || continue
+                    all(quotient_read(input,axis.program)==value for (axis,value) in zip(rule.axes,values)) &&
+                        return command
+                end
+            end
+        end
+    end
+    nothing
 end
 
 # Prefer a tested, observable reversal. A target supported only by a
@@ -47,7 +112,7 @@ function quotient_control(memory,forecasts,commands,original,owners)
         for (column,row,prior,observed) in memory.previous.endpoint)
     baseline=first(forecasts)
     rival=get(baseline,:quotient,nothing)
-    ranked=Tuple{NTuple{3,Int},Int,Vector{Edit}}[]
+    ranked=Tuple{NTuple{5,Int},Int,Vector{Edit}}[]
     for (index,forecast) in pairs(forecasts)
         proof=get(forecast,:quotient,nothing)
         (isnothing(proof) || isempty(proof.eligible)) && continue
@@ -61,12 +126,18 @@ function quotient_control(memory,forecasts,commands,original,owners)
                 (rival.enabled || edit[1:2] in rival.held)) ||
                 any(row->row[1]==0 && row[2:3]==edit[1:2] && row[5]!=edit[4],baseline.edits)
         end
-        score=(Int(!isempty(restores)),Int(opposed),Int(index==1))
+        # When tests have equal control priority, vary a single confirmed
+        # read at the smallest positive distance from the preceding click.
+        tested=any(entry->entry.target in goal,get(proof,:distinctions,()))
+        distance=tested && memory.previous.command[1]==6 ?
+            click_distance(commands[index],memory.previous.command) : 0
+        score=(Int(!isempty(restores)),Int(opposed),Int(distance>0),-distance,Int(index==1))
         push!(ranked,(score,index,goal))
     end
     isempty(ranked) && return nothing
     score,index,targets=ranked[argmax(first.(ranked))]
     index==1 && return nothing
     reason=score[2]==1 ? :quotient_contrast : :quotient_experiment
-    (;index,reason,targets=[(0,edit...) for edit in targets])
+    prior=argmax([(item[1][1],item[1][2],item[1][5]) for item in ranked])
+    (;index,reason,without_distinction=commands[ranked[prior][2]],targets=[(0,edit...) for edit in targets])
 end

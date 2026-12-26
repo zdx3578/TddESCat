@@ -149,6 +149,9 @@ function fit_quotient!(learning,samples,reference,rules)
     end
 end
 
+quotient_identity(scope,rule,values,answer) =
+    (scope,rule.reference,Tuple(axis.program for axis in rule.axes),Tuple(values),answer)
+
 function bind_quotient(rule,input)
     values=Any[]
     indices=collect(eachindex(rule.proof.classes))
@@ -167,9 +170,8 @@ function bind_quotient(rule,input)
     any(position->rule.kinds[position]==input.command[1],indices) || return nothing
     group=rule.proof.classes[index]
     answer=rule.answers[rule.proof.table[group]]
-    identity=(quotient_scope(input),rule.reference,Tuple(axis.program for axis in rule.axes),
-              Tuple(values),answer)
-    (;identity,answer,support=length(indices))
+    identity=quotient_identity(quotient_scope(input),rule,values,answer)
+    (;identity,answer,support=length(indices),representative=index)
 end
 
 function instantiate_quotient(rule,input)

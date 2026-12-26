@@ -46,6 +46,9 @@ function click_menu(episode)
     append!(commands,sort!([location for location in keys(episode.attempts) if location[1]==6]))
     unique!(commands)
     sort!(commands;by=command->get(episode.attempts,command,0))
+    probe=Effects.quotient_click_probe(episode.learner,frame,episode.attempts)
+    isnothing(probe) || probe in commands || push!(commands,probe)
+    commands
 end
 
 function legal_choices(episode)
@@ -98,6 +101,8 @@ function issue!(episode,menu)
       candidates=length(commands),authorized=!isnothing(proof) && proof.enabled,
       signatures=isnothing(proof) ? 0 : proof.candidate_count,
       invented=isnothing(proof) ? Edit[] : proof.invented,
+      distinctions=isnothing(proof) ? NamedTuple[] : proof.distinctions,
+      without_distinction=get(decision.route,:without_distinction,command),
       eligible=isnothing(proof) ? Edit[] : proof.eligible,
       learned_hold=isnothing(proof) ? 0 : length(proof.held),
       witnesses=chosen.reads,versions=episode.learner.quotient.worker.versions)
