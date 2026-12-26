@@ -139,6 +139,7 @@ SPECIALIST = {
     "julia-v22_response_sources": (4, 18, 42),
     "julia-v22_role_contrasts": (12, 18, 26),
     "julia-v22_projection_review": (15, 32, 66),
+    "julia-v22_lineage": (60, 70, 73, 74),
     "julia-v22_payments": (24, 27, 29, 31, 32, 42),
     "julia-v22_relation_numeric_inputs": (11, 12, 33),
     "julia-v22_confirmation": (3, 4, 24, 27, 29, 42),
@@ -159,6 +160,8 @@ SPECIALIST = {
 
 # Static links remain source locators. They convey no runtime evidence.
 BRIDGES = (
+    ((60, 70, 73), "Programs", "ACRevisionPair", "GeneratorPublication", 'input,"revision_roots"'),
+    ((70, 73, 74), "Programs", "ACRevisionTrial", "GeneratorLineage", 'input,"revision_trial"'),
     ((24, 27, 42), "Transactions", "ACSourceVerdict", "ActionConfirmation", "authority_request(24,"),
     ((29, 31, 32), "Transactions", "ACMotionPayment", "MotionSettlements", "authority_request(25,"),
     ((18, 26, 32), "Decision", "ACRoleWitnesses", "RoleProposals", 'raw,"role_witnesses"'),

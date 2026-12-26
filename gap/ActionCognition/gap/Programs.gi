@@ -539,3 +539,48 @@ ACHistoryPaths := function(initial,edges,nodes,leaves)
     od;
     return answer;
 end;
+
+# Select independent roots before constructing owners, readers, or solvers.
+# Each input contains distinct requirement rows and source-group incidence.
+# A strict implication pair takes precedence over an equal-row pair.
+ACRevisionPair := function(material)
+    local pending,equalPair,i,sources,rows,kind,pair,j;
+    pending:=[[],[]]; equalPair:=fail;
+    for i in [1..Length(material)] do
+        sources:=Set(material[i][1]); rows:=material[i][2];
+        if IsEmpty(sources) or Minimum(sources)<1 or IsEmpty(rows) or Length(rows)>64
+           or not ForAll(rows,r->IsSet(r) and not IsEmpty(r) and Minimum(r)>0) then
+            Error("unbound derivation material");
+        fi;
+        if Length(rows)=1 then
+            if equalPair<>fail then continue; fi;
+            kind:=2;
+        elif ForAny(rows,a->ForAny(rows,b->Length(a)<Length(b) and IsSubset(b,a))) then
+            kind:=1;
+        else
+            continue;
+        fi;
+        pair:=First(pending[kind],j->IsEmpty(Intersection(material[j][1],sources)));
+        if pair<>fail then
+            if kind=1 then return [pair,i]; fi;
+            equalPair:=[pair,i];
+        fi;
+        if not ForAny(pending[kind],j->Set(material[j][1])=sources) then Add(pending[kind],i); fi;
+    od;
+    if equalPair<>fail then return equalPair; fi;
+    for j in pending do
+        if not IsEmpty(j) then return [j[1]]; fi;
+    od;
+    return [];
+end;
+
+# Only a reconstructed parent-child-parent run with the same answers may
+# reduce the rows consumed by the solver. Times never grant an adoption.
+ACRevisionTrial := function(arms)
+    if Length(arms)<>3 or not ForAll(arms,a->a[1]>=1 and a[2] in [0,1]) then
+        Error("unbound revision measurements");
+    fi;
+    if ForAny(arms,a->a[2]=0) then return [1]; fi;
+    if arms[1][1]=arms[3][1] and arms[2][1]<arms[1][1] then return [2]; fi;
+    return [3];
+end;

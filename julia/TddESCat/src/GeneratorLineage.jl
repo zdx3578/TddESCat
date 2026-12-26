@@ -87,13 +87,31 @@ function select_transfer(load,ledger,active,groups,invalid,game,observed)
     return nothing
 end
 
+function revision_trial(arms,reference)
+    expected=response_digest(reference)
+    restored=[response_digest(a.call.answer)==expected for a in arms]
+    worker=NativeActionCategory.CHANNEL[]
+    if isnothing(worker)
+        isnothing(LIVE_AUTHORITY[]) || error("Missing generator review")
+        return !all(restored) ? :regression : arms[2].supplied<arms[1].supplied==arms[3].supplied ?
+            :fewer_rows : :no_reduction
+    end
+    input=IOBuffer()
+    println(input,"53 ",length(arms))
+    for (i,arm) in pairs(arms)
+        print(input,arm.supplied,' ',Int(restored[i]),' ')
+    end
+    println(input)
+    code=only(NativeActionCategory.exchange(worker,input,"revision_trial"))
+    code in 1:3 || error("Unknown revision outcome")
+    (:regression,:fewer_rows,:no_reduction)[code]
+end
+
 function measure_transfer(active,selected)
     (;claim,p,t)=selected
     parent=active.generator
     arms=[transfer_arm(g,t) for g in (parent,p.child,parent)]
-    restored=all(a->response_digest(a.call.answer)==response_digest(t.reference),arms)
-    status=!restored ? :regression : arms[2].supplied<arms[1].supplied==arms[3].supplied ?
-        :fewer_rows : :no_reduction
+    status=revision_trial(arms,t.reference)
     return (;status,claim,t.target,arms)
 end
 
@@ -155,20 +173,32 @@ function active_lineage(load,ledger,groups,invalid,game)
     for a in sort!(adopted;by=r->(r["sequence"],r["id"]))
         a["status"]=="adopted" && isdisjoint(a["reads"],invalid) &&
             a["ancestors"]==current.claims && a["parent"]==current.generator.definition || continue
+        haskey(ledger,"claim/"*a["id"]) || continue
         claim=parse_json(ledger["claim/"*a["id"]])
         claim["status"]=="comparison" && isdisjoint(claim["reads"],invalid) || continue
         proposed=load(claim["record"])
-        verify_cover_proposal(proposed,groups,invalid,game;lineage=current)==:comparison || continue
-        p=revision_candidate(proposed,groups,current)
+        claim["id"]==a["id"] && claim["window"]==proposed["id"] &&
+            proposed["source_sequence"]<claim["sequence"] && claim["record"]!=a["record"] || continue
         proof=load(a["record"])
+        proof["phase"]=="settled" && !proof["frozen"] && isempty(proof["cognition"]["open"]) &&
+            proof["game"]==game && claim["sequence"]<proof["source_sequence"]<a["sequence"] || continue
         c=proof["discovery"]["generator"]
         t=c["transfer"]
-        t["status"]=="fewer_rows" && proof["game"]==game && same_lineage(c,current) &&
-            p.id==claim["id"]==a["id"] && t["claim"]==claim && p.child.definition==a["definition"] &&
-            claim["sequence"]<proof["source_sequence"]<a["sequence"] || continue
+        t["status"]=="fewer_rows" && same_lineage(c,current) && t["claim"]==claim &&
+            c["parent"]==current.generator.definition || continue
+        # Rebuild this claim alone. Later proposals are not witnesses for
+        # an earlier adoption. The target must still be independently present.
+        eligible=Dict("claim/"*a["id"]=>ledger["claim/"*a["id"]])
+        selected=select_transfer(load,eligible,current,groups,invalid,game,proof["interventions"])
+        isnothing(selected) && continue
+        p=selected.p
+        p.id==claim["id"] && p.child.definition==a["definition"] &&
+            claim["reads"]==union(proposal_reads(proposed["discovery"]["generator"]["proposal"]),current.reads) ||
+            continue
         reads=adopted_dependency(current,claim,t,a["record"])
-        blocked=sort!(union(current.groups,[g for r in p.roots for g in r.groups],t["target"]["groups"]))
+        blocked=sort!(union(selected.blocked,t["target"]["groups"]))
         reads==a["reads"] && blocked==a["groups"] || continue
+        transfer_evidence(measure_transfer(current,selected))==transfer_evidence(t) || continue
         current=(;generator=p.child,claims=[current.claims;p.id],reads,groups=blocked)
     end
     return current
