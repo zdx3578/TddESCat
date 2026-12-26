@@ -1,0 +1,32 @@
+{
+  "actions": 125,
+  "audit_ended": "2026-12-26T07:06:46,232247178+00:00",
+  "audit_started": "2026-12-26T06:53:58,971824520+00:00",
+  "build": "3d8f9a790e60d2b40ce8a603999a63485604fa46",
+  "diagnostic_after": "1726709bf431faff77ab8187263404005ae12393c27aa6c6a1ba3ce0981ba01c",
+  "diagnostic_before": "1726709bf431faff77ab8187263404005ae12393c27aa6c6a1ba3ce0981ba01c",
+  "game": "s5i5-a48e4b1d",
+  "ordinary_action_budget": 125,
+  "progress": [],
+  "recorded_categories": 125,
+  "resets": 3,
+  "scope": "verified_bounded_launch",
+  "sha256": {
+    "audit-p86q04-v19.json": "d6745b472a204d95c2d088295df01dbb64b743dc568aed4c50430a1262cf4bf5",
+    "audit-p86q04-verified.json": "ac4783a78b3c4df91f78f9df2c205557bb9df8c70465f9d4945bf26c5e0d7c1a",
+    "scripts/v14_public_validation.py": "278713e274532ada19988d171df075d50a844a7a163f7ecd3cfc5bb4b87e665e",
+    "scripts/v21_question_readings.py": "419f5c3a22ddea0e4260b38beef2e77196d5b2100f398477ef57db1584ca9fd9",
+    "scripts/v21_revisit_proofs.py": "49926ecc44a4fa86ccf2d0e9072e3c2d75e627a10da2719fc5a217bb999e9ca8"
+  },
+  "source_unchanged": true,
+  "state": "NOT_FINISHED",
+  "through": {
+    "event": "e-c0de1a2f23164d5a-c000000129",
+    "manifest": "c4563983fa9d5d01112a6070c0535857229f13a90be63877a5b5d89930a240b6",
+    "sequence": 129
+  },
+  "unverified": [],
+  "verdicts": 125,
+  "win": false,
+  "windows": 25
+}

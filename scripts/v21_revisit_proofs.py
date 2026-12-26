@@ -22,6 +22,21 @@ def _observation(row, event, before, after, window, digest):
     return context, observed if window == "public_result" else observed["pattern"]
 
 
+def _failed_in_same_domain(before, after):
+    if after["state"] != "GAME_OVER" or after.get("full_reset"):
+        return False
+    frame = before["frame"][-1]
+    return (all(before[k] == after[k] for k in ("guid", "game_id", "levels_completed"))
+            and bool(after["frame"]) and all(len(f) == len(frame) and all(len(r) == len(frame[0]) for r in f)
+                                             for f in after["frame"]))
+
+
+def _restart(before, action, after):
+    """An observed session-preserving restart is a gap, never a repeat."""
+    return (action == {"id": 0} and before["state"] == "GAME_OVER" and after["state"] == "NOT_FINISHED"
+            and after.get("full_reset") is False and not boundary(before, after))
+
+
 def interrupted_revisit(contract, decision, check, event, receipt, decision_at, check_at, digest):
     """A later observation cannot close or extend an interrupted sequential chain."""
     plan = decision.get("repeat_confirmation") or {}
@@ -94,8 +109,22 @@ def interrupted_revisit(contract, decision, check, event, receipt, decision_at, 
     current = 0
     before = receipt(last)[1]
     for e, after in reversed(chain):
-        if boundary(before, after) or not legal(e["action"], before):
+        if before["state"] == "GAME_OVER":
+            if not _restart(before, e["action"], after):
+                return None
+            before = after
+            continue
+        if before["state"] != "NOT_FINISHED" or not legal(e["action"], before):
             return None
+        if boundary(before, after):
+            # A completed failed episode may intervene before a new binding.
+            # Keep checking the same session, level and frame domain. Do not
+            # count the failure or its RESET as a sequential observation.
+            if (not _failed_in_same_domain(before, after)
+                    or (e["action"] == action and _context(before, digest) == start)):
+                return None
+            before = after
+            continue
         if question and e["action"] == action and _context(before, digest) == start:
             if current >= len(followups):
                 raise ValueError("Unreported matching public revisit")
