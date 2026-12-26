@@ -1,7 +1,7 @@
 # Public trial history is the durable log. The local index is a derived view,
 # never checkpointed or shared across runs. A restart rebuilds it from the exact
 # predecessor chain, before any action/color/component training projection.
-const COMMON_ACTION_VERSION=51
+const COMMON_ACTION_VERSION=52
 include("TransferCatalog.jl")
 include("TransferEvaluation.jl")
 
@@ -233,7 +233,8 @@ function adjacent_settlement(frozen,entry,resulting,pattern,boundary)
     ordered=AdjacentEffects.settle_ordered(frozen.generation.ordered,prior,frames,concrete)
     motion=AdjacentEffects.settle_motion(get(frozen,:common,nothing),prior,frames)
     transport=transport_settlement(get(frozen,:transport,nothing),frames,boundary.history==:continuous)
-    registration=AdjacentEffects.settle_reference(get(frozen,:registration,nothing),frames,boundary.history==:continuous)
+    registration=AdjacentEffects.settle_reference(get(frozen,:registration,nothing),frames,
+        boundary.history==:continuous;prior,programs=frozen.generation.programs)
     control=CommonControl.settle(get(frozen,:control,nothing),concrete,frames)
     if boundary.history!=:continuous
         return (;status=String(boundary.history),counts,frozen.adopted,target_hit=nothing,evidence,motion,control,

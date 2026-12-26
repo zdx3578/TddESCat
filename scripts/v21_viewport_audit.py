@@ -222,10 +222,15 @@ def original_domain(ticket, before, command, final, history):
                  and proof["anchor"] in ticket["reads"])), "unobserved transverse displacement")
     mask = frozen_layer(before, t)
     source = proof["source"]
+    if ticket.get("version", 0) >= 52:
+        require("course" in proof, "missing reference course")
+    course = proof.get("course")
+    require(course is None or (ticket.get("version", 0) >= 52 and source is None),
+            "incompatible reference course")
     if source is None:
         require(anchor and proof["mode"] == "visible" and proof["run"] is None and proof["changes"]
                 and (not section or section["mode"] != "replaced"), "missing local displacement")
-        expected, charts, windows = open_view(before, local, pose, mask, proof)
+        expected, charts, windows = open_view(before, local, pose, mask.copy(), proof)
         status, key = "incomplete_view", proof["anchor"]
     else:
         require(section and section["mode"] == "replaced" and section["source"] == source
@@ -235,6 +240,11 @@ def original_domain(ticket, before, command, final, history):
                 and np.all(mask | (frames[-1] == local)), "incompatible view")
         expected, charts, windows = bind_view(before, local, mask, prior, frames, proof)
         status, key = "registered", source
+    sources = [key]
+    if course is not None:
+        from scripts.v21_reference_course import verify_course
+        chart, sources = verify_course(before, local, expected, command, pose, mask, proof, history, ticket["reads"])
+        charts.append(chart)
     require(key in history and key in ticket["reads"] and np.array_equal(expected, output)
             and charts == proof["visibility"], "unjustified view")
     disputed = []
@@ -246,19 +256,19 @@ def original_domain(ticket, before, command, final, history):
                     for x, y, claimed in zip((start, *frames[:-1]), frames, windows, strict=True))):
                 disputed.append(event)
     if order["status"] != "process" and not ticket["transport"]:
-        duration = len(windows) or None
+        duration = course["duration"] if course else len(windows) or None
         if disputed:
             status = "ambiguous"
             if any(len(history[d][2]) != duration for d in disputed):
                 duration = None
             windows = []
-        require(order["status"] == status and order["sources"] == [key] and order["windows"] == windows
+        require(order["status"] == status and order["sources"] == sources and order["windows"] == windows
                 and order["count"] == duration and order["counterexamples"] == disputed,
                 "invalid trajectory expansion")
     return net_edits(before, local)
 
 
-def verify_settlement(ticket, settled, aligned, width, endpoint):
+def verify_settlement(ticket, settled, aligned, width, endpoint, *, prior=None, frames=None):
     if not ticket or ticket.get("version", 0) < 49:
         return
     proof = ticket["registration"]
@@ -271,6 +281,14 @@ def verify_settlement(ticket, settled, aligned, width, endpoint):
                            for x, y, a, b in proof["changes"])
             result = dict(status="settled", original=hits["original"], revised=hits["revised"],
                           unresolved=hits["unresolved"])
+            if proof.get("course") is not None:
+                from scripts.v21_reference_course import recount
+                require(prior is not None and frames and frames[-1] == endpoint, "missing ordered registration")
+                image = np.frombuffer(prior, np.uint8).reshape(-1, width)
+                actual = [np.frombuffer(f, np.uint8).reshape(image.shape) for f in frames]
+                t = ticket["generation"]
+                result["course"] = recount(image, actual, t["programs"]["heading"], frozen_layer(image, t),
+                                           proof["course"])
     require(settled and "registration" in settled and settled["registration"] == result,
             "wrong registration settlement")
 

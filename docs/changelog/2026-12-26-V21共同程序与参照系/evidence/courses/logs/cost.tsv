@@ -1,0 +1,16 @@
+batch	user_s	system_s	wall	peak_kib	exit
+state-13-m87-first	824.59	6.49	13:47.02	2561228	0
+state-13-m87-first-review	24.34	0.25	0:24.60	251460	0
+course87-first	29.37	0.09	0:29.47	85020	0
+state-13-m87-second	544.56	7.47	10:05.35	2613000	0
+state-13-m87-second-review	35.80	0.32	0:36.14	257680	0
+course87-second	42.14	0.14	0:42.29	85004	0
+state-13-m87-third	550.99	7.85	10:12.58	2719916	0
+state-13-m87-third-review	32.93	0.34	0:33.28	257236	0
+course87-third	41.43	0.11	0:41.55	85016	0
+state-13-m87-joint	570.72	7.71	10:31.08	2673088	0
+state-13-m87-joint-review	31.56	0.28	0:31.85	242028	0
+course87-joint	38.07	0.16	0:38.24	85044	0
+state-13-m87-dev	574.42	9.81	10:35.65	2766764	0
+state-13-m87-dev-review	36.65	0.33	0:37.00	275856	0
+course87-dev	45.93	0.20	0:46.14	103540	0
