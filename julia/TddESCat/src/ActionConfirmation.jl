@@ -65,7 +65,49 @@ function outside_confirmation_sources(groups,event,sources)
     return observed
 end
 
-function repeat_question(observations)
+function native_confirmation_active()
+    !isnothing(NativeActionCategory.CHANNEL[]) && return true
+    isnothing(LIVE_AUTHORITY[]) || error("Confirmation lost the active native worker")
+    false
+end
+
+function confirmation_obligation(observations)
+    isempty(observations) && throw(ArgumentError("A confirmation needs a source event"))
+    source,latest=first(observations),last(observations)
+    window=get(source,:response_window,:ordered)
+    if !native_confirmation_active()
+        question=offline_repeat_question(observations)
+        isnothing(question) || return (;question,conflict=false)
+        value=confirmation_projection(latest,window)
+        conflict=!isnothing(value) && any(r->r.before_digest==latest.before_digest &&
+            !isnothing(confirmation_projection(r,window)) && confirmation_projection(r,window)!=value,
+            @view(observations[1:end-1]))
+        return (;question,conflict)
+    end
+    labels=Dict{Any,Int}()
+    rows=NTuple{3,Int}[]
+    for o in observations
+        value=confirmation_projection(o,window)
+        label=isnothing(value) ? 0 : get!(labels,value,length(labels)+1)
+        push!(rows,(Int(o.event==source.event),Int(o.before_digest==latest.before_digest),label))
+    end
+    w=NativeActionCategory.CHANNEL[]
+    lock(w.kernel.guard) do
+        process_running(w.kernel.process) || error("Missing native confirmation worker")
+        get!(w.ledger.confirmations,rows) do
+            answer=authority_request(17,rows).reply
+            questions=(nothing,:reproduce_response,:observe_readable_response,
+                :test_response_transfer,:distinguish_history_response)
+            length(answer)==3 && answer[1]==17 && answer[2] in 0:4 && answer[3] in (0,1) ||
+                error("Invalid native repeat obligation")
+            (;question=questions[answer[2]+1],conflict=Bool(answer[3]))
+        end
+    end
+end
+
+repeat_question(observations)=confirmation_obligation(observations).question
+
+function offline_repeat_question(observations)
     isempty(observations) && throw(ArgumentError("A confirmation needs a source event"))
     source,latest = first(observations),last(observations)
     length(observations)==1 && return :reproduce_response
@@ -255,6 +297,51 @@ function confirmation_window(task)
     return length(windows)==1 ? only(windows) : :ordered
 end
 
+# Check the frozen action and the exact predecessor before any observer
+# can append this event to a revisit. Neither a changed coordinate nor a
+# repeated history cell can supply a second held-out confirmation.
+function authorize_confirmation(state,before,selected,action,digest)
+    group=state.groups[selected.group]
+    mode=get(selected,:mode,:sequential)
+    mode in (:sequential,:revisit) || error("Unknown repeat mode")
+    revisit=mode===:revisit
+    prior=before.event["event_id"]
+    visits=revisit ? length(group.followups) : length(group.receipts)
+    same_input=first(group.observations).before_digest==digest
+    open=isnothing(confirmation_boundary(group,before.observation))
+    history=group.history_test
+    forecast=get(selected,:forecast,nothing)
+    eligible=if !revisit
+        group.status==:pending && isnothing(forecast)
+    elseif isnothing(history)
+        isnothing(forecast)
+    else
+        !isnothing(forecast) && history.definition==forecast.definition &&
+            get(history,:window,:ordered)==get(forecast,:window,:ordered) &&
+            haskey(history.outcomes,forecast.cell) && history.outcomes[forecast.cell]==forecast.expected &&
+            !haskey(history.heldout,forecast.cell)
+    end
+    if !native_confirmation_active()
+        selected.group==selected.origin==group.origin && group.action==selected.action==action &&
+            selected.before_ref==prior && selected.ordinal==visits+1 && open && eligible ||
+            error("Invalid frozen repeat")
+        if revisit
+            isnothing(state.pending) && prior!=group.last_event && !isnothing(group.revisit) && same_input ||
+                error("Revisit lacks its declared conditions")
+        else
+            state.pending==group.origin && prior==group.last_event || error("Confirmation skipped a public event")
+        end
+        return revisit
+    end
+    row=(revisit ? 2 : 1,authority_id(selected.group),authority_id(selected.origin),authority_id(group.origin),
+        authority_id(state.pending),authority_id(selected.before_ref),authority_id(prior),authority_id(group.last_event),
+        selected.ordinal,visits,authority_id(response_digest(group.action)),authority_id(response_digest(action)),
+        authority_id(response_digest(selected.action)),Int(!isnothing(group.revisit)),Int(same_input),Int(open),Int(eligible))
+    answer=authority_request(18,(row,)).reply
+    answer==[18,first(row)] || error("Invalid native repeat approval")
+    answer[2]==2
+end
+
 function observe_effect_confirmation!(state,before,after,action;selected=nothing,controlled_contrast=false,response_window=:ordered,
                                       history=[before.observation.action["id"]],store=nothing)
     event = after.event["event_id"]
@@ -280,34 +367,24 @@ function observe_effect_confirmation!(state,before,after,action;selected=nothing
         before_level=before.observation.levels_completed,after_level=after.observation.levels_completed,
         before_available=copy(before.observation.available_actions),
         after_available=copy(after.observation.available_actions))
-    revisit = !isnothing(selected) && get(selected,:mode,:sequential) == :revisit
-    if revisit
-        group = state.groups[selected.group]
-        selected.before_ref == prior && group.action == action && !isnothing(group.revisit) &&
-            first(group.observations).before_digest == before_digest || error("Revisit lacks its declared conditions")
-    end
+    isnothing(selected) && !isnothing(state.pending) &&
+        error("Unrelated action interleaved with effect confirmation")
+    revisit=!isnothing(selected) && authorize_confirmation(state,before,selected,action,before_digest)
     settle_revisits!(state,before.observation,action,observation;selected,store)
     if revisit
         state.seen[event] = selected.group
         return effect_confirmation_record(state.groups[selected.group])
     end
     if !isnothing(selected)
-        state.pending == selected.group || error("Confirmation does not belong to the pending group")
         group = state.groups[selected.group]
-        selected.action == action == group.action || error("Confirmation changed the fixed public action")
-        selected.before_ref == prior == group.last_event || error("Confirmation skipped a public event")
-        selected.ordinal == length(group.receipts)+1 || error("Confirmation ordinal is not the next repeat")
         push!(group.receipts,event)
         push!(group.observations,observation)
         group.last_event = event
         state.seen[event] = group.origin
-        if isnothing(repeat_question(group.observations))
+        obligation=confirmation_obligation(group.observations)
+        if isnothing(obligation.question)
             group.status = :completed
-            chosen_window=get(first(group.observations),:response_window,:ordered)
-            latest=confirmation_projection(observation,chosen_window)
-            if !isnothing(latest) && any(r->r.before_digest==before_digest && !isnothing(confirmation_projection(r,chosen_window)) &&
-                    confirmation_projection(r,chosen_window)!=latest,
-                    @view(group.observations[1:end-1]))
+            if obligation.conflict
                 group.revisit = :distinguish_history_response
             end
             state.pending = nothing
@@ -318,7 +395,6 @@ function observe_effect_confirmation!(state,before,after,action;selected=nothing
         # A confirmation receipt never starts another confirmation group.
         return effect_confirmation_record(group)
     end
-    isnothing(state.pending) || error("Unrelated action interleaved with effect confirmation")
     if action["id"] in (0,7) || !(delta.changed || controlled_contrast)
         state.seen[event] = nothing
         return nothing
@@ -349,6 +425,24 @@ end
 
 function persist_pending_confirmation!(store,state,origin)
     isnothing(origin) || persist_effect_confirmation!(store,effect_confirmation_record(state.groups[origin]))
+end
+
+function confirmation_recovery(group,prior,unknown)
+    status=isnothing(prior) ? nothing : get(prior,"status",nothing)
+    if !native_confirmation_active()
+        !isnothing(unknown) && return 1
+        return status in ("blocked","interrupted") && get(prior,"last_event",nothing)==group.last_event &&
+            get(prior,"receipts",nothing)==group.receipts && get(prior,"action",nothing)==group.action &&
+            get(prior,"reason",nothing) isa String ? 2 : 0
+    end
+    row=(Int(!isnothing(unknown)),status=="blocked" ? 1 : status=="interrupted" ? 2 : 0,
+        Int(!isnothing(prior) && get(prior,"last_event",nothing)==group.last_event),
+        Int(!isnothing(prior) && get(prior,"receipts",nothing)==group.receipts),
+        Int(!isnothing(prior) && get(prior,"action",nothing)==group.action),
+        Int(!isnothing(prior) && get(prior,"reason",nothing) isa String))
+    answer=authority_request(19,(row,)).reply
+    length(answer)==2 && first(answer)==19 && answer[2] in 0:2 || error("Invalid native repeat recovery")
+    last(answer)
 end
 
 """Rebuild audit state from validated receipts; never issue or retry a public action."""
@@ -412,17 +506,13 @@ function recover_effect_confirmations!(store,entries)
     if !isnothing(state.pending)
         commands = sort!(records(store,"commands");by=command->command["sequence"])
         unknown = findlast(command->command["completion"] == "outcome_unknown",commands)
-        reason = isnothing(unknown) ? "offline_recovery_only" : "outcome_unknown"
-        command = isnothing(unknown) ? nothing : commands[unknown]["command_id"]
-        status = :blocked
         group = state.groups[state.pending]
         prior = get(saved,group.origin,nothing)
-        if isnothing(unknown) && !isnothing(prior) &&
-                get(prior,"status",nothing) in ("blocked","interrupted") &&
-                get(prior,"last_event",nothing) == group.last_event &&
-                get(prior,"receipts",nothing) == group.receipts &&
-                get(prior,"action",nothing) == group.action &&
-                get(prior,"reason",nothing) isa String
+        disposition=confirmation_recovery(group,prior,unknown)
+        reason = disposition==1 ? "outcome_unknown" : "offline_recovery_only"
+        command = disposition==1 ? commands[unknown]["command_id"] : nothing
+        status = :blocked
+        if disposition==2
             reason = prior["reason"]
             command = get(prior,"blocked_command",nothing)
             status = Symbol(prior["status"])

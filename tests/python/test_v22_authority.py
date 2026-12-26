@@ -277,6 +277,48 @@ class Authority(unittest.TestCase):
         for i, value in enumerate((2, -1, -1, -1, 3, 5, 3, 2, 2)):
             self.assertEqual(self.ask(16, changed(row, i, value))[0], 0)
 
+    def test_confirmation_obligation(self):
+        self.assertEqual(self.ask(17, [1, 1, 0]), [17, 1, 0])
+        for values in product(range(3), repeat=4):
+            for before in product(range(2), repeat=3):
+                known = [i for i in range(3) if values[i] != 0]
+                prior = [i for i in known if before[i]]
+                last = values[3]
+                if last == 0:
+                    outcome = 2
+                elif prior:
+                    outcome = 0
+                elif values[0] == 0:
+                    outcome = 2
+                elif last == values[0]:
+                    outcome = 0 if last in values[1:3] else 3
+                else:
+                    outcome = 0 if last in values[:3] else 4
+                conflict = last != 0 and any(values[i] != last for i in prior)
+                rows = [[int(i == 0), bit, value] for i, (bit, value) in enumerate(zip((*before, 1), values))]
+                self.assertEqual(self.ask(17, *rows), [17, outcome, int(conflict)])
+        for wrong in ([1, 0, 0], [0, 1, 0], [1, 1, -1], [1, 1, 2]):
+            self.assertEqual(self.ask(17, wrong)[0], 0)
+
+    def test_repeat_authorization_and_recovery(self):
+        ticket = [1, HUGE, HUGE, HUGE, HUGE, 19, 19, 19, 3, 2, HUGE, HUGE, HUGE, 0, 0, 1, 1]
+        revisit = [2, HUGE, HUGE, HUGE, 0, 19, 19, 12, 1, 0, HUGE, HUGE, HUGE, 1, 1, 1, 1]
+        study = [3, HUGE, HUGE, HUGE, 0, 0, 0, 0, 2, 1, HUGE, HUGE, HUGE, 0, 0, 0, 0]
+        for row in (ticket, revisit, study):
+            self.assertEqual(self.ask(18, row), [18, row[0]])
+            for i in range(len(row)):
+                if row == ticket and i in (13, 14):
+                    continue
+                new = 19 if (row == revisit and i == 7) else int(not row[i])
+                self.assertEqual(self.ask(18, changed(row, i, new))[0], 0)
+        self.assertEqual(self.ask(18, ticket, ticket)[0], 0)
+        for unknown, status, *same in product(range(2), range(3), *[range(2)]*4):
+            expected = 1 if unknown else 2 if status and all(same) else 0
+            self.assertEqual(self.ask(19, [unknown, status, *same]), [19, expected])
+        invalid = [0, 2, 1, 1, 1, 1]
+        for i in range(6):
+            self.assertEqual(self.ask(19, changed(invalid, i, 3))[0], 0)
+
     def test_early_withdrawals(self):
         stale = [3, 11, 8, 9, 0]
         good = [3, 11, 9, 9, 9]
