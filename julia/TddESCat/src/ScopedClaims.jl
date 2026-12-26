@@ -160,17 +160,83 @@ function scoped_fact_outcome(edge,status,services)
     return result
 end
 
+# Query the actual relation of the live facts. Local ids preserve equality
+# within each column, never control or source authority across uses. Reader,
+# scope, purpose and order are observed only when a successor cites an edge.
+function native_scoped_facts(by_fact)
+    facts=collect(values(by_fact))
+    ids=String[r.id for r in facts]
+    positions=Dict(id=>i for (i,id) in enumerate(ids))
+    scopes=Dict{String,Int}()
+    readers=Dict{String,Int}()
+    groups,proofs=String[],String[]
+    group_ids,proof_ids=Dict{String,Int}(),Dict{String,Int}()
+    function slot!(table,labels,value)
+        get!(table,value) do
+            push!(labels,value)
+            length(labels)
+        end
+    end
+    linked=any(r->hasproperty(r,:resolves),facts)
+    rows=NTuple{9,Int}[]
+    for r in facts
+        outcome=r.outcome===:supported ? 1 : r.outcome===:refuted ? -1 :
+            r.outcome===:awaiting_successor ? 2 : 0
+        group=isnothing(r.group) ? 0 : slot!(group_ids,groups,r.group)
+        proof=slot!(proof_ids,proofs,r.proof)
+        if linked
+            scope=get!(scopes,r.scope,length(scopes)+1)
+            reader=get!(readers,r.reader,length(readers)+1)
+            purpose=r.purpose=="control" ? 1 : r.purpose=="motion_return" ? 2 : 0
+            previous=hasproperty(r,:resolves) ? get(positions,r.resolves,-1) : 0
+            push!(rows,(scope,proof,purpose,reader,r.sequence,group,Int(r.eligible),outcome,previous))
+        else
+            push!(rows,(1,proof,0,1,0,group,Int(r.eligible),outcome,0))
+        end
+    end
+    isempty(rows) && push!(rows,ntuple(_->0,9))
+    w=NativeActionCategory.CHANNEL[]
+    answer=lock(w.kernel.guard) do
+        process_running(w.kernel.process) || error("Missing native scoped facts worker")
+        get!(w.ledger.scoped_facts,rows) do
+            result=authority_request(14,rows).reply
+            length(result)>=6 && result[1]==14 && result[2] in 0:3 &&
+                all(n->0<=n<=length(facts),result[3:6]) && sum(result[3:6])+6==length(result) ||
+                error("Malformed native claim reduction")
+            result
+        end
+    end
+    offset=6
+    function read_column(labels,n)
+        indices=@view answer[offset+1:offset+n]
+        offset+=n
+        issorted(indices) && allunique(indices) && all(in(eachindex(labels)),indices) ||
+            error("Unknown native claim witness")
+        sort!(labels[indices])
+    end
+    status=(:unresolved,:supported,:refuted,:conflict)[answer[2]+1]
+    support=read_column(groups,answer[3])
+    against=read_column(groups,answer[4])
+    accepted=read_column(proofs,answer[5])
+    unread=read_column(ids,answer[6])
+    return (;status,support,against,proofs=accepted,unread)
+end
+
 # A proof is a witness, not part of the scope of a guarantee. A counterexample
 # to one proof cannot be erased by subsequently visiting a supporting proof.
 function reduce_scoped_facts(rows)
     by_fact=Dict{String,NamedTuple}()
+    for r in rows
+        get!(by_fact,r.id,r)==r || error("One scoped fact has contradictory encodings")
+    end
+    if !isnothing(NativeActionCategory.CHANNEL[])
+        return native_scoped_facts(by_fact)
+    end
+    isnothing(LIVE_AUTHORITY[]) || error("Live scope reduction lost the native owner")
     support=Set{String}()
     against=Set{String}()
     proofs=Set{String}()
     unread=Set{String}()
-    for r in rows
-        get!(by_fact,r.id,r)==r || error("One scoped fact has contradictory encodings")
-    end
     replaced=Dict{String,String}()
     for r in values(by_fact)
         hasproperty(r,:resolves) || continue

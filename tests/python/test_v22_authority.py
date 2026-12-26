@@ -183,6 +183,52 @@ class Authority(unittest.TestCase):
         for i, value in enumerate((2, 2, 2, -1, -1, 0, HUGE+1, 0, 30, -1, -1, -1, -1)):
             self.assertEqual(self.ask(13, changed(valid, i, value))[0], 0)
 
+    def test_scoped_facts_follow_complete_successors(self):
+        from scripts.v21_scoped_claims import adjudicate
+        status = ("unresolved", "supported", "refuted", "conflict")
+        outcomes = {-1: "refuted", 0: "unread", 1: "supported", 2: "awaiting_successor"}
+
+        def check(rows):
+            facts = []
+            for i, (scope, proof, purpose, reader, seq, group, eligible, outcome, previous) in enumerate(rows, 1):
+                fact = dict(id=i, reader=reader, scope=scope, sequence=seq, question="q", purpose="control",
+                            eligible=bool(eligible), outcome=outcomes[outcome], group=group, proof=proof)
+                if purpose == 2:
+                    fact["purpose"] = "motion_return"
+                if previous:
+                    fact["resolves"] = previous
+                facts.append(fact)
+            try:
+                ref = adjudicate(list(reversed(facts)))["judgment"]
+            except ValueError:
+                self.assertEqual(self.ask(14, *rows)[0], 0)
+                return
+            columns = [ref[k] for k in ("support", "against", "proofs", "unread")]
+            expected = [14, status.index(ref["status"]), *map(len, columns), *chain.from_iterable(columns)]
+            self.assertEqual(self.ask(14, *rows), expected)
+
+        self.assertEqual(self.ask(14, [0]*9), [14, 0, 0, 0, 0, 0])
+        cases = [(1, 1, 1), (1, 1, -1), (2, 1, 1), (2, 1, -1), (0, 0, 1), (0, 0, 0)]
+        for entries in product(cases, repeat=3):
+            check([[1, i, 1, 1, i, *case, 0] for i, case in enumerate(entries, 1)])
+        # All partitions of three proofs, crossed with all partitions of
+        # their actual event groups. A delayed payment cites only fact one.
+        partitions = ((1, 1, 1), (1, 2, 2), (1, 1, 2), (1, 2, 1), (1, 2, 3))
+        for evidence in product(((-1, 1), (0, 1), (1, 0), (1, 1), (2, 1)), repeat=3):
+            for proofs, groups in product(partitions, repeat=2):
+                check([[1, proof, 1, 1, i, group, live, vote, int(i == 3 and evidence[0][0] == 2)]
+                       for i, (proof, group, (vote, live)) in enumerate(zip(proofs, groups, evidence), 1)])
+        for purpose in (1, 2):
+            pending = [1, 1, purpose, 1, 10, 1, 1, 2, 0]
+            paid = [1, 1, purpose, 1, 11, 2, 1, 1, 1]
+            check([pending, paid])
+            check([changed(paid, 8, 2), pending])
+            for i, value in enumerate((2, 2, 3-purpose, 2, 10, 0, 2, 3, 3)):
+                self.assertEqual(self.ask(14, pending, changed(paid, i, value))[0], 0)
+            self.assertEqual(self.ask(14, pending, paid, paid)[0], 0)
+            self.assertEqual(self.ask(14, changed(pending, 7, 0), paid)[0], 0)
+            self.assertEqual(self.ask(14, changed(pending, 2, 0), changed(paid, 2, 0))[0], 0)
+
     def test_early_withdrawals(self):
         stale = [3, 11, 8, 9, 0]
         good = [3, 11, 9, 9, 9]
