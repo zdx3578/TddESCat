@@ -1,0 +1,497 @@
+{
+  "controls": [
+    {
+      "baseline": 0,
+      "baseline_command": [
+        6,
+        23,
+        56
+      ],
+      "command": [
+        6,
+        20,
+        52
+      ],
+      "game": "r11l-aa269680",
+      "goals": 9,
+      "route": "quotient_experiment",
+      "selected": 9,
+      "step": 15
+    },
+    {
+      "baseline": 0,
+      "baseline_command": [
+        6,
+        0,
+        43
+      ],
+      "command": [
+        6,
+        20,
+        52
+      ],
+      "game": "r11l-aa269680",
+      "goals": 9,
+      "route": "quotient_experiment",
+      "selected": 9,
+      "step": 17
+    },
+    {
+      "baseline": 0,
+      "baseline_command": [
+        4,
+        -1,
+        -1
+      ],
+      "command": [
+        1,
+        -1,
+        -1
+      ],
+      "game": "sk48-41055498",
+      "goals": 4,
+      "route": "quotient_contrast",
+      "selected": 4,
+      "step": 28
+    },
+    {
+      "baseline": 0,
+      "baseline_command": [
+        4,
+        -1,
+        -1
+      ],
+      "command": [
+        2,
+        -1,
+        -1
+      ],
+      "game": "sk48-41055498",
+      "goals": 2,
+      "route": "quotient_contrast",
+      "selected": 2,
+      "step": 29
+    },
+    {
+      "baseline": 0,
+      "baseline_command": [
+        6,
+        26,
+        46
+      ],
+      "command": [
+        6,
+        41,
+        44
+      ],
+      "game": "tn36-ab4f63cc",
+      "goals": 1,
+      "route": "quotient_experiment",
+      "selected": 1,
+      "step": 9
+    },
+    {
+      "baseline": 1,
+      "baseline_command": [
+        6,
+        26,
+        45
+      ],
+      "command": [
+        6,
+        26,
+        44
+      ],
+      "game": "tn36-ab4f63cc",
+      "goals": 1,
+      "route": "quotient_experiment",
+      "selected": 1,
+      "step": 10
+    },
+    {
+      "baseline": 0,
+      "baseline_command": [
+        3,
+        -1,
+        -1
+      ],
+      "command": [
+        2,
+        -1,
+        -1
+      ],
+      "game": "tr87-cd924810",
+      "goals": 6,
+      "route": "quotient_experiment",
+      "selected": 6,
+      "step": 26
+    },
+    {
+      "baseline": 0,
+      "baseline_command": [
+        3,
+        -1,
+        -1
+      ],
+      "command": [
+        2,
+        -1,
+        -1
+      ],
+      "game": "tr87-cd924810",
+      "goals": 6,
+      "route": "quotient_experiment",
+      "selected": 6,
+      "step": 28
+    },
+    {
+      "baseline": 0,
+      "baseline_command": [
+        4,
+        -1,
+        -1
+      ],
+      "command": [
+        3,
+        -1,
+        -1
+      ],
+      "game": "tr87-cd924810",
+      "goals": 14,
+      "route": "quotient_experiment",
+      "selected": 14,
+      "step": 40
+    },
+    {
+      "baseline": 0,
+      "baseline_command": [
+        1,
+        -1,
+        -1
+      ],
+      "command": [
+        4,
+        -1,
+        -1
+      ],
+      "game": "tr87-cd924810",
+      "goals": 13,
+      "route": "quotient_experiment",
+      "selected": 13,
+      "step": 41
+    },
+    {
+      "baseline": 0,
+      "baseline_command": [
+        4,
+        -1,
+        -1
+      ],
+      "command": [
+        3,
+        -1,
+        -1
+      ],
+      "game": "tr87-cd924810",
+      "goals": 14,
+      "route": "quotient_experiment",
+      "selected": 14,
+      "step": 42
+    },
+    {
+      "baseline": 0,
+      "baseline_command": [
+        1,
+        -1,
+        -1
+      ],
+      "command": [
+        4,
+        -1,
+        -1
+      ],
+      "game": "tr87-cd924810",
+      "goals": 13,
+      "route": "quotient_experiment",
+      "selected": 13,
+      "step": 43
+    },
+    {
+      "baseline": 0,
+      "baseline_command": [
+        1,
+        -1,
+        -1
+      ],
+      "command": [
+        4,
+        -1,
+        -1
+      ],
+      "game": "tr87-cd924810",
+      "goals": 13,
+      "route": "quotient_experiment",
+      "selected": 13,
+      "step": 45
+    },
+    {
+      "baseline": 0,
+      "baseline_command": [
+        1,
+        -1,
+        -1
+      ],
+      "command": [
+        4,
+        -1,
+        -1
+      ],
+      "game": "tr87-cd924810",
+      "goals": 13,
+      "route": "quotient_experiment",
+      "selected": 13,
+      "step": 47
+    },
+    {
+      "baseline": 0,
+      "baseline_command": [
+        1,
+        -1,
+        -1
+      ],
+      "command": [
+        4,
+        -1,
+        -1
+      ],
+      "game": "tr87-cd924810",
+      "goals": 13,
+      "route": "quotient_experiment",
+      "selected": 13,
+      "step": 49
+    }
+  ],
+  "counts": {
+    "actual_complete": 0,
+    "baseline_complete": 1,
+    "commands": 1250,
+    "control_pairs": 15,
+    "control_prefixes": 938,
+    "controlled_hits": 131,
+    "controlled_targets": 131,
+    "exclusive_complete": 14,
+    "games": 25,
+    "object_prefixes": 308,
+    "proposed_complete": 0,
+    "rejection_pairs": 2,
+    "rejection_prefixes": 98,
+    "selected_complete": 15
+  },
+  "gap_versions": [
+    "4.16.1",
+    "2026.12-25",
+    "2026.12-05"
+  ],
+  "native_checks": [
+    {
+      "classes": 5,
+      "sufficient": true
+    },
+    {
+      "classes": 3,
+      "sufficient": false
+    },
+    {
+      "classes": 2,
+      "sufficient": false
+    },
+    {
+      "classes": 2,
+      "sufficient": true
+    },
+    {
+      "classes": 15,
+      "sufficient": true
+    },
+    {
+      "classes": 5,
+      "sufficient": false
+    },
+    {
+      "classes": 3,
+      "sufficient": true
+    },
+    {
+      "classes": 2,
+      "sufficient": false
+    },
+    {
+      "classes": 2,
+      "sufficient": false
+    },
+    {
+      "classes": 1,
+      "sufficient": true
+    },
+    {
+      "classes": 5,
+      "sufficient": true
+    },
+    {
+      "classes": 2,
+      "sufficient": false
+    }
+  ],
+  "observations": [
+    {
+      "action_sizes": [
+        4,
+        9,
+        9
+      ],
+      "ambiguous_pairs": 5,
+      "first_conflict": {
+        "commands": [
+          [
+            26,
+            43
+          ],
+          [
+            26,
+            47
+          ]
+        ],
+        "screen_difference": [
+          [
+            25,
+            42,
+            5,
+            1
+          ],
+          [
+            26,
+            42,
+            5,
+            1
+          ],
+          [
+            27,
+            42,
+            5,
+            1
+          ]
+        ]
+      },
+      "full_sizes": [
+        1,
+        1,
+        2,
+        9,
+        9
+      ],
+      "game": "tn36-ab4f63cc",
+      "members": [
+        [
+          [
+            26,
+            44
+          ],
+          [
+            26,
+            45
+          ],
+          [
+            26,
+            46
+          ]
+        ],
+        [
+          [
+            41,
+            44
+          ],
+          [
+            41,
+            45
+          ],
+          [
+            41,
+            46
+          ]
+        ]
+      ],
+      "step": 9,
+      "trials": 22
+    },
+    {
+      "action_sizes": [
+        2,
+        9
+      ],
+      "ambiguous_pairs": 1,
+      "first_conflict": {
+        "commands": [
+          [
+            26,
+            43
+          ],
+          [
+            26,
+            47
+          ]
+        ],
+        "screen_difference": [
+          [
+            25,
+            42,
+            5,
+            1
+          ],
+          [
+            26,
+            42,
+            5,
+            1
+          ],
+          [
+            27,
+            42,
+            5,
+            1
+          ]
+        ]
+      },
+      "full_sizes": [
+        1,
+        1,
+        9
+      ],
+      "game": "tn36-ab4f63cc",
+      "members": [
+        [
+          [
+            26,
+            44
+          ],
+          [
+            26,
+            45
+          ],
+          [
+            26,
+            46
+          ]
+        ]
+      ],
+      "step": 10,
+      "trials": 11
+    }
+  ],
+  "same_support_transfer": {
+    "correct": 11,
+    "correct_stay": 2,
+    "correct_write": 9,
+    "seen": 11
+  },
+  "source": "941255ff3b2dfdd4d47f378ede8c497a5846fead406bc8b29e03d1094e975ad9"
+}

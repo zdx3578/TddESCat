@@ -1,0 +1,37 @@
+{
+  "extension": 357,
+  "extension_changes": [
+    "ActionQuotients.g",
+    "AdjacentEffects.jl",
+    "AdjacentIntake.jl",
+    "OnlineDriver.jl",
+    "QuotientControl.jl",
+    "QuotientDimensions.jl",
+    "QuotientMembers.jl",
+    "QuotientNative.jl",
+    "RecursiveQuotients.jl"
+  ],
+  "gap_files": [
+    "ActionCategories.g",
+    "ActionQuotients.g"
+  ],
+  "julia": "1.12.6",
+  "merged_shared": {
+    "AdjacentIntake.jl": "d897ea83ef1269a1db86cd0cf0f2e428be35e332cbc83714799f15f5a6a83f63",
+    "OnlineDriver.jl": "5929e2d76988e38aa49f423df1bdfaa983f3e03c899a96f6f9f341216caa8b9d"
+  },
+  "original": 351,
+  "parsed": 356,
+  "primary": 352,
+  "primary_changes": [
+    "ActionAgenda.jl",
+    "AdjacentIntake.jl",
+    "EndpointProjection.jl",
+    "OnlineDriver.jl",
+    "PermutationRoutes.jl",
+    "QuestionContracts.jl",
+    "RevisitProjection.jl",
+    "ServiceProjection.jl",
+    "TransitionExperiments.jl"
+  ]
+}
