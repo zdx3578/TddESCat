@@ -1,0 +1,6 @@
+pair=tn36-ab4f63cc 9 10
+tested=22 screen_classes=5 projected_classes=3 members=[[(26, 44), (26, 45), (26, 46)], [(41, 44), (41, 45), (41, 46)]] projection_to_screen_conflict=(4, 8) colour_conflict=(1, 4)
+role_programs=[(:identity, 15), (:class, 2)]
+retained_groups=1 trials=11 answered=11 correct=11 changes=9 changes_correct=9
+tested=11 screen_classes=3 projected_classes=2 members=[[(26, 44), (26, 45), (26, 46)]] projection_to_screen_conflict=(4, 8) colour_conflict=(1, 4)
+native=(native_calls = 14, cache_hits = 1, failures = 8)

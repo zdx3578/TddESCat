@@ -1,0 +1,20 @@
+Test Summary:              | Pass  Total  Time
+incomparable read programs |    5      5  1.3s
+Test Summary:                             | Pass  Total  Time
+native factor, inverse image and conflict |    6      6  0.0s
+Test Summary:                                     | Pass  Total  Time
+discover only necessary before-frame distinctions |   12     12  1.0s
+Test Summary:                                | Pass  Total  Time
+all members or none and no borrowed contrast |    8      8  3.9s
+Test Summary:                                               | Pass  Total  Time
+a competing response and the smallest positive intervention |    9      9  3.2s
+....
+----------------------------------------------------------------------
+Ran 4 tests in 0.007s
+
+OK
+....
+----------------------------------------------------------------------
+Ran 4 tests in 0.148s
+
+OK

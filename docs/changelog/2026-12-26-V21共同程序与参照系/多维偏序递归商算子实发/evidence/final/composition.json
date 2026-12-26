@@ -1,0 +1,1393 @@
+{
+  "complete": true,
+  "counts": {
+    "active": 31723,
+    "active_exact": 835,
+    "active_hits": 31288,
+    "actual": 39423,
+    "added": 0,
+    "added_hits": 0,
+    "commands": 1250,
+    "continuous": 1235,
+    "control": 31723,
+    "control_exact": 835,
+    "control_hits": 31288,
+    "gained": 0,
+    "goal_retained": 131,
+    "goal_unique": 0,
+    "goals": 131,
+    "invented": 19,
+    "invented_retained": 18,
+    "lifted": 208,
+    "lost": 0,
+    "nonempty": 1017,
+    "removed": 0,
+    "removed_hits": 0,
+    "retained": 198,
+    "unique": 0
+  },
+  "games": {
+    "ar25-e3c63847": {
+      "counts": {
+        "active": 3390,
+        "active_exact": 37,
+        "active_hits": 3388,
+        "actual": 3822,
+        "added": 0,
+        "added_hits": 0,
+        "commands": 50,
+        "continuous": 49,
+        "control": 3390,
+        "control_exact": 37,
+        "control_hits": 3388,
+        "gained": 0,
+        "goal_retained": 0,
+        "goal_unique": 0,
+        "goals": 0,
+        "invented": 0,
+        "invented_retained": 0,
+        "lifted": 0,
+        "lost": 0,
+        "nonempty": 42,
+        "removed": 0,
+        "removed_hits": 0,
+        "retained": 0,
+        "unique": 0
+      },
+      "effects": []
+    },
+    "bp35-0a0ad940": {
+      "counts": {
+        "active": 2752,
+        "active_exact": 33,
+        "active_hits": 2710,
+        "actual": 4473,
+        "added": 0,
+        "added_hits": 0,
+        "commands": 50,
+        "continuous": 45,
+        "control": 2752,
+        "control_exact": 33,
+        "control_hits": 2710,
+        "gained": 0,
+        "goal_retained": 0,
+        "goal_unique": 0,
+        "goals": 0,
+        "invented": 0,
+        "invented_retained": 0,
+        "lifted": 0,
+        "lost": 0,
+        "nonempty": 45,
+        "removed": 0,
+        "removed_hits": 0,
+        "retained": 0,
+        "unique": 0
+      },
+      "effects": []
+    },
+    "cd82-fb555c5d": {
+      "counts": {
+        "active": 3230,
+        "active_exact": 27,
+        "active_hits": 3228,
+        "actual": 4132,
+        "added": 0,
+        "added_hits": 0,
+        "commands": 50,
+        "continuous": 50,
+        "control": 3230,
+        "control_exact": 27,
+        "control_hits": 3228,
+        "gained": 0,
+        "goal_retained": 0,
+        "goal_unique": 0,
+        "goals": 0,
+        "invented": 0,
+        "invented_retained": 0,
+        "lifted": 0,
+        "lost": 0,
+        "nonempty": 37,
+        "removed": 0,
+        "removed_hits": 0,
+        "retained": 0,
+        "unique": 0
+      },
+      "effects": []
+    },
+    "cn04-65d47d14": {
+      "counts": {
+        "active": 1374,
+        "active_exact": 12,
+        "active_hits": 1374,
+        "actual": 2360,
+        "added": 0,
+        "added_hits": 0,
+        "commands": 50,
+        "continuous": 50,
+        "control": 1374,
+        "control_exact": 12,
+        "control_hits": 1374,
+        "gained": 0,
+        "goal_retained": 0,
+        "goal_unique": 0,
+        "goals": 0,
+        "invented": 0,
+        "invented_retained": 0,
+        "lifted": 0,
+        "lost": 0,
+        "nonempty": 22,
+        "removed": 0,
+        "removed_hits": 0,
+        "retained": 0,
+        "unique": 0
+      },
+      "effects": []
+    },
+    "dc22-4c9bff3e": {
+      "counts": {
+        "active": 345,
+        "active_exact": 45,
+        "active_hits": 344,
+        "actual": 506,
+        "added": 0,
+        "added_hits": 0,
+        "commands": 50,
+        "continuous": 50,
+        "control": 345,
+        "control_exact": 45,
+        "control_hits": 344,
+        "gained": 0,
+        "goal_retained": 0,
+        "goal_unique": 0,
+        "goals": 0,
+        "invented": 0,
+        "invented_retained": 0,
+        "lifted": 10,
+        "lost": 0,
+        "nonempty": 50,
+        "removed": 0,
+        "removed_hits": 0,
+        "retained": 10,
+        "unique": 0
+      },
+      "effects": [
+        {
+          "active_only": [],
+          "command": [
+            2,
+            -1,
+            -1
+          ],
+          "control_only": [],
+          "lost_goals": [],
+          "lost_lifted": [],
+          "step": 8
+        },
+        {
+          "active_only": [],
+          "command": [
+            4,
+            -1,
+            -1
+          ],
+          "control_only": [],
+          "lost_goals": [],
+          "lost_lifted": [],
+          "step": 17
+        },
+        {
+          "active_only": [],
+          "command": [
+            2,
+            -1,
+            -1
+          ],
+          "control_only": [],
+          "lost_goals": [],
+          "lost_lifted": [],
+          "step": 18
+        }
+      ]
+    },
+    "ft09-0d8bbf25": {
+      "counts": {
+        "active": 0,
+        "active_exact": 0,
+        "active_hits": 0,
+        "actual": 0,
+        "added": 0,
+        "added_hits": 0,
+        "commands": 50,
+        "continuous": 50,
+        "control": 0,
+        "control_exact": 0,
+        "control_hits": 0,
+        "gained": 0,
+        "goal_retained": 0,
+        "goal_unique": 0,
+        "goals": 0,
+        "invented": 0,
+        "invented_retained": 0,
+        "lifted": 0,
+        "lost": 0,
+        "nonempty": 0,
+        "removed": 0,
+        "removed_hits": 0,
+        "retained": 0,
+        "unique": 0
+      },
+      "effects": []
+    },
+    "g50t-5849a774": {
+      "counts": {
+        "active": 1256,
+        "active_exact": 27,
+        "active_hits": 1174,
+        "actual": 1529,
+        "added": 0,
+        "added_hits": 0,
+        "commands": 50,
+        "continuous": 50,
+        "control": 1256,
+        "control_exact": 27,
+        "control_hits": 1174,
+        "gained": 0,
+        "goal_retained": 0,
+        "goal_unique": 0,
+        "goals": 0,
+        "invented": 0,
+        "invented_retained": 0,
+        "lifted": 0,
+        "lost": 0,
+        "nonempty": 38,
+        "removed": 0,
+        "removed_hits": 0,
+        "retained": 0,
+        "unique": 0
+      },
+      "effects": []
+    },
+    "ka59-9f096b4a": {
+      "counts": {
+        "active": 589,
+        "active_exact": 34,
+        "active_hits": 567,
+        "actual": 648,
+        "added": 0,
+        "added_hits": 0,
+        "commands": 50,
+        "continuous": 50,
+        "control": 589,
+        "control_exact": 34,
+        "control_hits": 567,
+        "gained": 0,
+        "goal_retained": 0,
+        "goal_unique": 0,
+        "goals": 0,
+        "invented": 0,
+        "invented_retained": 0,
+        "lifted": 0,
+        "lost": 0,
+        "nonempty": 44,
+        "removed": 0,
+        "removed_hits": 0,
+        "retained": 0,
+        "unique": 0
+      },
+      "effects": []
+    },
+    "lf52-271a04aa": {
+      "counts": {
+        "active": 48,
+        "active_exact": 48,
+        "active_hits": 48,
+        "actual": 49,
+        "added": 0,
+        "added_hits": 0,
+        "commands": 50,
+        "continuous": 49,
+        "control": 48,
+        "control_exact": 48,
+        "control_hits": 48,
+        "gained": 0,
+        "goal_retained": 0,
+        "goal_unique": 0,
+        "goals": 0,
+        "invented": 0,
+        "invented_retained": 0,
+        "lifted": 0,
+        "lost": 0,
+        "nonempty": 49,
+        "removed": 0,
+        "removed_hits": 0,
+        "retained": 0,
+        "unique": 0
+      },
+      "effects": []
+    },
+    "lp85-305b61c3": {
+      "counts": {
+        "active": 343,
+        "active_exact": 1,
+        "active_hits": 298,
+        "actual": 879,
+        "added": 0,
+        "added_hits": 0,
+        "commands": 50,
+        "continuous": 50,
+        "control": 343,
+        "control_exact": 1,
+        "control_hits": 298,
+        "gained": 0,
+        "goal_retained": 0,
+        "goal_unique": 0,
+        "goals": 0,
+        "invented": 0,
+        "invented_retained": 0,
+        "lifted": 0,
+        "lost": 0,
+        "nonempty": 3,
+        "removed": 0,
+        "removed_hits": 0,
+        "retained": 0,
+        "unique": 0
+      },
+      "effects": []
+    },
+    "ls20-9607627b": {
+      "counts": {
+        "active": 2296,
+        "active_exact": 44,
+        "active_hits": 2267,
+        "actual": 2586,
+        "added": 0,
+        "added_hits": 0,
+        "commands": 50,
+        "continuous": 50,
+        "control": 2296,
+        "control_exact": 44,
+        "control_hits": 2267,
+        "gained": 0,
+        "goal_retained": 0,
+        "goal_unique": 0,
+        "goals": 0,
+        "invented": 0,
+        "invented_retained": 0,
+        "lifted": 9,
+        "lost": 0,
+        "nonempty": 50,
+        "removed": 0,
+        "removed_hits": 0,
+        "retained": 0,
+        "unique": 0
+      },
+      "effects": [
+        {
+          "active_only": [],
+          "command": [
+            2,
+            -1,
+            -1
+          ],
+          "control_only": [],
+          "lost_goals": [],
+          "lost_lifted": [
+            [
+              39,
+              45,
+              12,
+              3
+            ],
+            [
+              39,
+              46,
+              12,
+              3
+            ],
+            [
+              39,
+              47,
+              9,
+              3
+            ],
+            [
+              39,
+              48,
+              9,
+              3
+            ],
+            [
+              39,
+              49,
+              9,
+              3
+            ],
+            [
+              40,
+              49,
+              9,
+              3
+            ],
+            [
+              41,
+              49,
+              9,
+              3
+            ],
+            [
+              42,
+              49,
+              9,
+              3
+            ],
+            [
+              43,
+              49,
+              9,
+              3
+            ]
+          ],
+          "step": 9
+        }
+      ]
+    },
+    "m0r0-dadda488": {
+      "counts": {
+        "active": 3263,
+        "active_exact": 37,
+        "active_hits": 3240,
+        "actual": 3642,
+        "added": 0,
+        "added_hits": 0,
+        "commands": 50,
+        "continuous": 50,
+        "control": 3263,
+        "control_exact": 37,
+        "control_hits": 3240,
+        "gained": 0,
+        "goal_retained": 0,
+        "goal_unique": 0,
+        "goals": 0,
+        "invented": 0,
+        "invented_retained": 0,
+        "lifted": 63,
+        "lost": 0,
+        "nonempty": 42,
+        "removed": 0,
+        "removed_hits": 0,
+        "retained": 63,
+        "unique": 0
+      },
+      "effects": [
+        {
+          "active_only": [],
+          "command": [
+            2,
+            -1,
+            -1
+          ],
+          "control_only": [],
+          "lost_goals": [],
+          "lost_lifted": [],
+          "step": 9
+        },
+        {
+          "active_only": [],
+          "command": [
+            2,
+            -1,
+            -1
+          ],
+          "control_only": [],
+          "lost_goals": [],
+          "lost_lifted": [],
+          "step": 15
+        },
+        {
+          "active_only": [],
+          "command": [
+            3,
+            -1,
+            -1
+          ],
+          "control_only": [],
+          "lost_goals": [],
+          "lost_lifted": [],
+          "step": 29
+        },
+        {
+          "active_only": [],
+          "command": [
+            1,
+            -1,
+            -1
+          ],
+          "control_only": [],
+          "lost_goals": [],
+          "lost_lifted": [],
+          "step": 32
+        },
+        {
+          "active_only": [],
+          "command": [
+            3,
+            -1,
+            -1
+          ],
+          "control_only": [],
+          "lost_goals": [],
+          "lost_lifted": [],
+          "step": 35
+        },
+        {
+          "active_only": [],
+          "command": [
+            4,
+            -1,
+            -1
+          ],
+          "control_only": [],
+          "lost_goals": [],
+          "lost_lifted": [],
+          "step": 36
+        },
+        {
+          "active_only": [],
+          "command": [
+            4,
+            -1,
+            -1
+          ],
+          "control_only": [],
+          "lost_goals": [],
+          "lost_lifted": [],
+          "step": 37
+        }
+      ]
+    },
+    "r11l-aa269680": {
+      "counts": {
+        "active": 1582,
+        "active_exact": 43,
+        "active_hits": 1526,
+        "actual": 1608,
+        "added": 0,
+        "added_hits": 0,
+        "commands": 50,
+        "continuous": 50,
+        "control": 1582,
+        "control_exact": 43,
+        "control_hits": 1526,
+        "gained": 0,
+        "goal_retained": 18,
+        "goal_unique": 0,
+        "goals": 18,
+        "invented": 17,
+        "invented_retained": 16,
+        "lifted": 7,
+        "lost": 0,
+        "nonempty": 50,
+        "removed": 0,
+        "removed_hits": 0,
+        "retained": 6,
+        "unique": 0
+      },
+      "effects": [
+        {
+          "active_only": [],
+          "command": [
+            6,
+            21,
+            53
+          ],
+          "control_only": [],
+          "lost_goals": [],
+          "lost_lifted": [],
+          "step": 11
+        },
+        {
+          "active_only": [],
+          "command": [
+            6,
+            20,
+            52
+          ],
+          "control_only": [],
+          "lost_goals": [],
+          "lost_lifted": [],
+          "step": 15
+        },
+        {
+          "active_only": [],
+          "command": [
+            6,
+            20,
+            52
+          ],
+          "control_only": [],
+          "lost_goals": [],
+          "lost_lifted": [],
+          "step": 17
+        },
+        {
+          "active_only": [],
+          "command": [
+            6,
+            12,
+            49
+          ],
+          "control_only": [],
+          "lost_goals": [],
+          "lost_lifted": [],
+          "step": 19
+        },
+        {
+          "active_only": [],
+          "command": [
+            6,
+            20,
+            53
+          ],
+          "control_only": [],
+          "lost_goals": [],
+          "lost_lifted": [],
+          "step": 23
+        },
+        {
+          "active_only": [],
+          "command": [
+            6,
+            12,
+            50
+          ],
+          "control_only": [],
+          "lost_goals": [],
+          "lost_lifted": [],
+          "step": 25
+        },
+        {
+          "active_only": [],
+          "command": [
+            6,
+            19,
+            50
+          ],
+          "control_only": [],
+          "lost_goals": [],
+          "lost_lifted": [],
+          "step": 34
+        },
+        {
+          "active_only": [],
+          "command": [
+            6,
+            24,
+            36
+          ],
+          "control_only": [],
+          "lost_goals": [],
+          "lost_lifted": [],
+          "step": 39
+        },
+        {
+          "active_only": [],
+          "command": [
+            6,
+            19,
+            48
+          ],
+          "control_only": [],
+          "lost_goals": [],
+          "lost_lifted": [],
+          "step": 41
+        },
+        {
+          "active_only": [],
+          "command": [
+            6,
+            18,
+            50
+          ],
+          "control_only": [],
+          "lost_goals": [],
+          "lost_lifted": [
+            [
+              18,
+              50,
+              6,
+              15
+            ]
+          ],
+          "step": 42
+        },
+        {
+          "active_only": [],
+          "command": [
+            6,
+            24,
+            35
+          ],
+          "control_only": [],
+          "lost_goals": [],
+          "lost_lifted": [],
+          "step": 49
+        }
+      ]
+    },
+    "re86-4e57566e": {
+      "counts": {
+        "active": 2140,
+        "active_exact": 40,
+        "active_hits": 2134,
+        "actual": 2380,
+        "added": 0,
+        "added_hits": 0,
+        "commands": 50,
+        "continuous": 50,
+        "control": 2140,
+        "control_exact": 40,
+        "control_hits": 2134,
+        "gained": 0,
+        "goal_retained": 0,
+        "goal_unique": 0,
+        "goals": 0,
+        "invented": 0,
+        "invented_retained": 0,
+        "lifted": 0,
+        "lost": 0,
+        "nonempty": 50,
+        "removed": 0,
+        "removed_hits": 0,
+        "retained": 0,
+        "unique": 0
+      },
+      "effects": []
+    },
+    "s5i5-a48e4b1d": {
+      "counts": {
+        "active": 62,
+        "active_exact": 43,
+        "active_hits": 60,
+        "actual": 81,
+        "added": 0,
+        "added_hits": 0,
+        "commands": 50,
+        "continuous": 49,
+        "control": 62,
+        "control_exact": 43,
+        "control_hits": 60,
+        "gained": 0,
+        "goal_retained": 0,
+        "goal_unique": 0,
+        "goals": 0,
+        "invented": 0,
+        "invented_retained": 0,
+        "lifted": 0,
+        "lost": 0,
+        "nonempty": 49,
+        "removed": 0,
+        "removed_hits": 0,
+        "retained": 0,
+        "unique": 0
+      },
+      "effects": []
+    },
+    "sb26-7fbdac44": {
+      "counts": {
+        "active": 46,
+        "active_exact": 44,
+        "active_hits": 44,
+        "actual": 46,
+        "added": 0,
+        "added_hits": 0,
+        "commands": 50,
+        "continuous": 49,
+        "control": 46,
+        "control_exact": 44,
+        "control_hits": 44,
+        "gained": 0,
+        "goal_retained": 0,
+        "goal_unique": 0,
+        "goals": 0,
+        "invented": 0,
+        "invented_retained": 0,
+        "lifted": 0,
+        "lost": 0,
+        "nonempty": 46,
+        "removed": 0,
+        "removed_hits": 0,
+        "retained": 0,
+        "unique": 0
+      },
+      "effects": []
+    },
+    "sc25-f9b21a2f": {
+      "counts": {
+        "active": 964,
+        "active_exact": 30,
+        "active_hits": 956,
+        "actual": 1064,
+        "added": 0,
+        "added_hits": 0,
+        "commands": 50,
+        "continuous": 50,
+        "control": 964,
+        "control_exact": 30,
+        "control_hits": 956,
+        "gained": 0,
+        "goal_retained": 0,
+        "goal_unique": 0,
+        "goals": 0,
+        "invented": 0,
+        "invented_retained": 0,
+        "lifted": 14,
+        "lost": 0,
+        "nonempty": 41,
+        "removed": 0,
+        "removed_hits": 0,
+        "retained": 14,
+        "unique": 0
+      },
+      "effects": [
+        {
+          "active_only": [],
+          "command": [
+            4,
+            -1,
+            -1
+          ],
+          "control_only": [],
+          "lost_goals": [],
+          "lost_lifted": [],
+          "step": 28
+        }
+      ]
+    },
+    "sk48-41055498": {
+      "counts": {
+        "active": 2615,
+        "active_exact": 38,
+        "active_hits": 2615,
+        "actual": 2834,
+        "added": 0,
+        "added_hits": 0,
+        "commands": 50,
+        "continuous": 49,
+        "control": 2615,
+        "control_exact": 38,
+        "control_hits": 2615,
+        "gained": 0,
+        "goal_retained": 6,
+        "goal_unique": 0,
+        "goals": 6,
+        "invented": 0,
+        "invented_retained": 0,
+        "lifted": 0,
+        "lost": 0,
+        "nonempty": 44,
+        "removed": 0,
+        "removed_hits": 0,
+        "retained": 0,
+        "unique": 0
+      },
+      "effects": [
+        {
+          "active_only": [],
+          "command": [
+            1,
+            -1,
+            -1
+          ],
+          "control_only": [],
+          "lost_goals": [],
+          "lost_lifted": [],
+          "step": 28
+        },
+        {
+          "active_only": [],
+          "command": [
+            2,
+            -1,
+            -1
+          ],
+          "control_only": [],
+          "lost_goals": [],
+          "lost_lifted": [],
+          "step": 29
+        }
+      ]
+    },
+    "sp80-0ee2d095": {
+      "counts": {
+        "active": 2595,
+        "active_exact": 41,
+        "active_hits": 2595,
+        "actual": 3369,
+        "added": 0,
+        "added_hits": 0,
+        "commands": 50,
+        "continuous": 49,
+        "control": 2595,
+        "control_exact": 41,
+        "control_hits": 2595,
+        "gained": 0,
+        "goal_retained": 0,
+        "goal_unique": 0,
+        "goals": 0,
+        "invented": 0,
+        "invented_retained": 0,
+        "lifted": 0,
+        "lost": 0,
+        "nonempty": 49,
+        "removed": 0,
+        "removed_hits": 0,
+        "retained": 0,
+        "unique": 0
+      },
+      "effects": []
+    },
+    "su15-4c352900": {
+      "counts": {
+        "active": 29,
+        "active_exact": 6,
+        "active_hits": 22,
+        "actual": 76,
+        "added": 0,
+        "added_hits": 0,
+        "commands": 50,
+        "continuous": 49,
+        "control": 29,
+        "control_exact": 6,
+        "control_hits": 22,
+        "gained": 0,
+        "goal_retained": 0,
+        "goal_unique": 0,
+        "goals": 0,
+        "invented": 0,
+        "invented_retained": 0,
+        "lifted": 0,
+        "lost": 0,
+        "nonempty": 22,
+        "removed": 0,
+        "removed_hits": 0,
+        "retained": 0,
+        "unique": 0
+      },
+      "effects": []
+    },
+    "tn36-ab4f63cc": {
+      "counts": {
+        "active": 70,
+        "active_exact": 41,
+        "active_hits": 67,
+        "actual": 82,
+        "added": 0,
+        "added_hits": 0,
+        "commands": 50,
+        "continuous": 49,
+        "control": 70,
+        "control_exact": 41,
+        "control_hits": 67,
+        "gained": 0,
+        "goal_retained": 2,
+        "goal_unique": 0,
+        "goals": 2,
+        "invented": 2,
+        "invented_retained": 2,
+        "lifted": 3,
+        "lost": 0,
+        "nonempty": 49,
+        "removed": 0,
+        "removed_hits": 0,
+        "retained": 3,
+        "unique": 0
+      },
+      "effects": [
+        {
+          "active_only": [],
+          "command": [
+            6,
+            41,
+            44
+          ],
+          "control_only": [],
+          "lost_goals": [],
+          "lost_lifted": [],
+          "step": 9
+        },
+        {
+          "active_only": [],
+          "command": [
+            6,
+            26,
+            44
+          ],
+          "control_only": [],
+          "lost_goals": [],
+          "lost_lifted": [],
+          "step": 10
+        },
+        {
+          "active_only": [],
+          "command": [
+            6,
+            39,
+            41
+          ],
+          "control_only": [],
+          "lost_goals": [],
+          "lost_lifted": [],
+          "step": 19
+        },
+        {
+          "active_only": [],
+          "command": [
+            6,
+            24,
+            45
+          ],
+          "control_only": [],
+          "lost_goals": [],
+          "lost_lifted": [],
+          "step": 20
+        }
+      ]
+    },
+    "tr87-cd924810": {
+      "counts": {
+        "active": 1004,
+        "active_exact": 42,
+        "active_hits": 997,
+        "actual": 1127,
+        "added": 0,
+        "added_hits": 0,
+        "commands": 50,
+        "continuous": 50,
+        "control": 1004,
+        "control_exact": 42,
+        "control_hits": 997,
+        "gained": 0,
+        "goal_retained": 105,
+        "goal_unique": 0,
+        "goals": 105,
+        "invented": 0,
+        "invented_retained": 0,
+        "lifted": 14,
+        "lost": 0,
+        "nonempty": 50,
+        "removed": 0,
+        "removed_hits": 0,
+        "retained": 14,
+        "unique": 0
+      },
+      "effects": [
+        {
+          "active_only": [],
+          "command": [
+            2,
+            -1,
+            -1
+          ],
+          "control_only": [],
+          "lost_goals": [],
+          "lost_lifted": [],
+          "step": 26
+        },
+        {
+          "active_only": [],
+          "command": [
+            2,
+            -1,
+            -1
+          ],
+          "control_only": [],
+          "lost_goals": [],
+          "lost_lifted": [],
+          "step": 28
+        },
+        {
+          "active_only": [],
+          "command": [
+            3,
+            -1,
+            -1
+          ],
+          "control_only": [],
+          "lost_goals": [],
+          "lost_lifted": [],
+          "step": 40
+        },
+        {
+          "active_only": [],
+          "command": [
+            4,
+            -1,
+            -1
+          ],
+          "control_only": [],
+          "lost_goals": [],
+          "lost_lifted": [],
+          "step": 41
+        },
+        {
+          "active_only": [],
+          "command": [
+            3,
+            -1,
+            -1
+          ],
+          "control_only": [],
+          "lost_goals": [],
+          "lost_lifted": [],
+          "step": 42
+        },
+        {
+          "active_only": [],
+          "command": [
+            4,
+            -1,
+            -1
+          ],
+          "control_only": [],
+          "lost_goals": [],
+          "lost_lifted": [],
+          "step": 43
+        },
+        {
+          "active_only": [],
+          "command": [
+            4,
+            -1,
+            -1
+          ],
+          "control_only": [],
+          "lost_goals": [],
+          "lost_lifted": [],
+          "step": 45
+        },
+        {
+          "active_only": [],
+          "command": [
+            4,
+            -1,
+            -1
+          ],
+          "control_only": [],
+          "lost_goals": [],
+          "lost_lifted": [],
+          "step": 47
+        },
+        {
+          "active_only": [],
+          "command": [
+            4,
+            -1,
+            -1
+          ],
+          "control_only": [],
+          "lost_goals": [],
+          "lost_lifted": [],
+          "step": 49
+        }
+      ]
+    },
+    "tu93-2b534c15": {
+      "counts": {
+        "active": 314,
+        "active_exact": 42,
+        "active_hits": 312,
+        "actual": 387,
+        "added": 0,
+        "added_hits": 0,
+        "commands": 50,
+        "continuous": 49,
+        "control": 314,
+        "control_exact": 42,
+        "control_hits": 312,
+        "gained": 0,
+        "goal_retained": 0,
+        "goal_unique": 0,
+        "goals": 0,
+        "invented": 0,
+        "invented_retained": 0,
+        "lifted": 0,
+        "lost": 0,
+        "nonempty": 49,
+        "removed": 0,
+        "removed_hits": 0,
+        "retained": 0,
+        "unique": 0
+      },
+      "effects": []
+    },
+    "vc33-9851e02b": {
+      "counts": {
+        "active": 137,
+        "active_exact": 43,
+        "active_hits": 60,
+        "actual": 327,
+        "added": 0,
+        "added_hits": 0,
+        "commands": 50,
+        "continuous": 49,
+        "control": 137,
+        "control_exact": 43,
+        "control_hits": 60,
+        "gained": 0,
+        "goal_retained": 0,
+        "goal_unique": 0,
+        "goals": 0,
+        "invented": 0,
+        "invented_retained": 0,
+        "lifted": 0,
+        "lost": 0,
+        "nonempty": 49,
+        "removed": 0,
+        "removed_hits": 0,
+        "retained": 0,
+        "unique": 0
+      },
+      "effects": []
+    },
+    "wa30-ee6fef47": {
+      "counts": {
+        "active": 1279,
+        "active_exact": 37,
+        "active_hits": 1262,
+        "actual": 1416,
+        "added": 0,
+        "added_hits": 0,
+        "commands": 50,
+        "continuous": 50,
+        "control": 1279,
+        "control_exact": 37,
+        "control_hits": 1262,
+        "gained": 0,
+        "goal_retained": 0,
+        "goal_unique": 0,
+        "goals": 0,
+        "invented": 0,
+        "invented_retained": 0,
+        "lifted": 88,
+        "lost": 0,
+        "nonempty": 47,
+        "removed": 0,
+        "removed_hits": 0,
+        "retained": 88,
+        "unique": 0
+      },
+      "effects": [
+        {
+          "active_only": [],
+          "command": [
+            2,
+            -1,
+            -1
+          ],
+          "control_only": [],
+          "lost_goals": [],
+          "lost_lifted": [],
+          "step": 8
+        },
+        {
+          "active_only": [],
+          "command": [
+            4,
+            -1,
+            -1
+          ],
+          "control_only": [],
+          "lost_goals": [],
+          "lost_lifted": [],
+          "step": 9
+        },
+        {
+          "active_only": [],
+          "command": [
+            4,
+            -1,
+            -1
+          ],
+          "control_only": [],
+          "lost_goals": [],
+          "lost_lifted": [],
+          "step": 16
+        },
+        {
+          "active_only": [],
+          "command": [
+            2,
+            -1,
+            -1
+          ],
+          "control_only": [],
+          "lost_goals": [],
+          "lost_lifted": [],
+          "step": 17
+        },
+        {
+          "active_only": [],
+          "command": [
+            1,
+            -1,
+            -1
+          ],
+          "control_only": [],
+          "lost_goals": [],
+          "lost_lifted": [],
+          "step": 18
+        },
+        {
+          "active_only": [],
+          "command": [
+            3,
+            -1,
+            -1
+          ],
+          "control_only": [],
+          "lost_goals": [],
+          "lost_lifted": [],
+          "step": 23
+        },
+        {
+          "active_only": [],
+          "command": [
+            3,
+            -1,
+            -1
+          ],
+          "control_only": [],
+          "lost_goals": [],
+          "lost_lifted": [],
+          "step": 24
+        },
+        {
+          "active_only": [],
+          "command": [
+            2,
+            -1,
+            -1
+          ],
+          "control_only": [],
+          "lost_goals": [],
+          "lost_lifted": [],
+          "step": 26
+        },
+        {
+          "active_only": [],
+          "command": [
+            4,
+            -1,
+            -1
+          ],
+          "control_only": [],
+          "lost_goals": [],
+          "lost_lifted": [],
+          "step": 28
+        }
+      ]
+    }
+  },
+  "mode": "generated_forecast_same_commands",
+  "source": "941255ff3b2dfdd4d47f378ede8c497a5846fead406bc8b29e03d1094e975ad9"
+}
