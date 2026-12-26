@@ -103,6 +103,35 @@ def query(history, register, segment, before, width, net, proof=None):
                 separate=bool(rows and segment not in segments), expected=expected, applied=order is not None), order
 
 
+def check_coverage(ticket, table, slot, register, segment):
+    if ticket.get("version", 0) < 51:
+        return
+    require("coverage" in ticket, "missing coverage tie")
+    proof = ticket["coverage"]
+    if proof is None:
+        return
+    route = ticket["route"]
+    commands = list(map(tuple, route["commands"]))
+    require(len(commands) > 1 and len(commands) == len(set(commands)) == len(route["scores"])
+            and all(c[0] in range(1, 7) and c[0] in slot[4] for c in commands)
+            and all(s[0] == 0 for s in route["scores"])
+            and route["baseline"] == route["proposal"] == list(commands[0])
+            and not route["changed"] and not route["target"] and not ticket["adopted"],
+            "coverage displaced a control priority")
+    rows = [table.get((*slot[:-1], c), ()) for c in commands]
+    issued, _ = query(rows[0], register, segment, slot[3], slot[2], [], ticket.get("category"))
+    require(issued and issued["mode"] == "repeated" and not issued["mask"] and issued["separate"]
+            and register[3] == -1, "unconfirmed prior question")
+    del issued["expected"], issued["applied"]
+    sources = sorted(r.event for group in rows for r in group)
+    first = next((i for i, group in enumerate(rows) if not group), None)
+    require(first is not None and set(sources) <= set(ticket["reads"])
+            and type(proof.get("base")) is bool, "no untried tied alternative")
+    expected = dict(version=1, index=first+1, query=issued, sources=sources,
+                    alternative=list(commands[first]), issued=slot[-1] == commands[first], base=proof["base"])
+    require(encode(proof) == encode(expected), "coverage changed before arbitration")
+
+
 class ProcessAudit:
     def __init__(self):
         self.table = defaultdict(list)
@@ -131,6 +160,7 @@ class ProcessAudit:
         issued = None
         if ticket is not None:
             require(tuple(ticket["forecast"]["command"]) == command, "Wrong process command")
+            check_coverage(ticket, self.table, slot, self.register, segment)
             net = sorted(list(edit[1:]) for edit in ticket["forecast"]["edits"] if edit[0] == 0)
             issued, order = query(rows, self.register, segment, before, width, net, ticket.get("category"))
             require("information" in ticket and encode(ticket["information"]) == encode(issued),
