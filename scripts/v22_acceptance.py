@@ -162,7 +162,7 @@ def run_game(work):
     row = collect_one(game, directory, report, bundle, seal=seal, agent=COMMON_AGENT)
     if row.get("public"):
         try:
-            detail = inspect(Path(row["public"]), report/game/"receipts", require_projections=True)
+            detail = inspect(Path(row["public"]), report/game/"receipts", require_projections=True, require_native=True)
             require(detail["game"] == game and detail["protocol"] == protocol, "Wrong receipt attribution")
             row["receipts"] = detail
         except Exception:

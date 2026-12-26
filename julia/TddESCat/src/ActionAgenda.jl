@@ -182,6 +182,8 @@ function comparable_action_scores(rows; tradeoffs=false,compact=false,finite_rou
 end
 
 include("ServiceProjection.jl")
+include("NativeAgenda.jl")
+include("FrozenAgenda.jl")
 
 """Compute which leaders can actually serve every live continuation.
 
@@ -463,33 +465,22 @@ function select_action_group(offers,ready_questions,service_ready,service_index,
     end
     competing(p)=p.question in priority &&
         (isnothing(start) ? (!cover || unexplored_command_offer(p)) : selected_start(p))
-    # Project only the surviving priority domain, after all overrides.
-    scopes=sort!(unique(p.comparison_scope for p in admissible if competing(p)))
-    rotate_scopes!(scopes,admissible,get(comparison_inputs,:scope_rotation_version,0);eligible=competing)
-    scope=scopes[mod1(service_index+1,length(scopes))]
-    eligible(p)=p.comparison_scope==scope && competing(p)
-    leaders=Dict{PublicActionKey,NamedTuple}()
-    counts=Dict{PublicActionKey,Int}()
-    for p in admissible
-        eligible(p) || continue
-        key=action_key(p.action)
-        if !haskey(leaders,key) || offer_choice_rank(p)>offer_choice_rank(leaders[key])
-            leaders[key]=p
-        end
+    # Only the actual competitive domain enters the native projection.
+    worker=NativeActionCategory.CHANNEL[]
+    domain=if isnothing(worker)
+        frozen_domain(admissible,competing,grouped,priority,service_ready,service_index,comparison_inputs)
+    else
+        active=filter(competing,admissible)
+        native_domain(worker,active,grouped,priority,service_ready,
+            get(comparison_inputs,:scope_rotation_version,0),service_index,comparison_inputs.compatible)
     end
-    # Binding depends on this round's readiness, never just the command.
-    plans=Dict{PublicActionKey,NamedTuple}()
+    (;scope,scopes,leaders,counts,plans,keys_in_order)=domain
     function service_for(key)
         get!(plans,key) do
+            isnothing(worker) || error("Live leader is missing its planning diagram")
             planning_service(grouped[key],leaders[key],service_ready)
         end
     end
-    for (key,leader) in leaders
-        compatible=comparison_inputs.compatible
-        counts[key]=service_vote_count(grouped[key],leader,priority,service_ready;
-            compatible,plan=compatible ? service_for(key) : nothing)
-    end
-    keys_in_order=sort!(collect(keys(leaders)))
     scores=[offer_merit(leaders[k]) for k in keys_in_order]
     comparison=nothing
     if comparison_inputs.enabled
@@ -526,7 +517,11 @@ function select_action_group(offers,ready_questions,service_ready,service_index,
         end
         get(comparison_inputs,:protect,false) && (comparison=merge(comparison,(;opportunities)))
     end
-    order=sortperm(eachindex(keys_in_order);by=i->(-scores[i],-counts[keys_in_order[i]],keys_in_order[i]))
+    ranked=isnothing(worker) ? nothing : native_service_order(worker,keys_in_order,scores,counts)
+    order=isnothing(ranked) ? frozen_service_order(keys_in_order,scores,counts) : ranked.order
+    native_agenda=isnothing(ranked) ? nothing :
+        (;version=1,order,ties=ranked.ties,votes=[counts[k] for k in keys_in_order],
+          diagrams=domain.diagrams,commands=length(keys_in_order))
     winner=keys_in_order[first(order)]
     if !isnothing(comparison)
         review=preserving_root_choice(rows,order,counts,leaders,offers,service_ready,comparison_inputs)
@@ -605,7 +600,7 @@ function select_action_group(offers,ready_questions,service_ready,service_index,
             comparison=merge(comparison,(deadline=record,))
         end
     end
-    return (;group=grouped[winner],choice=leaders[winner],counts,comparison,plan=get(plans,winner,nothing),
+    return (;group=grouped[winner],choice=leaders[winner],counts,comparison,native_agenda,plan=get(plans,winner,nothing),
         recheck=isnothing(recheck) ? nothing : recheck.purpose)
 end
 
@@ -1794,7 +1789,7 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
             literal_count=get(literal_markers,p.scientific_question,nothing))
         for p in group
         if p.question in served && hasproperty(p,:scientific_question) && haskey(scientific_tests,p.scientific_question))
-    return (;choice,baseline,precluded,control_routing=routing,candidates=proposals,repair_bindings,repair_blocked,repair_questions,frontier_task,frontier_routes,experiment_offer,sources,relation_offer,intervention_offer,service_index,program_offer=lookup(program_ticket),
+    return (;choice,baseline,precluded,native_agenda=ranked_group.native_agenda,control_routing=routing,candidates=proposals,repair_bindings,repair_blocked,repair_questions,frontier_task,frontier_routes,experiment_offer,sources,relation_offer,intervention_offer,service_index,program_offer=lookup(program_ticket),
         goal_offer=lookup(goal_ticket),goal_rejections,output_distinctions,round=service.number+fresh,
         ready=sort!(collect(ready)),ranking_ready=compatible_service_votes || !isempty(retired_controls) ?
             sort!(collect(round_ready)) : String[],compatible_service_votes,service_vote_counts=counts,

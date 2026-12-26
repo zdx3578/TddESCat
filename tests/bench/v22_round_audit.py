@@ -61,6 +61,26 @@ def review(path):
     return dict(rounds=len(cases), faults=7)
 
 
+def native_cases(directory):
+    original = json.loads((directory/"round.json").read_bytes())
+    live = json.loads((directory/"live-round.json").read_bytes())
+    for legacy, case in zip(original, live, strict=True):
+        verify(case)
+        compared = deepcopy(case)
+        del compared["arb"]["native_agenda"]
+        if legacy != compared:
+            raise ValueError("Frozen and native decisions differ")
+    for key in ("votes", "ties", "order", "diagrams", "commands"):
+        item = deepcopy(live[0])
+        item["arb"]["native_agenda"][key] = []
+        try:
+            verify(item)
+        except ValueError:
+            continue
+        raise ValueError("accepted a modified native order")
+    return dict(matched=len(live), faults=5)
+
+
 def prior_cases(directory):
     DispatchInventory.inventory = directory / "inventory.json"
     SourceRoutes.routes = directory / "sources.json"
@@ -79,4 +99,4 @@ if __name__ == "__main__":
     parser.add_argument("--rounds", default="round.json")
     args = parser.parse_args()
     report = review(args.directory / args.rounds)
-    print(json.dumps(dict(report, previous=prior_cases(args.directory))))
+    print(json.dumps(dict(report, previous=prior_cases(args.directory), native=native_cases(args.directory))))

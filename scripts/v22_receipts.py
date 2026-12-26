@@ -157,7 +157,8 @@ def window_edges(prior, current):
 
 
 class Receipts:
-    def __init__(self, projections=None):
+    def __init__(self, projections=None, *, native=False):
+        self.native = native
         self.projections = projections
         self.by_action = {a: Counter() for a in range(1, 8)}
         self.rows = []
@@ -190,6 +191,9 @@ class Receipts:
         if not ticket and valid_history:
             boundary = "isolated_probe"
         arb = decision["task_arbitration"]
+        agenda = arb.get("native_agenda")
+        if self.native and arb.get("service_index") is not None:
+            require(agenda and agenda["version"] == 1, "missing native service proof")
         report = decision.get("operational_domain") or {}
         proof = (ticket or {}).get("operational") or {}
         claims = proof.get("claims", ())
@@ -198,6 +202,8 @@ class Receipts:
         variants = route_contrast(arb, cmd)
         count = self.by_action[a]
         opportunities(decision, prior["available_actions"], cmd, self.by_action)
+        if agenda:
+            count.update(native_orders=1, service_commands=agenda["commands"], service_diagrams=agenda["diagrams"])
         count.update(issued=1, sealed=int(ticket is not None), attempts=len(attempts),
                      excluded=sum(len(x["failures"]) for x in attempts), reopened=len(decision.get("unsent_revisions", ())),
                      locked=int(report.get("stamp", {}).get("locked", False)), **{boundary: 1})
@@ -303,9 +309,9 @@ class Receipts:
                     windows=windows, plans=len(self.pairs), consumption=sum(bool(u["next_consumption"]) for u in self.uses))
 
 
-def inspect(public, directory, *, partial=False, require_projections=False):
+def inspect(public, directory, *, partial=False, require_projections=False, require_native=False):
     directory.mkdir(parents=True, exist_ok=False)
-    ledger = Receipts(ProjectionLedger(public, require_projections))
+    ledger = Receipts(ProjectionLedger(public, require_projections), native=require_native)
     result = audit(public, partial=partial, on_receipt=ledger)
     require(result["version"] >= 56, "not a V22 ledger")
     timed = timing(public, [r["command"] for r in ledger.rows], partial=partial)

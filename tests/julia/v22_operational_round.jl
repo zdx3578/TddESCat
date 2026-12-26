@@ -36,6 +36,7 @@ function export_row(a,s,revisits)
         a.visual_continuations,a.coverage_start,service_vote_version=1,spatial_start_version=1,
         comparison=a.action_comparison_report,comparison_before="prefix",remaining_actions=7,experiment_deadline_version=1,
         revision_service_version=4,coverage_service_version=1,action_comparison_version=3,scope_rotation_version=1,revisits)
+    isnothing(a.native_agenda) || (arb=merge(arb,(;a.native_agenda)))
     (;arb,previous=sort!(collect(s.remaining)),s.number)
 end
 

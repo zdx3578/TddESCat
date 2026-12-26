@@ -1860,6 +1860,11 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
                 arbitration.shared_role_controls,
                 program_binding_questions=[b.question for b in arbitration.program_binding_offers],arbitration.service_index,
                 arbitration.scientific_questions,arbitration.literal_comparisons)
+            if !isnothing(NativeActionCategory.CHANNEL[])
+                isnothing(arbitration.native_agenda) && error("Missing native service ranking")
+                decision_record["task_arbitration"]=merge(decision_record["task_arbitration"],
+                    (;arbitration.native_agenda))
+            end
             if !isnothing(endpoint_projections)
                 decision_record["task_arbitration"]=merge(decision_record["task_arbitration"],
                     (;endpoint_projections,revisits))

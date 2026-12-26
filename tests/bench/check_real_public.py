@@ -1122,6 +1122,9 @@ def frozen_offer_ranking(offers, ready, index, *, priority=(), compatible=False,
                                          finite_route=arbitration.get("joint_distinction_version") == 2,
                                          compact=arbitration.get("joint_distinction_version") in (1, 2))
     order = sorted(range(len(keys)), key=lambda i: (-scores[i], -counts[keys[i]], keys[i]))
+    if check_report and arbitration and "native_agenda" in arbitration:
+        from scripts.v22_agenda import verify_agenda
+        verify_agenda(arbitration["native_agenda"], groups, leaders, selection, ready, keys, scores, counts, order)
     review = checked_preserving_choice(rows, order, counts, leaders, offers, ready, arbitration) if protected else None
     winner = tuple(review["winner"]) if review else keys[order[0]]
     motion = form = placement = None
