@@ -7,6 +7,7 @@ import traceback
 
 from scripts.v21_capture_identity import COMMON_AGENT, file_digest, original_case, require_original
 from scripts.v21_collect import collect_one, save
+from scripts.v21_public25 import inspect_case
 from scripts.v22_operational import require
 from scripts.v22_receipts import inspect
 from tddesc_tools.public_run import absolute_compute_settings, compute_paths
@@ -77,7 +78,13 @@ def run_target(job, bundle):
         standard = inspect(public, report/"receipts", require_projections=True, require_native=True)
         require(standard["game"] == game and standard["actions"] == audit["counts"]["actions"]
                 and standard["peak"] == audit["peak"], "inconsistent independent target audits")
-        status.update(arm=arm, receipts=standard, review=file_digest(report/"transfer.json"),
+        census = inspect_case(job["cases"]/game, game)
+        require(census["state"] == audit["terminal"] and census["actions"] == standard["actions"]
+                and census["peak"] == standard["peak"] and census["template"] == job["seal"]["agent"],
+                "different official outcome in selected attempt")
+        save(report/"census.json", census)
+        status.update(arm=arm, census=file_digest(report/"census.json"), receipts=standard,
+                      review=file_digest(report/"transfer.json"),
                       summary={k: v for k, v in audit.items() if k != "rows"})
         return status
     except BaseException:

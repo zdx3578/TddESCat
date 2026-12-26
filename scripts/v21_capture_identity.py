@@ -58,6 +58,7 @@ def verifier_identity():
                     "v21_question_readings.py", "v14_public_diagnosis_audit.py", "v18_scalar_work.py",
                     "v22_scope_trials.py", "v22_agenda.py", "v22_authority.py", "v22_ranking.py",
                     "v22_methods.py", "v22_method_trials.py", "v22_publish_gain.py", "v22_transfer_seal.py",
+                    "v22_transfer.py", "v22_transfer_seal.jl", "v22_notebook.py", "v22_notebook_bootstrap.py",
                     "v22_capabilities.py", "v22_transfer_target.py", "v21_transport_audit.py", "v21_viewport_audit.py")})
 
 
