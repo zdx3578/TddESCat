@@ -156,6 +156,8 @@ SPECIALIST = {
     "julia-v22_lineage": (60, 65, 70, 73, 74),
     "julia-v22_joint_search": (17, 46),
     "julia-v22_join_support": (44,),
+    "julia-v22_open_diagrams": (37,),
+    "julia-v21_open_programs": (37,),
     "julia-v22_integer_expressions": (49,),
     "julia-v22_payments": (24, 27, 29, 31, 32, 42),
     "julia-v22_relation_numeric_inputs": (11, 12, 33),
@@ -177,6 +179,7 @@ SPECIALIST = {
 
 # Static links remain source locators. They convey no runtime evidence.
 BRIDGES = (
+    ((37,), "FiniteActions", "ACWireSchedule", "OpenRelationPrograms", 'input,"wire_schedule"'),
     ((65, 70, 73), "Transactions", "ACLineagePermission", "GeneratorLineage", "authority_request(31,"),
     ((17, 46), "Discovery", "ACJointSearch", "JointRefinements", 'input,"joint_search"'),
     ((44,), "FiniteActions", "ACJoinSupport", "RelationExecution", 'input,"join_support"'),

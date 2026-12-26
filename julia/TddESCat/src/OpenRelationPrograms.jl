@@ -31,8 +31,120 @@ function open_relation_program(terms,ports,registry;boundary=())
     return (;version=1,ports=sort!(collect(ports);by=p->p.index),wires,outputs)
 end
 
-function lower_relation_program(graph,registry;boundary=())
+# Templates omit source identities and values. Keep the sort equalities,
+# every occurrence, concrete access modes and resource permissions.
+function wire_incidence(graph,registry)
+    p=length(graph.ports)
+    sorts=Dict{String,Int}()
+    label(s)=get!(sorts,s,length(sorts)+1)
+    slots=Dict(port.index=>i for (i,port) in pairs(graph.ports))
+    ports=NTuple{4,Int}[(label(port.sort),Int(get(port,:copyable,true)),
+        Int(get(port,:discardable,true)),Int(get(port,:writable,false))) for port in graph.ports]
+    demands=NTuple{4,Int}[]
+    for (i,w) in pairs(graph.wires)
+        push!(ports,(label(w.sort),0,0,0))
+        if w.kind=="read"
+            haskey(slots,w.op) || throw(ArgumentError("Unbound read port"))
+            push!(demands,(slots[w.op],i,label(w.sort),0))
+        elseif w.kind in ("call","boundary")
+            signature=registry[w.op]
+            length(w.args)==length(signature.inputs) && w.sort==signature.output ||
+                throw(ArgumentError("Changed operation signature"))
+            for (k,sort) in zip(w.args,signature.inputs)
+                1<=k<i || throw(ArgumentError("Cyclic or missing role edge"))
+                push!(demands,(p+k,i,label(sort),0))
+            end
+            if w.kind=="boundary"
+                # Outside writes never execute in the pure term interpreter.
+                for (j,port) in pairs(graph.ports)
+                    w.op in get(port,:writers,()) || continue
+                    push!(demands,(j,i,label(port.sort),1))
+                end
+            end
+        end
+    end
+    for k in graph.outputs
+        1<=k<=length(graph.wires) || throw(ArgumentError("Missing output"))
+        push!(demands,(p+k,length(graph.wires)+1,ports[p+k][1],0))
+    end
+    ports,demands
+end
+
+# Independent verification for archived executions. Reordering reads is
+# legal up to the next write. Every write must follow all prior accesses.
+function recorded_wire_schedule(n,ports,demands,proposed)
+    p=length(ports)-n
+    group=[Tuple{Int,Int}[] for _ in 1:n+1]
+    degree=zeros(Int,length(ports))
+    for (i,j,sort,write) in demands
+        i<p+j && ports[i][1]==sort || throw(ArgumentError("Wrong wire source or type"))
+        write==0 || ports[i][4]==1 || throw(ArgumentError("Write not permitted"))
+        push!(group[j],(i,write))
+        degree[i]+=1
+    end
+    for (i,(_,copyable,droppable,_)) in pairs(ports)
+        degree[i]<=1 || copyable==1 || throw(ArgumentError("Copy not permitted"))
+        degree[i]>0 || droppable==1 || throw(ArgumentError("Discard not permitted"))
+    end
+    accesses=[Tuple{Int,Int}[] for _ in 1:p]
+    layers=Int[]
+    for j in 1:n
+        need=1
+        for (i,write) in group[j]
+            if i<=p
+                for (k,earlier) in accesses[i]
+                    if write==1 || earlier==1
+                        need=max(need,layers[k]+1)
+                    end
+                end
+            else
+                need=max(need,layers[i-p]+1)
+            end
+        end
+        layer=isnothing(proposed) ? need : proposed[j]
+        layer>=need || throw(ArgumentError("Parallel or reordered dependent operations"))
+        push!(layers,layer)
+        for (i,write) in group[j]
+            i<=p && push!(accesses[i],(j,write))
+        end
+    end
+    layers
+end
+
+function open_program_schedule(graph,registry;layers=nothing)
+    n=length(graph.wires)
+    if !isnothing(layers)
+        length(layers)==n && all(x->x isa Int && 1<=x<=n,layers) ||
+            throw(ArgumentError("Invalid execution layers"))
+    end
+    ports,demands=wire_incidence(graph,registry)
+    worker=NativeActionCategory.CHANNEL[]
+    if isnothing(worker)
+        isnothing(LIVE_AUTHORITY[]) || error("Missing native wire solver")
+        return recorded_wire_schedule(n,ports,demands,layers)
+    end
+    proposed=isnothing(layers) ? Int[] : collect(Int,layers)
+    # The only cached result is a pure schedule on an ordinal diagram.
+    key=(n,ports,demands,proposed)
+    answer=get!(worker.wire_schedules,key) do
+        input=IOBuffer()
+        println(input,"59 ",n+1)
+        println(input,length(graph.ports),' ',length(demands),' ',length(proposed))
+        for rows in (ports,demands),row in rows
+            println(input,join(row,' '))
+        end
+        println(input,join(proposed,' '))
+        raw=NativeActionCategory.exchange(worker,input,"wire_schedule")
+        first(raw)==0 || throw(ArgumentError("Invalid typed wire schedule, code $(first(raw))"))
+        length(raw)==n+1 && all(x->1<=x<=n,@view raw[2:end]) || error("Invalid wire layers")
+        raw[2:end]
+    end
+    copy(answer)
+end
+
+function lower_relation_program(graph,registry;boundary=(),layers=nothing)
     graph.version==1 || throw(ArgumentError("Unknown program representation"))
+    open_program_schedule(graph,registry;layers)
     terms=ConceptTerm[]
     for (i,w) in enumerate(graph.wires)
         all(k->1<=k<i,w.args) || throw(ArgumentError("Cyclic or missing role edge"))

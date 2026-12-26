@@ -82,6 +82,7 @@ mutable struct Worker
     counts::Vector{Int}
     elapsed_ns::UInt64
     scalar_templates::Dict{BigInt,ScalarTemplate}
+    wire_schedules::Dict{Tuple{Int,Vector{NTuple{4,Int}},Vector{NTuple{4,Int}},Vector{Int}},Vector{Int}}
 end
 
 include("NativeSections.jl")
@@ -110,7 +111,7 @@ function with_backend(f,expected;frozen=false,path=backend_file())
     end
     started=time_ns()
     return AdjacentEffects.with_action_kernel(gap,roots,identity["versions"]) do kernel
-        w=Worker(kernel,identity,kernel.versions,Ledger(),zeros(Int,8),0,Dict())
+        w=Worker(kernel,identity,kernel.versions,Ledger(),zeros(Int,8),0,Dict(),Dict())
         startup=time_ns()-started
         result=Base.ScopedValues.with(f,CHANNEL=>w,AdjacentEffects.ACTIVE_QUOTIENT=>kernel)
         println(stderr,"action_cap versions=",join(w.versions,',')," covers=",w.counts[1],
