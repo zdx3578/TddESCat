@@ -71,6 +71,45 @@ class Authority(unittest.TestCase):
         for i, value in enumerate((2, 4096, -1, 256)):
             self.assertEqual(self.ask(8, a, changed(member, i, value))[0], 0)
 
+    def test_grounded_paths(self):
+        # A separate fixed-point iteration checks the incremental GAP queue.
+        choices = [(), ((0, -1),), ((0, 0),), ((0, 1),), ((0, 2),), ((0, 3),),
+                   ((1, 1), (2, 3)), ((1, 1), (1, 2), (2, -1)), ((0, 1), (1, -1), (2, 0))]
+        for graph in product(choices, repeat=3):
+            rows = [[i, p, k] for i, edges in enumerate(graph, 1) for p, k in edges or [(0, 0)]]
+            supported = {0}
+            for _ in graph:
+                for i, edges in enumerate(graph, 1):
+                    paths = {p for p, _ in edges if p}
+                    if all(k in supported for p, k in edges if not p) and (
+                            not paths or any(all(k in supported for q, k in edges if p == q) for p in paths)):
+                        supported.add(i)
+            self.assertEqual(self.ask(10, *rows), [10, *sorted(supported - {0})])
+        for rows in ([[2, 0, 0]], [[1, 0, 2]], [[1, 3, 0]], [[1, -1, 0]], [[1, 1, -2]],
+                     [[1, 1, 0], [1, 0, 0]], [[1, 1, 0], [2, 0, 1], [1, 1, 1]]):
+            self.assertEqual(self.ask(10, *rows)[0], 0)
+
+    def test_early_withdrawals(self):
+        stale = [3, 11, 8, 9, 0]
+        good = [3, 11, 9, 9, 9]
+        expired = [3, 11, HUGE, HUGE+1, HUGE+2]
+        self.assertEqual(self.ask(9, good)[0], 0)
+        self.start()
+        for i, wrong in enumerate([2, 12, 0, 0, -1]):
+            self.assertEqual(self.ask(9, stale, changed(good, i, wrong))[0], 0)
+        self.assertEqual(self.ask(9, good), [9, 3])
+        self.assertEqual(self.ask(9, stale, stale)[0], 0)
+        self.assertEqual(self.ask(9, stale, good, expired), [9, 3, 1, 3])
+        self.assertEqual(self.ask(9, changed(stale, 4, 9))[0], 0)
+        self.assertEqual(self.ask(9, good), [9, 3])
+        self.assertEqual(self.ask(2, TICKET), [1, 3, 0])
+        self.assertEqual(self.ask(9, good)[0], 0)
+        self.assertEqual(self.ask(3, *VALID)[0], 0)
+        self.assertEqual(self.ask(3, [2, 9, 9, 9, 0, 0, 0]), [2, 3, 0])
+        self.assertEqual(self.ask(4, ISSUE), [4, 3, 6, 0, 63])
+        self.assertEqual(self.ask(5, PAID), [1, 4, 2, 1])
+        self.assertEqual(self.ask(9, [4, 15, 8, 9, 9]), [9, 4])
+
     def test_frozen_prefix(self):
         self.assertEqual(self.ask(2, TICKET)[0], 0)
         self.start()

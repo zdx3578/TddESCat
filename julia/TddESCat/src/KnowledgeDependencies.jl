@@ -34,6 +34,47 @@ function track_reads!(index::DependencyIndex,consumer,reads)
     return consumer
 end
 
+# Serialize only the induced slice. All outside inputs are live (0) or
+# already invalid (-1). Keep original identities in the owner records.
+function native_grounded_consumers(index,affected,incoming)
+    isempty(incoming) && return Set{String}()
+    names=collect(keys(incoming))
+    positions=Dict(id=>i for (i,id) in pairs(names))
+    rows=NTuple{3,Int}[]
+    for (i,id) in pairs(names)
+        owner=get(index.owners,id,nothing)
+        paths=isnothing(owner) ? () : get(owner.origin,:proof_paths,())
+        required=isempty(paths) ? () : mandatory_proof_reads(owner,paths)
+        start=length(rows)
+        if !isdisjoint(required,index.invalid)
+            push!(rows,(i,0,-1))
+            continue
+        end
+        for ref in incoming[id]
+            isempty(paths) || ref in required || ref ∉ owner.reads || continue
+            push!(rows,(i,0,get(positions,ref,-1)))
+        end
+        for (path,refs) in enumerate(paths)
+            offset=length(rows)
+            for ref in refs
+                if ref in index.invalid
+                    push!(rows,(i,path,-1))
+                    break
+                elseif ref in affected
+                    push!(rows,(i,path,get(positions,ref,-1)))
+                end
+            end
+            length(rows)==offset && push!(rows,(i,path,0))
+        end
+        length(rows)==start && push!(rows,(i,0,0))
+    end
+    answer=authority_request(10,rows).reply
+    selected=answer[2:end]
+    first(answer)==10 && issorted(selected) && allunique(selected) &&
+        all(in(eachindex(names)),selected) || error("Invalid native proof support")
+    Set(names[selected])
+end
+
 # Affected consumers start without support. An outside live path can seed
 # the slice. A cycle cannot seed itself. Count each local edge once, including
 # ownerless plan dependencies installed by track_reads!.
@@ -47,6 +88,11 @@ function grounded_consumers(index,affected,forced;roots=())
         (id in forced || id in index.invalid) && continue
         get!(Vector{String},incoming,id)
     end
+    if !isnothing(NativeActionCategory.CHANNEL[])
+        return native_grounded_consumers(index,affected,incoming)
+    end
+    isnothing(LIVE_AUTHORITY[]) || error("Live proof validation lost the native owner")
+    # Frozen evidence and offline replay retain an independent work queue.
     waits=Dict{String,Vector{Tuple{String,Int}}}()
     missing=Dict{String,Int}()
     path_missing=Int[]

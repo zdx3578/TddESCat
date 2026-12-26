@@ -112,6 +112,7 @@ SPECIALIST = {
     "julia-v21_operator_monitor": (64, 66, 67),
     "julia-v19_execution_trace": (64,),
     "julia-v22_transfer": (34, 62),
+    "julia-v22_grounded": (4, 42, 58, 69),
     "julia-v22_kernel": (7, 43, 59, 75),
     "julia-v22_comparison": (26, 32, 53),
     "julia-v22_live_round": (31, 32),
@@ -139,6 +140,8 @@ SPECIALIST = {
 BRIDGES = (
     ((2, 3, 6, 14, 25), "Transactions", "ACTransaction", "ActionAuthority", 'exchange(w,request,"authority")'),
     ((4, 42), "Transactions", "ACRightChange", "ActionAuthority", "authority_request(3,"),
+    ((4, 31), "Transactions", "ACScreenGrants", "ActionAuthority", "answer=authority_request(9,"),
+    ((4, 42, 58, 69), "Transactions", "ACGroundedConsumers", "KnowledgeDependencies", "authority_request(10,"),
     ((4, 23, 32), "Transactions", "ACRemainingSuppliers", "OperationalCommitment", "authority_request(7,"),
     ((18, 23), "Transactions", "ACObservedGroups", "OperationalCommitment", "authority_request(8,"),
     ((21, 23), "Decision", "ACObligations", "OperationalCommitment", 'request,"obligations"'),
@@ -423,6 +426,8 @@ def public_batch(root, kind, status, record, destination):
             record((4, 23, 32), ["withdrawal"], commands=failed, **details)
         if actual["authority"]["withdrawn"]:
             record((2, 4), ["withdrawal"], count=actual["authority"]["withdrawn"], **details)
+        if actual["authority"].get("screened"):
+            record((4, 31), ["withdrawal"], grants=actual["authority"]["screened"], **details)
         if actual["authority"].get("recovered"):
             record((6,), ["production"], recovered=actual["authority"]["recovered"], **details)
         if uses:

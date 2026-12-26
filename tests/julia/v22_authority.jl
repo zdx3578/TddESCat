@@ -16,6 +16,8 @@ function proposal(rec,action;grants=(),bound=T.action_key(action))
     task=(;choice=(;source=:base,action),candidates,served=Int[],ready=collect(eachindex(grants)))
     record=Dict{String,Any}("command_id"=>slot,"before_ref"=>before,"action"=>action,
         "task_arbitration"=>task,"adopted_proofs"=>[])
+    early=[(;before=g["before"],scope=g["scope"],grant=g["grant"]) for g in T.prior_screening(rec)]
+    isempty(early) || (record["withdrawn_before_dispatch"]=early)
     history=T.unsent_revisions(rec)
     isempty(history) || (record["unsent_revisions"]=history)
     seal=T.write_public_decision(rec.store,slot*".json",record)
@@ -59,9 +61,27 @@ function run(case)
         end
         click=Dict("id"=>6,"x"=>0,"y"=>63)
         withdrawn=(("test-scope","expired"),)
+        early=(("earlier","discarded"),)
+        pending=NamedTuple[]
+        screen=grants->T.screen_control_grants!(pending,rec,state.knowledge.dependencies,grants,false)
+        N.with_backend(N.contract()) do
+            T.with_live_authority(rec,false) do
+                @test screen(early)
+                @test only(pending)==(;before=rec.before_ref,scope="earlier",grant="discarded")
+                @test_throws ErrorException screen(early)
+                @test isempty(T.unsent_revisions(rec))
+                @test rec.ordinary_sent==0 && rec.next_sequence==3
+            end
+        end
         N.with_backend(N.contract()) do
             T.with_live_authority(rec,false) do
                 @test_throws ErrorException T.with_live_authority(()->true,rec,false)
+                @test_throws ErrorException screen(early)
+                empty!(pending)
+                @test !screen(()) && only(pending).scope=="earlier"
+                corrupted=proposal(rec,click)
+                delete!(corrupted.decision_record,"withdrawn_before_dispatch")
+                @test_throws ErrorException issue(rec,corrupted)
                 @test_throws ErrorException issue(rec,proposal(rec,click;bound=(6,1,63)))
                 first=issue(rec,proposal(rec,click;grants=withdrawn))
                 @test first.withdrawal.cause["reason"]=="grant"
@@ -105,6 +125,23 @@ function run(case)
             end
         end
         @test length(T.recover_run(store))==4
+        # Re-open again to check the recovered settlement, including exact
+        # counts rather than a matching slot number alone.
+        N.with_backend(N.contract()) do
+            @test T.with_live_authority(()->true,restored,false)
+        end
+        path=T.store_path(store,"learning","authority","closed","c000000003.json")
+        saved=read(path)
+        altered=T.read_json(path)
+        altered["reply"][3]+=1
+        T.atomic_json(path,altered)
+        try
+            N.with_backend(N.contract()) do
+                @test_throws ErrorException T.restore_authority!(restored)
+            end
+        finally
+            T.atomic_write(path,saved)
+        end
         @test length(T.recover_run(store))==4
         @test isnothing(N.CHANNEL[])
     end

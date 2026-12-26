@@ -24,6 +24,15 @@ def recheck(public, *, damage=None):
 
     if damage:
         audit.read = altered
+        if damage[0] == "learning/authority/screened":
+            screen = audit.screening
+
+            def changed(slot):
+                record, seal = screen(slot)
+                record[damage[1]] = damage[2]
+                return record, seal
+
+            audit.screening = changed
     prior = None
     for path in ordered_event_paths(public):
         event = json.loads(path.read_bytes())
@@ -37,12 +46,13 @@ def recheck(public, *, damage=None):
 def verify(out):
     public = out/"coordinates"/"public"
     result = recheck(public)
-    if result != dict(confirmed=3, actions=2, resets=1, checks=0, withdrawn=1, sessions=2, recovered=1):
+    if result != dict(confirmed=3, actions=2, resets=1, checks=0, withdrawn=1, sessions=2, recovered=1, screened=1):
         raise ValueError("Wrong permission, withdrawal or settlement count")
     counterexamples = 0
     for path, damage in (("issued", {"session": 0, "freeze": 0, "review": 0, "issue": 0, "revision": 0,
                                      "command": [6, 1, 63], "decision_sha256": "", "prediction_sha256": "",
-                                     "before": "other", "request": "", "remaining": 0, "witnesses": [1]}),
+                                     "before": "other", "request": "", "remaining": 0, "witnesses": [1], "screened": ""}),
+                         ("screened", {"slot": "other", "grants": [], "version": 0}),
                          ("closed", {"sequence": 0, "event": "other", "reply": [1, 5, 3, 2], "response": ""}),
                          ("sessions", {"before": "later", "reply": [1, 3, 99, 3], "sequence": 0})):
         for field, value in damage.items():

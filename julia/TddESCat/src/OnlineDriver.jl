@@ -22,7 +22,7 @@ using ..TddESCat: ENDPOINT_HISTORY_VERSION, PREFIX_HISTORY_VERSION, register_cli
     GuardQueryFrame, InterventionClosure, InterventionMemory, JSON, MeterContext, OnlineKnowledge,
     ProgramCursor, ProgramRankingRoot, ProjectedState, PublicFrontier, PublicPreparation, RelationAgenda, RelationPredicate,
     ResponseLearning, ServiceRound, SpatialLearning, Truth, VisualControl, abstraction_followup, action_key,
-    activate_trial_domain!, active_control_grant, active_id, active_policy,
+    activate_trial_domain!, screen_control_grants!, active_id, active_policy,
     active_window_construction_request, active_window_history_request, add_response_prediction,
     adopted_control_proofs, advancement_task, append_forecast_reads!, append_live_projection_reads!,
     atomic_json, attach_phase_response, available_window_requests, bind_observed_goal,
@@ -2096,16 +2096,7 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
                 if p.ready && p.question in concerns && hasproperty(p,:control_recheck)))
             sort!(unique!(grants))
         end
-        changed=false
-        for (scope,grant) in grants
-            live=active_control_grant(knowledge.dependencies,scope)
-            !isnothing(live) && live.id==grant && continue
-            stale=(;before=rec.before_ref,scope,grant)
-            stale in withdrawn_before_dispatch && error("Arbitration regenerated a withdrawn qualification")
-            push!(withdrawn_before_dispatch,stale)
-            changed=true
-        end
-        if changed
+        if screen_control_grants!(withdrawn_before_dispatch,rec,knowledge.dependencies,grants,frozen)
             (;continuation,goal_pending,contact_pending,program_cursor,policy_needs_review,pending_policy,
              policy_counterexample,relation_policy_cursor,policy_experiment_after,spatial,spatial_origin,
              consumed_depth)=original_cursors

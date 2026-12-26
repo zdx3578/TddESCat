@@ -1,7 +1,7 @@
 # One state per native session. Values identifying events, payloads and
 # qualifications are lossless positive integers on the wire; 0 is absent.
 # No command can become eligible due to a lost acknowledgement or restart.
-BindGlobal("ACTransactionWidths",[11,14,7,8,11,10,7,4]);
+BindGlobal("ACTransactionWidths",[11,14,7,8,11,10,7,4,5,3]);
 
 ACCommandShape := function(cmd)
     if cmd[1]=6 then return Minimum(cmd{[2,3]})>=0 and Maximum(cmd{[2,3]})<64; fi;
@@ -50,7 +50,7 @@ ACConsumeCommand := function(t,r)
         if a>0 then t.ordinary:=t.ordinary+1; fi;
     fi;
     t.slot:=t.slot+1;
-    t.phase:=1; t.withdrawn:=[]; t.lost:=[];
+    t.phase:=1; t.withdrawn:=[]; t.lost:=[]; t.screened:=[];
     return true;
 end;
 
@@ -114,6 +114,75 @@ ACObservedGroups := function(rows)
     return answer;
 end;
 
+# An arbitration can lose more than one scoped grant before any ticket
+# exists. Preserve that loss separately from already sealed withdrawals.
+ACScreenGrants := function(t,rows)
+    local i,r,result,rights;
+    if t.phase<>1 then return [0,t.slot,25]; fi;
+    rights:=[]; result:=[9,t.slot];
+    for i in [1..Length(rows)] do
+        r:=rows[i];
+        if r[1]<>t.slot or r[2]<>t.before or r[3]<=0 or r[4]<=0 or r[5]<0 or
+           [2,r[3],r[4]] in t.lost or [2,r[3],r[4]] in t.screened then
+            return [0,t.slot,26];
+        fi;
+        Add(rights,[2,r[3],r[4]]);
+        if r[4]<>r[5] then Add(result,i); fi;
+    od;
+    if Length(Set(rights))<>Length(rights) then return [0,t.slot,27]; fi;
+    for i in result{[3..Length(result)]} do Add(t.screened,rights[i]); od;
+    return result;
+end;
+
+# A consumer needs all its direct dependencies and one complete alternative
+# (if present). A row is (dense consumer, path or 0, provider). Provider 0
+# is an outside root, -1 is withdrawn. Every other provider is in the slice.
+# Start only from outside support. A cycle cannot be its own witness.
+ACGroundedConsumers := function(rows)
+    local needed,alternatives,waiting,closed,queue,ready,r,i,j,k;
+    needed:=[]; alternatives:=[]; waiting:=[];
+    for r in rows do
+        i:=r[1]; j:=r[2]; k:=r[3];
+        if i=Length(needed)+1 then
+            Add(needed,0); Add(alternatives,[]);
+        fi;
+        if i<1 or i<>Length(needed) or j<Length(alternatives[i]) or
+           j>Length(alternatives[i])+1 or k< -1 or k>Length(rows) then return [0,i,29]; fi;
+        if j>Length(alternatives[i]) then Add(alternatives[i],0); fi;
+        if k<>0 then
+            if j=0 then needed[i]:=needed[i]+1;
+            else alternatives[i][j]:=alternatives[i][j]+1; fi;
+        fi;
+        if k>0 then
+            if not IsBound(waiting[k]) then waiting[k]:=[]; fi;
+            Add(waiting[k],[i,j]);
+        fi;
+    od;
+    if Length(waiting)>Length(needed) then return [0,0,30]; fi;
+    ready:=[]; queue:=[]; closed:=[];
+    for i in [1..Length(needed)] do
+        closed[i]:=IsEmpty(alternatives[i]) or 0 in alternatives[i];
+        if not closed[i] then needed[i]:=needed[i]+1; fi;
+        if needed[i]=0 then Add(queue,i); fi;
+    od;
+    while not IsEmpty(queue) do
+        k:=Remove(queue); Add(ready,k);
+        if not IsBound(waiting[k]) then continue; fi;
+        for r in waiting[k] do
+            i:=r[1]; j:=r[2];
+            if j>0 then
+                if closed[i] then continue; fi;
+                alternatives[i][j]:=alternatives[i][j]-1;
+                if alternatives[i][j]>0 then continue; fi;
+                closed[i]:=true;
+            fi;
+            needed[i]:=needed[i]-1;
+            if needed[i]=0 then Add(queue,i); fi;
+        od;
+    od;
+    return Concatenation([10],Set(ready));
+end;
+
 ACTransaction := function(state,mode,rows)
     local t,r,k,i,bad,choice,rights,record;
     if IsEmpty(rows) or not mode in [1..Length(ACTransactionWidths)] or
@@ -121,6 +190,7 @@ ACTransaction := function(state,mode,rows)
     # Read-only decisions can also be exercised in a pure kernel fixture.
     if mode=7 then return ACRemainingSuppliers(rows); fi;
     if mode=8 then return ACObservedGroups(rows); fi;
+    if mode=10 then return ACGroundedConsumers(rows); fi;
     # Restart is only legal once in a fresh worker. The transport has
     # already validated all raw receipts against the public environment.
     if mode=1 then
@@ -136,6 +206,7 @@ ACTransaction := function(state,mode,rows)
     if not IsBound(state.authority) then return [0,0,4]; fi;
     t:=state.authority;
     if t.phase=5 then return [0,t.slot,5]; fi;
+    if mode=9 then return ACScreenGrants(t,rows); fi;
     if mode=6 then
         # Reattach unsent tombstones, never an authorization to reissue.
         if t.phase<>1 or not IsEmpty(t.withdrawn) then return [0,t.slot,6]; fi;
@@ -150,6 +221,7 @@ ACTransaction := function(state,mode,rows)
     fi;
     if mode=3 then
         if t.phase<>2 then return [0,t.slot,8]; fi;
+        if ForAny(rows,x->x{[1..3]} in t.screened) then return [0,t.slot,28]; fi;
         bad:=ACRightChange(rows);
         if bad=fail or ForAny(rows,x->x{[1..3]} in t.lost) then return [0,t.slot,9]; fi;
         if bad>0 then
@@ -169,7 +241,7 @@ ACTransaction := function(state,mode,rows)
         if t.phase<>1 or r[5]<>Length(t.withdrawn) or r[4] in t.withdrawn or
            r[6]<=0 or r[6]<>r[7] or not r[8] in [0..127] or
            choice<>r{[12..14]} or not ACCommandShape(choice) or
-           (choice[1]=0 and (r[4]<>0 or r[5]<>0)) or
+           (choice[1]=0 and (r[4]<>0 or r[5]<>0 or not IsEmpty(t.screened))) or
            (choice[1]>0 and (r[4]<=0 or QuoInt(r[8],2^(choice[1]-1)) mod 2=0))
         then return [0,t.slot,12]; fi;
         t.bound:=Concatenation(r{[1..4]},choice); t.phase:=2;

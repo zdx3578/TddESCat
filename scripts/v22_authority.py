@@ -54,6 +54,34 @@ class AuthorityAudit:
     def read(self, folder, key):
         return json.loads(read_public_file(self.public, Path(folder)/(str(key)+".json"))[0])
 
+    def screening(self, slot):
+        raw = read_public_file(self.public, Path("learning/authority/screened")/(slot+".json"))[0]
+        return json.loads(raw), sha256(raw).hexdigest()
+
+    def check_screening(self, issue, decision):
+        prior = decision.get("withdrawn_before_dispatch", ()) if decision else ()
+        if not prior:
+            require("screened" not in issue, "unbound preliminary screening")
+            return
+        slot = issue["slot"]
+        grants, address = self.screening(slot)
+        require(issue.get("screened") == address and grants["version"] == 1
+                and grants["slot"] == slot and len(grants["grants"]) == len(prior),
+                "missing or changed screened grants")
+        seen = set()
+        authorized = {(r["scope"], r["version"]) for r in issue["witnesses"] if r["kind"] == 2}
+        for g, bound in zip(grants["grants"], prior, strict=True):
+            key = g["scope"], g["grant"]
+            boot = self.read("learning/authority/sessions", g["session"])
+            require(g["before"] == issue["before"] and g["grant"] != g["current"]
+                    and bound == dict(before=g["before"], scope=g["scope"], grant=g["grant"])
+                    and boot["session"] == g["session"] and boot["version"] == 1
+                    and boot["sequence"] < g["sequence"] and boot["reply"][1] <= int(slot[1:])
+                    and (g["session"] != issue["session"] or g["sequence"] < issue["freeze"])
+                    and key not in seen and key not in authorized, "reused or unbound rejected grant")
+            seen.add(key)
+        self.totals["screened"] += len(seen)
+
     def check(self, event, decision, prior):
         action, slot, seq = event["action"], event["command_ref"], event["sequence"]
         code = [action["id"], action.get("x", -1), action.get("y", -1)]
@@ -110,6 +138,7 @@ class AuthorityAudit:
                     issue["remaining"] == decision["task_arbitration"].get("remaining_actions", issue["remaining"]),
                     "permission detached from original decision or forecast")
             self.ordinary += 1
+        self.check_screening(issue, decision)
         self.sent += 1
         closed = self.read("learning/authority/closed", slot)
         require(closed["version"] == 1 and closed["slot"] == slot and
