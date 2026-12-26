@@ -40,6 +40,8 @@ mutable struct Worker
     elapsed_ns::UInt64
 end
 
+include("NativeSections.jl")
+
 function exchange(w,request,tag)
     start=time_ns()
     write(w.process,take!(request))

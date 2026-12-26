@@ -1,3 +1,5 @@
+include("Registration.jl")
+
 # The dense process is an independent clocked region. A local activation
 # cannot bind the rest of a screen by itself. Ask whether the remaining
 # public readings put us nearer the input or the result of an older map.

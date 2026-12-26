@@ -609,3 +609,18 @@ function scene_transform_candidates(correspondences)
         any(isdisjoint(a.before, b.before) for a in witnesses for b in witnesses)
     end
 end
+
+"""Separate changes inside the aligned domain from newly visible members.
+
+The source and target lists describe a proposed binding, in their respective
+screen coordinates. Occurrence labels keep co-located roles distinct. A
+missing source or target is accounted for without inventing a new reading.
+"""
+function visible_members(source,target,shift,diagram=nothing;block=16)
+    A=AdjacentEffects
+    function registered(rows,delta)
+        A.RegisteredReading[A.RegisteredReading((r.role,r.window,r.occurrence),r.site.+delta,r.value)
+                            for r in rows]
+    end
+    A.registered_section(registered(source,shift),registered(target,(0,0)),diagram;block)
+end

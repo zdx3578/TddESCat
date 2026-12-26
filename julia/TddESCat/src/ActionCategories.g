@@ -179,6 +179,52 @@ ActionBinding := function(stream, n)
     Print("binding ",JoinStringsWithSeparator(List(ControlBinding(move,a,b),String)," "),"\n");
 end;
 
+# Joint public keys have two independent coordinates. One names the role,
+# time and occurrence, the other names a position in the common reference.
+# Label equality is tested only *after* the pullback of these keys.
+VisibleDiagram := function(n, roles, sites, readings)
+    local size, left, right, joined, maps, pair, feature, x, y, legs, p, q,
+          palette, value, a, b, agree, u, v, classes, cover;
+    size := Length(roles);
+    if n < 0 or n > size or size = 0 or Length(sites) <> size or Length(readings) <> size
+       or not ForAll([roles,sites,readings],c -> Minimum(c)>0 and Maximum(c)<=size) then
+        Error("invalid visible diagram");
+    fi;
+    left := FinSet1(n); right := FinSet1(size-n); joined := FinSet1(size);
+    maps := List([roles,sites],c -> MapOfFinSets(joined,c,FinSet1(Maximum(c))));
+    pair := UniversalMorphismIntoDirectProduct(List(maps,Range),maps);
+    feature := CoastrictionToImage(pair);
+    if PreCompose(feature,ImageEmbedding(pair)) <> pair then Error("changed support"); fi;
+    x := MapOfFinSets(left,[1..n],joined);
+    y := MapOfFinSets(right,[n+1..size],joined);
+    legs := [PreCompose(x,feature),PreCompose(y,feature)];
+    p := ProjectionInFactorOfFiberProduct(legs,1);
+    q := ProjectionInFactorOfFiberProduct(legs,2);
+    if PreCompose(p,legs[1]) <> PreCompose(q,legs[2]) then Error("changed correspondence"); fi;
+    palette := FinSet1(Maximum(readings));
+    value := MapOfFinSets(joined,readings,palette);
+    a := PreCompose(p,x); b := PreCompose(q,y);
+    agree := EmbeddingOfEqualizer([PreCompose(a,value),PreCompose(b,value)]);
+    u := PreCompose(agree,a); v := PreCompose(agree,b);
+    if PreCompose(u,value) <> PreCompose(v,value) then Error("invalid agreement"); fi;
+    classes := ProjectionOntoCoequalizer([u,v]);
+    if PreCompose(u,classes) <> PreCompose(v,classes) then Error("changed quotient"); fi;
+    cover := ImageEmbedding(a);
+    return Concatenation([Length(AsList(cover)),Length(AsList(p)),Length(AsList(agree))],
+        AsList(feature),AsList(p),AsList(q),AsList(agree),AsList(classes));
+end;
+
+VisibleServe := function(stream, size)
+    local n, roles, sites, readings, answer;
+    if size > 64 then Error("oversized visibility block"); fi;
+    n := ActionRead(stream,1)[1];
+    roles := ActionRead(stream,size);
+    sites := ActionRead(stream,size);
+    readings := ActionRead(stream,size);
+    answer := VisibleDiagram(n,roles,sites,readings);
+    Print("visible ",JoinStringsWithSeparator(List(answer,String)," "),"\n");
+end;
+
 ActionServe := function()
     local stream, request;
     stream := InputTextUser();
@@ -191,6 +237,7 @@ ActionServe := function()
         if request[1]=1 then ActionMatch(stream,request[2]);
         elif request[1]=2 then ActionCover(stream,request[2]);
         elif request[1]=3 then ActionBinding(stream,request[2]);
+        elif request[1]=4 then VisibleServe(stream,request[2]);
         else Error("unknown action diagram"); fi;
     od;
     Print("finished ",ActionBlocks," ",Number([1..Length(ActionShapes)],k->IsBound(ActionShapes[k])),"\n");
