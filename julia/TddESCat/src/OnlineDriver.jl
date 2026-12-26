@@ -5,7 +5,7 @@ module OnlineDriver
 Base.Experimental.@compiler_options infer=false optimize=0
 
 using ..TddESCat: NativeActionCategory
-using ..TddESCat: AdjacentEffects, adjacent_selection, adjacent_commitment, CommonControl, COMMON_ACTION_VERSION
+using ..TddESCat: NativeActionCategory, AdjacentEffects, adjacent_selection, adjacent_commitment, CommonControl, COMMON_ACTION_VERSION
 using ..TddESCat: bind_read_generation, bind_member_journal!, open_member_command!, record_member_decision!
 using ..TddESCat: record_effect_task!, effect_menu, bind_effect_menu, EFFECT_CONSTRUCTION_VERSION
 using ..TddESCat: blocked_goal_reason, register_dispatch!, seal_dispatch_inventory!, read_repaint_precedent, click_withdrawal, cognitive_run_protocol, cognitive_run_record
@@ -820,8 +820,11 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
         # must not suppress learning or recording the competing proposal.
         common_offer=if !frozen && relation_tasks &&
                 get(session_contract,"common_action_version",0)==COMMON_ACTION_VERSION
+            native=!isnothing(NativeActionCategory.CHANNEL[])
             CommonControl.attach!(interventions,common_control,adjacent_memory.history,obs,
                 click_scene,rec.before_ref,get(backends,"factor_kernel",nothing),knowledge.dependencies.invalid;
+                binding_mode=native ? :observed : :exact,
+                binding_proof=native ? NativeActionCategory.binding_proof : nothing,
                 schedule=intervention_memory.primitive_schedule,ordinal=count,
                 locked=composing || !isnothing(continuation) || !isnothing(program_cursor) ||
                     !isnothing(relation_policy_cursor))

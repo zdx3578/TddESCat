@@ -8491,7 +8491,8 @@ def checked_question_outcomes(decision, check, event, prior, response, endpoint_
             elif source == "experiment" and subject[0][0] == "public_parameters":
                 expected = ("resolved", "visited_scheduled_public_binding")
             elif source == "intervention" and c["reason"] == subject[0] and c["reason"] in (
-                    "sample_action_alternative", "probe_visible_object", "distinguish_uncovered_coordinate"):
+                    "sample_action_alternative", "probe_visible_object", "distinguish_uncovered_coordinate",
+                    "retest_observed_coordinate"):
                 expected = ("resolved", "visited_declared_public_binding")
             elif (source == "base" and c["reason"] == subject[0] and
                   c["reason"] in ("uncovered", "learned_condition_unknown") and not c["queries"]):

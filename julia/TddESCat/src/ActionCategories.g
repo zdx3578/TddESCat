@@ -145,6 +145,40 @@ ActionCover := function(stream, n)
     Error("no feasible projection");
 end;
 
+ControlBinding := function(move, a, b)
+    local i, n, space, palette, op, back, legs, p, q, agreement, classes, translated;
+    n := Length(move);
+    if Set(move) <> [1..n] or Length(a) <> n or Length(b) <> n
+       or Minimum(a) < 1 or Set(a) <> Set(b) or Maximum(a) > n then
+        Error("unmatched signature");
+    fi;
+    space := FinSet1(n);
+    palette := FinSet1(Maximum(a));
+    op := MapOfFinSets(space,move,space);
+    back := [];
+    for i in [1..n] do back[move[i]] := i; od;
+    back := MapOfFinSets(space,back,space);
+    legs := [MapOfFinSets(space,a,palette),MapOfFinSets(space,b,palette)];
+    p := ProjectionInFactorOfFiberProduct(legs,1);
+    q := ProjectionInFactorOfFiberProduct(legs,2);
+    if PreCompose(p,legs[1]) <> PreCompose(q,legs[2]) then Error("invalid square"); fi;
+    agreement := EmbeddingOfEqualizer([legs[1],PreCompose(op,legs[2])]);
+    translated := PreCompose(q,back);
+    classes := ProjectionOntoCoequalizer([p,translated]);
+    if PreCompose(p,classes) <> PreCompose(translated,classes) then Error("invalid quotient"); fi;
+    return Concatenation([Length(AsList(p)),Length(AsList(agreement))],
+        AsList(p),AsList(q),AsList(agreement),AsList(classes));
+end;
+
+
+ActionBinding := function(stream, n)
+    local move, a, b;
+    move := ActionRead(stream,n);
+    a := ActionRead(stream,n);
+    b := ActionRead(stream,n);
+    Print("binding ",JoinStringsWithSeparator(List(ControlBinding(move,a,b),String)," "),"\n");
+end;
+
 ActionServe := function()
     local stream, request;
     stream := InputTextUser();
@@ -156,6 +190,7 @@ ActionServe := function()
         if request[2]<1 then Error("empty action diagram"); fi;
         if request[1]=1 then ActionMatch(stream,request[2]);
         elif request[1]=2 then ActionCover(stream,request[2]);
+        elif request[1]=3 then ActionBinding(stream,request[2]);
         else Error("unknown action diagram"); fi;
     od;
     Print("finished ",ActionBlocks," ",Number([1..Length(ActionShapes)],k->IsBound(ActionShapes[k])),"\n");

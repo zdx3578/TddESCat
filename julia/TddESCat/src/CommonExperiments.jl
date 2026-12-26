@@ -252,8 +252,32 @@ function legal_bindings(menu,scene)
     result
 end
 
-function representative_model(history,frame,menu,bindings)
-    model=A.common_model(history,frame,menu;bindings,include_ties=true,delayed=true)
+# Only explicitly measured members of a currently admitted component can
+# be rebound. They stay separate from the ordinary measurement menu.
+function measured_members!(owners,center,support,points)
+    for cell in support
+        p=cell[1:2]
+        haskey(points,p) && p!=center[2:3] && (owners[points[p]]=center)
+    end
+end
+
+function observed_coordinates(history,bindings)
+    owners=Dict{Command,Command}()
+    points=Dict(k[2:3]=>k for (k,pixels) in history.moved if
+        first(k)==6 && !isempty(pixels) && !haskey(history.leader,k[2:3]))
+    length(points)>1 || return owners
+    for (center,candidate) in bindings
+        first(center)==6 && !isnothing(candidate) || continue
+        measured_members!(owners,center,candidate.support,points)
+    end
+    owners
+end
+
+function representative_model(history,frame,menu,bindings;invalid=Set{String}(),binding_proof=nothing,
+                              coordinates=Dict{Command,Command}(),shared=true)
+    exact=A.common_model(history,frame,menu;bindings,include_ties=true,delayed=true)
+    model=shared ? A.shared_binding_model(history,frame,menu,bindings,exact;invalid,binding_proof,coordinates) :
+        merge(exact,(;certified=NamedTuple[],rejected=NamedTuple[]))
     for (i,op) in pairs(model.maps)
         isempty(op.move) || continue
         # A concrete extension permits asking a reachability question.
@@ -370,6 +394,9 @@ function plan_for_question(history,model,frame,menu,question,before,worker;
     plan=(;id=identity,origin=before,menu=sort(collect(menu)),model.sites,model.members,
         bindings,moves=getproperty.(model.maps,:move),rules,steps,trace,path,projection,
         question,answer,sources,purpose,residual=series,reference=copy(vec(frame)),extent=size(frame))
+    if !isempty(get(model,:certified,()))
+        plan=merge(plan,(;shared_bindings=model.certified))
+    end
     (;status=:offered,report,plan,step=1,id=identity,command=first(steps).command,
         sources,backend,debate,trial=nothing,purpose=:reach)
 end
@@ -379,6 +406,12 @@ function continue_plan(live,history,model,frame,menu,bindings,invalid,before,wor
     next=plan.steps[step]
     haskey(bindings,next.command) && plan.menu==sort(collect(menu)) || return :menu_changed
     isdisjoint(plan.sources,invalid) && isdisjoint(live.receipts,invalid) || return :withdrawn
+    for old in get(plan,:shared_bindings,())
+        any(i->plan.bindings[i]==old.command,@view(plan.path[step:end])) || continue
+        any(r->r.command==old.command && r.mode==old.mode && r.representative==old.representative &&
+            r.button==old.button && issubset(old.sources,r.sources) && issubset(old.aliases,r.aliases),
+            get(model,:certified,())) || return :binding_refuted
+    end
     reference_present(frame,plan.question) || return :reference_changed
     observed=plan.steps[step-1].values
     for (i,group) in pairs(plan.members)
@@ -426,12 +459,37 @@ function continue_plan(live,history,model,frame,menu,bindings,invalid,before,wor
 end
 
 function propose(book,history,frame,menu,bindings,worker,before,invalid;
-                 limit=SLOT_SEARCH_LIMIT)
+                 limit=SLOT_SEARCH_LIMIT,binding_proof=nothing,binding_mode=:observed)
     isempty(history.events) && return (;status=:need_history)
-    model=representative_model(history,frame,menu,keys(bindings))
+    if !isempty(invalid) && any(e->e.change.event in invalid || e.change.before in invalid,history.events)
+        book.live=nothing
+        return (;status=:withdrawn)
+    end
+    binding_mode in (:exact,:representative,:observed) || throw(ArgumentError("binding mode"))
+    coordinates=binding_mode==:observed && 6 in menu ? observed_coordinates(history,bindings) :
+        Dict{Command,Command}()
+    model=representative_model(history,frame,menu,keys(bindings);invalid,binding_proof,coordinates,
+        shared=binding_mode!=:exact)
+    dispatch=bindings
+    if any(x->x.mode==:coordinate,model.certified)
+        dispatch=copy(bindings)
+        for b in model.certified
+            b.mode==:coordinate && (dispatch[b.command]=bindings[b.representative])
+        end
+    end
+    result=proposal_from_model(book,history,frame,menu,bindings,worker,before,invalid,model,dispatch,limit)
+    isempty(model.certified) && isempty(model.rejected) && return result
+    review=(;model.work,accepted=length(model.certified),
+        coordinates=count(x->x.mode==:coordinate,model.certified),model.rejected)
+    sources=union(get(result,:sources,String[]),[first(history.events).change.before],
+        String[e.change.event for e in history.events])
+    merge(result,(;sources,binding_review=review))
+end
+
+function proposal_from_model(book,history,frame,menu,bindings,worker,before,invalid,model,dispatch,limit)
     interrupted=nothing
     if !isnothing(book.live)
-        candidate=continue_plan(book.live,history,model,frame,menu,bindings,invalid,before,worker)
+        candidate=continue_plan(book.live,history,model,frame,menu,dispatch,invalid,before,worker)
         candidate isa NamedTuple && return candidate
         interrupted=(;book.live.plan.id,step=book.live.step,reason=candidate)
         book.live=nothing
@@ -442,7 +500,14 @@ function propose(book,history,frame,menu,bindings,worker,before,invalid;
         # A bounded failed query is not a negative. Retain its witnesses
         # and let the next observation wake it without expanding all goals.
         remaining=limit
-        eligible=filter(q->q.start!=q.targets && isempty(q.negatives),questions)
+        # An inserted member might have been invisible on the prefix.
+        # It cannot simultaneously be the fixed reference for a target.
+        shared=isempty(model.certified) ? nothing : Set(Iterators.flatten(model.members))
+        eligible=filter(questions) do q
+            q.start!=q.targets && isempty(q.negatives) &&
+                (isnothing(shared) || all(p->p ∉ shared,
+                    (p for c in components(q) for ref in c.refs for p in ref.pixels)))
+        end
         supported=filter(q->!isempty(q.supported),eligible)
         trials=filter(q->isempty(q.supported),eligible)
         prepared=NamedTuple[]
