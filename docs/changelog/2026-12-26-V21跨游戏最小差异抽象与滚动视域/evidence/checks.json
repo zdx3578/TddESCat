@@ -1,0 +1,39 @@
+{
+  "checked_endpoints": 288,
+  "checked_windows": 281,
+  "methods": {
+    "bound": {
+      "answered": 3225,
+      "exact": 3076,
+      "improved": 0,
+      "lost": 0,
+      "steps": 28122,
+      "wrong": 149
+    },
+    "on_conflict": {
+      "answered": 3280,
+      "exact": 3131,
+      "improved": 55,
+      "lost": 0,
+      "steps": 28122,
+      "wrong": 149
+    },
+    "state": {
+      "answered": 2826,
+      "exact": 2826,
+      "improved": 55,
+      "lost": 305,
+      "steps": 28122,
+      "wrong": 0
+    }
+  },
+  "positive_increments": [
+    50,
+    4,
+    1
+  ],
+  "recovered_residuals": [
+    63,
+    7
+  ]
+}

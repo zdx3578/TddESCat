@@ -1,0 +1,506 @@
+{
+  "commands": {
+    "3": 120,
+    "4": 139,
+    "6": 41
+  },
+  "decisions": {
+    "near_result": 4,
+    "none": 279,
+    "repeated": 1,
+    "same": 8,
+    "unconfirmed": 8
+  },
+  "exact": 8,
+  "game": "bp35-0a0ad940",
+  "positive": [
+    {
+      "command": [
+        4,
+        -1,
+        -1
+      ],
+      "consistent_runs": [
+        [
+          15,
+          23,
+          2,
+          0
+        ]
+      ],
+      "exact": false,
+      "frames": 25,
+      "overlap": 2944,
+      "regions": {
+        "exposed": {
+          "actual": 511,
+          "correct": 0,
+          "wrong_write": 0
+        },
+        "residual": {
+          "actual": 36,
+          "correct": 24,
+          "wrong_write": 0
+        },
+        "transport": {
+          "actual": 904,
+          "correct": 23,
+          "wrong_write": 0
+        }
+      },
+      "shifted_matches": 2834,
+      "stationary_matches": 2004,
+      "status": "none",
+      "step": 9,
+      "translation": [
+        18,
+        0
+      ]
+    },
+    {
+      "command": [
+        4,
+        -1,
+        -1
+      ],
+      "consistent_runs": [
+        [
+          15,
+          23,
+          2,
+          0
+        ]
+      ],
+      "exact": true,
+      "frames": 25,
+      "overlap": 2944,
+      "regions": {
+        "exposed": {
+          "actual": 511,
+          "correct": 511,
+          "wrong_write": 0
+        },
+        "residual": {
+          "actual": 24,
+          "correct": 24,
+          "wrong_write": 0
+        },
+        "transport": {
+          "actual": 606,
+          "correct": 606,
+          "wrong_write": 0
+        }
+      },
+      "shifted_matches": 2834,
+      "stationary_matches": 2314,
+      "status": "same",
+      "step": 26,
+      "translation": [
+        18,
+        0
+      ]
+    },
+    {
+      "command": [
+        4,
+        -1,
+        -1
+      ],
+      "consistent_runs": [
+        [
+          15,
+          23,
+          2,
+          0
+        ]
+      ],
+      "exact": true,
+      "frames": 25,
+      "overlap": 2944,
+      "regions": {
+        "exposed": {
+          "actual": 511,
+          "correct": 511,
+          "wrong_write": 0
+        },
+        "residual": {
+          "actual": 47,
+          "correct": 47,
+          "wrong_write": 0
+        },
+        "transport": {
+          "actual": 1047,
+          "correct": 1047,
+          "wrong_write": 0
+        }
+      },
+      "shifted_matches": 2834,
+      "stationary_matches": 1850,
+      "status": "same",
+      "step": 75,
+      "translation": [
+        18,
+        0
+      ]
+    },
+    {
+      "command": [
+        4,
+        -1,
+        -1
+      ],
+      "consistent_runs": [
+        [
+          15,
+          23,
+          2,
+          0
+        ]
+      ],
+      "exact": true,
+      "frames": 25,
+      "overlap": 2944,
+      "regions": {
+        "exposed": {
+          "actual": 511,
+          "correct": 511,
+          "wrong_write": 0
+        },
+        "residual": {
+          "actual": 24,
+          "correct": 24,
+          "wrong_write": 0
+        },
+        "transport": {
+          "actual": 606,
+          "correct": 606,
+          "wrong_write": 0
+        }
+      },
+      "shifted_matches": 2834,
+      "stationary_matches": 2314,
+      "status": "same",
+      "step": 92,
+      "translation": [
+        18,
+        0
+      ]
+    },
+    {
+      "command": [
+        4,
+        -1,
+        -1
+      ],
+      "consistent_runs": [
+        [
+          15,
+          23,
+          2,
+          0
+        ]
+      ],
+      "exact": true,
+      "frames": 25,
+      "overlap": 2944,
+      "regions": {
+        "exposed": {
+          "actual": 511,
+          "correct": 511,
+          "wrong_write": 0
+        },
+        "residual": {
+          "actual": 47,
+          "correct": 47,
+          "wrong_write": 0
+        },
+        "transport": {
+          "actual": 1309,
+          "correct": 1309,
+          "wrong_write": 0
+        }
+      },
+      "shifted_matches": 2834,
+      "stationary_matches": 1588,
+      "status": "same",
+      "step": 131,
+      "translation": [
+        18,
+        0
+      ]
+    },
+    {
+      "command": [
+        4,
+        -1,
+        -1
+      ],
+      "consistent_runs": [
+        [
+          15,
+          23,
+          2,
+          0
+        ]
+      ],
+      "exact": false,
+      "frames": 25,
+      "overlap": 2944,
+      "regions": {
+        "exposed": {
+          "actual": 491,
+          "correct": 491,
+          "wrong_write": 0
+        },
+        "residual": {
+          "actual": 36,
+          "correct": 36,
+          "wrong_write": 0
+        },
+        "transport": {
+          "actual": 909,
+          "correct": 874,
+          "wrong_write": 25
+        }
+      },
+      "shifted_matches": 2834,
+      "stationary_matches": 1999,
+      "status": "repeated",
+      "step": 173,
+      "translation": [
+        18,
+        0
+      ]
+    },
+    {
+      "command": [
+        4,
+        -1,
+        -1
+      ],
+      "consistent_runs": [
+        [
+          18,
+          29,
+          2,
+          0
+        ]
+      ],
+      "exact": false,
+      "frames": 31,
+      "overlap": 2560,
+      "regions": {
+        "exposed": {
+          "actual": 537,
+          "correct": 0,
+          "wrong_write": 0
+        },
+        "residual": {
+          "actual": 24,
+          "correct": 24,
+          "wrong_write": 0
+        },
+        "transport": {
+          "actual": 848,
+          "correct": 23,
+          "wrong_write": 0
+        }
+      },
+      "shifted_matches": 2463,
+      "stationary_matches": 1688,
+      "status": "none",
+      "step": 174,
+      "translation": [
+        24,
+        0
+      ]
+    },
+    {
+      "command": [
+        4,
+        -1,
+        -1
+      ],
+      "consistent_runs": [
+        [
+          15,
+          23,
+          2,
+          0
+        ]
+      ],
+      "exact": true,
+      "frames": 25,
+      "overlap": 2944,
+      "regions": {
+        "exposed": {
+          "actual": 511,
+          "correct": 511,
+          "wrong_write": 0
+        },
+        "residual": {
+          "actual": 24,
+          "correct": 24,
+          "wrong_write": 0
+        },
+        "transport": {
+          "actual": 606,
+          "correct": 606,
+          "wrong_write": 0
+        }
+      },
+      "shifted_matches": 2834,
+      "stationary_matches": 2314,
+      "status": "same",
+      "step": 204,
+      "translation": [
+        18,
+        0
+      ]
+    },
+    {
+      "command": [
+        4,
+        -1,
+        -1
+      ],
+      "consistent_runs": [
+        [
+          15,
+          23,
+          2,
+          0
+        ]
+      ],
+      "exact": true,
+      "frames": 25,
+      "overlap": 2944,
+      "regions": {
+        "exposed": {
+          "actual": 511,
+          "correct": 511,
+          "wrong_write": 0
+        },
+        "residual": {
+          "actual": 24,
+          "correct": 24,
+          "wrong_write": 0
+        },
+        "transport": {
+          "actual": 606,
+          "correct": 606,
+          "wrong_write": 0
+        }
+      },
+      "shifted_matches": 2834,
+      "stationary_matches": 2314,
+      "status": "same",
+      "step": 233,
+      "translation": [
+        18,
+        0
+      ]
+    },
+    {
+      "command": [
+        4,
+        -1,
+        -1
+      ],
+      "consistent_runs": [
+        [
+          15,
+          23,
+          2,
+          0
+        ]
+      ],
+      "exact": true,
+      "frames": 25,
+      "overlap": 2944,
+      "regions": {
+        "exposed": {
+          "actual": 511,
+          "correct": 511,
+          "wrong_write": 0
+        },
+        "residual": {
+          "actual": 24,
+          "correct": 24,
+          "wrong_write": 0
+        },
+        "transport": {
+          "actual": 606,
+          "correct": 606,
+          "wrong_write": 0
+        }
+      },
+      "shifted_matches": 2834,
+      "stationary_matches": 2314,
+      "status": "same",
+      "step": 255,
+      "translation": [
+        18,
+        0
+      ]
+    },
+    {
+      "command": [
+        4,
+        -1,
+        -1
+      ],
+      "consistent_runs": [
+        [
+          15,
+          23,
+          2,
+          0
+        ]
+      ],
+      "exact": true,
+      "frames": 25,
+      "overlap": 2944,
+      "regions": {
+        "exposed": {
+          "actual": 511,
+          "correct": 511,
+          "wrong_write": 0
+        },
+        "residual": {
+          "actual": 24,
+          "correct": 24,
+          "wrong_write": 0
+        },
+        "transport": {
+          "actual": 606,
+          "correct": 606,
+          "wrong_write": 0
+        }
+      },
+      "shifted_matches": 2834,
+      "stationary_matches": 2314,
+      "status": "same",
+      "step": 279,
+      "translation": [
+        18,
+        0
+      ]
+    }
+  ],
+  "totals": {
+    "exposed": {
+      "actual": 5627,
+      "correct": 4579
+    },
+    "residual": {
+      "actual": 334,
+      "correct": 322
+    },
+    "transport": {
+      "actual": 8653,
+      "correct": 6912,
+      "wrong_write": 25
+    }
+  }
+}

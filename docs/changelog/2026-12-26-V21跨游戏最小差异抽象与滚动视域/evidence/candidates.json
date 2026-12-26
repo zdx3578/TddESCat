@@ -1,0 +1,281 @@
+{
+  "actions": {
+    "aligned": 28122,
+    "empty": 4568,
+    "issued": 30000
+  },
+  "all_edits": {
+    "minimal_per_event": {
+      "button | place+palette": 176,
+      "palette": 968,
+      "palette | place+button": 7,
+      "place | palette": 96,
+      "place | palette+button": 4,
+      "place+palette": 1782,
+      "place+palette | palette+button": 318,
+      "place+palette | place+button": 173,
+      "place+palette | place+button | palette+button": 9,
+      "place+palette+button": 115
+    },
+    "shared": {
+      "button": {
+        "classes": 26,
+        "events": 176,
+        "games": 2
+      },
+      "concrete": {
+        "classes": 0,
+        "events": 0,
+        "games": 0
+      },
+      "palette": {
+        "classes": 228,
+        "events": 1071,
+        "games": 16
+      },
+      "palette+button": {
+        "classes": 129,
+        "events": 1578,
+        "games": 17
+      },
+      "place": {
+        "classes": 4,
+        "events": 100,
+        "games": 2
+      },
+      "place+button": {
+        "classes": 2,
+        "events": 465,
+        "games": 4
+      },
+      "place+palette": {
+        "classes": 245,
+        "events": 3533,
+        "games": 19
+      },
+      "place+palette+button": {
+        "classes": 238,
+        "events": 3648,
+        "games": 19
+      }
+    },
+    "total": 23554,
+    "witness": {
+      "button": [
+        [
+          "sb26-7fbdac44",
+          "first",
+          4,
+          [
+            5,
+            -1,
+            -1
+          ],
+          1
+        ],
+        [
+          "sk48-41055498",
+          "first",
+          9,
+          [
+            3,
+            -1,
+            -1
+          ],
+          1
+        ]
+      ],
+      "palette": [
+        [
+          "ar25-e3c63847",
+          "first",
+          82,
+          [
+            5,
+            -1,
+            -1
+          ],
+          1
+        ],
+        [
+          "sb26-7fbdac44",
+          "first",
+          1,
+          [
+            5,
+            -1,
+            -1
+          ],
+          1
+        ]
+      ],
+      "palette+button": [
+        [
+          "tu93-2b534c15",
+          "first",
+          51,
+          [
+            3,
+            -1,
+            -1
+          ],
+          1
+        ],
+        [
+          "cd82-fb555c5d",
+          "first",
+          1,
+          [
+            1,
+            -1,
+            -1
+          ],
+          1
+        ]
+      ],
+      "place": [
+        [
+          "cn04-65d47d14",
+          "second",
+          17,
+          [
+            3,
+            -1,
+            -1
+          ],
+          1
+        ],
+        [
+          "ka59-9f096b4a",
+          "joint",
+          59,
+          [
+            3,
+            -1,
+            -1
+          ],
+          1
+        ]
+      ],
+      "place+button": [
+        [
+          "sb26-7fbdac44",
+          "first",
+          1,
+          [
+            5,
+            -1,
+            -1
+          ],
+          1
+        ],
+        [
+          "sk48-41055498",
+          "first",
+          9,
+          [
+            3,
+            -1,
+            -1
+          ],
+          1
+        ]
+      ],
+      "place+palette": [
+        [
+          "ar25-e3c63847",
+          "first",
+          5,
+          [
+            5,
+            -1,
+            -1
+          ],
+          1
+        ],
+        [
+          "cd82-fb555c5d",
+          "first",
+          11,
+          [
+            5,
+            -1,
+            -1
+          ],
+          1
+        ]
+      ],
+      "place+palette+button": [
+        [
+          "sp80-0ee2d095",
+          "first",
+          5,
+          [
+            5,
+            -1,
+            -1
+          ],
+          2
+        ],
+        [
+          "tu93-2b534c15",
+          "first",
+          2,
+          [
+            2,
+            -1,
+            -1
+          ],
+          2
+        ]
+      ]
+    }
+  },
+  "spans_both_axes": {
+    "minimal_per_event": {},
+    "shared": {
+      "button": {
+        "classes": 0,
+        "events": 0,
+        "games": 0
+      },
+      "concrete": {
+        "classes": 0,
+        "events": 0,
+        "games": 0
+      },
+      "palette": {
+        "classes": 0,
+        "events": 0,
+        "games": 0
+      },
+      "palette+button": {
+        "classes": 0,
+        "events": 0,
+        "games": 0
+      },
+      "place": {
+        "classes": 0,
+        "events": 0,
+        "games": 0
+      },
+      "place+button": {
+        "classes": 0,
+        "events": 0,
+        "games": 0
+      },
+      "place+palette": {
+        "classes": 0,
+        "events": 0,
+        "games": 0
+      },
+      "place+palette+button": {
+        "classes": 0,
+        "events": 0,
+        "games": 0
+      }
+    },
+    "total": 15827,
+    "witness": {}
+  }
+}

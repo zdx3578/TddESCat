@@ -1,0 +1,326 @@
+{
+  "eligible_edits": 1020139,
+  "eligible_events": 15827,
+  "eligible_local_relations": 12946,
+  "keep_dimensions+binding": {
+    "classes": 2,
+    "edits": 348732,
+    "events": 8199,
+    "games": 18,
+    "pieces": 12526,
+    "witness": [
+      {
+        "anchor": [
+          12,
+          12
+        ],
+        "command": [
+          1,
+          -1,
+          -1
+        ],
+        "displacement": [
+          4,
+          0
+        ],
+        "event": [
+          "sp80-0ee2d095",
+          "first",
+          1
+        ],
+        "members": 80,
+        "palette": [
+          12,
+          9
+        ],
+        "total": 162
+      },
+      {
+        "anchor": [
+          44,
+          19
+        ],
+        "command": [
+          1,
+          -1,
+          -1
+        ],
+        "displacement": [
+          5,
+          0
+        ],
+        "event": [
+          "m0r0-dadda488",
+          "first",
+          1
+        ],
+        "members": 50,
+        "palette": [
+          5,
+          10
+        ],
+        "total": 100
+      }
+    ]
+  },
+  "keep_dimensions+binding+anchor+palette+button+members+shift": {
+    "classes": 0,
+    "edits": 0,
+    "events": 0,
+    "games": 0,
+    "pieces": 0,
+    "witness": []
+  },
+  "keep_dimensions+binding+button+members+shift": {
+    "classes": 2,
+    "edits": 4928,
+    "events": 308,
+    "games": 2,
+    "pieces": 308,
+    "witness": [
+      {
+        "anchor": [
+          27,
+          18
+        ],
+        "command": [
+          1,
+          -1,
+          -1
+        ],
+        "displacement": [
+          3,
+          0
+        ],
+        "event": [
+          "ka59-9f096b4a",
+          "first",
+          1
+        ],
+        "members": 8,
+        "palette": [
+          1,
+          14
+        ],
+        "total": 19
+      },
+      {
+        "anchor": [
+          12,
+          30
+        ],
+        "command": [
+          1,
+          -1,
+          -1
+        ],
+        "displacement": [
+          3,
+          0
+        ],
+        "event": [
+          "ar25-e3c63847",
+          "second",
+          293
+        ],
+        "members": 8,
+        "palette": [
+          10,
+          5
+        ],
+        "total": 62
+      }
+    ]
+  },
+  "keep_dimensions+binding+members": {
+    "classes": 6,
+    "edits": 46066,
+    "events": 3608,
+    "games": 11,
+    "pieces": 3695,
+    "witness": [
+      {
+        "anchor": [
+          16,
+          8
+        ],
+        "command": [
+          3,
+          -1,
+          -1
+        ],
+        "displacement": [
+          0,
+          20
+        ],
+        "event": [
+          "sp80-0ee2d095",
+          "first",
+          3
+        ],
+        "members": 16,
+        "palette": [
+          12,
+          9
+        ],
+        "total": 34
+      },
+      {
+        "anchor": [
+          25,
+          42
+        ],
+        "command": [
+          1,
+          -1,
+          -1
+        ],
+        "displacement": [
+          6,
+          0
+        ],
+        "event": [
+          "sk48-41055498",
+          "joint",
+          31
+        ],
+        "members": 16,
+        "palette": [
+          4,
+          9
+        ],
+        "total": 209
+      }
+    ]
+  },
+  "keep_dimensions+binding+members+shift": {
+    "classes": 2,
+    "edits": 4964,
+    "events": 310,
+    "games": 4,
+    "pieces": 310,
+    "witness": [
+      {
+        "anchor": [
+          44,
+          23
+        ],
+        "command": [
+          3,
+          -1,
+          -1
+        ],
+        "displacement": [
+          0,
+          3
+        ],
+        "event": [
+          "cn04-65d47d14",
+          "joint",
+          227
+        ],
+        "members": 9,
+        "palette": [
+          12,
+          8
+        ],
+        "total": 81
+      },
+      {
+        "anchor": [
+          60,
+          1
+        ],
+        "command": [
+          4,
+          -1,
+          -1
+        ],
+        "displacement": [
+          0,
+          3
+        ],
+        "event": [
+          "wa30-ee6fef47",
+          "joint",
+          24
+        ],
+        "members": 9,
+        "palette": [
+          14,
+          1
+        ],
+        "total": 25
+      }
+    ]
+  },
+  "keep_dimensions+binding+palette+button+members+shift": {
+    "classes": 0,
+    "edits": 0,
+    "events": 0,
+    "games": 0,
+    "pieces": 0,
+    "witness": []
+  },
+  "keep_dimensions+binding+shift": {
+    "classes": 14,
+    "edits": 316680,
+    "events": 7022,
+    "games": 16,
+    "pieces": 10776,
+    "witness": [
+      {
+        "anchor": [
+          20,
+          50
+        ],
+        "command": [
+          3,
+          -1,
+          -1
+        ],
+        "displacement": [
+          6,
+          0
+        ],
+        "event": [
+          "g50t-5849a774",
+          "joint",
+          79
+        ],
+        "members": 48,
+        "palette": [
+          2,
+          5
+        ],
+        "total": 202
+      },
+      {
+        "anchor": [
+          26,
+          18
+        ],
+        "command": [
+          1,
+          -1,
+          -1
+        ],
+        "displacement": [
+          6,
+          0
+        ],
+        "event": [
+          "sk48-41055498",
+          "joint",
+          69
+        ],
+        "members": 40,
+        "palette": [
+          4,
+          1
+        ],
+        "total": 193
+      }
+    ]
+  }
+}

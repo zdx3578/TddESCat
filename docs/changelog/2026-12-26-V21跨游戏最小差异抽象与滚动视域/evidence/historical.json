@@ -1,0 +1,39 @@
+{
+  "counts": {
+    "comparable": 28122,
+    "issued": 30000,
+    "positive": 1139,
+    "repeated": 9
+  },
+  "repeated_examples": {
+    "bp35-0a0ad940": {
+      "events": 9,
+      "example": [
+        "second",
+        90,
+        [
+          4,
+          -1,
+          -1
+        ],
+        {
+          "consistent_runs": [
+            [
+              15,
+              23,
+              2,
+              0
+            ]
+          ],
+          "overlap": 2944,
+          "shifted_matches": 2834,
+          "stationary_matches": 2339,
+          "translation": [
+            18,
+            0
+          ]
+        }
+      ]
+    }
+  }
+}

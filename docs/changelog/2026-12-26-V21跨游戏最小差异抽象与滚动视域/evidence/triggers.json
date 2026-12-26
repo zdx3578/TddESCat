@@ -1,0 +1,357 @@
+{
+  "events_and_alarms": [
+    {
+      "actual": [
+        18,
+        0
+      ],
+      "command": [
+        4,
+        -1,
+        -1
+      ],
+      "exact_screen": null,
+      "fewest_pixels": [
+        0,
+        0
+      ],
+      "inclusion_minimal": [
+        0,
+        0
+      ],
+      "minimum_single_read": [
+        0,
+        0
+      ],
+      "separating_columns": 0,
+      "step": 9
+    },
+    {
+      "actual": [
+        0,
+        0
+      ],
+      "command": [
+        4,
+        -1,
+        -1
+      ],
+      "exact_screen": null,
+      "fewest_pixels": [
+        18,
+        0
+      ],
+      "inclusion_minimal": null,
+      "minimum_single_read": null,
+      "separating_columns": 334,
+      "step": 16
+    },
+    {
+      "actual": [
+        18,
+        0
+      ],
+      "command": [
+        4,
+        -1,
+        -1
+      ],
+      "exact_screen": null,
+      "fewest_pixels": [
+        0,
+        0
+      ],
+      "inclusion_minimal": null,
+      "minimum_single_read": [
+        18,
+        0
+      ],
+      "separating_columns": 23,
+      "step": 26
+    },
+    {
+      "actual": [
+        0,
+        0
+      ],
+      "command": [
+        4,
+        -1,
+        -1
+      ],
+      "exact_screen": null,
+      "fewest_pixels": [
+        0,
+        0
+      ],
+      "inclusion_minimal": null,
+      "minimum_single_read": [
+        18,
+        0
+      ],
+      "separating_columns": 23,
+      "step": 42
+    },
+    {
+      "actual": [
+        0,
+        0
+      ],
+      "command": [
+        4,
+        -1,
+        -1
+      ],
+      "exact_screen": null,
+      "fewest_pixels": [
+        18,
+        0
+      ],
+      "inclusion_minimal": null,
+      "minimum_single_read": null,
+      "separating_columns": 0,
+      "step": 56
+    },
+    {
+      "actual": [
+        18,
+        0
+      ],
+      "command": [
+        4,
+        -1,
+        -1
+      ],
+      "exact_screen": null,
+      "fewest_pixels": [
+        0,
+        0
+      ],
+      "inclusion_minimal": null,
+      "minimum_single_read": null,
+      "separating_columns": 0,
+      "step": 75
+    },
+    {
+      "actual": [
+        18,
+        0
+      ],
+      "command": [
+        4,
+        -1,
+        -1
+      ],
+      "exact_screen": [
+        18,
+        0
+      ],
+      "fewest_pixels": [
+        18,
+        0
+      ],
+      "inclusion_minimal": [
+        18,
+        0
+      ],
+      "minimum_single_read": null,
+      "separating_columns": 0,
+      "step": 92
+    },
+    {
+      "actual": [
+        18,
+        0
+      ],
+      "command": [
+        4,
+        -1,
+        -1
+      ],
+      "exact_screen": null,
+      "fewest_pixels": [
+        18,
+        0
+      ],
+      "inclusion_minimal": null,
+      "minimum_single_read": null,
+      "separating_columns": 0,
+      "step": 131
+    },
+    {
+      "actual": [
+        18,
+        0
+      ],
+      "command": [
+        4,
+        -1,
+        -1
+      ],
+      "exact_screen": null,
+      "fewest_pixels": [
+        18,
+        0
+      ],
+      "inclusion_minimal": null,
+      "minimum_single_read": null,
+      "separating_columns": 0,
+      "step": 173
+    },
+    {
+      "actual": [
+        24,
+        0
+      ],
+      "command": [
+        4,
+        -1,
+        -1
+      ],
+      "exact_screen": null,
+      "fewest_pixels": [
+        0,
+        0
+      ],
+      "inclusion_minimal": [
+        0,
+        0
+      ],
+      "minimum_single_read": null,
+      "separating_columns": 0,
+      "step": 174
+    },
+    {
+      "actual": [
+        18,
+        0
+      ],
+      "command": [
+        4,
+        -1,
+        -1
+      ],
+      "exact_screen": null,
+      "fewest_pixels": [
+        18,
+        0
+      ],
+      "inclusion_minimal": null,
+      "minimum_single_read": null,
+      "separating_columns": 0,
+      "step": 204
+    },
+    {
+      "actual": [
+        18,
+        0
+      ],
+      "command": [
+        4,
+        -1,
+        -1
+      ],
+      "exact_screen": null,
+      "fewest_pixels": [
+        18,
+        0
+      ],
+      "inclusion_minimal": null,
+      "minimum_single_read": null,
+      "separating_columns": 0,
+      "step": 233
+    },
+    {
+      "actual": [
+        18,
+        0
+      ],
+      "command": [
+        4,
+        -1,
+        -1
+      ],
+      "exact_screen": null,
+      "fewest_pixels": [
+        18,
+        0
+      ],
+      "inclusion_minimal": null,
+      "minimum_single_read": null,
+      "separating_columns": 0,
+      "step": 255
+    },
+    {
+      "actual": [
+        18,
+        0
+      ],
+      "command": [
+        4,
+        -1,
+        -1
+      ],
+      "exact_screen": [
+        18,
+        0
+      ],
+      "fewest_pixels": [
+        18,
+        0
+      ],
+      "inclusion_minimal": [
+        18,
+        0
+      ],
+      "minimum_single_read": null,
+      "separating_columns": 0,
+      "step": 279
+    }
+  ],
+  "summary": {
+    "exact_screen": {
+      "comparable": 288,
+      "correct_absence": 45,
+      "event": 11,
+      "false_trigger": 0,
+      "identified": 2,
+      "predicted_absent_when_present": 0,
+      "unknown": 241,
+      "unknown_when_present": 9,
+      "wrong_vector": 0
+    },
+    "fewest_pixels": {
+      "comparable": 288,
+      "correct_absence": 232,
+      "event": 11,
+      "false_trigger": 2,
+      "identified": 7,
+      "predicted_absent_when_present": 4,
+      "unknown": 43,
+      "unknown_when_present": 0,
+      "wrong_vector": 0
+    },
+    "inclusion_minimal": {
+      "comparable": 288,
+      "correct_absence": 184,
+      "event": 11,
+      "false_trigger": 0,
+      "identified": 2,
+      "predicted_absent_when_present": 2,
+      "unknown": 100,
+      "unknown_when_present": 7,
+      "wrong_vector": 0
+    },
+    "minimum_single_read": {
+      "comparable": 288,
+      "correct_absence": 129,
+      "event": 11,
+      "false_trigger": 1,
+      "identified": 1,
+      "predicted_absent_when_present": 1,
+      "unknown": 156,
+      "unknown_when_present": 9,
+      "wrong_vector": 0
+    }
+  }
+}
