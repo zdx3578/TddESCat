@@ -1,7 +1,7 @@
 # One state per native session. Values identifying events, payloads and
 # qualifications are lossless positive integers on the wire; 0 is absent.
 # No command can become eligible due to a lost acknowledgement or restart.
-BindGlobal("ACTransactionWidths",[11,14,7,8,11,10,7,4,5,3,2,9,13,9,3,9,3,17,6,8,9,14,7,3,10,11]);
+BindGlobal("ACTransactionWidths",[11,14,7,8,11,10,7,4,5,3,2,9,13,9,3,9,3,17,6,8,9,14,7,3,10,11,13]);
 
 ACCommandShape := function(cmd)
     if cmd[1]=6 then return Minimum(cmd{[2,3]})>=0 and Maximum(cmd{[2,3]})<64; fi;
@@ -673,6 +673,66 @@ ACFinitePolicy := function(rows)
     return [26,0];
 end;
 
+# Canonical question and command labels are local to this round.
+# Propagate only from independent/early seeds, before priority begins.
+ACExperimentEntry := function(rows)
+    local h,n,m,version,seen,flags,seeds,admitted,hist,starts,branches,visual,
+          spatial,priority,service,early,domains,commands,retries,conflict,r,q,i,out,x;
+    h:=rows[1];
+    n:=h[5]; m:=Length(rows)-1; version:=h[4];
+    if h[1]<>0 or not h[2] in [0,1] or not h[3] in [0,1] or not version in [0..4] or
+       n<1 or n>m or h{[6..13]}<>[0,0,0,0,0,0,0,0] then return [0,0,96]; fi;
+    seen:=[]; seeds:=[]; hist:=[]; starts:=[]; branches:=[]; visual:=[]; spatial:=[];
+    for i in [2..m+1] do
+        r:=rows[i]; q:=r[1]; flags:=r{[2..6]};
+        if not q in [1..n] or not ForAll(flags,x->x in [0,1]) or not r[7] in [0..2] or
+           not r[9] in [0,1] or Minimum(r{[8..12]})<0 or not r[13] in [0..4] or
+           (r[10]=0 and Sum(r{[7..13]})<>0) or (r[12]>0 and r[13]<>1) then return [0,0,97]; fi;
+        if IsBound(seen[q]) then
+            if seen[q]<>flags then return [0,0,98]; fi;
+        else
+            seen[q]:=flags;
+            if r[2]=1 or r[3]=1 then Add(seeds,q); fi;
+            if r[3]=1 then Add(starts,q); fi;
+            if r[4]=1 then Add(hist,q); fi;
+            if r[5]=1 then Add(branches,q); fi;
+            if r[6]=1 then Add(visual,q); fi;
+        fi;
+    od;
+    if Length(seen)<>n or not IsDenseList(seen) then return [0,0,99]; fi;
+    early:=h[2]=1 and h[3]=0 and IsEmpty(hist) and IsEmpty(branches);
+    if early then
+        for r in rows do if r[7]>0 then Add(seeds,r[1]); fi; od;
+    fi;
+    seeds:=Set(seeds);
+    domains:=Set(Filtered(rows,r->r[8]>0 and r[1] in seeds),r->r[8]);
+    admitted:=Union(seeds,Set(Filtered(rows,r->r[8] in domains),r->r[1]));
+    if IsEmpty(hist) then priority:=Set(starts); else priority:=Set(hist); fi;
+    if version>=1 and IsEmpty(priority) and IsEmpty(branches) then
+        spatial:=Set(Filtered(rows,r->r[9]=1),r->r[1]);
+    fi;
+    if IsEmpty(visual) then service:=spatial; else service:=Set(visual); fi;
+    if IsEmpty(priority) and not IsEmpty(service) and IsSubset(Set(visual),Set(branches)) then
+        commands:=Set(Filtered(rows,r->r[1] in service and r[10]>0),r->r[10]);
+        retries:=Set(Filtered(rows,r->r[1] in service and r[11]>0),r->r[11]);
+        conflict:=ForAny(rows,r->r[1] in admitted and not r[10] in commands and
+            (r[13] in [2,3] or (r[13]=1 and not (version>=2 and r[12] in retries))));
+        if conflict then spatial:=[]; else priority:=service; fi;
+    fi;
+    out:=[27,n];
+    for q in [1..n] do
+        x:=0;
+        if q in seeds then x:=1; elif q in admitted then x:=2; fi;
+        if q in priority then
+            x:=x+4;
+            if IsEmpty(hist) then x:=x+16; fi;
+        fi;
+        if q in spatial then x:=x+8; fi;
+        Add(out,x);
+    od;
+    return out;
+end;
+
 ACTransaction := function(state,mode,rows)
     local t,r,k,i,bad,choice,rights,record;
     if IsEmpty(rows) or not mode in [1..Length(ACTransactionWidths)] or
@@ -697,6 +757,7 @@ ACTransaction := function(state,mode,rows)
     if mode=24 then return ACSourceVerdict(rows); fi;
     if mode=25 then return ACMotionPayment(rows); fi;
     if mode=26 then return ACFinitePolicy(rows); fi;
+    if mode=27 then return ACExperimentEntry(rows); fi;
     # Restart is only legal once in a fresh worker. The transport has
     # already validated all raw receipts against the public environment.
     if mode=1 then

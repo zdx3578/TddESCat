@@ -464,6 +464,29 @@ class Authority(unittest.TestCase):
                 graph += [node(i), state(i), edge(i, target)] if target else [node(i, 1, 0)]
             self.assertEqual(self.ask(26, *graph), [26, 10 if current else 0])
 
+    def test_experiment_entry(self):
+        def header(early, locked, version=2):
+            return [0, early, locked, version, 4]+[0]*8
+
+        probe = [2, 0, 0, 0, 0, 0, 1, 9, 0, 2, 0, 0, 0]
+        for early, locked, history, branch, existing, conflict in product(range(2), repeat=6):
+            base = [1, 1, 0, history, 0, 0, 0, 0, 0, 1, 0, 0, 2*conflict]
+            alias = [3, existing, 0, 0, 0, 0, 0, 9, 0, 2, 0, 0, 0]
+            visual = [4, 0, 0, 0, branch, 0, 0, 0, 1, 3, 41, 0, 0]
+            answer = self.ask(27, header(early, locked), base, probe, alias, visual)
+            admit = early and not (locked or history or branch)
+            self.assertEqual(answer, [27, 4, 5 if history else 1, 1 if admit else 2 if existing else 0,
+                                      1 if existing else 2 if admit else 0, 0 if history or branch or conflict else 28])
+        alias = [3, 0, 0, 0, 0, 0, 0, 9, 0, 2, 0, 0, 0]
+        visual = [4, 0, 0, 0, 1, 1, 0, 0, 0, 3, 41, 0, 0]
+        for version, command, repeat in product(range(5), (1, 3), (0, 41, 42)):
+            first = [1, 1, 0, 0, 0, 0, 0, 0, 0, command, 0, repeat, 1]
+            result = self.ask(27, header(1, 0, version), first, probe, alias, visual)
+            eligible = command == 3 or version >= 2 and repeat == 41
+            self.assertEqual(result, [27, 4, 1, 0, 0, 20 if eligible else 0])
+        for change in ([1]*13, changed(probe, 10, -1), changed(probe, 7, -1), changed(probe, 6, 3)):
+            self.assertEqual(self.ask(27, header(1, 0), first, probe, alias, visual, change)[0], 0)
+
     def test_early_withdrawals(self):
         stale = [3, 11, 8, 9, 0]
         good = [3, 11, 9, 9, 9]

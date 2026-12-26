@@ -61,7 +61,7 @@ end
         @test !isempty(w.ledger.policies)
         N.begin_dispatch!()
         @test isempty(w.ledger.policies)
-        for file in ("v18_common_policy.jl","v21_planning_partitions.jl")
+        for file in ("v18_common_policy.jl","v21_planning_partitions.jl","v21_permutation_plans.jl")
             Base.include(Module(),joinpath(@__DIR__,file))
         end
     end
