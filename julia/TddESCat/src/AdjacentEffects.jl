@@ -187,6 +187,7 @@ include("ChangePrograms.jl")
 include("CommonMatching.jl")
 include("CommonActions.jl")
 include("GeneratedEffects.jl")
+include("ProcessConditions.jl")
 include("ControlComparisons.jl")
 mutable struct Memory
     previous::Union{Nothing,Change}

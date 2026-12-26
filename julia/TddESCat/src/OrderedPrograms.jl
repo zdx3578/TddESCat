@@ -10,6 +10,8 @@ struct OrderedCase
     colours::Vector{Address}
     origin::Address
     previous::Int
+    menu::Vector{Int}
+    parity::Int
 end
 
 mutable struct OrderedBank
@@ -28,10 +30,11 @@ function order_signature(net)
     origin,shape,colours
 end
 
-function ordered_learn!(bank::OrderedBank,frame,change)
+function ordered_learn!(bank::OrderedBank,frame,change;menu=Int[])
     origin,shape,colours=order_signature(change.endpoint)
     push!(bank.cases,OrderedCase(change.event,change.command,frame,change.windows,
-                                change.endpoint,shape,colours,origin,bank.previous))
+                                change.endpoint,shape,colours,origin,bank.previous,
+                                sort!(unique!(collect(Int,menu))),bank.previous==0 ? 0 : 1-last(bank.cases).parity))
     bank.previous=first(change.command)
     nothing
 end
@@ -195,7 +198,7 @@ function projected_orders!(bank,defs)
         net=filter(e->e[1:2] ∉ clock,r.endpoint)
         origin,shape,colours=order_signature(net)
         push!(bank.projected,OrderedCase(r.event,r.command,r.prior,r.windows,net,
-                                        shape,colours,origin,r.previous))
+                                        shape,colours,origin,r.previous,r.menu,r.parity))
     end
     bank.projected
 end

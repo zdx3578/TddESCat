@@ -11628,7 +11628,8 @@ def receipt_learning_effects(changes, control):
         "transition_trials", "typed_effect_control",
     }
     kinds = {name: "revisions" for name in revision_owners}
-    kinds.update(receipt_pixel_query="sources", continuing_history_protocol="protocols")
+    kinds.update(receipt_pixel_query="sources", continuing_history_protocol="protocols",
+                 ordered_process_test="protocols")
     groups = dict(sources=[], protocols=[], observations=[], revisions=[])
     for i, change in enumerate(changes, 1):
         groups[kinds.get(change["consumer"], "observations")].append(i)
@@ -11743,7 +11744,8 @@ def checked_event_closure(public,manifest,event,source,decision,check,verified_p
                           circuit_effect_gain=None,circuit_output_gain=None,qualifications=None,open_waiting=None,interface_confirmation=None,
                           recovered_refutations=None,joint_output_gains=(),output_observation_gains=(),effect_reads=None,
                           control_use=None,control_uses=None,typed_control_gains=(),role_bindings=(),role_control_withdrawals=(),
-                          open_readers=None, known_recomputations=None, projected_learning=(),verified_questions=None):
+                          open_readers=None, known_recomputations=None, projected_learning=(),verified_questions=None,
+                          process_gain=None):
     ref=event["event_id"]
     progress=manifest["cognitive_progress"]
     closed=progress.get("closed")
@@ -11755,6 +11757,8 @@ def checked_event_closure(public,manifest,event,source,decision,check,verified_p
     session=json.loads((public/"learning/session.json").read_bytes())
     signed_learning=session["cognitive_closure_version"]>=28 or "learning" in proof
     learning_changes=[]
+    if signed_learning and process_gain is not None and not session["frozen"]:
+        record_learning_change(learning_changes,ref,*process_gain)
     history_protocol_version=session.get("history_protocol_learning_version",0)
     if history_protocol_version not in (0,1,2):
         raise ValueError("Unsupported history protocol learning contract")
@@ -13200,6 +13204,8 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
     from scripts.v21_effect_tasks import EffectAudit
     from scripts.v21_effect_invention import InventionAudit
     effect_invention = InventionAudit()
+    from scripts.v21_process_audit import ProcessAudit
+    process_audit = ProcessAudit()
     action_effect_tasks = EffectAudit()
     response_operator = OperatorAudit()
     receipt_dimensions = ReceiptAudit()
@@ -13735,6 +13741,7 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
                 scoped_audit.reset(event, stopped.get("goal_interruption"), stopped.get("motion_interruption"))
             action_effect_tasks.reset()
             effect_invention.reset()
+            process_audit.reset()
             response_operator.reset(previous[1] if previous else None, response, event)
             contact_history.reset()
             stationary.reset(previous[1] if previous else None, response)
@@ -14115,6 +14122,10 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
             from scripts.v21_action_category import verify_ticket
             verify_ticket(decision.get("adjacent_effect"), closure_session,
                           isolated=action["id"] == 7 or decision.get("isolated_probe") is not None)
+            process_gain = None
+            if closure_session.get("common_action_version", 0) >= 46:
+                process_gain = process_audit.verify(event, prior, response, decision.get("adjacent_effect"),
+                                                    check.get("adjacent_effect"))
             action_effect_tasks.verify(closure_session, decision, check, event, previous, response)
             effect_invention.verify(closure_session, decision, check, event, previous, response,
                                     confirmed_groups=control_groups)
@@ -14668,6 +14679,7 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
                 else:
                     closure_verdicts.append(checked_event_closure(public,manifest,event,artifact["source_semantics"],
                         decision,check,facts,closure_sources,closure_counts,ordinal,history_input=history_input,
+                        process_gain=process_gain,
                         endpoint_changes=endpoint_changes,context_gain=context_gain,binding_gain=binding_gain,
                         circuit_gain=weights,circuit_effect_gain=projection,circuit_output_gain=output_projection,
                         qualifications=qualifications,

@@ -1,0 +1,34 @@
+{
+  "prior_matrix_sha256": "500701f28adf2ec22a86682aaad3b5b18e2e1b4166a1da2484b80dd794727a59",
+  "state-03-dev": {
+    "matrix_sha256": "88f056d74d767386c9e20c8599129e1d52d886705fa2010da386360d3eac3e75",
+    "rss_kib": 2612108,
+    "seconds_text": "10:27.67"
+  },
+  "state-04-incident": {
+    "matrix_sha256": "d01f412c08969acd79c3a413470bdf989bd9c19e35cab734d63ac595ccac2e88",
+    "rss_kib": 2454104,
+    "seconds_text": "3:07.89"
+  },
+  "state-04-old": {
+    "matrix_sha256": "ee08d2be3497d22f1def013e6aa29922560f836983c1bf53f05f2ce672a8aa37",
+    "rss_kib": 2304220,
+    "seconds_text": "4:11.45"
+  },
+  "state-4-first": {
+    "rss_kib": 2460668,
+    "seconds_text": "13:41.09"
+  },
+  "state-4-joint": {
+    "rss_kib": 2527312,
+    "seconds_text": "8:10.43"
+  },
+  "state-4-second": {
+    "rss_kib": 2501392,
+    "seconds_text": "8:12.76"
+  },
+  "state-4-third": {
+    "rss_kib": 2472536,
+    "seconds_text": "8:16.25"
+  }
+}
