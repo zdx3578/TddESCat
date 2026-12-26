@@ -10,7 +10,7 @@ import numpy as np
 from scripts.v14_public_prefix import ordered_event_paths, public_blob, read_public_check, receipt_boundary
 from scripts.v21_common_actions import binding, require, verify_selection
 from scripts.v21_inverse_actions import verify_relation_windows
-from scripts.v21_operator_monitor import check_common_admission
+from scripts.v21_operator_monitor import check_common_admission, reset_primitive_schedule
 from tests.bench.v21_common_replay import check_motion, edits, grade
 from tests.bench.v21_common_sdk import evaluate, initial
 
@@ -1001,6 +1001,7 @@ def audit(public, *, partial=False, on_receipt=None):
             clock_history.clear()
             order_history.clear()
         if not command[0]:
+            reset_primitive_schedule(deadlines, prior, data)
             process_audit.reset()
             if on_receipt is not None:
                 on_receipt(event, None, None, prior, data)

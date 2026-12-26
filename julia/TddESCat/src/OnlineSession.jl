@@ -1858,6 +1858,9 @@ Base.@nospecializeinfer function settle_cognitive_reset!(store,entry,reset_entry
         spatial_role_rebound=fresh_binding && !isnothing(spatial) && !isempty(spatial.role),
         spatial_offset_hypotheses=fresh_binding && !isnothing(spatial) ? length(spatial.offsets) : 0))
     publish_receipt_regions!(knowledge,store,reset_entry,reset_regions;previous=previous_entry)
+    # A reset consumes a public command number but never a membership
+    # observation. End the provisional read window before the settled graph.
+    reset_member_command!(state,event)
     history = [0]
 
     return (;entry,history,effect_comparisons,continuation,goal_pending,program_cursor,contact_pending,pending_policy,

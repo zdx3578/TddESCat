@@ -316,6 +316,12 @@ def check_primitive_contract(session, config):
     require(type(session.get(key)) is int and session[key] == int(allowed), "Primitive experiment plan changed")
 
 
+def reset_primitive_schedule(deadlines, prior, response):
+    """Mirror OnlineSession's fresh binding. A voluntary retry keeps eligibility dates."""
+    if prior is None or prior["state"] == "GAME_OVER" or prior["levels_completed"] != response["levels_completed"]:
+        deadlines.clear()
+
+
 def check_common_admission(decision, prior, deadlines):
     """Reconstruct the menu available when the common operator was attached."""
     ticket = decision.get("adjacent_effect") or {}

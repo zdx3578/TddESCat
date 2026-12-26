@@ -7,7 +7,7 @@ from pathlib import Path
 
 from scripts.v14_public_prefix import ordered_event_paths, public_blob, read_public_file
 from scripts.v21_common_actions import binding, require, verify_selection
-from scripts.v21_operator_monitor import check_common_admission
+from scripts.v21_operator_monitor import check_common_admission, reset_primitive_schedule
 
 
 def inspect_admission(event, prior, decision, check, deadlines):
@@ -93,6 +93,8 @@ def review(public):
             row = inspect_admission(event, prior, json.loads(dispatch), json.loads(raw), deadlines)
             row.update(response=event["response_blob"], check=sha256(raw).hexdigest())
             rows.append(row)
+        else:
+            reset_primitive_schedule(deadlines, prior, response)
         previous, prior = entry.stem, response
     return dict(game=prior["game_id"], protocol=session["common_action_version"], totals=tally(rows), rows=rows)
 
