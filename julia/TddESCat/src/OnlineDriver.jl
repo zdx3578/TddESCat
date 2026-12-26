@@ -924,7 +924,8 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
                 revalidate=transfer,withdrawn=target_withdrawals,guard_context)
         end
         endpoint_projections=frozen || get(session_contract,"common_action_version",0)<54 ? nothing : NamedTuple[]
-        revisits=isnothing(endpoint_projections) ? nothing : revisit_projection(adjacent_memory,knowledge,entry)
+        revisits=isnothing(endpoint_projections) ? nothing : revisit_projection(adjacent_memory,knowledge,entry;
+            version=session_contract["common_action_version"]>=55 ? 2 : 1)
         if !isnothing(revisits)
             adjacent_proposal=merge(adjacent_proposal,(;revisits))
         end
