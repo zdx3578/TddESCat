@@ -50,7 +50,7 @@ def verifier_identity():
                     "v14_public_validation.py", "v14_public_windows.py", "v21_action_category.py",
                     "v21_projection.py", "v21_process_audit.py", "v14_public_prefix.py",
                     "v22_operational.py", "v22_commitment.py", "v22_acceptance.py", "v22_regression.py",
-                    "v22_receipts.py", "v22_timing.py")})
+                    "v22_receipts.py", "v22_timing.py", "v22_forks.py")})
 
 
 def action_category_identity(path=None, *, probe=False):

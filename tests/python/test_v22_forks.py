@@ -1,0 +1,105 @@
+from copy import deepcopy
+import gzip
+from hashlib import sha256
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import unittest
+
+from scripts.v22_forks import (RESET, effect, fixtures, intervals, outcomes, read_arm, statistics)
+
+
+def data(command=0):
+    return dict(game_id="example", guid="a", state="NOT_FINISHED", levels_completed=0, win_levels=1,
+                frame=[[[4, 5], [7, 8]]], available_actions=[1, 2, 5, 7], full_reset=False,
+                action_input=dict(id=command, data={"game_id": "example"} if command else {}))
+
+
+def exchange(raw):
+    body = json.dumps(raw)
+    return dict(body=body, status=200, sha256=sha256(body.encode()).hexdigest())
+
+
+def request(path, **fields):
+    return dict(path="/api/"+path, request=fields, seal="seal")
+
+
+def goal():
+    return dict(id="x", family="y", step=1, command="c2", before="reset", prefix="p", decision_sha256="d",
+                goals=[[0, 0, 4, 9]], holds=[[1, 1, 8]], reasons=["early"], horizon="endpoint", excluded=None,
+                suppliers=["s"], selected=[1, -1, -1], alternative=[5, -1, -1])
+
+
+class Forks(unittest.TestCase):
+    def test_arm_from_wire(self):
+        packet = [request("scorecard/open"), exchange({"card_id": "c"}),
+                  request("cmd/RESET", game_id="example", card_id="c"), exchange(data()),
+                  request("cmd/ACTION1", game_id="example", guid="a"), exchange(data(1)),
+                  request("scorecard/close", card_id="c"), exchange({})]
+        frame = data()
+        del frame["game_id"], frame["guid"]
+        prefix = [dict(action=RESET, response=frame)]
+        with TemporaryDirectory() as folder:
+            target = Path(folder)/"raw.gz"
+            def verify(wire):
+                with gzip.open(target, "wt") as sink:
+                    for row in wire:
+                        sink.write(json.dumps(row)+"\n")
+                return read_arm("example", prefix, [1, -1, -1], target, "seal")
+            result, _ = verify(packet)
+            self.assertEqual((result["status"], result["verified"]), ("aligned", 1))
+            for j, field, val in ((0, "path", "redirect"), (1, "sha256", "changed"), (4, "seal", "new"),
+                                  (4, "request", {}), (5, "status", 500), (6, "request", {"card_id": "other"})):
+                changed = deepcopy(packet)
+                changed[j][field] = val
+                with self.subTest(field=field), self.assertRaises(ValueError):
+                    verify(changed)
+            divergent = deepcopy(packet[:4]+packet[-2:])
+            divergent[3] = exchange(dict(data(), full_reset=True))
+            result, obs = verify(divergent)
+            self.assertEqual(result["fields"], ["full_reset"])
+            self.assertIsNone(obs)
+            with self.assertRaises(ValueError):
+                verify(packet+packet[-2:])
+
+    def test_prior_identity_and_holds(self):
+        event = dict(step=1, action=(1,-1,-1), command="c2", decision="d", prefix="p")
+        prior = dict(command="c1", event="reset", response=data())
+        input = [prior, event]
+        t = goal()
+        x = list(fixtures("example", input, [t]))
+        self.assertEqual(len(x), 1)
+        for field, val in (("prefix", "changed"), ("before", "next"), ("decision_sha256", "bad"),
+                           ("goals", [[0, 1, 2, 3]]), ("holds", [[0, 0, 4]]), ("horizon", "later"),
+                           ("alternative", t["selected"]), ("alternative", [7,-1,-1])):
+            with self.subTest(field=field), self.assertRaises(ValueError):
+                list(fixtures("example", input, [dict(t, **{field: val})]))
+        chosen = dict(frame=[[[9, 5], [7, 8]]])
+        other = dict(frame=[[[9, 5], [7, 3]]])
+        self.assertTrue(effect(t, chosen)["hit"])
+        self.assertFalse(effect(t, other)["hit"])
+        arms = dict(selected=dict(card="1",guid="s",status="aligned"),
+                    alternative=dict(card="2",guid="t",status="aligned"))
+        replies = dict(selected=chosen, alternative=other)
+        self.assertEqual(outcomes(x[0], arms, replies)[0]["verdict"], "selected_only")
+        arms["alternative"]["status"] = "divergent"
+        self.assertEqual(outcomes(x[0], arms, replies)[0]["verdict"], "incomparable")
+        arms["selected"]["guid"] = "t"
+        with self.assertRaises(ValueError):
+            outcomes(x[0], arms, replies)
+
+    def test_grouped_resampling(self):
+        def item(game, verdict, i):
+            return dict(game=game, verdict=verdict, plan=dict(goal(), prefix=str(i)))
+        a = [item("a", "selected_only", i) for i in range(3)]
+        b = [item("b", "alternative_only", 4), item("b", "both", 5), item("b", "incomparable", 7)]
+        self.assertIsNone(intervals([], 19, 500)["delta"])
+        self.assertIsNone(intervals(a, 19, 500)["interval95"])
+        x = intervals(a+b, 19, 500)
+        self.assertEqual(x["delta"], 2/5)
+        self.assertEqual(x["joint"], 1/5)
+        self.assertEqual((x["games"], x["comparable"], x["interval95"]), (2, 5, [-.5, 1.]))
+        reports = [dict(game=k, cases=r, arms=[], excluded=[]) for k,r in (("a", a+a[:1]), ("b", b))]
+        overall = statistics(reports, dict(bootstrap_seed=19, bootstrap_replicates=500))
+        self.assertEqual((overall["evaluations"], overall["unique"]), (7,6))
+        self.assertEqual(overall["changed"], x)

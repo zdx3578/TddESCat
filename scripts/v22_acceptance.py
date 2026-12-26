@@ -30,7 +30,7 @@ from tests.bench.v21_quotient_live import verify_bundle
 
 PROFILE = ROOT/"config/v22_public25.toml"
 PUBLIC = ("public50", "public300")
-STAGES = ("regression", "replay", *PUBLIC)
+STAGES = ("regression", "replay", "intervention", *PUBLIC)
 
 
 def require(ok, message):
@@ -104,7 +104,7 @@ class Context:
         self.games, default = plan()
         home = self.settings.parent
         self.bundle = (args.bundle or default).resolve()
-        if self.stage in PUBLIC:
+        if self.stage in (*PUBLIC, "intervention"):
             verify_bundle(self.bundle, self.games)
         self.start = resources()
         self.jobs = capacity(self.config["resources"], self.start, args.jobs, self.stage)
@@ -190,6 +190,9 @@ def run(args):
         save(output/"manifest.json", identity)
         if args.stage in PUBLIC:
             result = public(context, identity["launch"])
+        elif args.stage == "intervention":
+            from scripts.v22_forks import intervention
+            result = intervention(context, args.source)
         else:
             result = getattr(Checks(context), args.stage)()
         require(identity == context.identity(), "Build or verifier changed during execution")
@@ -210,4 +213,8 @@ if __name__ == "__main__":
     parser.add_argument("--bundle", type=Path)
     parser.add_argument("--output", type=Path)
     parser.add_argument("--jobs", type=int)
-    run(parser.parse_args())
+    parser.add_argument("--source", type=Path, help="Sealed public50 evidence directory")
+    args = parser.parse_args()
+    if args.source is not None and args.stage != "intervention":
+        parser.error("--source is only used for paired intervention")
+    run(args)
