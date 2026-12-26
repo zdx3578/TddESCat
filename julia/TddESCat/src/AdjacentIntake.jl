@@ -1,7 +1,13 @@
+# Offline callers may explicitly select the pure Julia reference solver.
+# A native solver always requires its matching worker, even on an empty input.
+action_equalizer(memory)=memory.solve===AdjacentEffects.julia_cover && isnothing(NativeActionCategory.CHANNEL[]) ?
+    AdjacentEffects.local_equalizer : NativeActionCategory.equalize
+
 # Public trial history is the durable log. The local index is a derived view,
 # never checkpointed or shared across runs. A restart rebuilds it from the exact
 # predecessor chain, before any action/color/component training projection.
-const COMMON_ACTION_VERSION=53
+const COMMON_ACTION_VERSION=54
+include("RevisitProjection.jl")
 include("TransferCatalog.jl")
 include("TransferEvaluation.jl")
 
@@ -87,7 +93,7 @@ function coverage_proposal(memory,frame,menu,route)
         all(s->iszero(first(s)),route.scores) || return nothing
     state=memory.generated
     state.ordered.previous==0 && !isempty(state.ordered.cases) || return nothing
-    test=A.process_query(state,frame,route.baseline,menu,memory.solve,NativeActionCategory.equalize)
+    test=A.process_query(state,frame,route.baseline,menu,memory.solve,action_equalizer(memory))
     isnothing(test) && return nothing
     q=test.query
     q.mode==:repeated && q.separate && iszero(q.mask) || return nothing
@@ -113,7 +119,7 @@ function adjacent_selection(memory,knowledge,entry,ranked;locked)
     choices=locked || !uncommitted(baseline) ? [baseline] : filter(uncommitted,ranked)
     frame=last(entry.observation.frames)
     decision=AdjacentEffects.choose(memory,frame,action_key.(getproperty.(choices,:action));
-        menu=entry.observation.available_actions,equalize=NativeActionCategory.equalize)
+        menu=entry.observation.available_actions,equalize=action_equalizer(memory))
     coverage=length(choices)>1 && get(baseline,:unvisited,false) ?
         coverage_proposal(memory,frame,entry.observation.available_actions,decision.route) : nothing
     index=isnothing(coverage) ? decision.index : coverage.index
@@ -124,7 +130,7 @@ end
 function process_commitment(memory,entry,command,generated)
     prior=last(entry.observation.frames)
     test=AdjacentEffects.process_query(memory.generated,prior,command,entry.observation.available_actions,
-                                      memory.solve,NativeActionCategory.equalize)
+                                      memory.solve,action_equalizer(memory))
     isnothing(test) && return nothing,generated.trace
     order=AdjacentEffects.reuse_process(test,generated.prediction,generated.trace.ordered)
     expected=isnothing(test.witness) ? nothing : semantic_hash(map(sort,test.witness.windows))
@@ -176,7 +182,7 @@ function hold_commitment(memory,frame,command,menu,forecast,generation)
         return forecast,generation,nothing
     end
     bank=memory.generated.ordered
-    proof=A.hold_condition(bank,frame,command,menu,q,memory.solve,NativeActionCategory.equalize)
+    proof=A.hold_condition(bank,frame,command,menu,q,memory.solve,action_equalizer(memory))
     isnothing(proof) && return forecast,generation,nothing
     candidate=(;status=:induced_hold,q.count,windows=[A.Edit[] for _ in 1:q.count],sources=proof.support)
     ordered=A.ordered_predict(bank,frame,command,A.Edit[],true,();candidate)
@@ -194,7 +200,7 @@ function adjacent_commitment(memory,entry,action,proposal,source;control=nothing
     reuse=!isnothing(prepared) && prepared.before==entry.event["event_id"] && prepared.command==command
     common=reuse ? prepared.common : AdjacentEffects.common_forecast(memory.history,frame,command,entry.observation.available_actions)
     generated=reuse ? prepared.generated : AdjacentEffects.generated_forecast(memory.generated,memory,frame,command,common;
-        equalize=NativeActionCategory.equalize)
+        equalize=action_equalizer(memory))
     generated,registration=registered_commitment(memory.generated.ordered,frame,command,generated)
     extended,transport=extend_transport(memory,entry,command,generated,archive)
     if !isnothing(transport) && !isnothing(registration) && registration.mode==:visible
@@ -214,6 +220,8 @@ function adjacent_commitment(memory,entry,action,proposal,source;control=nothing
     route=proposal.route
     adopted=route.changed && route.proposal==command && source==:base
     reads=union(route.reads,forecast.reads)
+    revisits=get(proposal,:revisits,nothing)
+    isnothing(revisits) || union!(reads,revisits.sources)
     coverage=get(proposal,:coverage,nothing)
     if !isnothing(coverage)
         union!(reads,coverage.sources)

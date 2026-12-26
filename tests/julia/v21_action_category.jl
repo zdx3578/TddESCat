@@ -27,9 +27,9 @@ function exercise()
     @test last(expected)[1]==3
     @test N.contract(true)===nothing
     @test N.certificate()===nothing
-    @test N.solve(cases)==expected
+    @test_throws ErrorException N.solve(cases)
     input=[(-7,8),(9,9),(1,1),(257,9),(1,1)]
-    @test N.equalize(input)==[false,true,true,false,true]
+    @test_throws ErrorException N.equalize(input)
     @test_throws ErrorException N.with_backend(()->nothing,Dict())
     N.with_backend(N.contract()) do
         N.begin_dispatch!()
@@ -56,13 +56,6 @@ function exercise()
     @test N.certificate()===nothing
 end
 @testset "原生范畴作用和穷举分离共同读取" begin
-    if isnothing(N.contract())
-        @test isnothing(N.certificate())
-        @test N.equalize([(7,7),(3,7)])==[true,false]
-        @test_throws ErrorException N.with_backend(()->nothing,Dict())
-        @test_skip exercise()
-    else
-        exercise()
-    end
+    exercise()
 end
 end

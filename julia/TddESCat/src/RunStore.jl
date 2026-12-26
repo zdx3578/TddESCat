@@ -158,7 +158,22 @@ end
 # served contract. Only those schema-defined fields can contain list references.
 function map_effect_question_lists(rewrite,record)
     function fields(row, names)
-        (isnothing(row) || response_field(row,:reason)!="distinguish_effect_definitions") && return row
+        isnothing(row) && return row
+        if response_field(row,:reason)=="test_endpoint_transform" &&
+                response_field(row,:source) in (:endpoint,"endpoint")
+            subject=response_field(row,:subject)
+            (subject isa Tuple || subject isa AbstractVector) && length(subject)==5 ||
+                error("Invalid endpoint subject")
+            value=rewrite(subject[3])
+            value===subject[3] && return row
+            updated_subject=if subject isa Tuple
+                Base.setindex(subject,value,3)
+            else
+                Any[subject[1],subject[2],value,subject[4],subject[5]]
+            end
+            return decision_field(row,:subject,updated_subject)
+        end
+        response_field(row,:reason)=="distinguish_effect_definitions" || return row
         for name in names
             original=response_field(row,name)
             value=rewrite(original)
@@ -207,8 +222,22 @@ effect_question_digest(value) = value isa String && occursin(r"^[0-9a-f]{64}\z",
 function pack_effect_question_lists(store,record)
     entries=Dict{String,Int}()
     memo=IdDict{Any,Any}()
+    # Count owners by identity, with no traversal of their contents. A
+    # repeated short list can be orders of magnitude larger than a long
+    # singleton. Avoid a file per tiny list unless it saves a page.
+    copies=IdDict{Any,Int}()
+    arbitration=get(record,"task_arbitration",nothing)
+    if !isnothing(arbitration)
+        for row in response_field(arbitration,:candidates,())
+            response_field(row,:source) in (:endpoint,"endpoint") &&
+                response_field(row,:reason)=="test_endpoint_transform" || continue
+            ids=response_field(row,:subject)[3]
+            copies[ids]=get(copies,ids,0)+1
+        end
+    end
     stored=map_effect_question_lists(record) do ids
-        ids isa AbstractVector && length(ids)>EFFECT_DECLARATIONS_CHUNK_ROWS || return ids
+        ids isa AbstractVector && (length(ids)>EFFECT_DECLARATIONS_CHUNK_ROWS ||
+            (get(copies,ids,0)-1)*(67*length(ids)-92)>=4096) || return ids
         get!(memo,ids) do
             all(effect_question_digest,ids) || return ids
             bytes=Vector{UInt8}(undef, Base.Checked.checked_mul(length(ids),32))

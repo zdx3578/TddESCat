@@ -55,7 +55,7 @@ function transfer_domain(previous,frame,power,base,equalize)
 end
 
 function foreign_transport(memory,frame,menu,command,generated,policy;archive=nothing,
-                           equalize=NativeActionCategory.equalize)
+                           equalize=action_equalizer(memory))
     prior=memory.previous
     (isnothing(prior) || first(command) ∉ 1:5 || first(prior.command) ∉ 1:5 ||
         command[2:3]!=(-1,-1) || prior.command[2:3]!=(-1,-1) ||

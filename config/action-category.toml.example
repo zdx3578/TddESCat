@@ -1,0 +1,10 @@
+# Place action-category.toml beside the selected runtime.local.toml.
+# Every live learning session requires this backend. Root order is significant.
+schema_version = 1
+executable = "/opt/tddescat/gap-4.16.1/gap"
+package_roots = ["/opt/tddescat/packages", "/opt/tddescat/gap-4.16.1"]
+
+[versions]
+gap = "4.16.1"
+cap = "2026.12-24"
+finsets_for_cap = "2026.12-05"

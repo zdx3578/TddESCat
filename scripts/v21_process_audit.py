@@ -7,6 +7,7 @@ import json
 from scripts.v14_public_prefix import continuous_history
 from scripts.v21_action_category import minimal, require
 from scripts.v21_hold_audit import HoldAudit
+from scripts.v21_projection import ProjectionAudit
 from scripts.v21_transport_audit import TransportAudit, check_settlement
 
 
@@ -136,6 +137,7 @@ class ProcessAudit:
     def __init__(self):
         self.table = defaultdict(list)
         self.transport = TransportAudit()
+        self.projections = ProjectionAudit()
         self.holds = HoldAudit()
         self.views = {}
         self.reset()
@@ -196,8 +198,10 @@ class ProcessAudit:
                         (issued["sources"], issued["labels"], issued["cuts"], issued["separate"], actual))
         return result, gain
 
-    def verify(self, event, prior, response, ticket, settled):
+    def verify(self, event, prior, response, ticket, settled, *, arbitration=None):
         plan = self.prepare(event, prior, ticket)
+        if ticket is not None and ticket.get("version", 0) >= 54:
+            self.projections.verify(arbitration, ticket, event, prior, plan[0], plan[4])
         slot, before, width, command, _, _ = plan
         start = event["before_ref"]
         self.transport.prepare(ticket, slot[0], start, before, width, slot[4], command)
@@ -222,6 +226,8 @@ class ProcessAudit:
             self.views.clear()
             self.holds.restart(clear=True)
         self.transport.observe(command, start, event["event_id"], before, aligned)
+        if aligned:
+            self.projections.observe(slot, prior, response, plan[4], frames, event["event_id"])
         result, gain = self.observe(plan, event["event_id"], aligned, frames)
         if not aligned:
             require(not settled or "information" not in settled, "Process learned across boundary")

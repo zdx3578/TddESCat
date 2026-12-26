@@ -1,13 +1,15 @@
 """Audit-only identity and debit records. Nothing here is passed to the solver."""
 from hashlib import sha256
 import json
+import os
+import re
 from pathlib import Path
 import subprocess
 import tomllib
 
 from scripts.v14_public_validation import diagnostic_report_path, read_diagnostic_report
 from scripts.v18_public_pair import installed_source, selected_public
-from tddesc_tools.isolation import action_category_environment
+from tddesc_tools.toolchain import runtime_config
 from tddesc_tools.public_run import compute_paths
 from tddesc_tools.run import runtime_paths
 from tddesc_tools.suite import learning_build_identity
@@ -45,15 +47,43 @@ def verifier_identity():
                 dirty=bool(subprocess.check_output(["git", "status", "--porcelain"], cwd=ROOT)),
                 scripts={f: file_digest(ROOT / "scripts" / f) for f in (
                     "v21_capture_identity.py", "v21_public25.py", "v21_collect.py", "v21_native_report.py",
-                    "v14_public_validation.py", "v14_public_windows.py", "v21_action_category.py")})
+                    "v14_public_validation.py", "v14_public_windows.py", "v21_action_category.py",
+                    "v21_projection.py", "v21_process_audit.py", "v14_public_prefix.py")})
 
 
-def action_category_identity():
-    env = action_category_environment()
-    if not env:
-        return None
-    return dict(version=1, binary=file_digest(Path(env["TDDE_ACTION_CAP_GAP"])),
-                program=file_digest(ROOT / "julia/TddESCat/src/ActionCategories.g"))
+def action_category_identity(path=None, *, probe=False):
+    settings = path or runtime_config(ROOT).with_name("action-category.toml")
+    if not settings.is_file():
+        raise ValueError(f"Missing required native CAP configuration: {settings}")
+    raw = settings.read_bytes()
+    cfg = tomllib.loads(raw.decode("utf-8"))
+    if (set(cfg) != {"schema_version", "executable", "package_roots", "versions"}
+            or type(cfg["schema_version"]) is not int or cfg["schema_version"] != 1):
+        raise ValueError("Invalid native CAP configuration")
+    gap, roots, versions = cfg["executable"], cfg["package_roots"], cfg["versions"]
+    if (not isinstance(gap, str) or not Path(gap).is_absolute() or not Path(gap).is_file()
+            or not os.access(gap, os.X_OK)):
+        raise ValueError(f"Missing native CAP executable: {gap}")
+    if (not isinstance(roots, list) or not roots or not all(isinstance(r, str) and ";" not in r
+            and Path(r).is_absolute() and Path(r).is_dir() for r in roots)
+            or len({Path(r).resolve() for r in roots}) != len(roots)):
+        raise ValueError(f"Missing or duplicate native CAP package roots in {settings}")
+    names = ("gap", "cap", "finsets_for_cap")
+    if (not isinstance(versions, dict) or set(versions) != set(names)
+            or not all(isinstance(v, str) and re.fullmatch(r"[0-9]+([.-][0-9]+)+", v)
+                       for v in versions.values())):
+        raise ValueError(f"Invalid native CAP version identity in {settings}")
+    program = ROOT / "julia/TddESCat/src/ActionCategories.g"
+    expected = [versions[k] for k in names]
+    if probe:
+        result = subprocess.run([gap, "-l", ";".join(roots), "-b", "-q", "-r", "-A",
+                                 "--quitonbreak", "--alwaystrace", str(program)],
+                                input="0 0\n", text=True, capture_output=True, timeout=120)
+        if result.returncode or result.stdout.split() != ["ready", *expected, "finished", "0", "0"]:
+            raise ValueError(f"Native CAP preflight failed, expected {expected}, "
+                             f"loaded {result.stdout[:250]!r}, {result.stderr[:500]}")
+    return dict(version=2, settings=sha256(raw).hexdigest(), binary=file_digest(Path(gap)),
+                versions=expected, program=file_digest(program))
 
 
 def check_action_category(public, seal):

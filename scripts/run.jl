@@ -219,6 +219,16 @@ end
 function capture(config, public_dir; supervised=false, collect_only=false)
     supervised || error("Public capture requires the configured native supervisor")
     check_solver_launch(config, public_dir)
+    # Validate the actual loaded packages before opening a scorecard or sending
+    # RESET. run_online! checks the same seal and reuses this one worker.
+    disabled = isnothing(config.learning) || collect_only || get(config.execution,"frozen_evaluation",false)
+    native = TddESCat.NativeActionCategory.contract(disabled)
+    return TddESCat.NativeActionCategory.with_backend(native;frozen=disabled) do
+        capture_ready(config,public_dir,collect_only,native)
+    end
+end
+
+function capture_ready(config,public_dir,collect_only,native)
     return TddESCat.with_knowledge_run(public_dir) do store
         rec = Recorder(store, config)
         prior = TddESCat.prior_trials(config)
@@ -273,7 +283,7 @@ function capture(config, public_dir; supervised=false, collect_only=false)
                 "effect_transport_version"=>(frozen ? 0 : TddESCat.EFFECT_TRANSPORT_VERSION),
                 "response_operator_version"=>TddESCat.RESPONSE_OPERATOR_VERSION,
                 "common_action_version"=>(frozen ? 0 : TddESCat.COMMON_ACTION_VERSION),
-                "native_action_category"=>TddESCat.NativeActionCategory.contract(frozen),
+                "native_action_category"=>native,
                 "transport_library"=>TddESCat.transfer_contract(frozen),
                 "timing_effect_version"=>TddESCat.TIMING_EFFECT_VERSION,
                 "timing_origin_version"=>TddESCat.TIMING_ORIGIN_VERSION,

@@ -1,23 +1,39 @@
 """A single GAP process per live learner. It receives only finite diagrams."""
 module NativeActionCategory
-using ..TddESCat: AdjacentEffects, content_hash
+using ..TddESCat: AdjacentEffects, content_hash, runtime_config, require_keys
+import TOML
 
 const PROGRAM=joinpath(@__DIR__,"ActionCategories.g")
-const GAP_ENV="TDDE_ACTION_CAP_GAP"
-const ROOT_ENV="TDDE_ACTION_CAP_ROOTS"
+const ROOT=normpath(joinpath(@__DIR__,"../../.."))
+backend_file(root=ROOT)=joinpath(dirname(runtime_config(root)),"action-category.toml")
 const Signed=NTuple{8,Int}
 const Match=NTuple{2,Int}
 const CHANNEL=Base.ScopedValues.ScopedValue{Any}(nothing)
 
-function contract(frozen=false)
-    frozen && return nothing
-    gap,roots=get(ENV,GAP_ENV,""),get(ENV,ROOT_ENV,"")
-    isempty(gap) && isempty(roots) && return nothing
-    isabspath(gap) && isfile(gap) || error("Missing native action GAP executable")
-    all(path->isabspath(path) && isdir(path),split(roots,';';keepempty=true)) ||
-        error("Invalid native action package roots")
-    Dict{String,Any}("version"=>1,"program"=>content_hash(read(PROGRAM)),"binary"=>content_hash(read(gap)))
+function backend(path)
+    isfile(path) || error("Missing required native CAP configuration: $path")
+    bytes=read(path)
+    cfg=require_keys(TOML.parse(String(copy(bytes))),("schema_version","executable","package_roots","versions");
+                     at="native CAP")
+    cfg["schema_version"]===1 || error("Unknown native CAP configuration version")
+    gap=cfg["executable"]
+    gap isa String && isabspath(gap) && isfile(gap) && (filemode(gap)&0o111)!=0 ||
+        error("Missing native CAP executable: $gap")
+    roots=cfg["package_roots"]
+    roots isa Vector && !isempty(roots) && all(r->r isa String && !occursin(';',r) &&
+        isabspath(r) && isdir(r),roots) && allunique(realpath.(roots)) ||
+        error("Missing or duplicate native CAP package roots in $path")
+    names=("gap","cap","finsets_for_cap")
+    expected=require_keys(cfg["versions"],names;at="native CAP.versions")
+    all(k->expected[k] isa String && occursin(r"^[0-9]+([.-][0-9]+)+\z",expected[k]),names) ||
+        error("Invalid native CAP version identity in $path")
+    identity=Dict{String,Any}("version"=>2,"settings"=>content_hash(bytes),
+        "program"=>content_hash(read(PROGRAM)),"binary"=>content_hash(read(gap)),
+        "versions"=>String[expected[k] for k in names])
+    (;gap,roots=join(roots,';'),identity)
 end
+
+contract(frozen=false;path=backend_file())=frozen ? nothing : backend(path).identity
 
 # Operations belong to one pre-dispatch prefix. The receiver retains a
 # completed proof, but the following dispatch uses fresh mutable counters.
@@ -29,11 +45,13 @@ mutable struct Ledger
     links::Dict{NamedTuple,Int}
     bindings::Vector{NamedTuple}
     replies::Vector{NamedTuple}
+    projections::Dict{NTuple{3,Vector{Int}},NamedTuple}
 end
-Ledger()=Ledger(NamedTuple[],NamedTuple[],Dict(),Dict(),Dict(),NamedTuple[],NamedTuple[])
+Ledger()=Ledger(NamedTuple[],NamedTuple[],Dict(),Dict(),Dict(),NamedTuple[],NamedTuple[],Dict())
 
 mutable struct Worker
     process::Base.Process
+    identity::Dict{String,Any}
     versions::Vector{String}
     ledger::Ledger
     counts::Vector{Int}
@@ -42,6 +60,7 @@ end
 
 include("NativeSections.jl")
 include("NativeGoals.jl")
+include("NativeProjection.jl")
 
 function exchange(w,request,tag)
     start=time_ns()
@@ -54,17 +73,28 @@ function exchange(w,request,tag)
     answer
 end
 
-function with_backend(f,expected;frozen=false)
-    contract(frozen)==expected || error("Changed native action backend")
-    isnothing(expected) && return f()
-    gap,roots=ENV[GAP_ENV],ENV[ROOT_ENV]
+function with_backend(f,expected;frozen=false,path=backend_file())
+    if frozen
+        isnothing(expected) && isnothing(CHANNEL[]) || error("Frozen session cannot use a live CAP worker")
+        return f()
+    end
+    (;gap,roots,identity)=backend(path)
+    identity==expected || error("Changed or missing required native CAP backend")
+    parent=CHANNEL[]
+    if !isnothing(parent)
+        parent.identity==identity && process_running(parent.process) ||
+            error("Native CAP worker no longer matches the sealed launch")
+        return f()
+    end
     started=time_ns()
     worker=open(`$gap -l $roots -b -q -r -A --quitonbreak --alwaystrace $PROGRAM`,"r+")
     try
         reply=split(readline(worker))
         length(reply)==4 && first(reply)=="ready" && all(v->occursin(r"^[0-9.-]+$",v),reply[2:end]) ||
             error("Missing native action category packages")
-        w=Worker(worker,String.(reply[2:end]),Ledger(),zeros(Int,6),0)
+        actual=String.(reply[2:end])
+        actual==identity["versions"] || error("Native CAP version mismatch: expected $(identity["versions"]), loaded $actual")
+        w=Worker(worker,identity,actual,Ledger(),zeros(Int,8),0)
         startup=time_ns()-started
         result=Base.ScopedValues.with(f,CHANNEL=>w)
         println(worker,"0 0")
@@ -78,12 +108,15 @@ function with_backend(f,expected;frozen=false)
         println(stderr,"action_cap versions=",join(w.versions,',')," covers=",w.counts[1],
                 " distinct_covers=",w.counts[2]," equalizers=",w.counts[3]," distinct_equalizers=",w.counts[4],
                 " bindings=",w.counts[5]," distinct_bindings=",w.counts[6],
+                " projections=",w.counts[7]," distinct_projections=",w.counts[8],
                 " quotient_blocks=",blocks," native_quotients=",shapes,
                 " startup_ns=",startup," bridge_ns=",w.elapsed_ns)
         return result
     finally
-        isopen(worker.in) && close(worker.in)
+        # Terminate our own failed handshake before closing its request
+        # stream, so a version error cannot turn into a truncated question.
         process_running(worker) && kill(worker)
+        isopen(worker.in) && close(worker.in)
         wait(worker)
         close(worker)
     end
@@ -185,7 +218,7 @@ end
 
 function solve(problems)
     w=CHANNEL[]
-    isnothing(w) && return AdjacentEffects.julia_cover(problems)
+    isnothing(w) && error("Native action quotient requires an active CAP worker")
     answers=AdjacentEffects.Distinctions[]
     for p in problems
         !isempty(p.accepted) && !isempty(p.rejected) || error("Expected both polarities")
@@ -199,7 +232,7 @@ end
 
 function equalize(pairs)
     w=CHANNEL[]
-    isnothing(w) && return AdjacentEffects.local_equalizer(pairs)
+    isnothing(w) && error("Native action equalizer requires an active CAP worker")
     isempty(pairs) && return falses(0)
     log=w.ledger
     w.counts[3]+=1

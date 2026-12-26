@@ -194,6 +194,27 @@ function query_trial_key(context,binding,readers)
     return semantic_hash((;context,binding.action,binding.producers,binding.reason,probes))
 end
 
+# One order-preserving posting list per exact command, shared by blocked
+# observation and click requests in this dispatch. Transfer membership
+# depends on the trial table, so compute it lazily by table ownership.
+struct EndpointQueryIndex
+    rows::Dict{PublicActionKey,Vector{NamedTuple}}
+    transfers::IdDict{Any,Set{String}}
+end
+function EndpointQueryIndex(offers)
+    rows=Dict{PublicActionKey,Vector{NamedTuple}}()
+    for p in offers
+        get(p,:endpoint_ready,false) || continue
+        push!(get!(Vector{NamedTuple},rows,action_key(p.action)),p)
+    end
+    EndpointQueryIndex(rows,IdDict{Any,Set{String}}())
+end
+query_endpoints(offers,action)=offers
+query_endpoints(index::EndpointQueryIndex,action)=get(index.rows,action_key(action),())
+query_clicks(offers)=offers
+query_clicks(index::EndpointQueryIndex)=Iterators.flatten(rows for (k,rows) in index.rows if k[1]==6)
+
+
 # A witnessed terminal port can be queried even when another output
 # prevents forming a joint producer. Reuse a frozen, serviceable endpoint
 # comparison only for its own command, never for a policy's required layout.
@@ -202,7 +223,7 @@ function query_endpoint_source!(batch,binding,prior,endpoint,service;request=not
         prior.reason==binding.reason && !isnothing(prior.pending_since) || return binding
     action=binding.action
     saved=get(prior,:endpoint_answer,nothing)
-    for offer in endpoint
+    for offer in query_endpoints(endpoint,action)
         offer.action==action && get(offer,:endpoint_ready,false) || continue
         observation=get(offer,:endpoint_observation,nothing)
         isnothing(observation) && continue
@@ -213,7 +234,14 @@ function query_endpoint_source!(batch,binding,prior,endpoint,service;request=not
         models=offer.obligation.models
         length(unique(m.value for m in models if !isnothing(m.value)))>=2 || continue
         ids=[m.definition for m in models]
-        all(t->t.key ∉ ids || isnothing(t.transfer),offer.transitions) || continue
+        if endpoint isa EndpointQueryIndex
+            transfers=get!(endpoint.transfers,offer.transitions) do
+                Set{String}(t.key for t in offer.transitions if !isnothing(t.transfer))
+            end
+            any(in(transfers),ids) && continue
+        else
+            all(t->t.key ∉ ids || isnothing(t.transfer),offer.transitions) || continue
+        end
         question=service_question_key(:endpoint,(offer.intent,action_key(action),variable,observation.predicate,ids))
         waiting=isnothing(service) ? nothing : get(service.pending,question,nothing)
         hasproperty(waiting,:observation) && !isnothing(waiting.observation) &&
@@ -256,6 +284,7 @@ function query_experiments!(agenda,obs,decision,meters;endpoint=(),service=nothi
     # Before the first policy publication, ask for an independently readable
     # local producer for each primitive. A click needs its concrete role above.
     if !batch.transfer
+        endpoint=EndpointQueryIndex(endpoint)
         for row in decision.ranked
             id=row.action["id"]
             1<=id<=5 && id in obs.available_actions || continue
