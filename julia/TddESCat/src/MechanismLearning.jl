@@ -2156,8 +2156,8 @@ function advance_output_constructions!(knowledge,::Val{:phase_writes},entry,patt
     command=action_key(entry.event["action"])
     decisions=NamedTuple[]
     empty_batch=(;decisions,paths=NamedTuple[],accepted=NamedTuple[],missing=String[])
-    if pattern.boundary!=:continuous || !(1<=command[1]<=6) ||
-            any(w->w.alignment!=:aligned,pattern.windows)
+    if isempty(entry.observation.frames) || entry.observation.state!="NOT_FINISHED" ||
+            !eligible_history(pattern,command[1],size(last(entry.observation.frames)))
         for row in sort!(collect(values(bank.effect_images));by=r->r.image.definition)
             push!(decisions,(;row.image.definition,status="boundary"))
         end

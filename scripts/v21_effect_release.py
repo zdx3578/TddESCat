@@ -16,7 +16,8 @@ def unresolved(part):
 
 
 class History:
-    def __init__(self, rows, previous):
+    def __init__(self, rows, previous, *, interrupted=False):
+        self.interrupted = interrupted
         # Reference deliberately builds the full forward index. No reverse
         # traversal, Julia signatures or future frames provide the answers.
         self.rows = rows
@@ -42,21 +43,30 @@ class History:
 
     def expect(self, image, cells):
         p = image["program"]
-        floor, work = self.top, 0
+        floor, work, blocked = self.top, 0, False
 
         def lookup(i, x, y):
-            nonlocal floor, work
+            nonlocal floor, work, blocked
             changes = self.changes[x, y]
             j = bisect_left(changes, (i,))
             k, old = changes[j - 1] if j else (0, -1)
             work += i - k
             floor = min(floor, k)
+            # A prior trial across a gap cannot answer this read. Failure to
+            # reach it is different from exhausting a complete new history.
+            blocked = not j and self.interrupted
             return [self.top - k if j else 0, old]
 
-        reads = [lookup(self.top, x, y) for x, y, _ in cells]
+        reads = []
+        for x, y, _ in cells:
+            reads.append(lookup(self.top, x, y))
+            if blocked:
+                break
         events = []
         fit = dict(status="unopposed", events=events, matches=0, counterexample=None)
-        if any(depth and past != p["value"] for depth, past in reads):
+        if blocked:
+            fit["status"] = "blocked"
+        elif any(depth and past != p["value"] for depth, past in reads):
             for src in reversed(image["sources"]):
                 row = self.events[src["event"]]
                 cmd, pair, before, frames = self.rows[row]
@@ -69,6 +79,9 @@ class History:
                     if before[y][x] != p["old"] or before[y][x] == after[y][x]:
                         continue
                     depth, past = lookup(row, x, y)
+                    if blocked:
+                        fit["status"] = "blocked"
+                        break
                     if not depth:
                         continue
                     if past != after[y][x]:
@@ -77,7 +90,7 @@ class History:
                         break
                     found = True
                     fit["matches"] += 1
-                if fit["counterexample"]:
+                if blocked or fit["counterexample"]:
                     break
                 if found:
                     events.append(src["event"])

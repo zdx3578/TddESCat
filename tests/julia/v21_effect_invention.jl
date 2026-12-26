@@ -39,13 +39,13 @@ end
     T=TddESCat
     knowledge=(;dependencies=T.DependencyIndex(),constructions=T.RelationConstructionBank(),trials=NamedTuple[])
     origins=Dict{String,String}()
-    function step(n,id,count)
+    function step(n,id,count;state="NOT_FINISHED")
         a=Dict("id"=>id)
         frame=zeros(UInt8,3,15)
         frame[2,2:2:2*count].=1
         event=Dict("event_id"=>"r$n","before_ref"=>"r$(n-1)","sequence"=>n,"action"=>a,
             "completion"=>"confirmed","response_blob"=>"s$n")
-        observation=T.PublicObservation("test","same",[frame],"NOT_FINISHED",0,2,a,[1,2,6,7],false)
+        observation=T.PublicObservation("test","same",[frame],state,0,2,a,[1,2,6,7],false)
         return (;event,observation)
     end
     function issue(a,b)
@@ -77,6 +77,28 @@ end
     @test hasproperty(T.construction_release(knowledge.constructions),:effects)
     @test !isempty(issue(e,f).menu.offers)
     @test isempty(T.effect_menu(knowledge,f,[(;action=g.event["action"])];frozen=true).menu.calls)
+    for state in ("GAME_OVER","WIN")
+        terminal=step(8,1,3;state)
+        p=T.receipt_pattern(f,terminal)
+        @test p.boundary==:continuous
+        k=deepcopy(knowledge)
+        menu=T.effect_menu(k,f,[(action=Dict("id"=>i),) for i in 1:2];verify=true)
+        decision=T.bind_effect_menu(menu.menu,terminal.event["action"])
+        settled=T.settle_invented_response!(k,decision,f,terminal,p,copy(origins))
+        @test only(settled.judgment.verdicts).score.correct==1
+        @test only(settled.generation.decisions)==(;live.image.definition,status="boundary")
+        @test isempty(settled.generation.paths) && isempty(settled.generation.accepted)
+        @test isempty(k.constructions.effect_seeds) && isempty(k.constructions.effect_images)
+        before=last(f.observation.frames)
+        sample=(;event_id=p.event,before_id=p.before,before,action=1)
+        trial=(;sample,action=terminal.event["action"],effects=(;pattern=p))
+        @test !T.adjacent_trial_continuous(trial)
+        bound=(;scope=(;before=p.event,command=(1,-1,-1),extent=size(before)))
+        @test isempty(T.effect_training_prefix([trial],bound).rows)
+    end
+    missing=T.receipt_pattern(f,g)
+    empty!(missing.windows)
+    @test !T.eligible_history(missing,1,size(last(g.observation.frames)))
     next=issue(f,g)
     @test only(next.result.generation.decisions).status=="used"
     @test only(next.result.judgment.verdicts).score.correct==1

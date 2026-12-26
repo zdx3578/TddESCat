@@ -25,9 +25,8 @@ function release_link!(h,ctx,depth)
     p=isnothing(t.effects) ? nothing : t.effects.pattern
     if isnothing(p) || p.event!=s.event_id || p.before!=s.before_id || s.event_id!=last(h.sources) ||
             !(1<=s.action<=6) || t.action["id"]!=s.action || s.event_id in invalid || s.before_id in invalid ||
-            s.before_id in h.sources || p.boundary!=:continuous || isempty(p.windows) ||
-            size(s.before)!=extent || size(s.after)!=extent ||
-            any(w->w.alignment!=:aligned || w.after_size!=extent,p.windows)
+            s.before_id in h.sources || size(s.before)!=extent || size(s.after)!=extent ||
+            !eligible_history(p,s.action,extent)
         h.blocked=true
         return nothing
     end

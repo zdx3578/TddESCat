@@ -19,6 +19,37 @@ class TemporalTests(unittest.TestCase):
                           binding=dict(command=[1, -1, -1]), sources=[self.prefix[i][1] for i in (1, 3)])
         self.cells = [[0, 0, 1]]
 
+    def test_boundary_blocks_only_reads_reaching_beyond_current_suffix(self):
+        # The latest value has not changed since a break. Reading stops
+        # at the first unavailable predecessor, even for a repeated cell.
+        rows = self.prefix[-1:]
+        bounded = History(rows, self.previous, interrupted=True)
+        info = bounded.expect(self.image, self.cells * 2)
+        self.assertEqual(info, dict(sources=["r7", "r6"], inspected=1, reads=[[0, -1]],
+                                    fit=dict(status="blocked", events=[], matches=0, counterexample=None)))
+        self.assertEqual(History(rows, self.previous).expect(self.image, self.cells)["fit"]["status"], "unopposed")
+        self.assertEqual(bounded.expect(self.image, [])["fit"]["status"], "unopposed")
+        part = dict(definition="d", cells=self.cells, value=1, release=info)
+        other = dict(definition="e", cells=self.cells, value=4)
+        self.assertEqual(emitted_rows([[7]], 0, [part])["writes"], [])
+        self.assertEqual(emitted_rows([[7]], 0, [part, other])["writes"], [[0, 0, 7, 4]])
+        # A recent different value answers a read without touching the break.
+        base = deepcopy(self.image)
+        base["program"]["value"] = 2
+        known = History(self.prefix[-2:], self.previous, interrupted=True).expect(base, self.cells)
+        self.assertEqual((known["reads"], known["fit"]["status"]), ([[2, 2]], "unopposed"))
+
+    def test_boundary_encountered_while_inducing_an_alternative(self):
+        # The first query succeeds. Fitting the rival explanation requires
+        # a predecessor that is missing in the shortened segment.
+        bounded = History(self.prefix[1:], self.previous, interrupted=True)
+        info = bounded.expect(self.image, self.cells)
+        self.assertEqual(info["reads"], [[2, 2]])
+        self.assertEqual(info["fit"]["status"], "blocked")
+        self.assertEqual(info["fit"]["events"], ["r4"])
+        self.assertEqual(info["fit"]["matches"], 1)
+        self.assertEqual(info["sources"][-1], "r1")
+
     def test_competing_explanations(self):
         history = History(self.prefix, self.previous)
         info = history.expect(self.image, self.cells)

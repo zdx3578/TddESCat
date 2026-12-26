@@ -7,11 +7,7 @@ function adjacent_trial_continuous(trial)
     sample=trial.sample
     pattern=isnothing(trial.effects) ? nothing : trial.effects.pattern
     !isnothing(pattern) && pattern.event==sample.event_id && pattern.before==sample.before_id &&
-        pattern.boundary==:continuous && 1<=sample.action<=6 && trial.action["id"]==sample.action &&
-        !isnothing(pattern.public_before) && pattern.public_before.state=="NOT_FINISHED" &&
-        pattern.public_after.state=="NOT_FINISHED" && !isempty(pattern.windows) &&
-        all(window->window.alignment==:aligned && window.before_size==window.after_size==size(sample.before),
-            pattern.windows)
+        trial.action["id"]==sample.action && eligible_history(pattern,sample.action,size(sample.before))
 end
 
 function adjacent_from_receipt(pattern,command,prior,observed)

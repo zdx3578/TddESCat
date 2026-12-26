@@ -189,6 +189,8 @@ def check_image(image, rows, command, binding, route, guards):
 def emitted_rows(frame, phase_index, entries):
     options = defaultdict(lambda: defaultdict(set))
     for p in entries:
+        if p.get("release", {}).get("fit", {}).get("status") == "blocked":
+            continue
         for x, y, value, source in temporal.alternatives(p):
             options[x, y][value].add(source)
         for x, y, proof in p["cells"]:
@@ -272,9 +274,17 @@ def verify_service(decision, prediction, contract, check):
             ("pending", "phase_relation_unreadable"))
 
 
+def trial_domain(observation):
+    frame = observation["frame"][-1]
+    return observation.get("game_id"), observation.get("levels_completed"), tuple(map(len, frame))
+
+
 class InventionAudit:
     def __init__(self):
         self.counts = Counter()
+        # Only a count survives breaks. Never carry values or bindings
+        # from older interrupted runs into the current contiguous suffix.
+        self.domain_trials = Counter()
         self.generated = {}
         self.reader = None
         self.reset()
@@ -287,6 +297,10 @@ class InventionAudit:
         self.groups = {anchor: group} if anchor is not None and group is not None else {}
         self.live = {}
         self.admitted = {}
+
+    def release_history(self, previous):
+        older = self.domain_trials[trial_domain(previous[1])] > len(self.history)
+        return temporal.History(self.history, previous, interrupted=older)
 
     def prepare(self, decision, command, previous, frozen, arbitration=None, *, release=False):
         menu = decision["menu"]
@@ -316,8 +330,9 @@ class InventionAudit:
         experiment = menu.get("experiment", True)
         require(type(experiment) is bool, "Bad experiment authorization")
         if not frozen:
-            history = temporal.History(self.history, previous) if release and any(
-                temporal.applies(im["program"]) for group in relevant.values() for im in group.values()) else None
+            history = None
+            if release and any(temporal.applies(im["program"]) for group in relevant.values() for im in group.values()):
+                history = self.release_history(previous)
             for key, images in sorted(relevant.items()):
                 response = interpret(images, self.admitted, key, previous, history)
                 defs = [p["definition"] for p in response["trace"]["parts"] if p["admission"] and p["cells"]]
@@ -623,6 +638,9 @@ class InventionAudit:
             require(confirmation.get("origin", group) == group and
                     (confirmed_groups is None or ref in confirmed_groups and confirmed_groups[ref] == group),
                     "Phase generation used another confirmation origin")
+        domain = trial_domain(prior)
+        if trial_domain(response) == domain:
+            self.domain_trials[domain] += 1
         if not continuous_history(event, prior, response):
             expected = [dict(definition=d, status="boundary") for d in sorted(self.live)]
             require(generation == dict(decisions=expected, paths=[], accepted=[], missing=[]),

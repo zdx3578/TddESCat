@@ -211,8 +211,7 @@ function effect_training_prefix(trials,input;invalid=())
             gap="unavailable_source"
             break
         end
-        if p.boundary!=:continuous || isempty(p.windows) || size(s.before)!=input.scope.extent ||
-                any(w->w.alignment!=:aligned || w.after_size!=input.scope.extent,p.windows)
+        if size(s.before)!=input.scope.extent || !eligible_history(p,s.action,input.scope.extent)
             gap="unaligned"
             break
         end

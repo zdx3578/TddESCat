@@ -376,6 +376,15 @@ function receipt_source_boundary(prior,current)
     return current.action["id"]==0 || current.full_reset===true ? :reset : :missing_predecessor
 end
 
+# A terminal screen may still answer a previously issued pixel question.
+# Only a live successor with every phase aligned can extend training.
+function eligible_history(pattern,action,extent)
+    pattern.boundary==:continuous && 1<=action<=6 &&
+        !isnothing(pattern.public_before) && pattern.public_before.state=="NOT_FINISHED" &&
+        pattern.public_after.state=="NOT_FINISHED" && !isempty(pattern.windows) &&
+        all(w->w.alignment==:aligned && w.before_size==w.after_size==extent,pattern.windows)
+end
+
 function receipt_pattern(previous,entry)
     current = entry.observation
     prior = isnothing(previous) ? nothing : previous.observation
