@@ -59,7 +59,7 @@ function endpoint_projections(requests,projections)
 end
 
 function build_endpoint_offers!(offers,requests,memory,trials,measurements,context,before_ref,action,
-                                supports,repetitions,projections)
+                                supports,repetitions,projections;reading_index=nothing)
     isempty(requests) && return
     (;answer,version_ids)=endpoint_projections(requests,projections)
     postings=Dict{Bool,Dict{String,Vector{Int}}}()
@@ -85,11 +85,18 @@ function build_endpoint_offers!(offers,requests,memory,trials,measurements,conte
         offer=(;action,intent=:test_endpoint_transform,tests=empty_tests,separation,
                comparisons=[declared],reads=bindings[owner],obligation,transitions=trials,measurements)
         if !isnothing(before_ref)
-            if !reading && isnothing(claims)
-                frozen=(freeze_endpoint_trial(memory,t,context,before_ref,action) for t in trials)
-                claims=endpoint_observation_index(frozen,before_ref,supports)
+            observation=if reading
+                if isnothing(reading_index)
+                    reading_index=endpoint_reading_index(measurements,before_ref,action)
+                end
+                endpoint_reading_observation(obligation,reading_index)
+            else
+                if isnothing(claims)
+                    frozen=(freeze_endpoint_trial(memory,t,context,before_ref,action) for t in trials)
+                    claims=endpoint_observation_index(frozen,before_ref,supports)
+                end
+                endpoint_question_observation(obligation,claims)
             end
-            observation=endpoint_observation(obligation,claims,measurements,before_ref,action)
             offer=merge(offer,(endpoint_ready=!isnothing(observation),endpoint_observation=observation))
             if !isnothing(observation)
                 probe=repetition_offer(repetitions,obligation.models,obligation.endpoint_variable)

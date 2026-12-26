@@ -14,24 +14,34 @@ function endpoint_question_observation(obligation,claims)
         attempt=endpoint_question_attempt(obligation))
 end
 
-function endpoint_reading_observation(obligation,trials,before_ref,action)
-    variable=obligation.endpoint_variable
+# One owner per frozen command and stage. Never reuse the candidate
+# builder's table for the independently frozen winning command.
+function endpoint_reading_index(trials,before_ref,action)
     by_version=Dict(t.id=>t for t in trials if hasproperty(t,:binding))
+    (;by_version,before_ref,command=action_key(action),
+        alternatives=Dict{String,Dict{String,Any}}(),references=Dict{Tuple,String}())
+end
+
+function endpoint_reading_observation(obligation,index)
+    variable=obligation.endpoint_variable
+    (;by_version,alternatives,references,before_ref,command)=index
     readings=Dict{String,NamedTuple}()
-    alternatives=Dict{String,Dict{String,Any}}()
     reads=String[]
     predictions=NamedTuple[]
     for model in obligation.models
         trial=get(by_version,model.version,nothing)
         isnothing(trial) && return nothing
+        ("reading",trial.instance,trial.input,-1)==variable || return nothing
         options=get!(alternatives,model.version) do
             Dict{String,Any}(a.definition=>a.value for a in trial.alternatives if a.applicable==proven)
         end
-        ("reading",trial.instance,trial.input,-1)==variable && get(options,model.definition,nothing)==model.value ||
+        get(options,model.definition,nothing)==model.value ||
             return nothing
         readings[model.version]=trial.binding
         union!(reads,trial.reads)
-        query_ref=semantic_hash(["endpoint-reading",before_ref,action_key(action),variable,model.definition,model.version])
+        query_ref=get!(references,(variable,model.definition,model.version)) do
+            semantic_hash(["endpoint-reading",before_ref,command,variable,model.definition,model.version])
+        end
         push!(predictions,(;query_ref,model.definition,model.version,model.value))
     end
     return (;variable,obligation.predicate,obligation.context,predictions,reads,readings,
@@ -107,12 +117,6 @@ function endpoint_observation_index(endpoints,before_ref,supports)
     return claims
 end
 
-function endpoint_observation(obligation,claims,measurements,before_ref,action)
-    first(obligation.endpoint_variable)=="reading" &&
-        return endpoint_reading_observation(obligation,measurements,before_ref,action)
-    return endpoint_question_observation(obligation,claims)
-end
-
 function check_served_contracts(served,contracts,action,before_ref)
     ids=[c.question for c in contracts]
     allunique(served) && allunique(ids) && Set(ids)==Set(served) &&
@@ -149,6 +153,7 @@ function freeze_question_contracts(arbitration,item,before_ref,proofs,relation_t
         if p.source==:endpoint && p.action==item.action && p.question in served &&
             hasproperty(p.subject[5],:endpoint_variable) && first(p.subject[5].endpoint_variable)=="support")
     claims=endpoint_observation_index(endpoints,before_ref,supports)
+    reading_index=nothing
     bindings=Dict(b.question=>b.note for b in get(arbitration,:program_binding_offers,()))
     companion = get(arbitration,:phase_companion,nothing)
     # Index the selected public command once, preserving first-occurrence
@@ -190,7 +195,14 @@ function freeze_question_contracts(arbitration,item,before_ref,proofs,relation_t
         end
         obligation=p.source==:endpoint ? p.subject[5] : nothing
         observation=if !isnothing(obligation) && hasproperty(obligation,:endpoint_variable)
-            observed=endpoint_observation(obligation,claims,get(item,:meter_predictions,()),before_ref,item.action)
+            observed=if first(obligation.endpoint_variable)=="reading"
+                if isnothing(reading_index)
+                    reading_index=endpoint_reading_index(get(item,:meter_predictions,()),before_ref,item.action)
+                end
+                endpoint_reading_observation(obligation,reading_index)
+            else
+                endpoint_question_observation(obligation,claims)
+            end
             isnothing(observed) && error("Endpoint service lost its required frozen observations")
             observed
         end

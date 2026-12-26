@@ -77,8 +77,9 @@ function planning_service(group,choice,ready)
     return (;program,goal,questions)
 end
 
-function service_vote_count(group,choice,selection,ready;compatible)
-    served=compatible ? planning_service(group,choice,ready).questions : nothing
+function service_vote_count(group,choice,selection,ready;compatible,
+                            plan=compatible ? planning_service(group,choice,ready) : nothing)
+    served=compatible ? plan.questions : nothing
     return length(Set(question_vote(p) for p in group if p.question in selection &&
         (isnothing(served) || !hasproperty(p,:planning_service) || p.question in served)))
 end
@@ -178,6 +179,8 @@ function comparable_action_scores(rows; tradeoffs=false,compact=false,finite_rou
     return nothing
 end
 
+include("ServiceProjection.jl")
+
 """Compute which leaders can actually serve every live continuation.
 
 The rows are *serviceable tickets*, not just the actions appearing in the menu.
@@ -188,6 +191,7 @@ only in this frozen offer set, never a proof of global unreachability.
 """
 function continuation_opportunities(offers,grouped,ready,inputs)
     labels=Dict{String,Vector{String}}()
+    exclusive=Set{String}()
     preparations=Set{String}()
     immediate=Set{String}()
     for p in offers
@@ -195,6 +199,7 @@ function continuation_opportunities(offers,grouped,ready,inputs)
         q=p.question
         required=String[]
         if hasproperty(p,:receipt_goal)
+            push!(exclusive,q)
             push!(required,"0:receipt:"*q)
         elseif hasproperty(p,:goal_continuation)
             push!(required,"1:goal:"*q)
@@ -221,18 +226,8 @@ function continuation_opportunities(offers,grouped,ready,inputs)
     end
     isempty(labels) && return nothing
     duties=sort!(collect(keys(labels)))
-    missing=BitSet[]
-    leaders=Int[]
-    for (i,p) in enumerate(offers)
-        p.question in ready || continue
-        group=grouped[action_key(p.action)]
-        plan=planning_service(group,p,ready)
-        served=Set(t.question for t in group if t.question in ready &&
-            (!(hasproperty(t,:receipt_goal) || t.question in inputs.history) || t.question==p.question) &&
-            (!hasproperty(t,:planning_service) || t.question in plan.questions))
-        push!(leaders,i)
-        push!(missing,BitSet(j for (j,d) in enumerate(duties) if isdisjoint(labels[d],served)))
-    end
+    union!(exclusive,inputs.history)
+    (;leaders,missing)=service_obligations(offers,grouped,ready,inputs,labels,duties,exclusive)
     feasible=findall(isempty,missing)
     conflict=nothing
     if isempty(feasible)
@@ -326,8 +321,8 @@ function experiment_deadlines(offers,priority,ready,remaining,index;protected,co
     return (;remaining,coverage,protected,rows,rotation...)
 end
 
-function experiment_deadline_report(d,group,choice,ready)
-    served=planning_service(group,choice,ready).questions
+function experiment_deadline_report(d,group,choice,ready;plan=planning_service(group,choice,ready))
+    served=plan.questions
     rows=map(d.rows) do r
         reason=!r.ranked ? :not_ranked : d.protected || !r.admitted ? :protected :
             r.required<d.remaining ? :slack : isnothing(d.turn) ? :ordinary :
@@ -376,11 +371,8 @@ function transferred_contrasts(grouped,eligible_round)
     return tests,shared
 end
 
-function select_action_group(offers,ready_questions,service_ready,service_index,comparison_inputs)
-    grouped=Dict{PublicActionKey,Vector{NamedTuple}}()
-    for p in offers
-        push!(get!(Vector{NamedTuple},grouped,action_key(p.action)),p)
-    end
+function select_action_group(offers,ready_questions,service_ready,service_index,comparison_inputs;
+                             grouped=command_groups(offers))
     opportunities=get(comparison_inputs,:protect,false) ?
         continuation_opportunities(offers,grouped,service_ready,comparison_inputs) : nothing
     admissible=isnothing(opportunities) ? offers : offers[opportunities.eligible]
@@ -472,8 +464,17 @@ function select_action_group(offers,ready_questions,service_ready,service_index,
             leaders[key]=p
         end
     end
+    # Binding depends on this round's readiness, never just the command.
+    plans=Dict{PublicActionKey,NamedTuple}()
+    function service_for(key)
+        get!(plans,key) do
+            planning_service(grouped[key],leaders[key],service_ready)
+        end
+    end
     for (key,leader) in leaders
-        counts[key]=service_vote_count(grouped[key],leader,priority,service_ready;compatible=comparison_inputs.compatible)
+        compatible=comparison_inputs.compatible
+        counts[key]=service_vote_count(grouped[key],leader,priority,service_ready;
+            compatible,plan=compatible ? service_for(key) : nothing)
     end
     keys_in_order=sort!(collect(keys(leaders)))
     scores=[offer_merit(leaders[k]) for k in keys_in_order]
@@ -485,7 +486,7 @@ function select_action_group(offers,ready_questions,service_ready,service_index,
             goal=get(leader,:root_consequence,nothing)
             row=(;action=key,question=leader.question,science,goal)
             if get(comparison_inputs,:protect,false)
-                plan=planning_service(grouped[key],leader,service_ready)
+                plan=service_for(key)
                 consequences=[(;p.question,p.root_consequence,
                     serviceable=p.question in service_ready && p.question in plan.questions)
                     for p in grouped[key] if hasproperty(p,:root_consequence)]
@@ -559,7 +560,7 @@ function select_action_group(offers,ready_questions,service_ready,service_index,
                 slot_experiment ? comparison_inputs.slot_reopened : comparison_inputs.pulse_reopened
             inputs=merge(comparison_inputs,(operator_reopened=String[],slot_reopened=String[],pulse_reopened=String[]))
             initial=setdiff(service_ready,reopened)
-            base=select_action_group(offers,initial,initial,service_index,inputs).choice
+            base=select_action_group(offers,initial,initial,service_index,inputs;grouped).choice
             trial=(;version=1,reopened,without=(;base.action,base.question),
                 changed_command=base.action!=leaders[winner].action,
                 changed_question=base.question!=leaders[winner].question)
@@ -572,7 +573,7 @@ function select_action_group(offers,ready_questions,service_ready,service_index,
                 permutation_experiment ? (permutation_experiments=false,) :
                 slot_experiment ? (slot_experiments=false,) : (pulse_experiments=false,)
             inputs=merge(comparison_inputs,disabled)
-            base=select_action_group(offers,ready_questions,service_ready,service_index,inputs).choice
+            base=select_action_group(offers,ready_questions,service_ready,service_index,inputs;grouped).choice
             trial=(;version=1,without=(;base.action,base.question),
                 changed_command=base.action!=leaders[winner].action,
                 changed_question=base.question!=leaders[winner].question)
@@ -584,11 +585,12 @@ function select_action_group(offers,ready_questions,service_ready,service_index,
                 slot_experiment ? (slot_experiment=trial,) : (pulse_experiment=trial,))
         end
         if !isnothing(deadline)
-            record=experiment_deadline_report(deadline,grouped[winner],leaders[winner],service_ready)
+            record=experiment_deadline_report(deadline,grouped[winner],leaders[winner],service_ready;
+                                              plan=service_for(winner))
             comparison=merge(comparison,(deadline=record,))
         end
     end
-    return (;group=grouped[winner],choice=leaders[winner],counts,comparison,
+    return (;group=grouped[winner],choice=leaders[winner],counts,comparison,plan=get(plans,winner,nothing),
         recheck=isnothing(recheck) ? nothing : recheck.purpose)
 end
 
@@ -836,7 +838,7 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
                           projected_predecessor=nothing,compatible_service_votes=false,receipt_frontier_routes=false,
                           action_comparison=false,action_tradeoffs=false,control_collection=false,compact_distinction=false,finite_route=false,
                           protect_opportunities=false,joint_service=false,remaining_actions=typemax(Int),experiment_deadline_version=0,
-                          control_routing=false,endpoint_preview=_->nothing,revisits=nothing,
+                          control_routing=false,endpoint_preview=_->nothing,revisits=nothing,service_projection=nothing,
                           construction_offers=(),effect_offers=(),window_history=nothing,permutation_routes=false,source_routes=false,phase_routes=false,share_observations=false,scope_rotation_version=0,coverage_service=false,spatial_start_version=0,preservation=(),preservation_feedback_version=1)
     experiment_deadline_version===0 || (experiment_deadline_version===1 && protect_opportunities &&
         action_comparison && compatible_service_votes && coverage_service) ||
@@ -1521,7 +1523,7 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
     primary=domain(available)
     (;fresh,round_ready,history_starts,history_continuations,visual_continuations,branch_continuations)=primary
     service_index=length(service.receipts)
-    settings=(;revisits,preservation,preservation_feedback_version,scope_rotation_version,planning_proofs,enabled=action_comparison,tradeoffs=action_tradeoffs,compatible=compatible_service_votes,
+    settings=(;revisits,service_projection,preservation,preservation_feedback_version,scope_rotation_version,planning_proofs,enabled=action_comparison,tradeoffs=action_tradeoffs,compatible=compatible_service_votes,
         before_ref=get(something(science_scope,(;)),:before_ref,nothing),records=scientific_questions,scientific_domains,
         compact=compact_distinction,finite_route,protect=protect_opportunities,
         remaining=remaining_actions,experiment_deadline_version,joint_service,control_routing)
@@ -1534,11 +1536,12 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
     supplier(p)=proposal_source(p;phase=phase_routes)
     replay_sources=source_routes && any(p->!isnothing(supplier(p)),available)
     trace_information=information_routing && (!isnothing(information_order) || any(p->p.source==:circuit,proposals))
-    original=decide_experiment_round(available,round_ready,context_round;record=compare_routes || replay_sources || trace_information)
+    grouped=command_groups(available)
+    original=decide_experiment_round(available,round_ready,context_round;grouped,record=compare_routes || replay_sources || trace_information)
     circuit_routes=trace_information ?
         information_routes(proposals,information_order,service,domain,context_for,original,primary) : nothing
     permutation_route=compare_routes ?
-        compare_permutation_routes(available,round_ready,context_round,original.trace) : nothing
+        compare_permutation_routes(available,round_ready,context_round,original.trace;grouped) : nothing
     common_route=nothing
     if any(p->hasproperty(p,:common_probe),available)
         started=time_ns()
@@ -1574,7 +1577,7 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
         else
             inputs=merge(comparison_inputs,(control_routing=false,))
             select_action_group(available,isempty(priority) ? round_ready : priority,
-                round_ready,service_index,inputs).choice
+                round_ready,service_index,inputs;grouped).choice
         end
         (;version=1,mode,without=(;unassisted.question,unassisted.action,unassisted.control),
             changed_command=choice.action!=unassisted.action,changed_question=choice.question!=unassisted.question)
@@ -1661,9 +1664,9 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
             direct=union(next.round_ready,intersect(round_ready,own))
             prefer=union(next.priority,intersect(priority,own))
             voted=select_action_group(available,isempty(prefer) ? direct : prefer,direct,
-                service_index,next.comparison_inputs).choice
+                service_index,next.comparison_inputs;grouped).choice
             restored=select_action_group(available,isempty(priority) ? round_ready : priority,
-                round_ready,service_index,comparison_inputs).choice
+                round_ready,service_index,comparison_inputs;grouped).choice
             (restored.question,restored.action)==(choice.question,choice.action) ||
                 error("Restoring the phase vote changed the frozen dispatch")
             row=merge(row,(direct_only=(;eligible=sort!(collect(direct)),priority=sort!(collect(prefer)),
@@ -1679,7 +1682,7 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
     replay_sources && without_source(:regulation)
     replay_sources && phase_routes && without_source(:phase_relation)
     source_replay=replay_sources ? (;version=1,actual=original.trace,contrasts) : nothing
-    plan=planning_service(group,choice,round_ready)
+    plan=isnothing(ranked_group.plan) ? planning_service(group,choice,round_ready) : ranked_group.plan
     program_ticket,goal_ticket=plan.program,plan.goal
     if !isnothing(program_ticket) && program_ticket.question ∉ ready
         push!(ready,program_ticket.question)

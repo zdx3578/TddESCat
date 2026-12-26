@@ -1155,6 +1155,22 @@ function transition_trials(memory,obs,action,view,context;history=EMPTY_ENDPOINT
 end
 
 """Set-valued disagreement for versions making a claim about the same public operand."""
+# Discrete endpoint observations admit a one-pass histogram. Preserve
+# the original == semantics for other values (including signed zero).
+function endpoint_separation(known)
+    if !all(v->v isa Integer || v isa AbstractString,known)
+        return length(known)-maximum((count(==(v),known) for v in unique(known));init=0)
+    end
+    length(known)<=1 && return 0
+    counts=Dict{Any,Int}()
+    largest=0
+    for v in known
+        n=counts[v]=get(counts,v,0)+1
+        largest=max(largest,n)
+    end
+    length(known)-largest
+end
+
 function endpoint_comparisons(trials,measurements=())
     groups=Dict{Tuple,Dict{Tuple{String,String},Any}}()
     function claim!(scope,key,version,value)
@@ -1205,8 +1221,7 @@ function endpoint_comparisons(trials,measurements=())
     for (scope,rows) in sort!(collect(groups);by=x->repr(first(x)))
         options=[(;definition=first(id),version=last(id),value=rows[id]) for id in sort!(collect(keys(rows)))]
         known=Any[o.value for o in options if !isnothing(o.value)]
-        largest=maximum((count(==(v),known) for v in unique(known));init=0)
-        push!(comparisons,(;scope,options,separation=length(known)-largest,unknown=length(options)-length(known)))
+        push!(comparisons,(;scope,options,separation=endpoint_separation(known),unknown=length(options)-length(known)))
     end
     return comparisons
 end
@@ -1250,13 +1265,13 @@ function transition_experiments(agenda,obs,decision,context;service=nothing,befo
         contrasting=Set(t.key for t in trials if t.contrast)
         support_checks=Set((p.definition,p.version) for c in comparisons if first(c.scope)=="support" && c.separation>0
             for p in c.options if !isnothing(p.value))
-        bound_readings=Set(m.id for m in measurements if hasproperty(m,:binding))
+        reading_index=isempty(measurements) ? nothing : endpoint_reading_index(measurements,before_ref,action)
         requests=NamedTuple[]
         other=NamedTuple[]
         supports=Set(c.scope for c in comparisons if first(c.scope)=="support")
         for comparison in comparisons
             reading=first(comparison.scope)=="reading" &&
-                all(p->isnothing(p.value) || p.version in bound_readings,comparison.options)
+                all(p->isnothing(p.value) || haskey(reading_index.by_version,p.version),comparison.options)
             if first(comparison.scope) ∉ ("edge","slot","pixel_color","support") && !reading
                 push!(other,comparison)
                 continue
@@ -1280,12 +1295,20 @@ function transition_experiments(agenda,obs,decision,context;service=nothing,befo
                 # port feedback still reads every original window of the trial.
                 support && union!(support_checks,((p.definition,p.version) for p in known))
             end
-            for previous in get(pending,(key,comparison.scope),())
+            history_rows=get(pending,(key,comparison.scope),())
+            isempty(history_rows) && continue
+            # Equal predicate and requested definition set select exactly
+            # the same ordered subsequence of this comparison, including
+            # repeated versions. Filter before materializing that slice.
+            selected=Set{Tuple{Any,Set{String}}}((pred,Set(defs)) for (pred,defs) in identities)
+            for previous in history_rows
                 ids=Set(p.definition for p in previous.predictions)
+                fingerprint=(previous.predicate,ids)
+                fingerprint in selected && continue
+                push!(selected,fingerprint)
                 models=[p for p in known if p.definition in ids]
                 Set(p.definition for p in models)==ids || continue
-                values=[p.value for p in models]
-                separation=length(values)-maximum((count(==(v),values) for v in unique(values));init=0)
+                separation=endpoint_separation([p.value for p in models])
                 previous.predicate==:distinguish && separation==0 && continue
                 declared=(;comparison.scope,options=models,separation,unknown=0)
                 offer_observation(models,previous.predicate,separation,declared)
@@ -1293,7 +1316,7 @@ function transition_experiments(agenda,obs,decision,context;service=nothing,befo
         end
         offered=!isempty(requests)
         build_endpoint_offers!(offers,requests,memory,trials,measurements,context,before_ref,action,
-                               supports,repetitions,projections)
+                               supports,repetitions,projections;reading_index)
         separation=maximum((r.separation for r in other);init=0)
         other_contrast=any(t->t.contrast && t.expected.kind ∉ (:edge_displacement,:slot_transfer) &&
             !hasproperty(t,:support_relation),trials)

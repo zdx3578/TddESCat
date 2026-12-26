@@ -1062,6 +1062,7 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
             protect_opportunities=action_comparison && action_comparison_version==3,remaining_actions=remaining,
             joint_service=!frozen && revision_service_version>=3,
             control_collection,construction_offers,effect_offers,window_history,preservation,preservation_feedback_version,
+            service_projection=isnothing(endpoint_projections) ? nothing : NativeActionCategory.projection,
             control_routing,revisits,endpoint_preview=action->bind_transition_trials(relations,nothing,obs,action,
                 decision.groups;context,before_ref=rec.before_ref,required_endpoint=true),
             share_observations=observe_omissions && get(session_contract,"unclaimed_version",0)>=3,
