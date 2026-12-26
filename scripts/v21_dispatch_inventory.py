@@ -111,6 +111,9 @@ def check_early(arb, early):
 
 def checked_inventory(decision, event, prior, *, isolated):
     arb = decision["task_arbitration"]
+    if "operational_domain" in decision:
+        from scripts.v22_operational import supplier_inventory
+        supplier_inventory(arb)
     supplied = decision["dispatch_inventory"]
     early = supplied["early"]
     check_early(arb, early)

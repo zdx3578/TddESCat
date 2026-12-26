@@ -352,7 +352,7 @@ function review_forecasts(memory,contract,arb,trials,frame,index;previous_repain
         push!(decisions,(;cause,question,selected,slot))
     end
     if !isnothing(comparison)
-        for cause in (:common_experiment,:permutation_experiment,:slot_experiment,:pulse_experiment,:form_experiment,:placement_experiment)
+        for cause in (:operational_experiment,:common_experiment,:permutation_experiment,:slot_experiment,:pulse_experiment,:form_experiment,:placement_experiment)
             experiment=response_field(comparison,cause)
             isnothing(experiment) || consider(string(cause),response_field(experiment,:without),experiment)
         end

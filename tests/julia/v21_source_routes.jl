@@ -66,7 +66,7 @@ using TddESCat, Test
         push!(captures,(;arb,previous=sort!(collect(s.remaining)),s.number))
     end
     @test any(r.late!=r.replay.choice for c in captures for r in c.arb.source_replay.contrasts)
-    haskey(ENV,"TDDE_SOURCE_ROUTES") && T.atomic_json(ENV["TDDE_SOURCE_ROUTES"],captures)
+    isempty(ARGS) || T.atomic_json(ARGS[1],captures)
 end
 
 @testset "移除全部相位关系提议后重建发令前的服务轮" begin
@@ -119,5 +119,5 @@ end
             revision_service_version=4,coverage_service_version=1,action_comparison_version=3,scope_rotation_version=1)
         push!(seen,(;arb,previous=sort!(collect(s.remaining)),s.number,legacy=legacy.source_replay))
     end
-    haskey(ENV,"TDDE_PHASE_ROUTES") && T.atomic_json(ENV["TDDE_PHASE_ROUTES"],seen)
+    isempty(ARGS) || T.atomic_json(ARGS[2],seen)
 end

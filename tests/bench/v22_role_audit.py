@@ -15,6 +15,27 @@ def group(values):
     return [[len(values)], list(chain.from_iterable(values))]
 
 
+def trial_order(talk):
+    rng = random.Random(4629)
+    count = 0
+    for _ in range(256):
+        inputs = []
+        for _ in range(rng.randint(1, 65)):
+            n, a = rng.randint(2, 16), rng.randint(1, 6)
+            inputs.append([rng.randint(0, 4), rng.randint(1, 7), rng.randint(1, 7), rng.randint(0, n), n, a,
+                           rng.randint(0, 63) if a == 6 else -1, rng.randint(0, 63) if a == 6 else -1,
+                           rng.randint(0, 63), rng.randint(0, 63)])
+        inputs.extend(inputs[:3])
+        rng.shuffle(inputs)
+        count += len(inputs)
+        weights = [(int(t == 0), int(c > 1), int(b > 1), int(v == n), c, n, -t)
+                   for t, c, b, v, n, *_ in inputs]
+        ordered = sorted(range(len(inputs)), key=lambda i: (tuple(-v for v in weights[i]), inputs[i][5:]))
+        result = talk(17, len(inputs), "trial_order", inputs)
+        require(result == [v for i in ordered for v in (i+1, *weights[i])], "order or multiplicity changed")
+    return count
+
+
 def verify(talk):
     rng = random.Random(220104)
     readings = candidates = bindings = absent = tied = overlaps = 0
@@ -96,7 +117,7 @@ def verify(talk):
                         and len(selected) == count and visited <= seeds, "restriction changed eligible bindings")
     require(min(absent, tied, overlaps) > 0, "insufficient negative coverage")
     return dict(readings=readings, tied=tied, inverse_sites=candidates, rebound=bindings, absent=absent,
-                multiple=overlaps)
+                multiple=overlaps, trials=trial_order(talk))
 
 
 if __name__ == "__main__":

@@ -322,3 +322,37 @@ class OperationalAudit:
             history.append(dict(event=event["event_id"], before=event["before_ref"], command=key,
                                 prior=frame, after=current["frame"][-1]))
         return result
+
+
+def supplier_inventory(arb, report=None, *, removed=()):
+    """Preserve every supported source, count one vote per complete target."""
+    live = {}
+    for p in arb["candidates"]:
+        if p["source"] != "operational":
+            require(not ({"operational_vote", "operational_probe"} & p.keys()), "borrowed operational vote")
+            continue
+        probe = p.get("operational_probe") or {}
+        cmd = action(p["action"])
+        question = digest(["operational", p["subject"]])
+        key = digest(["operational", [question, cmd]])
+        require(p["reason"] == "test_operational_effect" and p["ready"] is True and p["control"] is False
+                and p["contrast"] is True and p["unit"] == "controlled_contrast" and p["information"] == 0
+                and p["separation"] == 0 and p["unvisited"] is False
+                and p["comparison_domain"] == dict(unit="controlled_contrast", target=None)
+                and not ({"planning_service", "scientific_question", "control_use"} & p.keys())
+                and question == p["question"] and 1 <= cmd[0] <= 6 and probe.get("supplier") == key
+                and key not in live and p.get("operational_vote") == probe["target"], "unbound trial vote")
+        live[key] = p
+    if report is not None:
+        expected = {o["supplier"]: o for o in report["offers"] if o["admitted"]}
+        removed = list(removed)
+        require(len(removed) == len(set(removed)) and set(removed) <= expected.keys()
+                and expected.keys()-set(removed) == live.keys(), "supplier omission or reentry")
+        for key, p in live.items():
+            row = expected[key]
+            program = report["programs"][row["program"]-1]
+            subject = [program["version"], row["origin"], row["group"]]
+            marker = {k: row[k] for k in ("slot", "supplier", "priority", "experiment", "target")}
+            require(p["subject"] == subject and list(action(p["action"])) == row["command"]
+                    and p["operational_probe"] == marker, "changed program or priority")
+    return live

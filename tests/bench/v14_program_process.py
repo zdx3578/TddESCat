@@ -3435,6 +3435,10 @@ class Fairness:
             p["question"] in expected and (p["control"] or p["source"] == "repeat_confirmation") for p in offers))
         if early_allowed:
             expected.update(p["question"] for p in offers if "endpoint_repetition" in p or "common_probe" in p)
+            expected.update(p["question"] for p in offers if "operational_probe" in p
+                            and p["operational_probe"]["priority"][0] == 1)
+        else:
+            expected.difference_update(p["question"] for p in offers if p["source"] == "operational")
         if "permutation_route" in arb:
             from scripts.v21_permutation_routes import check_routes
             check_routes(arb, offers, expected, active)

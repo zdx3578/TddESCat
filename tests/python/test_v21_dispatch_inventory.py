@@ -1,6 +1,5 @@
 from copy import deepcopy
 import json
-import os
 from pathlib import Path
 import unittest
 
@@ -36,6 +35,8 @@ def example(n):
 
 
 class DispatchInventory(unittest.TestCase):
+    inventory = None
+
     def test_one_receipt_per_step_two_readers_short_tail_and_group_overlap(self):
         ledger = DispatchLedger()
         ledger.reset(event(1, {"id": 0}))
@@ -107,9 +108,9 @@ class DispatchInventory(unittest.TestCase):
                     check_early(dict(candidates=[]), [row])
 
     def test_rebuild_native_inventories(self):
-        if "TDDE_DISPATCH_INVENTORY" not in os.environ:
-            self.skipTest("Build TDDE_DISPATCH_INVENTORY with v21_dispatch_inventory.jl")
-        for d in json.loads(Path(os.environ["TDDE_DISPATCH_INVENTORY"]).read_bytes()):
+        if self.inventory is None:
+            self.skipTest("Run v22_round_audit.py with the Julia dispatch record")
+        for d in json.loads(Path(self.inventory).read_bytes()):
             e = dict(command_ref=d["command_id"], action=d["action"], before_ref=d["before_ref"])
             prior = dict(available_actions=[6])
             isolated = "isolated_probe" in d

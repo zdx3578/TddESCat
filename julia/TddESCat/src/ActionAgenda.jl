@@ -40,7 +40,9 @@ end
 service_question_key(source,identity)=content_hash(JSON.json(Vector{UInt8},[string(source),identity]))
 output_observation_identity(scope,events)=(scope,events)
 
-question_vote(proposal)=get(proposal,:scientific_question,proposal.question)
+# Same complete target on the same command has a single vote, even
+# when its suppliers disagree on the minimal explanation.
+question_vote(proposal)=get(proposal,:operational_vote,get(proposal,:scientific_question,proposal.question))
 
 offer_merit(p) = p.unit==:nats ? p.information : p.unit==:excluded_models ? Float64(p.separation) : 0.0
 offer_choice_rank(p) = (offer_merit(p),hasproperty(p,:scientific_question) && p.source==:relation)
@@ -394,6 +396,7 @@ function select_action_group(offers,ready_questions,service_ready,service_index,
             (isnothing(deadline) || isempty(deadline.due))
         admissible,priority=project_exploration(admissible,priority,service_ready,comparison_inputs)
     end
+    operational_experiment=false
     common_experiment=false
     permutation_experiment=false
     slot_experiment=false
@@ -417,9 +420,19 @@ function select_action_group(offers,ready_questions,service_ready,service_index,
                 fresh_visual && (priority=service_ready)
                 admissible=reopened
             elseif isempty(get(comparison_inputs,:branches,())) && isempty(get(comparison_inputs,:history,()))
-                tests=get(comparison_inputs,:common_experiments,true) ?
-                    filter(p->hasproperty(p,:common_probe),eligible_round) : NamedTuple[]
-                common_experiment=!isempty(tests)
+                tests=get(comparison_inputs,:operational_experiments,true) ?
+                    filter(p->hasproperty(p,:operational_probe),eligible_round) : NamedTuple[]
+                if !isempty(tests)
+                    # Only rank within this unrestricted trial domain. CAP
+                    # commitments and protected opportunities have already
+                    # restricted eligibility. Retain all equal frontiers.
+                    best=maximum(p.operational_probe.priority for p in tests)
+                    filter!(p->p.operational_probe.priority==best,tests)
+                    operational_experiment=true
+                elseif get(comparison_inputs,:common_experiments,true)
+                    tests=filter(p->hasproperty(p,:common_probe),eligible_round)
+                    common_experiment=!isempty(tests)
+                end
                 isempty(tests) && (tests=filter(p->hasproperty(p,:endpoint_repetition),eligible_round))
                 if isempty(tests) && get(comparison_inputs,:permutation_experiments,true)
                     tests=filter(p->hasproperty(p,:permutation_probe),eligible_round)
@@ -566,10 +579,11 @@ function select_action_group(offers,ready_questions,service_ready,service_index,
                 changed_question=base.question!=leaders[winner].question)
             comparison=merge(comparison,operator_experiment ? (operator_experiment=trial,) :
                 slot_experiment ? (slot_experiment=trial,) : (pulse_experiment=trial,))
-        elseif common_experiment || permutation_experiment || slot_experiment || pulse_experiment
+        elseif operational_experiment || common_experiment || permutation_experiment || slot_experiment || pulse_experiment
             # Cost the unassisted decision on exactly these offers. The
             # unexecuted command never receives an outcome or a vote.
-            disabled=common_experiment ? (common_experiments=false,) :
+            disabled=operational_experiment ? (operational_experiments=false,) :
+                common_experiment ? (common_experiments=false,) :
                 permutation_experiment ? (permutation_experiments=false,) :
                 slot_experiment ? (slot_experiments=false,) : (pulse_experiments=false,)
             inputs=merge(comparison_inputs,disabled)
@@ -580,7 +594,8 @@ function select_action_group(offers,ready_questions,service_ready,service_index,
             if pulse_experiment && !isnothing(shared_guides)
                 trial=merge(trial,(also_tests=shared_guides[winner],))
             end
-            comparison=merge(comparison,common_experiment ? (common_experiment=trial,) :
+            comparison=merge(comparison,operational_experiment ? (operational_experiment=trial,) :
+                common_experiment ? (common_experiment=trial,) :
                 permutation_experiment ? (permutation_experiment=trial,) :
                 slot_experiment ? (slot_experiment=trial,) : (pulse_experiment=trial,))
         end
@@ -808,6 +823,15 @@ function service_domain(available,service,endpoint_pending,protect_opportunities
     if !committed_control && isempty(history_continuations) && isempty(branch_continuations)
         union!(round_ready,(p.question for p in available if hasproperty(p,:endpoint_repetition)))
         union!(round_ready,(p.question for p in available if hasproperty(p,:common_probe)))
+        # A never-issued complete command can still test an old binding.
+        # Repeated commands wait for their normal round.
+        union!(round_ready,(p.question for p in available if hasproperty(p,:operational_probe) &&
+            first(p.operational_probe.priority)==1))
+    else
+        # Even a same-command experiment must wait if the initiating
+        # question has a guaranteed or already paid continuation.
+        setdiff!(round_ready,(p.question for p in available if p.source===:operational))
+        isempty(round_ready) && error("Protected round lost its mandatory supplier")
     end
     history_starts=isempty(history_continuations) && !committed_control ?
         Set(p.question for p in available if starts_history(p)) : Set{String}()
@@ -816,6 +840,7 @@ function service_domain(available,service,endpoint_pending,protect_opportunities
 end
 
 function proposal_source(p;phase=false)
+    p.source===:operational && return :operational
     phase && hasproperty(p,:effect_probe) && return :phase_relation
     hasproperty(p,:regulation_probe) && return :regulation
     p.source==:circuit && return :circuit
@@ -828,7 +853,7 @@ end
 function task_arbitration(item,spatial,intervention,relation,experiment;
                           program,continuing_contact,conditional,object_probes,policy=nothing,
                           continuing_policy=false,policy_yield=false,frontier=nothing,confirmation=nothing,
-                          program_offers=(),goal_offers=(),motion_priority=false,withhold_priority=nothing,
+                          operational_offers=(),program_offers=(),goal_offers=(),motion_priority=false,withhold_priority=nothing,
                           comparison=nothing,endpoint=nothing,contrast=nothing,circuit=nothing,open_questions=(),repair_offers=(),
                           information_routing=false,information_order=nothing,
                           distinguish_outputs=nothing,
@@ -1278,6 +1303,23 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
         union!(control_rank_reads,use.training,[row.witness])
         bind_control_use(use;origin)
     end
+    suppliers=Set{String}()
+    for contract in operational_offers
+        (;row,subject,offer)=contract
+        key=offer.command
+        row.command==key && 1<=key[1]<=6 && row.admitted &&
+            row.question==service_question_key(:operational,subject) &&
+            row.supplier==service_question_key(:operational,(row.question,key)) &&
+            row.supplier ∉ suppliers && !isempty(offer.positive) && !isempty(offer.negative) &&
+            row.target==semantic_hash(offer.targets) && row.priority==offer.priority &&
+            row.origin==offer.origin==subject[2] && row.group==offer.group==subject[3] ||
+            error("Unbound or repeated operational supplier")
+        push!(suppliers,row.supplier)
+        command=key[1]==6 ? click_action(key[2:3]) : Dict("id"=>key[1])
+        add(:operational,command,"test_operational_effect",subject;contrast=true)
+        operational_probe=(;row.slot,row.supplier,row.priority,row.experiment,row.target)
+        proposals[end]=merge(last(proposals),(;operational_probe,operational_vote=row.target))
+    end
     intervention_tickets = Dict{Tuple{String,PublicActionKey},NamedTuple}()
     for option in as_offers(intervention)
         candidate=get(option,:candidate,nothing)
@@ -1659,12 +1701,12 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
             history=sort!(collect(rebuilt.history_starts)),branches=sort!(collect(rebuilt.branch_continuations)),
             replay=next.trace,changed_candidates=next.trace.eligible!=original.trace.eligible,
             changed_question=other.question!=choice.question,changed_command=other.action!=choice.action)
-        if source===:phase_relation
+        if source in (:phase_relation,:operational)
             # Preserve only the phase offers' own paid votes. Admission,
             # priority and reopening of every other offer come from a round
             # computed without the new supplier. No new visit is consumed.
             own=Set(p.question for p in available if supplier(p)===source)
-            isdisjoint(own,kept) || error("A phase question aliases an independent vote")
+            isdisjoint(own,kept) || error("A source question aliases an independent vote")
             direct=union(next.round_ready,intersect(round_ready,own))
             prefer=union(next.priority,intersect(priority,own))
             voted=select_action_group(available,isempty(prefer) ? direct : prefer,direct,
@@ -1672,7 +1714,7 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
             restored=select_action_group(available,isempty(priority) ? round_ready : priority,
                 round_ready,service_index,comparison_inputs;grouped).choice
             (restored.question,restored.action)==(choice.question,choice.action) ||
-                error("Restoring the phase vote changed the frozen dispatch")
+                error("Restoring the source vote changed the frozen dispatch")
             row=merge(row,(direct_only=(;eligible=sort!(collect(direct)),priority=sort!(collect(prefer)),
                 choice=(;voted.question,voted.action)),restored=(;restored.question,restored.action)))
         end
@@ -1685,6 +1727,7 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
     without_circuit=without_source(:circuit)
     replay_sources && without_source(:regulation)
     replay_sources && phase_routes && without_source(:phase_relation)
+    replay_sources && without_source(:operational)
     source_replay=replay_sources ? (;version=1,actual=original.trace,contrasts) : nothing
     plan=isnothing(ranked_group.plan) ? planning_service(group,choice,round_ready) : ranked_group.plan
     program_ticket,goal_ticket=plan.program,plan.goal

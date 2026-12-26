@@ -10,6 +10,8 @@ from tests.bench.check_real_public import frozen_offer_ranking, prospective_hist
 
 
 def supplier(p):
+    if p.get("source") == "operational":
+        return "operational"
     if "effect_probe" in p:
         require(p.get("source") == "effect_discrimination" and p.get("reason") == "test_generated_phase_relation",
                 "relabelled a generated relation")
@@ -73,8 +75,12 @@ def domain(arb, offers, previous, continued):
     if not committed and not history:
         if not branches:
             ready.update(p["question"] for p in offers if "endpoint_repetition" in p or "common_probe" in p)
+            ready.update(p["question"] for p in offers if "operational_probe" in p
+                            and p["operational_probe"]["priority"][0] == 1)
         starts.update(p["question"] for p in offers if (h := prospective_history_offer(p))
                       and not h["continuation"] and (h.get("window", 0) > 1 or h.get("controlled_requirement")))
+    if committed or history or branches:
+        ready.difference_update(p["question"] for p in offers if p["source"] == "operational")
     return ready, active, dict(arb, candidates=offers, history_starts=sorted(starts),
                                history_continuations=sorted(history), branch_continuations=sorted(branches),
                                visual_continuations=sorted(visual))
@@ -108,7 +114,7 @@ def removal(arb, previous, continued, actual, name, claimed):
                                      priority=set(actual["priority"]) & questions,
                                      compatible=arb.get("service_vote_version") == 1, arbitration=arb)
     initial, still_active, new_arb = domain(arb, other, previous, continued)
-    ranking = {} if name == "phase_relation" else None
+    ranking = {} if name in ("phase_relation", "operational") else None
     trial = replay(new_arb, other, initial, still_active, "actual", ranking=ranking,
                    observed=None if claimed is None else claimed["replay"], require_new_visit=claimed is None)
     known = trial["choice"] is not None
@@ -167,7 +173,7 @@ def check_source_routes(arb, previous, continued, *, enabled, phase=False):
     candidates = arb["candidates"]
     offers = [p for p in candidates if p["ready"]]
     require(type(phase) is bool and (not phase or enabled), "invalid phase protocol")
-    sources = ("comparison", "query", "joint_method", "circuit", "regulation") + (("phase_relation",) if phase else ())
+    sources = ("comparison", "query", "joint_method", "circuit", "regulation") + (("phase_relation",) if phase else ()) + ("operational",)
     exposed = {supplier(p) for p in offers}
     names = [name for name in sources if name in exposed]
     require(("source_replay" in arb) == bool(enabled and names), "exposure changed")

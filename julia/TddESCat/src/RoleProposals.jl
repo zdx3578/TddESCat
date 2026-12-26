@@ -98,7 +98,7 @@ function role_evidence(role,group,command,origin,previous)
     positive,negative
 end
 
-function role_offer!(plan,index,role,origin,basis,command,word,previous,frame,menu,attempts)
+function role_offer!(plan,pending,index,role,origin,basis,command,word,previous,frame,menu,attempts)
     a,x,y=command
     count_offer!(plan,:preimages)
     if a==6 && !checkbounds(Bool,frame,y+1,x+1)
@@ -127,7 +127,6 @@ function role_offer!(plan,index,role,origin,basis,command,word,previous,frame,me
     bindings=unique(role.examples[i].origin for i in positive)
     # Even many hits in one stream are only local evidence. The distinction
     # is used to order experiments, never to grant lasting causal credit.
-    test=length(contexts)>1 ? :local_repeat : :probe
     inverses=0
     if previous>0
         last_record=last(index.records)
@@ -135,22 +134,40 @@ function role_offer!(plan,index,role,origin,basis,command,word,previous,frame,me
             get(last_record.net,(sx,sy),1)==2+256value+old
         end
     end
-    rank=(Int(iszero(get(attempts,command,0))),Int(test===:local_repeat),Int(length(bindings)>1),
-        Int(inverses==length(predicted.targets)),length(contexts),length(predicted.targets),
-        -get(attempts,command,0))
-    push!(plan.offers,RoleOffer(role,origin,basis,command,word,predicted.group,
-        predicted.targets,positive,negative,test,rank))
+    push!(pending,(;role,origin,basis,command,word,predicted.group,predicted.targets,positive,negative,
+        tries=get(attempts,command,0),contexts=length(contexts),bindings=length(bindings),inverses))
 end
 
-function exclude_role_conflicts!(plan)
+function rank_role_offers!(plan,worker,admissible)
+    isempty(admissible) && return
+    raw=IOBuffer()
+    println(raw,"17 ",length(admissible))
+    for o in admissible
+        println(raw,join((o.tries,o.contexts,o.bindings,o.inverses,length(o.targets),o.command...,o.origin...),' '))
+    end
+    fields=action_exchange(worker,raw,"trial_order")
+    n=length(admissible)
+    length(fields)==8n && isperm(fields[1:8:end]) || error("Native order lost an operational offer")
+    for i in 1:8:length(fields)
+        p=admissible[fields[i]]
+        priority=ntuple(j->fields[i+j],7)
+        all(j->priority[j] in (0,1),1:4) &&
+            priority[5:7]==(p.contexts,length(p.targets),-p.tries) || error("Invalid native trial weight")
+        experiment=priority[2]==1 ? :local_repeat : :probe
+        push!(plan.offers,RoleOffer(p.role,p.origin,p.basis,p.command,p.word,p.group,
+            p.targets,p.positive,p.negative,experiment,priority))
+    end
+end
+
+function exclude_role_conflicts!(plan,pending)
     readings=Dict{Tuple{Command,Address},Int}()
     conflict=Set{Tuple{Command,Address}}()
-    for offer in plan.offers, (x,y,_,v) in offer.targets
+    for offer in pending, (x,y,_,v) in offer.targets
         key=(offer.command,(x,y))
         get!(readings,key,v)==v || push!(conflict,key)
     end
     isempty(conflict) && return
-    filter!(plan.offers) do offer
+    filter!(pending) do offer
         if any(e->(offer.command,e[1:2]) in conflict,offer.targets)
             defer_role!(plan,:incompatible,offer.role.pattern,[offer.origin])
             return false
@@ -163,6 +180,7 @@ end
 # restricted continuation must not expand it with the result.
 function propose_roles(worker,index,frame,menu,attempts;previous=0,bind=rebind_roles)
     plan=RoleOffers()
+    pending=NamedTuple[]
     isempty(index.records) && return plan
     count_offer!(plan,:scope_rows,length(index.records))
     for job in anchored_roles(worker,index,frame,plan,bind)
@@ -185,11 +203,11 @@ function propose_roles(worker,index,frame,menu,attempts;previous=0,bind=rebind_r
         for origin in job.locations, (relative,word) in candidates
             a,x,y=relative
             command=a==6 ? (a,x+origin[1],y+origin[2]) : relative
-            role_offer!(plan,index,role,origin,job.basis,command,word,previous,frame,menu,attempts)
+            role_offer!(plan,pending,index,role,origin,job.basis,command,word,previous,frame,menu,attempts)
         end
     end
-    exclude_role_conflicts!(plan)
-    sort!(plan.offers;by=o->(map(-,o.priority),o.command,o.origin,o.role.pattern))
+    exclude_role_conflicts!(plan,pending)
+    rank_role_offers!(plan,worker,pending)
     count_offer!(plan,:offered,length(plan.offers))
     count_offer!(plan,:commands,length(unique(o.command for o in plan.offers)))
     plan

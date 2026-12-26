@@ -225,7 +225,7 @@ def review_forecasts(rows, arb, selected, trace, *, domain_excluded=()):
             slots[original] = len(alternatives)
         decisions.append(dict(cause=key, question=before["question"], selected=choice["question"], slot=slots[original]))
 
-    for cause in ("common_experiment", "permutation_experiment", "slot_experiment", "pulse_experiment", "form_experiment", "placement_experiment"):
+    for cause in ("operational_experiment", "common_experiment", "permutation_experiment", "slot_experiment", "pulse_experiment", "form_experiment", "placement_experiment"):
         if cause in comparison:
             experiment = comparison[cause]
             consider(cause, experiment["without"], experiment)

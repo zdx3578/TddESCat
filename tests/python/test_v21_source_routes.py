@@ -2,7 +2,6 @@
 
 from copy import deepcopy
 import json
-import os
 from pathlib import Path
 import unittest
 
@@ -11,6 +10,8 @@ from tests.bench.v14_program_process import Fairness
 
 
 class SourceRoutes(unittest.TestCase):
+    routes = phases = None
+
     def test_real_consumer_has_to_use_the_rebuilt_decision(self):
         paid = dict(question="paid", action={"id": 1})
         removed = dict(question="other", action={"id": 2})
@@ -41,9 +42,10 @@ class SourceRoutes(unittest.TestCase):
         self.assertEqual(prior.remaining, {"outstanding": {}})
         self.assertEqual(prior.blocked, {"revived"})
 
-    @unittest.skipUnless(os.getenv("TDDE_SOURCE_ROUTES"), "requires Julia source comparison cases")
     def test_original_and_removed(self):
-        cases = json.loads(Path(os.environ["TDDE_SOURCE_ROUTES"]).read_text())
+        if self.routes is None:
+            self.skipTest("Run v22_round_audit.py with Julia source comparisons")
+        cases = json.loads(Path(self.routes).read_text())
         self.assertEqual(len(cases), 10)
         different = 0
         for case in cases:
@@ -72,11 +74,12 @@ class SourceRoutes(unittest.TestCase):
                     check_source_routes(invalid, previous, set(), enabled=True)
         self.assertGreater(different, 0)
 
-    @unittest.skipUnless(os.getenv("TDDE_PHASE_ROUTES"), "requires generated relation contrast cases")
     def test_phase_routes_and_unsealed_legacy(self):
+        if self.phases is None:
+            self.skipTest("Run v22_round_audit.py with Julia phase comparisons")
         from scripts.v21_source_routes import phase_comparison
 
-        cases = json.loads(Path(os.environ["TDDE_PHASE_ROUTES"]).read_bytes())
+        cases = json.loads(Path(self.phases).read_bytes())
         self.assertEqual(len(cases), 6)
         changed = 0
         for case in cases:

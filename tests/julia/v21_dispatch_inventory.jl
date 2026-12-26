@@ -58,5 +58,5 @@ using Test,TddESCat
         @test_throws ErrorException T.check_inventory_ticket(wire,saved)
         @test_throws ErrorException T.check_inventory_ticket(wire,merge(saved,Dict("dispatch_inventory_version"=>0)))
     end
-    haskey(ENV,"TDDE_DISPATCH_INVENTORY") && T.atomic_json(ENV["TDDE_DISPATCH_INVENTORY"],examples)
+    isempty(ARGS) || T.atomic_json(only(ARGS),examples)
 end
