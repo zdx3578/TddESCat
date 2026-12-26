@@ -261,11 +261,11 @@ function measured_members!(owners,center,support,points)
     end
 end
 
-function observed_coordinates(history,bindings)
+function observed_coordinates(history,bindings;repeated=false)
     owners=Dict{Command,Command}()
     points=Dict(k[2:3]=>k for (k,pixels) in history.moved if
         first(k)==6 && !isempty(pixels) && !haskey(history.leader,k[2:3]))
-    length(points)>1 || return owners
+    (length(points)>1 || (repeated && length(points)==1)) || return owners
     for (center,candidate) in bindings
         first(center)==6 && !isnothing(candidate) || continue
         measured_members!(owners,center,candidate.support,points)
@@ -274,9 +274,9 @@ function observed_coordinates(history,bindings)
 end
 
 function representative_model(history,frame,menu,bindings;invalid=Set{String}(),binding_proof=nothing,
-                              coordinates=Dict{Command,Command}(),shared=true)
+                              coordinates=Dict{Command,Command}(),shared=true,repeated=false)
     exact=A.common_model(history,frame,menu;bindings,include_ties=true,delayed=true)
-    model=shared ? A.shared_binding_model(history,frame,menu,bindings,exact;invalid,binding_proof,coordinates) :
+    model=shared ? A.shared_binding_model(history,frame,menu,bindings,exact;invalid,binding_proof,coordinates,repeated) :
         merge(exact,(;certified=NamedTuple[],rejected=NamedTuple[]))
     for (i,op) in pairs(model.maps)
         isempty(op.move) || continue
@@ -463,13 +463,15 @@ function propose(book,history,frame,menu,bindings,worker,before,invalid;
     isempty(history.events) && return (;status=:need_history)
     if !isempty(invalid) && any(e->e.change.event in invalid || e.change.before in invalid,history.events)
         book.live=nothing
+        empty!(history.shared_scopes)
         return (;status=:withdrawn)
     end
-    binding_mode in (:exact,:representative,:observed) || throw(ArgumentError("binding mode"))
-    coordinates=binding_mode==:observed && 6 in menu ? observed_coordinates(history,bindings) :
+    binding_mode in (:exact,:representative,:observed,:repeated) || throw(ArgumentError("binding mode"))
+    repeated=binding_mode==:repeated
+    coordinates=(binding_mode==:observed || repeated) && 6 in menu ? observed_coordinates(history,bindings;repeated) :
         Dict{Command,Command}()
     model=representative_model(history,frame,menu,keys(bindings);invalid,binding_proof,coordinates,
-        shared=binding_mode!=:exact)
+        shared=binding_mode!=:exact,repeated)
     dispatch=bindings
     if any(x->x.mode==:coordinate,model.certified)
         dispatch=copy(bindings)

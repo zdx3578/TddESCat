@@ -400,7 +400,17 @@ function index_change!(history,change,frame;menu=Int[])
         last(history.events).change.event==change.before && frame==history.previous ||
             error("different middle image or predecessor")
     end
-    isempty(change.endpoint) || empty!(history.shared_scopes)
+    if !isempty(change.endpoint)
+        empty!(history.shared_scopes)
+    elseif first(change.command)==6 && !isempty(history.shared_scopes)
+        # A hold inside the projected support is a counterexample even if
+        # the new guard retires this key before the next model request.
+        _,x,y=change.command
+        filter!(history.shared_scopes) do pair
+            cells=last(pair).button
+            !(any(p->p[1]==x,cells) && any(p->p[2]==y,cells))
+        end
+    end
     n=length(history.events)+1
     frontier=frontiers!(history.retrieval,change,n)
     # Retain all tied references. Expand the nearest representative of

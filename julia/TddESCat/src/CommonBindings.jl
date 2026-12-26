@@ -150,7 +150,7 @@ end
 
 function shared_binding_model(history,frame,menu,bindings,exact;
         invalid=Set{String}(),binding_proof=nothing,coordinates=Dict{Command,Command}(),
-        proof_work=2_000_000)
+        proof_work=2_000_000,repeated=false)
     certified=NamedTuple[]
     rejected=NamedTuple[]
     tested=reads=pairs_tested=queries=cache_hits=product=scope_hits=0
@@ -158,12 +158,13 @@ function shared_binding_model(history,frame,menu,bindings,exact;
         work=(;tested,reads,pairs=pairs_tested,queries,cache_hits,product,scope_hits)
         merge(model,(;certified,rejected,work))
     end
-    6 in menu && length(history.commands)>1 || return finish(exact)
+    6 in menu && length(history.events)>1 && (repeated || length(history.commands)>1) || return finish(exact)
     if !isnothing(history.previous) && history.previous!=frame
         push!(rejected,(;reason=:stale_frame))
         return finish(exact)
     end
     if !isempty(invalid) && any(e->e.change.event in invalid || e.change.before in invalid,history.events)
+        empty!(history.shared_scopes)
         push!(rejected,(;reason=:withdrawn))
         return finish(exact)
     end
@@ -177,7 +178,7 @@ function shared_binding_model(history,frame,menu,bindings,exact;
         representative=get(coordinates,cmd,cmd)
         representative in bindings && push!(seeds,representative)
     end
-    active>1 && !isempty(seeds) || return finish(exact)
+    (active>1 || (repeated && active==1)) && !isempty(seeds) || return finish(exact)
     items=NamedTuple[]
     visited=Set{Address}()
     clicks=sort!([c for c in keys(history.commands) if first(c)==6])
@@ -193,8 +194,12 @@ function shared_binding_model(history,frame,menu,bindings,exact;
         xs=Set(first.(button.cells))
         ys=Set(last.(button.cells))
         aliases=filter(c->c[2] in xs && c[3] in ys,clicks)
-        length(aliases)>1 || continue
+        # A single measured member can retain its exact key. Requiring a
+        # genuinely different input distinguishes it from a duplicated sample.
+        singleton=repeated && length(aliases)==1 && only(aliases)!=representative
+        length(aliases)>1 || singleton || continue
         indices=sort!([i for c in aliases for i in history.commands[c]])
+        singleton && length(indices)<2 && continue
         sources=String[history.events[i].change.event for i in indices]
         reads+=length(indices)
         reject(code) = push!(rejected,(;reason=code,representative,sources))
@@ -228,6 +233,11 @@ function shared_binding_model(history,frame,menu,bindings,exact;
             if scoped isa Symbol
                 reject(scoped)
                 continue
+            end
+            if singleton
+                initial=history.events[first(indices)].frame
+                any(i->any(p->pixel(history.events[i].frame,p)!=pixel(initial,p),scoped.rule.sites),
+                    @view(indices[2:end])) || (reject(:repeated_input); continue)
             end
             history.shared_scopes[command]=(;indices,button=button.cells,scoped)
         end
@@ -273,7 +283,9 @@ function shared_binding_model(history,frame,menu,bindings,exact;
         end
         proof=(;method=isnothing(binding_proof) ? :direct : :callback,
             pairs=links,agreement=n,classes=maximum(signature.left))
-        push!(certified,(;command,representative,mode,button,aliases,sources,basis,proof))
+        claim=(;command,representative,mode,button,aliases,sources,basis,proof)
+        length(aliases)==1 && (claim=merge(claim,(;evidence=:repeated_coordinate)))
+        push!(certified,claim)
         push!(rules,rule)
         union!(covered,aliases)
     end

@@ -823,7 +823,7 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
             native=!isnothing(NativeActionCategory.CHANNEL[])
             CommonControl.attach!(interventions,common_control,adjacent_memory.history,obs,
                 click_scene,rec.before_ref,get(backends,"factor_kernel",nothing),knowledge.dependencies.invalid;
-                binding_mode=native ? :observed : :exact,
+                binding_mode=native ? :repeated : :exact,
                 binding_proof=native ? NativeActionCategory.binding_proof : nothing,
                 schedule=intervention_memory.primitive_schedule,ordinal=count,
                 locked=composing || !isnothing(continuation) || !isnothing(program_cursor) ||

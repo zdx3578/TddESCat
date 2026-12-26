@@ -7,11 +7,11 @@ const A=TddESCat.AdjacentEffects
 const C=TddESCat.CommonControl
 const T=TddESCat
 
-function worker_plan()
+function worker_plan(;single=false)
     (;key,image)=B.fixture(2,[3,6,1,2,5,4])
     h=A.CommonHistory()
     pairs=NamedTuple[]
-    for (i,part) in enumerate((:other,:edge))
+    for (i,part) in enumerate(single ? (:edge,:edge) : (:other,:edge))
         click=key(1,part)
         B.observe!(h,image(i-1),click,image(i))
         push!(pairs,(;command=click,before=vec(image(i-1)),after=vec(image(i))))
@@ -23,7 +23,7 @@ function worker_plan()
         options=NamedTuple[]
         obs=(;levels_completed=0,frames=[image(2)],available_actions=[6])
         p=C.attach!(options,C.Memory(),h,obs,B.scene(image(2)),"2",worker,Set{String}();
-                    binding_proof=N.binding_proof,binding_mode=:observed)
+                    binding_proof=N.binding_proof,binding_mode=single ? :repeated : :observed)
         @test p.status==:offered && p.purpose==:reach && p.command==key(1,:edge)
         @test p.binding_review.work.queries==1 && p.binding_review.accepted==1
         baseline=(;action=T.click_action(key(2,:center)[2:3]),reason="uncovered")
@@ -35,13 +35,17 @@ function worker_plan()
         @test control.step==1 && control.plan.answer.status==:yes
         @test !only(filter(x->hasproperty(x,:common_probe),arb.candidates)).control
         @test only(control.plan.shared_bindings).proof.method==:callback
+        claim=only(control.plan.shared_bindings)
+        @test length(claim.aliases)==(single ? 1 : 2)
+        @test get(claim,:evidence,nothing)==(single ? :repeated_coordinate : nothing)
         category=N.certificate()
         @test length(category.bindings)==1 && only(category.bindings).uses==1
         ticket=(;version=T.COMMON_ACTION_VERSION,category,control,before="2",reads=sort!(copy(control.sources)))
         decision=(;action,adjacent_effect=ticket,task_arbitration=arb)
         @test T.unpack_cognition(T.parse_json(T.JSON.json(T.pack_cognition(ticket))))==ticket
         if haskey(ENV,"TDDE_BINDING_CASE")
-            T.atomic_json(ENV["TDDE_BINDING_CASE"],(;decision,pairs,extent=size(image(2)),session=(;
+            path=ENV["TDDE_BINDING_CASE"]*(single ? ".single" : "")
+            T.atomic_json(path,(;decision,pairs,extent=size(image(2)),session=(;
                 native_action_category=N.contract(),common_action_version=T.COMMON_ACTION_VERSION)))
         end
     finally
@@ -72,6 +76,7 @@ function exercise()
         @test_throws ErrorException N.binding_proof([2,1],[1,2],[1,2])
         @test_throws ErrorException N.binding_proof([2,1],[3,2],[2,3])
         worker_plan()
+        worker_plan(;single=true)
     end
 end
 

@@ -49,7 +49,11 @@ class NativeBindings(unittest.TestCase):
 
     @unittest.skipUnless(os.getenv("TDDE_BINDING_CASE"), "requires live GAP and Rust test")
     def test_real_worker_certificate(self):
-        row = json.loads(Path(os.environ["TDDE_BINDING_CASE"]).read_bytes())
+        for suffix in ("", ".single"):
+            with self.subTest(case=suffix):
+                self.check_worker(json.loads(Path(os.environ["TDDE_BINDING_CASE"] + suffix).read_bytes()), suffix)
+
+    def check_worker(self, row, suffix):
         decision = row["decision"]
         ticket = decision["adjacent_effect"]
         self.assertEqual(verify_ticket(ticket, row["session"])["cap_bindings"], 1)
@@ -61,6 +65,19 @@ class NativeBindings(unittest.TestCase):
                    for i, p in enumerate(row["pairs"], 1)}
         event = dict(action=decision["action"], before_ref="2")
         verify_selection(decision, event, history=history)
+        claim = ticket["control"]["plan"]["shared_bindings"][0]
+        self.assertEqual(len(claim["aliases"]), 1 if suffix else 2)
+        self.assertEqual(claim.get("evidence"), "repeated_coordinate" if suffix else None)
+        for field, fake in (("evidence", None if suffix else "repeated_coordinate"),
+                            ("aliases", claim["aliases"] * 2), ("sources", ["1", "1"])):
+            changed = deepcopy(decision)
+            changed["adjacent_effect"]["control"]["plan"]["shared_bindings"][0][field] = fake
+            with self.subTest(field=field), self.assertRaises(ValueError):
+                verify_selection(changed, event, history=history)
+        if suffix:
+            command, before, _ = history["2"]
+            with self.assertRaises(ValueError):
+                verify_selection(decision, event, history=dict(history, **{"2": (command, before, before)}))
         for altered in ("method", "move", "source", "diagram", "downgrade"):
             changed = deepcopy(decision)
             candidate = changed["adjacent_effect"]
