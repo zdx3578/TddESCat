@@ -320,32 +320,61 @@ function forget_consumer!(index,id)
     return
 end
 
-# Equal, changed, or changed with a new input. Only tombstones need the
-# subset test, and the old and new evidence columns are already unique.
-function registration_delta(now,old,tombstone)
+# Preserve only references that disappeared during quarantine. They are
+# not active reads and must never create new dependency edges. Keeping this
+# difference prevents dropping an input and re-adding it after a restart.
+function prior_registration_inputs(previous)
+    seen=Set{String}(previous.reads)
+    union!(seen,previous.proofs,get(previous,:retired_inputs,()))
+end
+
+function retained_registration_inputs(entry,previous)
+    removed=prior_registration_inputs(previous)
+    setdiff!(removed,entry.reads,entry.proofs)
+    isempty(removed) ? entry : merge(entry,(retired_inputs=sort!(collect(removed)),))
+end
+
+# Equal, changed, or changed with a new input. A new reference occurring
+# only in incomplete alternatives (3) cannot serve as fresh evidence.
+function registration_delta(now,old,seen)
     now==old && return 0
-    tombstone && !issubset(now,old) && return 2
+    !isnothing(seen) && !issubset(now,seen) && return 2
     1
 end
 
 function registration_decision(index,id,entry,previous,paths)
+    closed=id in index.invalid
     if isnothing(NativeActionCategory.CHANNEL[])
         isnothing(LIVE_AUTHORITY[]) || error("Live registration lost the native owner")
-        previous==entry && return 0
+        if !isnothing(previous)
+            previous.origin==entry.origin && previous.watches==entry.watches &&
+                previous.reads==entry.reads && previous.proofs==entry.proofs && return 0
+        end
         if !isempty(paths)
             isdisjoint(entry.origin.required_reads,index.invalid) &&
                 any(path->isdisjoint(path,index.invalid),paths) || return -1
+        elseif !isdisjoint(entry.reads,index.invalid) || !isdisjoint(entry.proofs,index.invalid)
+            return 2
         end
-        stale=id in index.invalid && (isnothing(previous) ||
-            (issubset(entry.reads,previous.reads) && issubset(entry.proofs,previous.proofs)))
-        lost=isempty(paths) && (!isdisjoint(entry.reads,index.invalid) || !isdisjoint(entry.proofs,index.invalid))
-        return stale || lost ? 2 : 1
+        closed || return 1
+        isnothing(previous) && return 2
+        old=union(previous.reads,previous.proofs,get(previous,:retired_inputs,()))
+        live=isempty(paths) ? union(entry.reads,entry.proofs) :
+            union(entry.origin.required_reads,Iterators.flatten(p for p in paths if isdisjoint(p,index.invalid)))
+        return issubset(live,old) ? 2 : 1
     end
-    closed=id in index.invalid
-    row=isnothing(previous) ? (1,Int(closed),0,0,0,0) :
-        (2,Int(closed),Int(previous.origin==entry.origin),Int(previous.watches==entry.watches),
-            registration_delta(entry.reads,previous.reads,closed),
-            registration_delta(entry.proofs,previous.proofs,closed))
+    if isnothing(previous)
+        row=(1,Int(closed),0,0,0,0)
+    else
+        seen=closed ? prior_registration_inputs(previous) : nothing
+        reads=registration_delta(entry.reads,previous.reads,seen)
+        proofs=registration_delta(entry.proofs,previous.proofs,seen)
+        if reads==2 && !isempty(paths) && issubset(entry.origin.required_reads,seen) &&
+                !any(p->isdisjoint(p,index.invalid) && !issubset(p,seen),paths)
+            reads=3
+        end
+        row=(2,Int(closed),Int(previous.origin==entry.origin),Int(previous.watches==entry.watches),reads,proofs)
+    end
     if isempty(paths)
         missing=!isdisjoint(entry.reads,index.invalid) || !isdisjoint(entry.proofs,index.invalid)
         return first(native_registration((row...,Int(missing),0,0)))
@@ -372,6 +401,9 @@ function register_consumer!(index,id,origin;reads=String[],watches=(),proofs=Str
     all(w->w.kind in (:range,:interest),entry.watches) || error("Unknown knowledge watch")
     decision==-1 && throw(ArgumentError("No complete live proof for consumer"))
     isnothing(receipt_columns) || (entry=freeze_effect_reader(entry,receipt_columns))
+    if decision==2 && !isnothing(previous)
+        entry=retained_registration_inputs(entry,previous)
+    end
     detach_consumer!(index,id)
     post_reads!(index,id,entry.reads)
     isempty(paths) && !isempty(entry.proofs) && post_reads!(index,id,entry.proofs)

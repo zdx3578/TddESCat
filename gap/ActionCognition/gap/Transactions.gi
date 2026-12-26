@@ -230,14 +230,16 @@ ACRegistration := function(rows)
     # of direct reads and proof reads to the previous sets, a lost common
     # premise, presence of alternatives and an intact path witness.
     if not r[1] in [1,2] or not ForAll(r{[2,3,4,7,8,9]},x->x in [0,1]) or
-       not ForAll(r{[5,6]},x->x in [0..2]) or (r[1]=1 and Sum(r{[3..6]})>0) or
-       (r[2]=0 and Maximum(r{[5,6]})=2) or r[9]>r[8] then return [0,0,36]; fi;
+       not r[5] in [0..3] or not r[6] in [0..2] or (r[1]=1 and Sum(r{[3..6]})>0) or
+       (r[2]=0 and Maximum(r{[5,6]})>=2) or r[9]>r[8] or
+       (r[5]=3 and (r[8]=0 or r[6]=2)) then return [0,0,36]; fi;
     if r[1]=2 and r{[3..6]}=[1,1,0,0] then return [12,0,0]; fi;
     if r[8]=1 and (r[7]=1 or r[9]=0) then return [12,-1,0]; fi;
     # Only an actual new input (2) can reopen an invalidated owner.
     # A forgotten owner has no comparison basis. Neither changing the
     # audience nor deleting a failed premise supplies a new observation.
-    if r[7]=1 or (r[2]=1 and Maximum(r{[5,6]})<2) then return [12,2,0]; fi;
+    # A novel reference confined to a broken path (3) has no such power.
+    if r[7]=1 or (r[2]=1 and not 2 in r{[5,6]}) then return [12,2,0]; fi;
     return [12,1,0];
 end;
 
