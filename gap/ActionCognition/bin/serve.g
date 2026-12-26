@@ -275,6 +275,12 @@ ACRequest := function(stream,op,n,state)
             parameters:=ACRead(stream,2);
             a:=ACRead(stream,11*n);
             return ACTransferResolve(List([1..n],i->a{[11*i-10..11*i]}),parameters);
+        elif m=8 then
+            parameters:=ACRead(stream,4);
+            width:=4;
+            if parameters[1]=2 then width:=6; fi;
+            a:=ACRead(stream,width*n);
+            return ACTransferSequence(List([1..n],i->a{[width*(i-1)+1..width*i]}),parameters);
         fi;
     elif op=41 then
         parameters:=ACRead(stream,2); m:=parameters[1];

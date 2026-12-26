@@ -62,9 +62,10 @@ mutable struct Ledger
     origins::Dict{NTuple{3,Bool},Symbol}
     motion::Dict{NTuple{10,Int},Symbol}
     policies::Dict{Vector{NTuple{11,Int}},String}
+    entries::Dict{Vector{NTuple{13,Int}},Vector{Int}}
 end
-Ledger()=Ledger(NamedTuple[],NamedTuple[],Dict(),Dict(),Dict(),NamedTuple[],NamedTuple[],
-    Dict(),Dict(),Dict(),Dict(),Dict(),Dict(),Dict(),Dict(),Dict())
+# Each field owns a fresh, typed collection for this prefix.
+Ledger()=Ledger(ntuple(i->fieldtype(Ledger,i)(),Val(fieldcount(Ledger)))...)
 
 mutable struct Worker
     kernel::AdjacentEffects.ActionKernel

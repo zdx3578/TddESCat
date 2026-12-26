@@ -1,3 +1,89 @@
+# Keep the original identifiers on this side of the wire. An alias can
+# share a science vote, but cannot take the authorization of its source.
+function native_experiment_entry(available,independent,context,early,record)
+    (;history_starts,visual_continuations,committed_control,spatial_start_version,settings)=context
+    spatial_start_version in 0:4 || error("Unknown spatial experiment start contract")
+    sets=(independent,history_starts,settings.history,settings.branches,visual_continuations)
+    questions=String[]
+    index=Dict{String,Int}()
+    commands=Dict{PublicActionKey,Int}()
+    science=Dict{Any,Int}()
+    retries=Dict{Any,Int}()
+    rows=NTuple{13,Int}[ntuple(_->0,13)]
+    function flags(question)
+        id=get!(index,question) do
+            push!(questions,question)
+            length(questions)
+        end
+        (id,ntuple(j->Int(question in sets[j]),5)...)
+    end
+    function append_offer(p)
+        Base.@nospecialize p
+        probe=get(p,:permutation_probe,nothing)
+        purpose=isnothing(probe) ? nothing : probe.purpose
+        step=purpose=="test_composition" ? 1 : purpose=="seek_uncovered_site" ? 2 : 0
+        domain=if hasproperty(p,:scientific_question)
+            key=(p.scientific_question,p.comparison_scope,offer_merit(p))
+            get!(science,key,length(science)+1)
+        else
+            0
+        end
+        command=get!(commands,action_key(p.action),length(commands)+1)
+        contact=get(p,:contact_retry,nothing)
+        retry=isnothing(contact) ? 0 : get!(retries,contact.before,length(retries)+1)
+        repeat=0
+        control=if p.source==:repeat_confirmation
+            subject=something(get(p,:subject,nothing),())
+            if length(subject)>=3 && subject[2]==:reproduce_response && subject[3]==:sequential
+                repeat=get!(retries,subject[1],length(retries)+1)
+            end
+            1
+        elseif !get(p,:control,false)
+            0
+        elseif p.source!=:base
+            2
+        elseif get(p,:conditional_control,false) || hasproperty(p,:receipt_goal)
+            3
+        else
+            4
+        end
+        spatial=!isnothing(get(p,:subject,nothing)) && spatial_start_candidate(p)
+        push!(rows,(flags(p.question)...,step,domain,Int(spatial),command,retry,repeat,control))
+    end
+    for p in available
+        append_offer(p)
+    end
+    for subset in sets, question in subset
+        haskey(index,question) || push!(rows,(flags(question)...,0,0,0,0,0,0,0))
+    end
+    n=length(questions)
+    rows[1]=(0,Int(early),Int(committed_control),spatial_start_version,n,0,0,0,0,0,0,0,0)
+    w=NativeActionCategory.CHANNEL[]
+    answer=lock(w.kernel.guard) do
+        process_running(w.kernel.process) || error("Missing native experiment worker")
+        get!(w.ledger.entries,rows) do
+            result=authority_request(27,rows).reply
+            length(result)==n+2 && result[1]==27 && result[2]==n &&
+                all(k->0<=k<=30 && k%4!=3,@view(result[3:end])) || error("Invalid native experiment domain")
+            result
+        end
+    end
+    round_ready=record ? copy(independent) : independent
+    seeds=record ? Set{String}() : nothing
+    propagated=record ? Set{String}() : nothing
+    priority=Set{String}()
+    spatial_starts=Set{String}()
+    for (i,q) in enumerate(questions)
+        mask=answer[i+2]
+        record && mask%4==1 && push!(seeds,q)
+        record && mask%4==2 && push!(propagated,q)
+        (mask%4!=0 || mask>=16) && push!(round_ready,q)
+        (mask & 4)!=0 && push!(priority,q)
+        (mask & 8)!=0 && push!(spatial_starts,q)
+    end
+    return (;round_ready,seeds,propagated,priority,spatial_starts)
+end
+
 # Decide qualification, question propagation, reopening and ranking on the
 # same frozen prefix. A disabled prior never deletes the underlying offer.
 function decide_experiment_round(available,independent,context;early=true,prefer=true,record=false,
@@ -8,41 +94,46 @@ function decide_experiment_round(available,independent,context;early=true,prefer
     compatible_service_votes=settings.compatible
     branch_continuations=settings.branches
     history_continuations=settings.history
-    round_ready=record ? copy(independent) : independent
-    if early && !committed_control && isempty(history_continuations) && isempty(branch_continuations)
-        union!(round_ready,(p.question for p in available if hasproperty(p,:permutation_probe) &&
-            p.permutation_probe.purpose in ("test_composition","seek_uncovered_site")))
-    end
-    union!(round_ready,history_starts)
-    seeds=record ? copy(round_ready) : nothing
-    vote_domain(p)=(p.scientific_question,p.comparison_scope,offer_merit(p))
-    active_science=Set(vote_domain(p) for p in available if hasproperty(p,:scientific_question) && p.question in round_ready)
-    union!(round_ready,(p.question for p in available if hasproperty(p,:scientific_question) && vote_domain(p) in active_science))
-    propagated=record ? setdiff(round_ready,seeds) : nothing
-    priority=isempty(history_continuations) ? history_starts : history_continuations
-    spatial_start_version in (0,1,2,3,4) || error("Unknown spatial experiment start contract")
-    spatial_starts=Set{String}()
-    if spatial_start_version>=1 && isempty(priority) && isempty(branch_continuations)
-        union!(spatial_starts,(p.question for p in available if spatial_start_candidate(p)))
-    end
-    visual_service=isempty(visual_continuations) ? spatial_starts : visual_continuations
-    if isempty(priority) && !isempty(visual_service) && issubset(branch_continuations,visual_continuations)
-        commands=Set(action_key(p.action) for p in available if p.question in visual_service)
-        retries=Set(p.contact_retry.before for p in available if p.question in visual_service && hasproperty(p,:contact_retry))
-        function explicit_control(p)
-            if p.source==:repeat_confirmation
-                return !(spatial_start_version>=2 && p.subject[1] in retries &&
-                    p.subject[2]==:reproduce_response && p.subject[3]==:sequential)
-            end
-            return p.control && (p.source!=:base ||
-                get(p,:conditional_control,false) || hasproperty(p,:receipt_goal))
+    if goal_authority_active()
+        (;round_ready,seeds,propagated,priority,spatial_starts)=
+            native_experiment_entry(available,independent,context,early,record)
+    else
+        round_ready=record ? copy(independent) : independent
+        if early && !committed_control && isempty(history_continuations) && isempty(branch_continuations)
+            union!(round_ready,(p.question for p in available if hasproperty(p,:permutation_probe) &&
+                p.permutation_probe.purpose in ("test_composition","seek_uncovered_site")))
         end
-        conflicting=any(p->p.question in round_ready && action_key(p.action) ∉ commands && explicit_control(p),available)
-        if !conflicting
-            priority=visual_service
-            union!(round_ready,priority)
-        else
-            empty!(spatial_starts)
+        union!(round_ready,history_starts)
+        seeds=record ? copy(round_ready) : nothing
+        vote_domain(p)=(p.scientific_question,p.comparison_scope,offer_merit(p))
+        active_science=Set(vote_domain(p) for p in available if hasproperty(p,:scientific_question) && p.question in round_ready)
+        union!(round_ready,(p.question for p in available if hasproperty(p,:scientific_question) && vote_domain(p) in active_science))
+        propagated=record ? setdiff(round_ready,seeds) : nothing
+        priority=isempty(history_continuations) ? history_starts : history_continuations
+        spatial_start_version in (0,1,2,3,4) || error("Unknown spatial experiment start contract")
+        spatial_starts=Set{String}()
+        if spatial_start_version>=1 && isempty(priority) && isempty(branch_continuations)
+            union!(spatial_starts,(p.question for p in available if spatial_start_candidate(p)))
+        end
+        visual_service=isempty(visual_continuations) ? spatial_starts : visual_continuations
+        if isempty(priority) && !isempty(visual_service) && issubset(branch_continuations,visual_continuations)
+            commands=Set(action_key(p.action) for p in available if p.question in visual_service)
+            retries=Set(p.contact_retry.before for p in available if p.question in visual_service && hasproperty(p,:contact_retry))
+            function explicit_control(p)
+                if p.source==:repeat_confirmation
+                    return !(spatial_start_version>=2 && p.subject[1] in retries &&
+                        p.subject[2]==:reproduce_response && p.subject[3]==:sequential)
+                end
+                return p.control && (p.source!=:base ||
+                    get(p,:conditional_control,false) || hasproperty(p,:receipt_goal))
+            end
+            conflicting=any(p->p.question in round_ready && action_key(p.action) ∉ commands && explicit_control(p),available)
+            if !conflicting
+                priority=visual_service
+                union!(round_ready,priority)
+            else
+                empty!(spatial_starts)
+            end
         end
     end
     audit_prefix=(;compatible=compatible_service_votes,comparison=action_comparison,priority,

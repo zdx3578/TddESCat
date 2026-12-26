@@ -157,13 +157,40 @@ class TransferKernel(unittest.TestCase):
         visible.append([2, 1, *c, -1, -1, 0, 0, 0])
         self.assertEqual(self.ask(7, visible, [0, 0]), [6, 7, 3])
 
+    def test_constant_translation_requires_the_complete_directed_group(self):
+        first = [[2, 3, 1, 0], [2, 6, 1, 0]]
+        following = [[3, 3, 1, 0], [3, 6, 1, 0]]
+        self.assertEqual(self.ask(8, first, [1, 0, 0, 0]), [0, 2, 1, 2])
+        self.assertEqual(self.ask(8, first+following, [1, 2, 0, 0]), [1, 1, 0, 2, 1, 2])
+        self.assertEqual(self.ask(8, first, [1, 2, 0, 0]), [1, 0, 0])
+        for changed in (following[:1], [following[0], [3, 8, 1, 0]]):
+            self.assertEqual(self.ask(8, first+changed, [1, 2, 0, 0])[:3], [1, 0, 0])
+        self.assertEqual(self.ask(8, first+following+[[5, 5, 0, 1]], [1, 2, 0, 0]), [1, 0, 0])
+
+    def test_continuation_or_its_independent_veto(self):
+        body = [[2, 3, 1, 1, 5, 2], [2, 6, 1, 4, 5, 2]]
+        def outcome(prior, local=(), query=body):
+            history = [[domain, x, y, 0, 0, 0] for domain, rows in enumerate((prior, local)) for x, y in rows]
+            return self.ask(8, history+query, [2, 2, 2, 5])
+        for dx, dy in ((-1, 0), (1, 0), (4, 4), (0, 2)):
+            move = [(dx, dy)]
+            self.assertEqual(outcome(move*2), [1, 6, 2, 0, 0, 2+dx, 3+dy, 2, 5, 2+dx, 6+dy, 2, 5])
+            self.assertEqual(outcome(move, move), [10, 6, 2, 0, 0])
+            self.assertEqual(outcome(move, [(0, 0), *move, (-dx, -dy)]), [9, 6, 2, 0, 2, 1, 3])
+            self.assertEqual(outcome(move*2+[(0, 0)]), [3, 6, 2, 3, 0])
+            self.assertEqual(outcome(move, query=[body[0], [2, 6, 1, 4, 5, -1]]), [8, 6, 2, 0, 0])
+            self.assertEqual(outcome(move, query=[body[0], [2, 6, 1, 5, 5, 2]])[0], 6)
+        self.assertEqual(outcome([]), [2, 6, 2, 0, 0])
+        self.assertEqual(outcome([(0, 0)]), [4, 6, 2, 0, 0])
+
     def test_reject_malformed_evidence(self):
         settings = tomllib.loads(self.path.read_text())
         argv = [settings["executable"], "-l", ";".join(settings["package_roots"]), "-b", "-q", "-r",
                 "-A", "--quitonbreak", "--alwaystrace", str(ROOT / "gap/ActionCognition/bin/serve.g")]
         for question in ("1\n0 0 1 1 3", "2\n0 0 1 0 1 0 3 2 3 2 1 2\n0 0 0 15 2 0 0 0 15 1\n1 1 1 1 3 2 2 2 2",
                          "4\n2 3 1 1 1 5", "5\n1 3 2 0\n0 1 0 1 0 2 2",
-                         "6\n0 0 0 0\n1 0 1 0", "7\n0 0\n1 1 66 1 2 0 -1 -1 0 0 0"):
+                         "6\n0 0 0 0\n1 0 1 0", "7\n0 0\n1 1 66 1 2 0 -1 -1 0 0 0",
+                         "8\n1 2 0 0\n1 2 3 4", "8\n2 1 2 2\n1 2 3 4 2 5"):
             result = subprocess.run(argv, input=f"22 9 0 0 0\n22 9 1 40 1\n{question}\n22 9 2 0 0\n",
                                     text=True, capture_output=True, timeout=60)
             self.assertNotEqual(result.returncode, 0)
