@@ -1287,6 +1287,11 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
         purpose = get(option,:effect_experiment,get(option,:changed_context,nothing))
         subject = (option.reason,action_key(option.action),binding,get(something(purpose,(;)),:comparison,nothing),
             get(something(purpose,(;)),:producers,nothing),get(something(purpose,(;)),:context,nothing))
+        if option.reason=="distinguish_changed_object_context"
+            # A context digest alone cannot establish which earlier public
+            # intervention, appearance and count this comparison depends on.
+            subject=(subject...,option.changed_context)
+        end
         scientific=isnothing(science_scope) || option.reason!="extend_observed_object_effect" || !isnothing(option.goal) ? nothing :
             bound_effect_question(purpose,get(option,:tests,()))
         add(:intervention,option.action,option.reason,subject;control=!isnothing(option.goal),scientific)

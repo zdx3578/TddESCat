@@ -1261,7 +1261,11 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
             union!(plan_reads,evidence.weight_events)
         end
         for p in arbitration.candidates
-            p.source==:relation && p.action==item.action && p.question in arbitration.served || continue
+            p.action==item.action && p.question in arbitration.served || continue
+            if p.source==:intervention && p.reason=="distinguish_changed_object_context"
+                union!(plan_reads,last(p.subject).reads)
+            end
+            p.source==:relation || continue
             if p.reason in ("distinguish_changed_context","test_context_suffix","test_context_transfer","test_conditional_history")
                 union!(plan_reads,last(p.subject).reads)
             elseif p.reason=="prepare_history_response"

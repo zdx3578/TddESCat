@@ -5043,7 +5043,13 @@ def checked_changed_context_response(contract, row, event, prior, response, chec
     query = contract["public_query"]
     obligation = contract["subject"][-1]
     fields = ("prior","previous_context","context","appearance","prior_confirmed_tests")
-    if (contract["source"] != "relation" or contract["reason"] != "distinguish_changed_context"
+    subject = contract["subject"]
+    relation_query = contract["source"] == "relation" and contract["reason"] == "distinguish_changed_context"
+    object_query = (contract["source"] == "intervention" and contract["reason"] == "distinguish_changed_object_context"
+                    and len(subject) == 7 and subject[0] == contract["reason"]
+                    and subject[1] == [event["action"].get(k, -1) for k in ("id", "x", "y")]
+                    and subject[3:5] == [None, None] and subject[5] == query["context"])
+    if (not (relation_query or object_query) or not isinstance(obligation, dict)
             or row.get("public_query") != query or query["window"] != "ordered_receipt"
             or any(query[k] != obligation[k] for k in fields)):
         raise ValueError("Changed-context observation lost its frozen comparison")

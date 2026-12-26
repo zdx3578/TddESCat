@@ -45,13 +45,15 @@ function public_relation_question(proposal)
     if proposal.source==:base && reason=="uncovered"
         return (;kind=:visited_public_binding,window=:final,proposal.action)
     end
-    proposal.source==:relation || return nothing
-    if reason in ("probe_observed_advancement","continue_outcome_relation")
-        return (;kind=:advancement,window=:final,expected=true)
-    elseif reason=="distinguish_changed_context"
+    if (proposal.source==:relation && reason=="distinguish_changed_context") ||
+            (proposal.source==:intervention && reason=="distinguish_changed_object_context")
         obligation=last(proposal.subject)
         return (;kind=:changed_context_response,window=:ordered_receipt,obligation.prior,obligation.previous_context,
             obligation.context,obligation.appearance,obligation.prior_confirmed_tests)
+    end
+    proposal.source==:relation || return nothing
+    if reason in ("probe_observed_advancement","continue_outcome_relation")
+        return (;kind=:advancement,window=:final,expected=true)
     elseif reason in ("establish_preparation","complete_preparation","reverse_preparation","complete_reversed_preparation")
         plan=last(proposal.subject)
         hasproperty(plan,:trial) || return nothing
