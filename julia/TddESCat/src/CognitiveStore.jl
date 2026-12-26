@@ -1051,12 +1051,16 @@ function write_cognitive_chunks(store,bytes,single;metrics=nothing)
     raw_chunks = Int[]
     large=length(bytes)>=131_072
     min_bytes,max_bytes,mask=large ? (131_072,1_048_576,0x3ffff) : (16_384,262_144,0xffff)
-    for i in eachindex(bytes)
-        byte = bytes[i]
-        single || (rolling = (rolling << 1) + COGNITIVE_GEAR[Int(byte)+1])
+    # Packed pages already supply their one exact boundary. No rolling
+    # hash, per-byte scan or temporary slice is needed for that case.
+    whole_digest=nothing
+    indices=single && !isempty(bytes) ? (lastindex(bytes):lastindex(bytes)) : eachindex(bytes)
+    for i in indices
+        single || (rolling = (rolling << 1) + COGNITIVE_GEAR[Int(bytes[i])+1])
         count = i-first+1
         if i==lastindex(bytes) || !single && (count>=max_bytes || (count>=min_bytes && iszero(rolling & mask)))
-            source = Vector{UInt8}(@view bytes[first:i])
+            source = count==length(bytes) && bytes isa Vector{UInt8} ? bytes :
+                Vector{UInt8}(@view bytes[first:i])
             # The raw receipt remains independently addressable. This choice
             # controls the physical representation read by cognitive recovery.
             encoded = () -> cognitive_duration(metrics,"codec_ns") do
@@ -1066,21 +1070,30 @@ function write_cognitive_chunks(store,bytes,single;metrics=nothing)
             decision = if isnothing(COMPRESSION_RUN[])
                 (;value=encoded(),alternate=true)
             else
-                digest = content_hash(source)
+                digest = if source===bytes
+                    whole_digest=cognitive_duration(()->content_hash(source),metrics,"raw_hash_ns")
+                else
+                    content_hash(source)
+                end
                 ledger=COMPRESSION_RUN[]
                 # Same run, codec, compression level and sealed byte string.
                 # The physical winner is reconsidered on every use: material
                 # already on disk and the metadata cost may have changed.
                 key=(store.public_dir,digest,length(source),1)
                 prior=lock(() -> get(ledger.certified_zlib,key,nothing),ledger.lock)
-                built = @timed if !isnothing(prior) && isfile(blob_path(store,prior))
+                hit=!isnothing(prior) && isfile(blob_path(store,prior))
+                built = @timed if hit
                     count_work!("chunk_encodes_skipped")
                     cognitive_duration(()->read_blob(store,prior),metrics,"codec_ns")
                 else
                     encoded()
                 end
                 raw_live = isfile(store_path(store,"blobs",digest))
-                coded_live = isfile(store_path(store,"blobs",content_hash(built.value)))
+                # read_blob verified the compressed bytes on this use.
+                # Recheck physical presence even when the bytes were reused.
+                hit && count_work!("checkpoint_codec_hash_reuses")
+                coded_id=hit ? prior : content_hash(built.value)
+                coded_live = isfile(store_path(store,"blobs",coded_id))
                 before = isempty(raw_chunks) ? (;codec="zlib-gear-v1") : (;codec="gear-v2",raw_chunks)
                 after = (;codec="gear-v2",raw_chunks=[raw_chunks;length(chunks)+1])
                 metadata = ncodeunits(JSON.json(after))-ncodeunits(JSON.json(before))
@@ -1109,8 +1122,9 @@ function write_cognitive_chunks(store,bytes,single;metrics=nothing)
             rolling = zero(UInt64)
         end
     end
-    owner = (;codec="zlib-gear-v1",chunks,bytes=length(bytes),
-        sha256=cognitive_duration(()->content_hash(bytes),metrics,"raw_hash_ns"))
+    isnothing(whole_digest) || count_work!("checkpoint_source_hash_reuses")
+    digest=isnothing(whole_digest) ? cognitive_duration(()->content_hash(bytes),metrics,"raw_hash_ns") : whole_digest
+    owner = (;codec="zlib-gear-v1",chunks,bytes=length(bytes),sha256=digest)
     return isempty(raw_chunks) ? owner : merge(owner,(;codec="gear-v2",raw_chunks))
 end
 
