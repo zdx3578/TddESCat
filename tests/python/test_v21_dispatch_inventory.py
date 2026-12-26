@@ -4,7 +4,7 @@ import os
 from pathlib import Path
 import unittest
 
-from scripts.v21_dispatch_inventory import DispatchLedger, checked_inventory
+from scripts.v21_dispatch_inventory import DispatchLedger, check_early, checked_inventory
 from scripts.v21_scoped_claims import digest, receipt_root
 
 
@@ -72,6 +72,39 @@ class DispatchInventory(unittest.TestCase):
             with self.assertRaises(ValueError):
                 ledger.observe(*args, isolated=False)
             self.assertEqual(ledger.rows, [])
+
+    def test_preparation_supplier_and_removed_question_are_independently_bound(self):
+        head = dict(id=6, x=8, y=9)
+        goal = dict(target=["target", []], action=dict(id=1), omission=dict(writer="a", consumer="b"))
+        for source in ("relation", "frontier", "endpoint"):
+            for branched in (False, True):
+                path = dict(source=["before", []], question=deepcopy(goal), steps=[dict(action=head)])
+                identity = ["observed_frontier_preparation", path["source"], [6, 8, 9],
+                            [goal["target"], [1, -1, -1], ["a", "b"]]]
+                if branched:
+                    del path["steps"]
+                    path.update(policy_sha256="branch", action=head)
+                    path["question"].update(omission=None, residual=dict(scope="scope"))
+                    identity[3][-1] = None
+                    identity.append("scope")
+                owner = dict(source=source, question=digest([source, identity]), action=head,
+                             frontier_preparation=path)
+                question = digest(["frontier", identity])
+                row = dict(source="frontier", question=question, action=head,
+                           reason="duplicate_preparation", evidence=question)
+                check_early(dict(candidates=[owner]), [row, row])
+                for bad in (dict(row, action=dict(head, y=10)), dict(row, evidence="foreign"),
+                            dict(row, question="f" * 64, evidence="f" * 64)):
+                    with self.assertRaises(ValueError):
+                        check_early(dict(candidates=[owner]), [bad])
+                changed = dict(path, question=dict(path["question"], target=["another", []]))
+                for bad in (dict(owner, source="program"), dict(owner, question="x"*64),
+                            dict(owner, action=dict(id=1)), dict(owner, frontier_preparation=changed),
+                            dict(owner, frontier_preparation={})):
+                    with self.assertRaises(ValueError):
+                        check_early(dict(candidates=[bad]), [row])
+                with self.assertRaises(ValueError):
+                    check_early(dict(candidates=[]), [row])
 
     def test_rebuild_native_inventories(self):
         if "TDDE_DISPATCH_INVENTORY" not in os.environ:

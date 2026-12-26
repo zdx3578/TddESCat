@@ -53,6 +53,17 @@ end
     service=TC.ServiceRound()
     select()=TC.task_arbitration(item,nothing,nothing,nothing,nothing;
         program=false,continuing_contact=false,conditional=false,object_probes=false,frontier,service)
+    # A relation may already supply the path before frontier expansion.
+    shared=TC.task_arbitration(item,nothing,nothing,plan,nothing;
+        program=false,continuing_contact=false,conditional=false,object_probes=false,
+        frontier,service=TC.ServiceRound())
+    duplicate=only(p for p in shared.precluded if p.reason==:duplicate_preparation)
+    owner=only(p for p in shared.candidates if hasproperty(p,:frontier_preparation) &&
+        p.frontier_preparation==plan.preparation)
+    identity=TC.frontier_preparation_identity(plan.preparation)
+    @test owner.source==:relation && owner.question==TC.service_question_key(:relation,identity)
+    @test duplicate.question==duplicate.evidence==TC.service_question_key(:frontier,identity)
+    @test duplicate.action==owner.action && duplicate.question!=owner.question
     initial_pick=select()
     initial_pick.choice.source==:base || push!(service.receipts,"previous-service")
     picked=select()
