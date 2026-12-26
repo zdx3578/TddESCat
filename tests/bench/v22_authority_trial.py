@@ -80,7 +80,10 @@ def main(out):
             plans.append(dict(config=str(config), game=GAME_ID, mode=mode, public=str(public)))
         path = out/"plans.json"
         path.write_text(json.dumps(plans))
-        command = julia_command(ROOT, runtime, "-O0", str(ROOT/"tests/julia/v22_authority.jl"), str(path))
+        # Other native suites can own the shared depot's precompilation
+        # lock. This independent HTTP check never writes a new cache.
+        command = julia_command(ROOT, runtime, "-O0", "--compiled-modules=existing",
+                                str(ROOT/"tests/julia/v22_authority.jl"), str(path))
         with (out/"julia.log").open("xb") as log:
             result = subprocess.run(command, stdout=log, stderr=log, env=julia_environment(runtime), cwd=ROOT)
         counts = {}

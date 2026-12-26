@@ -202,7 +202,11 @@ end
 # This is the last effect-free edge. The full prediction and decision are
 # already sealed. The command is not durable yet and no HTTP call has run.
 function permit_prepared!(rec,command)
-    isnothing(LIVE_AUTHORITY[]) && return
+    if isnothing(LIVE_AUTHORITY[])
+        !isnothing(NativeActionCategory.CHANNEL[]) && command["kind"]=="action" &&
+            error("An unbound native session cannot issue actions")
+        return
+    end
     LIVE_AUTHORITY[]===rec && is_action_command(command) && !rec.frozen ||
         error("Unowned native dispatch")
     permit=NATIVE_PERMISSION[]

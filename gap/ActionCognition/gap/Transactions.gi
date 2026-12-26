@@ -1,7 +1,7 @@
 # One state per native session. Values identifying events, payloads and
 # qualifications are lossless positive integers on the wire; 0 is absent.
 # No command can become eligible due to a lost acknowledgement or restart.
-BindGlobal("ACTransactionWidths",[11,14,7,8,11,10]);
+BindGlobal("ACTransactionWidths",[11,14,7,8,11,10,7,4]);
 
 ACCommandShape := function(cmd)
     if cmd[1]=6 then return Minimum(cmd{[2,3]})>=0 and Maximum(cmd{[2,3]})<64; fi;
@@ -37,7 +37,7 @@ ACConsumeCommand := function(t,r)
         t.phase:=5;
         return true;
     elif r[9]=2 then
-        if r{[4..8]}<>[0,0,-1,-1,-1] or r{[10,11]}<>[0,0] then return false; fi;
+        if t.slot=1 or r{[4..8]}<>[0,0,-1,-1,-1] or r{[10,11]}<>[0,0] then return false; fi;
     elif r[9]<>1 then return false;
     elif a=8 then
         if t.slot<>1 or r{[4..8]}<>[0,0,8,-1,-1] or r{[10,11]}<>[0,0] then return false; fi;
@@ -54,10 +54,73 @@ ACConsumeCommand := function(t,r)
     return true;
 end;
 
+# One row per active source in original order, followed by the optional
+# adjacent promotion. The caller supplies witnesses, never a replacement.
+# Columns: kind, source, claimed sites, missing sites, tombstone, base, used.
+ACRemainingSuppliers := function(rows)
+    local i,r,answer,removed;
+    answer:=[7,0];
+    removed:=0;
+    if Length(Set(List(rows,r->r[2])))<>Length(rows) then return [0,0,15]; fi;
+    for i in [1..Length(rows)] do
+        r:=rows[i];
+        if not r[1] in [1,2] or r[2]<=0 or r[3]>4096 or r[3]<r[4] or r[4]<0 or
+           r[5]<>0 or not r[6] in [0,1] or not r[7] in [0,1] or
+           r{[6,7]}<>rows[1]{[6,7]} then return [0,i,16]; fi;
+        if r[1]=2 then
+            if i<>Length(rows) or r[3]=0 or r{[6,7]}<>[1,0] then return [0,i,17]; fi;
+            if r[4]>0 then answer[2]:=1; fi;
+        elif r[4]=0 then
+            Add(answer,i);
+        fi;
+        if r[4]>0 then removed:=removed+1; fi;
+    od;
+    if removed=0 then return [0,0,18]; fi;
+    return answer;
+end;
+
+# Negative ordinals introduce a group (supplier, primary, changed).
+# Positive ordinals carry (site, predicted colour, observed colour).
+# The last frame is common to all claims. A boundary is unknown in all
+# groups. An unaffected member cannot compensate for a missed member.
+ACObservedGroups := function(rows)
+    local g,r,seen,sites,colour,known,primary,changed,selected,answer,hit,headers;
+    g:=0; known:=fail; selected:=false; primary:=rows[1][3]; changed:=rows[1][4];
+    if primary<0 or not changed in [0,1] or (primary=0 and changed=1) then return [0,0,19]; fi;
+    answer:=[8]; sites:=[]; seen:=[]; headers:=[];
+    for r in rows do
+        if r[1]<0 then
+            if r[1]<>-g-1 or r[2]<=0 or r[3]<>primary or r[4]<>changed or
+               (g>0 and IsEmpty(seen)) then return [0,g,20]; fi;
+            Add(headers,r[2]);
+            g:=g+1; seen:=[];
+            hit:=ACDecisionBit(r[2]=primary);
+            if hit=1 then selected:=true; fi;
+            Append(answer,[1,hit,hit*changed]);
+        else
+            if g=0 or r[1]<>g or r[2]<0 or r[2]>=4096 or r[3]<0 or r[3]>255 or
+               r[4]<-1 or r[4]>255 or IsBound(seen[r[2]+1]) then return [0,g,21]; fi;
+            if known=fail then known:=r[4]>=0;
+            elif known<>(r[4]>=0) then return [0,g,22]; fi;
+            colour:=r{[3,4]};
+            if IsBound(sites[r[2]+1]) and sites[r[2]+1]<>colour then return [0,g,23]; fi;
+            sites[r[2]+1]:=colour;
+            seen[r[2]+1]:=true;
+            if not known then answer[3*g-1]:=-1;
+            elif r[3]<>r[4] then answer[3*g-1]:=0; fi;
+        fi;
+    od;
+    if IsEmpty(seen) or Length(Set(headers))<>g or (primary>0 and not selected) then return [0,g,24]; fi;
+    return answer;
+end;
+
 ACTransaction := function(state,mode,rows)
     local t,r,k,i,bad,choice,rights,record;
     if IsEmpty(rows) or not mode in [1..Length(ACTransactionWidths)] or
        not ForAll(rows,x->Length(x)=ACTransactionWidths[mode]) then Error("bad transaction frame"); fi;
+    # Read-only decisions can also be exercised in a pure kernel fixture.
+    if mode=7 then return ACRemainingSuppliers(rows); fi;
+    if mode=8 then return ACObservedGroups(rows); fi;
     # Restart is only legal once in a fresh worker. The transport has
     # already validated all raw receipts against the public environment.
     if mode=1 then
