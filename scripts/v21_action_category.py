@@ -202,8 +202,13 @@ def verify_ticket(ticket, session, *, isolated=False):
         check_plan_diagrams(ticket, native)
     if version >= 48 and "forecast" in ticket:
         from scripts.v21_transport_audit import contract
-        require(session.get("transport_library") == contract() and "transport" in ticket,
-                "unsealed transport protocol")
+        if type(session.get("transport_library")) is dict and session["transport_library"].get("version") == 2:
+            from tests.bench.v22_transfer_audit import verify_contract
+            verify_contract(session, ticket)
+        else:
+            require(session.get("transport_library") == contract() and "transport" in ticket
+                    and (ticket["transport"] is None or ticket["transport"]["version"] == 1),
+                    "unsealed transport protocol")
         if ticket["transport"] is not None:
             require(ticket["transport"]["library"] == session["transport_library"]["library"],
                     "changed transfer program")

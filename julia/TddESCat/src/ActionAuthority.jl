@@ -65,6 +65,8 @@ end
 function authority_right(c)
     if c.reason===:member_methods
         return (1,1,authority_id(c.previous),authority_id(c.current),0,0,0)
+    elseif c.reason===:transfer_sources
+        return (4,1,authority_id(c.previous),authority_id(c.current),0,0,0)
     elseif c.reason===:grant
         return (2,authority_id(c.scope),authority_id(c.previous),authority_id(c.current),0,0,0)
     elseif c.reason===:response_sources
@@ -195,6 +197,8 @@ function review_ticket(rec,entry,state,ticket)
             prior_count=proof.stamp.trials,current_count=length(state.knowledge.trials),
             excluded=intersect(proof.scope.roots,index.invalid)))
     end
+    transfer=V22Transfer.revision(state.knowledge,entry,record;include_valid=true)
+    isnothing(transfer) || push!(rights,transfer)
     authority_review(rec,ticket.before,entry.event["response_blob"],ticket.decision_sha256,
         action_key(ticket.item.action),gate.command,gate.remaining,rights)
 end

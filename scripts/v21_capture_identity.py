@@ -56,7 +56,8 @@ def verifier_identity():
                     "v22_fresh_readers.py", "v22_sdk_branches.py", "v22_cap_extensions.py", "v22_reader_receipts.py",
                     "v21_question_readings.py", "v14_public_diagnosis_audit.py", "v18_scalar_work.py",
                     "v22_scope_trials.py", "v22_agenda.py", "v22_authority.py", "v22_ranking.py",
-                    "v22_methods.py", "v22_method_trials.py", "v22_publish_gain.py", "v22_transfer_seal.py")})
+                    "v22_methods.py", "v22_method_trials.py", "v22_publish_gain.py", "v22_transfer_seal.py",
+                    "v22_transfer_target.py", "v21_transport_audit.py", "v21_viewport_audit.py")})
 
 
 def action_category_identity(path=None, *, probe=False):

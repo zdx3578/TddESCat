@@ -238,3 +238,194 @@ def verify_frozen(directory, seal, games, targets, read=None):
                         else packet(game, games, study["records"], arm)[0])
             require(digest(actual) == digest(expected), "target packet differs from verified source")
     return review
+
+
+def verify_contract(session, ticket):
+    """Keep the legacy checker closed to unsigned changes of the transfer purpose."""
+    library = session["transport_library"]
+    proof = ticket["transport"]
+    require(type(library) is dict and set(library) == {"version", "library", "arm", "target"}
+            and library["version"] == 2 and session["common_action_version"] == 56
+            and not session.get("frozen") and "transfer" in session["native_action_category"]["operations"]
+            and library["arm"] in ("cold", "sealed")
+            and all(isinstance(library[k], str) and len(library[k]) == 64
+                    and all(x in "0123456789abcdef" for x in library[k]) for k in ("library", "target"))
+            and proof and proof["version"] == 2 and proof["arm"] == library["arm"]
+            and proof["library"] == library["library"], "unsigned prior or arm")
+
+
+def verify_assignment(ticket, command, original, final, before, width):
+    proof = ticket["transport"]
+    require(proof["version"] == 2 and proof["before"] == ticket["before"]
+            and tuple(proof["command"]) == command and digest(sorted(original)) == proof["prior"]
+            and set(proof["reads"]) <= set(ticket["reads"]), "missing input binding")
+    applied = {tuple(e) for item in proof["items"] for e in item["changes"]}
+    require(applied <= final and applied-original == set(map(tuple, proof["extra"]))
+            and len(proof["extra"]) == len(applied-original)
+            and all(0 <= x < width and 0 <= y*width < len(before) and u == before[y*width+x] and u != v
+                    for x, y, u, v in applied)
+            and not (applied and ticket["forecast"]["expects_empty"]), "invalid transfer writes")
+    for side in ("game", "level"):
+        for trial in proof["trials"]:
+            raw = trial[side]
+            require(raw["wrong"] == 6 and raw["blank"] in (2, 7, 8)
+                    and bool(raw["changes"]) == (raw["status"] == 1)
+                    and (not raw["blockers"] or raw["status"] == 9), "invalid negative control")
+    if proof["arm"] == "cold":
+        require(not (applied or proof["levels"] or proof["archived"] or proof.get("probe"))
+                and not any(t["providers"] for t in proof["trials"]), "nonempty cold target")
+
+
+def attribution(q, earlier, table):
+    """Recompute one prior on this target command without using its current answer."""
+    available = {tuple(k[:4]): k[4] for k in table}
+    power = available.get(q.key)
+    code = q.code
+    blockers = []
+    if code == 2 and power is not None:
+        code = {0: 3, 5: 4, 6: 5}.get(power, 1)
+        if code == 1:
+            for row in earlier:
+                if (tuple(row["command"]) != q.peer.command or tuple(row["row"][:4]) != q.key
+                        or row["row"][4] == power or row["u"] != q.role.u or row["v"] != q.role.v):
+                    continue
+                x, y = row["members"][0]
+                if tuple((i-x, j-y) for i, j in row["members"]) == q.role.signature[-1]:
+                    blockers.append(row["event"])
+            if blockers:
+                code = 9
+    return dict(key=q.key, status=code, wrong=6, blank=q.code, value=power if code == 1 else 0,
+                agreement=len(q.role.members), changes=q.writes(power) if code == 1 else [], blockers=blockers)
+
+
+def transferred(h, frame, command, table, levels, old_rows):
+    for q in h.questions(frame, command):
+        r, w = q.role, q.peer
+        sides = {name: attribution(q, h.atoms, data) for name, data in (("game", table), ("level", levels))}
+        providers = [s for s in sides if sides[s]["status"] == 1]
+        dispute = len({sides[s]["value"] for s in providers}) > 1
+        changes = sides[providers[0]]["changes"] if providers and not dispute else []
+        support = {r.event, r.before, w.event, w.before}
+        for a in old_rows:
+            if tuple(a["row"][:4]) == q.key:
+                support.update(a[k] for k in ("start", "before", "event", "origin", "witness"))
+        for s in sides.values():
+            support.update(s["blockers"])
+        yield dict(start=r.before, origin=w.before, witness=w.event, members=r.members, u=r.u, v=r.v,
+                   **sides, providers=providers, dispute=dispute, changes=changes, reads=sorted(support))
+
+
+def eligibility(trials, ticket, base, frame):
+    held = set(map(tuple, (ticket["forecast"].get("quotient") or {}).get("held", [])))
+    generated = ticket["generation"]
+    for b in generated["programs"]["bindings"]:
+        if b["status"] == "issued":
+            held.update(tuple(r[1:3]) for r in b.get("held", ()))
+    unavailable = {tuple(r[1:3]) for r in generated["removed"]} | {r[:2] for r in base}
+    exterior = generated["programs"]["exterior"] is not None
+    unseen = None
+    if (ticket["registration"] or {}).get("mode") == "visible":
+        from scripts.v21_viewport_audit import checked_domain
+        unseen = checked_domain(frame, ticket)["unknown"]
+    reasons = []
+    requested = defaultdict(set)
+    for t in trials:
+        edits = t["changes"]
+        if t["dispute"]:
+            status = "disputed_prior"
+        elif not edits:
+            status = "unbound"
+        elif ticket["forecast"]["expects_empty"]:
+            status = "expected_hold"
+        elif any(e[:2] in held for e in edits):
+            status = "protected"
+        elif any(e not in base and (e[:2] in unavailable or exterior) for e in edits):
+            status = "conflicting"
+        elif unseen is not None and any(unseen[y, x] for x, y, _, _ in edits):
+            status = "unseen"
+        else:
+            status = "bound"
+            for x, y, _, v in edits:
+                requested[x, y].add(v)
+        reasons.append(status)
+    items = []
+    for i, t in enumerate(trials):
+        if reasons[i] == "bound":
+            if any(len(requested[e[:2]]) > 1 for e in t["changes"]):
+                reasons[i] = "overlap"
+            else:
+                items.append(dict(slot=i+1, providers=t["providers"], changes=t["changes"]))
+    return items, reasons
+
+
+def probe(h, ticket, trials_for, command, owner):
+    route = ticket["route"]
+    if (route["changed"] or route["target"] or len(route["commands"]) < 2
+            or ticket["coverage"] is not None or any(s[0] for s in route["scores"])):
+        return None
+    plans = []
+    for i, cmd in enumerate(map(tuple, route["commands"]), 1):
+        for trial in trials_for(cmd):
+            if trial["changes"] and not any(a["command"] == cmd and a["row"][:4] == trial["game"]["key"]
+                                            and all(a[k] == trial[k] for k in ("u", "v", "members"))
+                                            for a in h.atoms):
+                plans.append(dict(index=i, **{k: trial[k] for k in ("witness", "members", "providers", "changes")}))
+    if plans:
+        index = plans[0]["index"]
+        proposal = route["commands"][index-1]
+        return dict(version=1, index=index, proposal=proposal, plans=plans,
+                    issued=tuple(proposal) == command, base=owner == "base")
+
+
+class Target:
+    """Strictly append-only prefix. A receipt is unavailable to prepare()."""
+    def __init__(self, source, checksum):
+        self.source = source
+        self.checksum = checksum
+        self.archive = defaultdict(Evidence)
+        self.earlier = defaultdict(list)
+        self.boundary()
+
+    def boundary(self):
+        self.history = Evidence()
+        self.events = []
+
+    def prepare(self, ticket, before, command, owner, frame, level, *, alternate=False):
+        require(before == ticket["before"] and tuple(ticket["forecast"]["command"]) == command,
+                "wrong target prefix")
+        raw = ticket["transport"]
+        require(raw["library"] == self.checksum and raw["arm"] == self.source["arm"], "new or stale prior")
+        previous = [k for k in sorted(self.archive) if self.source["arm"] == "sealed" and k[0] < level]
+        old = [ev for k in previous for ev in self.earlier[k]]
+        rows = [r for k in previous for r in self.archive[k].atoms]
+        levels = factor(r["row"] for r in rows)
+
+        def trials_for(cmd):
+            return list(transferred(self.history, frame, cmd, self.source["table"], levels, rows))
+
+        trials = trials_for(command)
+        final = {tuple(e[1:]) for e in ticket["forecast"]["edits"] if e[0] == 0}
+        base = final - set(map(tuple, raw["extra"]))
+        verify_assignment(ticket, command, base, final, frame.ravel(), frame.shape[1])
+        items, reasons = eligibility(trials, ticket, base, frame)
+        adds = {e for r in items for e in r["changes"]} - base
+        reads = sorted({s for t in trials for s in t["reads"]})
+        expected = dict(version=2, library=self.checksum, program=digest([self.checksum, old, levels]),
+                        before=before, command=command, arm=self.source["arm"], active=digest(self.events),
+                        archived=old, levels=levels, trials=trials, reasons=reasons, items=items, extra=sorted(adds),
+                        prior=digest(sorted(base)), reads=reads)
+        if not alternate:
+            expected["probe"] = probe(self.history, ticket, trials_for, command, owner)
+        require(digest(expected) == digest(raw),
+                "different pre-dispatch role, witness, veto or goals at " + before
+                + " " + ",".join(k for k in expected if digest(raw.get(k)) != digest(expected[k])))
+        require(not (adds & {tuple(e[1:]) for e in ticket["forecast"]["confirmed"]}),
+                "unsupported action grant or early confirmation")
+        return expected
+
+    def observe(self, prior, current, before, event, command, level):
+        slot = level, prior.shape
+        self.archive[slot].observe(prior, current, before, event, command)
+        self.earlier[slot].append(event)
+        self.history.observe(prior, current, before, event, command)
+        self.events.append(event)

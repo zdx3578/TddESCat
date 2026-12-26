@@ -135,7 +135,7 @@ function resume_session(config,public_dir)
             error("Cannot resume a different common action protocol")
         get(session,"native_action_category",nothing)==TddESCat.NativeActionCategory.contract(session["frozen"]) ||
             error("Cannot resume a different native action backend")
-        get(session,"transport_library",nothing)==TddESCat.transfer_contract(session["frozen"]) ||
+        get(session,"transport_library",nothing)==TddESCat.V22Transfer.contract(config,session["frozen"]) ||
             error("Cannot resume a different transport library")
         get(session,"timing_effect_version",nothing)===TddESCat.TIMING_EFFECT_VERSION ||
             error("Cannot resume a different timing comparison")
@@ -284,7 +284,7 @@ function capture_ready(config,public_dir,collect_only,native)
                 "response_operator_version"=>TddESCat.RESPONSE_OPERATOR_VERSION,
                 "common_action_version"=>(frozen ? 0 : TddESCat.COMMON_ACTION_VERSION),
                 "native_action_category"=>native,
-                "transport_library"=>TddESCat.transfer_contract(frozen),
+                "transport_library"=>TddESCat.V22Transfer.contract(config,frozen),
                 "timing_effect_version"=>TddESCat.TIMING_EFFECT_VERSION,
                 "timing_origin_version"=>TddESCat.TIMING_ORIGIN_VERSION,
                 "timing_probe_version"=>TddESCat.primitive_probe_version(config,frozen),
