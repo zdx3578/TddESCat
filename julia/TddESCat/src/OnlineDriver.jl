@@ -4,6 +4,7 @@
 module OnlineDriver
 Base.Experimental.@compiler_options infer=false optimize=0
 
+using ..TddESCat: NativeActionCategory
 using ..TddESCat: AdjacentEffects, adjacent_selection, adjacent_commitment, CommonControl, COMMON_ACTION_VERSION
 using ..TddESCat: bind_read_generation, bind_member_journal!, open_member_command!, record_member_decision!
 using ..TddESCat: record_effect_task!, effect_menu, bind_effect_menu, EFFECT_CONSTRUCTION_VERSION
@@ -348,7 +349,7 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
     build = cognitive_build(rec.store,config)
     generator=isnothing(restored) ? Dict{String,String}() : get(restored.state,:generator,Dict{String,String}())
     projection_cache=ProjectionCache()
-    adjacent_memory=AdjacentEffects.Memory()
+    adjacent_memory=AdjacentEffects.Memory(;solve=NativeActionCategory.solve)
     common_control=isnothing(restored) ? CommonControl.Memory() :
         get(restored.state,:common_control,CommonControl.Memory())
     operator_monitor=isnothing(restored) ? OperatorMonitor() : get(restored.state,:operator_monitor,OperatorMonitor())

@@ -2263,7 +2263,9 @@ function run_online!(rec, entry, config, repo_root; knowledge=OnlineKnowledge(),
     return with_session_learning(session_contract,frozen;capture) do
         with_library_writer(rec.store) do
             with_member_router(session_contract,frozen,restored) do
-                run_online_recorded!(rec,entry,config,repo_root;session_contract,knowledge,frozen,visual_state,backends,restored)
+                NativeActionCategory.with_backend(get(session_contract,"native_action_category",nothing);frozen) do
+                    run_online_recorded!(rec,entry,config,repo_root;session_contract,knowledge,frozen,visual_state,backends,restored)
+                end
             end
         end
     end

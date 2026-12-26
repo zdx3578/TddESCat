@@ -7,6 +7,7 @@ import tomllib
 
 from scripts.v14_public_validation import diagnostic_report_path, read_diagnostic_report
 from scripts.v18_public_pair import installed_source, selected_public
+from tddesc_tools.isolation import action_category_environment
 from tddesc_tools.public_run import compute_paths
 from tddesc_tools.run import runtime_paths
 from tddesc_tools.suite import learning_build_identity
@@ -43,7 +44,24 @@ def verifier_identity():
                 dirty=bool(subprocess.check_output(["git", "status", "--porcelain"], cwd=ROOT)),
                 scripts={f: file_digest(ROOT / "scripts" / f) for f in (
                     "v21_capture_identity.py", "v21_public25.py", "v21_collect.py", "v21_native_report.py",
-                    "v14_public_validation.py", "v14_public_windows.py")})
+                    "v14_public_validation.py", "v14_public_windows.py", "v21_action_category.py")})
+
+
+def action_category_identity():
+    env = action_category_environment()
+    if not env:
+        return None
+    return dict(version=1, binary=file_digest(Path(env["TDDE_ACTION_CAP_GAP"])),
+                program=file_digest(ROOT / "julia/TddESCat/src/ActionCategories.g"))
+
+
+def check_action_category(public, seal):
+    if "native_action_category" not in seal:
+        return  # historical collection schema
+    session = json.loads((public / "learning/session.json").read_bytes())
+    if ("native_action_category" not in session
+            or session["native_action_category"] != seal["native_action_category"]):
+        raise ValueError("Native action category differs from the sealed launch")
 
 
 def capture_identity(source, games, *, profile=PROFILE):
@@ -62,7 +80,7 @@ def capture_identity(source, games, *, profile=PROFILE):
                 budget=budget(profile), budget_source=str(profile.relative_to(ROOT)) + "#ordinary_actions",
                 profile=file_digest(profile), suite=file_digest(SUITE), unused_suite_cap=suite["actions_per_game"],
                 bundle=str(source), official=official, agent=file_digest(AGENT), launch_build=build,
-                verifier=review, build_root=str(ROOT))
+                verifier=review, build_root=str(ROOT), native_action_category=action_category_identity())
 
 
 def attempt_ledger(capture, game, selected=None):
@@ -105,7 +123,7 @@ def original_case(capture, game, seal=None, *, report=None):
         run = data.get("environment_run")
         if run:
             pin = json.loads(identity.read_bytes())
-            selected_public(capture, pin, run)
+            public = selected_public(capture, pin, run)
             if pin["game"] != game:
                 raise ValueError("Foreign capture")
             if seal is not None and (
@@ -115,6 +133,8 @@ def original_case(capture, game, seal=None, *, report=None):
                 or pin["launch_build"] != seal["launch_build"] or data.get("ending_build") != seal["launch_build"]
             ):
                 raise ValueError("Capture differs from the sealed launch")
+            if seal is not None:
+                check_action_category(public, seal)
             result["selected"] = run.get("selected_attempt") or "initial"
     result["attempts"] = attempt_ledger(capture, game, result["selected"])
     return result

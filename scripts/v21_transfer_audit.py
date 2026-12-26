@@ -237,6 +237,7 @@ def audit_matrix(path, *, public=()):
 
     import numpy as np
 
+    from scripts.v21_action_category import verify_category
     from tests.bench.v21_common_online import check_generation
 
     counts = Counter()
@@ -253,6 +254,10 @@ def audit_matrix(path, *, public=()):
                 history[str(index-1)] = (*previous, before)
             # Zero denotes the opening observation. Only actual actions enter history.
             require(set(ticket["reads"])-{"0"} <= history.keys(), "non-prefix matrix reading")
+            if ticket["version"] >= 45:
+                require("category" in ticket, "missing matrix category commitment")
+                if ticket["category"] is not None:
+                    counts.update(verify_category(ticket["category"]))
             if paths:
                 name = row["game"]
                 require(name in paths, "missing public matrix capture")
