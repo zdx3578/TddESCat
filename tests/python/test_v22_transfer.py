@@ -193,6 +193,76 @@ class Pairing(unittest.TestCase):
                         summarize(rows, dict(games=games, budget=4), root)
                     rows[0]["targets"]["cold"] = old
 
+    def test_transfer_frozen_questions(self):
+        import json
+        from tests.bench.v22_transfer_recheck import frozen
+        fixture = json.loads((ROOT/"tests/fixtures/v22_transfer.json").read_bytes())
+        ticket = fixture["test"]
+        decision = dict(adjacent_effect=ticket, task_arbitration=dict(choice=dict(source="base")))
+        question, evidence = frozen(decision)
+        self.assertEqual(evidence["issued"], ticket["transport"])
+        self.assertIsNone(question["alternate"])
+        self.assertTrue(question["base_owner"])
+        self.assertFalse({"trials", "reads", "probe", "items", "reasons", "transport"} & question["primary"].keys())
+        # The native question must be invariant to the expected answers.
+        altered = deepcopy(decision)
+        proof = altered["adjacent_effect"]["transport"]
+        proof.update(trials=[], items=[], probe=None, reasons=[], reads=[])
+        again, changed = frozen(altered)
+        self.assertEqual(question, again)
+        self.assertNotEqual(evidence, changed)
+
+    def test_transfer_base_and_alternative(self):
+        import json
+        from tests.bench.v22_transfer_recheck import frozen
+        fixture = json.loads((ROOT/"tests/fixtures/v22_transfer.json").read_bytes())
+        ticket = fixture["test"]
+        ticket["generation"]["operational"] = dict(without=fixture["alternative"])
+        decision = dict(adjacent_effect=ticket, task_arbitration=dict(choice=dict(source="relation")))
+        original = next(e[1:] for e in ticket["forecast"]["edits"] if not e[0])
+        ticket["transport"]["extra"] = [original]
+        question, evidence = frozen(decision)
+        self.assertNotIn(tuple(original), question["primary"]["base"])
+        self.assertFalse(question["base_owner"])
+        self.assertEqual(evidence["alternate"], fixture["alternative"]["transport"])
+        self.assertIsNotNone(question["alternate"])
+        ticket["transport"]["extra"] = [[91, 0, 3, 0]]
+        with self.assertRaisesRegex(ValueError, "uncommitted additions"):
+            frozen(decision)
+
+    def test_mandatory_signed_replay(self):
+        from tests.bench.v22_transfer_recheck import verify_decisions
+        signed = [dict(issued=dict(probe=None, reads=["before"]), alternate=None)]
+        actual = deepcopy(signed)
+        verify_decisions(signed, actual)
+        actual[0]["issued"]["reads"] = ["after"]
+        for mismatch in (actual, [], signed+signed):
+            with self.assertRaises(ValueError):
+                verify_decisions(signed, mismatch)
+
+
+    def test_immutable_evidence_segment(self):
+        from tests.bench.v22_transfer_recheck import ledger
+        with tempfile.TemporaryDirectory() as folder:
+            public = Path(folder)
+            records = {"agent.toml": {}, "learning/session.json": {"paid_check_version": 1},
+                       "events/e-c1.json": {"command_ref": "c1", "response_blob": "ref"},
+                       "commands/c1.json": {}, "decisions/c1.json": {}, "checks/c1.json": {},
+                       "learning/paid-checks/c1.json": {}, "blobs/ref": {}}
+            for relative, content in records.items():
+                path = public/relative
+                path.parent.mkdir(parents=True, exist_ok=True)
+                save(path, content)
+            frozen = [dict(event="e-c1", command=[1, -1, -1])]
+            original = ledger(public, frozen)
+            save(public/"events/e-c2.json", {})
+            self.assertEqual(ledger(public, frozen), original)
+            save(public/"checks/c1.json", dict(overwritten=True))
+            self.assertNotEqual(ledger(public, frozen), original)
+            (public/"learning/paid-checks/c1.json").unlink()
+            with self.assertRaises(FileNotFoundError):
+                ledger(public, frozen)
+
 
 if __name__ == "__main__":
     unittest.main()
