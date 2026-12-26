@@ -37,8 +37,7 @@ struct Binding
     role::Role
 end
 
-function discover(original,result,before,event,command)
-    edits=AdjacentEffects.edits(original,result)
+function discover(original,result,before,event,command,edits=AdjacentEffects.edits(original,result))
     isempty(edits) && return Binding[]
     counts=zeros(Int,256)
     for c in result
@@ -118,7 +117,7 @@ end
 
 # Read the entire question before the response. A boundary discards the
 # temporary correspondence, but never rewrites a sealed earlier observation.
-function advance!(h::History,original,result,before,event,command)
+function advance!(h::History,original,result,before,event,command;sequence=nothing)
     h.previous==before || cut!(h)
     frozen=observations(h,original,command)
     for (;member,witness,key) in frozen
@@ -126,7 +125,9 @@ function advance!(h::History,original,result,before,event,command)
         push!(h.atoms,(;start=member.before,before,event,command,origin=witness.before,
             witness=witness.event,u=member.u,v=member.v,members=member.members,row))
     end
-    h.recent=discover(original,result,before,event,command)
+    changes=AdjacentEffects.edits(original,result)
+    h.recent=discover(original,result,before,event,command,changes)
+    isnothing(sequence) || observe_sequence!(sequence,changes,before,event,command)
     for member in h.recent
         h.local_roles[(command,member.role)]=member
     end

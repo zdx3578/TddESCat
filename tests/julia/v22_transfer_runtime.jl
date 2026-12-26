@@ -65,11 +65,14 @@ function licensed(f,h,arm)
     end
 end
 
+include("v22_transfer_sequences.jl")
+
 function exercise()
     h=V.History()
     for i in 1:2
         V.advance!(h,frame(3+i;u=5,v=0),frame(4+i;u=5,v=0),"s$(i-1)","s$i",(1,-1,-1))
     end
+    check_sequences(h)
     k=T.OnlineKnowledge()
     a=entry("a",nothing,4,0)
     b=entry("b","a",5,4)

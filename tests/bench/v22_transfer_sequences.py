@@ -47,7 +47,9 @@ def movement(previous, current):
 def infer(witness, sources, local, frame):
     """Assign a single observed displacement or keep the concrete obstruction."""
     dx, dy = sources[0].displacement
-    peer = next((r.event for r in sources if r.displacement != (dx, dy)), None)
+    conflict = next((r for r in sources if r.displacement != (dx, dy)), None)
+    peer = conflict.event if conflict else None
+    peer_origin = conflict.previous.members[0] if conflict else None
     h, w = frame.shape
     u, v = witness.u, witness.v
     points = [(x+dx, y+dy) for x, y in witness.members]
@@ -71,8 +73,9 @@ def infer(witness, sources, local, frame):
         reads.update((r.event, r.previous.start, r.previous.event))
     return dict(kind="continuation", start=witness.start, origin=witness.start, witness=witness.event,
                 members=witness.members, u=u, v=v, game=game, level=level, dispute=False, changes=changed,
-                providers=["level"] if changed else [], reads=sorted(reads), peer=peer,
-                sources=[r.event for r in sources], target_sources=[r.event for r in local])
+                providers=["level"] if changed else [], reads=sorted(reads), peer=peer, peer_origin=peer_origin,
+                sources=[r.event for r in sources], origins=[r.previous.members[0] for r in sources],
+                target_sources=[r.event for r in local])
 
 
 class Sequences:
@@ -81,10 +84,14 @@ class Sequences:
         self.boundary()
 
     def boundary(self):
+        self.last = None
         self.previous = {}
         self.local = defaultdict(list)
 
     def observe(self, before, after, start, event, command, level):
+        if self.last != start:
+            self.boundary()
+        self.last = event
         groups = directed(before, after, start, event, command)
         for role, old in self.previous.items():
             if old.event == start and old.action == command[0]:
@@ -102,5 +109,7 @@ class Sequences:
                 continue
             source = [r for k in prior for r in self.levels[k].get(old.role, ())]
             if source:
+                if any(frame[y, x] != old.v for x, y in old.members):
+                    raise ValueError("transfer: stale directed member")
                 local = self.local.get((old.role, old.action, old.u, old.v), ())
                 yield old, source, local, infer(old, source, local, frame)

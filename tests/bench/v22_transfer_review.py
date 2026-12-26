@@ -13,7 +13,7 @@ if __name__ == "__main__":
 
 from scripts.v14_public_prefix import checked_payment_seal, ordered_event_paths, public_blob, read_public_file
 from scripts import v22_window_archive as windows
-from tests.bench.v22_transfer_audit import digest, require, verify_frozen
+from tests.bench.v22_transfer_audit import digest, family, require, verify_frozen
 from tests.bench.v22_transfer_evidence import collection, load, recorded_case, recorded_root, terminal
 from tests.bench.v22_transfer_receipts import audit_target, command_of, dispatch
 
@@ -40,6 +40,43 @@ def public_rows(game, public):
         require(current["game_id"] == game and current["guid"], "different source game")
         yield dict(event=path.stem, response=current, action=cmd)
         previous, prior = event, current
+
+
+def check_game_usage(audit, packet):
+    """Count only roles present in a sealed library of other game families."""
+    target = family(audit["game"])
+    require(packet["arm"] == audit["arm"] and packet["target"] == target
+            and bool(packet["sources"]) == (packet["arm"] == "sealed")
+            and all(s["family"] != target for s in packet["sources"]), "same-family source")
+    table = {tuple(r[:4]): r[4] for r in packet["table"]}
+    require(len(table) == len(packet["table"]) and (not table or packet["sources"]), "unowned game table")
+    total = Counter()
+    for row in audit["rows"]:
+        matched = set()
+        accepted = set()
+        for slot, item in enumerate(row.get("keys", ()), 1):
+            if item.get("kind") == "continuation":
+                require("game_key" not in item and item["game"] == 2, "level row imported a game role")
+                continue
+            key = tuple(item["game_key"])
+            answer = table.get(key)
+            if answer is None:
+                require(item["game"] in (2, 7, 8), "missing external witness")
+                continue
+            matched.add(slot)
+            codes = {0: (3,), 5: (4,), 6: (5,)}.get(answer, (1, 9))
+            require(item["game"] in codes, "changed external role")
+            if item["game"] == 1:
+                accepted.add(slot)
+        paid = [g["slot"] for g in row["groups"] if "game" in g["providers"]]
+        require(len(paid) == len(set(paid)) and set(paid) <= accepted and (not paid or row["valid"]),
+                "unsupported cross-game payment")
+        expected = dict(game_queries=len(matched), game_used=len(paid))
+        require(all(row.get("counts", {}).get(k, 0) == v for k, v in expected.items()), "altered game counts")
+        total.update(expected)
+    require(all(audit["counts"][k] == v for k, v in total.items())
+            and audit["providers"]["game"].get("used", 0) == total["game_used"], "incorrect game totals")
+    return total
 
 
 def paid_attempts(root, game, attempts):
@@ -192,6 +229,7 @@ def check(root, source=None):
             paid = terminal(public, status["original"], case, game, seal["budget"])
             packet = Path("sources")/(game+"-"+arm+".json")
             audit = audit_target(public, game, root/packet, checksum, recorded_packet=target_root/packet)
+            check_game_usage(audit, load(root, packet, checksum))
             receipts = load(checks, "receipts/summary.json")
             target = pair["targets"][arm]
             accounting = dict(charged_actions=paid, earlier_actions=paid-case["actions"], resets=charges["resets"],

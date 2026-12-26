@@ -46,7 +46,8 @@ def check_assignment(talk, frame, witness, prior, local, trial):
               int(frame[y+dy, x+dx]) if 0 <= x+dx < w and 0 <= y+dy < h else -1)
              for (x, y), (i, j) in zip(witness.members, prior[0].previous.members, strict=True)]
     level = trial["level"]
-    peer = next((i for i, r in enumerate(prior, 1) if r.event == trial["peer"]), 0)
+    peer = next((i for i, r in enumerate(prior, 1)
+                 if r.event == trial["peer"] and r.previous.members[0] == trial["peer_origin"]), 0)
     block = [i for i, r in enumerate(local, 1) if r.event in level["blockers"]]
     expected = [level["status"], 6, 2, peer, len(block), *block, *chain.from_iterable(level["changes"])]
     require(native(talk, header, history+query) == expected, "different cross-level hypothesis")

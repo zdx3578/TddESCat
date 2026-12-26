@@ -37,14 +37,14 @@ function decide(state,frame,q,seal)
     route=(;commands,scores=Tuple.(q["scores"]),changed=q["changed"],target=q["target"])
     plan=V.propose(frame,route,q["coverage"])
     probe=isnothing(plan) ? nothing : merge(plan,(;issued=plan.proposal==cmd,base=q["base_owner"]))
-    trials=V.questions(state,frame,cmd).trials
+    trials=V.issued_trials(state,frame,cmd)
     issued=merge(answer(state,cmd,frame,trials,q["primary"],seal),(;probe))
     other=q["alternate"]
     alternate=isnothing(other) ? nothing : answer(state,cmd,frame,trials,other,seal)
     (;issued,alternate)
 end
 
-function replay(stream,prior,seal)
+function replay(stream,prior,seal;freeze=decide,pay=false)
     state=V.Session(prior)
     before=""
     frame=nothing
@@ -65,7 +65,7 @@ function replay(stream,prior,seal)
             end
             V.refresh!(state,earlier,current,before)
             result=Base.ScopedValues.with(V.ACTIVE=>state) do
-                decide(state,frame,q,seal)
+                freeze(state,frame,q,seal)
             end
             push!(output,result)
         end
@@ -73,6 +73,10 @@ function replay(stream,prior,seal)
         receipt=T.parse_json(readline(stream))
         event=receipt["event"]
         result=T.matrix_frame(receipt["frame"])
+        if pay && haskey(q,"primary")
+            paid=T.transport_settlement(last(output).issued,[result],receipt["continuous"])
+            output[end]=merge(last(output),(;paid))
+        end
         if receipt["continuous"]
             row=(;before,event,command=cmd,original=frame,result)
             push!(current,row)
@@ -87,11 +91,13 @@ function replay(stream,prior,seal)
     output
 end
 
-T.NativeActionCategory.with_backend(T.NativeActionCategory.contract()) do
-    packet,seal,game,path,result=ARGS
-    prior=V.load_prior(packet,seal,game)
-    records=open(path) do stream
-        replay(stream,prior,seal)
+if abspath(PROGRAM_FILE)==@__FILE__
+    T.NativeActionCategory.with_backend(T.NativeActionCategory.contract()) do
+        packet,seal,game,path,result=ARGS
+        prior=V.load_prior(packet,seal,game)
+        records=open(path) do stream
+            replay(stream,prior,seal)
+        end
+        T.atomic_json(result,records)
     end
-    T.atomic_json(result,records)
 end

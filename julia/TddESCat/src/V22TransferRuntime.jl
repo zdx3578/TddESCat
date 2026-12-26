@@ -21,6 +21,8 @@ function contract(config,frozen)
     isnothing(prior) ? T.transfer_contract(frozen) : prior.contract
 end
 
+include("V22TransferSequences.jl")
+
 mutable struct Session
     prior::NamedTuple
     before::String
@@ -32,9 +34,12 @@ mutable struct Session
     cached::Dict{Command,NamedTuple}
     witnesses::Dict{Tuple{Command,Role,NTuple{4,Int}},Vector{Int}}
     earlier::Dict{NTuple{4,Int},Vector{Int}}
+    source_sequence::SequenceIndex
+    local_sequence::SequenceIndex
 end
 
-Session(p)=Session(p,"",History(),String[],String[],History(),Row[],Dict(),Dict(),Dict())
+Session(p)=Session(p,"",History(),String[],String[],History(),Row[],Dict(),Dict(),Dict(),
+                   SequenceIndex(),SequenceIndex())
 
 function with_prior(f,config,session,frozen)
     prior=configured(config,frozen)
@@ -76,10 +81,13 @@ end
 
 function refresh!(state,earlier,current,before)
     old=String[r.event for r in earlier]
-    if state.archived!=old
+    rebuild=state.archived!=old
+    if rebuild
         state.levels=History()
+        state.source_sequence=SequenceIndex()
         for r in earlier
-            advance!(state.levels,r.original,r.result,r.before,r.event,r.command)
+            advance!(state.levels,r.original,r.result,r.before,r.event,r.command;
+                     sequence=state.source_sequence)
         end
         empty!(state.earlier)
         for (i,a) in pairs(state.levels.atoms)
@@ -98,16 +106,18 @@ function refresh!(state,earlier,current,before)
         cursor=current[i].before
     end
     segment=@view current[start:end]
-    if length(state.events)>length(segment) ||
+    if rebuild || length(state.events)>length(segment) ||
         any(i->state.events[i]!=segment[i].event,eachindex(state.events))
         state.current=History()
+        state.local_sequence=SequenceIndex()
         empty!(state.events)
         empty!(state.witnesses)
     end
     for i in length(state.events)+1:length(segment)
         r=segment[i]
         offset=length(state.current.atoms)
-        advance!(state.current,r.original,r.result,r.before,r.event,r.command)
+        sequence=isempty(state.source_sequence.rows) ? nothing : state.local_sequence
+        advance!(state.current,r.original,r.result,r.before,r.event,r.command;sequence)
         for j in offset+1:length(state.current.atoms)
             a=state.current.atoms[j]
             role=(a.u,a.v,[p.-first(a.members) for p in a.members])
@@ -274,7 +284,7 @@ function compose(memory,entry,command,generated,registration,baseline)
     state.before==entry.event["event_id"] && command[1] in entry.observation.available_actions ||
         error("Transfer requires an unchanged legal prefix")
     frame=last(entry.observation.frames)
-    trials=questions(state,frame,command).trials
+    trials=issued_trials(state,frame,command)
     original=baseline.forecast
     base=Set(Edit[Base.tail(e) for e in original.edits if e[1]==0])
     (;items,reads,reasons,extra)=resolve(trials,original,base,generated,registration,frame)
