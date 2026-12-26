@@ -1,0 +1,149 @@
+"""The 06 inventory is a contract, not a count of completed migrations."""
+from hashlib import sha256
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import unittest
+
+from scripts import v22_capabilities as C
+
+
+class CapabilityEvidence(unittest.TestCase):
+    def setUp(self):
+        self.older = C.git('rev-parse', 'HEAD~1').decode().strip()
+        self.root = Path(self.enterContext(TemporaryDirectory())).resolve()
+
+    def save(self, name, value):
+        raw = json.dumps(value).encode()
+        (self.root/name).write_bytes(raw)
+        return sha256(raw).hexdigest()
+
+    def suite(self, build):
+        manifest = dict(stage="regression", verifier=dict(commit=build, dirty=False),
+                        source_tree=C.git("rev-parse", build+"^{tree}").decode().strip())
+        name = "julia-v22_commitment"
+        raw = b"title | 21 21 1.2s\n"
+        (self.root/(name+".log")).write_bytes(raw)
+        self.save(name+".command.json", dict(start_ns=2, end_ns=3, code=0, log=name+".log",
+                  log_sha256=sha256(raw).hexdigest(), command=["julia", "tests/julia/v22_commitment.jl"],
+                  passed=21, sections=1))
+        return dict(schema=22, stage="regression", started_ns=1, ended_ns=4, complete=True,
+                    summary=dict(julia={name: 21}), manifest=self.save("manifest.json", manifest))
+
+    def check(self, *roots, build="HEAD"):
+        return C.verify(build, list(roots), None, self.root)
+
+    def test_immutable_contract(self):
+        original = C.git("show", C.PLAN+":"+C.INDEX)
+        with self.assertRaises(ValueError):
+            C.read_index(original.replace(b"01 Public", b"09 Public"))
+        report = self.check()
+        self.assertEqual(len(report["items"]), 78)
+        self.assertEqual(report["summary"]["owners"], C.OWNERS)
+        self.assertEqual([r["id"] for r in report["items"]], [f"{i:02d}" for i in range(1, 79)])
+        self.assertTrue(all(len(r["unknown"]) == len(C.FACETS) and r["test"] for r in report["items"]))
+        self.assertIn("未知", C.render(report))
+        self.assertFalse(any(report["summary"]["observed"].values()))
+
+    def test_never_promote_older_build(self):
+        self.save("status.json", self.suite(self.older))
+        report = self.check(self.root)
+        self.assertTrue(report["items"][1]["previous"])
+        self.assertFalse(any(report["summary"]["observed"].values()))
+        current = self.check(self.root, build=self.older)
+        self.assertEqual(current["items"][1]["observed"]["specialist"], 1)
+        self.assertIn("dispatch", current["items"][1]["unknown"])
+        self.assertFalse(current["items"][1]["previous"])
+        with self.assertRaises(ValueError):
+            self.check(self.root, self.root)
+
+    def test_rejects_unfinished_or_changed(self):
+        status = self.suite(self.older)
+        for change in (dict(complete=False), dict(manifest="other"), dict(ended_ns=0),
+                       dict(summary=dict(julia={"julia-v22_commitment": 42}))):
+            self.save("status.json", {**status, **change})
+            with self.assertRaises(ValueError):
+                self.check(self.root)
+        self.save("status.json", status)
+        (self.root/"julia-v22_commitment.log").write_bytes(b"changed")
+        with self.assertRaises(ValueError):
+            self.check(self.root)
+
+    def test_output_without_actual_read_is_not_consumption(self):
+        rows = [dict(id="01", observed=dict.fromkeys(C.FACETS, 0), evidence=[])]
+        report = dict(stages=[dict(build=C.START)], evidence=[], build=C.START, items=rows)
+        for facet in ("independent", "specialist", "replay", "intervention", "specialist_withdrawal"):
+            C.add_evidence(report, 0, [1], [facet], key="source")
+            self.assertEqual(rows[0]["observed"][facet], 1)
+        for facet in ("production", "dispatch", "withdrawal"):
+            self.assertEqual(rows[0]["observed"][facet], 0)
+
+    def test_interventions_bind_the_full_predecessor(self):
+        import gzip
+
+        planned = [6, 3, 4]
+        before = dict(action=[0, -1, -1], response={"id": 0, "color": 1})
+        target = {"id": 6, "color": 3}
+        schedule = dict(prefix=C.digest([before]), commands=[planned])
+        summary = dict(schedule=self.save("schedule.json", schedule), confirmed=1, verified_prefix=1)
+        name = "trial-001.jsonl.gz"
+        arm = dict(arm=name, status="aligned", verified=1, receipt=C.digest(target))
+        lines = []
+        for i, (act, value) in enumerate(((before["action"], before["response"]), (planned, target))):
+            ticket = dict(step=i, source="PublicSDK", arm=name, seal=summary["schedule"], game="sample", command=act)
+            lines.extend((dict(ticket=ticket, sent_ns=1), dict(reply=value, digest=C.digest(value), received_ns=2)))
+
+        def replay():
+            raw = gzip.compress(b"\n".join(json.dumps(x).encode() for x in lines))
+            (self.root/name).write_bytes(raw)
+            arm["sha256"] = sha256(raw).hexdigest()
+            self.save("outcomes.json", dict(trials=[arm], answers=[[3]]))
+            C.interventions(self.root, "readers", summary, lambda *args, **kwargs: None)
+
+        replay()
+        lines[1]["reply"]["color"] = 0
+        lines[1]["digest"] = C.digest(lines[1]["reply"])
+        with self.assertRaises(ValueError):
+            replay()
+
+    def test_public_reader_requires_every_raw_ledger(self):
+        from unittest.mock import patch
+        # Only test accounting and dispatch to the mandatory verifier.
+        games = [f"fixture{i}" for i in range(25)]
+        launch = dict(commit=self.older, budget=50)
+        self.save("manifest.json", dict(verifier=dict(commit=self.older), games=games, launch=launch))
+        (self.root/"checks").mkdir()
+        (self.root/"captures").mkdir()
+        self.save("captures/collection-start.json", launch)
+        rows = []
+        for game in games:
+            public = self.root/"captures"/game/"public"
+            public.mkdir(parents=True)
+            summary = dict(game=game, authority=dict(actions=1, withdrawn=0), actions=1,
+                           last_prefix="fixture", commitments="fixture")
+            rows.append(dict(game=game, public=str(public), receipts=summary))
+        self.save("checks/collection.json", rows)
+        self.save("captures/collection-end.json", dict(ending=launch, rows=rows))
+        status = dict(summary=dict(games=25, planned_actions=1250, selected=25))
+
+        def inspect(public, out, *, require_native, require_projections):
+            self.assertTrue(require_native and require_projections)
+            out.mkdir(parents=True)
+            fixture = rows[games.index(public.parent.name)]["receipts"]
+            (out/"summary.json").write_text(json.dumps(fixture))
+            step = dict(action=[1, -1, -1], boundary="terminal", comparisons={}, refused=[])
+            (out/"steps.json").write_text(json.dumps([step]))
+            (out/"uses.json").write_text("[]")
+            return fixture
+
+        seen = []
+        with patch("scripts.v22_receipts.inspect", side_effect=inspect) as fake:
+            C.public_batch(self.root, "public50", status, lambda tasks, facets, **kw: seen.extend(tasks),
+                           self.root/"observed")
+            self.assertEqual(fake.call_count, 25)
+            self.assertEqual(seen.count(2), 25)
+            self.assertNotIn(14, seen)
+            self.assertNotIn(9, seen)
+            self.save("checks/collection.json", rows[:-1])
+            with self.assertRaises(ValueError):
+                C.public_batch(self.root, "public50", status, None, self.root/"incomplete")

@@ -1,5 +1,5 @@
 """Send native permits through the ordinary Julia client and a loopback fault proxy."""
-from contextlib import ExitStack
+from contextlib import ExitStack, redirect_stdout
 import json
 from pathlib import Path
 import subprocess
@@ -7,7 +7,6 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT / "python/src"), str(ROOT / "scripts"), str(ROOT)]
-from tests.protocol_stub.server import FaultStub, GAME_ID
 from tddesc_tools.run import julia_command, julia_environment, runtime_paths
 from scripts.v22_authority import AuthorityAudit
 from scripts.v14_public_prefix import ordered_event_paths, public_blob
@@ -62,6 +61,8 @@ def verify(out):
 
 
 def main(out):
+    from tests.protocol_stub.server import FaultStub, GAME_ID
+
     runtime = runtime_paths(ROOT)
     out.mkdir(parents=True, exist_ok=False)
     template = (ROOT/"config/bench_agent.toml").read_text()
@@ -95,8 +96,11 @@ def main(out):
     if counts != dict(coordinates=start+["/api/cmd/ACTION6", "/api/cmd/RESET", "/api/cmd/ACTION7"],
                       drop=start+["/api/cmd/ACTION1"]):
         raise ValueError("A dropped, withdrawn or replayed command was sent again")
-    print(json.dumps(dict(network=counts, audit=verify(out))))
+    return dict(network=counts, audit=verify(out))
 
 
 if __name__ == "__main__":
-    main(Path(sys.argv[1]).resolve())
+    # SDK startup may configure its logger when the stub module is imported.
+    with redirect_stdout(sys.stderr):
+        result = main(Path(sys.argv[1]).resolve())
+    print(json.dumps(result))
