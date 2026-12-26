@@ -989,7 +989,8 @@ function required_support_confirmation(candidate,relation,location,extent,guard)
     return nothing
 end
 
-function transition_trials(memory,obs,action,view,context;history=EMPTY_ENDPOINT_HISTORY,condition_views=Dict{Pixel,NamedTuple}(),before_ref=nothing,profiles=nothing)
+function transition_trials(memory,obs,action,view,context;history=EMPTY_ENDPOINT_HISTORY,condition_views=Dict{Pixel,NamedTuple}(),
+                           before_ref=nothing,profiles=nothing,support_inputs=nothing)
     binding = transition_binding(action,view.groups,profiles)
     isnothing(binding) && return NamedTuple[]
     history=endpoint_input_history(action,history)
@@ -1006,7 +1007,7 @@ function transition_trials(memory,obs,action,view,context;history=EMPTY_ENDPOINT
             isnothing(support_role_reads(memory,rule)) && continue
         end
         support_relation=get(memory.support_relations.proofs,isnothing(transfer) ? key : transfer.source,nothing)
-        input = support_image_input(rule,view,binding.origin,support_relation,before_ref)
+        input = support_image_input(rule,view,binding.origin,support_relation,before_ref;support_inputs)
         isnothing(input) && continue
         numeric_applicability=proven
         if rule isa EdgeTransform && !isempty(candidate.numeric_guard)
@@ -1265,11 +1266,12 @@ function transition_experiments(agenda,obs,decision,context;service=nothing,befo
     history=endpoint_history(agenda,context;before_ref)
     condition_views=Dict{Pixel,NamedTuple}()
     profiles=IdDict{MotionShape,NamedTuple}()
+    support_inputs=IdDict{Any,NamedTuple}()
     for key in candidates
         first(key) in obs.available_actions || continue
         observed_failure(agenda,context,key,agenda.previous) && continue
         action=concrete_action(key)
-        trials=transition_trials(memory,obs,action,view,context;history,condition_views,before_ref,profiles)
+        trials=transition_trials(memory,obs,action,view,context;history,condition_views,before_ref,profiles,support_inputs)
         item=get(ranked,key,nothing)
         measurements=isnothing(item) ? () : get(item,:meter_predictions,())
         comparisons=endpoint_comparisons(trials,measurements)

@@ -191,6 +191,10 @@ function execute_output_relation(image,evaluation;count_reads=nothing,compiler=n
     slots=fill("SceneBefore",max(1,evaluation.role_slots))
     prepared=isnothing(compiler) ? prepare_relation_query(image.program,image.signature;slots,library) :
         joint_compilation!(compiler,image.program,image.signature,library,slots)
+    return prepared_output_request(image,prepared,evaluation,start,count_reads)
+end
+
+function prepared_output_request(image,prepared,evaluation,start,count_reads)
     request=checked_relation_request(prepared,evaluation,:predict)
     authorized=time_ns()
     return with_relation_range_cost() do
@@ -1018,7 +1022,35 @@ function compile_support_image(operation)
     return (;signature=sig,program=render_term(query.term))
 end
 
-function support_image_input(rule,view,origin,proof,before_ref=nothing)
+# A public menu may ask the same image about exactly the same source
+# pixels at many different origins. Keep at most one physical input per
+# image for this menu. The original range and witness checks, compression
+# trials and request accounting still run for each occurrence.
+function support_image_table!(inputs,image,bindings,before_ref,cases,complete)
+    start=time_ns()
+    previous=get(inputs,image,nothing)
+    if isnothing(previous) || !same_joint_definition(previous.definition,image)
+        previous=nothing
+        definition=deepcopy(image)
+        prepared=prepare_relation_query(definition.program,definition.signature;
+            slots=["SceneBefore"],library=get(definition,:library,[]))
+        count_work!("support_image_compilations")
+    else
+        definition,prepared=previous.definition,previous.prepared
+    end
+    key=(;bindings,before_ref,cases,complete)
+    if !isnothing(previous) && isequal(key,previous.key) && isempty(previous.evaluation.withdrawn)
+        evaluation=previous.evaluation
+        count_work!("support_image_input_reuses")
+    else
+        evaluation=relation_effect_inputs(definition,bindings,before_ref;name="support-pixels",cases,complete)
+        inputs[image]=(;definition,prepared,key=merge(key,(;bindings=copy(bindings))),evaluation)
+        count_work!("support_image_input_builds")
+    end
+    return prepared_output_request(definition,prepared,evaluation,start,nothing)
+end
+
+function support_image_input(rule,view,origin,proof,before_ref=nothing;support_inputs=nothing)
     isnothing(proof) && return endpoint_input(rule,view,origin)
     image=get(proof,:row_image,nothing)
     isnothing(image) && return endpoint_input(rule,view,origin)
@@ -1034,8 +1066,10 @@ function support_image_input(rule,view,origin,proof,before_ref=nothing)
     end
     kind=first(rule.operation)
     cases=kind=="copy" ? nothing : kind=="lookup" ? rule.operation[4:end] : rule.operation[5:end]
-    table=evaluate_relation_effect(image,bindings,before_ref;name="support-pixels",cases,
-        complete=length(bindings)==length(points))
+    complete=length(bindings)==length(points)
+    table=isnothing(support_inputs) ?
+        evaluate_relation_effect(image,bindings,before_ref;name="support-pixels",cases,complete) :
+        support_image_table!(support_inputs,image,bindings,before_ref,cases,complete)
     values=Dict{Pixel,Int}()
     for (x,y,color) in keys(table.rows)
         (x,y) in selected || error("A support prediction escaped its bound cells")
