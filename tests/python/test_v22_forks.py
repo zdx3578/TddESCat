@@ -103,3 +103,4 @@ class Forks(unittest.TestCase):
         overall = statistics(reports, dict(bootstrap_seed=19, bootstrap_replicates=500))
         self.assertEqual((overall["evaluations"], overall["unique"]), (7,6))
         self.assertEqual(overall["changed"], x)
+        self.assertEqual(sum(g["comparable"] for g in overall["by_game"].values()), 5)

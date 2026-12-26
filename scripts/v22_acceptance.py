@@ -193,6 +193,11 @@ def public(context, seal):
     original = json.loads((report/"batch/summary.json").read_bytes())
     audited = [r["receipts"] for r in rows if "receipts" in r]
     totals = aggregate(audited) if audited else None
+    if totals is not None:
+        from scripts.v22_object_history import law_stability
+        shared = law_stability((r["game"], read(report/r["game"]/"receipts"/"law_history.json")) for r in audited)
+        save(report/"stability.json", shared)
+        totals.update(shared_laws=shared["shared"], shared_observations=shared["opportunities"])
     save(report/"receipts.json", dict(planned=planned, verified=totals,
                                      unverified=[r["game"] for r in rows if "receipts" not in r]))
     if not passed or len(audited) != len(rows):
