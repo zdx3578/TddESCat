@@ -1,3 +1,4 @@
+pub(crate) mod linear_use;
 use crate::candidates::enumerate_candidates;
 use crate::factor::{Factor, factored_min};
 use crate::lang::{LanguageFamily, StitchDisc, StitchEgraph, StitchLanguage, StitchOp, Weights, enode_fv};
@@ -632,7 +633,35 @@ impl<'a, F: LanguageFamily, O: StitchOp> StitchAnalysis<F::Apply<O>> for LowerBo
             // separable, so the min over the product factors into a sum of
             // per-factor minima (factors with no frozen slot add 0).
             let factors = &sizes.analysis.search_state.matches[i].factors;
-            let rewrite_size = stub_size + factored_min(factors, |k, v| if var_frozen[k] { sizes.get(sizes.egraph.find(v)) } else { 0 });
+            let arguments = if linear_use::supported(sizes.egraph) && sizes.analysis.search_state.freeze_rule {
+                // Typed definitions are closed. Each distinct free slot of
+                // the result must survive in some argument, even if the
+                // remaining holes expand. Charge only the excess over those
+                // leaves for frozen arguments with a fixed binding. Repeated
+                // arguments may still merge, so pay once per canonical class.
+                let unit = i64::from(weights.sym_var_cost);
+                let mut cost = sizes.egraph[eclass].data.fv.len() as i64 * unit;
+                let mut paid = Vec::new();
+                for f in factors {
+                    if f.rows.len() != 1 {
+                        continue;
+                    }
+                    for (&k, &v) in f.slots.iter().zip(&f.rows[0]) {
+                        if var_frozen[k] {
+                            let id = sizes.egraph.find(v);
+                            let extra = sizes.get(id) - sizes.egraph[id].data.fv.len() as i64 * unit;
+                            if extra > 0 && !paid.contains(&id) {
+                                paid.push(id);
+                                cost += extra;
+                            }
+                        }
+                    }
+                }
+                cost
+            } else {
+                factored_min(factors, |k, v| if var_frozen[k] { sizes.get(sizes.egraph.find(v)) } else { 0 })
+            };
+            let rewrite_size = stub_size + arguments;
             best = best.min(rewrite_size);
         }
         best

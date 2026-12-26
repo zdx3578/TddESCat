@@ -13,5 +13,6 @@ local_changes = [
     "Make typed search limits optional and report heap pops and retained/queued states for the open learning policy.",
     "Use the exact round baseline as the typed search cost-to-beat before a first winner exists.",
     "Pack exact seen-pattern keys and freeze masks, and restore seen maps from a stream.",
+    "Bound mandatory free slots and reject provably single-use linear definitions in typed best-first search.",
     "Use explicit iteration and node limits for initial equality saturation and rebuilds, without the implicit five-second cutoff.",
 ]

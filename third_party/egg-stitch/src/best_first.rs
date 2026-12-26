@@ -210,6 +210,12 @@ pub fn best_first_resumable<F: LanguageFamily, O: StitchOp>(
     mut save_and_pause: impl FnMut(&BestFirstCheckpoint<F, O>) -> bool,
 ) -> BestFirstResult<F, O> {
     let (shared, cost_cache, original_size) = setup_search(data, args);
+    let mut linear = if args.lower_bound.resolve(true) && !args.allow_useless_vars && shared.follow.is_none() {
+        crate::cost::linear_use::LinearUse::new(&shared.egraph, &cost_cache)
+    } else {
+        None
+    };
+    let mut linear_hits = 0usize;
     println!("{} {}", "original size of egraph:".dimmed(), original_size.to_string().bold());
 
     let budget = args.num_steps;
@@ -353,6 +359,13 @@ pub fn best_first_resumable<F: LanguageFamily, O: StitchOp>(
         successors.retain(|c| c.within_match_set_cap(args.max_match_set));
 
         for child_state in successors {
+            if let Some(index) = linear.as_mut()
+                && let [site] = child_state.matches.as_slice()
+                && index.single_site(&shared.egraph, &cost_cache, site.root_eclass)
+            {
+                linear_hits += 1;
+                continue;
+            }
             if let Some(ref follow) = shared.follow
                 && !child_state.matches_follow(follow)
             {
@@ -506,6 +519,9 @@ pub fn best_first_resumable<F: LanguageFamily, O: StitchOp>(
     println!("{} {} {}", "footprint-set hits:".dimmed(), fp_hits.to_string().bold(), format!("(proxy-skips: {}, capped: {}, time: {:.3}s)", fp_skips, fp_capped, fp_secs).dimmed());
     println!("{} {}", "dominance hits:".dimmed(), run.dominance_hits.to_string().bold());
     run.lower_bound_pruner.print_stats();
+    if linear.is_some() {
+        println!("single-use exclusions since start or resume: {linear_hits}");
+    }
     println!("{} {}", "useless-frozen hits:".dimmed(), run.useless_frozen_hits.to_string().bold());
     println!("{} {}", "useless-inline hits:".dimmed(), run.useless_inline_hits.to_string().bold());
     println!("{} {} {}", "compute_cost calls:".dimmed(), run.cost_calls.to_string().bold(), format!("(time: {:.3}s)", run.cost_time.as_secs_f64()).dimmed());
