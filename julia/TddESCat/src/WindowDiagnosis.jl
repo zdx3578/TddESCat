@@ -708,23 +708,17 @@ function route_window_requests(schedule,interventions,pressure,groups,window)
         push!(evidence,(;id,events=usable,groups=witnesses,missing,domains=length(domains)))
         kind=response_field(source,:kind)
         scope=response_field(request,:scope)
-        ranked[id]=(;kind,scope,domains,count=length(witnesses),
+        haskey(ranked,id) && error("Duplicate window request")
+        ranked[id]=(;kind,scope,domains,groups=witnesses,missing=!isempty(missing),
+            pressure=pressure.cognitive.residual_reads>0,
             ready=pressure.cognitive.residual_reads>0 && !isempty(witnesses) && isempty(missing))
         push!(positions,pos)
     end
-    moves=NamedTuple[]
-    # A tie, an incomparable domain or a missing origin pins the original order.
-    for i in 2:length(positions)
-        for j in i:-1:2
-            a,b=positions[j-1],positions[j]
-            left,right=response_field(requests[a],:id),response_field(requests[b],:id)
-            l,r=ranked[left],ranked[right]
-            l.ready && r.ready && l.scope==r.scope && l.kind==r.kind &&
-                r.count>l.count && issubset(l.domains,r.domains) || break
-            requests[a],requests[b]=requests[b],requests[a]
-            push!(moves,(;before=left,preferred=right,reason="more_independent_residual_groups"))
-        end
-    end
+    names=original[positions]
+    order,trace=residual_request_order([ranked[k] for k in names])
+    requests[positions]=requests[positions[order]]
+    moves=NamedTuple[(;before=names[a],preferred=names[b],reason="more_independent_residual_groups")
+                     for (a,b) in trace]
     routing=(;version=1,original,evidence,moves,ordered=ids())
     return merge(schedule,(;pending_requests=requests)),routing
 end
@@ -884,26 +878,30 @@ function available_window_requests(store,digest,enabled)
 end
 
 function active_window_construction_request(requests,knowledge,observation)
+    tasks=[r for r in requests if r["owner"]=="construction"]
+    isempty(tasks) && return nothing
     domain=trial_domain(observation)
-    for request in requests
-        request["owner"]=="construction" || continue
+    key=response_digest(domain)
+    available=Set(knowledge.constructions.queue)
+    rows=NTuple{6,Bool}[]
+    for request in tasks
         task=get(knowledge.constructions.tasks,request["question"],nothing)
-        response_digest(request["scope"])==response_digest(domain) || continue
-        (isnothing(task) || task.front.catalog!=request["catalog"] || task.domain!=domain) && continue
-        request["question"] in knowledge.constructions.queue || continue
-        return request
+        push!(rows,(request["owner"]=="construction",response_digest(request["scope"])==key,
+            !isnothing(task),!isnothing(task) && task.front.catalog==request["catalog"],
+            !isnothing(task) && task.domain==domain,request["question"] in available))
     end
-    return nothing
+    index,_=window_demand(rows)
+    return index==0 ? nothing : tasks[index]
 end
 
 function active_window_history_request(requests,relations,observation,context;routing_version=1)
-    for request in requests
-        request["owner"]=="history" && request["context"]==context || continue
-        request["receipt"]==relation_receipt(observation,context) || continue
-        visited=Set(key for (before,key) in keys(relations.visits) if before==context)
-        return (;request,visited,routing_version)
-    end
-    return nothing
+    tasks=[r for r in requests if r["owner"]=="history"]
+    any(r->r["context"]==context,tasks) || return nothing
+    receipt=relation_receipt(observation,context)
+    index,_=window_demand([(r["context"]==context,r["context"]==context && r["receipt"]==receipt) for r in tasks])
+    index==0 && return nothing
+    visited=Set(key for (before,key) in keys(relations.visits) if before==context)
+    return (;request=tasks[index],visited,routing_version)
 end
 
 function window_construction_slice(bank,request,feedback)
