@@ -37,6 +37,8 @@ class NativeKernel(unittest.TestCase):
 
     def test_reject_crossed_or_truncated_requests(self):
         for body in ("22 18 1 0 0\n", "22 17 2 0 0\n", "22 17 1 1 1\n1 1\n22 17 1 0 0\n",
+                     "22 17 1 9 1\n0\n1 2 1\n1\n",
+                     "22 17 1 9 1\n0\n1 1 0\n1\n22 17 2 9 1\n0\n1 4 1\n1\n",
                      "22 17 1 7 2\n1 2\n1\n", "22 17 1 99 1\n", "22 17 1 1 1\nPrint(4);\n"):
             result = self.run_wire(body)
             self.assertNotEqual(result.returncode, 0, body)

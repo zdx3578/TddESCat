@@ -1,6 +1,6 @@
 # One sealed worker for the entire learner. Only integers and a closed set of
 # reply tags cross the wire. Keep the lock through validation and accounting.
-const ACTION_OPERATIONS=("matches","cover","binding","visible","preimage","projection","factor","finite")
+const ACTION_OPERATIONS=("matches","cover","binding","visible","preimage","projection","factor","finite","minima","partitions")
 const ACTION_PROTOCOL=22
 const ACTION_PACKAGE=normpath(joinpath(@__DIR__,"../../../gap/ActionCognition"))
 const ACTION_PROGRAM=joinpath(ACTION_PACKAGE,"bin","serve.g")
@@ -18,6 +18,7 @@ mutable struct ActionKernel
     native_calls::Int
     cache_hits::Int
     failures::Int
+    search_windows::Dict{Tuple{UInt,Symbol},NamedTuple}
     guard::ReentrantLock
 end
 
@@ -55,7 +56,7 @@ function with_action_kernel(f,gap,roots,versions)
         ready=split(readline(process))
         expected=["ready",string(ACTION_PROTOCOL),string(session),"0",versions...,join(ACTION_OPERATIONS,',')]
         ready==expected || error("Native CAP identity mismatch: expected $expected, loaded $ready")
-        kernel=ActionKernel(process,copy(versions),session,0,0,0,Dict(),0,0,0,0,ReentrantLock())
+        kernel=ActionKernel(process,copy(versions),session,0,0,0,Dict(),0,0,0,0,Dict(),ReentrantLock())
         result=f(kernel)
         lock(kernel.guard) do
             println(process,"$ACTION_PROTOCOL $session $(kernel.sequence+1) 0 0")

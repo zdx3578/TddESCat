@@ -1,5 +1,6 @@
 include("ActionTransport.jl")
 include("QuotientDimensions.jl")
+include("PartitionSearch.jl")
 
 const QuotientScope=Tuple{Bool,Bool,Bool}
 quotient_scope(input)=(input.count>0,input.previous[1]==6,input.command[1]==6)
@@ -38,7 +39,7 @@ end
 
 # Within one axis, recurse towards coarser forms while keeping the same
 # joint purpose. Equal finite partitions share proofs, not their algorithms.
-function quotient_descend!(solutions,selection,alternatives,answers,seen)
+function quotient_descend!(solutions,selection,alternatives,answers,seen,checks)
     identity=Tuple(axis.program for axis in selection)
     identity in seen && return
     push!(seen,identity)
@@ -47,12 +48,15 @@ function quotient_descend!(solutions,selection,alternatives,answers,seen)
         children=get(alternatives,axis.program[1],QuotientAxis[])
         for child in children
             maximum(child.column)<maximum(axis.column) || continue
-            quotient_conflict([axis.column],child.column)==(0,0) || continue
             candidate=copy(selection)
             candidate[position]=child
-            quotient_conflict([item.column for item in candidate],answers)==(0,0) || continue
+            key=Tuple(item.column for item in candidate)
+            sufficient=get!(checks,key) do
+                quotient_conflict(key,answers)==(0,0)
+            end
+            sufficient || continue
             expanded=true
-            quotient_descend!(solutions,candidate,alternatives,answers,seen)
+            quotient_descend!(solutions,candidate,alternatives,answers,seen,checks)
         end
     end
     expanded || push!(solutions,selection)
@@ -76,15 +80,10 @@ function fit_quotient!(learning,samples,reference,rules)
         # Keep the least distinguishing reads covering the most actual
         # disagreements. Multiple tied programs can define the same column.
         if !isempty(candidates)
-            conflicts=[(left,right) for left in eachindex(inputs) for right in left+1:length(inputs)
-                if coarse.classes[left]==coarse.classes[right] && answers[left]!=answers[right]]
-            gain(axis)=count(pair->axis.column[pair[1]]!=axis.column[pair[2]],conflicts)
-            maximum_gain=maximum(gain,candidates)
-            seen_columns=Set{Vector{Int}}()
-            for axis in candidates
-                gain(axis)==maximum_gain || continue
-                axis.column in seen_columns && continue
-                push!(seen_columns,axis.column)
+            gains=[distinction_gain(coarse.classes,axis.column,answers) for axis in candidates]
+            maximum_gain=maximum(gains)
+            for (axis,gain) in zip(candidates,gains)
+                gain==maximum_gain || continue
                 push!(axes,axis)
                 count_quotient!(learning,:relative_inventions)
             end
@@ -118,29 +117,42 @@ function fit_quotient!(learning,samples,reference,rules)
     alternatives=Dict{Symbol,Vector{QuotientAxis}}()
     for axis in primary
         children=coarsen_quotient_axis(axis,inputs,purposes)
+        # Test the restriction once per parent, before branching on
+        # the other axes. Algebraic descendants can share a partition.
+        filter!(child->quotient_conflict([axis.column],child.column)==(0,0),children)
         isempty(children) && continue
         alternatives[axis.program[1]]=children
         count_quotient!(learning,:coarsenings,length(children))
         length(unique([child.column for child in children]))>1 && count_quotient!(learning,:branching_axes)
     end
     columns=[axis.column for axis in axes]
-    minima=quotient_minima(columns,answers)
+    search=partition_search(worker,columns,answers;scope=(objectid(samples),reference))
+    for k in (:columns,:unique_columns,:queued,:pruned,:nodes,:asks,:constructed,:tested,:transmitted,:delta)
+        count_quotient!(learning,Symbol("search_",k),getproperty(search,k))
+    end
+    minima=materialize_minima(search)
     count_quotient!(learning,:minimal_readings,length(minima))
     length(minima)>1 && count_quotient!(learning,:antichains)
     solutions=Vector{QuotientAxis}[]
     seen=Set{Any}()
+    checks=Dict{Tuple,Bool}()
     for key in minima
-        quotient_descend!(solutions,axes[key],alternatives,answers,seen)
+        quotient_descend!(solutions,axes[key],alternatives,answers,seen,checks)
     end
+    count_quotient!(learning,:relaxation_checks,length(checks))
     dependencies=sort!(unique!(vcat([sample.before for sample in samples],[sample.event for sample in samples])))
     kinds=[input.command[1] for input in inputs]
+    proofs=Dict{Vector{Int},QuotientProof}()
     for selection in solutions
         # Canonicalize the joint reading *before* constructing an expensive
         # diagram for another program with the same finite kernel.
         selected=Vector{Int}[axis.column for axis in selection]
-        joint=quotient_codes([Int[column[position] for column in selected] for position in eachindex(inputs)])
+        joint=joint_column(selected,length(inputs))
         maximum(joint)==length(inputs) && continue
-        proof=quotient_factor!(worker,selected,answers)
+        proof=get!(proofs,joint) do
+            count_quotient!(learning,:proof_diagrams)
+            quotient_factor!(worker,[joint],answers)
+        end
         proof.witness==(0,0) || error("invalid sufficient reading")
         push!(rules,QuotientRule(reference,selection,proof,representatives,unresolved,dependencies,kinds))
         count_quotient!(learning,:operator_fits)

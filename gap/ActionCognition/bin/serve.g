@@ -12,8 +12,8 @@ ACRead := function(stream,n)
     return row;
 end;
 
-ACRequest := function(stream,op,n)
-    local a,b,m,legs,answers,rows;
+ACRequest := function(stream,op,n,state)
+    local a,m,legs,answers,rows,revision;
     if n<0 or (n=0 and op<>8) then Error("empty action diagram"); fi;
     if op=1 then
         rows:=List([1..n],i->ACRead(stream,2));
@@ -39,14 +39,21 @@ ACRequest := function(stream,op,n)
         return CallFuncList(ACFactor,List([1..2],i->ACRead(stream,n)));
     elif op=8 then
         return CallFuncList(ACFiniteAction,List([1..4],i->ACRead(stream,n)));
+    elif op in [9,10] then
+        m:=ACRead(stream,1)[1];
+        if m<0 then Error("negative column count"); fi;
+        if op=9 then revision:=ACRead(stream,3); answers:=ACRead(stream,n); fi;
+        legs:=List([1..m],i->ACRead(stream,n));
+        if op=9 then return ACSearchDelta(state,revision[1],revision[2],revision[3],legs,answers); fi;
+        return ACPartitions(n,legs);
     fi;
     Error("unknown action operation");
 end;
 
 ACServe := function()
-    local stream, request, session, seq, ops, op, answer, n;
-    stream:=InputTextUser();
-    ops:=["matches","cover","binding","visible","preimage","projection","factor","finite"];
+    local stream, request, session, seq, ops, op, answer, n, state;
+    stream:=InputTextUser(); state:=[];
+    ops:=["matches","cover","binding","visible","preimage","projection","factor","finite","minima","partitions"];
     request:=ACRead(stream,5);
     session:=request[2];
     if request<>[22,session,0,0,0] or session<=0 then Error("invalid action handshake"); fi;
@@ -60,7 +67,7 @@ ACServe := function()
         op:=request[4]; n:=request[5];
         if op=0 and n=0 then break; fi;
         if not op in [1..Length(ops)] then Error("undeclared action question"); fi;
-        answer:=ACRequest(stream,op,n);
+        answer:=ACRequest(stream,op,n,state);
         Print(ops[op]," 22 ",session," ",seq," ",Length(answer)," ",
               JoinStringsWithSeparator(List(answer,String)," "),"\n");
     od;

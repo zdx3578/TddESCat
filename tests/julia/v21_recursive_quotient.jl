@@ -9,12 +9,33 @@ include(joinpath(@__DIR__,"../bench/v22_test_kernel.jl"))
     children=Effects.coarsen_quotient_axis(axis,inputs,Vector{Int}[])
     @test any(item->item.column==[1,1,2,2],children)
     @test any(item->item.column==[1,2,2,1],children)
-    @test Effects.quotient_minima([[1,1,2,2],[1,2,2,1]],[1,2,3,4])==[[1,2]]
-    @test Effects.quotient_minima([[1,1,2,2],[2,2,1,1]],[1,1,2,2])==[[1],[2]]
-    @test Effects.quotient_minima([[1,1,2,2],[2,2,1,1]],[1,1,2,1])==Vector{Int}[]
 end
 
 with_test_kernel(only(ARGS)) do worker
+    @testset "native minimal distinctions" begin
+        minimal(c,y)=Effects.materialize_minima(Effects.partition_search(worker,c,y))
+        @test minimal([[1,1,2,2],[1,2,2,1]],[1,2,3,4])==[[1,2]]
+        @test minimal([[1,1,2,2],[2,2,1,1]],[1,1,2,2])==[[1],[2]]
+        @test minimal([[1,1,2,2],[2,2,1,1]],[1,1,2,1])==Vector{Int}[]
+    end
+    @testset "incremental search, split aliases, remerge and withdrawal" begin
+        scope=(UInt(1),:screen)
+        search(c,y)=Effects.partition_search(worker,c,y;scope)
+        first=search([[1,1,2],[2,2,1]],[1,1,2])
+        @test !first.delta && Effects.materialize_minima(first)==[[1],[2]]
+        split=search([[1,1,2,2],[2,2,1,2]],[1,1,2,1])
+        @test !split.delta && Effects.materialize_minima(split)==[[2]]
+        both=search([[1,1,2,2,1],[2,2,1,2,1]],[1,1,2,1,1])
+        @test both.delta && Effects.materialize_minima(both)==[[1,2]]
+        invalid=search([[1,1,2,2,1,1],[2,2,1,2,1,1]],[1,1,2,1,1,2])
+        @test invalid.delta && isempty(invalid.solutions)
+        still=search([[1,1,2,2,1,1,1],[2,2,1,2,1,1,1]],[1,1,2,1,1,2,2])
+        @test still.delta && still.tested==0 && isempty(still.solutions)
+        restored=search([[1,1,2],[2,2,1]],[1,1,2])
+        @test !restored.delta && restored.solutions==first.solutions
+        @test_throws ArgumentError search([[1,2]],[1])
+        @test Effects.distinction_gain([1,1,1,2],[1,2,2,2],[1,2,3,3])==2
+    end
     @testset "native factor, inverse image and conflict" begin
         proof=Effects.quotient_factor!(worker,[[1,2,1,2],[2,1,2,1]],[2,1,2,1])
         @test proof.table[proof.classes]==[2,1,2,1]

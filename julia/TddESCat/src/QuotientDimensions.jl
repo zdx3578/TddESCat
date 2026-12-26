@@ -157,52 +157,25 @@ function invent_quotient_axes!(axes,inputs,answers)
         columns=[axis.column for axis in axes]
         left,right=quotient_conflict(columns,answers)
         left==0 && return invented
-        conflicts=[(first,second) for first in eachindex(inputs) for second in first+1:length(inputs)
-                   if answers[first]!=answers[second] && all(column->column[first]==column[second],columns)]
-        separable=findfirst(pair->inputs[pair[1]].frame!=inputs[pair[2]].frame,conflicts)
+        groups=joint_column(columns,length(inputs))
+        separable=differing_input_pair(inputs,groups,answers)
         isnothing(separable) && return invented
-        left,right=conflicts[separable]
+        left,right=separable
         before,other=inputs[left].frame,inputs[right].frame
         winner=0
         best=0
         for address in eachindex(before)
             before[address]==other[address] && continue
-            gain=count(pair->inputs[pair[1]].frame[address]!=inputs[pair[2]].frame[address],conflicts)
+            gain=distinction_gain(groups,[input.frame[address] for input in inputs],answers)
             if gain>best
                 best=gain
                 winner=address
-                best==length(conflicts) && break
             end
         end
         winner==0 && return invented
         push!(axes,quotient_axis(inputs,(:public_cell,:at,winner)))
         invented+=1
     end
-end
-
-# Grow a joint reading only by splitting an actual obstruction. A solution
-# prunes its supersets, never another incomparable solution. All column
-# aliases are retained for re-evaluation on new inputs.
-function quotient_minima(columns,answers)
-    queue=[Int[]]
-    visited=Set(queue)
-    solutions=Vector{Int}[]
-    for key in queue
-        any(solution->issubset(solution,key),solutions) && continue
-        left,right=quotient_conflict(columns[key],answers)
-        if left==0
-            push!(solutions,key)
-            continue
-        end
-        for index in eachindex(columns)
-            columns[index][left]==columns[index][right] && continue
-            child=sort!([key;index])
-            child in visited && continue
-            push!(visited,child)
-            push!(queue,child)
-        end
-    end
-    solutions
 end
 
 # A counterexample to the coarser, command-only question may already
