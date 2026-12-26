@@ -39,4 +39,5 @@ ACTestFinite := function()
     Print("finite actions checked ",total,"\n");
 end;
 ACTestFinite();
+ReadPackage("ActionCognition","tst/generators.g");
 QUIT_GAP(0);

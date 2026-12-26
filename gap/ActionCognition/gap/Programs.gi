@@ -466,3 +466,5 @@ ACScopeApply := function(state,generation,revision,frames,origins,questions)
     Append(wire,common); Append(wire,Flat(rows));
     return wire;
 end;
+
+ReadPackage("ActionCognition","gap/MethodGeneration.gi");

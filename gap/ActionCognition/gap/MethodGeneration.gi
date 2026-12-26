@@ -1,0 +1,180 @@
+# Generators for a pure subproblem. The input consists of observations
+# in one closed scope, partitioned by the already known part of the key.
+# A result is indexed by *every* original candidate, including aliases.
+# A compiled program is a DAG of equality histograms, with a total map
+# from the original four signed obligations per definition to its nodes.
+#
+# Types: ordered readings, histogram expressions, pair counts, gains,
+# observed image of readings, observed image of expressions.
+BindGlobal("ACGainTypes",[
+    [1,0,0],[2,1,0],[3,2,0],[4,3,0],
+    [5,1,0],[6,2,0],[1,5,0],[2,6,0],[4,4,5],[3,3,6]
+]);
+BindGlobal("ACGainRoot",[[1,0,0],[2,1,0],[3,2,0],[4,3,0]]);
+
+# Type alone cannot show that a pullback reinstates the original index.
+# Check the two pure maps and the scopes of their binders explicitly.
+ACCheckGenerator := function(code)
+    local base,binders,stack,i,r,k;
+    ACTypeGraph(code,ACGainTypes);
+    base:=[]; binders:=[]; stack:=[];
+    for i in [1..Length(code)] do
+        r:=code[i]; k:=r[1];
+        if r[2]<>i-1 then Error("skipped generator dependency"); fi;
+        if k<=4 then Add(base,k);
+        elif k<=6 then
+            if k in binders or Length(base)<>k-4 then Error("bad image domain"); fi;
+            Add(binders,k); Add(stack,i);
+        elif k<=8 then
+            if code[i-1][1]<>k-2 then Error("unbound image"); fi;
+        elif IsEmpty(stack) or Remove(stack)<>r[3] or code[r[3]][1]<>k-4 then
+            Error("substituted inverse");
+        fi;
+    od;
+    if base<>[1,2,3,4] or not IsEmpty(stack) then Error("incomplete generator"); fi;
+end;
+
+# One rewrite schema for a map A -> B. Factor its argument table through
+# the observed image, run the map there, pull the result back along the
+# saved surjection. Nested maps are allowed. No executable text is emitted.
+ACMapFactor := function(code,site)
+    local types,domain,range,first,last,i,r,child,stack,ref;
+    ACCheckGenerator(code);
+    if not site in [2,3] then Error("effectful or unknown map"); fi;
+    types:=ACTypeGraph(code,ACGainTypes);
+    first:=PositionProperty(code,r->r[1]=site);
+    domain:=types[first-1];
+    if code[first-1][1] in [7,8] then Error("map already factored"); fi;
+    range:=5-domain;
+    last:=First([first..Length(code)],i->types[i]=range);
+    # Include any existing inner pullback in the body.
+    while last<Length(code) and types[last+1]=range do last:=last+1; od;
+    child:=[]; ref:=[];
+    for i in [1..Length(code)] do
+        if i=first then
+            stack:=Length(child)+1;
+            Add(child,[4+domain,Length(child),0]);
+            Add(child,[6+domain,Length(child),0]);
+        fi;
+        r:=code[i]; ref[i]:=Length(child)+1;
+        if r[3]=0 then Add(child,[r[1],Length(child),0]);
+        else Add(child,[r[1],Length(child),ref[r[3]]]); fi;
+        if i=last then Add(child,[8+domain,Length(child),stack]); fi;
+    od;
+    ACCheckGenerator(child);
+    return child;
+end;
+
+# Replay the modifier from the parent's closed work trace. Rank candidate
+# insertions by actually repeated row visits. The caller must still verify
+# equality and cost on a later, disjoint task before publication.
+ACModifyGenerator := function(code,profile)
+    local sites,winner,gain,i,site,avoided;
+    ACCheckGenerator(code);
+    if IsEmpty(profile) or not ForAll(profile,p->Length(p)=5 and ForAll(p,IsPosInt)
+        and p[2]>=p[3] and p[4]>=p[5]) then Error("bad closed profile"); fi;
+    sites:=[]; winner:=0; gain:=0;
+    for i in [2..Length(code)] do
+        site:=code[i][1];
+        if not site in [2,3] or code[i-1][1] in [7,8] then continue; fi;
+        if site=2 then avoided:=Sum(profile,p->4*p[1]*(p[2]-p[3]));
+        else avoided:=Sum(profile,p->p[1]*(p[4]-p[5])); fi;
+        Add(sites,[i,site,avoided]);
+        if avoided>gain then gain:=avoided; winner:=site; fi;
+    od;
+    if winner=0 then return rec(sites:=sites,site:=0,code:=code); fi;
+    return rec(sites:=sites,site:=winner,code:=ACMapFactor(code,winner));
+end;
+
+# Densify by first occurrence. Positive dense labels on entry keep the
+# array bounded. Never use the coloring of one candidate as another's.
+ACGainKey := function(values)
+    local labels,ids,next,k;
+    labels:=[]; ids:=[]; next:=0;
+    for k in values do
+        if not IsBound(labels[k]) then next:=next+1; labels[k]:=next; fi;
+        Add(ids,labels[k]);
+    od;
+    return ids;
+end;
+
+ACGainImage := function(table)
+    local image;
+    image:=Set(table);
+    return rec(values:=image,projection:=List(table,x->PositionSorted(image,x)));
+end;
+
+ACGenerateGain := function(code,group,readings,answer)
+    local n,program,i,r,op,table,maps,j;
+    ACCheckGenerator(code);
+    n:=Length(group);
+    if n=0 or IsEmpty(readings) or not ForAll(Concatenation([group,answer],readings),
+       v->Length(v)=n and ForAll(v,x->IsInt(x) and x>0 and x<=n)) then
+        Error("expected a total bounded categorical table");
+    fi;
+    program:=rec(group:=group,answer:=answer,readProjection:=[],termProjection:=[]);
+    maps:=[];
+    for i in [1..Length(code)] do
+        r:=code[i]; op:=r[1];
+        if op=1 then table:=List(readings,ACGainKey);
+        elif op=2 then
+            program.readings:=table;
+            table:=[];
+            for j in [1..Length(program.readings)] do
+                Append(table,[[1,0],[3,j],[5,0],[7,j]]);
+            od;
+        elif op=3 then program.terms:=table;
+        elif op=4 then program.signs:=[1,-1,-1,1];
+        elif op in [5,6] then maps[i]:=ACGainImage(table);
+        elif op in [7,8] then table:=maps[r[2]].values;
+        elif op=9 then program.readProjection:=maps[r[3]].projection;
+        elif op=10 then program.termProjection:=maps[r[3]].projection;
+        fi;
+    od;
+    return program;
+end;
+
+# Mixed radix is injective on this scope. Each histogram contributes
+# sum_f binom(f,2) without materializing a list of unordered pairs.
+ACGainPairs := function(keys)
+    return Sum(Collected(keys),p->QuoInt(p[2]*(p[2]-1),2));
+end;
+
+ACRunGain := function(p)
+    local radix,base,terms,term,keys,counts,gains,i;
+    radix:=Length(p.group)+1;
+    base:=radix*p.group;
+    counts:=[];
+    for term in p.terms do
+        if term[1]=1 then keys:=p.group;
+        elif term[1]=3 then keys:=base+p.readings[term[2]];
+        elif term[1]=5 then keys:=base+p.answer;
+        elif term[1]=7 then keys:=radix*(base+p.readings[term[2]])+p.answer;
+        else Error("unrecognized count projection"); fi;
+        Add(counts,ACGainPairs(keys));
+    od;
+    if IsEmpty(p.termProjection) then terms:=counts;
+    else terms:=counts{p.termProjection}; fi;
+    gains:=[];
+    for i in [1..Length(p.readings)] do Add(gains,p.signs*terms{[4*i-3..4*i]}); od;
+    if not IsEmpty(p.readProjection) then gains:=gains{p.readProjection}; fi;
+    return rec(counts:=counts,gains:=gains);
+end;
+
+ACGainReport := function(code,group,readings,answer,verbose)
+    local start,compiled,ended,program,result,header,stats;
+    start:=NanosecondsSinceEpoch();
+    program:=ACGenerateGain(code,group,readings,answer);
+    compiled:=NanosecondsSinceEpoch();
+    result:=ACRunGain(program);
+    ended:=NanosecondsSinceEpoch();
+    header:=[Length(program.readings),Length(program.terms),compiled-start,ended-compiled];
+    if not verbose then return Concatenation(header,result.gains); fi;
+    # Discovery-only diagnostics. No speculative profiling in live calls.
+    stats:=[Length(group),Length(program.readings),Length(Set(program.readings)),
+            Length(program.terms),Length(Set(program.terms))];
+    return Concatenation(header,result.gains,stats,
+        [Length(program.readProjection)],program.readProjection,
+        [Length(program.termProjection)],program.termProjection,
+        Flat(program.terms),result.counts);
+end;

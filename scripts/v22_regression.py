@@ -144,8 +144,9 @@ class Checks:
         compute = (out/"compute.log").read_text()
         if "test_design_batch." not in compute or "skipped" in compute or not compute.rstrip().endswith("OK"):
             raise ValueError("Incomplete circuit worker tests")
-        if "finite actions checked 4369" not in (out/"gap.log").read_text():
-            raise ValueError("Missing direct finite-action checks")
+        direct = (out/"gap.log").read_text().splitlines()
+        if "finite actions checked 4369" not in direct or "generated gain definitions checked 21388" not in direct:
+            raise ValueError("Missing direct finite-action or generator checks")
         suites = [
             ("v21_native_projection",), ("v21_service_projection",), ("v21_recursive_quotient", self.gap),
             ("v21_control_service",), ("v21_slot_routes",), ("v21_native_control",),
@@ -176,7 +177,7 @@ class Checks:
         return dict(task_cut=file_digest(out/"cut"/"seal.json"),
                     compute=int(re.search(r"Ran (\d+) tests", compute)[1]), julia={k: v["passed"] for k, v in self.results.items() if k.startswith("julia-")},
                     python=dict(discovered=len(inventory["tests"]), skipped=len(inventory["skipped"]),
-                                required=inventory["required"]), gap=4369)
+                                required=inventory["required"]), gap=4369, generated_definitions=21388)
 
     def fixed(self, mode):
         folder = self.root/mode
