@@ -428,3 +428,141 @@ ACIncidence := function(roles,commands,premises,base,overrides,relations)
              counts[2],counts[1],Length(evidence),Length(cells),Length(conflicts)];
     return Concatenation(answer,left,right,Flat(evidence),Flat(cells),Flat(conflicts));
 end;
+
+# Motion is a relation of a command to observed members. Distances
+# forget orientation and multiplicity. Return the whole tied fibre.
+ACOffsets := function(sites,point)
+    local distance, nearest, p, delta, d;
+    distance:=infinity; nearest:=[];
+    for p in sites do
+        delta:=point-p;
+        d:=AbsInt(delta[1])+AbsInt(delta[2]);
+        if d<distance then distance:=d; nearest:=[delta];
+        elif d=distance then Add(nearest,delta); fi;
+    od;
+    Sort(nearest);
+    return nearest;
+end;
+
+ACRoleReadings := function(geometry,events)
+    local event,sites,answer,offsets,kind,point;
+    for sites in geometry do
+        if IsEmpty(sites) or Length(Set(sites))<>Length(sites) then Error("nonbijective geometry"); fi;
+    od;
+    answer:=[];
+    for event in events do
+        if event[1]<1 or event[1]>Length(geometry) then Error("unknown binding"); fi;
+        kind:=event[2]; point:=event{[3,4]};
+        if kind=6 then
+            offsets:=ACOffsets(geometry[event[1]],point);
+            Add(answer,Length(offsets)); Append(answer,Flat(offsets));
+        elif kind in [1..5] and point=[-1,-1] then Add(answer,0);
+        else Error("unbound public command"); fi;
+    od;
+    return answer;
+end;
+
+# An inverse point must equal a member plus EACH required offset.
+# Use a single translated support as the seed and reject missing ties
+# before reading other positions. Radius zero needs no further work.
+ACInverseOffsets := function(sites,words)
+    local answer,set,offsets,distance,p,q,d,area,near,
+          i,j,ok,selected,probes;
+    set:=Set(sites);
+    if Length(set)<>Length(sites) or IsEmpty(set) then Error("invalid inverse support"); fi;
+    answer:=[];
+    for offsets in words do
+        if IsEmpty(offsets) or offsets<>Set(offsets) then Error("invalid tied offsets"); fi;
+        distance:=Sum(offsets[1],AbsInt);
+        if not ForAll(offsets,p->Sum(p,AbsInt)=distance) then Error("unequal offsets"); fi;
+        selected:=[]; probes:=0;
+        # Only enumerate an exclusion neighbourhood if it is smaller
+        # than scanning the actual support. No bounding rectangle.
+        area:=2*distance*(distance+1)+1;
+        near:=[];
+        if area<Length(sites) then
+            for i in [-distance..distance] do
+                d:=distance-AbsInt(i);
+                for j in [-d..d] do
+                    if not [i,j] in offsets then Add(near,[i,j]); fi;
+                od;
+            od;
+        fi;
+        for p in sites do
+            q:=p+offsets[1];
+            if not ForAll(offsets,d->q-d in set) then continue; fi;
+            if distance=0 then ok:=true;
+            elif area<Length(sites) then
+                probes:=probes+1; ok:=not ForAny(near,d->q-d in set);
+            else
+                probes:=probes+1; ok:=ACOffsets(sites,q)=offsets;
+            fi;
+            if ok then Add(selected,q); fi;
+        od;
+        Sort(selected);
+        Append(answer,[Length(selected),probes]); Append(answer,Flat(selected));
+    od;
+    return answer;
+end;
+
+# All directed differences relative to the SAME vertex are required.
+# Translation preserves each edge in both directions. A rare visible
+# member is the posting list for this join, not a privileged identity.
+ACRebind := function(height,width,screen,patterns,fixed)
+    local visible,x,y,i,pattern,order,root,answers,matches,
+          checked,point,offset,possible,match,restricted,idx,phase,
+          lo,hi,step,anchor,queries;
+    if height<1 or width<1 or Length(screen)<>height*width or
+       Minimum(screen)<0 or Maximum(screen)>255 then Error("bad rebinding image"); fi;
+    visible:=List([1..256],i->[]);
+    for x in [0..width-1] do
+        for y in [0..height-1] do Add(visible[screen[1+x+y*width]+1],[x,y]); od;
+    od;
+    answers:=[];
+    restricted:=fixed<>fail;
+    for idx in [1..Length(patterns)] do
+        pattern:=patterns[idx];
+        if IsEmpty(pattern) or not ForAll(pattern,r->r[3]>=0 and r[3]<=255)
+            or Length(Set(pattern,r->r{[1,2]}))<>Length(pattern) or
+            pattern[1]{[1,2]}<>[0,0] then Error("nonbijective role pattern"); fi;
+        order:=[1..Length(pattern)]+0;
+        SortBy(order,i->[Length(visible[pattern[i][3]+1]),i]);
+        root:=pattern[order[1]]; anchor:=root{[1,2]};
+        possible:=visible[root[3]+1]; matches:=[]; checked:=0;
+        lo:=[-Minimum(List(pattern,p->p[1])),-Minimum(List(pattern,p->p[2]))];
+        hi:=[width-1-Maximum(List(pattern,p->p[1])),height-1-Maximum(List(pattern,p->p[2]))];
+        match:=function(origin,first)
+            local j,site,x,y;
+            if origin[1]<lo[1] or origin[1]>hi[1] or origin[2]<lo[2] or origin[2]>hi[2] then
+                return false;
+            fi;
+            for j in [first..Length(order)] do
+                site:=pattern[order[j]]; x:=origin[1]+site[1]; y:=origin[2]+site[2];
+                checked:=checked+1;
+                if screen[1+x+y*width]<>site[3] then return false; fi;
+            od;
+            return true;
+        end;
+        # If an exact witnessed site is available, no other translation
+        # can be used by this question. Otherwise ambiguity is proved by
+        # TWO distinct bindings; keep the original query for later wakeup.
+        step:=0; phase:=0;
+        if restricted then
+            queries:=fixed[idx];
+            if queries<>Set(queries) then Error("unidentified fixed origin"); fi;
+            matches:=Filtered(queries,o->match(o,1));
+            if not IsEmpty(matches) then phase:=1; fi;
+        fi;
+        if phase=0 then
+            for point in possible do
+                step:=step+1; offset:=point-anchor;
+                if match(offset,2) then Add(matches,offset); fi;
+                if restricted and Length(matches)=2 then break; fi;
+            od;
+        fi;
+        if restricted then Append(answers,[phase,step]); fi;
+        Append(answers,[order[1],Length(possible),checked,Length(matches)]);
+        Append(answers,Flat(matches));
+    od;
+    return answers;
+end;

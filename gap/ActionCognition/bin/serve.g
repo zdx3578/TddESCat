@@ -4,12 +4,29 @@ if LoadPackage("ActionCognition",false)<>true then Error("ActionCognition requir
 SetPrintFormattingStatus("*stdout*",false);
 
 ACRead := function(stream,n)
-    local line, row;
-    line := ReadLine(stream);
-    if line=fail then Error("truncated action question"); fi;
+    local line, row, part;
+    # InputTextUser may return the available part of a pipe write
+    # before the newline. Require the terminator even at exact width.
+    line:="";
+    repeat
+        part:=ReadLine(stream);
+        if part=fail or Length(part)=0 then Error("truncated action question"); fi;
+        Append(line,part);
+    until Last(line)='\n';
     row := List(SplitString(line,""," \t\n\r"),Int);
-    if Length(row)<>n or fail in row then Error("invalid action question"); fi;
+    if Length(row)<>n or fail in row then
+        Error("invalid action question expected ",n," received ",Length(row),
+              " bytes ",Length(line)," prefix ",line{[1..Minimum(48,Length(line))]});
+    fi;
     return row;
+end;
+
+ACReadGroup := function(stream,width)
+    local n,a;
+    n:=ACRead(stream,1)[1];
+    if n<1 then Error("missing group"); fi;
+    a:=ACRead(stream,width*n);
+    return List([1..n],i->a{[width*(i-1)+1..width*i]});
 end;
 
 ACRequest := function(stream,op,n,state)
@@ -60,6 +77,26 @@ ACRequest := function(stream,op,n,state)
         return CallFuncList(ACIncidence,legs);
     elif op=12 then
         return ACRebuild(ACRead(stream,n),ACRead(stream,n));
+    elif op=13 then
+        m:=ACRead(stream,1)[1];
+        if m<1 then Error("missing geometry"); fi;
+        legs:=List([1..m],i->ACReadGroup(stream,2));
+        a:=ACRead(stream,4*n);
+        return ACRoleReadings(legs,List([1..n],i->a{[4*i-3..4*i]}));
+    elif op=14 then
+        a:=ACReadGroup(stream,2);
+        return ACInverseOffsets(a,List([1..n],i->ACReadGroup(stream,2)));
+    elif op=15 then
+        parameters:=ACRead(stream,2);
+        if Minimum(parameters)<1 then Error("empty visibility"); fi;
+        a:=ACRead(stream,Product(parameters));
+        return ACRebind(parameters[1],parameters[2],a,List([1..n],i->ACReadGroup(stream,3)),fail);
+    elif op=16 then
+        parameters:=ACRead(stream,2);
+        if Minimum(parameters)<1 then Error("empty visibility"); fi;
+        a:=ACRead(stream,Product(parameters));
+        legs:=List([1..n],i->ACReadGroup(stream,3));
+        return ACRebind(parameters[1],parameters[2],a,legs,List([1..n],i->ACReadGroup(stream,2)));
     fi;
     Error("unknown action operation");
 end;
@@ -67,7 +104,7 @@ end;
 ACServe := function()
     local stream, request, session, seq, ops, op, answer, n, state;
     stream:=InputTextUser(); state:=[];
-    ops:=["matches","cover","binding","visible","preimage","projection","factor","finite","minima","partitions","incidence","rebuild"];
+    ops:=["matches","cover","binding","visible","preimage","projection","factor","finite","minima","partitions","incidence","rebuild","offsets","inverse","rebind","restrict"];
     request:=ACRead(stream,5);
     session:=request[2];
     if request<>[22,session,0,0,0] or session<=0 then Error("invalid action handshake"); fi;

@@ -17,6 +17,9 @@ end
 
 include("QuotientMembers.jl")
 include("ResponseIncidence.jl")
+include("RoleBindings.jl")
+include("OperationalRoles.jl")
+include("RoleProposals.jl")
 
 mutable struct QuotientLearning
     worker::ActionKernel

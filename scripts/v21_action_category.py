@@ -2,7 +2,7 @@
 from collections import Counter
 import re
 
-ACTION_OPERATIONS = ["matches", "cover", "binding", "visible", "preimage", "projection", "factor", "finite", "minima", "partitions","incidence","rebuild"]
+ACTION_OPERATIONS = ["matches", "cover", "binding", "visible", "preimage", "projection", "factor", "finite", "minima", "partitions","incidence","rebuild","offsets","inverse","rebind","restrict"]
 
 
 def require(test, message):

@@ -2,6 +2,7 @@
 from pathlib import Path
 import subprocess
 import sys
+import time
 import tomllib
 import unittest
 
@@ -46,6 +47,26 @@ class NativeKernel(unittest.TestCase):
             result = self.run_wire(body)
             self.assertNotEqual(result.returncode, 0, body)
             self.assertNotIn("finished", result.stdout)
+
+    def test_header_and_payload_split_across_pipe_writes(self):
+        with subprocess.Popen(self.cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as proc:
+            try:
+                proc.stdin.write(b"22 17 0 0 0\n")
+                proc.stdin.flush()
+                self.assertTrue(proc.stdout.readline().startswith(b"ready 22 17 0 "))
+                for part in (b"22 17 1 ", b"9 3\n1\n0 1 0\n1 2 ", b"2\n1 2 2\n22 17 2 0 0\n"):
+                    proc.stdin.write(part)
+                    proc.stdin.flush()
+                    time.sleep(0.05)
+                proc.stdin.close()
+                reply, end = proc.stdout.read().splitlines()
+                self.assertTrue(reply.startswith(b"minima 22 17 1 "))
+                self.assertTrue(end.startswith(b"finished 22 17 2 "))
+                self.assertEqual(proc.wait(timeout=30), 0)
+            finally:
+                if proc.poll() is None:
+                    proc.terminate()
+        self.assertNotEqual(self.run_wire("22 17 1 0 0").returncode, 0)
 
     def test_proof_and_version_not_interchangeable(self):
         session = dict(common_action_version=56, native_action_category=self.identity)

@@ -133,7 +133,45 @@ with_test_kernel(ARGS[1]) do worker
     @testset "raw interventions and exhaustive mask recovery" begin
         open(ARGS[2]) do file
             train=read_observation!(worker,file)
+            # Discovery receives the raw, ordered interventions only.
+            # Use the reference pre-binding solely to find its output in
+            # the full set. Freeze the operator BEFORE reading the next frame.
+            roles=A.discover_roles(worker,train.history)
+            match=only(filter(r->r.pattern==A.role_pattern(train.sites[1:3],train.grid),roles))
+            @test length(match.origins)==2 && length(match.examples)==44
+            @test match.axes==[:offsets] && match.obstruction!=(0,0)
+            @test match.frontier==22 && length(match.deletions)==1
+            @test_throws ArgumentError A.fit_role(worker,match.pattern,match.origins,match.examples,21)
+            @test_throws ArgumentError A.fit_role(worker,match.pattern,match.origins,
+                vcat(match.examples,first(match.examples)),22)
+            @test_throws ErrorException A.role_feature(:after,(1,-1,-1),(0,0),A.Address[],0)
             test=read_observation!(worker,file)
+            mapping=only(A.rebind_roles(worker,[match.pattern],test.grid))
+            origin=only(mapping.origins)
+            @test A.bound_sites(match.pattern,origin)==test.sites
+            @test isempty(A.rebind_roles(worker,[match.pattern],zeros(UInt8,4,4))[1].origins)
+            proposals=Set((a,x+origin[1],y+origin[2]) for ((a,x,y),_) in
+                A.role_preimages(worker,match,0,[6]))
+            @test length(proposals)==9
+            plan=A.propose_roles(worker,train.history,test.grid,[6],Dict())
+            matching=filter(o->o.role.pattern==match.pattern,plan.offers)
+            @test Set(o.command for o in matching)==proposals
+            @test all(o.experiment==:probe && length(o.targets)==3 && !isempty(o.negative) for o in matching)
+            @test all(!isempty(A.role_dependencies(train.history,o)) for o in matching)
+            @test all(isempty(intersect(Set(A.role_opponent(o,i) for i in o.negative),proposals)) for o in matching)
+            @test_throws ErrorException A.role_dependencies(test.history,first(matching))
+            @test isempty(A.propose_roles(worker,train.history,test.grid,[7],Dict()).offers)
+            for receipt in test.history.records
+                c=receipt.change.command
+                prediction=A.apply_role(worker,match,test.grid,origin,c)
+                @test !isnothing(prediction)
+                actual=sort!([edit for edit in receipt.change.endpoint if edit[1:2] in test.sites])
+                @test prediction.targets==actual
+                @test (c in proposals)==!isempty(actual)
+                @test isempty(actual)==(length(prediction.held)==length(test.sites))
+            end
+            @test isnothing(A.apply_role(worker,match,test.grid,origin,(7,-1,-1)))
+            @test isnothing(A.apply_role(worker,match,test.grid,origin,(6,-1,-1)))
             @test eof(file)
             @test length(train.history.records)==22 && length(test.history.records)==11
             @test train.view.left==[1,1,1,2,2,2] && maximum(train.view.right)==3

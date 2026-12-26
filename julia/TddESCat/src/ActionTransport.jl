@@ -1,6 +1,6 @@
 # One sealed worker for the entire learner. Only integers and a closed set of
 # reply tags cross the wire. Keep the lock through validation and accounting.
-const ACTION_OPERATIONS=("matches","cover","binding","visible","preimage","projection","factor","finite","minima","partitions","incidence","rebuild")
+const ACTION_OPERATIONS=("matches","cover","binding","visible","preimage","projection","factor","finite","minima","partitions","incidence","rebuild","offsets","inverse","rebind","restrict")
 const ACTION_PROTOCOL=22
 const ACTION_PACKAGE=normpath(joinpath(@__DIR__,"../../../gap/ActionCognition"))
 const ACTION_PROGRAM=joinpath(ACTION_PACKAGE,"bin","serve.g")
@@ -36,7 +36,11 @@ function action_exchange(w::ActionKernel,request,tag)
         !isnothing(operation) && startswith(String(copy(@view payload[1:min(end,16)])),"$operation ") ||
             error("Undeclared native operation $tag")
         w.sequence+=1
-        w.sent+=write(w.process,"$ACTION_PROTOCOL $(w.session) $(w.sequence) ",payload)
+        frame=IOBuffer()
+        write(frame,"$ACTION_PROTOCOL $(w.session) $(w.sequence) ",payload)
+        bytes=take!(frame)
+        write(w.process,bytes)==length(bytes) || error("Truncated native question")
+        w.sent+=length(bytes)
         flush(w.process)
         line=readline(w.process;keep=true)
         endswith(line,'\n') || error("Truncated native action reply")
@@ -51,7 +55,7 @@ function with_action_kernel(f,gap,roots,versions)
     process=open(`$gap -l $roots -b -q -r -A --quitonbreak --alwaystrace $ACTION_PROGRAM`,"r+")
     try
         session=Int(time_ns() % (typemax(Int)-1))+1
-        println(process,"$ACTION_PROTOCOL $session 0 0 0")
+        write(process,"$ACTION_PROTOCOL $session 0 0 0\n")
         flush(process)
         ready=split(readline(process))
         expected=["ready",string(ACTION_PROTOCOL),string(session),"0",versions...,join(ACTION_OPERATIONS,',')]
@@ -59,7 +63,7 @@ function with_action_kernel(f,gap,roots,versions)
         kernel=ActionKernel(process,copy(versions),session,0,0,0,Dict(),0,0,0,0,Dict(),ReentrantLock())
         result=f(kernel)
         lock(kernel.guard) do
-            println(process,"$ACTION_PROTOCOL $session $(kernel.sequence+1) 0 0")
+            write(process,"$ACTION_PROTOCOL $session $(kernel.sequence+1) 0 0\n")
             close(process.in)
             totals=split(readline(process))
             length(totals)==6 && totals[1]=="finished" &&
