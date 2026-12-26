@@ -59,8 +59,20 @@ using Test, TddESCat
     original=deepcopy(t)
     t["arms"][2]["supplied"]=0
     @test isempty(epoch(stage(offered,2;save=false)).claims)
-    merge!(t,original)
+    merge!(t,deepcopy(original))
     issued=stage(offered,2)
+    @test epoch(issued).claims==[first_run.proposal.id]
+    # A serialized status cannot replace the independent trial on restart.
+    t["arms"][2]["supplied"]=0
+    @test isempty(epoch(issued).claims)
+    merge!(t,deepcopy(original))
+    proof=records["w2"]
+    proof["frozen"]=true
+    @test isempty(epoch(issued).claims)
+    proof["frozen"]=false
+    inputs=pop!(proof["interventions"])
+    @test isempty(epoch(issued).claims)
+    push!(proof["interventions"],inputs)
     @test epoch(issued).claims==[first_run.proposal.id]
     @test stage(issued,2;save=false)==issued
     @test isempty(epoch(issued,Set(["c"])).claims)
