@@ -987,7 +987,7 @@ def audit(public, *, partial=False, on_receipt=None):
     peak = 0
     session = json.loads((public/"learning/session.json").read_bytes())
     version = session.get("common_action_version")
-    require(version in range(2, 47), "not a common control run")
+    require(version in range(2, 48), "not a common control run")
     from scripts.v21_process_audit import ProcessAudit
     process_audit = ProcessAudit()
     category_versions = None
@@ -1064,7 +1064,7 @@ def audit(public, *, partial=False, on_receipt=None):
                 category_versions = seen_versions
             require(category_versions == seen_versions, "changed native package versions")
         require(ticket["before"] == event["before_ref"] and set(ticket["reads"]) <= seen, "future dependency")
-        verify_selection(decision, event)
+        verify_selection(decision, event, history=history)
         before = image(prior["frame"][-1])
         predictions = []
         if version >= 7:

@@ -1,0 +1,108 @@
+{
+  "batches": [
+    {
+      "counts": {
+        "cap_binding_pairs": 42,
+        "cap_binding_slots": 40,
+        "cap_bindings": 2,
+        "cap_distinct_bindings": 2,
+        "exact_checked": 299,
+        "observed_checked": 299,
+        "observed_plans": 2,
+        "observed_shared": 2,
+        "observed_worker": 2,
+        "receipts": 301,
+        "representative_checked": 299
+      },
+      "matrix": "bb7d5b7b2119fc0f364e6378caa620b743c7ea4b9e4f87f3cc851ad081011a6a",
+      "source": "2ee0d45b1b4868a9afa0b9e4d481a7217d8af48f5e3c27606b2acb2df62492aa"
+    },
+    {
+      "counts": {
+        "exact_checked": 299,
+        "observed_checked": 299,
+        "receipts": 301,
+        "representative_checked": 299
+      },
+      "matrix": "f4a729bb2fcd90605a5bdd19e15fdb7386725e3a3e59631cac64c408190d2e1a",
+      "source": "81061d7249a88a3bfdd01aa521578025f0d7544ac483e4fcd3238c759dec1445"
+    },
+    {
+      "counts": {
+        "exact_checked": 299,
+        "observed_checked": 299,
+        "receipts": 301,
+        "representative_checked": 299
+      },
+      "matrix": "ecf425d012ebc58f6784faec9c6b653981992ccf522243d75f6d2f9239205422",
+      "source": "8c443f8dba7613002c19fbccb98a3e2182c96529296bf3e14ec5cc5c848f4866"
+    },
+    {
+      "counts": {
+        "cap_binding_pairs": 14164,
+        "cap_binding_slots": 12720,
+        "cap_bindings": 760,
+        "cap_distinct_bindings": 760,
+        "exact_checked": 299,
+        "exact_plans": 278,
+        "exact_shared": 0,
+        "exact_worker": 280,
+        "observed_checked": 299,
+        "observed_plans": 278,
+        "observed_shared": 160,
+        "observed_worker": 280,
+        "receipts": 301,
+        "representative_checked": 299,
+        "representative_plans": 278,
+        "representative_shared": 160,
+        "representative_worker": 280
+      },
+      "matrix": "bc21aa27a5d337db0d774b211fa7d1431326c68c76662f59b957df1b1380f908",
+      "source": "d43c071e2390a2d1c50837b5ab9a7927932f2b03a2a16bb87c4c3ece582f7c26"
+    },
+    {
+      "counts": {
+        "cap_binding_pairs": 13532,
+        "cap_binding_slots": 9160,
+        "cap_bindings": 458,
+        "cap_distinct_bindings": 458,
+        "exact_checked": 300,
+        "observed_checked": 300,
+        "observed_plans": 262,
+        "observed_shared": 262,
+        "observed_worker": 262,
+        "receipts": 301,
+        "representative_checked": 300
+      },
+      "matrix": "0ce12b8f9bb67b6a4a4fdeb0eaf568296d1a5ac0a3b7b043e6de17e40105486b",
+      "source": "a9884407bdf5308ee7c0878034424aa4dddf36290a24cc0d54f221612f25c94a"
+    }
+  ],
+  "session": {
+    "common_action_version": 47,
+    "native_action_category": {
+      "binary": "c70d6406d4fda9522a2678b14483d2e237b84d0c10bf4790ee259efa7d80a1c4",
+      "program": "24756c911da3ab1b2af2b43c6f8a8beb33e23689a734a33c5ec35ed0256dcf0d",
+      "version": 1
+    }
+  },
+  "total": {
+    "cap_binding_pairs": 27738,
+    "cap_binding_slots": 21920,
+    "cap_bindings": 1220,
+    "cap_distinct_bindings": 1220,
+    "exact_checked": 1496,
+    "exact_plans": 278,
+    "exact_shared": 0,
+    "exact_worker": 280,
+    "observed_checked": 1496,
+    "observed_plans": 542,
+    "observed_shared": 424,
+    "observed_worker": 544,
+    "receipts": 1505,
+    "representative_checked": 1496,
+    "representative_plans": 278,
+    "representative_shared": 160,
+    "representative_worker": 280
+  }
+}

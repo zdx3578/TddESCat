@@ -2,6 +2,7 @@
 from collections import Counter
 from math import comb
 
+from scripts.v21_common_bindings import verify_shared_selection
 from scripts.v21_permutation_routes import replay
 from scripts.v21_inverse_actions import verify_inverse, verify_purpose
 from scripts.v21_source_routes import domain
@@ -105,7 +106,7 @@ def verify_worker(backend, before):
     return actions[answer["selected"]-1]
 
 
-def verify_selection(decision, event):
+def verify_selection(decision, event, *, history=None):
     ticket = decision.get("adjacent_effect")
     if not ticket or ticket.get("version", 0) < 2:
         return
@@ -123,13 +124,14 @@ def verify_selection(decision, event):
     require(len(proposals) == 1, "Duplicated or lost proposal")
     option, = proposals
     require(not option["control"] and option["source"] == "intervention"
-            and option["reason"] in ("sample_action_alternative", "probe_visible_object")
+            and option["reason"] in ("sample_action_alternative", "probe_visible_object", "retest_observed_coordinate")
             and binding(option["action"]) == control["command"] == control["probe"]["command"]
             and option["common_probe"] == control["probe"], "Borrowed control qualification")
     selected = arbitration["choice"].get("common_probe") == control["probe"]
     require(control["matched"] is (control["issued"] == control["command"])
             and control["adopted"] is (selected and control["matched"]), "Unissued action received credit")
     require(set(control["sources"]) <= set(ticket["reads"]), "Missing action dependencies")
+    verify_shared_selection(control, option, history)
     if control["plan"]:
         plan = control["plan"]
         if ticket.get("version", 0) >= 4:

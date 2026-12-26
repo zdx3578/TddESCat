@@ -26,8 +26,11 @@ mutable struct Ledger
     equalizers::Vector{NamedTuple}
     decisions::Dict{Vector{Signed},Int}
     indices::Dict{Vector{Match},Int}
+    links::Dict{NamedTuple,Int}
+    bindings::Vector{NamedTuple}
+    replies::Vector{NamedTuple}
 end
-Ledger()=Ledger(NamedTuple[],NamedTuple[],Dict(),Dict())
+Ledger()=Ledger(NamedTuple[],NamedTuple[],Dict(),Dict(),Dict(),NamedTuple[],NamedTuple[])
 
 mutable struct Worker
     process::Base.Process
@@ -58,7 +61,7 @@ function with_backend(f,expected;frozen=false)
         reply=split(readline(worker))
         length(reply)==4 && first(reply)=="ready" && all(v->occursin(r"^[0-9.-]+$",v),reply[2:end]) ||
             error("Missing native action category packages")
-        w=Worker(worker,String.(reply[2:end]),Ledger(),zeros(Int,4),0)
+        w=Worker(worker,String.(reply[2:end]),Ledger(),zeros(Int,6),0)
         startup=time_ns()-started
         result=Base.ScopedValues.with(f,CHANNEL=>w)
         println(worker,"0 0")
@@ -71,6 +74,7 @@ function with_backend(f,expected;frozen=false)
         success(worker) || error("Native action session failed")
         println(stderr,"action_cap versions=",join(w.versions,',')," covers=",w.counts[1],
                 " distinct_covers=",w.counts[2]," equalizers=",w.counts[3]," distinct_equalizers=",w.counts[4],
+                " bindings=",w.counts[5]," distinct_bindings=",w.counts[6],
                 " quotient_blocks=",blocks," native_quotients=",shapes,
                 " startup_ns=",startup," bridge_ns=",w.elapsed_ns)
         return result
@@ -91,8 +95,52 @@ end
 function certificate()
     w=CHANNEL[]
     isnothing(w) && return nothing
-    (;version=1,versions=w.versions,covers=w.ledger.covers,equalizers=w.ledger.equalizers)
+    (;version=2,versions=w.versions,covers=w.ledger.covers,equalizers=w.ledger.equalizers,
+      bindings=w.ledger.bindings)
 end
+
+# A projection of the pullback can use any enumeration. The agreement
+# of the whole permutation makes each signature class exactly one
+# connected component of the translated pullback. Store the linear
+# quotient and incidence counts, not another copy of every edge.
+function binding_proof(move::Vector{Int},left::Vector{Int},right::Vector{Int})
+    w=CHANNEL[]
+    isnothing(w) && error("Native binding proof requested outside a live worker")
+    n=length(move)
+    n>0 && length(left)==length(right)==n && isperm(move) &&
+        sort!(unique(left))==1:maximum(left) && left==right[move] ||
+        error("Invalid binding diagram")
+    key=(;move,left,right)
+    log=w.ledger
+    w.counts[5]+=1
+    index=get!(log.links,key) do
+        w.counts[6]+=1
+        request=IOBuffer()
+        println(request,"3 ",n)
+        for values in (move,left,right)
+            println(request,join(values,' '))
+        end
+        fields=exchange(w,request,"binding")
+        length(fields)>=2 || error("Missing binding counts")
+        edges,accepted=fields[1],fields[2]
+        n<=edges<=n*n && accepted==n && length(fields)==2+2edges+accepted+n ||
+            error("Incomplete binding result")
+        p=2+edges
+        q=p+edges
+        answer=(;left=fields[3:p],right=fields[p+1:q],
+                agreement=fields[q+1:q+n],classes=fields[q+n+1:end])
+        AdjacentEffects.binding_commutes(answer,(;left,right)) ||
+            error("Native binding failed the compatibility check")
+        push!(log.replies,answer)
+        push!(log.bindings,(;move,left,right,edges,agreement=sort(answer.agreement),
+                             classes=copy(answer.classes),uses=0))
+        length(log.replies)
+    end
+    row=log.bindings[index]
+    log.bindings[index]=merge(row,(uses=row.uses+1,))
+    log.replies[index]
+end
+
 
 # Check minimality by projection, avoiding a positive by negative product.
 function separation(rows,mask)

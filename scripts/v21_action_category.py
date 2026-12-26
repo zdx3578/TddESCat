@@ -39,10 +39,87 @@ def minimal(rows):
     raise ValueError("Inconsistent finite row indices")
 
 
+def verify_bindings(proof, counts):
+    diagrams = proof.get("bindings", [])
+    require(isinstance(diagrams, list), "Missing native bindings")
+    catalogs = set()
+    for diagram in diagrams:
+        require(isinstance(diagram, dict) and set(diagram) == {
+            "move", "left", "right", "edges", "agreement", "classes", "uses"
+        } and positive(diagram["uses"]) and positive(diagram["edges"]), "Malformed native binding")
+        require(isinstance(diagram["move"], list), "Missing native map")
+        n = len(diagram["move"])
+        for key in ("move", "left", "right", "agreement", "classes"):
+            v = diagram[key]
+            require(isinstance(v, list) and len(v) == n > 0 and all(map(positive, v)),
+                    "Incomplete native member projection")
+        move, left, right = sig = tuple(tuple(diagram[k]) for k in ("move", "left", "right"))
+        require(sig not in catalogs, "Duplicate native binding")
+        catalogs.add(sig)
+        whole = list(range(1, n+1))
+        require(sorted(move) == whole and diagram["agreement"] == whole
+                and all(left[i] == right[j-1] for i, j in enumerate(move)), "Partial binding agreement")
+        # Under full agreement the transported right projection identifies
+        # exactly the members with equal input signatures.
+        sizes = Counter(left)
+        labels = set(range(1, len(sizes)+1))
+        require(set(left) == labels == set(diagram["classes"])
+                and len(set(zip(left, diagram["classes"], strict=True))) == len(labels),
+                "Wrong quotient of the translated pullback")
+        require(diagram["edges"] == sum(v*v for v in sizes.values()), "Wrong binding pullback size")
+        counts.update(cap_bindings=diagram["uses"], cap_distinct_bindings=1,
+                      cap_binding_pairs=diagram["edges"], cap_binding_slots=n)
+
+
+def check_plan_diagrams(ticket, native):
+    control = ticket.get("control") or {}
+    plan = control.get("plan") or {}
+    claims = plan.get("shared_bindings", [])
+    review = control.get("binding_review")
+    diagrams = ticket["category"]["bindings"] if native else []
+    if review or claims or diagrams:
+        require(native and review, "Shared control requires native correspondence proofs")
+        work = review["work"]
+        require(work["queries"] == len(diagrams) == sum(d["uses"] for d in diagrams)
+                and work["product"] == sum(len(d["move"])**2 for d in diagrams)
+                and work["queries"] + work["cache_hits"] == review["accepted"],
+                "Changed native binding workload")
+        if claims:
+            require(len(claims) == review["accepted"], "Incomplete binding review")
+    if not claims:
+        return
+    catalog = {(tuple(d["move"]), tuple(d["left"]), tuple(d["right"])): d
+               for d in ticket["category"]["bindings"]}
+    rules = {tuple(rule["command"]): rule for rule in plan["rules"]}
+    for entry in claims:
+        command = tuple(entry["command"])
+        require(command in rules, "Shared control lacks a rule")
+        rule = rules[command]
+        move = tuple(rule["move"])
+        left, right = [0]*len(move), [0]*len(move)
+        for label, block in enumerate(rule["blocks"], 1):
+            for field, leg in (("sources", left), ("targets", right)):
+                for k in block[field]:
+                    require(positive(k) and k <= len(move) and not leg[k-1], "Overlapping signature")
+                    leg[k-1] = label
+        key = (move, tuple(left), tuple(right))
+        require(key in catalog, "No native proof for the frozen map")
+        diagram = catalog[key]
+        require(entry["proof"] == dict(method="callback", pairs=diagram["edges"],
+                                       agreement=len(move), classes=len(rule["blocks"])),
+                "Binding claim not justified by the native reply")
+
+
+
 def verify_category(proof):
     counts = Counter()
-    require(isinstance(proof, dict) and set(proof) == {"version", "versions", "covers", "equalizers"}
-            and integer(proof["version"]) and proof["version"] == 1, "Invalid native action proof")
+    require(isinstance(proof, dict) and integer(proof.get("version")) and proof["version"] in (1, 2),
+            "Invalid native action proof")
+    keys = {"version", "versions", "covers", "equalizers"}
+    if proof["version"] == 2:
+        keys.add("bindings")
+    require(set(proof) == keys, "Invalid native action proof fields")
+    verify_bindings(proof, counts)
     versions = proof["versions"]
     require(isinstance(versions, list) and len(versions) == 3 and all(
         isinstance(v, str) and re.fullmatch(r"[0-9]+([.-][0-9]+)+", v) for v in versions), "Invalid CAP versions")
@@ -98,4 +175,10 @@ def verify_ticket(ticket, session, *, isolated=False):
         return Counter()
     require(ticket.get("version") == version and "category" in ticket
             and (native is None) == (ticket["category"] is None), "Changed category backend")
-    return verify_category(ticket["category"]) if native else Counter()
+    if native:
+        require(ticket["category"]["version"] == (2 if version >= 47 else 1),
+                "Wrong native binding protocol")
+    counts = verify_category(ticket["category"]) if native else Counter()
+    if version >= 47:
+        check_plan_diagrams(ticket, native)
+    return counts

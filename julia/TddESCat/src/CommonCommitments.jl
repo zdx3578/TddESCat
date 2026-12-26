@@ -24,10 +24,27 @@ function primitive_admission(offers,menu,level,schedule,ordinal)
     (;level,ordinal,eligible,deferred)
 end
 
+# Validate the same measured noncentral point at both the offer and the
+# arbitration boundary. No representative credit or fallback visit is earned.
+function measured_coordinate(option,key)
+    first(key)==6 && get(option,:probe,nothing)==:coordinate &&
+        option.reason=="retest_observed_coordinate" || return false
+    claim=get(option.common_probe,:binding,nothing)
+    candidate=get(option,:candidate,nothing)
+    (isnothing(claim) || isnothing(candidate) || isempty(claim.button)) && return false
+    claim.mode==:coordinate && claim.command==key && key in claim.aliases &&
+        claim.representative ∉ claim.aliases && length(claim.aliases)>1 &&
+        allunique(claim.aliases) && allunique(claim.sources) &&
+        length(claim.sources)>=length(claim.aliases) && claim.representative==(6,candidate.point...) &&
+        A.binding_center(claim.button)==candidate.point && key[2:3] in claim.button &&
+        sort!(A.Address[p[1:2] for p in candidate.support])==claim.button
+end
+
 # One proposal may be superseded before dispatch. Only the final issued
 # binding can be settled. All other paths retain their pre-action record.
 function attach!(offers,book,history,obs,scene,before,worker,invalid;locked=false,
-                 schedule=Dict{Tuple{Int,Int},Tuple{Int,Int}}(),ordinal=0)
+                 schedule=Dict{Tuple{Int,Int},Tuple{Int,Int}}(),ordinal=0,binding_proof=nothing,
+                 binding_mode=:observed)
     if book.level!=obs.levels_completed
         book.live=nothing
         empty!(book.failures)
@@ -52,24 +69,34 @@ function attach!(offers,book,history,obs,scene,before,worker,invalid;locked=fals
     admission=primitive_admission(offers,obs.available_actions,obs.levels_completed,schedule,ordinal)
     menu=filter(k->k==6 || k in admission.eligible,obs.available_actions)
     bindings=legal_bindings(menu,scene)
-    result=propose(book,history,frame,obs.available_actions,bindings,worker,before,invalid)
+    result=propose(book,history,frame,obs.available_actions,bindings,worker,before,invalid;binding_proof,binding_mode)
     if result.status==:offered
         key=result.command
-        candidate=bindings[key]
+        claim=nothing
+        if !isnothing(result.plan)
+            for entry in get(result.plan,:shared_bindings,())
+                entry.command==key && (claim=entry)
+            end
+        end
+        coordinate=!isnothing(claim) && claim.mode==:coordinate
+        candidate=bindings[coordinate ? claim.representative : key]
         action=key[1]==6 ? click_action(key[2:3]) : Dict("id"=>first(key))
-        reason=first(key)==6 ? "probe_visible_object" : "sample_action_alternative"
+        reason=coordinate ? "retest_observed_coordinate" :
+            first(key)==6 ? "probe_visible_object" : "sample_action_alternative"
         index=findfirst(option->option.reason==reason && isnothing(option.goal) &&
                 action_key(option.action)==key,offers)
         supplied=isnothing(index)
         if supplied
-            probe=first(key)==6 ? :representative : :primitive
+            probe=coordinate ? :coordinate : first(key)==6 ? :representative : :primitive
             push!(offers,(;action,probe,candidate,goal=nothing,fallback=nothing,reason))
             index=length(offers)
         end
         probe=(;version=1,before,result.id,result.purpose,result.step,result.command,supplied,
             selected=result.backend.result.selected,question_supported=!isnothing(result.plan) &&
                 !isempty(result.plan.question.supported),cost=result.backend.input.costs[result.backend.result.selected])
+        isnothing(claim) || (probe=merge(probe,(;binding=claim)))
         offers[index]=merge(offers[index],(;common_probe=probe))
+        coordinate && !measured_coordinate(offers[index],key) && error("Invalid coordinate binding")
         result=merge(result,(;probe))
     end
     merge(result,(;before,admission,elapsed_ns=Int(time_ns()-started)))
@@ -117,12 +144,13 @@ function commitment(proposal,choice,command)
     end
     # A resumed prefix retains the original ID. Its full frozen sequence
     # was persisted at distance one and is not re-issued as a shorter win.
-    (;proposal.status,proposal.purpose,proposal.id,proposal.step,proposal.before,proposal.sources,
+    result=(;proposal.status,proposal.purpose,proposal.id,proposal.step,proposal.before,proposal.sources,
         proposal.command,proposal.elapsed_ns,proposal.backend,proposal.debate,proposal.trial,
         admission=get(proposal,:admission,nothing),
         proposal.reports,probe=proposal.probe,interrupted=get(proposal,:interrupted,nothing),
         options=get(proposal,:options,nothing),plan=step==1 ? plan : nothing,
         current,issued=command,adopted,matched=proposal.command==command)
+    hasproperty(proposal,:binding_review) ? merge(result,(;proposal.binding_review)) : result
 end
 
 function assess_rivals(frozen,window)

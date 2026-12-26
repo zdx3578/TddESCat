@@ -51,7 +51,7 @@ def compare(capture, previous, updated):
             require(image.shape == (prior.height, prior.width) and image.tobytes() == prior.image,
                     "Unexpected public input")
             ticket = current["ticket"]
-            require(ticket["version"] == 46, "Expected information-state protocol")
+            require(ticket["version"] in (46, 47), "Expected information-state protocol")
             if ticket["category"] is not None:
                 counts.update(verify_category(ticket["category"]))
             cmd, x, y = item.command

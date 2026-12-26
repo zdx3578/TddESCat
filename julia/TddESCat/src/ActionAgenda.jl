@@ -1280,7 +1280,8 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
             key=action_key(option.action)
             key==option.common_probe.command && isnothing(option.goal) &&
                 (key[1]==6 && option.reason=="probe_visible_object" && !isnothing(candidate) &&
-                    candidate.point==key[2:3] ||
+                    candidate.point==key[2:3] && get(option,:probe,nothing)==:representative ||
+                 CommonControl.measured_coordinate(option,key) ||
                  1<=key[1]<=5 && option.reason=="sample_action_alternative") ||
                 error("Common experiment requires a legal uncommitted binding")
             proposals[end]=merge(last(proposals),(;option.common_probe))

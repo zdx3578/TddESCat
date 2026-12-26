@@ -1,0 +1,86 @@
+{
+  "dual90-a": {
+    "elapsed": "1:17.64",
+    "exit_code": 0,
+    "rss_kib": 197772,
+    "system_seconds": 2.47,
+    "user_seconds": 75.27
+  },
+  "dual90-p": {
+    "elapsed": "1:18.75",
+    "exit_code": 0,
+    "rss_kib": 197512,
+    "system_seconds": 2.28,
+    "user_seconds": 76.59
+  },
+  "preflight-01": {
+    "elapsed": "0:46.81",
+    "exit_code": 0,
+    "rss_kib": 183716,
+    "system_seconds": 1.88,
+    "user_seconds": 44.96
+  },
+  "preflight-02": {
+    "elapsed": "0:46.18",
+    "exit_code": 0,
+    "rss_kib": 183660,
+    "system_seconds": 1.73,
+    "user_seconds": 44.49
+  },
+  "python-02": {
+    "elapsed": "0:02.28",
+    "exit_code": 0,
+    "rss_kib": 180700,
+    "system_seconds": 0.21,
+    "user_seconds": 2.06
+  },
+  "repeat-01": {
+    "elapsed": "0:34.30",
+    "exit_code": 0,
+    "rss_kib": 108428,
+    "system_seconds": 1.65,
+    "user_seconds": 32.64
+  },
+  "resign90": {
+    "elapsed": "4:20.24",
+    "exit_code": 0,
+    "rss_kib": 1602248,
+    "system_seconds": 5.14,
+    "user_seconds": 255.14
+  },
+  "score-04": {
+    "elapsed": "0:37.48",
+    "exit_code": 0,
+    "rss_kib": 197740,
+    "system_seconds": 0.24,
+    "user_seconds": 37.23
+  },
+  "sdk-01": {
+    "elapsed": "2:55.84",
+    "exit_code": 0,
+    "rss_kib": 137040,
+    "system_seconds": 5.3,
+    "user_seconds": 174.29
+  },
+  "sdk-02": {
+    "elapsed": "2:54.02",
+    "exit_code": 0,
+    "rss_kib": 136920,
+    "system_seconds": 5.19,
+    "user_seconds": 172.43
+  },
+  "synthetic-04": {
+    "elapsed": "3:55.62",
+    "exit_code": 0,
+    "rss_kib": 1954136,
+    "system_seconds": 2.12,
+    "user_seconds": 233.49
+  },
+  "trial-02": {
+    "elapsed": "2:43.37",
+    "exit_code": 0,
+    "rss_kib": 1590992,
+    "system_seconds": 1.78,
+    "user_seconds": 161.68
+  }
+}

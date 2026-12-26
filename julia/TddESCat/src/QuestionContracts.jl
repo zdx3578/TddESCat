@@ -581,7 +581,8 @@ function question_result(contract,checks,observations;event=nothing)
         return joint_method_service(contract,observations.click_trace)
     elseif source==:experiment && first(first(contract.subject))==:public_parameters
         return (:resolved,:visited_scheduled_public_binding)
-    elseif source==:intervention && contract.reason in ("sample_action_alternative","probe_visible_object","distinguish_uncovered_coordinate")
+    elseif source==:intervention && contract.reason in ("sample_action_alternative","probe_visible_object",
+            "distinguish_uncovered_coordinate","retest_observed_coordinate")
         return (:resolved,:visited_declared_public_binding)
     elseif source==:circuit
         frozen = get(contract,:model,nothing)

@@ -41,6 +41,8 @@ Base.@kwdef mutable struct CommonHistory
     reports::Dict{Command,NamedTuple}=Dict()
     holding::Union{Nothing,NamedTuple}=nothing
     previous::Union{Nothing,PublicImage}=nothing
+    # Derived only. A fresh changelog cannot inherit any prior binding.
+    shared_scopes::Dict{Command,NamedTuple}=Dict()
     last::NamedTuple=(;)
 end
 
@@ -398,6 +400,7 @@ function index_change!(history,change,frame;menu=Int[])
         last(history.events).change.event==change.before && frame==history.previous ||
             error("different middle image or predecessor")
     end
+    isempty(change.endpoint) || empty!(history.shared_scopes)
     n=length(history.events)+1
     frontier=frontiers!(history.retrieval,change,n)
     # Retain all tied references. Expand the nearest representative of
@@ -473,6 +476,10 @@ function common_model(history,frame,menu;include_ties=false,bindings=nothing,del
         end
         true
     end
+    common_action_domain(rules,points)
+end
+
+function common_action_domain(rules,points)
     sites=sort!(collect(keys(points)))
     labels=Dict(p=>i for (i,p) in pairs(sites))
     maps=PositionMap[]
