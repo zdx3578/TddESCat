@@ -1,0 +1,16 @@
+{"command":[1,-1,-1],"kind":"start","roles":["continue_exchange.active"],"session":1,"step":2,"time_ns":1798256874924214157}
+{"command":[1,-1,-1],"costs":{"interventions":1,"matched":2,"ordinary":2,"prefix_receipts":2,"resets":1,"sessions":1,"windows":3},"kind":"end","roles":["continue_exchange.active"],"session":1,"status":"ok","step":2,"time_ns":1798256875029044750}
+{"command":[2,-1,-1],"kind":"start","roles":["continue_exchange.rival"],"session":2,"step":2,"time_ns":1798256875029081289}
+{"command":[2,-1,-1],"costs":{"interventions":1,"matched":2,"ordinary":2,"prefix_receipts":2,"resets":1,"sessions":1,"windows":3},"kind":"end","roles":["continue_exchange.rival"],"session":2,"status":"ok","step":2,"time_ns":1798256875036504260}
+{"command":[3,-1,-1],"kind":"start","roles":["continue_exchange.active"],"session":3,"step":80,"time_ns":1798256875036585383}
+{"command":[3,-1,-1],"costs":{"interventions":1,"matched":80,"ordinary":80,"prefix_receipts":80,"resets":1,"sessions":1,"windows":81},"kind":"end","roles":["continue_exchange.active"],"session":3,"status":"ok","step":80,"time_ns":1798256875058326133}
+{"command":[5,-1,-1],"kind":"start","roles":["continue_exchange.rival"],"session":4,"step":80,"time_ns":1798256875058355709}
+{"command":[5,-1,-1],"costs":{"interventions":1,"matched":80,"ordinary":80,"prefix_receipts":80,"resets":1,"sessions":1,"windows":81},"kind":"end","roles":["continue_exchange.rival"],"session":4,"status":"ok","step":80,"time_ns":1798256875080376206}
+{"command":[3,-1,-1],"kind":"start","roles":["restore_exchange.active"],"session":5,"step":226,"time_ns":1798256875080463781}
+{"command":[3,-1,-1],"costs":{"interventions":1,"matched":227,"ordinary":226,"prefix_receipts":227,"resets":2,"sessions":1,"windows":228},"kind":"end","roles":["restore_exchange.active"],"session":5,"status":"ok","step":226,"time_ns":1798256875129924870}
+{"command":[4,-1,-1],"kind":"start","roles":["restore_exchange.rival"],"session":6,"step":226,"time_ns":1798256875129956970}
+{"command":[4,-1,-1],"costs":{"interventions":1,"matched":227,"ordinary":226,"prefix_receipts":227,"resets":2,"sessions":1,"windows":228},"kind":"end","roles":["restore_exchange.rival"],"session":6,"status":"ok","step":226,"time_ns":1798256875179568442}
+{"command":[3,-1,-1],"kind":"start","roles":["restore_exchange.active"],"session":7,"step":235,"time_ns":1798256875179657280}
+{"command":[3,-1,-1],"costs":{"interventions":1,"matched":236,"ordinary":235,"prefix_receipts":236,"resets":2,"sessions":1,"windows":237},"kind":"end","roles":["restore_exchange.active"],"session":7,"status":"ok","step":235,"time_ns":1798256875230898977}
+{"command":[5,-1,-1],"kind":"start","roles":["restore_exchange.rival"],"session":8,"step":235,"time_ns":1798256875230929384}
+{"command":[5,-1,-1],"costs":{"interventions":1,"matched":236,"ordinary":235,"prefix_receipts":236,"resets":2,"sessions":1,"windows":237},"kind":"end","roles":["restore_exchange.rival"],"session":8,"status":"ok","step":235,"time_ns":1798256875282026969}
