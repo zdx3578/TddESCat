@@ -632,6 +632,10 @@ def check_generation(ticket, before, command, *, history=None, clock_history=Non
     if ticket.get("version", 0) >= 42:
         from scripts.v21_ordered import check_order
         require("ordered" in trace, "missing ordered commitment")
+        if trace["ordered"]["status"] == "process":
+            info = ticket.get("information")
+            require(ticket["version"] >= 46 and info and info["mode"] == "repeated" and info["applied"]
+                    and info["support"] == trace["ordered"]["sources"], "unverified process")
         result = check_order(trace["ordered"], before, final, forecast["expects_empty"],
                              available, command, order_history)
         if phase_predictions is not None:
@@ -983,7 +987,9 @@ def audit(public, *, partial=False, on_receipt=None):
     peak = 0
     session = json.loads((public/"learning/session.json").read_bytes())
     version = session.get("common_action_version")
-    require(version in range(2, 46), "not a common control run")
+    require(version in range(2, 47), "not a common control run")
+    from scripts.v21_process_audit import ProcessAudit
+    process_audit = ProcessAudit()
     category_versions = None
     for path in ordered_event_paths(public):
         event = json.loads(path.read_bytes())
@@ -995,6 +1001,7 @@ def audit(public, *, partial=False, on_receipt=None):
             clock_history.clear()
             order_history.clear()
         if not command[0]:
+            process_audit.reset()
             if on_receipt is not None:
                 on_receipt(event, None, None, prior, data)
             peak = max(peak, data["levels_completed"])
@@ -1031,6 +1038,10 @@ def audit(public, *, partial=False, on_receipt=None):
         stats = by_action[command[0]]
         stats["issued"] += 1
         ticket = decision.get("adjacent_effect")
+        if version >= 46:
+            gain = process_audit.verify(event, prior, data, ticket, check.get("adjacent_effect"))
+            if gain:
+                totals["process_" + gain[4]] += 1
         if not ticket:
             require(command[0] == 7 or decision.get("isolated_probe") is not None, "missing receipt commitment")
             if on_receipt is not None:

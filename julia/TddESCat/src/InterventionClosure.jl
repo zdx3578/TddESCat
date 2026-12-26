@@ -441,7 +441,7 @@ function receipt_learning_effects(changes,control)
     for (i,r) in pairs(changes)
         if r.consumer=="receipt_pixel_query"
             push!(sources,i)
-        elseif r.consumer=="continuing_history_protocol"
+        elseif r.consumer in ("continuing_history_protocol","ordered_process_test")
             push!(protocols,i)
         elseif r.consumer in ("control_qualification","typed_effect_control","program_interface_view",
                 "projected_state_abstraction","projected_successor","candidate_evaluation",

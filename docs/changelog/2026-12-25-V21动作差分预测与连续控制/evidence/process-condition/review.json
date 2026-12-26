@@ -1,0 +1,130 @@
+{
+  "first": {
+    "cap": {
+      "bridge_ns": "2873048619",
+      "covers": "192",
+      "distinct_covers": "126",
+      "distinct_equalizers": "6589",
+      "equalizers": "7176",
+      "native_quotients": "16",
+      "quotient_blocks": "268",
+      "startup_ns": "1952856373",
+      "versions": "4.16.1,2026.12-24,2026.12-05"
+    },
+    "counts": {
+      "exact": [
+        5507,
+        5664
+      ],
+      "precision": [
+        216036,
+        216189
+      ],
+      "recall": [
+        216036,
+        222180
+      ]
+    },
+    "rates": {
+      "exact": 97.22811,
+      "precision": 99.92923,
+      "recall": 97.23467
+    }
+  },
+  "joint": {
+    "cap": {
+      "bridge_ns": "7988097173",
+      "covers": "583",
+      "distinct_covers": "357",
+      "distinct_equalizers": "9667",
+      "equalizers": "16587",
+      "native_quotients": "178",
+      "quotient_blocks": "36439",
+      "startup_ns": "2015581024",
+      "versions": "4.16.1,2026.12-24,2026.12-05"
+    },
+    "counts": {
+      "exact": [
+        6084,
+        6385
+      ],
+      "precision": [
+        317381,
+        320491
+      ],
+      "recall": [
+        317381,
+        330220
+      ]
+    },
+    "rates": {
+      "exact": 95.28583,
+      "precision": 99.02961,
+      "recall": 96.11199
+    }
+  },
+  "second": {
+    "cap": {
+      "bridge_ns": "8251480500",
+      "covers": "718",
+      "distinct_covers": "397",
+      "distinct_equalizers": "7939",
+      "equalizers": "10664",
+      "native_quotients": "201",
+      "quotient_blocks": "31120",
+      "startup_ns": "1921151540",
+      "versions": "4.16.1,2026.12-24,2026.12-05"
+    },
+    "counts": {
+      "exact": [
+        5539,
+        5752
+      ],
+      "precision": [
+        230175,
+        230741
+      ],
+      "recall": [
+        230175,
+        239138
+      ]
+    },
+    "rates": {
+      "exact": 96.29694,
+      "precision": 99.7547,
+      "recall": 96.25195
+    }
+  },
+  "third": {
+    "cap": {
+      "bridge_ns": "8966429050",
+      "covers": "830",
+      "distinct_covers": "449",
+      "distinct_equalizers": "8019",
+      "equalizers": "11291",
+      "native_quotients": "194",
+      "quotient_blocks": "38319",
+      "startup_ns": "1930138325",
+      "versions": "4.16.1,2026.12-24,2026.12-05"
+    },
+    "counts": {
+      "exact": [
+        5531,
+        5753
+      ],
+      "precision": [
+        228724,
+        229640
+      ],
+      "recall": [
+        228724,
+        237899
+      ]
+    },
+    "rates": {
+      "exact": 96.14114,
+      "precision": 99.60111,
+      "recall": 96.14332
+    }
+  }
+}

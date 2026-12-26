@@ -1,0 +1,4 @@
+Precompiling packages...
+  63431.6 ms  ✓ TddESCat
+  1 dependency successfully precompiled in 64 seconds. 171 already precompiled.
+action_cap versions=4.16.1,2026.12-24,2026.12-05 covers=785 distinct_covers=429 equalizers=14244 distinct_equalizers=8222 quotient_blocks=58769 native_quotients=176 startup_ns=2452584905 bridge_ns=12633503631

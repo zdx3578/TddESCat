@@ -4,7 +4,7 @@ import numpy as np
 from scripts.v21_common_actions import require
 
 
-ISSUED = {"shared", "repeat", "direct", "bound", "separated"}
+ISSUED = {"shared", "repeat", "direct", "bound", "separated", "process"}
 UNRESOLVED = {"isolated", "no_source", "unknown_net", "conflict", "uncertain",
               "transient_conflict", "timing_conflict", "ambiguous"}
 
@@ -26,6 +26,8 @@ def check_order(order, prior, net, hold, available, command, history=None):
             "inconsistent phase scope")
     sources = order["sources"]
     rejected = order["counterexamples"]
+    if status == "process":
+        require(len(sources) >= 2, "missing process witnesses")
     for labels in (sources, rejected):
         require(isinstance(labels, list) and len(set(labels)) == len(labels)
                 and set(labels) <= available, "unbound phase source")
@@ -50,7 +52,7 @@ def check_order(order, prior, net, hold, available, command, history=None):
     if not windows:
         return []
     require(len(windows) == count and (status not in ("shared", "direct") or count == 1), "missing phase")
-    require(net or hold or any(windows) or status == "repeat", "silent forecast credited as a hold")
+    require(net or hold or any(windows) or status in ("repeat", "process"), "silent forecast credited as a hold")
     image = prior.copy()
     height, width = image.shape
     predicted = []
@@ -64,6 +66,12 @@ def check_order(order, prior, net, hold, available, command, history=None):
             image[y, x] = b
         predicted.append(image.copy())
     require(net_edits(prior, image) == net, "ordered result contradicts net commitment")
+    if status == "process" and history is not None:
+        for key in sources:
+            cmd, start, frames = history[key]
+            require(tuple(cmd) == tuple(command) and np.array_equal(start, prior)
+                    and count == len(frames) and all(np.array_equal(x, y)
+                    for x, y in zip(predicted, frames, strict=True)), "unwitnessed process")
     return predicted
 
 

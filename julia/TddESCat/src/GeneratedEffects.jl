@@ -37,7 +37,7 @@ function interrupt_generated!(state::GeneratedEffects)
     nothing
 end
 
-function remember_generated!(state,memory,frame,change,context)
+function remember_generated!(state,memory,frame,change,context;menu=Int[])
     first(change.command) in 1:6 || error("isolated action is not a learning example")
     change.event in state.archive.events && error("repeated public effect")
     # An observed series may explain a write without conferring command control.
@@ -53,7 +53,7 @@ function remember_generated!(state,memory,frame,change,context)
     sweep_learn!(state.sweeps,sample,change.endpoint)
     section_changes!(state.sections,state.sweeps,change.endpoint)
     rebind_learn!(state.rebindings,record.frame,change.command,(record.outcome,);event=change.event)
-    ordered_learn!(state.ordered,record.frame,change)
+    ordered_learn!(state.ordered,record.frame,change;menu)
     push!(state.reads,change.event,change.before)
     nothing
 end

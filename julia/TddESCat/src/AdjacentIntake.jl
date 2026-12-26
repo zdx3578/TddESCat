@@ -1,7 +1,7 @@
 # Public trial history is the durable log. The local index is a derived view,
 # never checkpointed or shared across runs. A restart rebuilds it from the exact
 # predecessor chain, before any action/color/component training projection.
-const COMMON_ACTION_VERSION=45
+const COMMON_ACTION_VERSION=46
 
 function adjacent_trial_continuous(trial)
     sample=trial.sample
@@ -64,7 +64,8 @@ function refresh_adjacent!(memory,knowledge,before)
         change=adjacent_from_receipt(trial.effects.pattern,command,sample.before,sample.after)
         state=memory.generated
         context=AdjacentEffects.context_forecast(state.archive,memory,sample.before,command,falses(size(sample.before)))
-        AdjacentEffects.remember_generated!(state,memory,sample.before,change,context.prediction)
+        AdjacentEffects.remember_generated!(state,memory,sample.before,change,context.prediction;
+            menu=trial.effects.pattern.public_before.available_actions)
         AdjacentEffects.observe!(memory,change,sample.before;menu=trial.effects.pattern.public_before.available_actions)
     end
     if !isnothing(memory.previous) && memory.previous.event!=before
@@ -85,6 +86,40 @@ function adjacent_selection(memory,knowledge,entry,ranked;locked)
     (;item=choices[decision.index],decision.route)
 end
 
+function process_commitment(memory,entry,command,generated)
+    prior=last(entry.observation.frames)
+    test=AdjacentEffects.process_query(memory.generated,prior,command,entry.observation.available_actions,
+                                      memory.solve,NativeActionCategory.equalize)
+    isnothing(test) && return nothing,generated.trace
+    order=AdjacentEffects.reuse_process(test,generated.prediction,generated.trace.ordered)
+    expected=isnothing(test.witness) ? nothing : semantic_hash(map(sort,test.witness.windows))
+    applied=order.status==:process
+    information=(;test.query...,expected,applied)
+    information,merge(generated.trace,(ordered=order,))
+end
+
+function settle_process(frozen,change)
+    issued=get(frozen,:information,nothing)
+    (isnothing(issued) || isnothing(issued.expected)) && return nothing
+    actual=semantic_hash(map(sort,change.windows))
+    matched=actual==issued.expected
+    # A repeated observation in the same trajectory cannot enable reuse.
+    # Refutation is local to the current projected key.
+    outcome=!matched ? :refuted : issued.separate && issued.mode==:candidate ? :repeated : :unchanged
+    (;matched,actual,outcome)
+end
+
+function process_learning!(changes,frozen,settled,event)
+    (isnothing(changes) || isnothing(settled)) && return
+    effect=get(settled,:information,nothing)
+    (isnothing(effect) || effect.outcome==:unchanged) && return
+    issued=frozen.information
+    q=(frozen.forecast.command,issued.expected)
+    scope=(issued.mask,issued.current,issued.support)
+    record_learning_change!(changes,event,"ordered_process_test",q,scope,String(issued.mode),
+        String(effect.outcome),(issued.sources,issued.labels,issued.cuts,issued.separate,effect.actual))
+end
+
 function adjacent_commitment(memory,entry,action,proposal,source;control=nothing)
     command=action_key(action)
     # Other services can supersede our proposal. Always forecast the final
@@ -94,17 +129,19 @@ function adjacent_commitment(memory,entry,action,proposal,source;control=nothing
     generated=AdjacentEffects.generated_forecast(memory.generated,memory,frame,command,common;
         equalize=NativeActionCategory.equalize)
     forecast=generated.prediction
-    combination=generated.trace.combination
+    information,generation=process_commitment(memory,entry,command,generated)
+    combination=generation.combination
     route=proposal.route
     adopted=route.changed && route.proposal==command && source==:base
     reads=union(route.reads,forecast.reads)
+    isnothing(information) || union!(reads,information.sources)
     isnothing(control) || union!(reads,get(control,:sources,String[]))
     if !isnothing(common)
         union!(reads,common.rule.sources)
         isnothing(common.rule.condition) || union!(reads,common.rule.condition.rejected)
     end
     (;version=COMMON_ACTION_VERSION,before=entry.event["event_id"],forecast,route,adopted,
-        common,combination,control,generation=generated.trace,category=NativeActionCategory.certificate(),
+        common,combination,control,generation,information,category=NativeActionCategory.certificate(),
         history=memory.history.last,derived_from=memory.last_report,reads=sort!(reads))
 end
 
@@ -137,5 +174,6 @@ function adjacent_settlement(frozen,entry,resulting,pattern,boundary)
     actual=Set(change.endpoint)
     target_hit=frozen.adopted && !isempty(frozen.route.target) &&
         all(row->Base.tail(row) in actual,frozen.route.target)
-    (;status="settled",counts,score...,frozen.adopted,target_hit,evidence,motion,control,ordered)
+    information=settle_process(frozen,change)
+    (;status="settled",counts,score...,frozen.adopted,target_hit,evidence,motion,control,ordered,information)
 end

@@ -3,6 +3,7 @@ The issued command is fixed. A new proposal is measured but never dispatched.
 Neither the old forecast nor its success label is an input or a correctness oracle.
 Usage: julia --project=julia/TddESCat tests/bench/v21_adjacent_receipts.jl <capture>
 For a sealed cohort with no menu log, use --issued-only <public.jsonl.gz> ...
+Use --historical-commitments <public.jsonl.gz> ... to retain the complete recorded choice set.
 This mode verifies the actual public action and emits its forecast before settlement.
 It does not evaluate proposal choice.
 =#
@@ -97,7 +98,7 @@ function prefix_ticket(memory,knowledge,prior,commands,command)
     ticket
 end
 
-function check_file(path;issued_only=false)
+function check_file(path;issued_only=false,emit_ticket=issued_only)
     game=first(split(basename(path),"."))
     memory=AdjacentEffects.Memory(;solve=NativeActionCategory.solve)
     knowledge=OnlineKnowledge()
@@ -148,9 +149,13 @@ function check_file(path;issued_only=false)
                     rebuilt+=1
                     restored_active|=active
                 end
-                if issued_only
+                if emit_ticket
                     image=last(prior.observation.frames)
-                    wire=(;version=ticket.version,reads=ticket.reads,forecast=ticket.forecast,generation=ticket.generation,category=ticket.category)
+                    wire=(;version=ticket.version,reads=ticket.reads,forecast=ticket.forecast,
+                          generation=ticket.generation,category=ticket.category)
+                    if hasproperty(ticket,:information)
+                        wire=merge(wire,(;information=ticket.information,))
+                    end
                     println(JSON.json((;game,number,command,shape=size(image),screen=bytes2hex(vec(image)),ticket=wire)))
                     flush(stdout)
                 end
@@ -259,6 +264,9 @@ NativeActionCategory.with_backend(NativeActionCategory.contract()) do
     if !isempty(ARGS) && first(ARGS)=="--issued-only"
         length(ARGS)>1 || error("missing public receipts")
         foreach(path->check_file(path;issued_only=true),ARGS[2:end])
+    elseif !isempty(ARGS) && first(ARGS)=="--historical-commitments"
+        length(ARGS)>1 || error("missing public history")
+        foreach(path->check_file(path;emit_ticket=true),ARGS[2:end])
     else
         check_directory(only(ARGS))
     end

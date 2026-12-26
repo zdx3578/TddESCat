@@ -588,6 +588,9 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
     after_regions = receipt_regions(resulting;previous=entry,previous_regions=knowledge.receipt)
     adjacent_verdict=haskey(decision_record,"adjacent_effect") ?
         adjacent_settlement(decision_record["adjacent_effect"],entry,resulting,after_regions.pattern,boundary) : nothing
+    if !frozen && !isnothing(adjacent_verdict)
+        process_learning!(learning_changes,decision_record["adjacent_effect"],adjacent_verdict,event["event_id"])
+    end
     endpoint_view = receipt_endpoint_view(after_regions.pattern;
         track_readers=relation_tasks && get(decision_record,"receipt_endpoint_reuse_version",0)==1)
     click_domain=get(decision_record,"click_binding_domain",nothing)
