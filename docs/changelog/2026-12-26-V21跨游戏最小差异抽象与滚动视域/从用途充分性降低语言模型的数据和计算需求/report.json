@@ -1,0 +1,2048 @@
+{
+  "archive": "431de0ea3844e421d0c21a98b0323d88da0d5309a1fe9ae2ef49a12dd7b2b60c",
+  "contrasts": {
+    "examples": [
+      {
+        "command": [
+          3,
+          -1,
+          -1
+        ],
+        "game": "cd82-fb555c5d",
+        "history": [
+          [
+            2,
+            201,
+            true,
+            1
+          ],
+          [
+            3,
+            0,
+            false,
+            1
+          ]
+        ],
+        "sizes": [
+          0,
+          1
+        ],
+        "steps": [
+          35,
+          36
+        ]
+      },
+      {
+        "command": [
+          3,
+          -1,
+          -1
+        ],
+        "game": "cn04-65d47d14",
+        "history": [
+          [
+            4,
+            1,
+            true,
+            1
+          ],
+          [
+            6,
+            0,
+            false,
+            1
+          ]
+        ],
+        "sizes": [
+          0,
+          1
+        ],
+        "steps": [
+          23,
+          26
+        ]
+      },
+      {
+        "command": [
+          3,
+          -1,
+          -1
+        ],
+        "game": "cn04-65d47d14",
+        "history": [
+          [
+            2,
+            0,
+            false,
+            1
+          ],
+          [
+            3,
+            0,
+            false,
+            1
+          ]
+        ],
+        "sizes": [
+          0,
+          1
+        ],
+        "steps": [
+          35,
+          36
+        ]
+      },
+      {
+        "command": [
+          5,
+          -1,
+          -1
+        ],
+        "game": "cn04-65d47d14",
+        "history": [
+          [
+            4,
+            0,
+            false,
+            1
+          ],
+          [
+            5,
+            0,
+            false,
+            1
+          ]
+        ],
+        "sizes": [
+          0,
+          1
+        ],
+        "steps": [
+          39,
+          40
+        ]
+      },
+      {
+        "command": [
+          1,
+          -1,
+          -1
+        ],
+        "game": "g50t-5849a774",
+        "history": [
+          [
+            2,
+            1,
+            true,
+            1
+          ],
+          [
+            1,
+            0,
+            false,
+            1
+          ]
+        ],
+        "sizes": [
+          0,
+          1
+        ],
+        "steps": [
+          43,
+          44
+        ]
+      },
+      {
+        "command": [
+          4,
+          -1,
+          -1
+        ],
+        "game": "ka59-9f096b4a",
+        "history": [
+          [
+            2,
+            19,
+            true,
+            1
+          ],
+          [
+            4,
+            0,
+            false,
+            1
+          ]
+        ],
+        "sizes": [
+          0,
+          1
+        ],
+        "steps": [
+          27,
+          28
+        ]
+      },
+      {
+        "command": [
+          5,
+          -1,
+          -1
+        ],
+        "game": "m0r0-dadda488",
+        "history": [
+          [
+            4,
+            102,
+            true,
+            1
+          ],
+          [
+            5,
+            0,
+            false,
+            1
+          ]
+        ],
+        "sizes": [
+          0,
+          2
+        ],
+        "steps": [
+          38,
+          39
+        ]
+      },
+      {
+        "command": [
+          1,
+          -1,
+          -1
+        ],
+        "game": "m0r0-dadda488",
+        "history": [
+          [
+            2,
+            102,
+            true,
+            1
+          ],
+          [
+            2,
+            100,
+            true,
+            1
+          ]
+        ],
+        "sizes": [
+          100,
+          102
+        ],
+        "steps": [
+          47,
+          49
+        ]
+      },
+      {
+        "command": [
+          3,
+          -1,
+          -1
+        ],
+        "game": "sk48-41055498",
+        "history": [
+          [
+            1,
+            97,
+            true,
+            2
+          ],
+          [
+            4,
+            12,
+            true,
+            2
+          ]
+        ],
+        "sizes": [
+          12,
+          13
+        ],
+        "steps": [
+          21,
+          24
+        ]
+      },
+      {
+        "command": [
+          1,
+          -1,
+          -1
+        ],
+        "game": "sk48-41055498",
+        "history": [
+          [
+            2,
+            73,
+            true,
+            2
+          ],
+          [
+            2,
+            72,
+            true,
+            2
+          ]
+        ],
+        "sizes": [
+          72,
+          73
+        ],
+        "steps": [
+          28,
+          30
+        ]
+      },
+      {
+        "command": [
+          2,
+          -1,
+          -1
+        ],
+        "game": "sk48-41055498",
+        "history": [
+          [
+            1,
+            73,
+            true,
+            2
+          ],
+          [
+            1,
+            72,
+            true,
+            2
+          ]
+        ],
+        "sizes": [
+          72,
+          73
+        ],
+        "steps": [
+          31,
+          33
+        ]
+      },
+      {
+        "command": [
+          1,
+          -1,
+          -1
+        ],
+        "game": "sk48-41055498",
+        "history": [
+          [
+            2,
+            73,
+            true,
+            2
+          ],
+          [
+            2,
+            72,
+            true,
+            2
+          ]
+        ],
+        "sizes": [
+          72,
+          73
+        ],
+        "steps": [
+          34,
+          36
+        ]
+      },
+      {
+        "command": [
+          2,
+          -1,
+          -1
+        ],
+        "game": "sk48-41055498",
+        "history": [
+          [
+            1,
+            73,
+            true,
+            2
+          ],
+          [
+            1,
+            72,
+            true,
+            2
+          ]
+        ],
+        "sizes": [
+          72,
+          73
+        ],
+        "steps": [
+          37,
+          39
+        ]
+      },
+      {
+        "command": [
+          1,
+          -1,
+          -1
+        ],
+        "game": "sk48-41055498",
+        "history": [
+          [
+            2,
+            73,
+            true,
+            2
+          ],
+          [
+            2,
+            72,
+            true,
+            2
+          ]
+        ],
+        "sizes": [
+          72,
+          73
+        ],
+        "steps": [
+          40,
+          42
+        ]
+      },
+      {
+        "command": [
+          2,
+          -1,
+          -1
+        ],
+        "game": "sk48-41055498",
+        "history": [
+          [
+            1,
+            73,
+            true,
+            2
+          ],
+          [
+            1,
+            72,
+            true,
+            2
+          ]
+        ],
+        "sizes": [
+          72,
+          73
+        ],
+        "steps": [
+          43,
+          45
+        ]
+      },
+      {
+        "command": [
+          1,
+          -1,
+          -1
+        ],
+        "game": "sk48-41055498",
+        "history": [
+          [
+            2,
+            73,
+            true,
+            2
+          ],
+          [
+            2,
+            72,
+            true,
+            2
+          ]
+        ],
+        "sizes": [
+          72,
+          73
+        ],
+        "steps": [
+          46,
+          48
+        ]
+      },
+      {
+        "command": [
+          5,
+          -1,
+          -1
+        ],
+        "game": "wa30-ee6fef47",
+        "history": [
+          [
+            4,
+            32,
+            true,
+            1
+          ],
+          [
+            5,
+            0,
+            false,
+            1
+          ]
+        ],
+        "sizes": [
+          0,
+          1
+        ],
+        "steps": [
+          29,
+          30
+        ]
+      },
+      {
+        "command": [
+          1,
+          -1,
+          -1
+        ],
+        "game": "wa30-ee6fef47",
+        "history": [
+          [
+            2,
+            33,
+            true,
+            1
+          ],
+          [
+            2,
+            32,
+            true,
+            1
+          ]
+        ],
+        "sizes": [
+          32,
+          33
+        ],
+        "steps": [
+          41,
+          43
+        ]
+      },
+      {
+        "command": [
+          2,
+          -1,
+          -1
+        ],
+        "game": "wa30-ee6fef47",
+        "history": [
+          [
+            1,
+            33,
+            true,
+            1
+          ],
+          [
+            1,
+            32,
+            true,
+            1
+          ]
+        ],
+        "sizes": [
+          32,
+          33
+        ],
+        "steps": [
+          44,
+          46
+        ]
+      },
+      {
+        "command": [
+          1,
+          -1,
+          -1
+        ],
+        "game": "wa30-ee6fef47",
+        "history": [
+          [
+            2,
+            33,
+            true,
+            1
+          ],
+          [
+            2,
+            32,
+            true,
+            1
+          ]
+        ],
+        "sizes": [
+          32,
+          33
+        ],
+        "steps": [
+          47,
+          49
+        ]
+      }
+    ],
+    "purposes": {
+      "endpoint": {
+        "all": {
+          "conflict_games": 7,
+          "conflicts": 20,
+          "minimal": [
+            {
+              "fields": [
+                "previous_action",
+                "previous_size"
+              ],
+              "separated_agreements": 10,
+              "separated_conflicts": 20
+            }
+          ],
+          "missing_history": 7,
+          "pairs": 194,
+          "readings": [
+            {
+              "fields": [],
+              "separated_agreements": 0,
+              "separated_conflicts": 0
+            },
+            {
+              "fields": [
+                "previous_action"
+              ],
+              "separated_agreements": 2,
+              "separated_conflicts": 9
+            },
+            {
+              "fields": [
+                "previous_size"
+              ],
+              "separated_agreements": 9,
+              "separated_conflicts": 18
+            },
+            {
+              "fields": [
+                "previous_nonempty"
+              ],
+              "separated_agreements": 9,
+              "separated_conflicts": 6
+            },
+            {
+              "fields": [
+                "previous_frames"
+              ],
+              "separated_agreements": 5,
+              "separated_conflicts": 0
+            },
+            {
+              "fields": [
+                "previous_action",
+                "previous_size"
+              ],
+              "separated_agreements": 10,
+              "separated_conflicts": 20
+            },
+            {
+              "fields": [
+                "previous_action",
+                "previous_nonempty"
+              ],
+              "separated_agreements": 10,
+              "separated_conflicts": 9
+            },
+            {
+              "fields": [
+                "previous_action",
+                "previous_frames"
+              ],
+              "separated_agreements": 7,
+              "separated_conflicts": 9
+            },
+            {
+              "fields": [
+                "previous_size",
+                "previous_nonempty"
+              ],
+              "separated_agreements": 9,
+              "separated_conflicts": 18
+            },
+            {
+              "fields": [
+                "previous_size",
+                "previous_frames"
+              ],
+              "separated_agreements": 9,
+              "separated_conflicts": 18
+            },
+            {
+              "fields": [
+                "previous_nonempty",
+                "previous_frames"
+              ],
+              "separated_agreements": 9,
+              "separated_conflicts": 6
+            }
+          ]
+        },
+        "input_classes": 1152,
+        "later": {
+          "conflict_games": 4,
+          "conflicts": 8,
+          "minimal": [
+            {
+              "fields": [
+                "previous_size"
+              ],
+              "separated_agreements": 4,
+              "separated_conflicts": 8
+            }
+          ],
+          "missing_history": 2,
+          "pairs": 75,
+          "readings": [
+            {
+              "fields": [],
+              "separated_agreements": 0,
+              "separated_conflicts": 0
+            },
+            {
+              "fields": [
+                "previous_action"
+              ],
+              "separated_agreements": 0,
+              "separated_conflicts": 1
+            },
+            {
+              "fields": [
+                "previous_size"
+              ],
+              "separated_agreements": 4,
+              "separated_conflicts": 8
+            },
+            {
+              "fields": [
+                "previous_nonempty"
+              ],
+              "separated_agreements": 4,
+              "separated_conflicts": 1
+            },
+            {
+              "fields": [
+                "previous_frames"
+              ],
+              "separated_agreements": 3,
+              "separated_conflicts": 0
+            },
+            {
+              "fields": [
+                "previous_action",
+                "previous_size"
+              ],
+              "separated_agreements": 4,
+              "separated_conflicts": 8
+            },
+            {
+              "fields": [
+                "previous_action",
+                "previous_nonempty"
+              ],
+              "separated_agreements": 4,
+              "separated_conflicts": 1
+            },
+            {
+              "fields": [
+                "previous_action",
+                "previous_frames"
+              ],
+              "separated_agreements": 3,
+              "separated_conflicts": 1
+            },
+            {
+              "fields": [
+                "previous_size",
+                "previous_nonempty"
+              ],
+              "separated_agreements": 4,
+              "separated_conflicts": 8
+            },
+            {
+              "fields": [
+                "previous_size",
+                "previous_frames"
+              ],
+              "separated_agreements": 4,
+              "separated_conflicts": 8
+            },
+            {
+              "fields": [
+                "previous_nonempty",
+                "previous_frames"
+              ],
+              "separated_agreements": 4,
+              "separated_conflicts": 1
+            }
+          ]
+        },
+        "prefix": {
+          "conflict_games": 6,
+          "conflicts": 12,
+          "minimal": [
+            {
+              "fields": [
+                "previous_action",
+                "previous_size"
+              ],
+              "separated_agreements": 6,
+              "separated_conflicts": 12
+            }
+          ],
+          "missing_history": 5,
+          "pairs": 119,
+          "readings": [
+            {
+              "fields": [],
+              "separated_agreements": 0,
+              "separated_conflicts": 0
+            },
+            {
+              "fields": [
+                "previous_action"
+              ],
+              "separated_agreements": 2,
+              "separated_conflicts": 8
+            },
+            {
+              "fields": [
+                "previous_size"
+              ],
+              "separated_agreements": 5,
+              "separated_conflicts": 10
+            },
+            {
+              "fields": [
+                "previous_nonempty"
+              ],
+              "separated_agreements": 5,
+              "separated_conflicts": 5
+            },
+            {
+              "fields": [
+                "previous_frames"
+              ],
+              "separated_agreements": 2,
+              "separated_conflicts": 0
+            },
+            {
+              "fields": [
+                "previous_action",
+                "previous_size"
+              ],
+              "separated_agreements": 6,
+              "separated_conflicts": 12
+            },
+            {
+              "fields": [
+                "previous_action",
+                "previous_nonempty"
+              ],
+              "separated_agreements": 6,
+              "separated_conflicts": 8
+            },
+            {
+              "fields": [
+                "previous_action",
+                "previous_frames"
+              ],
+              "separated_agreements": 4,
+              "separated_conflicts": 8
+            },
+            {
+              "fields": [
+                "previous_size",
+                "previous_nonempty"
+              ],
+              "separated_agreements": 5,
+              "separated_conflicts": 10
+            },
+            {
+              "fields": [
+                "previous_size",
+                "previous_frames"
+              ],
+              "separated_agreements": 5,
+              "separated_conflicts": 10
+            },
+            {
+              "fields": [
+                "previous_nonempty",
+                "previous_frames"
+              ],
+              "separated_agreements": 5,
+              "separated_conflicts": 5
+            }
+          ]
+        }
+      },
+      "has_change": {
+        "all": {
+          "conflict_games": 6,
+          "conflicts": 8,
+          "minimal": [
+            {
+              "fields": [
+                "previous_action"
+              ],
+              "separated_agreements": 3,
+              "separated_conflicts": 8
+            }
+          ],
+          "missing_history": 7,
+          "pairs": 194,
+          "readings": [
+            {
+              "fields": [],
+              "separated_agreements": 0,
+              "separated_conflicts": 0
+            },
+            {
+              "fields": [
+                "previous_action"
+              ],
+              "separated_agreements": 3,
+              "separated_conflicts": 8
+            },
+            {
+              "fields": [
+                "previous_size"
+              ],
+              "separated_agreements": 21,
+              "separated_conflicts": 6
+            },
+            {
+              "fields": [
+                "previous_nonempty"
+              ],
+              "separated_agreements": 9,
+              "separated_conflicts": 6
+            },
+            {
+              "fields": [
+                "previous_frames"
+              ],
+              "separated_agreements": 5,
+              "separated_conflicts": 0
+            },
+            {
+              "fields": [
+                "previous_action",
+                "previous_size"
+              ],
+              "separated_agreements": 22,
+              "separated_conflicts": 8
+            },
+            {
+              "fields": [
+                "previous_action",
+                "previous_nonempty"
+              ],
+              "separated_agreements": 11,
+              "separated_conflicts": 8
+            },
+            {
+              "fields": [
+                "previous_action",
+                "previous_frames"
+              ],
+              "separated_agreements": 8,
+              "separated_conflicts": 8
+            },
+            {
+              "fields": [
+                "previous_size",
+                "previous_nonempty"
+              ],
+              "separated_agreements": 21,
+              "separated_conflicts": 6
+            },
+            {
+              "fields": [
+                "previous_size",
+                "previous_frames"
+              ],
+              "separated_agreements": 21,
+              "separated_conflicts": 6
+            },
+            {
+              "fields": [
+                "previous_nonempty",
+                "previous_frames"
+              ],
+              "separated_agreements": 9,
+              "separated_conflicts": 6
+            }
+          ]
+        },
+        "input_classes": 1152,
+        "later": {
+          "conflict_games": 1,
+          "conflicts": 1,
+          "minimal": [
+            {
+              "fields": [
+                "previous_action"
+              ],
+              "separated_agreements": 0,
+              "separated_conflicts": 1
+            },
+            {
+              "fields": [
+                "previous_size"
+              ],
+              "separated_agreements": 11,
+              "separated_conflicts": 1
+            },
+            {
+              "fields": [
+                "previous_nonempty"
+              ],
+              "separated_agreements": 4,
+              "separated_conflicts": 1
+            }
+          ],
+          "missing_history": 2,
+          "pairs": 75,
+          "readings": [
+            {
+              "fields": [],
+              "separated_agreements": 0,
+              "separated_conflicts": 0
+            },
+            {
+              "fields": [
+                "previous_action"
+              ],
+              "separated_agreements": 0,
+              "separated_conflicts": 1
+            },
+            {
+              "fields": [
+                "previous_size"
+              ],
+              "separated_agreements": 11,
+              "separated_conflicts": 1
+            },
+            {
+              "fields": [
+                "previous_nonempty"
+              ],
+              "separated_agreements": 4,
+              "separated_conflicts": 1
+            },
+            {
+              "fields": [
+                "previous_frames"
+              ],
+              "separated_agreements": 3,
+              "separated_conflicts": 0
+            },
+            {
+              "fields": [
+                "previous_action",
+                "previous_size"
+              ],
+              "separated_agreements": 11,
+              "separated_conflicts": 1
+            },
+            {
+              "fields": [
+                "previous_action",
+                "previous_nonempty"
+              ],
+              "separated_agreements": 4,
+              "separated_conflicts": 1
+            },
+            {
+              "fields": [
+                "previous_action",
+                "previous_frames"
+              ],
+              "separated_agreements": 3,
+              "separated_conflicts": 1
+            },
+            {
+              "fields": [
+                "previous_size",
+                "previous_nonempty"
+              ],
+              "separated_agreements": 11,
+              "separated_conflicts": 1
+            },
+            {
+              "fields": [
+                "previous_size",
+                "previous_frames"
+              ],
+              "separated_agreements": 11,
+              "separated_conflicts": 1
+            },
+            {
+              "fields": [
+                "previous_nonempty",
+                "previous_frames"
+              ],
+              "separated_agreements": 4,
+              "separated_conflicts": 1
+            }
+          ]
+        },
+        "prefix": {
+          "conflict_games": 5,
+          "conflicts": 7,
+          "minimal": [
+            {
+              "fields": [
+                "previous_action"
+              ],
+              "separated_agreements": 3,
+              "separated_conflicts": 7
+            }
+          ],
+          "missing_history": 5,
+          "pairs": 119,
+          "readings": [
+            {
+              "fields": [],
+              "separated_agreements": 0,
+              "separated_conflicts": 0
+            },
+            {
+              "fields": [
+                "previous_action"
+              ],
+              "separated_agreements": 3,
+              "separated_conflicts": 7
+            },
+            {
+              "fields": [
+                "previous_size"
+              ],
+              "separated_agreements": 10,
+              "separated_conflicts": 5
+            },
+            {
+              "fields": [
+                "previous_nonempty"
+              ],
+              "separated_agreements": 5,
+              "separated_conflicts": 5
+            },
+            {
+              "fields": [
+                "previous_frames"
+              ],
+              "separated_agreements": 2,
+              "separated_conflicts": 0
+            },
+            {
+              "fields": [
+                "previous_action",
+                "previous_size"
+              ],
+              "separated_agreements": 11,
+              "separated_conflicts": 7
+            },
+            {
+              "fields": [
+                "previous_action",
+                "previous_nonempty"
+              ],
+              "separated_agreements": 7,
+              "separated_conflicts": 7
+            },
+            {
+              "fields": [
+                "previous_action",
+                "previous_frames"
+              ],
+              "separated_agreements": 5,
+              "separated_conflicts": 7
+            },
+            {
+              "fields": [
+                "previous_size",
+                "previous_nonempty"
+              ],
+              "separated_agreements": 10,
+              "separated_conflicts": 5
+            },
+            {
+              "fields": [
+                "previous_size",
+                "previous_frames"
+              ],
+              "separated_agreements": 10,
+              "separated_conflicts": 5
+            },
+            {
+              "fields": [
+                "previous_nonempty",
+                "previous_frames"
+              ],
+              "separated_agreements": 5,
+              "separated_conflicts": 5
+            }
+          ]
+        }
+      }
+    }
+  },
+  "trials": [
+    {
+      "correct_nonempty_by_game": {},
+      "mode": "exact",
+      "prefix": 10,
+      "scores": {
+        "abstained": 235,
+        "additional": 0,
+        "conflicts": 0,
+        "contributing_games": 0,
+        "issued": 10,
+        "nonempty": 206,
+        "right": 10,
+        "right_empty": 10,
+        "right_nonempty": 0,
+        "risk": 0,
+        "test": 245,
+        "train": 244,
+        "wrong": 0,
+        "wrong_empty_prediction": 0,
+        "wrong_writes": 0
+      },
+      "support": 1
+    },
+    {
+      "correct_nonempty_by_game": {},
+      "mode": "exact",
+      "prefix": 20,
+      "scores": {
+        "abstained": 235,
+        "additional": 0,
+        "conflicts": 0,
+        "contributing_games": 0,
+        "issued": 10,
+        "nonempty": 206,
+        "right": 10,
+        "right_empty": 10,
+        "right_nonempty": 0,
+        "risk": 0,
+        "test": 245,
+        "train": 493,
+        "wrong": 0,
+        "wrong_empty_prediction": 0,
+        "wrong_writes": 0
+      },
+      "support": 1
+    },
+    {
+      "correct_nonempty_by_game": {},
+      "mode": "exact",
+      "prefix": 30,
+      "scores": {
+        "abstained": 235,
+        "additional": 0,
+        "conflicts": 0,
+        "contributing_games": 0,
+        "issued": 10,
+        "nonempty": 206,
+        "right": 10,
+        "right_empty": 10,
+        "right_nonempty": 0,
+        "risk": 0,
+        "test": 245,
+        "train": 740,
+        "wrong": 0,
+        "wrong_empty_prediction": 0,
+        "wrong_writes": 0
+      },
+      "support": 1
+    },
+    {
+      "correct_nonempty_by_game": {},
+      "mode": "exact",
+      "prefix": 40,
+      "scores": {
+        "abstained": 234,
+        "additional": 0,
+        "conflicts": 0,
+        "contributing_games": 0,
+        "issued": 11,
+        "nonempty": 206,
+        "right": 10,
+        "right_empty": 10,
+        "right_nonempty": 0,
+        "risk": 0,
+        "test": 245,
+        "train": 990,
+        "wrong": 1,
+        "wrong_empty_prediction": 0,
+        "wrong_writes": 1
+      },
+      "support": 1
+    },
+    {
+      "correct_nonempty_by_game": {
+        "dc22-4c9bff3e": 5,
+        "sc25-f9b21a2f": 2
+      },
+      "mode": "absolute",
+      "prefix": 10,
+      "scores": {
+        "abstained": 219,
+        "additional": 1,
+        "conflicts": 0,
+        "contributing_games": 2,
+        "issued": 26,
+        "nonempty": 206,
+        "right": 20,
+        "right_empty": 13,
+        "right_nonempty": 7,
+        "risk": 2,
+        "test": 245,
+        "train": 244,
+        "wrong": 6,
+        "wrong_empty_prediction": 2,
+        "wrong_writes": 4
+      },
+      "support": 1
+    },
+    {
+      "correct_nonempty_by_game": {
+        "dc22-4c9bff3e": 5,
+        "sc25-f9b21a2f": 2
+      },
+      "mode": "absolute",
+      "prefix": 20,
+      "scores": {
+        "abstained": 217,
+        "additional": 1,
+        "conflicts": 0,
+        "contributing_games": 2,
+        "issued": 28,
+        "nonempty": 206,
+        "right": 20,
+        "right_empty": 13,
+        "right_nonempty": 7,
+        "risk": 3,
+        "test": 245,
+        "train": 493,
+        "wrong": 8,
+        "wrong_empty_prediction": 4,
+        "wrong_writes": 4
+      },
+      "support": 1
+    },
+    {
+      "correct_nonempty_by_game": {
+        "dc22-4c9bff3e": 5,
+        "sc25-f9b21a2f": 2
+      },
+      "mode": "absolute",
+      "prefix": 30,
+      "scores": {
+        "abstained": 214,
+        "additional": 1,
+        "conflicts": 0,
+        "contributing_games": 2,
+        "issued": 31,
+        "nonempty": 206,
+        "right": 21,
+        "right_empty": 14,
+        "right_nonempty": 7,
+        "risk": 5,
+        "test": 245,
+        "train": 740,
+        "wrong": 10,
+        "wrong_empty_prediction": 4,
+        "wrong_writes": 6
+      },
+      "support": 1
+    },
+    {
+      "correct_nonempty_by_game": {
+        "dc22-4c9bff3e": 5,
+        "sc25-f9b21a2f": 2
+      },
+      "mode": "absolute",
+      "prefix": 40,
+      "scores": {
+        "abstained": 214,
+        "additional": 1,
+        "conflicts": 0,
+        "contributing_games": 2,
+        "issued": 31,
+        "nonempty": 206,
+        "right": 21,
+        "right_empty": 14,
+        "right_nonempty": 7,
+        "risk": 5,
+        "test": 245,
+        "train": 990,
+        "wrong": 10,
+        "wrong_empty_prediction": 4,
+        "wrong_writes": 6
+      },
+      "support": 1
+    },
+    {
+      "correct_nonempty_by_game": {
+        "lf52-271a04aa": 1,
+        "ls20-9607627b": 1,
+        "sb26-7fbdac44": 10
+      },
+      "mode": "relative",
+      "prefix": 10,
+      "scores": {
+        "abstained": 216,
+        "additional": 0,
+        "conflicts": 0,
+        "contributing_games": 3,
+        "issued": 29,
+        "nonempty": 206,
+        "right": 25,
+        "right_empty": 13,
+        "right_nonempty": 12,
+        "risk": 3,
+        "test": 245,
+        "train": 244,
+        "wrong": 4,
+        "wrong_empty_prediction": 2,
+        "wrong_writes": 2
+      },
+      "support": 1
+    },
+    {
+      "correct_nonempty_by_game": {
+        "lf52-271a04aa": 6,
+        "sb26-7fbdac44": 10,
+        "tu93-2b534c15": 2
+      },
+      "mode": "relative",
+      "prefix": 20,
+      "scores": {
+        "abstained": 210,
+        "additional": 0,
+        "conflicts": 0,
+        "contributing_games": 3,
+        "issued": 35,
+        "nonempty": 206,
+        "right": 31,
+        "right_empty": 13,
+        "right_nonempty": 18,
+        "risk": 2,
+        "test": 245,
+        "train": 493,
+        "wrong": 4,
+        "wrong_empty_prediction": 4,
+        "wrong_writes": 0
+      },
+      "support": 1
+    },
+    {
+      "correct_nonempty_by_game": {
+        "lf52-271a04aa": 9,
+        "sb26-7fbdac44": 10,
+        "tu93-2b534c15": 2
+      },
+      "mode": "relative",
+      "prefix": 30,
+      "scores": {
+        "abstained": 206,
+        "additional": 0,
+        "conflicts": 0,
+        "contributing_games": 3,
+        "issued": 39,
+        "nonempty": 206,
+        "right": 35,
+        "right_empty": 14,
+        "right_nonempty": 21,
+        "risk": 2,
+        "test": 245,
+        "train": 740,
+        "wrong": 4,
+        "wrong_empty_prediction": 4,
+        "wrong_writes": 0
+      },
+      "support": 1
+    },
+    {
+      "correct_nonempty_by_game": {
+        "lf52-271a04aa": 9,
+        "sb26-7fbdac44": 10,
+        "tu93-2b534c15": 2
+      },
+      "mode": "relative",
+      "prefix": 40,
+      "scores": {
+        "abstained": 206,
+        "additional": 0,
+        "conflicts": 0,
+        "contributing_games": 3,
+        "issued": 39,
+        "nonempty": 206,
+        "right": 35,
+        "right_empty": 14,
+        "right_nonempty": 21,
+        "risk": 2,
+        "test": 245,
+        "train": 990,
+        "wrong": 4,
+        "wrong_empty_prediction": 4,
+        "wrong_writes": 0
+      },
+      "support": 1
+    },
+    {
+      "correct_nonempty_by_game": {
+        "dc22-4c9bff3e": 5,
+        "lf52-271a04aa": 1,
+        "ls20-9607627b": 1,
+        "sb26-7fbdac44": 10,
+        "sc25-f9b21a2f": 2
+      },
+      "mode": "joint",
+      "prefix": 10,
+      "scores": {
+        "abstained": 205,
+        "additional": 1,
+        "conflicts": 0,
+        "contributing_games": 5,
+        "issued": 40,
+        "nonempty": 206,
+        "right": 32,
+        "right_empty": 13,
+        "right_nonempty": 19,
+        "risk": 4,
+        "test": 245,
+        "train": 244,
+        "wrong": 8,
+        "wrong_empty_prediction": 2,
+        "wrong_writes": 6
+      },
+      "support": 1
+    },
+    {
+      "correct_nonempty_by_game": {
+        "dc22-4c9bff3e": 5,
+        "lf52-271a04aa": 6,
+        "sb26-7fbdac44": 10,
+        "sc25-f9b21a2f": 2,
+        "tu93-2b534c15": 2
+      },
+      "mode": "joint",
+      "prefix": 20,
+      "scores": {
+        "abstained": 199,
+        "additional": 1,
+        "conflicts": 0,
+        "contributing_games": 5,
+        "issued": 46,
+        "nonempty": 206,
+        "right": 38,
+        "right_empty": 13,
+        "right_nonempty": 25,
+        "risk": 3,
+        "test": 245,
+        "train": 493,
+        "wrong": 8,
+        "wrong_empty_prediction": 4,
+        "wrong_writes": 4
+      },
+      "support": 1
+    },
+    {
+      "correct_nonempty_by_game": {
+        "dc22-4c9bff3e": 5,
+        "lf52-271a04aa": 9,
+        "sb26-7fbdac44": 10,
+        "sc25-f9b21a2f": 2,
+        "tu93-2b534c15": 2
+      },
+      "mode": "joint",
+      "prefix": 30,
+      "scores": {
+        "abstained": 193,
+        "additional": 1,
+        "conflicts": 0,
+        "contributing_games": 5,
+        "issued": 52,
+        "nonempty": 206,
+        "right": 42,
+        "right_empty": 14,
+        "right_nonempty": 28,
+        "risk": 5,
+        "test": 245,
+        "train": 740,
+        "wrong": 10,
+        "wrong_empty_prediction": 4,
+        "wrong_writes": 6
+      },
+      "support": 1
+    },
+    {
+      "correct_nonempty_by_game": {
+        "dc22-4c9bff3e": 5,
+        "lf52-271a04aa": 9,
+        "sb26-7fbdac44": 10,
+        "sc25-f9b21a2f": 2,
+        "tu93-2b534c15": 2
+      },
+      "mode": "joint",
+      "prefix": 40,
+      "scores": {
+        "abstained": 193,
+        "additional": 1,
+        "conflicts": 0,
+        "contributing_games": 5,
+        "issued": 52,
+        "nonempty": 206,
+        "right": 42,
+        "right_empty": 14,
+        "right_nonempty": 28,
+        "risk": 5,
+        "test": 245,
+        "train": 990,
+        "wrong": 10,
+        "wrong_empty_prediction": 4,
+        "wrong_writes": 6
+      },
+      "support": 1
+    },
+    {
+      "correct_nonempty_by_game": {},
+      "mode": "exact",
+      "prefix": 10,
+      "scores": {
+        "abstained": 241,
+        "additional": 0,
+        "conflicts": 0,
+        "contributing_games": 0,
+        "issued": 4,
+        "nonempty": 206,
+        "right": 4,
+        "right_empty": 4,
+        "right_nonempty": 0,
+        "risk": 0,
+        "test": 245,
+        "train": 244,
+        "wrong": 0,
+        "wrong_empty_prediction": 0,
+        "wrong_writes": 0
+      },
+      "support": 2
+    },
+    {
+      "correct_nonempty_by_game": {},
+      "mode": "exact",
+      "prefix": 20,
+      "scores": {
+        "abstained": 235,
+        "additional": 0,
+        "conflicts": 0,
+        "contributing_games": 0,
+        "issued": 10,
+        "nonempty": 206,
+        "right": 10,
+        "right_empty": 10,
+        "right_nonempty": 0,
+        "risk": 0,
+        "test": 245,
+        "train": 493,
+        "wrong": 0,
+        "wrong_empty_prediction": 0,
+        "wrong_writes": 0
+      },
+      "support": 2
+    },
+    {
+      "correct_nonempty_by_game": {},
+      "mode": "exact",
+      "prefix": 30,
+      "scores": {
+        "abstained": 235,
+        "additional": 0,
+        "conflicts": 0,
+        "contributing_games": 0,
+        "issued": 10,
+        "nonempty": 206,
+        "right": 10,
+        "right_empty": 10,
+        "right_nonempty": 0,
+        "risk": 0,
+        "test": 245,
+        "train": 740,
+        "wrong": 0,
+        "wrong_empty_prediction": 0,
+        "wrong_writes": 0
+      },
+      "support": 2
+    },
+    {
+      "correct_nonempty_by_game": {},
+      "mode": "exact",
+      "prefix": 40,
+      "scores": {
+        "abstained": 235,
+        "additional": 0,
+        "conflicts": 0,
+        "contributing_games": 0,
+        "issued": 10,
+        "nonempty": 206,
+        "right": 10,
+        "right_empty": 10,
+        "right_nonempty": 0,
+        "risk": 0,
+        "test": 245,
+        "train": 990,
+        "wrong": 0,
+        "wrong_empty_prediction": 0,
+        "wrong_writes": 0
+      },
+      "support": 2
+    },
+    {
+      "correct_nonempty_by_game": {},
+      "mode": "absolute",
+      "prefix": 10,
+      "scores": {
+        "abstained": 235,
+        "additional": 0,
+        "conflicts": 0,
+        "contributing_games": 0,
+        "issued": 10,
+        "nonempty": 206,
+        "right": 10,
+        "right_empty": 10,
+        "right_nonempty": 0,
+        "risk": 0,
+        "test": 245,
+        "train": 244,
+        "wrong": 0,
+        "wrong_empty_prediction": 0,
+        "wrong_writes": 0
+      },
+      "support": 2
+    },
+    {
+      "correct_nonempty_by_game": {},
+      "mode": "absolute",
+      "prefix": 20,
+      "scores": {
+        "abstained": 234,
+        "additional": 0,
+        "conflicts": 0,
+        "contributing_games": 0,
+        "issued": 11,
+        "nonempty": 206,
+        "right": 11,
+        "right_empty": 11,
+        "right_nonempty": 0,
+        "risk": 0,
+        "test": 245,
+        "train": 493,
+        "wrong": 0,
+        "wrong_empty_prediction": 0,
+        "wrong_writes": 0
+      },
+      "support": 2
+    },
+    {
+      "correct_nonempty_by_game": {},
+      "mode": "absolute",
+      "prefix": 30,
+      "scores": {
+        "abstained": 234,
+        "additional": 0,
+        "conflicts": 0,
+        "contributing_games": 0,
+        "issued": 11,
+        "nonempty": 206,
+        "right": 11,
+        "right_empty": 11,
+        "right_nonempty": 0,
+        "risk": 0,
+        "test": 245,
+        "train": 740,
+        "wrong": 0,
+        "wrong_empty_prediction": 0,
+        "wrong_writes": 0
+      },
+      "support": 2
+    },
+    {
+      "correct_nonempty_by_game": {
+        "dc22-4c9bff3e": 5,
+        "sc25-f9b21a2f": 2
+      },
+      "mode": "absolute",
+      "prefix": 40,
+      "scores": {
+        "abstained": 223,
+        "additional": 1,
+        "conflicts": 0,
+        "contributing_games": 2,
+        "issued": 22,
+        "nonempty": 206,
+        "right": 18,
+        "right_empty": 11,
+        "right_nonempty": 7,
+        "risk": 1,
+        "test": 245,
+        "train": 990,
+        "wrong": 4,
+        "wrong_empty_prediction": 0,
+        "wrong_writes": 4
+      },
+      "support": 2
+    },
+    {
+      "correct_nonempty_by_game": {
+        "sb26-7fbdac44": 10
+      },
+      "mode": "relative",
+      "prefix": 10,
+      "scores": {
+        "abstained": 225,
+        "additional": 0,
+        "conflicts": 0,
+        "contributing_games": 1,
+        "issued": 20,
+        "nonempty": 206,
+        "right": 20,
+        "right_empty": 10,
+        "right_nonempty": 10,
+        "risk": 0,
+        "test": 245,
+        "train": 244,
+        "wrong": 0,
+        "wrong_empty_prediction": 0,
+        "wrong_writes": 0
+      },
+      "support": 2
+    },
+    {
+      "correct_nonempty_by_game": {
+        "sb26-7fbdac44": 10
+      },
+      "mode": "relative",
+      "prefix": 20,
+      "scores": {
+        "abstained": 224,
+        "additional": 0,
+        "conflicts": 0,
+        "contributing_games": 1,
+        "issued": 21,
+        "nonempty": 206,
+        "right": 21,
+        "right_empty": 11,
+        "right_nonempty": 10,
+        "risk": 0,
+        "test": 245,
+        "train": 493,
+        "wrong": 0,
+        "wrong_empty_prediction": 0,
+        "wrong_writes": 0
+      },
+      "support": 2
+    },
+    {
+      "correct_nonempty_by_game": {
+        "lf52-271a04aa": 1,
+        "sb26-7fbdac44": 10,
+        "tu93-2b534c15": 1
+      },
+      "mode": "relative",
+      "prefix": 30,
+      "scores": {
+        "abstained": 222,
+        "additional": 0,
+        "conflicts": 0,
+        "contributing_games": 3,
+        "issued": 23,
+        "nonempty": 206,
+        "right": 23,
+        "right_empty": 11,
+        "right_nonempty": 12,
+        "risk": 0,
+        "test": 245,
+        "train": 740,
+        "wrong": 0,
+        "wrong_empty_prediction": 0,
+        "wrong_writes": 0
+      },
+      "support": 2
+    },
+    {
+      "correct_nonempty_by_game": {
+        "lf52-271a04aa": 1,
+        "sb26-7fbdac44": 10,
+        "tu93-2b534c15": 2
+      },
+      "mode": "relative",
+      "prefix": 40,
+      "scores": {
+        "abstained": 221,
+        "additional": 0,
+        "conflicts": 0,
+        "contributing_games": 3,
+        "issued": 24,
+        "nonempty": 206,
+        "right": 24,
+        "right_empty": 11,
+        "right_nonempty": 13,
+        "risk": 0,
+        "test": 245,
+        "train": 990,
+        "wrong": 0,
+        "wrong_empty_prediction": 0,
+        "wrong_writes": 0
+      },
+      "support": 2
+    },
+    {
+      "correct_nonempty_by_game": {
+        "sb26-7fbdac44": 10
+      },
+      "mode": "joint",
+      "prefix": 10,
+      "scores": {
+        "abstained": 225,
+        "additional": 0,
+        "conflicts": 0,
+        "contributing_games": 1,
+        "issued": 20,
+        "nonempty": 206,
+        "right": 20,
+        "right_empty": 10,
+        "right_nonempty": 10,
+        "risk": 0,
+        "test": 245,
+        "train": 244,
+        "wrong": 0,
+        "wrong_empty_prediction": 0,
+        "wrong_writes": 0
+      },
+      "support": 2
+    },
+    {
+      "correct_nonempty_by_game": {
+        "sb26-7fbdac44": 10
+      },
+      "mode": "joint",
+      "prefix": 20,
+      "scores": {
+        "abstained": 224,
+        "additional": 0,
+        "conflicts": 0,
+        "contributing_games": 1,
+        "issued": 21,
+        "nonempty": 206,
+        "right": 21,
+        "right_empty": 11,
+        "right_nonempty": 10,
+        "risk": 0,
+        "test": 245,
+        "train": 493,
+        "wrong": 0,
+        "wrong_empty_prediction": 0,
+        "wrong_writes": 0
+      },
+      "support": 2
+    },
+    {
+      "correct_nonempty_by_game": {
+        "lf52-271a04aa": 1,
+        "sb26-7fbdac44": 10,
+        "tu93-2b534c15": 1
+      },
+      "mode": "joint",
+      "prefix": 30,
+      "scores": {
+        "abstained": 222,
+        "additional": 0,
+        "conflicts": 0,
+        "contributing_games": 3,
+        "issued": 23,
+        "nonempty": 206,
+        "right": 23,
+        "right_empty": 11,
+        "right_nonempty": 12,
+        "risk": 0,
+        "test": 245,
+        "train": 740,
+        "wrong": 0,
+        "wrong_empty_prediction": 0,
+        "wrong_writes": 0
+      },
+      "support": 2
+    },
+    {
+      "correct_nonempty_by_game": {
+        "dc22-4c9bff3e": 5,
+        "lf52-271a04aa": 1,
+        "sb26-7fbdac44": 10,
+        "sc25-f9b21a2f": 2,
+        "tu93-2b534c15": 2
+      },
+      "mode": "joint",
+      "prefix": 40,
+      "scores": {
+        "abstained": 210,
+        "additional": 1,
+        "conflicts": 0,
+        "contributing_games": 5,
+        "issued": 35,
+        "nonempty": 206,
+        "right": 31,
+        "right_empty": 11,
+        "right_nonempty": 20,
+        "risk": 1,
+        "test": 245,
+        "train": 990,
+        "wrong": 4,
+        "wrong_empty_prediction": 0,
+        "wrong_writes": 4
+      },
+      "support": 2
+    }
+  ],
+  "windows": {
+    "decisions_after_without": 5,
+    "direct_after_without": 16,
+    "following_without_direct": 201,
+    "native_all": 8743,
+    "native_without_direct": 6732,
+    "original_last_ten": 160,
+    "windows": 250,
+    "without_direct": 224
+  }
+}
