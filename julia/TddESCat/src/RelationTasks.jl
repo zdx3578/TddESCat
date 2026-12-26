@@ -1399,6 +1399,7 @@ function ordered_preparation_followup!(offers,agenda,obs,decision,plan,context,b
 end
 
 function relation_experiments(agenda,obs,decision,interventions,context;meters=(),uncertainty=Dict{Int,Float64}(),
+                             empty_followups=nothing,
                              circuit_ref=nothing,history_model=nothing,frontier=nothing,circuit_comparison=nothing,information_order=nothing,
                              role_control_index=nothing,click_sites=nothing,joint_roles=false,phase_responses=true,
                              phase_reader=nothing,role_interpretation_index=nothing,before_ref=nothing,
@@ -1612,7 +1613,13 @@ function relation_experiments(agenda,obs,decision,interventions,context;meters=(
     for choice in supplied
         action = choice.action
         tests = get(choice,:tests,nothing)
-        isnothing(tests) && (tests = prepare_relation_tests(agenda,context,obs,decision.groups,action;meters,condition_view))
+        if isnothing(tests)
+            # Only the negative result can be carried from this round's object
+            # pass. A changed context still has its own independent question.
+            absent=!isnothing(empty_followups) && action_key(action) in empty_followups
+            tests=absent ? NamedTuple[] :
+                prepare_relation_tests(agenda,context,obs,decision.groups,action;meters,condition_view)
+        end
         if hasproperty(choice,:changed_context)
             push!(offers,(;action,intent=:distinguish_changed_context,tests,reads=choice.changed_context.reads,
                 obligation=choice.changed_context))
@@ -1732,7 +1739,7 @@ changed_context_probe(args...) = first_offer(changed_context_probes(args...))
 
 """Offer an experiment for a concrete effect whose current scope still needs a comparison."""
 function object_effect_followups(agenda::RelationAgenda,obs,context,candidates;
-                                groups=nothing,meters=(),condition_view=nothing)
+                                groups=nothing,meters=(),condition_view=nothing,empty_followups=nothing)
     offers = NamedTuple[]
     options = NamedTuple[]
     level = obs.levels_completed
@@ -1768,7 +1775,10 @@ function object_effect_followups(agenda::RelationAgenda,obs,context,candidates;
         observed_failure(agenda,context,action_key(action),agenda.previous) && continue
         tests = prepare_relation_tests(agenda,context,obs,groups,action;
             meters,condition_view,enclosure,role_index)
-        isempty(tests) && continue
+        if isempty(tests)
+            isnothing(empty_followups) || push!(empty_followups,action_key(action))
+            continue
+        end
         pending = [test.key for test in tests if
             effect_experiment_scope(level,action_key(action),history,test) ∉ agenda.checked_effects]
         isempty(pending) && continue

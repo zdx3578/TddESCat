@@ -233,6 +233,19 @@ end
     @test only(only(admitted).conditions).version == TC.active_id(active)
     @test "revision-source" in only(admitted).reads
     isolated = merge(view,(history=[7],))
+    # Only an evaluated action with no applicable tests is reusable. Another
+    # history, even on an equal frame, starts the next pass with a fresh set.
+    @test TC.OnlineDriver.PublicActionKey === TC.PublicActionKey
+    empty_followups=Set{TC.PublicActionKey}()
+    TC.object_effect_followups(agenda,next.observation,context,scene;groups,condition_view=isolated,empty_followups)
+    @test TC.action_key(choice.action) in empty_followups
+    @test all(key->isempty(TC.prepare_relation_tests(agenda,context,next.observation,groups,
+        TC.concrete_action(key);condition_view=isolated)),empty_followups)
+    @test TC.action_key(TC.click_action((0,0))) ∉ empty_followups
+    current=Set{TC.PublicActionKey}()
+    fresh=TC.object_effect_followups(agenda,next.observation,context,scene;groups,condition_view=view,empty_followups=current)
+    @test TC.action_key(choice.action) ∉ current
+    @test any(offer->offer.candidate.point==(31,11) && !isempty(offer.tests),fresh)
     @test isempty(TC.prepare_relation_tests(agenda,context,next.observation,groups,choice.action;condition_view=isolated))
     withdrawn = merge(view,(history=[5],))
     @test isempty(TC.prepare_relation_tests(agenda,context,next.observation,groups,choice.action;condition_view=withdrawn))

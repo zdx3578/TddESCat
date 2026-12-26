@@ -837,12 +837,24 @@ function expand_other_transitions!(memory,work;paused=())
     return merge(scalar,(added=[scalar.added;support],condition,reinterpretations))
 end
 
-function transition_binding(action,groups)
+# Per-frame prefixes share the visible component, while the denominator
+# and both relative coordinates remain part of each distinct public click.
+function indexed_click_profile(cache,group,point)
+    isnothing(cache) && return click_profile(group,point)
+    item=get!(cache,group) do
+        (;head=query_hash_prefix("[6,",canonical_bytes(shape_template(group)),","),
+            origin=anchor(group),unit=support_grid(group).unit)
+    end
+    click=Tuple(relative_click(point,item.origin,item.unit))
+    complete_query_hash(item.head,canonical_bytes(click),"]")
+end
+
+function transition_binding(action,groups,profiles=nothing)
     id,x,y = action_key(action)
     id!=6 && return (;profile=primitive_profile(id),origin=(0,0))
     group = point_component(groups,(x,y))
     isnothing(group) && return nothing
-    return (;profile=click_profile(group,(x,y)),origin=(x,y))
+    return (;profile=indexed_click_profile(profiles,group,(x,y)),origin=(x,y))
 end
 
 function index_transition!(memory,trigger,key)
@@ -977,8 +989,8 @@ function required_support_confirmation(candidate,relation,location,extent,guard)
     return nothing
 end
 
-function transition_trials(memory,obs,action,view,context;history=EMPTY_ENDPOINT_HISTORY,condition_views=Dict{Pixel,NamedTuple}(),before_ref=nothing)
-    binding = transition_binding(action,view.groups)
+function transition_trials(memory,obs,action,view,context;history=EMPTY_ENDPOINT_HISTORY,condition_views=Dict{Pixel,NamedTuple}(),before_ref=nothing,profiles=nothing)
+    binding = transition_binding(action,view.groups,profiles)
     isnothing(binding) && return NamedTuple[]
     history=endpoint_input_history(action,history)
     # Primitive commands and a click at (0,0) share an origin. An isolated
@@ -1252,11 +1264,12 @@ function transition_experiments(agenda,obs,decision,context;service=nothing,befo
     offers=NamedTuple[]
     history=endpoint_history(agenda,context;before_ref)
     condition_views=Dict{Pixel,NamedTuple}()
+    profiles=IdDict{MotionShape,NamedTuple}()
     for key in candidates
         first(key) in obs.available_actions || continue
         observed_failure(agenda,context,key,agenda.previous) && continue
         action=concrete_action(key)
-        trials=transition_trials(memory,obs,action,view,context;history,condition_views,before_ref)
+        trials=transition_trials(memory,obs,action,view,context;history,condition_views,before_ref,profiles)
         item=get(ranked,key,nothing)
         measurements=isnothing(item) ? () : get(item,:meter_predictions,())
         comparisons=endpoint_comparisons(trials,measurements)
@@ -1353,6 +1366,27 @@ function endpoint_port_qualified(trial,port)
     return isnothing(evidence) ? trial.supported_here : evidence.status==:supported
 end
 
+function endpoint_port_prediction(trial,p,w,i)
+    kind=first(p.operand)
+    if kind=="edge"
+        variable=edge_variable(p.operand[2],p.operand[4],trial.edge,i)
+        return (;variable,predicted_value=p.operand[3][trial.edge])
+    elseif kind=="slot"
+        variable=slot_variable(trial.expected.ports,p.operand[2],i)
+        isnothing(variable) || return (;variable,predicted_value=p.expected)
+    elseif kind=="pixel" && p.operand[4]==1 && w!=:recovery &&
+            hasproperty(trial,:support_relation) && !isnothing(p.expected)
+        return (;variable=pixel_variable(p.operand[2],p.operand[3],i),predicted_value=p.expected)
+    end
+    nothing
+end
+
+function endpoint_query_ref(trial,p,before_ref,action,context,w,i)
+    obligation=(trial.key,p.operand,p.expected)
+    binding=(trial.signature,p.operand)
+    frozen_query_ref(trial.version,obligation,binding,before_ref,action,context,w,i)
+end
+
 function freeze_endpoint_trial(memory,trial,context,before_ref,action)
     candidate=transition_candidate(memory,trial)
     domain = if owns_endpoint_condition(candidate.rule) || candidate.rule isa SlotTransfer
@@ -1372,21 +1406,10 @@ function freeze_endpoint_trial(memory,trial,context,before_ref,action)
     phase=candidate.phase==0 ? -1 : candidate.phase-1
     window=candidate.phase==0 ? :final : :indexed
     function bind(p,w,i)
-        obligation=(trial.key,p.operand,p.expected)
-        binding=(trial.signature,p.operand)
-        query_ref=frozen_query_ref(trial.version,obligation,binding,before_ref,action,context,w,i)
+        query_ref=endpoint_query_ref(trial,p,before_ref,action,context,w,i)
         row=(;p...,window=w,phase=i,query_ref,definition_version=trial.version,semantic_digest=trial.key,context,before_ref)
-        if first(p.operand)=="edge"
-            variable=edge_variable(p.operand[2],p.operand[4],trial.edge,i)
-            row=merge(row,(;variable,predicted_value=p.operand[3][trial.edge]))
-        elseif first(p.operand)=="slot"
-            variable=slot_variable(trial.expected.ports,p.operand[2],i)
-            isnothing(variable) || (row=merge(row,(;variable,predicted_value=p.expected)))
-        elseif first(p.operand)=="pixel" && p.operand[4]==1 && w!=:recovery &&
-                hasproperty(trial,:support_relation) && !isnothing(p.expected)
-            variable=pixel_variable(p.operand[2],p.operand[3],i)
-            row=merge(row,(;variable,predicted_value=p.expected))
-        end
+        prediction=endpoint_port_prediction(trial,p,w,i)
+        isnothing(prediction) || (row=merge(row,prediction))
         slot=endpoint_slot(trial,p)
         if !isnothing(slot)
             scope_ref=semantic_hash([trial.key,trial.signature,context,action,p.operand,slot.box,slot.expected,string(w),i])
