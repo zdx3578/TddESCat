@@ -1,7 +1,7 @@
 # One state per native session. Values identifying events, payloads and
 # qualifications are lossless positive integers on the wire; 0 is absent.
 # No command can become eligible due to a lost acknowledgement or restart.
-BindGlobal("ACTransactionWidths",[11,14,7,8,11,10,7,4,5,3,2,9,13,9,3,9,3,17,6]);
+BindGlobal("ACTransactionWidths",[11,14,7,8,11,10,7,4,5,3,2,9,13,9,3,9,3,17,6,8]);
 
 ACCommandShape := function(cmd)
     if cmd[1]=6 then return Minimum(cmd{[2,3]})>=0 and Maximum(cmd{[2,3]})<64; fi;
@@ -449,6 +449,36 @@ ACRepeatRecovery := function(rows)
     return [19,0];
 end;
 
+# Staged preflight. Stop on the first failed obligation; a projection can
+# require an endpoint preview, a local binding, or a proof read. Failure
+# of a secondary use never vetoes the primary dispatch.
+ACControlPreflight := function(rows)
+    local r;
+    if Length(rows)<>1 then return [0,0,61]; fi;
+    r:=rows[1];
+    if not r[1] in [1..5] or not ForAll(r{[2..8]},x->x in [0,1]) then return [0,0,62]; fi;
+    if Sum(r{[[8,7,5,4,4][r[1]]+1..8]})<>0 then return [0,0,63]; fi;
+    if r[1]=1 then
+        if r[2]=0 then return [20,1]; fi;
+        if r[3]=1 and Minimum(r{[4..8]})=0 then return [20,2]; fi;
+    elif r[1]=2 then
+        if r[2]=1 or r[3]=1 then return [20,3]; fi;
+        if r[4]=0 and r[5]=0 then return [20,0]; fi;
+        if r[6]=0 then return [20,4]; fi;
+        if r[7]=1 then return [20,8]; fi;
+        return [20,7];
+    elif r[1]=3 or r[1]=5 then
+        if r[1]=5 and r[4]=1 and (r[2]=0 or r[3]=1) then return [20,10]; fi;
+        if r[2]=0 then return [20,5]; fi;
+        if r[3]=1 then return [20,4]; fi;
+        if r[1]=3 and r[4]=1 and r[5]=1 then return [20,9]; fi;
+    elif r[1]=4 then
+        if r[2]=0 then return [20,6]; fi;
+        if r[3]=1 or r[4]=1 then return [20,3]; fi;
+    fi;
+    return [20,0];
+end;
+
 ACTransaction := function(state,mode,rows)
     local t,r,k,i,bad,choice,rights,record;
     if IsEmpty(rows) or not mode in [1..Length(ACTransactionWidths)] or
@@ -466,6 +496,7 @@ ACTransaction := function(state,mode,rows)
     if mode=17 then return ACRepeatQuestion(rows); fi;
     if mode=18 then return ACRepeatAuthorization(rows); fi;
     if mode=19 then return ACRepeatRecovery(rows); fi;
+    if mode=20 then return ACControlPreflight(rows); fi;
     # Restart is only legal once in a fresh worker. The transport has
     # already validated all raw receipts against the public environment.
     if mode=1 then

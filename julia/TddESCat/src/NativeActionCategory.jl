@@ -58,8 +58,10 @@ mutable struct Ledger
     scoped_facts::Dict{Vector{NTuple{9,Int}},Vector{Int}}
     series_proofs::Dict{Vector{NTuple{3,Int}},Vector{Int}}
     confirmations::Dict{Vector{NTuple{3,Int}},NamedTuple}
+    preflight::Dict{NTuple{8,Int},Union{Nothing,Symbol}}
 end
-Ledger()=Ledger(NamedTuple[],NamedTuple[],Dict(),Dict(),Dict(),NamedTuple[],NamedTuple[],Dict(),Dict(),Dict(),Dict(),Dict())
+Ledger()=Ledger(NamedTuple[],NamedTuple[],Dict(),Dict(),Dict(),NamedTuple[],NamedTuple[],
+    Dict(),Dict(),Dict(),Dict(),Dict(),Dict())
 
 mutable struct Worker
     kernel::AdjacentEffects.ActionKernel

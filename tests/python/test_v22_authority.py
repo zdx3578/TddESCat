@@ -319,6 +319,33 @@ class Authority(unittest.TestCase):
         for i in range(6):
             self.assertEqual(self.ask(19, changed(invalid, i, 3))[0], 0)
 
+    def test_control_preflight(self):
+        for stage, width in enumerate((7, 6, 4, 3, 3), 1):
+            for bits in product(range(2), repeat=width):
+                if stage == 1:
+                    role, joint, *checks = bits
+                    expected = 1 if not role else 2 if joint and not all(checks) else 0
+                elif stage == 2:
+                    refuted, conflict, ports, successor, item, endpoint = bits
+                    expected = (3 if refuted or conflict else 0 if not (ports or successor)
+                                else 4 if not item else 8 if endpoint else 7)
+                elif stage == 3:
+                    bound, missing, adopted, effect = bits
+                    expected = 5 if not bound else 4 if missing else 9 if adopted and effect else 0
+                elif stage == 4:
+                    live, refuted, conflict = bits
+                    expected = 6 if not live else 3 if refuted or conflict else 0
+                else:
+                    bound, missing, primary = bits
+                    expected = 5 if not bound else 4 if missing else 0
+                    if primary and expected:
+                        expected = 10
+                row = [stage, *bits, *([0] * (7-width))]
+                self.assertEqual(self.ask(20, row), [20, expected])
+            self.assertEqual(self.ask(20, row, row)[0], 0)
+            for i in range(8):
+                self.assertEqual(self.ask(20, changed(row, i, 0 if i == 0 else 2 if i <= width else 1))[0], 0)
+
     def test_early_withdrawals(self):
         stale = [3, 11, 8, 9, 0]
         good = [3, 11, 9, 9, 9]
