@@ -213,4 +213,5 @@ function load_prior(path,seal,game)
     contract=Dict("version"=>2,"library"=>seal,"arm"=>packet["arm"],"target"=>packet["target"])
     (;contract,table)
 end
+include("V22TransferRuntime.jl")
 end

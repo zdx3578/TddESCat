@@ -229,6 +229,16 @@ def audit_unsent(public, decision, event, roots):
                         and cause["current"] == digest([ids, current])
                         and cause["current_count"] == decision["operational_domain"]["stamp"]["trials"],
                         "reused an excluded response")
+        elif cause["reason"] == "transfer_sources":
+            proof = old["adjacent_effect"]["transport"]
+            require(proof["version"] == 2 and cause["previous"] == digest([proof["active"], proof["archived"]])
+                    and cause["current"] == digest([digest(cause["active"]), cause["archived"]])
+                    and cause["previous"] != cause["current"], "unchanged transfer source")
+            if len(rows) == i+1 and decision.get("adjacent_effect"):
+                current = decision["adjacent_effect"]["transport"]
+                require(current["version"] == 2 and current["library"] == proof["library"]
+                        and cause["current"] == digest([current["active"], current["archived"]]),
+                        "reused an excluded transfer source")
         elif cause["reason"] == "member_methods":
             require(digest(old["member_observer"]["methods"]) == cause["previous"] != cause["current"]
                     and digest(cause["methods"]) == cause["current"], "unchanged membership method")

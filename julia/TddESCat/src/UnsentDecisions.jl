@@ -79,6 +79,8 @@ function dispatch_claimed_action!(rec,entry,state,ticket,prediction,config)
             ticket.decision_record["command_id"]==id &&
             !ispath(store_path(rec.store,"commands",id*".json")) ||
             error("Intervening or uncertain public command")
+        change=V22Transfer.revision(state.knowledge,entry,ticket.decision_record)
+        isnothing(change) || return archive_unissued!(rec,entry,ticket,change)
         change=membership_change(state,ticket.decision_record)
         isnothing(change) || return archive_unissued!(rec,entry,ticket,change)
         authorize_and_issue!(rec,entry,state,ticket,prediction,config)

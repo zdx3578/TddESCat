@@ -160,8 +160,10 @@ function adjacent_selection(memory,knowledge,entry,ranked;locked,prefix,force_ba
         menu=entry.observation.available_actions,equalize=action_equalizer(memory))
     coverage=length(choices)>1 && get(baseline,:unvisited,false) ?
         coverage_proposal(memory,frame,entry.observation.available_actions,decision.route) : nothing
-    index=isnothing(coverage) ? decision.index : coverage.index
-    result=(;item=choices[index],decision.route,coverage)
+    V22Transfer.prepare!(memory,knowledge,entry)
+    probe=V22Transfer.propose(frame,decision.route,coverage)
+    index=!isnothing(probe) ? probe.index : isnothing(coverage) ? decision.index : coverage.index
+    result=(;item=choices[index],decision.route,coverage,probe)
     haskey(decision,:prepared) ? merge(result,(;prepared=(;before,decision.prepared...))) : result
 end
 
@@ -234,6 +236,10 @@ end
 function adjacent_suffix(memory,entry,command,generated,archive)
     frame=last(entry.observation.frames)
     generated,registration=registered_commitment(memory.generated.ordered,frame,command,generated)
+    if !isnothing(V22Transfer.ACTIVE[])
+        baseline=finish_adjacent_suffix(memory,entry,command,generated,registration,nothing)
+        return V22Transfer.compose(memory,entry,command,generated,registration,baseline)
+    end
     extended,transport=extend_transport(memory,entry,command,generated,archive)
     if !isnothing(transport) && !isnothing(registration) && registration.mode==:visible
         d=AdjacentEffects.reference_domain(frame,registration,generated.trace.programs)
@@ -242,7 +248,11 @@ function adjacent_suffix(memory,entry,command,generated,archive)
             extended,transport=generated,nothing
         end
     end
-    generated=extended
+    finish_adjacent_suffix(memory,entry,command,extended,registration,transport)
+end
+
+function finish_adjacent_suffix(memory,entry,command,generated,registration,transport)
+    frame=last(entry.observation.frames)
     forecast=generated.prediction
     information,generation=process_commitment(memory,entry,command,generated)
     forecast,generation,holding=hold_commitment(memory,frame,command,entry.observation.available_actions,
@@ -283,6 +293,15 @@ function adjacent_commitment(memory,entry,action,proposal,source;control=nothing
     route=proposal.route
     adopted=route.changed && route.proposal==command && source==:base
     reads=union(route.reads,forecast.reads,audit_reads)
+    if !isnothing(V22Transfer.ACTIVE[])
+        union!(reads,transport.reads)
+        probe=get(proposal,:probe,nothing)
+        if !isnothing(probe)
+            union!(reads,(p.witness for p in probe.plans))
+            probe=merge(probe,(;issued=probe.proposal==command,base=source===:base))
+        end
+        transport=merge(transport,(;probe,))
+    end
     revisits=get(proposal,:revisits,nothing)
     isnothing(revisits) || union!(reads,revisits.sources)
     coverage=get(proposal,:coverage,nothing)

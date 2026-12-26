@@ -2296,7 +2296,9 @@ function run_online!(rec, entry, config, repo_root; knowledge=OnlineKnowledge(),
         with_library_writer(rec.store) do
             with_member_router(session_contract,frozen,restored) do
                 NativeActionCategory.with_backend(get(session_contract,"native_action_category",nothing);frozen) do
-                    run_online_recorded!(rec,entry,config,repo_root;session_contract,knowledge,frozen,visual_state,backends,restored)
+                    V22Transfer.with_prior(config,session_contract,frozen) do
+                        run_online_recorded!(rec,entry,config,repo_root;session_contract,knowledge,frozen,visual_state,backends,restored)
+                    end
                 end
             end
         end

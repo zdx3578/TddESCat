@@ -38,6 +38,7 @@ result=unittest.TextTestRunner(verbosity=2).run(program)
 skipped=dict((case.id(),reason) for case,reason in result.skipped)
 required=("test_v21_projection.","test_v21_control_sufficiency.","test_v21_quotient_live.",
           "test_v21_quotient_control.","test_v22_kernel.","test_v22_operational.",
+          "test_v22_transfer_runtime.","test_v22_transfer_seal.","test_v22_transfer_kernel.",
           "test_v22_acceptance.","test_v22_receipts.","test_v22_constructions.","test_v22_scope.")
 groups={g:[s for s in names if s.startswith(g)] for g in required}
 Path(sys.argv[1]).write_text(json.dumps(dict(tests=names,skipped=skipped,required=groups),indent=2))
@@ -160,14 +161,16 @@ class Checks:
             ("v19_execution_trace",), ("v19_finite_route",), ("v22_comparison",),
             ("v18_preservation",), ("v21_placement_effects",), ("v21_operator_monitor",), ("v22_ties",),
             ("v22_service_agenda",), ("v22_front",), ("v22_round_service",), ("v22_live_round", out/"live-round.json"),
+            ("v22_transfer",), ("v22_transfer_runtime", out/"transfer.json"),
             ("v22_commitment", out/"commitment.json", out/"unsent"),
         ]
         self.parallel([(self.jl, *args) for args in suites] + [(self.protocol,)])
         self.bench("v22_commitment_audit", out/"commitment.json", "--withdrawal", out/"unsent")
         self.bench("v22_round_audit", out)
-        if json.loads((out/"admission.json").read_bytes()) != json.loads(
-                (ROOT/"tests/fixtures/v22_admission.json").read_bytes()):
-            raise ValueError("Stale admission fixture")
+        for sample in ("admission", "transfer"):
+            if json.loads((out/(sample+".json")).read_bytes()) != json.loads(
+                    (ROOT/"tests/fixtures"/("v22_"+sample+".json")).read_bytes()):
+                raise ValueError("Stale "+sample+" fixture")
         expected = {"v21_native_projection": 84, "v21_service_projection": 33, "v21_recursive_quotient": 60}
         for suite, minimum in expected.items():
             if self.results["julia-"+suite]["passed"] < minimum:
