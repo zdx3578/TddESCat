@@ -7529,6 +7529,7 @@ def checked_residual_branch_preparation(proof, event, prior, response, receipt, 
 def checked_frontier_preparations(decision, event, prior, response, receipt, coverage, scopes, *, required=False,
                                  residual_routes=None, output_proofs=None, validate_residual_proof=None,
                                  allow_branches=False, continuations=None):
+    from scripts.v21_dispatch_inventory import preparation_identity
     from tests.bench.v14_computation_process import action_key
     from tests.bench.v14_program_process import public_context, public_receipt
 
@@ -7575,8 +7576,7 @@ def checked_frontier_preparations(decision, event, prior, response, receipt, cov
         if branched:
             if not allow_branches or residual is None or goal["omission"] is not None or not legal_frontier_action(event["action"],prior):
                 raise ValueError("Unexpected residual branch preparation")
-            identity = ["observed_frontier_preparation",proof["source"],action_key(event["action"]),
-                        [goal["target"],action_key(goal["action"]),None],residual["scope"]]
+            identity = preparation_identity(proof, event["action"])
             if contract["question"] != semantic_digest([contract["source"],identity]):
                 raise ValueError("Frontier preparation changed its original experiment identity")
             answer, continuation = checked_residual_branch_preparation(
@@ -7619,12 +7619,9 @@ def checked_frontier_preparations(decision, event, prior, response, receipt, cov
         if goal["target"] != expected or not legal_frontier_action(goal["action"],after):
             raise ValueError("Prepared frontier question is unavailable at its witnessed target")
         omission = goal["omission"]
-        omitted = None if omission is None else [omission["writer"],omission["consumer"]]
-        identity = ["observed_frontier_preparation",proof["source"],action_key(event["action"]),
-                    [goal["target"],action_key(goal["action"]),omitted]]
+        identity = preparation_identity(proof, event["action"])
         if residual is not None:
             checked_residual_frontier_target(proof,event,prior,receipt,coverage,scopes,output_proofs,validate_residual_proof)
-            identity.append(residual["scope"])
             if proof["executed"]:
                 previous = residual_routes.get(event["before_ref"], {}).get(residual["scope"])
                 if (previous is None or previous["question"] != goal

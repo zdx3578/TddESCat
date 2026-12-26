@@ -32,11 +32,48 @@ def exclusion(p, blocked):
     raise ValueError("A blocked offer has no evidence")
 
 
+def preparation_identity(proof, action):
+    """Project a certified path or branch to its source-independent service question."""
+    def key(bound):
+        i, x, y = command(bound)
+        return [i, x, y] if i == 6 else [i, -1, -1]
+
+    goal = proof["question"]
+    head = proof["action"] if "policy_sha256" in proof else proof["steps"][0]["action"]
+    if command(head) != command(action):
+        raise ValueError("Frontier preparation has a different command")
+    omitted = goal["omission"]
+    ports = None if omitted is None else [omitted["writer"], omitted["consumer"]]
+    identity = ["observed_frontier_preparation", proof["source"], key(action),
+                [goal["target"], key(goal["action"]), ports]]
+    if "residual" in goal:
+        identity.append(goal["residual"]["scope"])
+    return identity
+
+
+def preparation_keys(candidates):
+    # The retained supplier owns its original question. Rebind the same
+    # preparation to the excluded supplier only after checking its owner.
+    keys = set()
+    for p in candidates:
+        if "frontier_preparation" not in p:
+            continue
+        try:
+            identity = preparation_identity(p["frontier_preparation"], p["action"])
+        except (KeyError, IndexError, TypeError) as exc:
+            raise ValueError("Malformed preparation witness") from exc
+        if p["source"] not in ("relation", "endpoint", "frontier") or p["question"] != digest([p["source"], identity]):
+            raise ValueError("Changed preparation owner")
+        keys.add((command(p["action"]), digest(["frontier", identity])))
+    return keys
+
+
 def check_early(arb, early):
     """Check the small receipts for inputs not present in the final proposal table."""
     goals = [{k: row[k] for k in ("goal", "operation", "continuation", "action")}
              for row in arb.get("goal_rejections", ()) if row["reason"] == "missing_qualification"]
     candidates = arb["candidates"]
+    preparations = None
     for row in early:
         action, q, source, test = row["action"], row["question"], row["source"], row["evidence"]
         command(action)
@@ -59,7 +96,9 @@ def check_early(arb, early):
             case "relation_policy", "policy_unqualified":
                 valid = test is False
             case "frontier", "duplicate_preparation":
-                valid = q == test and any(p["question"] == q and "frontier_preparation" in p for p in candidates)
+                if preparations is None:
+                    preparations = preparation_keys(candidates)
+                valid = q == test and (command(action), q) in preparations
             case "control_observation", "already_bound":
                 valid = any(p["ready"] and p["question"] == test for p in candidates)
             case _:

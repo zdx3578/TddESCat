@@ -1343,6 +1343,9 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
     # Same frozen owner, not merely equal commands. Distinct transition
     # tables on one command cannot share a domain without a new proof.
     carriers=IdDict{Any,NamedTuple}()
+    # Keep the original supplier's question. A frontier omission is
+    # justified by its preparation identity across all prior suppliers.
+    prepared_keys=Set{Tuple}()
     for (source,offers) in ((:relation,as_offers(relation)),(:endpoint,as_offers(endpoint))), task in offers
         trials=get(task,:transitions,())
         carrier=get!(carriers,trials) do
@@ -1354,6 +1357,7 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
             get(task,:obligation,nothing))
         obligation=something(get(task,:obligation,nothing),(;))
         preparation=get(task,:preparation,nothing)
+        preparation_key=isnothing(preparation) ? nothing : frontier_preparation_identity(preparation)
         role_binding=get(task,:role_binding_probe,nothing)
         scoped=get(task,:control_use,nothing)
         observed_history=get(obligation,:history,nothing)
@@ -1371,7 +1375,7 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
         elseif !isnothing(role_binding)
             (task.intent,hasproperty(role_binding,:residual) ? role_binding.residual.definition : role_binding.scope)
         elseif !isnothing(preparation)
-            frontier_preparation_identity(preparation)
+            preparation_key
         elseif !isnothing(continuation)
             (:future_sequence,continuation)
         elseif task.intent==:test_conditional_history
@@ -1420,7 +1424,10 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
                 (!isnothing(scoped) && !control) || get(task,:information,0.0)>0 ||
                 carrier.contrast)
         bind_control_use(scoped;origin=role_binding)
-        isnothing(preparation) || (proposals[end]=merge(last(proposals),(frontier_preparation=preparation,)))
+        if !isnothing(preparation)
+            push!(prepared_keys,preparation_key)
+            proposals[end]=merge(last(proposals),(frontier_preparation=preparation,))
+        end
         isnothing(role_binding) || (proposals[end]=merge(last(proposals),(role_binding_probe=role_binding,)))
         if source==:endpoint && ready && hasproperty(task,:endpoint_repetition)
             proposals[end]=merge(last(proposals),(;task.endpoint_repetition))
@@ -1465,15 +1472,12 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
                 get(scope,:target,nothing),get(scope,:future_experiment,nothing),get(scope,:purpose,nothing))
             identity=isnothing(preparation) ? subject : frontier_preparation_identity(preparation)
             if !isnothing(preparation)
-                duplicate=any(proposals) do p
-                    prior=get(p,:frontier_preparation,nothing)
-                    !isnothing(prior) && frontier_preparation_identity(prior)==identity
-                end
-                if duplicate
+                if identity in prepared_keys
                     question=service_question_key(:frontier,identity)
                     exclude(:frontier,task.action,question,:duplicate_preparation,question)
                     continue
                 end
+                push!(prepared_keys,identity)
             end
             residual=!isnothing(preparation) && hasproperty(preparation.question,:residual)
             add(:frontier,task.action,string(task.intent),subject;identity,contrast=residual,
