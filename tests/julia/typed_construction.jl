@@ -834,7 +834,15 @@ end
         experiments.active=[active]
         empty!(experiments.observed_conditions)
         saved_bank=T.parse_json(T.JSON.json(T.pack_cognition(T.RelationConstructionBank())))
-        pop!(saved_bank["nodes"][saved_bank["root"][2]][3])
+        fields=saved_bank["nodes"][saved_bank["root"][2]][3]
+        # The two phase-program maps were introduced together. A one-field
+        # truncation is corrupt, not the pre-omission seven-field format.
+        resize!(fields,9)
+        @test_throws ErrorException T.unpack_cognition(saved_bank)
+        resize!(fields,8)
+        migrated=T.unpack_cognition(saved_bank)
+        @test isempty(migrated.effect_images) && isempty(migrated.effect_seeds)
+        resize!(fields,7)
         @test isempty(T.unpack_cognition(saved_bank).residual_omission_observations)
         function forecast(r)
             before=r.example.before

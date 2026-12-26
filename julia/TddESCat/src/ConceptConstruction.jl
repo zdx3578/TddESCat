@@ -3838,8 +3838,15 @@ end
 catalog_image_digest(family,image)=semantic_hash(["typed-output-template-v1",String(family),
     image.program,image.signature,image.library])
 
+include("DeferredPredictions.jl")
+
 function take_output_seed!(task)
     seed=first(task.seeds)
+    if hasproperty(seed,:pending_prediction)
+        image=expand_prediction(task,seed)
+        popfirst!(task.seeds)
+        return image
+    end
     if hasproperty(seed,:catalog_template)
         keys(seed) in ((:signature,:program,:library,:catalog_template),
             (:signature,:program,:library,:catalog_template,:generation_paths)) &&
@@ -4479,7 +4486,8 @@ function output_catalog_candidates!(batch,front,family)
             if keys(image)==(:signature,:program,:library) && image.library===front.library && !isempty(image.library)
                 image=merge(image,(;catalog_template=catalog_image_digest(family,image)))
             end
-            (;image,used=Ref{Union{Nothing,Vector{String}}}(nothing))
+            pending=hasproperty(image,:prediction_probe) ? pending_prediction(family,image) : nothing
+            (;image,pending,used=Ref{Union{Nothing,Vector{String}}}(nothing))
         end
     end
 end
@@ -4488,7 +4496,7 @@ function staged_output_seeds!(batch,front,family,fresh)
     candidates=output_catalog_candidates!(batch,front,family)
     new_probe=any(row->output_probe(row.image) in fresh,candidates)
     seeds=NamedTuple[]
-    for (;image,used) in candidates
+    for (;image,pending,used) in candidates
         probe=output_probe(image)
         if new_probe && !isnothing(probe)
             probe in fresh || !hasproperty(get(front.tested,image.program,(;)),:forecasts) || continue
@@ -4501,7 +4509,11 @@ function staged_output_seeds!(batch,front,family,fresh)
             end
             any(in(fresh),used[]) || continue
         end
-        push!(seeds,hasproperty(image,:catalog_template) ? image : deepcopy(image))
+        if !isnothing(pending)
+            push!(seeds,pending)
+        else
+            push!(seeds,hasproperty(image,:catalog_template) ? image : deepcopy(image))
+        end
     end
     # Read the definition which reopened this problem before missing peers.
     new_probe && sort!(seeds;by=image->output_probe(image) ∉ fresh)
