@@ -1,0 +1,2 @@
+{"command":[6,20,18],"kind":"start","roles":["current"],"session":1,"step":142,"time_ns":1798260641752506443}
+{"command":[6,20,18],"costs":{"interventions":1,"matched":142,"ordinary":142,"prefix_receipts":142,"resets":1,"sessions":1,"windows":144},"kind":"end","roles":["current"],"session":1,"status":"ok","step":142,"time_ns":1798260641999433643}

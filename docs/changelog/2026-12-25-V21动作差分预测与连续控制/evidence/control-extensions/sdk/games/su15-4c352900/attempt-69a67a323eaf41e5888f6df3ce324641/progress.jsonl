@@ -1,0 +1,8 @@
+{"command":[6,33,41],"kind":"start","roles":["current","origins","regional","challenge"],"session":1,"step":109,"time_ns":1798260649042976342}
+{"command":[6,33,41],"costs":{"interventions":1,"isolated":10,"matched":111,"ordinary":99,"prefix_receipts":111,"resets":3,"sessions":1,"windows":480},"kind":"end","roles":["current","origins","regional","challenge"],"session":1,"status":"ok","step":109,"time_ns":1798260649167287960}
+{"command":[6,20,43],"kind":"start","roles":["current","origins","regional","challenge"],"session":2,"step":223,"time_ns":1798260649167401692}
+{"command":[6,20,43],"costs":{"interventions":1,"isolated":23,"matched":228,"ordinary":200,"prefix_receipts":228,"resets":6,"sessions":1,"windows":957},"kind":"end","roles":["current","origins","regional","challenge"],"session":2,"status":"ok","step":223,"time_ns":1798260649352515447}
+{"command":[6,8,55],"kind":"start","roles":["current","origins","regional","challenge"],"session":3,"step":269,"time_ns":1798260649352627516}
+{"command":[6,8,55],"costs":{"interventions":1,"isolated":29,"matched":275,"ordinary":240,"prefix_receipts":275,"resets":7,"sessions":1,"windows":1144},"kind":"end","roles":["current","origins","regional","challenge"],"session":3,"status":"ok","step":269,"time_ns":1798260649573696062}
+{"command":[6,16,47],"kind":"start","roles":["current","origins","regional","challenge"],"session":4,"step":295,"time_ns":1798260649573800808}
+{"command":[6,16,47],"costs":{"interventions":1,"isolated":35,"matched":302,"ordinary":260,"prefix_receipts":302,"resets":8,"sessions":1,"windows":1243},"kind":"end","roles":["current","origins","regional","challenge"],"session":4,"status":"ok","step":295,"time_ns":1798260649828979406}

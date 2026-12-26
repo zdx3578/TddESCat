@@ -1,0 +1,4 @@
+{"command":[6,40,5],"kind":"start","roles":["challenge"],"session":1,"step":77,"time_ns":1798260641004488507}
+{"command":[6,40,5],"costs":{"interventions":1,"matched":78,"ordinary":77,"prefix_receipts":78,"resets":2,"sessions":1,"windows":223},"kind":"end","roles":["challenge"],"session":1,"status":"ok","step":77,"time_ns":1798260641147075082}
+{"command":[6,48,21],"kind":"start","roles":["challenge"],"session":2,"step":95,"time_ns":1798260641147238738}
+{"command":[6,48,21],"costs":{"interventions":1,"matched":96,"ordinary":95,"prefix_receipts":96,"resets":2,"sessions":1,"windows":253},"kind":"end","roles":["challenge"],"session":2,"status":"ok","step":95,"time_ns":1798260641260836697}
