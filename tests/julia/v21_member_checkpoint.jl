@@ -43,3 +43,42 @@ using Test,TddESCat
         @test persisted.membership.totals==charged
     end
 end
+
+@testset "重置撤销同一次未封口的成员读取，断点恢复不跨动作结算" begin
+    T=TddESCat
+    for passive in (false,true)
+        journal=T.member_journal(;review=1,revision=1,cardinality=T.CARDINALITY_REQUEST_VERSION,gates=1)
+        state=(;membership=journal)
+        event=Dict{String,Any}("event_id"=>"reset","before_ref"=>"failed","action"=>Dict("id"=>0),
+            "sequence"=>4,"completion"=>"confirmed")
+        service=T.new_member_router(journal)
+        Base.ScopedValues.with(T.MEMBER_ROUTER=>service) do
+            T.bind_member_journal!(Dict{String,String}(),Set{String}())
+            T.open_member_command!((;event=Dict("event_id"=>"failed","sequence"=>3)),4)
+        end
+        journal.settled["failed"]=3
+        push!(journal.pending,(;unconfirmed=true))
+        push!(journal.cardinality.pending,(;unconfirmed=true))
+        push!(journal.cardinality.refusals,(;test=true))
+        written=Set{Symbol}()
+        Base.ScopedValues.with(T.INTERVENTION_WRITES=>written,T.MEMBER_ROUTER=>(passive ? nothing : service)) do
+            for changed in (Dict("sequence"=>5),Dict("before_ref"=>"unrelated"),Dict("completion"=>"pending"),
+                            Dict("action"=>Dict("id"=>2)))
+                @test_throws ErrorException T.reset_member_command!(state,merge(event,changed))
+                @test length(journal.pending)==1 && length(journal.active)==1
+            end
+            raw=only(journal.active)
+            journal.active[1]=merge(raw,(;samples="ordinary"))
+            @test_throws ErrorException T.reset_member_command!(state,event)
+            journal.active[1]=raw
+            T.reset_member_command!(state,event)
+            @test :membership in written
+            @test isempty(journal.active) && isempty(journal.pending)
+            @test isempty(journal.cardinality.pending) && isempty(journal.cardinality.refusals)
+            @test journal.settled==Dict("failed"=>3)
+            @test journal.totals["abandoned_samples"]==1
+            T.reset_member_command!(state,event)
+            @test journal.totals["abandoned_samples"]==1
+        end
+    end
+end

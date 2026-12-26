@@ -8,7 +8,7 @@ from scripts.check_v13_process import public_response, check_command_binding
 from scripts.v14_effect_alternatives import confirmation_groups, record_confirmation_group
 from scripts.v14_public_prefix import continuous_history
 from scripts.v20_target_audit import require
-from scripts.v21_operator_monitor import verify_primitive_menu
+from scripts.v21_operator_monitor import reset_primitive_schedule, verify_primitive_menu
 from scripts.v21_receipt_dimensions import encoded
 from scripts.v21_response_clocks import trace
 from scripts.v21_response_operator import Screen
@@ -75,8 +75,7 @@ def replay(public, report, *, origins=False):
                 history.clear()
         else:
             history.clear()
-            if prior is None or prior["state"] == "GAME_OVER" or prior["levels_completed"] != response["levels_completed"]:
-                deadlines.clear()
+            reset_primitive_schedule(deadlines, prior, response)
         received[ref] = previous = (event, response)
     require(next(rows, None) is None, "Extra temporal option")
     return checked

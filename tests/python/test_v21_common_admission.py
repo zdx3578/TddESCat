@@ -1,7 +1,7 @@
 from copy import deepcopy
 import unittest
 
-from scripts.v21_operator_monitor import check_common_admission, verify_primitive_menu
+from scripts.v21_operator_monitor import check_common_admission, reset_primitive_schedule, verify_primitive_menu
 from tests.bench.v21_admission_review import inspect_admission, tally
 from tests.python.test_v21_timing_probes import dispatch, prefix
 
@@ -22,6 +22,22 @@ def offer(aid=1, *, supplied=True):
 
 
 class CommonAdmissionTests(unittest.TestCase):
+    def test_prior_failure_and_level_boundary_release_old_debt_but_same_level_retry_does_not(self):
+        public = dict(state="NOT_FINISHED", levels_completed=0, available_actions=[1, 2, 3])
+        decision = offer()
+        decision["adjacent_effect"]["control"]["admission"] = dict(
+            ordinal=4, level=0, eligible=[1, 2, 3], deferred=[])
+        due = {(0, 1): (0, 6)}
+        reset_primitive_schedule(due, public, dict(public))
+        self.assertEqual(due, {(0, 1): (0, 6)})
+        with self.assertRaisesRegex(ValueError, "primitive admission"):
+            check_common_admission(decision, public, due)
+        for previous in (None, dict(public, state="GAME_OVER"), dict(public, levels_completed=1)):
+            deadlines = dict(due)
+            reset_primitive_schedule(deadlines, previous, public)
+            self.assertEqual(deadlines, {})
+            check_common_admission(decision, public, deadlines)
+
     def setUp(self):
         self.prior = dict(levels_completed=0, available_actions=[1, 2, 3])
 

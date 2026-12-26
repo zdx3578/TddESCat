@@ -9,7 +9,7 @@ from functools import cached_property
 
 from scripts.v14_public_prefix import continuous_history, receipt_boundary
 from scripts.v20_target_audit import require
-from scripts.v21_operator_monitor import OperatorMonitorAudit
+from scripts.v21_operator_monitor import OperatorMonitorAudit, reset_primitive_schedule
 from scripts.v21_read_routing import paid_rows, slot_route
 from scripts.v21_receipt_dimensions import encoded
 from scripts import v21_response_clocks as clocks
@@ -467,8 +467,7 @@ class OperatorAudit:
         self.domain_excluded = ()
         self.monitor.rows.clear()
         self.precedent = None
-        if prior is None or prior["state"] == "GAME_OVER" or prior["levels_completed"] != response["levels_completed"]:
-            self.monitor.deadlines.clear()
+        reset_primitive_schedule(self.monitor.deadlines, prior, response)
 
     def verify(self, session, decision, check, event, prior, response, *, groups=None):
         key = "response_operator"

@@ -226,6 +226,35 @@ function check_member_sources!(service)
     end
 end
 
+function abandon_member_samples!(journal,service)
+    isempty(journal.active) && return
+    mark_cognitive_write!(:membership)
+    # The measurements are paid but cannot certify any ordinary command.
+    count=length(journal.pending)
+    if isnothing(service)
+        journal.totals["abandoned_samples"]=get(journal.totals,"abandoned_samples",0)+count
+    else
+        service.learning.journal===journal || error("Wrong checkpoint owns abandoned membership evidence")
+        charge_member!(service,"abandoned_samples",count)
+    end
+    clear_cardinality_trials!(journal)
+    empty!(journal.active)
+    empty!(journal.pending)
+    nothing
+end
+
+function reset_member_command!(state,event)
+    journal=get(state,:membership,nothing)
+    isnothing(journal) && return
+    event["action"]["id"]==0 && event["completion"]=="confirmed" ||
+        error("Expected a confirmed reset")
+    isempty(journal.active) && return
+    active=only(journal.active)
+    active.before==event["before_ref"] && active.sequence==event["sequence"] && !haskey(active,:samples) ||
+        error("Reset cannot abandon a different member command")
+    abandon_member_samples!(journal,active_member_service())
+end
+
 function open_member_command!(entry,sequence)
     service=active_member_service()
     isnothing(service) && return
@@ -235,14 +264,7 @@ function open_member_command!(entry,sequence)
     source=entry.event["sequence"]
     source<sequence || error("Member frame crossed command")
     get!(journal.frames,before,source)==source || error("Member source order changed")
-    if !isempty(journal.active)
-        # An interrupted or explicitly rejected command has no settlement
-        # authority. Its read-only measurements are already paid.
-        charge_member!(service,"abandoned_samples",length(journal.pending))
-        clear_cardinality_trials!(journal)
-        empty!(journal.active)
-        empty!(journal.pending)
-    end
+    abandon_member_samples!(journal,service)
     empty!(host.counters)
     empty!(host.sampled)
     empty!(host.first)
