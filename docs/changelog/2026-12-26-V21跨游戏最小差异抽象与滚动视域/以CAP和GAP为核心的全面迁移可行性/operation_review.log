@@ -1,0 +1,11 @@
+PreCompose 100
+EmbeddingOfEqualizer 201
+ProjectionInFactorOfFiberProduct 1805
+ProjectionOntoCoequalizer 201
+UniversalMorphismIntoDirectProduct 201
+ImageEmbedding 100
+CoastrictionToImage 202
+IsColiftable 100
+Colift 100
+unrestricted [ 2, 1 ]
+observed [ 2 ]
