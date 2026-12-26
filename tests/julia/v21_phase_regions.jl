@@ -59,4 +59,34 @@ end
     @test A.section_compatible(UInt8[1 2],UInt8[1 4],BitSet([2]))
 end
 
+@testset "剥离独立相位后用等化子检验作用域外的共同读数" begin
+    for axis in 1:2
+        turn(m)=axis==1 ? copy(m) : permutedims(m)
+        input=fill(UInt8(1),5,7)
+        output=copy(input)
+        output[1,2:7].=9
+        prior=(;original=turn(input),result=turn(output),event="a")
+        next=copy(input)
+        next[2:3,:].=2
+        next[1,1]=4
+        second=(;original=turn(next),result=turn(output),event="b")
+        st=(;lo=2,hi=3,clock=BitSet([1]),axis)
+        readback(x,rows,n;eq=A.local_equalizer)=
+            A.section_witness(st,turn(x),rows,eachindex(rows),prior,n,eq)
+        same=readback(next,[prior],0)
+        @test (same.status,same.size,same.result,same.groups)==(:same,20,6,2)
+        next[1,2]=9
+        @test readback(next,[prior],1).status==:unconfirmed
+        @test readback(next,[prior,prior],1).status==:unconfirmed
+        @test readback(next,[prior,merge(second,(;result=turn(input)))],1).status==:unconfirmed
+        proof=readback(next,[prior,second],1)
+        @test (proof.status,proof.support,proof.origin,proof.result)==(:repeated,["a","b"],1,5)
+        next[1,3:4].=9
+        @test readback(next,[prior,second],3).status==:near_result
+        @test readback(output,[prior,second],6).status==:near_result
+        @test_throws ErrorException readback(next,[prior],2)
+        @test_throws ErrorException readback(next,[prior],3;eq=_ -> Bool[])
+    end
+end
+
 end
