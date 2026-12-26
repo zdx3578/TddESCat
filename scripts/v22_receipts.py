@@ -157,7 +157,8 @@ def window_edges(prior, current):
 
 
 class Receipts:
-    def __init__(self, projections=None, *, native=False):
+    def __init__(self, projections=None, *, native=False, authority=None):
+        self.authority = authority
         self.native = native
         self.projections = projections
         self.by_action = {a: Counter() for a in range(1, 8)}
@@ -173,6 +174,8 @@ class Receipts:
         self.segment = 0
 
     def __call__(self, event, decision, check, prior, data):
+        if self.authority is not None:
+            self.authority.check(event, decision, prior)
         cmd = binding(event["action"])
         event_id = event["event_id"]
         if self.prefix is None:
@@ -315,11 +318,16 @@ class Receipts:
 
 def inspect(public, directory, *, partial=False, require_projections=False, require_native=False):
     directory.mkdir(parents=True, exist_ok=False)
-    ledger = Receipts(ProjectionLedger(public, require_projections), native=require_native)
+    from scripts.v22_authority import AuthorityAudit
+    authority = AuthorityAudit(public) if require_native else None
+    ledger = Receipts(ProjectionLedger(public, require_projections), native=require_native, authority=authority)
     result = audit(public, partial=partial, on_receipt=ledger)
     require(result["version"] >= 56, "not a V22 ledger")
     timed = timing(public, [r["command"] for r in ledger.rows], partial=partial)
     summary = ledger.finish(result, timed)
+    if authority is not None:
+        summary["authority"] = authority.summary()
+        require(authority.ordinary == summary["actions"], "unowned native action")
     history = history_report(ledger.uses)
     summary.update(partial=partial, object_chains=history["complete"], reissued=history["reissued"],
                    refusals=sum(len(row["refused"]) for row in ledger.rows))

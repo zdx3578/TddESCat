@@ -282,12 +282,16 @@ function check_operational_permissions(index,obs,before,action,record,ar;context
     if !isempty(proof.claims) || !isempty(proof.attempts)
         !isnothing(scope) && !isnothing(context) && all(in(ticket.reads),scope.events) &&
             scope.version==semantic_hash((scope.events,scope.roots)) || error("Corrupt operational evidence")
-        live=current_response_scope(index,context.knowledge)
-        excluded=intersect(scope.roots,index.invalid)
-        if live!=scope || stamp.trials!=length(context.knowledge.trials) || !isempty(excluded)
-            withdraw || error("Changed operational sources")
-            return (;reason=:response_sources,previous=scope.version,current=live.version,
-                prior_count=stamp.trials,current_count=length(context.knowledge.trials),excluded)
+        # Offline rechecks cannot rely on a live permit. In the locked
+        # native path the same snapshot was already sent to the authority.
+        if isnothing(NATIVE_PERMISSION[])
+            live=current_response_scope(index,context.knowledge)
+            excluded=intersect(scope.roots,index.invalid)
+            if live!=scope || stamp.trials!=length(context.knowledge.trials) || !isempty(excluded)
+                withdraw || error("Changed operational sources")
+                return (;reason=:response_sources,previous=scope.version,current=live.version,
+                    prior_count=stamp.trials,current_count=length(context.knowledge.trials),excluded)
+            end
         end
     else
         error("Unconsumed operational evidence")

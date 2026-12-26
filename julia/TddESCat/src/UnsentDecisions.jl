@@ -10,7 +10,7 @@ function unsent_revisions(rec)
         row=read_json(joinpath(path,name))
         blob=row["decision"]
         name==command_id(length(records)+1)*".json" && row["version"]==1 &&
-            row["slot"]==id && row["before"]==rec.before_ref && blob ∉ seen ||
+            row["slot"]==id && row["before"]==rec.before_ref && row["sent"]===false && blob ∉ seen ||
             error("Invalid unsent decision chain")
         previous=parse_json(String(read_blob(rec.store,blob)))
         previous["command_id"]==id && previous["before_ref"]==rec.before_ref &&
@@ -53,7 +53,7 @@ function archive_unissued!(rec,entry,ticket,change)
     (;withdrawal=row)
 end
 
-function membership_change(state,record)
+function membership_change(state,record;include_valid=false)
     journal=get(state,:membership,nothing)
     isnothing(journal) && return nothing
     service=active_member_service()
@@ -64,7 +64,7 @@ function membership_change(state,record)
     ballot.seal==active.seal && ballot.samples==active.samples || error("Changed membership seal")
     check_member_sources!(service)
     methods=issued_member_methods(service)
-    methods==ballot.methods && return nothing
+    !include_valid && methods==ballot.methods && return nothing
     (;reason=:member_methods,previous=semantic_hash(ballot.methods),current=semantic_hash(methods),methods)
 end
 
@@ -79,6 +79,13 @@ function dispatch_claimed_action!(rec,entry,state,ticket,prediction,config)
             ticket.decision_record["command_id"]==id &&
             !ispath(store_path(rec.store,"commands",id*".json")) ||
             error("Intervening or uncertain public command")
+        if !isnothing(LIVE_AUTHORITY[])
+            review=review_ticket(rec,entry,state,ticket)
+            isnothing(review.change) || return archive_unissued!(rec,entry,ticket,review.change)
+            return Base.ScopedValues.with(NATIVE_PERMISSION=>review) do
+                authorize_and_issue!(rec,entry,state,ticket,prediction,config)
+            end
+        end
         change=membership_change(state,ticket.decision_record)
         isnothing(change) || return archive_unissued!(rec,entry,ticket,change)
         authorize_and_issue!(rec,entry,state,ticket,prediction,config)
