@@ -79,6 +79,10 @@ def freeze(prediction, prior):
     require(invented <= edits and eligible <= edits, "alternative is not a committed effect")
     targets = rows(prediction["targets"], prior, target=True)
     lift_targets = rows(prediction["lift_targets"], prior, target=True)
+    if "composed" in prediction:
+        composed = rows(prediction["composed"], prior)
+        require(lift_targets <= composed and (command[0] != 7 or not composed),
+                "generated program withdrew an issued goal")
     require(lifted <= edits and not (prediction["held"] and edits), "inconsistent prediction")
     require(not prediction["lift_decision"] or
             (command != base and lift_targets and lift_targets <= eligible and lift_targets <= targets),

@@ -48,6 +48,19 @@ end
 
 click_distance(command,anchor)=abs(command[2]-anchor[2])+abs(command[3]-anchor[3])
 
+# A proposal grants no right to a goal which the downstream generator
+# retracts. Evaluate only the winning quotient candidate on this prefix.
+function prepare_quotient(memory,frame,menu,command,equalize)
+    common=common_forecast(memory.history,frame,command,menu)
+    generated=generated_forecast(memory.generated,memory,frame,command,common;equalize)
+    (;command,common,generated)
+end
+
+function verify_quotient_goal(prepared,targets)
+    edits=Set(prepared.generated.prediction.edits)
+    !isempty(targets) && all(in(edits),targets)
+end
+
 # Only call where the public action domain contains the entire screen.
 # Invert an independently confirmed point program first. Never freeze all
 # pixels to find a new target, never extend a caller's restricted tie set.

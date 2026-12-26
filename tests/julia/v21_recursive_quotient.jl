@@ -139,3 +139,12 @@ end
     @test isnothing(Effects.member_binding(point,sites,(6,1,3)))
     @test isnothing(Effects.member_binding(scope,sites,(3,-1,-1)))
 end
+
+@testset "composed endpoint must retain the entire proposed goal" begin
+    targets=[(0,1,2,3,4),(0,1,3,3,4)]
+    program(edits)=(generated=(prediction=(;edits),),)
+    @test Effects.verify_quotient_goal(program(reverse(targets)),targets)
+    @test !Effects.verify_quotient_goal(program(targets[1:1]),targets)
+    @test !Effects.verify_quotient_goal(program([(1,1,2,3,4)]),targets[1:1])
+    @test !Effects.verify_quotient_goal(program(targets),empty(targets))
+end

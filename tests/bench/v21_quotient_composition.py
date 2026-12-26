@@ -30,6 +30,8 @@ def compare(path, send, steps):
             if not opening:
                 frozen = send(issue.wire())
                 active, control = (rows(frozen[name], prior) for name in ("active", "control"))
+                if "composed" in stamp["decision"]:
+                    require(active == rows(stamp["decision"]["composed"], prior), "issued generation drift")
             reply = validate_reply(take(stream, "receipt", step), issue, prior)
             settlement = take(stream, "settlement", step)
             require(reply.aligned == settlement["aligned"], "boundary drift")

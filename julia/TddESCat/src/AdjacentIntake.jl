@@ -112,11 +112,13 @@ function adjacent_selection(memory,knowledge,entry,ranked;locked)
         isnothing(row.chosen) && 1<=row.action["id"]<=6
     choices=locked || !uncommitted(baseline) ? [baseline] : filter(uncommitted,ranked)
     frame=last(entry.observation.frames)
-    decision=AdjacentEffects.choose(memory,frame,action_key.(getproperty.(choices,:action)))
+    decision=AdjacentEffects.choose(memory,frame,action_key.(getproperty.(choices,:action));
+        menu=entry.observation.available_actions,equalize=NativeActionCategory.equalize)
     coverage=length(choices)>1 && get(baseline,:unvisited,false) ?
         coverage_proposal(memory,frame,entry.observation.available_actions,decision.route) : nothing
     index=isnothing(coverage) ? decision.index : coverage.index
-    (;item=choices[index],decision.route,coverage)
+    result=(;item=choices[index],decision.route,coverage)
+    haskey(decision,:prepared) ? merge(result,(;prepared=(;before,decision.prepared...))) : result
 end
 
 function process_commitment(memory,entry,command,generated)
@@ -188,8 +190,10 @@ function adjacent_commitment(memory,entry,action,proposal,source;control=nothing
     # Other services can supersede our proposal. Always forecast the final
     # command on its own prefix; never score the unissued action.
     frame=last(entry.observation.frames)
-    common=AdjacentEffects.common_forecast(memory.history,frame,command,entry.observation.available_actions)
-    generated=AdjacentEffects.generated_forecast(memory.generated,memory,frame,command,common;
+    prepared=get(proposal,:prepared,nothing)
+    reuse=!isnothing(prepared) && prepared.before==entry.event["event_id"] && prepared.command==command
+    common=reuse ? prepared.common : AdjacentEffects.common_forecast(memory.history,frame,command,entry.observation.available_actions)
+    generated=reuse ? prepared.generated : AdjacentEffects.generated_forecast(memory.generated,memory,frame,command,common;
         equalize=NativeActionCategory.equalize)
     generated,registration=registered_commitment(memory.generated.ordered,frame,command,generated)
     extended,transport=extend_transport(memory,entry,command,generated,archive)

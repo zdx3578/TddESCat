@@ -536,7 +536,7 @@ function observe!(memory,change::Change,frame;menu=Int[])
 end
 
 """Prioritize an actual local effect only among proposals the caller has already tied."""
-function choose(memory,frame,commands)
+function choose(memory,frame,commands;menu=nothing,equalize=local_equalizer)
     isempty(commands) && error("empty action menu")
     forecasts=[freeze(memory,frame,command) for command in commands]
     # Suppress a target if another candidate already predicts the same edit
@@ -562,6 +562,21 @@ function choose(memory,frame,commands)
     chosen=maximum(first,scores)>0 ? argmax(scores) : 1
     promotion=isnothing(memory.quotient) || maximum(first,scores)>0 ? nothing :
         quotient_control(memory,forecasts,commands,chosen,owners)
+    prepared=nothing
+    rejection=nothing
+    if !isnothing(promotion)
+        isnothing(menu) && error("quotient control requires the public action menu")
+        proposal=commands[promotion.index]
+        complete=prepare_quotient(memory,frame,menu,proposal,equalize)
+        append!(evidence,complete.generated.prediction.reads)
+        if verify_quotient_goal(complete,promotion.targets)
+            prepared=complete
+        else
+            rejection=(;proposal,targets=promotion.targets,
+                missing=setdiff(promotion.targets,complete.generated.prediction.edits))
+            promotion=nothing
+        end
+    end
     isnothing(promotion) || (chosen=promotion.index)
     selected=forecasts[chosen]
     target=isnothing(promotion) ? targets[chosen] : promotion.targets
@@ -571,6 +586,8 @@ function choose(memory,frame,commands)
     if !isnothing(promotion)
         route=merge(route,(;quotient=promotion.reason,without_distinction=promotion.without_distinction))
     end
-    (;index=chosen,forecast=selected,route)
+    isnothing(rejection) || (route=merge(route,(;quotient_rejection=rejection)))
+    result=(;index=chosen,forecast=selected,route)
+    isnothing(prepared) ? result : merge(result,(;prepared))
 end
 end # module

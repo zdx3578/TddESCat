@@ -78,9 +78,17 @@ function issue!(episode,menu)
     isnothing(episode.pending) || error("unsettled previous action")
     menu==episode.menu || error("changed visible menu")
     commands=legal_choices(episode)
-    decision=Effects.choose(episode.learner,episode.frame,commands)
+    decision=Effects.choose(episode.learner,episode.frame,commands;menu=episode.menu)
     chosen=decision.forecast
     command=chosen.command
+    composed=Edit[]
+    if command[1]!=7
+        prepared=haskey(decision,:prepared) ? decision.prepared :
+            Effects.prepare_quotient(episode.learner,episode.frame,episode.menu,command,Effects.local_equalizer)
+        prepared.command==command || error("unissued prepared command")
+        append!(composed,(Base.tail(row) for row in prepared.generated.prediction.edits if row[1]==0))
+    end
+    rejected=haskey(decision.route,:quotient_rejection) ? [decision.route.quotient_rejection] : NamedTuple[]
     previous=episode.learner.previous
     if !isnothing(previous)
         pair=(previous.command[1],command[1])
@@ -96,7 +104,7 @@ function issue!(episode,menu)
     reason=get(decision.route,:quotient,command[1]==7 ? :isolated :
         decision.route.changed ? :adjacent : :coverage)
     changed=haskey(decision.route,:quotient)
-    (;command,base=first(commands),edits=effects,held=chosen.expects_empty,
+    (;command,base=first(commands),edits=effects,composed,rejected,held=chosen.expects_empty,
       route=reason,targets,lifted,lift_decision=changed,lift_targets=changed ? targets : Edit[],
       candidates=length(commands),authorized=!isnothing(proof) && proof.enabled,
       signatures=isnothing(proof) ? 0 : proof.candidate_count,
@@ -124,6 +132,9 @@ function receipt!(episode,fields)
         !isnothing(command) && command[1]!=7 || error("isolated input in training")
         change=Effects.concrete(string(episode.sequence),string(episode.sequence-1),command,episode.frame,frames)
         empty!(episode.learner.quotient.counts)
+        state=episode.learner.generated
+        context=Effects.context_forecast(state.archive,episode.learner,episode.frame,command,falses(size(episode.frame)))
+        Effects.remember_generated!(state,episode.learner,episode.frame,change,context.prediction;menu=episode.menu)
         Effects.observe!(episode.learner,change,episode.frame;menu=episode.menu)
         merge!(amounts,episode.learner.quotient.counts)
     else

@@ -92,6 +92,20 @@ def verify_issue(stamp, prior, sequence, boundary):
     check(all(claims[name] <= claims["edits"] for name in FIELDS[1:]), "unsupported claim")
     witnesses = decision.get("distinctions", [])
     check(type(witnesses) is list and len(witnesses) <= 1, "duplicate click evidence")
+    if "composed" in decision:
+        composed = decision["composed"]
+        check(len(composed) == len({tuple(edit[:2]) for edit in composed}), "duplicate combined edit")
+        for column, row, old, new in composed:
+            check(0 <= column < 64 and 0 <= row < 64 and before[row * 64 + column] == old
+                  and 0 <= new <= 255 and new != old, "invalid generated endpoint")
+        check(claims["lift_targets"] <= set(map(tuple, composed)), "withdrawn control target")
+        check(stamp["action"][0] != 7 or not composed, "generated edit on isolated action")
+        check(len(decision["rejected"]) <= 1, "multiple winners")
+        for conflict in decision["rejected"]:
+            check(not selected and conflict["proposal"] != stamp["action"]
+                  and conflict["proposal"][0] in prior[2], "rejected proposal issued")
+            check(conflict["missing"] and set(map(tuple, conflict["missing"])) <=
+                  set(map(tuple, conflict["targets"])), "missing composition obstruction")
     check(not decision["held"] or not claims["edits"], "write on held endpoint")
     if selected:
         check(changed and claims["lift_targets"] == claims["targets"] and
@@ -262,6 +276,9 @@ def inspect_game(game, path, versions, changed_goals):
             routes[route] += 1
             routing[route] += 1
             trace["witness_references"] += len(decision["witnesses"])
+            for conflict in decision.get("rejected", []):
+                trace["rejected_commands"] += 1
+                trace["rejected_missing"] += len(conflict["missing"])
             trace["post_boundary_first_commands"] += int(sequence == boundary)
         receipt = take("receipt")
         after = public_frame(receipt, command)
@@ -280,6 +297,11 @@ def inspect_game(game, path, versions, changed_goals):
             counts, truth = measure(stamp, claims, prior, after, aligned)
             by_action["ACTION" + str(command[0])].update(counts)
             if aligned:
+                if "composed" in decision:
+                    final = set(map(tuple, decision["composed"]))
+                    trace.update(composed_writes=len(final), composed_hits=len(final & truth),
+                                 composed_nonempty_correct=int(bool(truth) and truth == final),
+                                 composed_false_empty=int(not truth and bool(final)))
                 for witness in decision.get("distinctions", []):
                     target = tuple(witness["target"])
                     if target in claims["lift_targets"]:
