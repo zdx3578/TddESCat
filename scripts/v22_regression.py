@@ -38,7 +38,8 @@ result=unittest.TextTestRunner(verbosity=2).run(program)
 skipped=dict((case.id(),reason) for case,reason in result.skipped)
 required=("test_v21_projection.","test_v21_control_sufficiency.","test_v21_quotient_live.",
           "test_v21_quotient_control.","test_v22_kernel.","test_v22_operational.",
-          "test_v22_current_probes.", "test_v22_transfer_runtime.","test_v22_transfer_seal.","test_v22_transfer_kernel.",
+          "test_v22_current_probes.", "test_v22_capabilities.", "test_v22_reader_runtime.", "test_v22_object_history.",
+          "test_v22_transfer_runtime.","test_v22_transfer_seal.","test_v22_transfer_kernel.",
           "test_v22_acceptance.","test_v22_receipts.","test_v22_authority.","test_v22_constructions.","test_v22_scope.")
 groups={g:[s for s in names if s.startswith(g)] for g in required}
 Path(sys.argv[1]).write_text(json.dumps(dict(tests=names,skipped=skipped,required=groups),indent=2))
@@ -152,6 +153,7 @@ class Checks:
         suites = [
             ("v21_native_projection",), ("v21_service_projection",), ("v21_recursive_quotient", self.gap),
             ("v22_gain_selection", self.gap),
+            ("v22_revision_conditions",), ("v22_reader_runtime", out/"reader_runtime.json"),
             ("v21_control_service",), ("v21_slot_routes",), ("v21_native_control",),
             ("v21_native_goal_fibers",), ("v21_capability_selection",), ("v13_exact",),
             ("v21_repeated_coverage",), ("v21_scoped_claims",), ("v21_membership_learning",),
@@ -172,7 +174,7 @@ class Checks:
         self.parallel([(self.jl, *args) for args in suites] + [(self.protocol,)])
         self.bench("v22_commitment_audit", out/"commitment.json", "--withdrawal", out/"unsent")
         self.bench("v22_round_audit", out)
-        for sample in ("admission", "transfer"):
+        for sample in ("admission", "transfer", "reader_runtime"):
             if json.loads((out/(sample+".json")).read_bytes()) != json.loads(
                     (ROOT/"tests/fixtures"/("v22_"+sample+".json")).read_bytes()):
                 raise ValueError("Stale "+sample+" fixture")

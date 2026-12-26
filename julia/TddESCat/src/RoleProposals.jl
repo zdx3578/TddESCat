@@ -91,7 +91,7 @@ function role_evidence(role,group,command,origin,previous)
         a,x,y=example.command
         alt=a==6 ? (a,x+origin[1]-example.origin[1],y+origin[2]-example.origin[2]) : example.command
         alt==command && continue
-        key=role_key(role.axes,alt,origin,role.offsets[i],previous)
+        key=role_key(role.axes,alt,origin,role.offsets[i],previous,relative_read(role.reader,alt,origin))
         c=get(role.classes,key,0)
         (c==0 || c in role.conflict || c!=role.proof.classes[i]) && continue
         push!(negative,i)
@@ -195,11 +195,13 @@ function propose_roles(worker,index,frame,menu,attempts;previous=0,bind=rebind_r
             continue
         end
         role=fit_role(worker,job.pattern,job.origins,examples,length(index.records))
-        if isnothing(role) || isdisjoint(role.axes,(:command,:offsets,:radius))
+        if isnothing(role) || isdisjoint(role.axes,(:command,:offsets,:radius,:generated))
             count_offer!(plan,:no_action_read)
             continue
         end
         count_offer!(plan,:fits)
+        isnothing(role.reader) || count_offer!(plan,:reader_solutions,length(role.reader.proof.policies))
+        :generated in role.axes && count_offer!(plan,:reader_uses)
         count_offer!(plan,:disputed_rows,role.unresolved)
         candidates=role_preimages(worker,role,previous,menu)
         for origin in job.locations, (relative,word) in candidates

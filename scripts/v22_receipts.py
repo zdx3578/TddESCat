@@ -92,7 +92,10 @@ def make_pairs(decision, prior, position, prefix):
                 options.update(variants)
             offer = decision["operational_domain"]["offers"][c["slot"]-1]
             p = decision["operational_domain"]["programs"][offer["program"]-1]
-            family = digest([c["kind"], p["axes"], p["pattern"], offer["group"]])
+            identity = [c["kind"], p["axes"], p["pattern"], offer["group"]]
+            if "generated" in p["axes"]:
+                identity.append(p["reader"]["policies"][0]["code"])
+            family = digest(identity)
             basis = offer["basis"]
         else:
             require(c["kind"] == "adjacent" and ticket["adopted"], "unpaid branch")
@@ -256,6 +259,8 @@ class Receipts:
                        basis=offered["basis"], question=c["question"], goals=targets, experiment=c["experiment"],
                        positive=c["positive"], negative=c["negative"], opponent=c["opponent"],
                        primary=c["supplier"] == primary, changed=changed, hit=hit, next_consumption=None)
+            if "generated" in p["axes"]:
+                use["reader_code"] = p["reader"]["policies"][0]["code"]
             support = report["events"]
             require(event_id not in support, "post-action evidence entered the learned scope")
             key = digest([p["version"], support])

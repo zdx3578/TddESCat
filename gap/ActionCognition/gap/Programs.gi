@@ -180,8 +180,8 @@ ACGrowReaders := function(graph,shapes,examples,answers,allowed)
     od;
 end;
 
-ACSynthesize := function(shapes,examples,answers)
-    local graph,baseline,output,proof,n;
+ACReaderGraph := function(shapes,examples,answers)
+    local graph,baseline,n;
     ACCheckRoles(shapes,examples);
     n:=Length(examples);
     if n<>Length(answers) or Set(answers)<>[1..Maximum(answers)] then Error("invalid target table"); fi;
@@ -193,7 +193,40 @@ ACSynthesize := function(shapes,examples,answers)
         ACGrowReaders(graph,shapes,examples,answers,[5..Length(ACReadTypes)]);
     fi;
     ACTypeGraph(graph.code,ACReadTypes);
-    output:=[Length(graph.code),Length(graph.roots),Length(graph.proofs),baseline,
+    graph.baseline:=baseline;
+    return graph;
+end;
+
+# A decision is local to this evidence cut. Keep every successful recipe
+# even if several share a factor. Only the selected program is executed
+# on future inputs. No target label or dispatch right crosses that call.
+ACReaderPolicy := function(shapes,examples,answers)
+    local graph,policies,r,code,row,words;
+    graph:=ACReaderGraph(shapes,examples,answers);
+    policies:=[];
+    for r in graph.roots do
+        if graph.proofs[r[2]][2]=0 then
+            code:=ACSlice(graph.code,r[1]);
+            Add(policies,[graph.proofs[r[2]][1],r[3],code,r[1]]);
+        fi;
+    od;
+    Sort(policies);
+    row:=[Length(graph.roots),Length(graph.proofs),Length(policies)];
+    if IsEmpty(policies) then return row; fi;
+    for r in policies do
+        Append(row,r{[1,2]});
+        Append(row,Flat(r[3]));
+    od;
+    words:=graph.values[1+policies[1][4]];
+    for r in words do Add(row,Length(r)); Append(row,r); od;
+    return row;
+end;
+
+ACSynthesize := function(shapes,examples,answers)
+    local graph,output,proof,n;
+    graph:=ACReaderGraph(shapes,examples,answers);
+    n:=Length(examples);
+    output:=[Length(graph.code),Length(graph.roots),Length(graph.proofs),graph.baseline,
              Length(graph.sufficient),n*Length(graph.code)];
     Append(output,Flat(graph.code)); Append(output,Flat(graph.roots));
     for proof in graph.proofs do Add(output,Length(proof)); Append(output,proof); od;

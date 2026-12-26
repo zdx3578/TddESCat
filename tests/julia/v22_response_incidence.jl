@@ -139,7 +139,10 @@ with_test_kernel(ARGS[1]) do worker
             roles=A.discover_roles(worker,train.history)
             match=only(filter(r->r.pattern==A.role_pattern(train.sites[1:3],train.grid),roles))
             @test length(match.origins)==2 && length(match.examples)==44
-            @test match.axes==[:offsets] && match.obstruction!=(0,0)
+            original=A.fit_role(worker,match.pattern,match.origins,match.examples,22;invent=false)
+            @test original.axes==[:offsets] && match.obstruction==original.obstruction!=(0,0)
+            @test match.axes==[:generated] && [:offsets] in match.alternatives
+            @test match.reader.proof.definitions==29 && length(match.reader.proof.policies)==12
             @test match.frontier==22 && length(match.deletions)==1
             @test_throws ArgumentError A.fit_role(worker,match.pattern,match.origins,match.examples,21)
             @test_throws ArgumentError A.fit_role(worker,match.pattern,match.origins,
@@ -167,6 +170,7 @@ with_test_kernel(ARGS[1]) do worker
                 @test !isnothing(prediction)
                 actual=sort!([edit for edit in receipt.change.endpoint if edit[1:2] in test.sites])
                 @test prediction.targets==actual
+                @test prediction.targets==A.apply_role(worker,original,test.grid,origin,c).targets
                 @test (c in proposals)==!isempty(actual)
                 @test isempty(actual)==(length(prediction.held)==length(test.sites))
             end

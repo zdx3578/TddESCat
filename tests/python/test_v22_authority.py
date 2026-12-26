@@ -1,5 +1,5 @@
 """Audit the native command authority through the public integer protocol."""
-from itertools import chain
+from itertools import chain, product
 from pathlib import Path
 import sys
 import unittest
@@ -34,6 +34,42 @@ class Authority(unittest.TestCase):
     def start(self):
         self.assertEqual(self.ask(1, *HEADER), [1, 3, 1, 0])
         self.assertEqual(self.ask(1, *HEADER)[0], 0)
+
+    def test_only_failed_suppliers_can_be_withdrawn(self):
+        self.start()
+        for state in product(range(3), repeat=4):
+            # No claim, complete claim, or one missing member.
+            active = [[1, HUGE+i, 2*int(x > 0), int(x == 2), 0, 1, 0] for i, x in enumerate(state)]
+            for adjacent in (0, 1, 2):
+                rows = active + ([[2, 9, 3, int(adjacent == 2), 0, 1, 0]] if adjacent else [])
+                answer = self.ask(7, *rows)
+                if 2 in state or adjacent == 2:
+                    self.assertEqual(answer, [7, int(adjacent == 2)]+[i+1 for i, x in enumerate(state) if x != 2])
+                else:
+                    self.assertEqual(answer[0], 0)
+        failed = [1, HUGE, 2, 2, 0, 0, 1]
+        self.assertEqual(self.ask(7, failed), [7, 0])
+        self.assertEqual(self.ask(7, failed, failed)[0], 0)
+        for i, value in enumerate((2, 0, 1, -1, 1, 3, 4)):
+            self.assertEqual(self.ask(7, changed(failed, i, value))[0], 0)
+        self.assertEqual(self.ask(2, TICKET), [1, 3, 0])
+
+    def test_independent_group_assessment(self):
+        a, b = [-1, HUGE, HUGE, 1], [-2, 2, HUGE, 1]
+        for colors in [*product(range(3), repeat=3), (-1, -1, -1)]:
+            x, y, z = colors
+            rows = [a, [1, 0, 0, x], [1, 4095, 2, y], b, [2, 1, 0, z], [2, 0, 0, x]]
+            expected = (-1, -1) if x < 0 else (int((x, y) == (0, 2)), int((z, x) == (0, 0)))
+            self.assertEqual(self.ask(8, *rows), [8, expected[0], 1, 1, expected[1], 0, 0])
+        member = [1, 7, 8, 8]
+        self.assertEqual(self.ask(8, [-1, HUGE, 0, 0], member), [8, 1, 0, 0])
+        for rows in ([a], [member], [b, member], [a, member, member], [a, member, [1, 8, 0, -1]],
+                     [a, member, b], [a, member, b, [2, 7, 8, 9]], [a, member, b, [2, 7, 9, 8]],
+                     [a, member, [-2, HUGE, HUGE, 1], [2, 0, 3, 3]], [[-1, 9, 1, 1], member],
+                     [[-1, HUGE, 0, 1], member], [a, member, [-2, 2, HUGE, 0], [2, 0, 3, 3]]):
+            self.assertEqual(self.ask(8, *rows)[0], 0)
+        for i, value in enumerate((2, 4096, -1, 256)):
+            self.assertEqual(self.ask(8, a, changed(member, i, value))[0], 0)
 
     def test_frozen_prefix(self):
         self.assertEqual(self.ask(2, TICKET)[0], 0)
@@ -140,6 +176,7 @@ class Authority(unittest.TestCase):
                            (9, 11), (10, 0)):
             self.assertEqual(self.ask(1, *HEADER, changed(PAID, pos, value))[0], 0)
         self.assertEqual(self.ask(1, *HEADER, PAID, PAID)[0], 0)
+        self.assertEqual(self.ask(1, [1, 0, 0, 0, 0, -1, -1, -1, 2, 0, 0], HEADER[1])[0], 0)
         local = [4, 15, 17, 0, 0, -1, -1, -1, 2, 0, 0]
         self.assertEqual(self.ask(1, *HEADER, PAID, local), [1, 5, 2, 1])
         self.assertEqual(self.ask(2, TICKET)[0], 0)

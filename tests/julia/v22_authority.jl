@@ -34,6 +34,9 @@ function run(case)
         @test T.open_scorecard!(rec)["completion"]=="confirmed"
         @test T.reset!(rec,game)["completion"]=="confirmed"
         @test isnothing(T.LIVE_AUTHORITY[])
+        N.with_backend(N.contract()) do
+            @test_throws ErrorException T.permit_prepared!(rec,Dict("kind"=>"action"))
+        end
         @test isnothing(N.CHANNEL[])
         @test T.with_live_authority(()->isnothing(N.CHANNEL[]),rec,true)
         state=(knowledge=T.OnlineKnowledge(),)

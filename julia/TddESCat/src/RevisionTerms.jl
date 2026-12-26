@@ -47,11 +47,26 @@ function revision_columns!(syntax,meaning)
     return merge(meaning,(;numeric))
 end
 
-function revision_evidence!(syntax,meaning)
+# The exact serialized condition list is the key. Programs with different
+# readings, a new order, or a changed component cannot use the same entry.
+# Only normalized bytes are shared. The public row retains its own conditions.
+struct RevisionConditionBytes
+    canonical::String
+end
+canonical_write(io,conditions::RevisionConditionBytes)=write(io,conditions.canonical)
+
+function revision_evidence!(syntax,meaning,conditions=nothing)
     projected=revision_columns!(syntax,meaning)
-    # Other fields can contain e.g. symbols. Keep the same JSON lowering as
-    # mechanism_digest; only the closed scalar vocabulary is canonical already.
-    normalized=JSON.parse(JSON.json(merge(meaning,(numeric=nothing,))))
+    # Keep the same JSON lowering as mechanism_digest, including symbols.
+    if isnothing(conditions)
+        normalized=JSON.parse(JSON.json(merge(meaning,(numeric=nothing,))))
+    else
+        normalized=JSON.parse(JSON.json(merge(meaning,(numeric=nothing,conditions=nothing))))
+        key=JSON.json(meaning.conditions)
+        normalized["conditions"]=get!(conditions,key) do
+            RevisionConditionBytes(canonical_bytes(JSON.parse(key)))
+        end
+    end
     normalized["numeric"]=projected.numeric isa Vector{RevisionColumn} ?
         projected.numeric : JSON.parse(JSON.json(meaning.numeric))
     return (;meaning=projected,digest=semantic_hash(normalized))

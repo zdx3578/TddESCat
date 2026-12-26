@@ -1,0 +1,593 @@
+"""Read-only, build-specific evidence index for the 78 fixed V22 obligations."""
+import argparse
+from collections import Counter
+from hashlib import sha256
+import json
+from pathlib import Path
+import re
+import subprocess
+
+ROOT = Path(__file__).resolve().parents[1]
+PLAN = "097bad3ab6516f0cee4bb3cc8ab509a58c7ae09f"
+START = "e98006040e62721e7677aeb30ef73ca9a4b6b129"
+INDEX = ("docs/changelog/2026-12-26-V21跨游戏最小差异抽象与滚动视域/"
+         "V22以CAP和GAP为核心的统一认知架构/06-七十八项能力的实现与验收索引.md")
+PIN = "e145bf5d5d702f2a89fbe1034d4f9166bb7d6d98b664c3f2394b96672d3e9739"
+OWNERS = {"CAP 构造": 11, "GAP 程序": 49, "专算": 11, "独立边界": 7}
+
+
+def require(ok, message):
+    if not ok:
+        raise ValueError(message)
+
+
+def git(*args):
+    return subprocess.check_output(["git", *args], cwd=ROOT)
+
+
+def read_index(data):
+    require(sha256(data).hexdigest() == PIN, "changed 06 acceptance contract")
+    answers = []
+    for row in data.decode().splitlines():
+        if not re.match(r"^\| [0-9]", row):
+            continue
+        _, item, owner, group, link, obligation, _ = (cell.strip() for cell in row.split("|"))
+        number, name = item.split(" ", 1)
+        ref = re.fullmatch(r"\[.+\]\(https://github.com/zdx3578/TddESCat/blob/([a-f0-9]{40})/"
+                           r"([a-zA-Z0-9_./-]+)#L(\d+)-L(\d+)\)", link)
+        require(ref and ref[1] == START and len(obligation) and len(group), "invalid source link "+link)
+        start, end = int(ref[3]), int(ref[4])
+        require(number == f"{len(answers)+1:02d}" and 0 < start <= end, "missing or duplicated task")
+        answers.append(dict(id=number, name=name, owner=owner, group=group, test=obligation,
+                            baseline=dict(path=ref[2], first=start, last=end)))
+    require(Counter(r["owner"] for r in answers) == OWNERS, "changed task ownership")
+    return answers
+
+
+def snapshot(build, paths):
+    """Read precisely these blobs, including builds outside this checkout."""
+    entries = git("ls-tree", "-r", "-z", build, "--", *sorted(set(paths)))
+    refs = {}
+    for item in entries.split(b"\0"):
+        if item:
+            meta, path = item.decode().split("\t")
+            mode, kind, blob = meta.split()
+            require(kind == "blob" and mode in ("100644", "100755"), "non-source input "+path)
+            refs[path] = blob
+    with subprocess.Popen(["git", "cat-file", "--batch"], cwd=ROOT, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as proc:
+        result = {}
+        for path, blob in refs.items():
+            proc.stdin.write((blob+"\n").encode())
+            proc.stdin.flush()
+            oid, kind, size = proc.stdout.readline().split()
+            require(oid.decode() == blob and kind == b"blob", "changed source object")
+            data = proc.stdout.read(int(size))
+            require(proc.stdout.read(1) == b"\n" and len(data) == int(size), "incomplete source")
+            result[path] = data
+    require(proc.returncode == 0, "cannot read build sources")
+    return result
+
+
+def inventory(data, build):
+    items = read_index(data)
+    paths = [r["baseline"]["path"] for r in items]
+    base = snapshot(START, paths)
+    current = snapshot(build, paths)
+    for r in items:
+        ref = r["baseline"]
+        path = ref["path"]
+        original = base[path].splitlines(keepends=True)
+        require(ref["last"] <= len(original), "invalid baseline location")
+        fragment = b"".join(original[ref["first"]-1:ref["last"]])
+        ref["sha256"] = sha256(fragment).hexdigest()
+        active = current.get(path, b"")
+        pos = active.find(fragment)
+        same = pos >= 0 and active.count(fragment) == 1
+        r["locator"] = dict(state="unique" if same else ("changed" if active else "absent"),
+                            first=1+active.count(b"\n", 0, pos) if same else None,
+                            file=sha256(active).hexdigest() if active else None)
+    return items
+
+
+# Links to a relevant *partial* test, not an assertion of the full contract.
+SPECIALIST = {
+    "transport": (1, 3, 6, 14, 25),
+    "v22_authority_trial": (2, 3, 4, 6, 14, 25, 76),
+    "julia-v21_scoped_claims": (4, 42, 69),
+    "julia-v21_recovery_protocol": (3, 6),
+    "julia-v21_membership_learning": (3, 6, 9, 20),
+    "julia-v21_member_checkpoint": (3, 6, 9, 58),
+    "julia-v21_placement_effects": (11, 14, 15),
+    "julia-v21_native_goal_fibers": (28, 39),
+    "julia-v21_capability_selection": (43, 70),
+    "julia-v21_native_projection": (43, 59, 69, 75),
+    "julia-v21_service_projection": (32, 69),
+    "julia-v21_dispatch_inventory": (2, 64),
+    "julia-v21_slot_routes": (22, 59),
+    "julia-v21_control_service": (4, 27, 32),
+    "julia-v21_source_routes": (31, 32, 63, 78),
+    "julia-v21_native_control": (18, 26, 28),
+    "julia-v21_recursive_quotient": (17, 23, 29, 59),
+    "julia-v21_repeated_coverage": (25, 27),
+    "julia-v21_operator_monitor": (64, 66, 67),
+    "julia-v19_execution_trace": (64,),
+    "julia-v22_transfer": (34, 62),
+    "julia-v22_kernel": (7, 43, 59, 75),
+    "julia-v22_comparison": (26, 32, 53),
+    "julia-v22_live_round": (31, 32),
+    "julia-v22_operational_round": (31, 32),
+    "julia-v22_response_admission": (12, 14, 18, 25),
+    "julia-v22_response_incidence": (9, 12, 20),
+    "julia-v22_response_sources": (4, 18, 42),
+    "julia-v22_role_contrasts": (12, 18, 26),
+    "julia-v22_round_service": (30, 31, 32),
+    "julia-v22_service_agenda": (30, 31, 32),
+    "julia-v22_ties": (31, 32),
+    "julia-v22_front": (31, 32),
+    "julia-v22_commitment": (2, 4, 15, 21, 23, 32),
+    "v22_commitment_audit": (2, 4, 15, 21, 23, 32, 63, 76),
+    "v22_derived": (12, 56, 59, 71),
+    "v22_partition_audit": (17, 19, 46, 58, 59),
+    "v22_reader_audit": (12, 17, 71),
+    "v22_response_audit": (9, 18, 20),
+    "v22_role_audit": (9, 12, 18),
+    "v22_round_audit": (31, 32),
+    "v22_scope_audit": (12, 17, 19),
+}
+
+# Static links remain source locators. They convey no runtime evidence.
+BRIDGES = (
+    ((2, 3, 6, 14, 25), "Transactions", "ACTransaction", "ActionAuthority", 'exchange(w,request,"authority")'),
+    ((4, 42), "Transactions", "ACRightChange", "ActionAuthority", "authority_request(3,"),
+    ((4, 23, 32), "Transactions", "ACRemainingSuppliers", "OperationalCommitment", "authority_request(7,"),
+    ((18, 23), "Transactions", "ACObservedGroups", "OperationalCommitment", "authority_request(8,"),
+    ((21, 23), "Decision", "ACObligations", "OperationalCommitment", 'request,"obligations"'),
+    ((7,), "FiniteActions", "ActionMatch", "NativeActionCategory", 'request,"matches"'),
+    ((28, 39), "FiniteActions", "JointGoalFiber", "NativeGoals", 'request,"preimage"'),
+    ((59, 69), "FiniteActions", "ActionProjection", "NativeProjection", 'request,"projection"'),
+    ((9, 20), "Discovery", "ACIncidence", "ResponseIncidence", 'request,"incidence"'),
+    ((12,), "Discovery", "ACOffsets", "RoleBindings", 'request,"offsets"'),
+    ((14, 22), "Discovery", "ACRebind", "RoleBindings", '"restrict" : "rebind"'),
+    ((17,), "Discovery", "ACMinima", "PartitionSearch", 'request,"minima"'),
+    ((26, 53), "Decision", "ACComparison", "NativeAgenda", 'input,"comparison"'),
+    ((30,), "Decision", "ACDeadline", "NativeAgenda", 'input,"deadline"'),
+    ((31,), "Decision", "ACServiceFront", "NativeAgenda", 'input,"service_front"'),
+    ((32,), "Decision", "ACRound", "NativeAgenda", 'input,"round"'),
+)
+
+
+def source_bridges(items, build):
+    pairs = [(ids, f"gap/ActionCognition/gap/{module}.gi", producer,
+              f"julia/TddESCat/src/{consumer}.jl", call)
+             for ids, module, producer, consumer, call in BRIDGES]
+    sources = snapshot(build, [path for _, p, _, c, _ in pairs for path in (p, c)])
+    for ids, p, producer, c, call in pairs:
+        definition = re.compile(r"(?:^"+producer+r"\s*:= function|InstallGlobalFunction\("+producer+r",)")
+        made = [i for i, line in enumerate(sources.get(p, b"").decode().splitlines(), 1) if definition.search(line)]
+        read = [i for i, line in enumerate(sources.get(c, b"").decode().splitlines(), 1)
+                if call in line and not line.lstrip().startswith("#")]
+        if len(made) == len(read) == 1:
+            for number in ids:
+                items[number-1]["bridges"].append(dict(name=producer, producer=p+"#L"+str(made[0]),
+                                                        consumer=c+"#L"+str(read[0])))
+
+
+def evidence_file(root, relative, digest=None):
+    path = root/relative
+    require(path.is_file() and path.resolve().is_relative_to(root), "invalid evidence file "+str(path))
+    raw = path.read_bytes()
+    address = sha256(raw).hexdigest()
+    require(digest is None or digest == address, "changed evidence file "+str(path))
+    return address, raw
+
+
+def stage(root):
+    root = root.resolve(strict=True)
+    status_digest, contents = evidence_file(root, "status.json")
+    status = json.loads(contents)
+    require(status.get("schema") == 22 and status.get("complete") is True
+            and status["started_ns"] < status["ended_ns"], "unfinished evidence "+str(root))
+    manifest_digest, contents = evidence_file(root, "manifest.json", status["manifest"])
+    identity = json.loads(contents)
+    verifier = identity["verifier"]
+    commit = verifier["commit"]
+    require(re.fullmatch("[0-9a-f]{40}", commit) and verifier["dirty"] is False
+            and identity["source_tree"] == git("rev-parse", commit+"^{tree}").decode().strip()
+            and identity["stage"] == status["stage"], "different source or incomplete identity")
+    named = {folder+"/"+k: v for label, folder in (("benchmarks", "tests/bench"), ("scripts", "scripts"))
+             for k, v in verifier.get(label, {}).items()}
+    if status["stage"] == "regression":
+        for suite in status["summary"]["julia"]:
+            require(re.fullmatch("julia-[A-Za-z_0-9]+", suite), "unidentified suite")
+            named["tests/julia/"+suite[6:]+".jl"] = None
+    require(named and all(re.fullmatch("[A-Za-z_0-9/.-]+", f) and ".." not in f for f in named),
+            "missing or invalid checker sources")
+    files = snapshot(commit, named)
+    require(files.keys() == named.keys() and all(not d or sha256(files[p]).hexdigest() == d
+            for p, d in named.items()), "verifier differs from recorded build")
+    return dict(stage=status["stage"], build=commit, root=str(root), manifest=manifest_digest, status=status_digest), status
+
+
+
+def add_evidence(report, evidence, tasks, facets, **details):
+    entry = dict(source=evidence, facets=list(facets), **details)
+    report["evidence"].append(entry)
+    index = len(report["evidence"]) - 1
+    current = report["stages"][evidence]["build"] == report["build"]
+    for task in tasks:
+        row = report["items"][task-1]
+        row["evidence"].append(index)
+        if current:
+            for facet in facets:
+                row["observed"][facet] += 1
+
+
+def regression(root, status, record):
+    for name, tasks in SPECIALIST.items():
+        if not (root/(name+".command.json")).exists():
+            require(name not in status["summary"].get("julia", {}), "missing reported suite")
+            continue
+        address, raw = evidence_file(root, name+".command.json")
+        item = json.loads(raw)
+        require(status["started_ns"] <= item["start_ns"] < item["end_ns"] <= status["ended_ns"]
+                and item["code"] == 0 and item["log"] == name+".log", "unverified command "+name)
+        log, contents = evidence_file(root, item["log"], item["log_sha256"])
+        details = dict(command=name, seal=address, log=log)
+        facets = ["specialist"]
+        if name.startswith("julia-"):
+            source = name[6:]+".jl"
+            sections = re.findall(rb"\|\s*(\d+)\s+(\d+)\s+[\dm.]+s\s*$", contents, re.M)
+            checks = sum(int(n) for n, _ in sections)
+            require(any(Path(arg).name == source for arg in item["command"]) and
+                    all(n == k for n, k in sections) and len(sections) == item["sections"] and
+                    0 < checks == item["passed"] == status["summary"]["julia"][name],
+                    "incomplete Julia check "+source)
+            details["assertions"] = checks
+        elif name == "transport":
+            seal, raw = evidence_file(root, "transport/grade/assertions.jsonl")
+            outcomes = [json.loads(line) for line in raw.splitlines()]
+            require([r["id"] for r in outcomes] == [f"P{n:02d}" for n in range(1, 9)] and
+                    all(r["status"] == "PASS" and r["evidence"] for r in outcomes), "missing transport check")
+            details.update(result=seal, assertions=len(outcomes))
+        else:
+            require(item["result"] == name+".json" and any(Path(arg).name == name+".py"
+                    for arg in item["command"]), "different independent checker")
+            seal, raw = evidence_file(root, item["result"], item["sha256"])
+            answer = json.loads(raw)
+            require(answer and isinstance(answer, dict), "empty independent result")
+            facets.append("independent")
+            details["result"] = seal
+            if name == "v22_authority_trial":
+                audit = answer["audit"]
+                require(audit["withdrawn"] > 0 and audit["quarantined"] > 0 and audit["recovered"] > 0
+                        and audit["counterexamples"] > 0, "missing fault tests")
+                details["cases"] = audit
+                record((2, 4, 6), ["specialist_withdrawal"], **details)
+            elif name == "v22_commitment_audit":
+                require(answer["rejected"] and answer["invalid_replacements"], "unverified withdrawal")
+                details["cases"] = {k: answer[k] for k in ("rejected", "invalid_replacements")}
+                record((2, 4, 23), ["specialist_withdrawal"], **details)
+        record(tasks, facets, **details)
+
+
+def digest(data):
+    return sha256(json.dumps(data, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()).hexdigest()
+
+
+def interventions(root, kind, summary, record):
+    import gzip
+
+    key = "plan" if kind == "refine" else "schedule"
+    schedule = json.loads(evidence_file(root, key+".json", summary[key])[1])
+    seal, raw = evidence_file(root, "outcomes.json")
+    outcomes = json.loads(raw)
+    arms = outcomes["trials"]
+    require(summary["confirmed"] == len(arms) == len(schedule["commands"]) == len(outcomes["answers"]) > 0
+            and len({a["arm"] for a in arms}) == len(set(map(tuple, schedule["commands"]))) == len(arms), "missing or repeated SDK trial")
+    prefix = None
+    verified = 0
+    for arm, command in zip(arms, schedule["commands"], strict=True):
+        path = arm["arm"]
+        _, blob = evidence_file(root, path, arm["sha256"])
+        rows = gzip.decompress(blob).splitlines()
+        require(len(rows) == 2*(arm["verified"]+1), "truncated SDK comparison")
+        events, source = [], []
+        for step in range(len(rows)//2):
+            request, reply = map(json.loads, rows[2*step:2*step+2])
+            ticket = request["ticket"]
+            require(ticket["step"] == step and ticket["arm"] == path and ticket["source"] == "PublicSDK"
+                    and ticket["seal"] == summary[key] and reply["received_ns"] >= request["sent_ns"]
+                    and reply["digest"] == digest(reply["reply"]), "unaligned SDK reply")
+            events.append([ticket["game"], ticket["command"], reply["digest"]])
+            if prefix is None and step < arm["verified"]:
+                source.append(dict(action=ticket["command"], response=reply["reply"]))
+        if prefix is None:
+            require(source and digest(source) == schedule["prefix"], "different frozen SDK prefix")
+            prefix = events[:-1]
+        require(arm["status"] == "aligned" and events[:-1] == prefix
+                and events[-1][1:] == [command, arm["receipt"]]
+                and events[-1][0] == prefix[0][0], "different intervention prefix or outcome")
+        verified += arm["verified"]
+    require(verified == summary["verified_prefix"], "incorrect prefix denominator")
+    tasks = {"readers": (9, 12, 14, 17, 27, 71), "derived": (9, 12, 14, 27, 56, 59, 71),
+             "refine": (9, 12, 17, 19, 20, 27, 35)}[kind]
+    record(tasks, ["intervention"], schedule=summary[key], outcomes=seal, prefix=schedule["prefix"],
+           confirmed=len(arms), prefix_receipts=verified, game=prefix[0][0])
+
+
+
+def supplemental(root, kind, summary, record):
+    def read(name):
+        return json.loads(evidence_file(root, name+".json")[1])
+
+    if kind == "methods":
+        rows = summary["lineage"]
+        withdrawals = read("withdrawals")
+        require(len(rows) == len(withdrawals) == summary["committed_generations"] == summary["withdrawal_checks"] == 2
+                and summary["control"] is False, "unbound computation lineage")
+        prior = set()
+        for i, stem in enumerate(("child", "grandchild")):
+            row = rows[i]
+            proposal = read(stem+"_review.proposal")
+            verdict = read(stem+"_review.verdict")
+            require(row["authority"] == "calculation_only" and row["accepted"] is True
+                    and verdict == {k: v for k, v in row.items() if k not in ("consumed", "next_source")}
+                    and read(stem+"_use.lineage") == rows[:i+1]
+                    and row["proposal"] == digest(proposal) and proposal["proposed_ns"] < row["verified_ns"]
+                    and proposal["closed"] == row["closed"] != row["review"]
+                    and (not i or rows[i-1]["next_source"] == row["closed"])
+                    and row["next_source"] not in prior | {row["review"], row["closed"]}
+                    and row["review"] not in prior, "invalid generation or unconsumed method")
+            prior.update((row["closed"], row["review"]))
+            expected = {row["closed"]} | {r[k] for r in rows[i:] for k in ("generator", "consumed")}
+            case = withdrawals[i]
+            require(case["root"] == row["closed"] and set(case["retired"]) == expected and
+                    not expected.intersection(case["retained"]) and
+                    all(r[k] in case["retained"] for r in rows[:i] for k in ("generator", "consumed")),
+                    "withdrawal crossed generation")
+        record((64, 65, 71, 72, 73, 74), ["specialist"], family=summary["scope"], lineage=digest(rows),
+               generations=len(rows))
+        record((42, 73), ["specialist_withdrawal"], cases=digest(withdrawals), withdrawals=len(rows))
+    elif kind == "constructions":
+        first, second = read("run-1"), read("run-2")
+        require(summary["authorized"] is False and summary["restarts"] == 1 and
+                first["exhaustive"] == summary["exhaustive"] > 0 and
+                first["compiler"]["generated"] == second["compiler"]["generated"] and
+                all(first[k] == second[k] for k in ("local", "signed", "restored"))
+                and summary["conflicts"] + summary["supported"] == summary["questions"],
+                "unreproducible categorical constructions")
+        record((22, 36, 43, 59, 67), ["specialist"], first=digest(first), restart=digest(second),
+               conflicts=summary["conflicts"], examples=summary["exhaustive"])
+    elif kind == "replay":
+        for case, field, tasks in (("v22_role_equivalence", "services", (7, 12, 18, 32)),
+                                   ("v22_domain_prefix", "prefix", (9, 14, 17, 25, 59))):
+            if field not in summary:
+                continue
+            item = read(case+".command")
+            require(item["code"] == 0 and item["result"] == case+".json", "missing replay")
+            seal, raw = evidence_file(root, case+".json", item["sha256"])
+            data = json.loads(raw)
+            result = data if field == "services" else data["totals"]
+            require(result == summary[field], "replay summary differs")
+            record(tasks, ["replay"], command=case, result=seal, archive=summary["archive"])
+    else:
+        raise ValueError("no evidence reader for "+kind)
+
+
+def public_batch(root, kind, status, record, destination):
+    """Inspect every original action again, with the active verifier suite."""
+    import sys
+    sys.path[:0] = [str(ROOT), str(ROOT/"scripts"), str(ROOT/"python/src")]
+    from scripts.v22_receipts import inspect
+
+    _, raw = evidence_file(root, "manifest.json")
+    manifest = json.loads(raw)
+    games = manifest["games"]
+    launch = manifest["launch"]
+    budget = int(kind.removeprefix("public"))
+    summary = status["summary"]
+    require(len(set(games)) == len(games) == summary["games"] == 25 and
+            launch["commit"] == manifest["verifier"]["commit"] and launch["budget"] == budget and
+            summary["planned_actions"] == 25*budget, "incorrect public coverage")
+    require(json.loads(evidence_file(root, "captures/collection-start.json")[1]) == launch,
+            "missing launch identity")
+    end = json.loads(evidence_file(root, "captures/collection-end.json")[1])
+    checks = json.loads(evidence_file(root, "checks/collection.json")[1])
+    require(end["ending"] == launch and checks == end["rows"] and [r["game"] for r in checks] == games,
+            "different public collection")
+    total = 0
+    for row in checks:
+        game = row["game"]
+        public = Path(row["public"]).resolve(strict=True)
+        require(public.is_relative_to(root/"captures"/game), "foreign public ledger")
+        out = destination/game
+        actual = inspect(public, out, require_projections=True, require_native=True)
+        saved = json.loads((out/"summary.json").read_bytes())
+        require(saved == row["receipts"] and actual["game"] == game and actual["actions"] > 0 and
+                actual["authority"]["actions"] == actual["actions"], "inconsistent public recheck")
+        steps = json.loads((out/"steps.json").read_bytes())
+        uses = json.loads((out/"uses.json").read_bytes())
+        details = dict(game=game, root=str(public), evidence=str(out), prefix=actual["last_prefix"],
+                       commitments=actual["commitments"], steps=sha256((out/"steps.json").read_bytes()).hexdigest())
+        total += actual["actions"]
+        record((1, 2, 3, 25, 76), ["production", "dispatch", "independent"], actions=len(steps), **details)
+        for tasks, selected in (
+            ((14,), [r for r in steps if r["action"][0] == 6]),
+            ((7, 23), [r for r in steps if r["boundary"] == "continuous"]),
+            ((31, 32), [r for r in steps if r["comparisons"]]),
+        ):
+            if selected:
+                record(tasks, ["production", "dispatch"], commands=[r["command"] for r in selected], **details)
+        failed = [r["command"] for r in steps if r["refused"]]
+        if failed:
+            record((4, 23, 32), ["withdrawal"], commands=failed, **details)
+        if actual["authority"]["withdrawn"]:
+            record((2, 4), ["withdrawal"], count=actual["authority"]["withdrawn"], **details)
+        if actual["authority"].get("recovered"):
+            record((6,), ["production"], recovered=actual["authority"]["recovered"], **details)
+        if uses:
+            record((9, 12, 17, 23), ["production", "dispatch"], uses=digest(uses), groups=len(uses), **details)
+            if any(r["next_consumption"] for r in uses):
+                record((20,), ["production"], uses=digest(uses), count=actual["consumption"], **details)
+    require(total == summary["selected"], "inconsistent aggregate public actions")
+
+
+def integration_notes(folder, build):
+    """Link unsealed local diagnostics without crediting a production build."""
+    import ast
+    root = folder.resolve(strict=True)
+    evidence = {}
+
+    def read(file):
+        seal, data = evidence_file(root, file)
+        evidence[file] = seal
+        return data
+
+    # A pushed head is a reference, not an attestation at process start.
+    require(any(line.startswith(build+"\trefs/heads/") for line in read("push.log").decode().splitlines()),
+            "different integration push")
+    source = snapshot(build, ["scripts/v21_action_category.py"])["scripts/v21_action_category.py"]
+    operations, = [ast.literal_eval(node.value) for node in ast.parse(source).body if
+                   isinstance(node, ast.Assign) and any(isinstance(t, ast.Name) and t.id == "ACTION_OPERATIONS"
+                                                        for t in node.targets)]
+    require("authority" in operations, "archived operation set predates native issue")
+    suites = {}
+    for name in ("v22_commitment", "v22_transfer", "v22_kernel", "authority/julia"):
+        data = read(name+".log")
+        sections = re.findall(rb"\|\s*(\d+)\s+(\d+)\s+[\dm.]+s\s*$", data, re.M)
+        require(sections and all(n == k for n, k in sections) and
+                (name == "authority/julia" or b"Exit status: 0" in data), "incomplete local trial")
+        suites[name] = sum(int(n) for n, _ in sections)
+    fault = json.loads(read("fault.json").splitlines()[-1])
+    audit = fault["audit"]
+    for mode in ("coordinates", "drop"):
+        base = "authority/"+mode+"/"
+        paths = [x["path"] for x in json.loads(read(base+"network.json")) if x.get("backend_executed")]
+        actions = ["/api/cmd/ACTION6", "/api/cmd/RESET", "/api/cmd/ACTION7"] if mode == "coordinates" else [
+            "/api/cmd/ACTION1"]
+        require(paths == fault["network"][mode] == ["/api/scorecard/open", "/api/cmd/RESET", *actions],
+                "unexpected loopback transmission")
+        public = base+"public/"
+        contract = json.loads(read(public+"learning/session.json"))["native_action_category"]
+        require(contract["operations"] == operations and contract["protocol"] == 22,
+                "archived trial has a different operation set")
+        for i, path in enumerate(actions, 3):
+            slot = f"c{i:09d}"
+            command = json.loads(read(public+"commands/"+slot+".json"))
+            issue = json.loads(read(public+"learning/authority/issued/"+slot+".json"))
+            close = json.loads(read(public+"learning/authority/closed/"+slot+".json"))
+            require(command["path"] == path and command["command_id"] == issue["slot"] == close["slot"] == slot
+                    and command["request_sha256"] == issue["request"] == sha256(command["request_body"].encode()).hexdigest()
+                    and 0 < issue["freeze"] < issue["review"] < issue["issue"], "detached local command")
+            if mode == "drop":
+                require(command["completion"] == "outcome_unknown" and close["reply"] == [5, 3, 1, 0]
+                        and close["event"] is None, "missing local quarantine")
+            else:
+                require(command["completion"] == "confirmed" and close["event"] == command["event_id"]
+                        and close["response"] == command["response_blob"], "different local receipt")
+    require(audit["counterexamples"] > 0 and audit["withdrawn"] == audit["recovered"] == audit["quarantined"] == 1,
+            "missing local counterexamples")
+    verdict = json.loads(read("verdict.log"))
+    raw = json.loads(read("out.json"))
+    require(verdict["results"] == raw["verdict"]["operational"] and verdict["rejected"] > 0 and
+            verdict["invalid_replacements"] > 0, "mismatched local operational audit")
+    return dict(root=str(root), pushed=build, launch="unsealed", tests=suites, audit=audit, evidence=evidence,
+                rejected=verdict["rejected"], replacements=verdict["invalid_replacements"])
+
+
+
+FACETS = {"specialist": "专项", "independent": "独立复核", "replay": "历史重放",
+          "intervention": "专门干预", "specialist_withdrawal": "专项撤证",
+          "production": "生产消费", "dispatch": "主路实发", "withdrawal": "主路撤证"}
+
+
+def verify(build, roots, document, destination):
+    require(build == "HEAD" or re.fullmatch("[a-f0-9]{40}", build), "supply an immutable build or HEAD")
+    commit = git("rev-parse", "--verify", build+"^{commit}").decode().strip()
+    data = document.read_bytes() if document else git("show", PLAN+":"+INDEX)
+    items = inventory(data, commit)
+    for row in items:
+        row.update(evidence=[], observed=dict.fromkeys(FACETS, 0), bridges=[])
+    source_bridges(items, commit)
+    report = dict(schema=22, plan=PLAN, contract=PIN, baseline=START, build=commit, items=items,
+                  stages=[], evidence=[])
+    seen = set()
+    for path in roots:
+        root = path.resolve(strict=True)
+        evidence, status = stage(root)
+        require(evidence["status"] not in seen, "duplicate evidence stage")
+        seen.add(evidence["status"])
+        index = len(report["stages"])
+        report["stages"].append(evidence)
+        kind = evidence["stage"]
+
+        def record(tasks, facets, **details):
+            add_evidence(report, index, tasks, facets, **details)
+
+        if kind == "regression":
+            regression(root, status, record)
+        elif kind in ("readers", "derived", "refine"):
+            interventions(root, kind, status["summary"], record)
+        elif kind in ("public50", "public300"):
+            public_batch(root, kind, status, record, destination/f"public-{index}")
+        else:
+            supplemental(root, kind, status["summary"], record)
+    for row in items:
+        row["unknown"] = [facet for facet, count in row["observed"].items() if not count]
+        row["previous"] = [key for key in row["evidence"]
+                           if report["stages"][report["evidence"][key]["source"]]["build"] != commit]
+    report["summary"] = dict(owners=OWNERS, locators=Counter(row["locator"]["state"] for row in items),
+                             bridges=sum(bool(row["bridges"]) for row in items),
+                             observed={k: sum(bool(r["observed"][k]) for r in items) for k in FACETS},
+                             previous=sum(bool(r["previous"]) for r in items))
+    return report
+
+
+def render(report):
+    labels = list(FACETS.values())
+    out = ["# V22 逐项证据索引", "", "构建 `"+report["build"]+"`", "",
+           "各列为本构建可回查的证据条数，一份试验可关联多项。未知包括未观察到机会或尚未复核的情形。"
+           "主路只收录正式批次重新核验的动作。专项、历史重放、独立干预及其他构建的证据各自单列。", "",
+           "源码定位只表示在构建中找到对应入口，不能证明迁移已完成。各项仍须对照第 06 篇反例验收。", "",
+           "| 能力 | 目标归属 | 源码接入点 | "+" | ".join(labels)+" | 未封存专项 | 其他构建 |",
+           "|"+"---|"*(len(labels)+5)]
+    for r in report["items"]:
+        counts = [str(value) if value else "未知" for value in r["observed"].values()]
+        bridges = "、".join(p["name"] for p in r["bridges"]) or "待核"
+        name = r["id"]+" "+r["name"].split("（")[-1].rstrip("）")
+        out.append("| "+" | ".join([name, r["owner"], bridges, *counts, str(len(r.get("unsealed", ()))), str(len(r["previous"]))])+" |")
+    if "integration" in report:
+        local = report["integration"]
+        out += ["", "## 启动时未封存构建的专项日志", "",
+                "推送记录与目标提交一致。以下记录单列，未参与逐项计数。", "",
+                "目录 `"+local["root"]+"`", ""]
+        out += [f"- `{name}` 共 {count} 项" for name, count in local["tests"].items()]
+    out += ["", "## 证据来源", ""]
+    for i, evidence in enumerate(report["stages"]):
+        out.append(f"- {i} `{evidence['build']}` `{evidence['root']}`")
+    out += ["", "逐项来源、反例要求、生产与消费代码位置、原始前缀及文件摘要见同目录 `evidence.json`。"]
+    return "\n".join(out)+"\n"
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--build", default="HEAD")
+    parser.add_argument("--document", type=Path)
+    parser.add_argument("--integration", type=Path, help="unsealed loopback diagnostic directory")
+    parser.add_argument("--stage", action="append", type=Path, default=[])
+    parser.add_argument("--output", type=Path, required=True)
+    args = parser.parse_args()
+    args.output.mkdir(parents=True, exist_ok=False)
+    report = verify(args.build, args.stage, args.document, args.output)
+    if args.integration:
+        report["integration"] = integration_notes(args.integration, report["build"])
+        for row in report["items"]:
+            row["unsealed"] = [k for k in report["integration"]["tests"] if int(row["id"]) in
+                               SPECIALIST["v22_authority_trial" if k == "authority/julia" else "julia-"+k]]
+    (args.output/"evidence.json").write_text(json.dumps(report, ensure_ascii=False, indent=2)+"\n")
+    (args.output/"index.md").write_text(render(report))
+    print(json.dumps(report["summary"], ensure_ascii=False))
+
+
+if __name__ == "__main__":
+    main()

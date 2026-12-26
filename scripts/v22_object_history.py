@@ -35,7 +35,7 @@ def deletion_evidence(p, history):
             f["x"], f["y"] = (x-u, y-v) if a == 6 else (None, None)
         # Restrict clicks using raw relative coordinates. Neither radius nor
         # directions can survive the removal of an input coordinate unchanged.
-        base = [k for k in axes if k not in ("radius", "offsets")]
+        base = [k for k in axes if k not in ("radius", "offsets", "generated")]
         for name, kept in (("x", "y"), ("y", "x")):
             readings["click_"+name] = compare(inputs, answers, atoms, lambda f: projection(f, [*base, kept]))
     witnesses = {}
@@ -111,13 +111,19 @@ def link_uses(waiting, report, step, event, segment, issued):
 def classify_law(use, previous):
     from scripts.v22_operational import features
     # Output values are part of the learned claim. The actual reply is not.
-    f = features(use["members"], tuple(use["origin"]), use["action"], previous)
+    generated = "generated" in use["readings"]
+    require(generated == ("reader_code" in use), "missing or extraneous reader code")
+    reader = {"policies": [{"code": use["reader_code"]}]} if generated else None
+    f = features(use["members"], tuple(use["origin"]), use["action"], previous, reader)
     key = projection(f, use["readings"])
     u, v = use["origin"]
     outcome = sorted((x-u, y-v, c, value) for x, y, c, value in use["goals"])
     require({(x, y, c) for x, y, c, _ in outcome} == set(map(tuple, use["members"])),
             "contract changed its fixed target")
-    return digest([use["members"], use["readings"], key, outcome])
+    identity = [use["members"], use["readings"], key, outcome]
+    if generated:
+        identity.append(use["reader_code"])
+    return digest(identity)
 
 
 def history_report(uses):

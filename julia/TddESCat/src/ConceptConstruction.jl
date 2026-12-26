@@ -3821,9 +3821,14 @@ function initial_output_seeds(front,family;seed_batch=IdDict{Any,Any}())
         # The cache dies with this registration batch. Each task owns a
         # separate queue, its evidence, generation paths and withdrawal state.
         seeds=NamedTuple[]
-        for row in output_catalog_candidates!(seed_batch,front,family)
+        prior=length(seed_batch)
+        candidates=output_catalog_candidates!(seed_batch,front,family)
+        count_work!(length(seed_batch)==prior ? "initial_output_catalog_reuses" : "initial_output_catalog_builds")
+        pending=0
+        for row in candidates
             image=row.image
             if !isnothing(row.pending)
+                pending+=1
                 push!(seeds,row.pending)
             elseif hasproperty(image,:catalog_template)
                 push!(seeds,(;signature=deepcopy(image.signature),image.program,image.library))
@@ -3833,6 +3838,7 @@ function initial_output_seeds(front,family;seed_batch=IdDict{Any,Any}())
                 push!(seeds,merge(deepcopy(image),(library=copy(image.library),)))
             end
         end
+        pending>0 && count_work!("initial_output_predictions_deferred",pending)
         return seeds
     end
     template=lock(BASE_OUTPUT_IMAGES.lock) do
@@ -3859,10 +3865,10 @@ catalog_image_digest(family,image)=semantic_hash(["typed-output-template-v1",Str
 
 include("DeferredPredictions.jl")
 
-function take_output_seed!(task)
+function take_output_seed!(task,prediction_batch=nothing)
     seed=first(task.seeds)
     if hasproperty(seed,:pending_prediction)
-        image=expand_prediction(task,seed)
+        image=expand_prediction(task,seed,prediction_batch)
         popfirst!(task.seeds)
         return image
     end
