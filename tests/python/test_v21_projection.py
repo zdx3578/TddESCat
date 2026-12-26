@@ -54,6 +54,25 @@ class NativeProjectionChecks(unittest.TestCase):
         fresh = dict(old, action=dict(id=2), question="fresh")
         ready = {"q", "fresh"}
         self.assertEqual(project_exploration([old, fresh], {"q"}, ready, arb), ([fresh], ready))
+        new = dict(arb, revisits=dict(proof, version=2, reproduced=[list(k)]))
+        audit.verify(new, dict(ticket, version=55), event, origin, slot, 3)
+        with self.assertRaises(ValueError):
+            audit.verify(new, ticket, event, origin, slot, 3)
+        with self.assertRaises(ValueError):
+            audit.verify(arb, dict(ticket, version=55), event, origin, slot, 3)
+        history = dict(ticket="t", window=2, continuation=False, changed_action=False, answer="unknown")
+
+        def start(**updates):
+            subject = [1, 2, 3, 4, dict(history=dict(history, **updates))]
+            return dict(old, source="relation", reason="test_history_response", subject=subject)
+
+        self.assertEqual(project_exploration([start(), fresh], {"q"}, ready, new), ([fresh], ready))
+        self.assertEqual(project_exploration([start(), fresh], {"q"}, ready, arb), ([start(), fresh], {"q"}))
+        self.assertEqual(project_exploration([start()], {"q"}, ready, new), ([start()], {"q"}))
+        for keep in (dict(continuation=True), dict(changed_action=True), dict(controlled_requirement="hold"),
+                     dict(answer="known"), dict(ticket=None), dict(window=1)):
+            offers = [start(**keep), fresh]
+            self.assertEqual(project_exploration(offers, {"q"}, ready, new), (offers, {"q"}))
         for keep in (dict(control=True), dict(endpoint_repetition=True), dict(source="repeat_confirmation")):
             offers = [dict(old, **keep), fresh]
             self.assertEqual(project_exploration(offers, {"q"}, ready, arb), (offers, {"q"}))

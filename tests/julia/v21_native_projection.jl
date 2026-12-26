@@ -63,6 +63,18 @@ end
     both=[p,q]
     @test project(both)==([q],ready)
     @test project([p])==([p],priority)
+    h=(;ticket="proposed",window=2,continuation=false,changed_action=false,answer=:unknown)
+    start(h)=merge(p,(;source=:relation,reason="test_history_response",subject=(1,2,3,4,(;history=h))))
+    initial=[start(h),q]
+    @test project(initial)==(initial,priority)
+    independent=(;revisits=(;resolved=[k],reproduced=[k]))
+    @test project(initial;opts=independent)==([q],ready)
+    @test project([start(h)];opts=independent)==([start(h)],priority)
+    for guard in ((;continuation=true),(;changed_action=true),(;controlled_requirement="control"),
+                  (;ticket=nothing),(;window=1),(;answer=:known))
+        protected=[start(merge(h,guard)),q]
+        @test project(protected;opts=independent)==(protected,priority)
+    end
     @test project(both;opts=merge(settings,(;history=["open"])))==(both,priority)
     for protected in ((;control=true),(;source=:repeat_confirmation),(;common_probe=1),
                       (;endpoint_repetition=true),(;visual_continuation=true))
@@ -104,6 +116,10 @@ end
         @test isempty(revisits([1,1],[7,7]).resolved)
         @test revisits([1,2],[7,7]).resolved==[(1,-1,-1)]
         @test isempty(revisits([1,3],[7,8]).resolved)
+        verified(seg,succ)=T.checked_revisits("now",cases,seg,3,succ;version=2)
+        @test verified([1,2],[7,7]).reproduced==[(1,-1,-1)]
+        @test isempty(verified([3,3],[7,7]).reproduced)
+        @test isempty(verified([1,2],[7,8]).reproduced)
         cases[2]=merge(cases[2],(;windows=[[2],[1]]))
         @test isempty(revisits([1,3],[7,7]).resolved)
 

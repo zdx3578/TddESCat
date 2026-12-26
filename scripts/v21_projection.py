@@ -18,9 +18,22 @@ def project_exploration(offers, priority, ready, arbitration):
         return offers, priority
     resolved = set(map(tuple, proof["resolved"]))
 
+    reproduced = set(map(tuple, proof.get("reproduced", ())))
+    fresh = reproduced and any(p["question"] in ready and command(p) not in resolved for p in offers)
+
+    def pending_history(p):
+        if p["source"] != "relation" or p["reason"] != "test_history_response":
+            return False
+        subject = p.get("subject", ())
+        h = (subject[4] or {}).get("history") if len(subject) >= 5 else None
+        return not (fresh and command(p) in reproduced and isinstance(h, dict) and h.get("ticket") is not None
+                    and h.get("continuation") is False and h.get("window", 0) > 1
+                    and h.get("changed_action") is False and h.get("controlled_requirement") is None
+                    and h.get("answer") == "unknown")
+
     def retained(p):
         return (command(p) not in resolved or p["control"] or p["source"] == "repeat_confirmation"
-                or p["source"] == "relation" and p["reason"] == "test_history_response"
+                or pending_history(p)
                 or any(k in p for k in ("common_probe", "endpoint_repetition", "permutation_probe",
                                         "goal_continuation", "visual_continuation")))
 
@@ -105,13 +118,17 @@ class ProjectionAudit:
             require(actual is None, "Revisit without a prior public source")
             return
         stats, representative, split = partition([e[:3] for e in edges])
-        resolved = []
+        resolved, reproduced = [], []
         for key, fibre in groupby(edges, key=lambda e: e[0]):
             segments = {r[3] for r in fibre}
             if key not in split and (segment in segments or len(segments) > 1):
                 resolved.append(list(key))
+                if len(segments) > 1:
+                    reproduced.append(list(key))
         expected = dict(version=1, before=event["before_ref"], sources=[e[4] for e in edges], **stats,
                         representative=representative, failed=[int(e[0] in split) for e in edges], resolved=resolved)
+        if ticket.get("version", 0) >= 55:
+            expected.update(version=2, reproduced=reproduced)
         require(json.dumps(actual, sort_keys=True) == json.dumps(expected, sort_keys=True)
                 and set(expected["sources"]) <= set(ticket["reads"]), "Unproved abstraction or missing revisit")
 
