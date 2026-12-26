@@ -151,6 +151,9 @@ class Checks:
         if "finite actions checked 4369" not in direct or "generated gain definitions checked 21388" not in direct:
             raise ValueError("Missing direct finite-action or generator checks")
         suites = [
+            ("v21_response_clocks",), ("v21_stroke_clocks",), ("v21_role_interfaces",),
+            ("v18_partition_rewrite",), ("v21_role_vectors",), ("v21_role_functions",),
+            ("v21_goal_probability",), ("v22_literal_batch",),
             ("v22_lineage",), ("v22_history_paths",), ("v22_history_feedback",), ("v19_history",), ("v19_conditional_history",),
             ("v22_role_review",), ("v22_role_service",),
             ("v22_information_orders",), ("v22_information_routes", out/"information.json"),

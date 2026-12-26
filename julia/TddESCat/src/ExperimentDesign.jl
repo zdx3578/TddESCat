@@ -286,9 +286,21 @@ end
 
 function count_literal_kernel(problem,worker)
     (;plan,request,cutoff)=problem
+    bits=getproperty.(plan.literals,:bit)
+    active=unique(bits)
     response=factor_literal_counts!(worker,request,plan.layout,plan.formula,plan.target,
-        getproperty.(plan.literals,:bit);evidence_cutoff=cutoff)
-    return (;answer=compute_has_value(response) ? response.value : nothing,response)
+        active;evidence_cutoff=cutoff)
+    compute_has_value(response) || return (;answer=nothing,response)
+    answer=response.value
+    rows=answer["literals"]
+    [row["bit"] for row in rows]==active || error("Changed literal kernel request order")
+    if length(active)!=length(bits)
+        # The backend receipt covers only distinct bits. Rebind each consumer
+        # to its own answer without changing the returned receipt or its scope.
+        bybit=Dict(bit=>row for (bit,row) in zip(active,rows))
+        answer=merge(Dict(answer),Dict("literals"=>[deepcopy(bybit[bit]) for bit in bits]))
+    end
+    return (;answer,response)
 end
 
 function bound_literal_comparison(record,worker;routes=nothing)

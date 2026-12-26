@@ -45,6 +45,51 @@ class CapabilityEvidence(unittest.TestCase):
         self.assertIn("未知", C.render(report))
         self.assertFalse(any(report["summary"]["observed"].values()))
 
+    def test_computation_requires_the_named_cases_once_and_the_bound_command(self):
+        status = self.suite(self.older)
+        status["summary"]["compute"] = 3
+        self.save("status.json", status)
+        with self.assertRaises(ValueError):
+            self.check(self.root)
+        command = ["python", "-I", "-B", "-c",
+                   'import sys,unittest;sys.path.insert(0,"python/compute/src");unittest.main(module=None)',
+                   "discover", "-s", "python/compute/tests", "-p", "test_*.py", "-v"]
+        ids = ["test_learning.ComputeLearningTest.test_circuit_mask_and_resume",
+               "test_design_batch.ProspectiveBatch.test_every_draw_and_projection_with_rebinding",
+               "test_posterior.JointReceiptPosterior.test_parameter_update_reuses_the_same_weighted_log_likelihood"]
+
+        def write(tests, argv):
+            text = "".join(f"{test.split('.')[-1]} ({test}) ... ok\n" for test in tests)
+            raw = (text+"\n---\nRan 3 tests in 2.00s\n\nOK\n").encode()
+            (self.root/"compute.log").write_bytes(raw)
+            self.save("compute.command.json", dict(start_ns=2, end_ns=3, code=0, log="compute.log",
+                      log_sha256=sha256(raw).hexdigest(), command=argv))
+        for cases, argv in [(ids, command[:-1]), (ids[:2]+ids[:1], command), (ids[:2]+["x.y.test_z"], command)]:
+            write(cases, argv)
+            with self.assertRaises(ValueError):
+                self.check(self.root)
+        write(ids, command)
+        row = self.check(self.root, build=self.older)["items"][51]
+        self.assertEqual(row["observed"]["specialist"], 1)
+        self.assertIn("dispatch", row["unknown"])
+
+    def test_cross_level_is_not_cross_game_credit(self):
+        sealed = dict(trials=200, compared=100, exact=80, failed=20)
+
+        def observed(**counts):
+            calls = []
+            C.transfer_sources({**sealed, **counts}, {},
+                               lambda tasks, fields, **info: calls.append((tasks, fields, info)))
+            return [(f, d) for tasks, f, d in calls if 34 in tasks]
+        self.assertEqual(observed(), [])
+        self.assertEqual(observed(game_queries=0, game_used=0), [])
+        self.assertEqual(observed(game_queries=4, game_used=0), [(["production"], dict(queries=4))])
+        self.assertEqual(observed(game_queries=4, game_used=1)[1], (["dispatch"], dict(compared=1)))
+        for change in (dict(game_queries=5), dict(game_used=1), dict(game_queries=0, game_used=1),
+                       dict(game_queries=101, game_used=101), dict(game_queries=201, game_used=0)):
+            with self.assertRaises(ValueError):
+                observed(**change)
+
     def test_never_promote_older_build(self):
         self.save("status.json", self.suite(self.older))
         report = self.check(self.root)

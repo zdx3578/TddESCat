@@ -91,6 +91,16 @@ def inventory(data, build):
 
 # Links to a relevant *partial* test, not an assertion of the full contract.
 SPECIALIST = {
+    "compute": (52,),
+    "julia-v13_exact": (44, 47, 50),
+    "julia-v21_response_clocks": (8,),
+    "julia-v21_stroke_clocks": (8,),
+    "julia-v21_role_interfaces": (36,),
+    "julia-v18_partition_rewrite": (38,),
+    "julia-v21_role_vectors": (40,),
+    "julia-v21_role_functions": (41,),
+    "julia-v21_goal_probability": (54,),
+    "julia-v22_literal_batch": (50, 51),
     "transport": (1, 3, 6, 14, 25),
     "v22_authority_trial": (2, 3, 4, 6, 14, 25, 76),
     "julia-v21_scoped_claims": (4, 42, 69),
@@ -291,7 +301,8 @@ def add_evidence(report, evidence, tasks, facets, **details):
 def regression(root, status, record):
     for name, tasks in SPECIALIST.items():
         if not (root/(name+".command.json")).exists():
-            require(name not in status["summary"].get("julia", {}), "missing reported suite")
+            require(name not in status["summary"].get("julia", {}) and
+                    not (name == "compute" and name in status["summary"]), "missing reported suite")
             continue
         address, raw = evidence_file(root, name+".command.json")
         item = json.loads(raw)
@@ -309,6 +320,22 @@ def regression(root, status, record):
                     0 < checks == item["passed"] == status["summary"]["julia"][name],
                     "incomplete Julia check "+source)
             details["assertions"] = checks
+        elif name == "compute":
+            expected = ["-I", "-B", "-c",
+                        'import sys,unittest;sys.path.insert(0,"python/compute/src");unittest.main(module=None)',
+                        "discover", "-s", "python/compute/tests", "-p", "test_*.py", "-v"]
+            lines = contents.decode().splitlines()
+            tests = re.findall(r"^(test_\w+) \(([\w.]+)\) \.\.\. ok$", contents.decode(), re.M)
+            ids = {test for _, test in tests}
+            verified = {"test_learning.ComputeLearningTest.test_circuit_mask_and_resume",
+                        "test_design_batch.ProspectiveBatch.test_every_draw_and_projection_with_rebinding",
+                        "test_posterior.JointReceiptPosterior.test_parameter_update_reuses_the_same_weighted_log_likelihood"}
+            require(item["command"][1:] == expected and len(ids) == len(tests) == status["summary"]["compute"]
+                    and verified <= ids and all(test.endswith("."+case) for case, test in tests)
+                    and lines[-1:] == ["OK"] and len(lines) >= 3
+                    and re.fullmatch(rf"Ran {len(ids)} tests in [\d.]+s", lines[-3]),
+                    "incomplete native compute tests")
+            details.update(checked=sorted(verified), tests=len(ids))
         elif name == "transport":
             seal, raw = evidence_file(root, "transport/grade/assertions.jsonl")
             outcomes = [json.loads(line) for line in raw.splitlines()]
@@ -497,11 +524,25 @@ def transfer_batch(root, status, record):
                    actions=checked["actions"], aligned=checked["aligned"],
                    unmatched=checked["unmatched"], forecast_change=checked["forecast_change"])
     record((62, 75, 76), ["independent"], **details)
+    transfer_sources(sealed, details, record)
+
+
+def transfer_sources(sealed, details, record):
+    # Older audits did not distinguish earlier levels from different games.
+    # In that case leave the cross-game question open.
+    require(("game_queries" in sealed) == ("game_used" in sealed), "incomplete cross-game source census")
+    queries, used = sealed.get("game_queries", 0), sealed.get("game_used", 0)
+    require(type(queries) is type(used) is int and 0 <= used <= queries <= sealed["trials"]
+            and used <= sealed["compared"], "invalid cross-game source census")
     if sealed["trials"]:
-        record((34, 62), ["production"], queries=sealed["trials"], **details)
+        record((62,), ["production"], queries=sealed["trials"], **details)
     if sealed["compared"]:
-        record((34, 62, 63), ["dispatch"], compared=sealed["compared"], exact=sealed["exact"],
+        record((62, 63), ["dispatch"], compared=sealed["compared"], exact=sealed["exact"],
                failed=sealed["failed"], **details)
+    if queries:
+        record((34,), ["production"], queries=queries, **details)
+    if used:
+        record((34,), ["dispatch"], compared=used, **details)
 
 
 def public_batch(root, kind, status, record, destination):
