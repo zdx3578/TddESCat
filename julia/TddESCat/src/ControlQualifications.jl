@@ -295,9 +295,21 @@ function freeze_control_uses(offers,item,before_ref,cutoff,relation_task)
         p=offer.proposal
         primary=offer.participation==:dispatch
         use=freeze_control_use(offer.use,p,item,before_ref,cutoff,relation_task;strict=primary)
-        if isnothing(use) || any(port->isnothing(port.query),use.ports)
-            push!(gaps,(;p.question,offer.use.scope,reason=isnothing(use) ? :successor_unbound : :missing_required_port))
-            primary && error("Dispatch lost a required control binding after arbitration")
+        visible=!isnothing(use)
+        missing=visible && any(port->isnothing(port.query),use.ports)
+        reason=if isnothing(NativeActionCategory.CHANNEL[])
+            isnothing(LIVE_AUTHORITY[]) || error("Live dispatch lost the control preflight owner")
+            if primary && (!visible || missing)
+                :lost_dispatch
+            else
+                !visible ? :successor_unbound : missing ? :missing_required_port : nothing
+            end
+        else
+            control_rule(5,visible,missing,primary)
+        end
+        reason===:lost_dispatch && error("Dispatch lost a required control binding after arbitration")
+        if !isnothing(reason)
+            push!(gaps,(;p.question,offer.use.scope,reason))
             continue
         end
         uses[p.question]=merge(use,(;offer.participation,origin=deepcopy(offer.origin)))
@@ -803,7 +815,66 @@ function spatial_recheck_source(index,use)
     return nothing
 end
 
+# Only the pure rule is shared across proposals. A preview, binding,
+# witness or authorization always belongs to the individual use.
+function control_rule(stage,bits...)
+    length(bits)==(7,6,4,3,3)[stage] || error("Invalid control preflight input")
+    row=ntuple(i->i==1 ? stage : i<=length(bits)+1 ? Int(bits[i-1]) : 0,8)
+    w=NativeActionCategory.CHANNEL[]
+    lock(w.kernel.guard) do
+        process_running(w.kernel.process) || error("Missing native preflight worker")
+        get!(w.ledger.preflight,row) do
+            result=authority_request(20,(row,)).reply
+            reasons=(nothing,:role_unbound,:interpretation_unbound,:scoped_control_refuted,:missing_required_port,
+                :successor_unbound,:scoped_prediction_unavailable,:bind,:preview,:verify,:lost_dispatch)
+            allowed=((0,1,2),(0,3,4,7,8),(0,4,5,9),(0,3,6),(0,4,5,10))
+            length(result)==2 && first(result)==20 && last(result) in allowed[stage] ||
+                error("Unexpected native control preflight response")
+            reasons[last(result)+1]
+        end
+    end
+end
+
+function native_control_preflight(use,p,item,origin,prefix,preview,index)
+    d=use.definition
+    if d.owner==:relation
+        joint=!isnothing(origin) && hasproperty(origin.premise,:joint)
+        read=joint ? get(get(origin,:action_object,(;)),:read,nothing) : nothing
+        present=!isnothing(read) && all(k->hasproperty(read,k),(:before_ref,:action,:scope,:unit,:version))
+        gap=control_rule(1,!isnothing(origin),joint,present,present && read.before_ref==prefix.before_ref,
+            present && read.action==p.action,present && hasproperty(d.target,:binding) && read.scope==d.target.binding,
+            present && get(d.target,:interpretation,nothing)==(;read.unit,read.version))
+        isnothing(gap) || return gap
+    end
+    adopted=!isnothing(index) && !isnothing(use.grant)
+    prior=adopted ? current_scoped_claim(index,control_service_scope(p.question,use.scope)) : nothing
+    status=isnothing(prior) ? nothing : prior.status
+    step=control_rule(2,status===:refuted,status===:conflict,!isempty(d.ports),hasproperty(d.target,:successor),
+        !isnothing(item),any(port->port.kind==:endpoint,d.ports))
+    step in (:bind,:preview) || return step
+    endpoint=step===:preview ? preview(p.action) : nothing
+    bound=freeze_control_use(use,p,item,prefix.before_ref,prefix.cutoff,endpoint;strict=false)
+    visible=!isnothing(bound)
+    check=control_rule(3,visible,visible && any(port->isnothing(port.query),bound.ports),
+        adopted,visible && any(r->r.kind==:effect,bound.ports))
+    check===:verify || return check
+    refs=Set(r.query for r in bound.ports if r.kind==:effect)
+    for f in get(item,:forecasts,()), q in f.claims
+        q.query_ref in refs && !isempty(get(q,:output_reads,())) || continue
+        qualified=scoped_qualified(index,q)
+        claim=qualified ? current_scoped_claim(index,scoped_claim_scope(q,"control",p.question,use.scope)) : nothing
+        state=isnothing(claim) ? nothing : claim.status
+        result=control_rule(4,qualified,state===:refuted,state===:conflict)
+        isnothing(result) || return result
+    end
+    return nothing
+end
+
 function control_preflight(use,p,item,origin,prefix,preview;index=nothing)
+    if !isnothing(NativeActionCategory.CHANNEL[])
+        return native_control_preflight(use,p,item,origin,prefix,preview,index)
+    end
+    isnothing(LIVE_AUTHORITY[]) || error("Live control preflight lost the native owner")
     d=use.definition
     if d.owner==:relation
         isnothing(origin) && return :role_unbound

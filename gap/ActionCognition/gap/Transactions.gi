@@ -1,7 +1,7 @@
 # One state per native session. Values identifying events, payloads and
 # qualifications are lossless positive integers on the wire; 0 is absent.
 # No command can become eligible due to a lost acknowledgement or restart.
-BindGlobal("ACTransactionWidths",[11,14,7,8,11,10,7,4,5,3,2,9,13,9,3,9]);
+BindGlobal("ACTransactionWidths",[11,14,7,8,11,10,7,4,5,3,2,9,13,9,3,9,3,17,6,8]);
 
 ACCommandShape := function(cmd)
     if cmd[1]=6 then return Minimum(cmd{[2,3]})>=0 and Maximum(cmd{[2,3]})<64; fi;
@@ -379,6 +379,106 @@ ACStudyStep := function(rows)
     return [16,5,0,0,0];
 end;
 
+# One row per observation: origin event, same input as the latest
+# receipt, local projected response (0 unreadable). The second output
+# records a genuine disagreement on the same input for the history test.
+ACRepeatQuestion := function(rows)
+    local n,seed,value,prior,same,another,conflict,i,r;
+    n:=Length(rows);
+    if rows[1][1]<>1 or rows[n][2]<>1 or
+       not ForAll(rows,x->x[1] in [0,1] and x[2] in [0,1] and x[3] in [0..n]) then
+        return [0,0,52];
+    fi;
+    if n=1 then return [17,1,0]; fi;
+    seed:=rows[1][3]; value:=rows[n][3];
+    if value=0 then return [17,2,0]; fi;
+    prior:=false; same:=false; another:=false; conflict:=0;
+    for i in [1..n-1] do
+        r:=rows[i];
+        if r[3]=0 then continue; fi;
+        if r[2]=1 then
+            prior:=true;
+            if r[3]<>value then conflict:=1; fi;
+        fi;
+        if r[3]=value then
+            same:=true;
+            if r[1]=0 then another:=true; fi;
+        fi;
+    od;
+    if prior then return [17,0,conflict]; fi;
+    if seed=0 then return [17,2,0]; fi;
+    if value=seed and not another then return [17,3,0]; fi;
+    if same then return [17,0,0]; fi;
+    return [17,4,0];
+end;
+
+# Reject a changed group, command or ordinal before recording followups
+# for any other owner. Modes 1/2 are a sequential repeat and a revisit.
+# Mode 3 checks the pending response study against its lifecycle token.
+ACRepeatAuthorization := function(rows)
+    local r;
+    if Length(rows)<>1 then return [0,0,53]; fi;
+    r:=rows[1];
+    if not r[1] in [1..3] or Minimum(r{[2..4]})<=0 or r[2]<>r[3] or r[3]<>r[4] or
+       Minimum(r{[5..10]})<0 or r[9]<>r[10]+1 or Minimum(r{[11..13]})<=0 or
+       r[11]<>r[12] or r[12]<>r[13] or not ForAll(r{[14..17]},x->x in [0,1]) then
+        return [0,0,54];
+    fi;
+    if r[1]=3 then
+        if Sum(r{[5..8]})<>0 or Sum(r{[14..17]})<>0 then return [0,0,55]; fi;
+        return [18,3];
+    fi;
+    if Minimum(r{[6..8]})=0 or r[6]<>r[7] or r[16]=0 then return [0,0,56]; fi;
+    if r[1]=1 then
+        if r[5]<>r[2] or r[7]<>r[8] or r[17]=0 then return [0,0,57]; fi;
+    elif r[5]<>0 or r[7]=r[8] or r[14]=0 or r[15]=0 or r[17]=0 then
+        return [0,0,58];
+    fi;
+    return [18,r[1]];
+end;
+
+# Reconstruction is audit-only. Unknown outcomes always block. An old
+# reason survives only when it describes this exact receipt chain.
+ACRepeatRecovery := function(rows)
+    local r;
+    if Length(rows)<>1 then return [0,0,59]; fi;
+    r:=rows[1];
+    if not r[2] in [0..2] or not ForAll(r{[1,3,4,5,6]},x->x in [0,1]) then return [0,0,60]; fi;
+    if r[1]=1 then return [19,1]; fi;
+    if r[2]>0 and Sum(r{[3..6]})=4 then return [19,2]; fi;
+    return [19,0];
+end;
+
+# Staged preflight. Stop on the first failed obligation; a projection can
+# require an endpoint preview, a local binding, or a proof read. Failure
+# of a secondary use never vetoes the primary dispatch.
+ACControlPreflight := function(rows)
+    local r;
+    if Length(rows)<>1 then return [0,0,61]; fi;
+    r:=rows[1];
+    if not r[1] in [1..5] or not ForAll(r{[2..8]},x->x in [0,1]) then return [0,0,62]; fi;
+    if Sum(r{[[8,7,5,4,4][r[1]]+1..8]})<>0 then return [0,0,63]; fi;
+    if r[1]=1 then
+        if r[2]=0 then return [20,1]; fi;
+        if r[3]=1 and Minimum(r{[4..8]})=0 then return [20,2]; fi;
+    elif r[1]=2 then
+        if r[2]=1 or r[3]=1 then return [20,3]; fi;
+        if r[4]=0 and r[5]=0 then return [20,0]; fi;
+        if r[6]=0 then return [20,4]; fi;
+        if r[7]=1 then return [20,8]; fi;
+        return [20,7];
+    elif r[1]=3 or r[1]=5 then
+        if r[1]=5 and r[4]=1 and (r[2]=0 or r[3]=1) then return [20,10]; fi;
+        if r[2]=0 then return [20,5]; fi;
+        if r[3]=1 then return [20,4]; fi;
+        if r[1]=3 and r[4]=1 and r[5]=1 then return [20,9]; fi;
+    elif r[1]=4 then
+        if r[2]=0 then return [20,6]; fi;
+        if r[3]=1 or r[4]=1 then return [20,3]; fi;
+    fi;
+    return [20,0];
+end;
+
 ACTransaction := function(state,mode,rows)
     local t,r,k,i,bad,choice,rights,record;
     if IsEmpty(rows) or not mode in [1..Length(ACTransactionWidths)] or
@@ -393,6 +493,10 @@ ACTransaction := function(state,mode,rows)
     if mode=14 then return ACScopedFacts(rows); fi;
     if mode=15 then return ACSeriesProof(rows); fi;
     if mode=16 then return ACStudyStep(rows); fi;
+    if mode=17 then return ACRepeatQuestion(rows); fi;
+    if mode=18 then return ACRepeatAuthorization(rows); fi;
+    if mode=19 then return ACRepeatRecovery(rows); fi;
+    if mode=20 then return ACControlPreflight(rows); fi;
     # Restart is only legal once in a fresh worker. The transport has
     # already validated all raw receipts against the public environment.
     if mode=1 then

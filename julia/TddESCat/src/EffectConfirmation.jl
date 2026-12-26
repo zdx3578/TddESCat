@@ -189,6 +189,8 @@ function series_evidence(series)
     for (i,checks) in pairs(series.local_checks), (id,v) in checks
         push!(rows,(slots[id],i,vote(v)))
     end
+    # Local Dict iteration order must not split equal sparse diagrams.
+    length(rows)>n+2 && sort!(@view rows[n+2:end])
     answer=lock(w.kernel.guard) do
         process_running(w.kernel.process) || error("Missing native comparison worker")
         get!(w.ledger.series_proofs,rows) do
@@ -313,10 +315,19 @@ function next_effect_comparison(memory,obs,groups;context,confirmation,distincti
         # The lifecycle owner alone authorizes another public repeat. This
         # component retains response judgments and proposes later contrasts.
         isnothing(confirmation) && return nothing
-        confirmation.origin == series.reads[2] &&
-            action_key(confirmation.action) == series.action &&
-            confirmation.ordinal == length(series.judgments)+1 ||
-            error("Response comparison does not match its authorized confirmation")
+        if native_confirmation_active()
+            seed=authority_id(series.reads[2])
+            expected=authority_id(response_digest(concrete_action(series.action)))
+            row=(3,seed,authority_id(confirmation.origin),authority_id(get(confirmation,:group,confirmation.origin)),
+                0,0,0,0,confirmation.ordinal,length(series.judgments),expected,
+                authority_id(response_digest(confirmation.action)),expected,0,0,0,0)
+            authority_request(18,(row,)).reply==[18,3] || error("Invalid native response authorization")
+        else
+            confirmation.origin==get(confirmation,:group,confirmation.origin)==series.reads[2] &&
+                confirmation.action==concrete_action(series.action) &&
+                confirmation.ordinal==length(series.judgments)+1 ||
+                error("Response comparison does not match its authorized confirmation")
+        end
         return comparison_proposal(series,:repeat,series.action)
     end
     isnothing(confirmation) || return nothing

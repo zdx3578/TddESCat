@@ -11,6 +11,7 @@ from scripts.v21_public25 import inspect_case
 from scripts.v22_operational import require
 from scripts.v22_receipts import inspect
 from tddesc_tools.public_run import absolute_compute_settings, compute_paths
+from tests.bench.v22_transfer_evidence import terminal
 from tests.bench.v22_transfer_receipts import audit_target
 
 
@@ -82,6 +83,7 @@ def run_target(job, bundle):
         require(census["state"] == audit["terminal"] and census["actions"] == standard["actions"]
                 and census["peak"] == standard["peak"] and census["template"] == job["seal"]["agent"],
                 "different official outcome in selected attempt")
+        terminal(public, status["original"], census, game, job["seal"]["budget"])
         save(report/"census.json", census)
         status.update(arm=arm, census=file_digest(report/"census.json"), receipts=standard,
                       review=file_digest(report/"transfer.json"),

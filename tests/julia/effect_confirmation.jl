@@ -5,7 +5,7 @@ module ConfirmationCore
 using SHA
 import JSON
 import TddESCat: confirmation_response, frame_key, receipt_query_boundary, query_window, append_command_history!,
-    origin_price_history
+    origin_price_history, NativeActionCategory, LIVE_AUTHORITY, authority_request, authority_id, response_digest
 include(joinpath(@__DIR__, "../../julia/TddESCat/src/RunStore.jl"))
 include(joinpath(@__DIR__, "../../julia/TddESCat/src/ActionConfirmation.jl"))
 

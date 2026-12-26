@@ -157,6 +157,10 @@ SPECIALIST = {
 
 # Static links remain source locators. They convey no runtime evidence.
 BRIDGES = (
+    ((3, 24, 27, 29), "Transactions", "ACRepeatQuestion", "ActionConfirmation", "authority_request(17,"),
+    ((4, 24, 27, 29, 42), "Transactions", "ACRepeatAuthorization", "ActionConfirmation", "authority_request(18,"),
+    ((3, 6, 24, 29), "Transactions", "ACRepeatRecovery", "ActionConfirmation", "authority_request(19,"),
+    ((4, 29, 31, 42, 69), "Transactions", "ACControlPreflight", "ControlQualifications", "authority_request(20,"),
     ((15, 32, 66), "Decision", "ACProjectionReview", "RoleProposals", 'input,"projection_review"'),
     ((3, 4, 24, 27, 29, 42), "Transactions", "ACSeriesProof", "EffectConfirmation", "authority_request(15,"),
     ((3, 4, 24, 27, 29, 42), "Transactions", "ACStudyStep", "EffectConfirmation", "authority_request(16,"),
@@ -262,7 +266,7 @@ def add_evidence(report, evidence, tasks, facets, **details):
     entry = dict(source=evidence, facets=list(facets), **details)
     report["evidence"].append(entry)
     index = len(report["evidence"]) - 1
-    current = report["stages"][evidence]["build"] == report["build"]
+    current = details.get("public", {}).get("build", report["stages"][evidence]["build"]) == report["build"]
     for task in tasks:
         row = report["items"][task-1]
         row["evidence"].append(index)
@@ -423,6 +427,47 @@ def supplemental(root, kind, summary, record):
         raise ValueError("no evidence reader for "+kind)
 
 
+def fork_batch(root, status, record):
+    import sys
+    sys.path[:0] = [str(ROOT), str(ROOT/"scripts"), str(ROOT/"python/src")]
+    from tests.bench.v22_fork_review import review
+
+    def verified(directory, name):
+        return json.loads(evidence_file(directory, name)[1])
+
+    manifest = verified(root, "manifest.json")
+    source = Path(status["summary"]["source"]).resolve(strict=True)
+    evidence, short = stage(source)
+    archive = verified(source, "manifest.json")
+    launch = archive["launch"]
+    final = verified(source, "captures/collection-end.json")
+    rows = final["rows"]
+    batch = verified(source, "checks/batch/summary.json")
+    require(evidence["stage"] == "public50" and launch["budget"] == 50 and
+            launch["commit"] == evidence["build"] == status["summary"]["public_commit"] and
+            short["summary"]["games"] == len(rows) == 25 and archive["games"] == manifest["games"] == launch["games"]
+            and batch["complete"] is True and batch["launch_identity"] == launch == final["ending"] ==
+            verified(source, "captures/collection-start.json") and rows == verified(source, "checks/collection.json")
+            and short["ended_ns"] < status["started_ns"], "unbound intervention source")
+    server = {"config": "config/bench_server.toml", "code": "python/src/tddesc_env/serve.py"}
+    code = snapshot(manifest["verifier"]["commit"], server.values())
+    expected = {key: sha256(code[path]).hexdigest() for key, path in server.items()}
+    sdk = {"arc-agi": launch["official"]["toolkit"], "arcengine": launch["official"]["engine"]}
+    for game in launch["games"]:
+        start = verified(root, game+"/start.json")
+        require(start["servers"] == expected and start["sdk"] == sdk, "different intervention environment")
+    actual = review(root, status, source, launch, rows, manifest["config"]["stages"])
+    details = dict(public=evidence, schedule=actual["schedule"], pairs=actual["arms"]//2,
+                   comparable=actual["all"]["comparable"], verified=actual["verified_prefix"],
+                   different=actual["divergent_prefix"], selected_reproduced=actual["selected_reproduced"],
+                   changed=actual["changed"], connected=actual["connected"], reissued=actual["reissued"])
+    record((75, 76), ["independent"], **details)
+    if actual["exercised"]:
+        record((25, 26, 27, 78), ["intervention"], **details)
+    if actual["connected"]:
+        record((18, 32), ["intervention"], **details)
+
+
 def public_batch(root, kind, status, record, destination):
     """Inspect every original action again, with the active verifier suite."""
     import sys
@@ -579,6 +624,8 @@ def verify(build, roots, document, destination):
             regression(root, status, record)
         elif kind in ("readers", "derived", "refine"):
             interventions(root, kind, status["summary"], record)
+        elif kind == "intervention":
+            fork_batch(root, status, record)
         elif kind in ("public50", "public300"):
             public_batch(root, kind, status, record, destination/f"public-{index}")
         else:
@@ -586,7 +633,8 @@ def verify(build, roots, document, destination):
     for row in items:
         row["unknown"] = [facet for facet, count in row["observed"].items() if not count]
         row["previous"] = [key for key in row["evidence"]
-                           if report["stages"][report["evidence"][key]["source"]]["build"] != commit]
+                           if report["evidence"][key].get("public", {}).get(
+                               "build", report["stages"][report["evidence"][key]["source"]]["build"]) != commit]
     report["summary"] = dict(owners=OWNERS, locators=Counter(row["locator"]["state"] for row in items),
                              bridges=sum(bool(row["bridges"]) for row in items),
                              observed={k: sum(bool(r["observed"][k]) for r in items) for k in FACETS},
