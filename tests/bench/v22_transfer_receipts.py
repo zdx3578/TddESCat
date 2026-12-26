@@ -20,7 +20,7 @@ def signed(public, relative):
     return json.loads(data), sha256(data).hexdigest()
 
 
-def dispatch(public, session, game, prior, prev, event, frame):
+def dispatch(public, session, game, prior, prev, event, frame, *, target=True):
     cmd = command_of(event["action"])
     slot = event["command_ref"]
     filename = slot+".json"
@@ -53,10 +53,16 @@ def dispatch(public, session, game, prior, prev, event, frame):
         require(x == y == -1, "unexpected parameters")
     ticket = decision.get("adjacent_effect")
     if ticket:
-        verify_contract(session, ticket)
+        if target:
+            verify_contract(session, ticket)
     else:
         require(action == 7 or decision.get("isolated_probe") is not None, "missing transfer decision")
     return decision
+
+
+def observed(before, outcome):
+    ys, xs = np.nonzero(before != outcome)
+    return {(int(x), int(y), int(before[y, x]), int(outcome[y, x])) for x, y in zip(xs, ys, strict=True)}
 
 
 def score(issued, before, outcome, valid, settled):
@@ -78,8 +84,7 @@ def score(issued, before, outcome, valid, settled):
     if valid:
         hits = []
         new = set(map(tuple, issued["extra"]))
-        ys, xs = np.nonzero(before != outcome)
-        truth = {(int(x), int(y), int(before[y, x]), int(outcome[y, x])) for x, y in zip(xs, ys, strict=True)}
+        truth = observed(before, outcome)
         counts.update(added=len(new), correct=len(truth & new), wrong=len(new-truth),
                       empty_false=int(bool(new) and not truth))
         for item in issued["items"]:
@@ -166,6 +171,12 @@ def audit_target(public, game, packet_path, checksum):
                       level=response["levels_completed"], valid=valid, groups=[])
         if cmd[0]:
             total.update(actions=1, continuous=int(valid), isolated=int(frozen is None))
+            detail.update(decision=event["dispatch"]["decision_sha256"],
+                          response=event["response_blob"], predecessor=event["before_ref"])
+            if valid and ticket:
+                edits = {tuple(e[1:]) for e in ticket["forecast"]["edits"] if not e[0]}
+                truth = observed(image, after)
+                detail.update(predicted=sorted(edits), correct=sorted(edits & truth), changed=len(truth))
             check, paid = signed(public, Path("checks")/(event["command_ref"]+".json"))
             checked_payment_seal(public, session, decision, event, event["dispatch"]["decision_sha256"], paid)
             if frozen:
@@ -173,8 +184,10 @@ def audit_target(public, game, packet_path, checksum):
                 total.update(counts)
                 for k in sides:
                     by_domain[k].update(sides[k])
-                detail.update(counts=counts, providers=sides, groups=groups,
-                              decision=event["dispatch"]["decision_sha256"])
+                detail.update(counts=counts, providers=sides, groups=groups, reasons=frozen["reasons"],
+                              keys=[dict(game=t["game"]["status"], level=t["level"]["status"],
+                                         witness=t["witness"], local=t["game"]["blockers"] + t["level"]["blockers"])
+                                    for t in frozen["trials"]])
         else:
             total.update(resets=1)
         if valid:
