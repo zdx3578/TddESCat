@@ -20,6 +20,7 @@ from scripts.v21_capture_identity import (
     original_case, require_original,
 )
 from scripts.v21_public25 import batch
+from tddesc_tools.isolation import action_category_environment
 from tddesc_tools.resource_watch import watch_resources
 
 BUDGET = budget()
@@ -161,6 +162,10 @@ if __name__ == "__main__":
     parser.add_argument("--jobs", type=int, default=1)
     parser.add_argument("--common-actions", action="store_true",
                         help="Use the shared longer budget including room for isolated actions")
+    parser.add_argument("--native-cap", action="store_true",
+                        help="Require TDDE_ACTION_CAP_GAP and TDDE_ACTION_CAP_ROOTS for every solver")
     args = parser.parse_args()
+    if args.native_cap and not action_category_environment():
+        parser.error("native CAP requires TDDE_ACTION_CAP_GAP and TDDE_ACTION_CAP_ROOTS")
     selected = COMMON_PROFILE if args.common_actions else PROFILE
     raise SystemExit(0 if collect(args.directory, args.report, args.bundle, args.jobs, profile=selected) else 1)

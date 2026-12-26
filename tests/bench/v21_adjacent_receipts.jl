@@ -7,7 +7,7 @@ This mode verifies the actual public action and emits its forecast before settle
 It does not evaluate proposal choice.
 =#
 using TddESCat
-import TddESCat: AdjacentEffects, PublicObservation, PublicTrial, OnlineKnowledge, matrix_frame,
+import TddESCat: NativeActionCategory, AdjacentEffects, PublicObservation, PublicTrial, OnlineKnowledge, matrix_frame,
     receipt_pattern, observed_effects, motion_example, receipt_query_boundary, refresh_adjacent!,
     adjacent_commitment, adjacent_settlement, pack_cognition, unpack_cognition, parse_json, JSON
 
@@ -99,7 +99,7 @@ end
 
 function check_file(path;issued_only=false)
     game=first(split(basename(path),"."))
-    memory=AdjacentEffects.Memory()
+    memory=AdjacentEffects.Memory(;solve=NativeActionCategory.solve)
     knowledge=OnlineKnowledge()
     prior=ticket=last_score=nothing
     level=nothing
@@ -140,7 +140,7 @@ function check_file(path;issued_only=false)
                 if rebuilt==0 || (active && !restored_active)
                     recovered=unpack_cognition(parse_json(JSON.json(pack_cognition(ticket))))
                     JSON.json(recovered)==JSON.json(ticket) || error("checkpoint mismatch")
-                    fresh=AdjacentEffects.Memory()
+                    fresh=AdjacentEffects.Memory(;solve=NativeActionCategory.solve)
                     replay=prefix_ticket(fresh,knowledge,prior,commands,command)
                     JSON.json(replay)==JSON.json(recovered) || error("rebuilt prefix differs")
                     ticket=recovered
@@ -150,7 +150,7 @@ function check_file(path;issued_only=false)
                 end
                 if issued_only
                     image=last(prior.observation.frames)
-                    wire=(;version=ticket.version,reads=ticket.reads,forecast=ticket.forecast,generation=ticket.generation)
+                    wire=(;version=ticket.version,reads=ticket.reads,forecast=ticket.forecast,generation=ticket.generation,category=ticket.category)
                     println(JSON.json((;game,number,command,shape=size(image),screen=bytes2hex(vec(image)),ticket=wire)))
                     flush(stdout)
                 end
@@ -255,9 +255,11 @@ function check_directory(directory)
         isolated=sum(row.isolated for row in rows),proposed_different=sum(row.proposed_different for row in rows),
         totals)))
 end
-if !isempty(ARGS) && first(ARGS)=="--issued-only"
-    length(ARGS)>1 || error("missing public receipts")
-    foreach(path->check_file(path;issued_only=true),ARGS[2:end])
-else
-    check_directory(only(ARGS))
+NativeActionCategory.with_backend(NativeActionCategory.contract()) do
+    if !isempty(ARGS) && first(ARGS)=="--issued-only"
+        length(ARGS)>1 || error("missing public receipts")
+        foreach(path->check_file(path;issued_only=true),ARGS[2:end])
+    else
+        check_directory(only(ARGS))
+    end
 end

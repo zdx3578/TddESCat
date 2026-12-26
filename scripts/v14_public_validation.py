@@ -14112,6 +14112,9 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
             from scripts.v21_queries import check_protocol
             check_protocol(closure_session, decision, raw_dispatch)
             receipt_dimensions.verify(closure_session, decision, check, event, prior, response)
+            from scripts.v21_action_category import verify_ticket
+            verify_ticket(decision.get("adjacent_effect"), closure_session,
+                          isolated=action["id"] == 7 or decision.get("isolated_probe") is not None)
             action_effect_tasks.verify(closure_session, decision, check, event, previous, response)
             effect_invention.verify(closure_session, decision, check, event, previous, response,
                                     confirmed_groups=control_groups)

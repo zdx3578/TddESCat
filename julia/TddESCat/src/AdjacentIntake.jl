@@ -1,7 +1,7 @@
 # Public trial history is the durable log. The local index is a derived view,
 # never checkpointed or shared across runs. A restart rebuilds it from the exact
 # predecessor chain, before any action/color/component training projection.
-const COMMON_ACTION_VERSION=44
+const COMMON_ACTION_VERSION=45
 
 function adjacent_trial_continuous(trial)
     sample=trial.sample
@@ -29,6 +29,7 @@ end
 # Retain independent trials in that domain across a discontinuity. Reconstruct
 # temporal edges only when the next public predecessor is an exact match.
 function refresh_adjacent!(memory,knowledge,before)
+    NativeActionCategory.begin_dispatch!()
     invalid=knowledge.dependencies.invalid
     rows=memory.generated.sweeps.history
     trials=knowledge.trials
@@ -51,6 +52,9 @@ function refresh_adjacent!(memory,knowledge,before)
         saved=0
     end
     for i in saved+1:length(eligible)
+        # A restart may replay many already settled events. Keep only
+        # the last linked observation in this dispatch's certificate.
+        i>saved+1 && NativeActionCategory.begin_dispatch!()
         trial=eligible[i]
         sample=trial.sample
         if !isnothing(memory.previous) && memory.previous.event!=sample.before_id
@@ -64,6 +68,7 @@ function refresh_adjacent!(memory,knowledge,before)
         AdjacentEffects.observe!(memory,change,sample.before;menu=trial.effects.pattern.public_before.available_actions)
     end
     if !isnothing(memory.previous) && memory.previous.event!=before
+        NativeActionCategory.begin_dispatch!()
         AdjacentEffects.boundary!(memory;retain_level=true)
     end
     memory
@@ -86,7 +91,8 @@ function adjacent_commitment(memory,entry,action,proposal,source;control=nothing
     # command on its own prefix; never score the unissued action.
     frame=last(entry.observation.frames)
     common=AdjacentEffects.common_forecast(memory.history,frame,command,entry.observation.available_actions)
-    generated=AdjacentEffects.generated_forecast(memory.generated,memory,frame,command,common)
+    generated=AdjacentEffects.generated_forecast(memory.generated,memory,frame,command,common;
+        equalize=NativeActionCategory.equalize)
     forecast=generated.prediction
     combination=generated.trace.combination
     route=proposal.route
@@ -98,7 +104,8 @@ function adjacent_commitment(memory,entry,action,proposal,source;control=nothing
         isnothing(common.rule.condition) || union!(reads,common.rule.condition.rejected)
     end
     (;version=COMMON_ACTION_VERSION,before=entry.event["event_id"],forecast,route,adopted,
-        common,combination,control,generation=generated.trace,history=memory.history.last,derived_from=memory.last_report,reads=sort!(reads))
+        common,combination,control,generation=generated.trace,category=NativeActionCategory.certificate(),
+        history=memory.history.last,derived_from=memory.last_report,reads=sort!(reads))
 end
 
 function adjacent_settlement(frozen,entry,resulting,pattern,boundary)

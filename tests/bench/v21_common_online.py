@@ -983,7 +983,8 @@ def audit(public, *, partial=False, on_receipt=None):
     peak = 0
     session = json.loads((public/"learning/session.json").read_bytes())
     version = session.get("common_action_version")
-    require(version in range(2, 45), "not a common control run")
+    require(version in range(2, 46), "not a common control run")
+    category_versions = None
     for path in ordered_event_paths(public):
         event = json.loads(path.read_bytes())
         key = event["event_id"]
@@ -1044,6 +1045,13 @@ def audit(public, *, partial=False, on_receipt=None):
             continue
         settled = check["adjacent_effect"]
         require(ticket["version"] == version, "mixed dispatch protocol")
+        from scripts.v21_action_category import verify_ticket
+        totals.update(verify_ticket(ticket, session))
+        if ticket.get("category") is not None:
+            seen_versions = ticket["category"]["versions"]
+            if category_versions is None:
+                category_versions = seen_versions
+            require(category_versions == seen_versions, "changed native package versions")
         require(ticket["before"] == event["before_ref"] and set(ticket["reads"]) <= seen, "future dependency")
         verify_selection(decision, event)
         before = image(prior["frame"][-1])
