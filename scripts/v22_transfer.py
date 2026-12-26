@@ -11,6 +11,7 @@ from scripts.v22_receipts import aggregate
 from scripts.v22_transfer_seal import extract, public_stream
 from scripts.v22_transfer_target import prepare_target, run_target, check_case
 from tests.bench.v22_transfer_audit import digest, family, require, verify_frozen
+from tests.bench.v22_transfer_evidence import collection, recorded_case, terminal
 from tests.bench.v22_transfer_receipts import audit_target
 
 ARMS = ("cold", "sealed")
@@ -43,46 +44,31 @@ def upstream(context, requested, manifest):
             and status["manifest"] == file_digest(folder/"manifest.json")
             and status["started_ns"] < status["ended_ns"] < read(output/"status.json")["started_ns"],
             "unsealed or retrospective public300")
-    keys = ("source_tree", "source_sha256", "profile", "games", "suite", "agent", "config", "backend")
-    seal = source["launch"]
-    require(all(source[k] == manifest[k] for k in keys)
-            and seal["commit"] == source["verifier"]["commit"] == manifest["verifier"]["commit"]
-            and source["verifier"]["dirty"] is False
-            and seal["native_action_category"] == source["backend"]
-            and seal["launch_build"]["source_sha256"] == source["source_sha256"]
-            and seal["official"] == manifest["launch"]["official"], "different source build")
-    start = read(folder/"captures/collection-start.json")
-    final = read(folder/"captures/collection-end.json")
-    batch = read(folder/"checks/batch/summary.json")
-    collection = read(folder/"checks/collection.json")
-    verification = read(folder/"checks/receipts.json")
-    require(seal == start == final["ending"] == batch["launch_identity"] and batch["complete"] is True
-            and seal["budget"] == context.config["stages"]["public300"] == 300
-            and seal["games"] == context.games == [r["game"] for r in collection]
-            and len(collection) == 25 and collection == final["rows"]
-            and all(seal[k] == source[k] for k in ("profile", "games", "suite", "agent"))
-            and verification["planned"] == status["summary"]["planned_actions"] == len(collection)*seal["budget"]
-            and verification["unverified"] == []
-            and verification["verified"]["actions"] == batch["actions"] == status["summary"]["selected"]
-            and batch["charged_actions"] == status["summary"]["actual"], "broken long collection identity")
-    return folder, seal, collection
+    rows = collection(folder, source, status, manifest)
+    require(source["games"] == context.games and source["config"] == context.config,
+            "different registered transfer cohort")
+    return folder, source["launch"], rows
 
 
 def check_source(work):
-    folder, seal, row = work
+    folder, seal, row, protocol = work
     game = row["game"]
+    status = read(folder/"status.json")
     require(read(folder/"checks"/game/"status.json") == row, "changed public300 result")
-    public, ledger = select(folder, seal, row)
+    path, _ = recorded_case(folder, seal, row, after=status["started_ns"], before=status["ended_ns"])
+    # select() checks a live absolute path. Rebase a private view only after
+    # verifying the unchanged historical command paths and original records.
+    public, ledger = select(folder, seal, dict(row, public=str(path)))
     census = read(folder/"checks/batch"/(game+".json"))
     original = row["original"]
     attempts = original["attempts"]
-    paid = sum(r["charged_actions"] for r in attempts)
-    require(row["commit"] == seal["commit"] and row["receipts"]["actions"] == attempts[-1]["charged_actions"]
-            and row["receipts"]["last_prefix"] == ledger.prefix
-            and census["game"] == game and census["actions"] == row["receipts"]["actions"]
-            and (paid == seal["budget"] or (census["win"] and census["scorecard_sha256"]
-                 and census["state"] == "WIN" and census["levels"] == census["target_levels"])),
-            "changed original payment or unsupported truncation")
+    paid = terminal(public, original, census, game, seal["budget"])
+    receipt = row["receipts"]
+    require(public == path and receipt == read(folder/"checks"/game/"receipts/summary.json")
+            and receipt["protocol"] == protocol and receipt["partial"] is False
+            and receipt["last_prefix"] == ledger.prefix and receipt["game"] == game
+            and census["actions"] == receipt["actions"] and census["template"] == seal["agent"],
+            "changed original payment or partial audit")
     return dict(game=game, public=str(public), selected=original["selected"], paid=paid,
                 actions=row["receipts"]["actions"], attempts=attempts, original=digest(original),
                 prefix=ledger.prefix, commitments=row["receipts"]["commitments"])
@@ -150,7 +136,7 @@ def launch_pair(work):
         launched = read(check/"diagnostic.command.json")
         require(ended < launched["start_ns"] < launched["end_ns"] and launched["returncode"] == 0,
                 "target started early or out of order")
-        ended = launched["end_ns"]
+        _, ended = recorded_case(job["cases"].parent, job["seal"], status, arm=arm, after=ended)
         results.append(dict(game=game, arm=arm, status=file_digest(check/"target.json"),
                             review=status["review"], census=status["census"],
                             command=file_digest(check/"diagnostic.command.json")))
@@ -176,9 +162,7 @@ def recheck(job, pin):
             and census["actions"] == audit["counts"]["actions"] == status["receipts"]["actions"],
             "changed receipt summary")
     attempts = status["original"]["attempts"]
-    paid = sum(a["charged_actions"] for a in attempts)
-    require(paid == job["seal"]["budget"] or (census["win"] and census["scorecard_sha256"]
-            and census["state"] == "WIN" and census["levels"] == census["target_levels"]), "shortened target")
+    paid = terminal(public, status["original"], census, game, job["seal"]["budget"])
     # Raw command receipts may include a discarded transport attempt.
     audit["charges"] = dict(charged_actions=paid, earlier_actions=paid-audit["counts"]["actions"],
                             resets=sum(a["resets"] for a in attempts), attempts=len(attempts))
@@ -310,7 +294,7 @@ def execute(context, requested):
     save(out/"enrollment.json", dict(source=upstream_pin, schedule=order, horizon=launch["budget"]))
 
     with collectors(context.jobs) as pool:
-        receipts = list(pool.map(check_source, [(folder, source, r) for r in rows], chunksize=1))
+        receipts = list(pool.map(check_source, [(folder, source, r, context.config["solver_protocol"]) for r in rows], chunksize=1))
     save(out/"upstream.json", receipts)
     verified = dict(upstream_pin, receipts=file_digest(out/"upstream.json"))
     paths = {r["game"]: Path(r["public"]) for r in receipts}

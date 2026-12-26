@@ -459,6 +459,29 @@ def fork_batch(root, status, record):
         record((18, 32), ["intervention"], **details)
 
 
+def transfer_batch(root, status, record):
+    import sys
+    sys.path[:0] = [str(ROOT), str(ROOT/"scripts"), str(ROOT/"python/src")]
+    from tests.bench.v22_transfer_review import check
+
+    original = Path(status["summary"]["source"]).resolve(strict=True)
+    source, original_status = stage(original)
+    require(source["stage"] == "public300" and original_status["ended_ns"] < status["started_ns"],
+            "transfer requires a completed earlier long collection")
+    checked = check(root, original)
+    require(checked["commit"] == source["build"] and checked["games"] == 25, "different paired solver")
+    sealed = checked["counts"]["sealed"]
+    details = dict(source_manifest=source["manifest"], receipts=status["summary"]["digest"],
+                   actions=checked["actions"], aligned=checked["aligned"],
+                   unmatched=checked["unmatched"], forecast_change=checked["forecast_change"])
+    record((62, 75, 76), ["independent"], **details)
+    if sealed["trials"]:
+        record((34, 62), ["production"], queries=sealed["trials"], **details)
+    if sealed["compared"]:
+        record((34, 62, 63), ["dispatch"], compared=sealed["compared"], exact=sealed["exact"],
+               failed=sealed["failed"], **details)
+
+
 def public_batch(root, kind, status, record, destination):
     """Inspect every original action again, with the active verifier suite."""
     import sys
@@ -615,6 +638,8 @@ def verify(build, roots, document, destination):
             regression(root, status, record)
         elif kind in ("readers", "derived", "refine"):
             interventions(root, kind, status["summary"], record)
+        elif kind == "transfer":
+            transfer_batch(root, status, record)
         elif kind == "intervention":
             fork_batch(root, status, record)
         elif kind in ("public50", "public300"):

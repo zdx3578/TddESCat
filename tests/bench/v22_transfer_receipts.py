@@ -109,13 +109,13 @@ def score(issued, before, outcome, valid, settled):
     return counts, sides, details
 
 
-def audit_target(public, game, packet_path, checksum):
+def audit_target(public, game, packet_path, checksum, *, recorded_packet=None):
     raw = packet_path.read_bytes()
     source = json.loads(raw)
     require(sha256(raw).hexdigest() == checksum and source["target"] == family(game)
             and all(s["family"] != family(game) for s in source["sources"]), "leaked or changed target packet")
     config = tomllib.loads(read_public_file(public, "agent.toml")[0].decode())
-    require(config["execution"]["v22_transfer_file"] == str(packet_path)
+    require(config["execution"]["v22_transfer_file"] == str(recorded_packet or packet_path)
             and config["execution"]["v22_transfer_sha256"] == checksum
             and "prior_evidence" not in config["learning"], "wrong transfer configuration")
     session = signed(public, "learning/session.json")[0]

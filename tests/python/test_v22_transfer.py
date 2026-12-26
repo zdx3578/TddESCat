@@ -1,5 +1,7 @@
 """The transfer comparison stops at the first divergent visible prefix."""
 from copy import deepcopy
+from hashlib import sha256
+import json
 from pathlib import Path
 import sys
 import tempfile
@@ -8,19 +10,28 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT/"python/src"), str(ROOT/"scripts"), str(ROOT)]
-from scripts.v21_collect import save
+from scripts.v21_collect import arguments, save
 from scripts.v21_capture_identity import file_digest, attempt_ledger
 from scripts.v22_transfer import compare, schedule, summarize, upstream, verify_plan, ARMS
 from scripts.v22_transfer_target import prepare_target
-from tests.bench.v22_transfer_review import paid_attempts, pair_boundary
+from tests.bench.v22_transfer_review import check_pairing, paid_attempts, pair_boundary
+from tests.bench.v22_transfer_evidence import build_identity, recorded_case, terminal
 
 
 def manifest(games, stage="transfer"):
-    settings = dict(stages=dict(public300=300, transfer=50, bootstrap_seed=220526))
-    seal = dict(commit="a", profile="p", suite="s", games=games, agent="g", official="o", native_action_category="n",
-                launch_build=dict(source_sha256="h"), budget=settings["stages"][stage])
-    return dict(stage=stage, source_sha256="h", source_tree="t", suite="s", agent="g", config=settings, backend="n",
-                verifier=dict(commit="a", dirty=False), profile="p", games=games, launch=seal)
+    settings = dict(stages=dict(public300=300, transfer=50, bootstrap_seed=220526), solver_protocol=56,
+                    versions=dict(gap="gap", cap="cap", finsets_for_cap="fin"))
+    verifier = dict(commit="a", dirty=False, scripts="digest")
+    backend = dict(versions=["gap", "cap", "fin"])
+    tools = dict(python="python", julia="julia", rustc="rustc", cargo="cargo")
+    build = dict(source_sha256="h", runtime_config=dict(path="/runtime/config", sha256="runtime"),
+                 toolchains=dict(tools, compute_python="compute"), locks={"Cargo.lock": "cargo"}, worker="worker")
+    seal = dict(commit="a", profile="p", suite="s", games=games, agent="g", official=dict(games=dict.fromkeys(games)),
+                scope="bounded_diagnostics", launch_build=build, budget=settings["stages"][stage], verifier=verifier,
+                budget_source="config/v22_public25.toml#stages."+stage, native_action_category=backend,
+                bundle="/official", build_root="/repo")
+    return dict(stage=stage, source_sha256="h", source_tree="t", suite="s", agent="g", config=settings, backend=backend,
+                verifier=verifier, profile="p", games=games, launch=seal, runtime="runtime", tools=tools, build_root="/repo")
 
 
 def sample(arm, game, first):
@@ -46,6 +57,13 @@ class Pairing(unittest.TestCase):
                     target["rows"] = target["rows"][:2]
                     target["counts"]["actions"] = 1
                 result = compare(cold, target)
+                rows = {"cold": cold["rows"], "sealed": target["rows"]}
+                self.assertEqual(result, check_pairing("f", rows, result))
+                for key, value in (("first_difference", {"kind": "command", "index": 228}),
+                                   ("forecast_change", {"added_correct": 9}), ("usage", ["forged"]),
+                                   ("unmatched", {"sealed": 1}), ("same_prefix", {}), ("aligned", {})):
+                    with self.assertRaises(ValueError):
+                        check_pairing("f", rows, dict(result, **{key: value}))
                 reason, shared = pair_boundary(cold["rows"], target["rows"])
                 self.assertEqual(shared, result["aligned"])
                 self.assertEqual(reason, (result["first_difference"] or {}).get("kind"))
@@ -133,16 +151,21 @@ class Pairing(unittest.TestCase):
             self.addCleanup((target/"status.json").unlink)
             ctx = SimpleNamespace(games=games, config=context["config"], output=target)
             save(target/"status.json", dict(started_ns=4))
-            rows = [dict(game=g) for g in games]
+            rows = [dict(game=g, capture="/old/captures/"+g, receipts=dict(actions=300),
+                         original=dict(origin=dict(earlier_charges=0)), stages={}) for g in games]
             save(root/"manifest.json", upstream_data)
             save(root/"captures/collection-start.json", launch)
             save(root/"captures/collection-end.json", dict(ending=launch, rows=rows))
             save(root/"checks/batch/summary.json",
-                 dict(launch_identity=launch, complete=True, actions=7500, charged_actions=7500))
+                 dict(launch_identity=launch, complete=True, actions=7500, charged_actions=7500, budget=300,
+                      collection_sealed=True, collection_rows={r["game"]: r for r in rows},
+                      original_publications={r["game"]: dict(original=r["original"], stages=r["stages"]) for r in rows},
+                      verification=launch["verifier"], commit="a", template="g", verified=25, required=25, missing=[],
+                      unsealed=[], errors={}, earlier_charges=0, games={g: dict(win=False) for g in games}, wins=0))
             save(root/"checks/collection.json", rows)
             save(root/"checks/receipts.json", dict(planned=7500, unverified=[], verified=dict(actions=7500)))
             status = dict(complete=True, stage="public300", schema=22, started_ns=2, ended_ns=3,
-                          summary=dict(planned_actions=7500, selected=7500, actual=7500),
+                          summary=dict(planned_actions=7500, selected=7500, actual=7500, games=25, wins=0, full_horizon=True),
                           manifest=file_digest(root/"manifest.json"))
             save(root/"status.json", status)
             self.assertEqual(upstream(ctx, root, context)[1], launch)
@@ -262,6 +285,162 @@ class Pairing(unittest.TestCase):
             (public/"learning/paid-checks/c1.json").unlink()
             with self.assertRaises(FileNotFoundError):
                 ledger(public, frozen)
+
+
+class Evidence(unittest.TestCase):
+    def test_build_relocation_and_version_changes(self):
+        games = [f"f{i}-revision" for i in range(25)]
+        source = manifest(games, "public300")
+        target = json.loads(json.dumps(manifest(games)))
+        target.update(machine="another host", uid=42, build_root="/new")
+        target["launch"].update(build_root="/new", bundle="/new/offline")
+        target["launch"]["launch_build"]["runtime_config"]["path"] = "/new/local"
+        key = build_identity(source, "public300")
+        self.assertEqual(key, build_identity(target, "transfer"))
+        for field, value in (("tools.julia", "future"), ("launch.launch_build.worker", "other"),
+                             ("launch.launch_build.toolchains.compute_python", "new"),
+                             ("launch.launch_build.runtime_config.sha256", "different"),
+                             ("launch.launch_build.locks.Cargo.lock", "changed"),
+                             ("launch.official.toolkit", "new"), ("launch.budget", 50.0),
+                             ("launch.budget_source", "unsafe"), ("backend.versions", ["a", "b", "c"]),
+                             ("verifier.scripts", "new"), ("source_tree", "other"),
+                             ("launch.launch_build.toolchains.python", "new")):
+            with self.subTest(field=field):
+                changed = deepcopy(target)
+                obj = changed
+                parts = field.split(".", 3)
+                for k in parts[:-1]:
+                    obj = obj[k]
+                obj[parts[-1]] = value
+                try:
+                    conflicting = build_identity(changed, "transfer")
+                except ValueError:
+                    continue
+                self.assertNotEqual(conflicting, key)
+
+    def test_command_anchors(self):
+        game = "g-r"
+        stored = Path("/former/target/sealed")
+        capture = stored/"captures"/game
+        public = capture/game/"transport-retry/public"
+        profile = stored/"profiles"/game/"v21_common_public25.toml"
+        stages = ("diagnostic", "verify-diagnostic", "windows", "action-categories")
+        source = dict(environment="official_offline_http", game_id=game, catalog_sha256="cat",
+                      game_source_sha256="src", metadata_sha256="meta", toolkit="kit", engine="engine")
+        official = dict(games={game: dict(source_sha256="src", metadata_sha256="meta")},
+                        catalog_sha256="cat", toolkit="kit", engine="engine")
+        build = dict(source_sha256="sha")
+        seal = dict(budget=50, commit="c", agent="a", official=official, native_action_category="gap",
+                    transfer=dict(arm="sealed"), bundle="/bundle", launch_build=build)
+        origin = dict(status="verified_bounded_launch", commit="c", agent_template="a", official=source,
+                      source_sha256="sha", replay_verified=True, attempt_completed_or_won=True,
+                      attempt="transport-retry")
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp).resolve()/"sealed"
+            local = folder/public.relative_to(stored)
+            reports = folder/"checks"/game
+            (local/"learning").mkdir(parents=True)
+            reports.mkdir(parents=True)
+            case = folder/"captures"/game
+            save(case/"identity.json", dict(game=game, git_commit="c", ordinary_action_budget=50,
+                                            agent_template="a", launch_build=build, official_source=source))
+            save(case/"diagnostic.json", {})
+            save(local/"learning/session.json", dict(native_action_category="gap"))
+            original = dict(origin=origin, selected="transport-retry", completed=True, identity=file_digest(case/"identity.json"),
+                            report=file_digest(case/"diagnostic.json"))
+            status = dict(game=game, arm="sealed", capture=str(capture), public=str(public), original=original,
+                          status="audited", budget=50, commit="c", stages=dict.fromkeys(stages, 0))
+            for i, stage in enumerate(stages):
+                argv = arguments(stage, game, capture, stored/"checks"/game, bundle=Path(seal["bundle"]),
+                                 public=public, limit=50, agent=profile)
+                save(reports/(stage+".command.json"), dict(argv=argv, start_ns=i*3+2, end_ns=i*3+3, returncode=0))
+            def check(row=status, **kw):
+                return recorded_case(folder, seal, row, arm="sealed", **kw)
+            self.assertEqual(check(after=1, before=13), (local, 12))
+            for edit in (dict(capture="/different/captures/g-r"), dict(public=str(local)), dict(arm="cold"),
+                         dict(public=str(capture/game/"public")), dict(stages={}), dict(status="failed"),
+                         dict(original=dict(original, report="changed"))):
+                with self.assertRaises(ValueError):
+                    check(dict(status, **edit))
+            for clocks in (dict(after=2), dict(before=12)):
+                with self.assertRaises(ValueError):
+                    check(**clocks)
+            for stage in stages:
+                path = reports/(stage+".command.json")
+                data = json.loads(path.read_bytes())
+                for edit in (dict(argv=[*data["argv"], "--budget", "40"]), dict(returncode=1), dict(start_ns=1)):
+                    save(path, dict(data, **edit))
+                    with self.assertRaises(ValueError):
+                        check(after=1)
+                save(path, data)
+            save(local/"learning/session.json", dict(native_action_category="old"))
+            with self.assertRaises(ValueError):
+                check()
+
+    def test_scorecard_and_retry_boundary(self):
+        game = "g-r"
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            for directory in ("events", "blobs", "commands"):
+                (folder/directory).mkdir()
+            def blob(value):
+                raw = json.dumps(value).encode()
+                digest = sha256(raw).hexdigest()
+                (folder/"blobs"/digest).write_bytes(raw)
+                return digest
+            request = json.dumps({"card_id": "the-card"})
+            save(folder/"commands/c1.json", dict(kind="open_scorecard", path="/api/scorecard/open",
+                                                sequence=1, completion="confirmed", http_status=200,
+                                                response_blob=blob(dict(card_id="the-card"))))
+            save(folder/"events/e-c2.json", dict(event_id="e-c2", sequence=2, action=dict(id=0)))
+            save(folder/"events/e-c3.json", dict(event_id="e-c3", sequence=3, action=dict(id=1)))
+            def close(*, win=True, guid="current", card="the-card", completed=True):
+                state = "WIN" if win else "NOT_FINISHED"
+                final = dict(state=state, levels_completed=int(win), win_levels=1, guid="current", game_id=game)
+                save(folder/"events/e-c4.json", dict(event_id="e-c4", sequence=4, action=dict(id=2),
+                                                   completion="confirmed", response_blob=blob(final)))
+                result = dict(id=game, completed=win, runs=[dict(guid=guid, state=state, completed=completed,
+                                                                levels_completed=int(win))])
+                proof = blob(dict(card_id=card, environments=[result]))
+                save(folder/"commands/c5.json", dict(kind="close_scorecard", path="/api/scorecard/close",
+                                                    sequence=5, before_ref="e-c4", completion="confirmed",
+                                                    request_body=request, request_sha256=sha256(request.encode()).hexdigest(),
+                                                    http_status=200, response_blob=proof))
+                return dict(game=game, actions=2, resets=1, levels=int(win), state=state, win=win, target_levels=1,
+                            scorecard_sha256=proof)
+            attempts = [dict(attempt="initial", selected=False, charged_actions=1),
+                        dict(attempt="transport-retry", selected=True, charged_actions=2, resets=1, unconfirmed=0)]
+            def settle(evidence, budget, **overrides):
+                origin = dict(earlier_charges=1, remaining_budget=budget-1, receipt_chain_sha256="chain")
+                original = dict(attempts=attempts, selected="transport-retry", origin=origin)
+                diag = dict(origin, budget=budget, attempt="transport-retry")
+                diag.update(overrides)
+                return terminal(folder, original, dict(evidence, diagnostic=diag), game, budget)
+            victory = close()
+            self.assertEqual(settle(victory, 50), 3)
+            self.assertEqual(settle(victory, 3), 3)
+            with self.assertRaises(ValueError):
+                settle(victory, 2)
+            for wrong in (dict(earlier_charges=0), dict(remaining_budget=50), dict(receipt_chain_sha256="another")):
+                with self.assertRaises(ValueError):
+                    settle(victory, 50, **wrong)
+            for edit in (dict(win=1), dict(target_levels=2), dict(scorecard_sha256="foreign"), dict(levels=0)):
+                with self.assertRaises(ValueError):
+                    settle(dict(victory, **edit), 50)
+            for edit in (dict(guid="stale"), dict(card="foreign"), dict(completed=False)):
+                with self.assertRaises(ValueError):
+                    settle(close(**edit), 50)
+            spent = close(win=False)
+            self.assertEqual(settle(spent, 3), 3)
+            with self.assertRaises(ValueError):
+                settle(dict(spent, scorecard_sha256=None), 3)
+            with self.assertRaises(ValueError):
+                settle(spent, 50)
+            with self.assertRaises(ValueError):
+                settle(victory, 50)
+            (folder/"blobs"/spent["scorecard_sha256"]).write_bytes(b"changed")
+            with self.assertRaises(ValueError):
+                settle(spent, 3)
 
 
 if __name__ == "__main__":
