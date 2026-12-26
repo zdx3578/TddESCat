@@ -566,3 +566,56 @@ ACRebind := function(height,width,screen,patterns,fixed)
     od;
     return answers;
 end;
+
+# A registered member set fixes coordinates relative to its origin.
+# Observe the ambient image in successive unit neighbourhoods. A cell
+# outside the image is absent (-1), never an observed pixel of colour 0.
+ACScopeValue := function(frame,o,delta)
+    local x,y;
+    x:=o[2]+delta[1]; y:=o[3]+delta[2];
+    if x<0 or y<0 or x>=frame[1] or y>=frame[2] then return -1; fi;
+    return frame[3][1+x+frame[1]*y];
+end;
+
+ACScopeInput := function(shape,frames,origins,questions)
+    local sites,frame,o,r,q,relative;
+    sites:=List(shape,r->r{[1,2]});
+    if IsEmpty(shape) or Set(sites)<>sites or sites[1]<>[0,0] then Error("invalid scoped shape"); fi;
+    for frame in frames do
+        if Minimum(frame[3])<0 or Maximum(frame[3])>255 or Length(frame[3])<>frame[1]*frame[2]
+        then Error("invalid public preimage"); fi;
+    od;
+    for o in origins do
+        if not o[1] in [1..Length(frames)] then Error("unknown public preimage"); fi;
+        frame:=frames[o[1]];
+        for r in shape do
+            if r[3]<0 or ACScopeValue(frame,o,r)<>r[3] then Error("missing role before commitment"); fi;
+        od;
+    od;
+    relative:=[];
+    for q in questions do
+        if not q[1] in [1..Length(origins)] then Error("unknown binding"); fi;
+        o:=origins[q[1]]; frame:=frames[o[1]];
+        if q[2]<0 or q[3]<0 or q[2]>=frame[1] or q[3]>=frame[2] then Error("illegal point"); fi;
+        Add(relative,[1,q[2]-o[2],q[3]-o[3]]);
+    od;
+    return rec(sites:=sites,frames:=frames,origins:=origins,queries:=relative,ids:=List(questions,First));
+end;
+
+ACScopeColumn := function(data,offset)
+    local observations;
+    observations:=List(data.origins,o->ACScopeValue(data.frames[o[1]],o,offset));
+    return observations{data.ids};
+end;
+
+ACScopeBoundary := function(frontier,seen)
+    local next,p,d,v;
+    next:=[];
+    for p in frontier do
+        for d in [[-1,0],[0,-1],[0,1],[1,0]] do
+            v:=p+d;
+            if not v in seen then AddSet(next,v); fi;
+        od;
+    od;
+    return next;
+end;

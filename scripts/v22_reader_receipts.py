@@ -73,4 +73,4 @@ def verified(source):
     require(arms == outcomes["trials"] and answers == outcomes["answers"], "changed SDK outcomes")
     return dict(commit=manifest["verifier"]["commit"], source=file_digest(root/"status.json"), cut=cut,
                 seal=seal["schedule"], prefix=prefix, group=len(offsets), questions=qs, answers=answers,
-                forecasts=forecasts, roots=branch["roots"], arms=digest(arms), game=game)
+                forecasts=forecasts, definitions=expected, roots=branch["roots"], arms=digest(arms), game=game)

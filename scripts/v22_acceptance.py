@@ -33,7 +33,7 @@ from tests.bench.v21_quotient_live import verify_bundle
 
 PROFILE = ROOT/"config/v22_public25.toml"
 PUBLIC = ("public50", "public300")
-STAGES = ("regression", "replay", "intervention", "readers", "derived", "constructions", *PUBLIC)
+STAGES = ("regression", "replay", "intervention", "readers", "derived", "constructions", "refine", *PUBLIC)
 
 
 def require(ok, message):
@@ -107,7 +107,7 @@ class Context:
         self.games, default = plan()
         home = self.settings.parent
         self.bundle = (args.bundle or default).resolve()
-        if self.stage in (*PUBLIC, "intervention", "readers", "derived"):
+        if self.stage in (*PUBLIC, "intervention", "readers", "derived", "refine"):
             verify_bundle(self.bundle, self.games)
         self.start = resources()
         self.jobs = capacity(self.config["resources"], self.start, args.jobs, self.stage)
@@ -133,7 +133,7 @@ class Context:
                     backend=action_category_identity(probe=probe),
                     agent=file_digest(COMMON_AGENT), suite=file_digest(SUITE), games=self.games,
                     tools={k: self.runtime[k]["version"] for k in ("python","julia","rustc","cargo")})
-        if self.stage in ("readers", "derived"):
+        if self.stage in ("readers", "derived", "refine"):
             from tests.bench.check_public25 import source_manifest
             data["official"] = source_manifest(self.bundle/"offline_public_games_manifest.json",
                                                self.bundle/"environment_files", self.games)
@@ -218,6 +218,9 @@ def run(args):
         elif args.stage in ("readers", "derived"):
             from scripts.v22_fresh_readers import execute
             result = execute(context)
+        elif args.stage == "refine":
+            from scripts.v22_scope_trials import execute
+            result = execute(context, args.source)
         elif args.stage == "constructions":
             from tests.bench.v22_constructions import run as constructions
             result = constructions(context, args.source)
@@ -246,8 +249,8 @@ if __name__ == "__main__":
     parser.add_argument("--jobs", type=int)
     parser.add_argument("--source", type=Path, help="Sealed upstream evidence directory for the selected stage")
     args = parser.parse_args()
-    if args.source is not None and args.stage not in ("intervention", "constructions"):
+    if args.source is not None and args.stage not in ("intervention", "constructions", "refine"):
         parser.error("This stage takes no upstream evidence")
-    if args.source is None and args.stage == "constructions":
+    if args.source is None and args.stage in ("constructions", "refine"):
         parser.error("Use --source with a sealed derived batch")
     run(args)

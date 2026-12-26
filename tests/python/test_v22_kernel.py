@@ -52,6 +52,8 @@ class NativeKernel(unittest.TestCase):
                      "22 17 1 21 1\n1\n99 0 0\n1\n1\n",
                      "22 17 1 21 1\n7\n1 0 0 2 0 0 3 2 1 4 3 0 8 4 0 9 3 5 14 6 0\n1\n2\n"
                      "22 17 2 23 1\n1\n2\n22 17 3 22 1\n1 1 1\n1\n1\n1 1\n1 1 1\n",
+                     "22 17 1 28 1\n1 1 1 1\n1 1\n1\n1 0 0\n1 0 0\n",
+                     "22 17 1 27 1\n1 1 1 1\n1\n1\n0 0 1\n1 1\n0\n1 0 0\n1 0 0\n1\n",
                      "22 17 1 7 2\n1 2\n1\n", "22 17 1 99 1\n", "22 17 1 1 1\nPrint(4);\n"):
             result = self.run_wire(body)
             self.assertNotEqual(result.returncode, 0, body)

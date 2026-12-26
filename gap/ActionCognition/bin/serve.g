@@ -150,6 +150,25 @@ ACRequest := function(stream,op,n,state)
         if not IsBound(state.constructions) then Error("undeclared gluing"); fi;
         a:=ACRead(stream,n); legs:=ACRead(stream,n);
         return ValueGlobal("ACGlue")(a,legs);
+    elif op=27 or op=28 then
+        parameters:=ACRead(stream,4);
+        if Minimum(parameters)<1 then Error("empty scope input"); fi;
+        if op=27 then
+            a:=ACRead(stream,parameters[2]);
+            legs:=ACReadGroup(stream,3);
+        fi;
+        rows:=[];
+        for m in [1..parameters[3]] do
+            width:=ACRead(stream,2);
+            if Minimum(width)<1 then Error("no frame"); fi;
+            Add(rows,[width[1],width[2],ACRead(stream,Product(width))]);
+        od;
+        revision:=List([1..parameters[4]],i->ACRead(stream,3));
+        answers:=List([1..n],i->ACRead(stream,3));
+        if op=27 then
+            return ACScopeTrain(state,parameters[1],a,legs,rows,revision,answers,ACRead(stream,n));
+        fi;
+        return ACScopeApply(state,parameters[1],parameters[2],rows,revision,answers);
     fi;
     Error("unknown action operation");
 end;
@@ -157,7 +176,7 @@ end;
 ACServe := function()
     local stream, request, session, seq, ops, op, answer, n, state;
     stream:=InputTextUser(); state:=rec(partitions:=[],readers:=fail,generation:=0);
-    ops:=["matches","cover","binding","visible","preimage","projection","factor","finite","minima","partitions","incidence","rebuild","offsets","inverse","rebind","restrict","trial_order","obligations","synthesize","interpret","derive","consume","retire","constructions","squares","glue"];
+    ops:=["matches","cover","binding","visible","preimage","projection","factor","finite","minima","partitions","incidence","rebuild","offsets","inverse","rebind","restrict","trial_order","obligations","synthesize","interpret","derive","consume","retire","constructions","squares","glue","scope_train","scope_apply"];
     request:=ACRead(stream,5);
     session:=request[2];
     if request<>[22,session,0,0,0] or session<=0 then Error("invalid action handshake"); fi;

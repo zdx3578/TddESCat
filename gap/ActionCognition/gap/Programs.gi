@@ -306,10 +306,9 @@ end;
 # Bind the same derived operation at multiple real sites. Keep the
 # concrete question map even when several observations ask the same
 # mathematical question, and keep all original suppliers for settlement.
-ACUseReaders := function(state,generation,wanted,shapes,examples)
-    local plan,reps,answers,k,q,values,ins,row,id,answer,j;
+ACSharedWords := function(plan,shapes,examples)
+    local reps,answers,k,q,values,ins,id;
     ACCheckRoles(shapes,examples);
-    plan:=ACDemandGraph(state,generation,wanted);
     reps:=ACPartitionKey(examples); answers:=[];
     for k in [1..Length(examples)] do
         id:=reps[k];
@@ -320,10 +319,150 @@ ACUseReaders := function(state,generation,wanted,shapes,examples)
         od;
         answers[id]:=List(plan.leaves,j->values[j+1]);
     od;
+    return rec(ids:=reps,values:=answers);
+end;
+
+ACUseReaders := function(state,generation,wanted,shapes,examples)
+    local plan,readings,answers,answer,row,j;
+    plan:=ACDemandGraph(state,generation,wanted);
+    readings:=ACSharedWords(plan,shapes,examples); answers:=readings.values;
     answer:=[generation,Length(wanted),Length(answers),plan.full,Length(plan.code)];
-    Append(answer,reps); Append(answer,wanted);
+    Append(answer,readings.ids); Append(answer,wanted);
     for row in answers do
         for j in row do Add(answer,Length(j)); Append(answer,j); od;
     od;
     return answer;
+end;
+
+# Columns are grouped before candidate combinations. Preserve each
+# concrete vocabulary so a later binding may separate equivalent readers.
+ACScopeRegister := function(bank,definition,values)
+    local col,index,labels,i,key;
+    col:=ACPartitionKey(values); index:=Position(bank.columns,col);
+    if index=fail then
+        Add(bank.columns,col); Add(bank.aliases,[]); index:=Length(bank.columns);
+    fi;
+    labels:=[];
+    for i in [1..Length(col)] do labels[col[i]]:=values[i]; od;
+    Add(bank.aliases[index],rec(definition:=definition,labels:=labels));
+    bank.full:=ACSplitColumn(ACClassRows(bank.full),col);
+    Add(bank.definitions,Concatenation([index],definition));
+end;
+
+ACScopeTrain := function(state,generation,wanted,shape,frames,origins,questions,answers)
+    local plan,data,words,n,bank,j,i,witness,seen,frontier,level,maximum,offset,
+          old,upper,fit,key,tuples,labels,proofs,p,slot,wire,k,relations,r,table;
+    data:=ACScopeInput(shape,frames,origins,questions); n:=Length(answers);
+    if Set(answers)<>[1..Maximum(answers)] or n<>Length(questions) then Error("invalid scope targets"); fi;
+    plan:=ACDemandGraph(state,generation,wanted);
+    words:=ACSharedWords(plan,[data.sites],data.queries);
+    bank:=rec(columns:=[],aliases:=[],full:=List(answers,i->1),definitions:=[],generation:=generation,
+              wanted:=wanted,shape:=shape,actions:=[]);
+    for j in [1..Length(wanted)] do
+        ACScopeRegister(bank,[0,j,0],List(words.ids,i->words.values[i][j]));
+    od;
+    old:=ACCollision(bank.full,answers); witness:=old;
+    upper:=ACSplitColumn(ACClassRows(bank.full),ACPartitionKey(data.ids));
+    level:=0; frontier:=data.sites; seen:=frontier;
+    maximum:=Maximum(List(frames,f->f[1]+f[2]));
+    if IsEmpty(ACCollision(upper,answers)) then
+        while not IsEmpty(witness) and level<maximum do
+            level:=level+1;
+            frontier:=ACScopeBoundary(frontier,seen); seen:=Union(seen,frontier);
+            for offset in frontier do
+                ACScopeRegister(bank,Concatenation([1],offset),ACScopeColumn(data,offset));
+            od;
+            witness:=ACCollision(bank.full,answers);
+        od;
+    fi;
+    fit:=ACMinima(bank.columns,answers,[[]]);
+    proofs:=[]; relations:=[];
+    for key in fit.seeds do
+        tuples:=List([1..n],i->List(key,k->bank.columns[k][i]));
+        labels:=ACPartitionKey(tuples);
+        slot:=Position(relations,labels);
+        if slot=fail then
+            p:=ACFactor(labels,answers);
+            if p{[2,3]}<>[0,0] then Error("unstable scope action"); fi;
+            Add(relations,labels); Add(proofs,p); slot:=Length(proofs);
+        fi;
+        table:=[];
+        for i in [1..n] do
+            j:=labels[i];
+            if not IsBound(table[j]) then table[j]:=[tuples[i],answers[i]]; fi;
+        od;
+        Add(bank.actions,rec(key:=key,table:=table,slot:=slot));
+    od;
+    if IsEmpty(old) then old:=[0,0]; fi;
+    if IsEmpty(witness) then witness:=[0,0]; fi;
+    if not IsBound(state.revision) then state.revision:=0; fi;
+    state.revision:=state.revision+1; state.scope:=bank;
+    wire:=[state.revision,level,Length(bank.definitions),Length(bank.columns),Length(proofs),
+           Length(words.values),Length(plan.code)*Length(words.values),
+           (Length(bank.definitions)-Length(wanted))*Length(origins)];
+    Append(wire,old); Append(wire,witness);
+    Append(wire,Flat(bank.definitions)); Append(wire,fit.wire);
+    for p in proofs do Add(wire,Length(p)); Append(wire,p); od;
+    for r in bank.actions do Add(wire,r.slot); od;
+    return wire;
+end;
+
+# Test the observed image, never a Cartesian product of aliases. For
+# each observed row ask whether each coordinate has a possible supplier.
+# If fewer rows are present than possible tuples, a binding is unknown.
+ACScopeLookup := function(action,choices)
+    local cells,count,hits,answers,r,k;
+    cells:=choices{action.key};
+    count:=Product(cells,Length); hits:=0; answers:=[];
+    for r in action.table do
+        if ForAll([1..Length(cells)],k->r[1][k] in cells[k]) then
+            hits:=hits+1; AddSet(answers,r[2]);
+        fi;
+    od;
+    if hits<count then return 0; fi;
+    if Length(answers)<>1 then return -1; fi;
+    return answers[1];
+end;
+
+ACScopeApply := function(state,generation,revision,frames,origins,questions)
+    local bank,plan,data,words,needed,k,d,v,i,choices,features,rows,wire,
+          reads,values,alias,common,positions,id;
+    if not IsBound(state.scope) or revision<>state.revision or generation<>state.scope.generation
+    then Error("stale scope"); fi;
+    bank:=state.scope;
+    if IsEmpty(bank.actions) then Error("unresolved action"); fi;
+    plan:=ACDemandGraph(state,generation,bank.wanted);
+    data:=ACScopeInput(bank.shape,frames,origins,questions);
+    words:=ACSharedWords(plan,[data.sites],data.queries);
+    needed:=Set(Concatenation(List(bank.actions,r->r.key)));
+    features:=[]; reads:=0;
+    for k in needed do
+        features[k]:=List(questions,q->[]);
+        for alias in bank.aliases[k] do
+            d:=alias.definition;
+            if d[1]=0 then values:=List(words.ids,j->words.values[j][d[2]]);
+            else
+                values:=ACScopeColumn(data,d{[2,3]});
+                reads:=reads+Length(origins);
+            fi;
+            for i in [1..Length(questions)] do
+                v:=Position(alias.labels,values[i]);
+                if v=fail then v:=0; fi;
+                AddSet(features[k][i],v);
+            od;
+        od;
+    od;
+    choices:=List([1..Length(questions)],i->List(needed,k->features[k][i]));
+    common:=ACPartitionKey(choices); rows:=[];
+    for i in [1..Length(questions)] do
+        id:=common[i];
+        if IsBound(rows[id]) then continue; fi;
+        positions:=[];
+        for k in needed do positions[k]:=features[k][i]; od;
+        rows[id]:=List(bank.actions,r->ACScopeLookup(r,positions));
+    od;
+    wire:=[revision,Length(bank.actions),Length(words.values),Length(plan.code)*Length(words.values),
+           reads,Length(rows)];
+    Append(wire,common); Append(wire,Flat(rows));
+    return wire;
 end;
