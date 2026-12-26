@@ -7,6 +7,27 @@ mutable struct ReuseEntry{V}
     uses::Int
 end
 
+# Share only identical request shapes. Actual table occurrences stay in
+# issue order, with disjoint source ordinals even for identical patterns.
+struct ReuseNodes
+    ids::Dict{Vector{Int},Int}
+    patterns::Vector{Vector{Int}}
+    runs::Vector{NTuple{2,Int}}
+end
+ReuseNodes()=ReuseNodes(Dict(),Vector{Int}[],NTuple{2,Int}[])
+
+function register_nodes!(nodes,pattern)
+    id=get!(nodes.ids,pattern) do
+        push!(nodes.patterns,pattern)
+        length(nodes.patterns)
+    end
+    if !isempty(nodes.runs) && last(nodes.runs)[1]==id
+        nodes.runs[end]=(id,last(nodes.runs)[2]+1)
+    else
+        push!(nodes.runs,(id,1))
+    end
+end
+
 mutable struct ReuseAnalysis
     scopes::Int
     requests::Int
@@ -23,8 +44,10 @@ mutable struct ReuseAnalysis
     source::Int
     last_use::Int
     uses::Int
+    edges::Union{Nothing,Vector{Int}}
+    graph::Union{Nothing,ReuseNodes}
 end
-ReuseAnalysis()=ReuseAnalysis(0,0,0,0,0,0,0,0,0,0,0,0,0)
+ReuseAnalysis()=ReuseAnalysis(0,0,0,0,0,0,0,0,0,0,0,0,0,nothing,nothing)
 
 function reuse_summary(a::ReuseAnalysis)
     same=a.reused+a.compared+a.declined+a.unlicensed
@@ -35,6 +58,10 @@ function reuse_summary(a::ReuseAnalysis)
 end
 
 function accumulate_reuse!(total,local_work)
+    if !isnothing(local_work.edges)
+        isnothing(total.graph) && (total.graph=ReuseNodes())
+        register_nodes!(total.graph,local_work.edges)
+    end
     if local_work.uses>total.uses
         total.scope=total.scopes+local_work.scope
         total.source=local_work.source
@@ -77,6 +104,7 @@ function invalidate_reuse!(table,binding)
     require_scope(table)
     empty!(table.values)
     table.binding=binding
+    isnothing(table.work.edges) || push!(table.work.edges,-1)
     table.work.invalidations+=1
     table.work.scopes+=1
     table.ordinal=0
@@ -94,19 +122,28 @@ function reuse_value!(produce,table::ScopedReuse{K,V},key;binding=table.binding,
     mode in (:reuse,:verify,:observe) || throw(ArgumentError("Unknown reuse policy"))
     binding===table.binding || invalidate_reuse!(table,binding)
     a=table.work
+    if a.requests==0 && !isnothing(ACTIVE_EXECUTION[])
+        a.edges=fill(-1,a.invalidations)
+    end
     a.requests+=1
     table.ordinal+=1
     table.last_reused=false
     if !bound || (!licensed && !haskey(table.values,key))
         a.unbound+=1
+        isnothing(a.edges) || push!(a.edges,1)
         return produce()
     end
     ordinal=table.ordinal
     entry=get!(table.values,key) do
         a.first+=1
+        isnothing(a.edges) || push!(a.edges,0)
         ReuseEntry{V}(produce(),ordinal,1)
     end
     entry.first==ordinal && return entry.value
+    if !isnothing(a.edges)
+        disposition=!licensed ? 3 : mode==:verify ? 1 : mode==:observe ? 2 : 0
+        push!(a.edges,4*entry.first+disposition)
+    end
     entry.uses+=1
     if entry.uses>a.uses
         a.scope=a.scopes
@@ -140,4 +177,47 @@ function Base.close(table::ScopedReuse)
     table.owner=nothing
     table.work.requests>0 && record_reuse!(table.operation,table.work)
     return nothing
+end
+
+function native_node_rows(worker,patterns)
+    buf=IOBuffer()
+    println(buf,"60 ",length(patterns))
+    println(buf,join(length.(patterns),' '))
+    for tokens in patterns
+        println(buf,join(tokens,' '))
+    end
+    raw=NativeActionCategory.exchange(worker,buf,"producer_nodes")
+    length(raw)==13length(patterns) || error("Missing pure node witnesses")
+    [raw[k:k+12] for k in 1:13:length(raw)]
+end
+
+function producer_witness(work)
+    graph=work.graph
+    isnothing(graph) && error("Missing producer incidence")
+    worker=NativeActionCategory.CHANNEL[]
+    # Unconnected test / replay traces still carry every raw edge. Never
+    # present a local replay as an independent decision by the live kernel.
+    if isnothing(worker)
+        isnothing(LIVE_AUTHORITY[]) || error("Missing producer solver")
+        return (;graph.patterns,graph.runs,native=nothing)
+    end
+    native=native_node_rows(worker,graph.patterns)
+    total=zeros(Int,8)
+    largest=(0,0,0,0)
+    tables=0
+    for (idx,n) in graph.runs
+        v=native[idx]
+        v[2]>0 || error("Unbound pure node consumer")
+        v[12]>largest[4] && (largest=(total[1]+v[9],v[10],v[11],v[12]))
+        tables+=n
+        for i in 1:8
+            total[i]+=v[i]*n
+        end
+    end
+    total==[work.scopes,work.requests,work.first,work.reused,work.compared,
+            work.declined,work.unlicensed,work.unbound] &&
+        work.scopes==work.invalidations+tables &&
+        largest==(work.scope,work.source,work.last_use,work.uses) ||
+        error("Native consumer graph disagrees with physical work")
+    (;graph.patterns,graph.runs,native)
 end

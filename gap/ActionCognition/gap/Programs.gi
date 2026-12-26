@@ -633,3 +633,41 @@ ACIntegerExpressions := function(units)
     od;
     return result;
 end;
+
+# A table contains requests in issue order. A reset (-1) starts a new
+# binding. 0 allocates a pure node, 1 executes an unbound request. All
+# other tokens name an earlier source and one of four consumption modes.
+# Count physical executions separately from consumers of the same input.
+ACProducerNodes := function(tokens)
+    local counts, busiest, uses, ordinal, code, source, mode, branch;
+    counts:=[1,0,0,0,0,0,0,0]; # scopes, requests, first, reuse, check, observe, denied, unknown
+    busiest:=[0,0,0,0];
+    uses:=[]; ordinal:=0; branch:=0;
+    for code in tokens do
+        if code=-1 then
+            counts[1]:=counts[1]+1;
+            uses:=[]; ordinal:=0;
+        else
+            ordinal:=ordinal+1;
+            counts[2]:=counts[2]+1;
+            if code=0 then
+                uses[ordinal]:=1;
+                counts[3]:=counts[3]+1;
+            elif code=1 then
+                counts[8]:=counts[8]+1;
+            else
+                source:=QuoInt(code,4); mode:=code mod 4;
+                if source<1 or source>=ordinal or not IsBound(uses[source]) then
+                    return [0,0,0,0,0,0,0,0,0,0,0,0,0];
+                fi;
+                counts[4+mode]:=counts[4+mode]+1;
+                uses[source]:=uses[source]+1;
+                if uses[source]=2 then branch:=branch+1; fi;
+                if uses[source]>busiest[4] then
+                    busiest:=[counts[1],source,ordinal,uses[source]];
+                fi;
+            fi;
+        fi;
+    od;
+    return Concatenation(counts,busiest,[branch]);
+end;

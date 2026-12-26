@@ -692,7 +692,8 @@ def reflection_report(public, terminal=None):
                                        reader and b"DECISION_PRESSURE_VERSION = 1\n" in pressure,
                                        samples=reader and b"PROGRAM_SAMPLES_VERSION = 1\n" in pressure,
                                        compression=reader and b"COMPRESSION_REVIEW_VERSION = 1\n" in pressure)
-    reuse = audit_reuse(public, rows, reader and b"REUSE_ANALYSIS_VERSION = 1\n" in pressure)
+    reuse = audit_reuse(public, rows, reader and b"REUSE_ANALYSIS_VERSION = 1\n" in pressure,
+                        node_witness=reader and b"REUSE_NODE_WITNESS_VERSION = 1\n" in pressure)
     calls = worker_coverage(public,snap["confirmed_actions"],windows,trace)
     closed = {e for e in actions if "dispatch/"+e in results and "settlement/"+e in results}
     progress = dict(delivered=len(actions),executed=continuous_prefix(actions,closed),

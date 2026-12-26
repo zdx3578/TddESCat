@@ -158,7 +158,10 @@ class ReuseTests(TestCase):
             self.skipTest("Set TDDE_REUSE_CASES to the optional Julia interval trace")
         self.trace.write_bytes(Path(case).read_bytes())
         log = self.review()
-        result = audit_reuse(self.path, log, True)
+        flags = json.loads(self.trace.read_bytes().splitlines()[0])
+        result = audit_reuse(self.path, log, True, node_witness="reuse_nodes_version" in flags)
+        if "reuse_nodes_version" in flags:
+            self.assertEqual(result["consumer_graphs"]["numeric_term"]["physical"], 3)
         ops = result["by_operation"]
         if "guard_components" in ops:
             self.assertEqual(result["reviews"], 4)
