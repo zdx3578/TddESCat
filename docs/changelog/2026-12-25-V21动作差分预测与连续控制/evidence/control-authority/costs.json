@@ -1,0 +1,94 @@
+{
+  "commands": {
+    "dual-action01": {
+      "max_rss_kib": 2207768,
+      "seconds": 416.14,
+      "status": 0,
+      "system_seconds": 7.14,
+      "user_seconds": 409.58
+    },
+    "dual-prod01": {
+      "max_rss_kib": 2330948,
+      "seconds": 786.44,
+      "status": 0,
+      "system_seconds": 12.57,
+      "user_seconds": 776.25
+    },
+    "formal01": {
+      "max_rss_kib": 2184904,
+      "seconds": 237.05,
+      "status": 0,
+      "system_seconds": 4.19,
+      "user_seconds": 233.18
+    },
+    "issue04": {
+      "max_rss_kib": 1232596,
+      "seconds": 95.52,
+      "status": 0,
+      "system_seconds": 1.4,
+      "user_seconds": 94.24
+    },
+    "l01": {
+      "max_rss_kib": 2103736,
+      "seconds": 216.9,
+      "status": 0,
+      "system_seconds": 2.7,
+      "user_seconds": 215.26
+    },
+    "py01": {
+      "max_rss_kib": 31260,
+      "seconds": 0.24,
+      "status": 0,
+      "system_seconds": 0.03,
+      "user_seconds": 0.2
+    },
+    "reverse04": {
+      "max_rss_kib": 1213092,
+      "seconds": 92.79,
+      "status": 0,
+      "system_seconds": 1.5,
+      "user_seconds": 91.42
+    },
+    "review05": {
+      "max_rss_kib": 183348,
+      "seconds": 48.34,
+      "status": 0,
+      "system_seconds": 0.46,
+      "user_seconds": 47.87
+    },
+    "s02": {
+      "max_rss_kib": 2142564,
+      "seconds": 187.23,
+      "status": 0,
+      "system_seconds": 2.75,
+      "user_seconds": 185.5
+    },
+    "seal04": {
+      "max_rss_kib": 50024,
+      "seconds": 7.96,
+      "status": 0,
+      "system_seconds": 0.05,
+      "user_seconds": 7.91
+    },
+    "unit03": {
+      "max_rss_kib": 2192088,
+      "seconds": 142.43,
+      "status": 0,
+      "system_seconds": 2.52,
+      "user_seconds": 139.96
+    }
+  },
+  "day": "2026-12-26",
+  "direct": "71076a5f140e84d9f4c3a4961b0f4f6bd27b1acfa5c9290fb9a82877f5a1968a",
+  "factor_kernel": "a65d035661540ab5eaf84ffe1078266ab786b6c32ec71a4cf73cfdc9b86267de",
+  "framework": "native",
+  "gpu_measured": false,
+  "host": "zdx-2070",
+  "logs": "025fa4f5f55c6f45914609dadcb2b71fcaa5ca76002eaec1ad794bc4aa8faea1",
+  "new_sdk_calls": 0,
+  "outputs": "03ecd39cfa02299b33b10fad406d92a672e1fc9a589d866fd56699dd5e391d2c",
+  "processor": "x86_64",
+  "static": "31af3ff39a10b0a6bcac5b42747ec86c1ef33b33a97aec3de0739e9eac5e2114",
+  "unit": "GNU time -v per signing or aggregate verification command; CPU and elapsed seconds, reported single process max RSS in KiB",
+  "user": "zdx"
+}
