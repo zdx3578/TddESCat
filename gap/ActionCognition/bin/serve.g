@@ -264,6 +264,12 @@ ACRequest := function(stream,op,n,state)
             a:=ACRead(stream,6*n);
             return ACTransferRoles(List([1..n],i->a{[6*i-5..6*i]}));
         fi;
+    elif op=41 then
+        m:=ACRead(stream,1)[1];
+        if not m in [1..Length(ACTransactionWidths)] then Error("unknown authority question"); fi;
+        width:=ACTransactionWidths[m];
+        a:=ACRead(stream,n*width);
+        return ACTransaction(state,m,List([1..n],i->a{[width*(i-1)+1..width*i]}));
     fi;
     Error("unknown action operation");
 end;
@@ -271,7 +277,7 @@ end;
 ACServe := function()
     local stream, request, session, seq, ops, op, answer, n, state;
     stream:=InputTextUser(); state:=rec(partitions:=[],readers:=fail,generation:=0);
-    ops:=["matches","cover","binding","visible","preimage","projection","factor","finite","minima","partitions","incidence","rebuild","offsets","inverse","rebind","restrict","trial_order","obligations","synthesize","interpret","derive","consume","retire","constructions","squares","glue","scope_train","scope_apply","leaders","service_plan","service_order","service_front","deadline","round","duties","comparison","preserve_scope","preserve","tied_probes","transfer"];
+    ops:=["matches","cover","binding","visible","preimage","projection","factor","finite","minima","partitions","incidence","rebuild","offsets","inverse","rebind","restrict","trial_order","obligations","synthesize","interpret","derive","consume","retire","constructions","squares","glue","scope_train","scope_apply","leaders","service_plan","service_order","service_front","deadline","round","duties","comparison","preserve_scope","preserve","tied_probes","transfer","authority"];
     request:=ACRead(stream,5);
     session:=request[2];
     if request<>[22,session,0,0,0] or session<=0 then Error("invalid action handshake"); fi;

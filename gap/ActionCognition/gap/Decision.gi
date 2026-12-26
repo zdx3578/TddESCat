@@ -490,3 +490,5 @@ ACTiedProbes := function(rows,visits,allow)
     fi;
     return [0];
 end;
+
+ReadPackage("ActionCognition","gap/Transactions.gi");

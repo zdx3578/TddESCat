@@ -1,0 +1,112 @@
+"""Audit the native command authority through the public integer protocol."""
+from itertools import chain
+from pathlib import Path
+import sys
+import unittest
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path[:0] = [str(ROOT / "python/src"), str(ROOT / "scripts"), str(ROOT)]
+from scripts.v21_action_category import ACTION_OPERATIONS
+from tddesc_tools.toolchain import runtime_config
+from tests.bench.v22_partition_audit import kernel
+
+HEADER = [[1, 0, 0, 0, 0, 8, -1, -1, 1, 0, 0],
+          [2, 0, 0, 0, 0, 0, -1, -1, 1, 11, 12]]
+HUGE = 2**256 - 17
+TICKET = [3, 11, 12, HUGE, 0, 19, 19, 32, 6, 0, 63, 6, 0, 63]
+ISSUE = [3, 11, 12, HUGE, 24, 6, 0, 63]
+PAID = ISSUE + [1, 15, 17]
+VALID = [[1, 4242, 56, 56, 0, 0, 0], [2, 8, 9, 9, 0, 0, 0], [3, 10, 13, 13, 4, 4, 0]]
+
+
+def changed(row, pos, value):
+    return row[:pos]+[value]+row[pos+1:]
+
+
+class Authority(unittest.TestCase):
+    def setUp(self):
+        talk, _ = self.enterContext(kernel(runtime_config(ROOT).with_name("action-category.toml")))
+        self.ask = lambda mode, *rows: talk(ACTION_OPERATIONS.index("authority")+1, len(rows),
+                                             "authority", [[mode], list(chain.from_iterable(rows))])
+
+    def start(self):
+        self.assertEqual(self.ask(1, *HEADER), [1, 3, 1, 0])
+        self.assertEqual(self.ask(1, *HEADER)[0], 0)
+
+    def test_frozen_prefix(self):
+        self.assertEqual(self.ask(2, TICKET)[0], 0)
+        self.start()
+        for pos, v in enumerate([2, 12, 13, 0, 1, 12, 0, 31, 5, 1, 60, 4, 7, 8]):
+            self.assertEqual(self.ask(2, changed(TICKET, pos, v))[0], 0)
+        for x, y in ((-1, 7), (3, 64)):
+            self.assertEqual(self.ask(2, TICKET[:8]+[6, x, y]*2)[0], 0)
+        self.assertEqual(self.ask(2, TICKET), [1, 3, 0])
+        self.assertEqual(self.ask(2, TICKET)[0], 0)
+        self.assertEqual(self.ask(4, ISSUE)[0], 0)
+        self.assertEqual(self.ask(3, *VALID), [2, 3, 0])
+        for i, value in enumerate([4, 33, 31, HUGE+1, 0, 2, 2, 1]):
+            self.assertEqual(self.ask(4, changed(ISSUE, i, value))[0], 0)
+        self.assertEqual(self.ask(4, ISSUE), [4, 3, 6, 0, 63])
+        self.assertEqual(self.ask(4, ISSUE)[0], 0)
+        self.assertEqual(self.ask(2, TICKET)[0], 0)
+        self.assertEqual(self.ask(3, *VALID)[0], 0)
+        for i, value in enumerate([4, 33, 31, HUGE+1, 23, 2, 2, 1, 2, 11, 0]):
+            self.assertEqual(self.ask(5, changed(PAID, i, value))[0], 0)
+        self.assertEqual(self.ask(5, PAID), [1, 4, 2, 1])
+        self.assertEqual(self.ask(5, PAID)[0], 0)
+        self.assertEqual(self.ask(2, TICKET)[0], 0)
+        self.assertEqual(self.ask(2, [4, 15, 17, 0, 0, 18, 18, 0]+[0, -1, -1]*2), [1, 4, 0])
+        self.assertEqual(self.ask(3, [0]*7), [2, 4, 0])
+        reset = [4, 15, 17, 0, 0, 0, -1, -1]
+        self.assertEqual(self.ask(4, reset), [4, 4, 0, -1, -1])
+        self.assertEqual(self.ask(5, reset+[1, 45, 47]), [1, 5, 3, 1])
+
+    def test_withdraw_each_source(self):
+        self.start()
+        for i, changed_index in enumerate([0, 1, 2, 2]):
+            request = TICKET[:3]+[HUGE+i, i]+TICKET[5:]
+            self.assertEqual(self.ask(2, request), [1, 3, i])
+            rights = [changed(r, 1, r[1]+i) for r in VALID]
+            lost = rights[changed_index]
+            if i == 3:
+                lost[6] = 1
+            elif i == 2:
+                lost[5] += 1
+            else:
+                lost[3] = 0 if i == 1 else 78
+            self.assertEqual(self.ask(3, *rights), [3, 3, changed_index+1])
+            self.assertEqual(self.ask(2, changed(request, 4, i+1))[0], 0)
+            self.assertEqual(self.ask(4, ISSUE)[0], 0)
+
+    def test_resume_pending_revisions(self):
+        self.start()
+        row = [3, 11, HUGE, 2, 8, 9, 0, 0, 0, 0]
+        self.assertEqual(self.ask(6, row, row)[0], 0)
+        self.assertEqual(self.ask(6, row), [1, 3, 1])
+        self.assertEqual(self.ask(6, row)[0], 0)
+        self.assertEqual(self.ask(2, changed(TICKET, 4, 1))[0], 0)
+        self.assertEqual(self.ask(2, [3, 11, 12, 48, 1]+TICKET[5:]), [1, 3, 1])
+        self.assertEqual(self.ask(3, *VALID)[0], 0)
+
+    def test_unknown_quarantines_live(self):
+        self.start()
+        self.ask(2, TICKET)
+        self.ask(3, *VALID)
+        self.ask(4, ISSUE)
+        self.assertEqual(self.ask(5, ISSUE+[0, 0, 0]), [5, 3, 1, 0])
+        self.assertEqual(self.ask(4, ISSUE)[0], 0)
+        self.assertEqual(self.ask(1, *HEADER)[0], 0)
+        self.assertEqual(self.ask(5, PAID)[0], 0)
+
+    def test_unknown_quarantines_restart(self):
+        self.assertEqual(self.ask(1, *HEADER, ISSUE+[0, 0, 0]), [5, 3, 1, 0])
+        self.assertEqual(self.ask(2, TICKET)[0], 0)
+
+    def test_rebuild_confirmed_only_once(self):
+        for pos, value in ((0, 2), (1, 13), (2, 22), (3, 0), (4, 0), (6, 64), (7, -1), (8, 8),
+                           (9, 11), (10, 0)):
+            self.assertEqual(self.ask(1, *HEADER, changed(PAID, pos, value))[0], 0)
+        self.assertEqual(self.ask(1, *HEADER, PAID, PAID)[0], 0)
+        local = [4, 15, 17, 0, 0, -1, -1, -1, 2, 0, 0]
+        self.assertEqual(self.ask(1, *HEADER, PAID, local), [1, 5, 2, 1])
+        self.assertEqual(self.ask(2, TICKET)[0], 0)
