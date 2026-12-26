@@ -1,0 +1,181 @@
+{
+  "archive": {
+    "sha256": "0fa02ff1aa7aafa4468a62a1aa92c4a7a4fca2c42c7e89a1868de19a4570b119",
+    "bindings": 12946,
+    "vectors": 365,
+    "subsets": 256,
+    "distinct": 128,
+    "all_minimal_recipes": 160,
+    "full_recipes": [
+      [
+        "content",
+        "substrate",
+        "direction",
+        "stride",
+        "size",
+        "along",
+        "across"
+      ],
+      [
+        "offset",
+        "content",
+        "substrate",
+        "size",
+        "along",
+        "across"
+      ]
+    ],
+    "naive_splits": 255,
+    "orders": 40320,
+    "single_comparisons": 56,
+    "single_dependencies": {
+      "offset": [
+        "direction",
+        "stride"
+      ]
+    },
+    "best_order_count": 480,
+    "worst_order_count": 5040,
+    "checks": {
+      "original": {
+        "order": [
+          "offset",
+          "content",
+          "substrate",
+          "direction",
+          "stride",
+          "size",
+          "along",
+          "across"
+        ],
+        "splits": [
+          1,
+          2,
+          4,
+          8,
+          12,
+          16,
+          32,
+          64
+        ],
+        "total": 139
+      },
+      "least": {
+        "order": [
+          "offset",
+          "direction",
+          "stride",
+          "content",
+          "substrate",
+          "size",
+          "along",
+          "across"
+        ],
+        "splits": [
+          1,
+          2,
+          3,
+          4,
+          8,
+          16,
+          32,
+          64
+        ],
+        "total": 130
+      },
+      "most": {
+        "order": [
+          "content",
+          "substrate",
+          "direction",
+          "stride",
+          "size",
+          "along",
+          "across",
+          "offset"
+        ],
+        "splits": [
+          1,
+          2,
+          4,
+          8,
+          16,
+          32,
+          64,
+          128
+        ],
+        "total": 255
+      },
+      "reverse": {
+        "order": [
+          "across",
+          "along",
+          "size",
+          "stride",
+          "direction",
+          "substrate",
+          "content",
+          "offset"
+        ],
+        "splits": [
+          1,
+          2,
+          4,
+          8,
+          16,
+          32,
+          64,
+          128
+        ],
+        "total": 255
+      },
+      "discovered": {
+        "order": [
+          "offset",
+          "direction",
+          "stride",
+          "content",
+          "substrate",
+          "size",
+          "along",
+          "across"
+        ],
+        "splits": [
+          1,
+          2,
+          3,
+          4,
+          8,
+          16,
+          32,
+          64
+        ],
+        "total": 130
+      }
+    },
+    "factorizations_including_identity": 2187,
+    "counterexamples": 14197
+  },
+  "fixture": {
+    "rows": 55,
+    "blocks": 5,
+    "ignoring_access": 27,
+    "with_access": 28,
+    "selected": [
+      28,
+      55
+    ],
+    "local_numbers_sufficient": false
+  },
+  "counterexamples": {
+    "process_bitwise_width": 2,
+    "shortest_width": 1,
+    "minimal_alternatives": 2,
+    "pairwise_but_no_common_action": true,
+    "revisions": [
+      2,
+      4,
+      2
+    ]
+  }
+}

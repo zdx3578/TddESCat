@@ -1,0 +1,389 @@
+{
+  "source_digest": "bb8369f42d757889d421c4a42cd9ef913a9e7d008992f9a6c07a1e847a956b74",
+  "files": 352,
+  "physical_lines": 132143,
+  "outside": [],
+  "includes": 351,
+  "modules": {
+    "TddESCat": {
+      "files": 268,
+      "lines": 109457
+    },
+    "AdjacentEffects": {
+      "files": 70,
+      "lines": 17119
+    },
+    "NativeActionCategory": {
+      "files": 3,
+      "lines": 387
+    },
+    "CommonControl": {
+      "files": 10,
+      "lines": 2879
+    },
+    "OnlineDriver": {
+      "files": 1,
+      "lines": 2301
+    }
+  },
+  "largest_by_lines": [
+    [
+      "CircuitLearning.jl",
+      5404
+    ],
+    [
+      "ConceptConstruction.jl",
+      4743
+    ],
+    [
+      "RelationQueries.jl",
+      3122
+    ],
+    [
+      "ProjectedPlanning.jl",
+      2766
+    ],
+    [
+      "OnlineSession.jl",
+      2515
+    ],
+    [
+      "ProgramSemantics.jl",
+      2378
+    ],
+    [
+      "OnlineDriver.jl",
+      2301
+    ],
+    [
+      "MechanismLearning.jl",
+      2233
+    ],
+    [
+      "CognitiveStore.jl",
+      2094
+    ],
+    [
+      "RelationTasks.jl",
+      2015
+    ],
+    [
+      "MechanismPrediction.jl",
+      1954
+    ],
+    [
+      "ActionAgenda.jl",
+      1911
+    ]
+  ],
+  "driver_session_version_keys": [
+    "action_comparison_version",
+    "action_object_contract_version",
+    "action_object_stability_version",
+    "binding_method_version",
+    "click_binding_version",
+    "click_grid_version",
+    "cognitive_closure_version",
+    "common_action_version",
+    "confirmation_source_version",
+    "construction_use_audit_version",
+    "context_source_version",
+    "control_components_version",
+    "control_routing_version",
+    "control_use_collection_version",
+    "count_plan_version",
+    "coverage_service_version",
+    "effect_choice_rechecks_version",
+    "effect_invention_version",
+    "effect_preparation_version",
+    "effect_read_dependencies_version",
+    "effect_read_grouping_version",
+    "effect_transport_version",
+    "endpoint_history_version",
+    "exact_response_version",
+    "execution_trace_version",
+    "experiment_deadline_version",
+    "family_audit_version",
+    "frontier_preparation_version",
+    "frozen_relation_version",
+    "future_distinction_version",
+    "goal_batch_version",
+    "history_projection_version",
+    "history_protocol_learning_version",
+    "information_route_version",
+    "joint_distinction_version",
+    "joint_role_method_version",
+    "literal_routing_version",
+    "meter_activation_version",
+    "meter_goal_version",
+    "metered_motion_version",
+    "motion_application_version",
+    "motion_experiment_version",
+    "motion_priority_version",
+    "numeric_history_version",
+    "operator_monitor_version",
+    "parent_prediction_comparison_version",
+    "permutation_plan_version",
+    "permutation_route_version",
+    "phase_response_contract_version",
+    "phase_route_version",
+    "policy_conflict_refinement_version",
+    "policy_evidence_version",
+    "prefix_history_version",
+    "preservation_feedback_version",
+    "primitive_probe_version",
+    "projected_distinction_version",
+    "projected_effect_qualification_version",
+    "projected_prefix_version",
+    "projected_receipt_successor_version",
+    "public_goal_binding_version",
+    "public_goal_plan_version",
+    "query_role_version",
+    "rebound_refinement_version",
+    "recursive_discovery_version",
+    "regulation_experiment_version",
+    "response_operator_version",
+    "revision_service_version",
+    "role_binding_version",
+    "scalar_work_version",
+    "scope_rotation_version",
+    "scoped_control_ranking_version",
+    "scoped_use_version",
+    "self_diagnosis_version",
+    "service_vote_version",
+    "slot_probe_version",
+    "source_route_version",
+    "spatial_replication_version",
+    "spatial_start_version",
+    "stationary_opportunity_version",
+    "stationary_spatial_effect_version",
+    "temporal_input_version",
+    "terminal_timing_version",
+    "timing_effect_version",
+    "timing_origin_version",
+    "timing_probe_version",
+    "typed_control_validation_version",
+    "typed_prediction_training_version",
+    "unclaimed_version",
+    "unified_cognition_version",
+    "visual_preparation_version",
+    "window_effect_reference_version",
+    "window_history_routing_version"
+  ],
+  "driver_freeze": [
+    "freeze_action_opportunities",
+    "freeze_circuit_prediction",
+    "freeze_construction_use_lineage",
+    "freeze_control_use",
+    "freeze_control_uses",
+    "freeze_effect_choice_adoptions",
+    "freeze_effect_values!",
+    "freeze_exact_response",
+    "freeze_family_searches!",
+    "freeze_history_prediction",
+    "freeze_joint_method",
+    "freeze_late_plan_reads!",
+    "freeze_parent_predictions",
+    "freeze_policy_inputs",
+    "freeze_prefix_responses",
+    "freeze_program_probe",
+    "freeze_query_batch",
+    "freeze_question_contracts",
+    "freeze_receipt_dimensions",
+    "freeze_relation_reads!",
+    "freeze_residual_omissions",
+    "freeze_scoped_uses",
+    "freeze_spatial_replications!"
+  ],
+  "clone_scan": {
+    "window": 8,
+    "files": 0,
+    "union_lines": 0,
+    "file_pairs": 0,
+    "most_shared_windows": []
+  },
+  "callers": {
+    "minimal_distinction_cover": {
+      "files": 18,
+      "lines": 30,
+      "where": {
+        "ActionAgenda.jl": [
+          239
+        ],
+        "ActionObjectEvidence.jl": [
+          110
+        ],
+        "ConceptConstruction.jl": [
+          1509,
+          1774,
+          2420
+        ],
+        "ConstraintAdapter.jl": [
+          123
+        ],
+        "CoverGenerator.jl": [
+          68,
+          87
+        ],
+        "CoverModifiers.jl": [
+          173,
+          184,
+          186
+        ],
+        "DiscoveryRoleMethods.jl": [
+          22,
+          127
+        ],
+        "Measurement.jl": [
+          183
+        ],
+        "OperatorProjection.jl": [
+          125
+        ],
+        "Plan.jl": [
+          286,
+          304,
+          331
+        ],
+        "PolicyProjections.jl": [
+          49
+        ],
+        "PublicFrontier.jl": [
+          416
+        ],
+        "RelationQueries.jl": [
+          1203
+        ],
+        "RoleBindingExperiments.jl": [
+          178
+        ],
+        "SlotProgress.jl": [
+          53
+        ],
+        "SparseRoleCovers.jl": [
+          172,
+          178,
+          181,
+          196
+        ],
+        "TransitionConditions.jl": [
+          262,
+          282
+        ],
+        "WindowDiagnosis.jl": [
+          195
+        ]
+      }
+    },
+    "shortest_guard_cover": {
+      "files": 1,
+      "lines": 1,
+      "where": {
+        "GuardRepair.jl": [
+          541
+        ]
+      }
+    },
+    "separate_readings": {
+      "files": 7,
+      "lines": 7,
+      "where": {
+        "ActionEffectTasks.jl": [
+          271
+        ],
+        "EffectConstruction.jl": [
+          255
+        ],
+        "EffectMotion.jl": [
+          118
+        ],
+        "EffectTransportGuard.jl": [
+          67
+        ],
+        "HandlerSynthesis.jl": [
+          178
+        ],
+        "MembershipObservation.jl": [
+          154
+        ],
+        "MembershipRefinement.jl": [
+          133
+        ]
+      }
+    },
+    "witnessed_joint_refinements": {
+      "files": 4,
+      "lines": 5,
+      "where": {
+        "ClickDomains.jl": [
+          57
+        ],
+        "LiftDimensions.jl": [
+          142,
+          144
+        ],
+        "OrderTransfer.jl": [
+          89
+        ],
+        "UnclaimedObservations.jl": [
+          206
+        ]
+      }
+    },
+    "local_refinements": {
+      "files": 1,
+      "lines": 1,
+      "where": {
+        "ContrastDimensions.jl": [
+          192
+        ]
+      }
+    },
+    "grouped_cover": {
+      "files": 1,
+      "lines": 1,
+      "where": {
+        "CommonActions.jl": [
+          273
+        ]
+      }
+    },
+    "compare_controls": {
+      "files": 0,
+      "lines": 0,
+      "where": {}
+    },
+    "goal_fiber": {
+      "files": 0,
+      "lines": 0,
+      "where": {}
+    },
+    "binding_commutes": {
+      "files": 3,
+      "lines": 3,
+      "where": {
+        "CommonBindings.jl": [
+          277
+        ],
+        "ContactPreimages.jl": [
+          175
+        ],
+        "NativeActionCategory.jl": [
+          135
+        ]
+      }
+    },
+    "discover_projection!": {
+      "files": 2,
+      "lines": 2,
+      "where": {
+        "CalculationMethods.jl": [
+          65
+        ],
+        "MechanismPrediction.jl": [
+          597
+        ]
+      }
+    }
+  }
+}
