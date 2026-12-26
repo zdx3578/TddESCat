@@ -563,3 +563,45 @@ ACRoleReadout := function(sites,n)
     winner:=Minimum(List([1..Length(sites)],i->[Maximum(sites[i][3],total-sites[i][3]),sites[i]{[1,2]},i]));
     return [winner[3],stationary,winner[1]];
 end;
+
+# Selected protocols, passive tests, predictive confidence and pending
+# actions have independent obligations even on the same receipt.
+ACHistoryFeedback := function(kind,rows)
+    local reply,row,applied,matched,code;
+    reply:=[];
+    for row in rows do
+        if ForAny(row{[1..4]},b->not b in [0,1]) or
+            not row[5] in [0..1+ACDecisionBit(kind=1)] then Error("invalid history facts"); fi;
+        if kind=1 then
+            applied:=row[1]=1 and row[2]=1 and row[3]=1;
+            if row[5]=2 then code:=1;
+            elif not applied then code:=2+ACDecisionBit(row[2]=1);
+            elif row[4]=1 then code:=4;
+            elif row[5]=1 then code:=1;
+            else code:=5; fi;
+            Append(reply,[code,ACDecisionBit(applied)]);
+        elif kind=2 then
+            matched:=row[3]=1 and row[4]=1;
+            if row[1]=0 or row[2]=0 then code:=1;
+            elif row[5]=0 then code:=2;
+            elif matched then code:=3;
+            else code:=4; fi;
+            Append(reply,[code,ACDecisionBit(matched and code<>1)]);
+        elif kind=3 then
+            if row[1]=0 then code:=1;
+            elif row[2]=1 then code:=2;
+            else code:=3; fi;
+            Add(reply,code);
+            if row[3]=0 then code:=1;
+            elif row[4]=0 then code:=2;
+            elif row[5]=1 then code:=3;
+            else code:=4; fi;
+            Add(reply,code);
+        elif kind=4 then
+            if row[3]=1 then Add(reply,2);
+            elif row[2]=1 or row[1]=0 then Add(reply,0);
+            else Add(reply,1); fi;
+        else Error("unknown history review"); fi;
+    od;
+    return reply;
+end;

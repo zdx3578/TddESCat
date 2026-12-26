@@ -4648,6 +4648,74 @@ function history_protocol_boundary(row)
     return nothing
 end
 
+function history_feedback_codes(worker,mode,rows)
+    input=IOBuffer()
+    println(input,"49 ",length(rows))
+    println(input,mode)
+    for row in rows, value in row
+        print(input,Int(value),' ')
+    end
+    println(input)
+    codes=NativeActionCategory.exchange(worker,input,"history_feedback")
+    length(codes)==(mode==4 ? 1 : 2)*length(rows) || error("Incomplete history decision")
+    return codes
+end
+
+function history_progress(selected,same,observed,final,boundary)
+    forced=boundary in ("public_reset","isolated_action")
+    worker=NativeActionCategory.CHANNEL[]
+    if isnothing(worker)
+        applied=selected && same && observed
+        status,reason = if forced
+            "terminated",boundary
+        elseif !applied
+            "deviated",same ? "not_selected" : "outside_action_protocol"
+        elseif final
+            "completed",nothing
+        elseif !isnothing(boundary)
+            "terminated",boundary
+        else
+            "continuation",nothing
+        end
+        return applied,status,reason
+    end
+    facts=(selected,same,observed,final,forced ? 2 : Int(!isnothing(boundary)))
+    code,applied=history_feedback_codes(worker,1,(facts,))
+    statuses=("terminated","deviated","deviated","completed","continuation")
+    reasons=(boundary,"outside_action_protocol","not_selected",nothing,nothing)
+    return Bool(applied),statuses[code],reasons[code]
+end
+
+function history_test_results(rows)
+    isempty(rows) && return ()
+    worker=NativeActionCategory.CHANNEL[]
+    if isnothing(worker)
+        return map(rows) do (before,action,prior,now,final)
+            before && action || return (:outside_action_protocol,false)
+            matched=prior && now
+            return (final ? (matched ? :matched : :mismatched) : :continuation,matched)
+        end
+    end
+    codes=history_feedback_codes(worker,2,rows)
+    states=(:outside_action_protocol,:continuation,:matched,:mismatched)
+    return [(states[codes[2i-1]],Bool(codes[2i])) for i in eachindex(rows)]
+end
+
+function history_feedback_verdict(point,measured,dist,weight)
+    worker=NativeActionCategory.CHANNEL[]
+    if isnothing(worker)
+        verdict=isnothing(point) ? "unknown" : point["output"]==measured ? "supported" : "refuted"
+        spectral_status=isnothing(dist) ? nothing : isnothing(weight) ? "outside_observed_outputs" :
+            weight==0 ? "zero_observed_mass" : "scored"
+        return verdict,spectral_status
+    end
+    facts=(!isnothing(point),!isnothing(point) && point["output"]==measured,!isnothing(dist),
+        !isnothing(weight),weight==0)
+    prediction,mass=history_feedback_codes(worker,3,(facts,))
+    return ("unknown","supported","refuted")[prediction],
+        (nothing,"outside_observed_outputs","zero_observed_mass","scored")[mass]
+end
+
 function advance_history_protocol(record,event,output,boundary,selected,prediction)
     receipts=record["receipts"]
     any(r->r["event"]==event["event_id"],receipts) && return record
@@ -4659,18 +4727,8 @@ function advance_history_protocol(record,event,output,boundary,selected,predicti
     input=history_action(event["action"])
     selected_here=!isnothing(selected) && selected["ticket"]==record["ticket"]
     selected_here && selected["question"]!=record["question"] && error("Prospective question changed during service")
-    applied=selected_here && input==expected && !isnothing(output)
-    status,reason = if boundary in ("public_reset","isolated_action")
-        "terminated",boundary
-    elseif !applied
-        "deviated",input!=expected ? "outside_action_protocol" : "not_selected"
-    elseif idx==length(record["steps"])
-        "completed",nothing
-    elseif !isnothing(boundary)
-        "terminated",boundary
-    else
-        "continuation",nothing
-    end
+    applied,status,reason=history_progress(selected_here,input==expected,!isnothing(output),
+        idx==length(record["steps"]),boundary)
     receipt=Dict("command"=>event["command_ref"],"event"=>event["event_id"],"before"=>before,
         "input"=>input,"output"=>output,"boundary"=>boundary,"selected"=>selected_here,
         "applied"=>applied,"prediction"=>prediction)
@@ -4725,9 +4783,9 @@ function settle_history_prediction!(memory,store,prediction,agenda;event)
     relation_ref(row)==id && row.effects.before_id==p["before_ref"] || error("Unknown history receipt")
     measured=history_test_output(agenda,index,p["scopes"])
     point=p["point"]
-    verdict=isnothing(point) ? "unknown" : point["output"]==measured ? "supported" : "refuted"
     dist=p["distribution"]
     weight=isnothing(dist) ? nothing : get(dist,measured,nothing)
+    verdict,spectral_status=history_feedback_verdict(point,measured,dist,weight)
     controlled=get(p,"controlled",nothing)
     if !isnothing(controlled)
         record=circuit_blob(store,p["spectral_ref"])
@@ -4748,7 +4806,10 @@ function settle_history_prediction!(memory,store,prediction,agenda;event)
     prospective=NamedTuple[]
     protocol_updates=Dict{String,Any}()
     selected=get(p,"prospective_dispatch",nothing)
-    for t in get(p,"future_tests",())
+    tests=get(p,"future_tests",())
+    facts=NTuple{5,Bool}[]
+    observations=NamedTuple[]
+    for t in tests
         record,constructed=get!(models,t["model_ref"]) do
             record=circuit_blob(store,t["model_ref"])
             (record,Set(s["event"] for ep in record["episodes"] for s in ep["steps"]))
@@ -4758,16 +4819,15 @@ function settle_history_prediction!(memory,store,prediction,agenda;event)
         idx=length(t["events"])+1
         steps=t["steps"]
         output=history_test_output(agenda,index,t["scopes"])
-        status = if t["next_before"]!=p["before_ref"] || steps[idx][1]!=history_action(p["action"])
-            :outside_action_protocol
-        else
-            matches=t["matches"] && output==steps[idx][2]
-            if idx<length(steps)
-                continuing[t["id"]]=merge(t,Dict("events"=>[t["events"];id],"matches"=>matches,"next_before"=>id))
-                :continuation
-            else
-                matches ? :matched : :mismatched
-            end
+        push!(facts,(t["next_before"]==p["before_ref"],steps[idx][1]==history_action(p["action"]),
+            t["matches"],output==steps[idx][2],idx==length(steps)))
+        push!(observations,(;record,output))
+    end
+    results=history_test_results(facts)
+    for (t,obs,(status,matches)) in zip(tests,observations,results)
+        (;record,output)=obs
+        if status==:continuation
+            continuing[t["id"]]=merge(t,Dict("events"=>[t["events"];id],"matches"=>matches,"next_before"=>id))
         end
         push!(tested,(;ticket=t["id"],model_ref=t["model_ref"],column=t["column"],source=t["source"],
             start=t["start"],prefix=t["prefix"],events=[t["events"];id],status=string(status)))
@@ -4791,7 +4851,6 @@ function settle_history_prediction!(memory,store,prediction,agenda;event)
         actual=measured,log_probability=!isnothing(weight) && weight>0 ? log(weight) : nothing,provenance=p["provenance"])
     isempty(tested) || (feedback=merge(feedback,(future_tests=tested,)))
     isempty(prospective) || (feedback=merge(feedback,(protocols=prospective,)))
-    spectral_status=isnothing(dist) ? nothing : isnothing(weight) ? "outside_observed_outputs" : weight==0 ? "zero_observed_mass" : "scored"
     isnothing(spectral_status) || (feedback=merge(feedback,(;spectral_status)))
     if !isnothing(controlled)
         feedback=merge(feedback,(controlled=(;evidence=controlled,status=spectral_status),))
@@ -4906,6 +4965,30 @@ function collect_history_model!(memory,store,agenda)
     return nothing
 end
 
+function history_edge_selection(ordinary,spectral,controlled)
+    pending=isnothing(spectral) ? () : spectral.obligations
+    isempty(pending) && isempty(controlled) && return Dict{String,Any}(ordinary)
+    worker=NativeActionCategory.CHANNEL[]
+    if isnothing(worker)
+        edges=Dict{String,Any}(ordinary)
+        for k in pending
+            delete!(edges,k)
+        end
+        for (k,result) in controlled
+            edges[k]=result.distribution
+        end
+        return edges
+    end
+    labels=union(collect(keys(ordinary)),collect(keys(controlled)))
+    isempty(labels) && return Dict{String,Any}()
+    pending_keys=Set(pending)
+    rows=[(haskey(ordinary,k),k in pending_keys,haskey(controlled,k),0,0) for k in labels]
+    chosen=history_feedback_codes(worker,4,rows)
+    all(x->x in 0:2,chosen) || error("Invalid history edge source")
+    return Dict{String,Any}(k=>(source==1 ? ordinary[k] : controlled[k].distribution)
+        for (k,source) in zip(labels,chosen) if source!=0)
+end
+
 function history_experiment(memory,agenda,context,level;before_ref=nothing)
     level==memory.level || return nothing
     fit=memory.history
@@ -4935,29 +5018,13 @@ function history_experiment(memory,agenda,context,level;before_ref=nothing)
     if !isnothing(fit.model) && fit.model["origin"]==prefix.origin
         binding=history_walk(fit.model,prefix.steps)
         if binding.status==:supported
-            edges=Dict{String,Any}(fit.model["edges"][string(binding.state)])
-            if !isnothing(spectral)
-                for action in spectral.obligations
-                    delete!(edges,action)
-                end
-            end
-            for (action,result) in controlled
-                edges[action]=result.distribution
-            end
+            edges=history_edge_selection(fit.model["edges"][string(binding.state)],spectral,controlled)
             return (;scope=memory.history_ref,state=(mealy=binding.state,spectral,spectral_ref=memory.spectral_ref),
                 edges,next_tests,reads,preparations)
         end
     end
     isnothing(spectral) && isempty(next_tests) && isempty(controlled) && isempty(preparations) && return nothing
-    edges=isnothing(spectral) ? Dict{String,Any}() : Dict{String,Any}(spectral.edges)
-    if !isnothing(spectral)
-        for action in spectral.obligations
-            delete!(edges,action)
-        end
-    end
-    for (action,result) in controlled
-        edges[action]=result.distribution
-    end
+    edges=history_edge_selection(isnothing(spectral) ? Dict{String,Any}() : spectral.edges,spectral,controlled)
     return (;scope=memory.spectral_ref,state=spectral,edges,next_tests,reads,preparations)
 end
 
