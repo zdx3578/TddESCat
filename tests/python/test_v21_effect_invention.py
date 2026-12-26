@@ -22,14 +22,14 @@ class GeneratedPhaseTests(unittest.TestCase):
         audit.groups.update(old="old", start="start")
         audit.admitted["old"] = {}
 
-        def observe(before, event, command, prior, group, confirmed):
+        def observe(before, event, command, prior, group, confirmed, response=after):
             e = dict(before_ref=before, event_id=event, action=dict(id=command))
             menu = dict(commands=[], legal=[1, 2], calls=[], excluded=[])
             d = dict(menu=menu, command=[command, -1, -1], participation="no_method")
             answer = dict(parts=[], seal=None, judgment=None,
                           generation=dict(decisions=[], paths=[], accepted=[], missing=[]))
             c = dict(effect_invention=answer, repeat_confirmation=dict(group=group, origin=confirmed))
-            audit.verify(session, dict(effect_invention=d), c, e, (None, prior), after,
+            audit.verify(session, dict(effect_invention=d), c, e, (None, prior), response,
                          confirmed_groups={event: "start" if event == "boundary" else event})
 
         with self.assertRaisesRegex(ValueError, "confirmation origin"):
@@ -44,8 +44,19 @@ class GeneratedPhaseTests(unittest.TestCase):
         scope = source_scope([row[1] for row in audit.history], audit.groups)
         self.assertEqual(scope["events"], ["first", "next"])
         self.assertEqual(scope["support"], ["boundary", "first", "next", "start"])
+        self.assertFalse(audit.release_history((dict(event_id="next"), after)).interrupted)
+        observe("next", "isolate", 7, after, "isolate", "isolate")
+        self.assertFalse(audit.history)
+        observe("isolate", "again", 1, after, "again", "again")
+        history = audit.release_history((dict(event_id="again"), after))
+        self.assertTrue(history.interrupted)
+        self.assertEqual(history.links, ["isolate", "again"])
+        observe("again", "terminal", 2, after, "terminal", "terminal", dict(after, state="GAME_OVER"))
         audit.reset()
         self.assertFalse(audit.groups or audit.history)
+        for view in (screen, dict(after, game_id="other"), dict(after, frame=[[[1, 2]]])):
+            self.assertFalse(audit.release_history((dict(event_id="reset"), view)).interrupted)
+        self.assertTrue(audit.release_history((dict(event_id="reset"), dict(after, guid="new"))).interrupted)
 
     def test_shared_cost_and_partition(self):
         self.assertEqual(least_cover(((5, 10), (6, 13))), [5, 6])
