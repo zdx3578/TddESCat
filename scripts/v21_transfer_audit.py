@@ -203,7 +203,34 @@ def check_common_transfer(record, before, command, final, available, history=Non
     require(final == (set(prior.values())-opposed) | {e[1:] for e in changes}, "lost transfer consequence")
 
 
-def audit_matrix(path):
+def issued_prefixes(path):
+    """Reconstruct both history scopes, stopping before reading each command's result."""
+    import numpy as np
+
+    from tests.bench.v21_unseen_protocol import Issue, events
+
+    segment, level, orders = {}, {}, {}
+    before, status = None, None
+    for event in events(path):
+        if isinstance(event, Issue):
+            command = event.command
+            if command[0]:
+                yield event.step, command, before, segment, level, orders
+            continue
+        frames = np.frombuffer(event.pixels, np.uint8).reshape(-1, event.height, event.width)
+        if command[0] and event.aligned:
+            key = str(event.step)
+            level[key] = segment[key] = (command, before, frames[-1])
+            orders[key] = (command, before, list(frames))
+        else:
+            segment.clear()
+            if status != event.current[1] or (before is not None and before.shape != frames[-1].shape):
+                level.clear()
+                orders.clear()
+        before, status = frames[-1], event.current[1]
+
+
+def audit_matrix(path, *, public=()):
     """Replay consecutive pre-action rows, keeping histories separate for each capture."""
     import gzip
     import json
@@ -213,7 +240,8 @@ def audit_matrix(path):
     from tests.bench.v21_common_online import check_generation
 
     counts = Counter()
-    streams = {}
+    streams, captures = {}, {}
+    paths = {p.name.split(".")[0]: p for p in public}
     with gzip.open(path, "rt") as source:
         for raw in source:
             row = json.loads(raw)
@@ -225,7 +253,19 @@ def audit_matrix(path):
                 history[str(index-1)] = (*previous, before)
             # Zero denotes the opening observation. Only actual actions enter history.
             require(set(ticket["reads"])-{"0"} <= history.keys(), "non-prefix matrix reading")
-            check_generation(ticket, before, command, history=history)
+            if paths:
+                name = row["game"]
+                require(name in paths, "missing public matrix capture")
+                if name not in captures:
+                    captures[name] = issued_prefixes(paths[name])
+                expected = next(captures[name], None)
+                require(expected is not None and (index, tuple(command)) == expected[:2]
+                        and np.array_equal(before, expected[2]), "matrix prefix differs from public capture")
+                check_generation(ticket, before, command, history=expected[3],
+                                 clock_history=expected[4], order_history=expected[5])
+            else:
+                require(ticket["version"] < 44, "section audit needs original public captures")
+                check_generation(ticket, before, command, history=history)
             action = ticket["generation"]["programs"].get("transfer")
             if action:
                 counts[action["mode"]] += 1
@@ -234,6 +274,7 @@ def audit_matrix(path):
             counts["checked"] += 1
             streams[row["game"]] = (history, (command, before))
     require(counts["checked"], "empty matrix")
+    require(all(next(stream, None) is None for stream in captures.values()), "truncated public matrix")
     return dict(counts)
 
 
@@ -243,4 +284,9 @@ if __name__ == "__main__":
 
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("matrix")
-    print(json.dumps(audit_matrix(parser.parse_args().matrix), sort_keys=True))
+    from pathlib import Path
+
+    parser.add_argument("--public", type=Path, help="directory of original public .jsonl.gz captures")
+    args = parser.parse_args()
+    print(json.dumps(audit_matrix(args.matrix, public=args.public.glob("*.jsonl.gz") if args.public else ()),
+                     sort_keys=True))

@@ -15,7 +15,97 @@ from tests.bench.v21_common_replay import check_motion, edits, grade
 from tests.bench.v21_common_sdk import evaluate, initial
 
 
-def check_section(section, sweeps, available, before, command):
+def section_span(section, history, before, available):
+    """Rebuild the full band, including adjacent lines participating in each crossing."""
+    axis = section["axis"] - 1
+    extent = before.shape[1-axis]
+    value = section["value"]
+    spans = []
+    sources = []
+    for ref, (_, prior, result) in history.items():
+        if prior.shape != before.shape or result.shape != before.shape:
+            continue
+        changes = prior != result
+        if changes.sum() <= min(before.shape):
+            continue
+        net = int((result == value).sum())-int((prior == value).sum())
+        if net < min(before.shape):
+            continue
+        changed = np.count_nonzero(changes, axis=1-axis)
+        added = np.count_nonzero(changes & (result == value), axis=1-axis)
+        lines = np.flatnonzero(added > 1)
+        if len(lines) < 2:
+            continue
+        lo, hi = int(lines[0]), int(lines[-1])
+        if 2*net < (hi-lo+1)*extent:
+            continue
+        while lo and 4*changed[lo-1] >= extent:
+            lo -= 1
+        while hi+1 < len(added) and 4*changed[hi+1] >= extent:
+            hi += 1
+        spans.append((lo, hi))
+        sources.append(ref)
+    require(sources == section["sources"] and len(sources) >= 2 and set(sources) <= available,
+            "incomplete section history")
+    return min(x for x, _ in spans), max(y for _, y in spans)
+
+
+def check_surround(section, history, available, before, command, mask):
+    """Recompute the historical nearest source, reference distance and transfer eligibility."""
+    require(history is not None and "surround" in section, "missing section witness")
+    lo, hi = section_span(section, history, before, available)
+    free = np.ones(before.shape, dtype=bool)
+    for x, y in mask:
+        free[y, x] = False
+    outside = free.copy()
+    np.swapaxes(outside, 0, section["axis"]-1)[lo:hi+1] = False
+    candidates = {}
+    closest = before.size+1
+    selected = None
+    for ref, (key, prior, result) in history.items():
+        if tuple(key) != tuple(command) or prior.shape != before.shape or result.shape != before.shape:
+            continue
+        change = prior != result
+        changed = int(change.sum())
+        if changed <= before.size//6:
+            continue
+        candidates[ref] = prior, result
+        # A source carrying a rare pigment must bind it at the input.
+        counts = np.bincount(prior.ravel(), minlength=256)
+        rare = (counts > 0) & (counts**2 <= min(before.shape))
+        mismatch = prior != before
+        anchors = change & free & rare[prior]
+        if (not anchors.any() or (free & mismatch & rare[before]).any()
+                or 2*int((mismatch & anchors).sum()) > int(anchors.sum())):
+            continue
+        distance = int((mismatch & outside).sum())
+        if 2*distance < changed and distance < closest:
+            closest, selected = distance, ref
+    witness = None
+    if selected is not None:
+        prior, result = candidates[selected]
+        support = [selected]
+        result_cost = int(((before != result) & outside).sum())
+        groups = len(set(zip(before[outside].tolist(), prior[outside].tolist(), result[outside].tolist())))
+        if closest == 0:
+            status = "same"
+        elif result_cost <= closest:
+            status = "near_result"
+        else:
+            for ref, (a, b) in candidates.items():
+                if (ref != selected and not (((a != prior) | (b != result)) & outside).any()):
+                    support.append(ref)
+                    break
+            status = "repeated" if len(support) > 1 else "unconfirmed"
+        witness = dict(version=1, status=status, support=support, band=[lo, hi],
+                       size=int(outside.sum()), groups=groups, origin=closest, result=result_cost)
+    allowed = witness is not None and witness["status"] in ("same", "repeated")
+    require(set(candidates) <= available and section["surround"] == witness
+            and (section["mode"] == "replaced") == allowed
+            and (not allowed or section["source"] == selected), "incorrect section transfer witness")
+
+
+def check_section(section, sweeps, available, before, command, *, history=None, version=0):
     clock = {}
     h, w = before.shape
     for definition in sweeps:
@@ -49,6 +139,10 @@ def check_section(section, sweeps, available, before, command):
             and (mode == "bound" or section["offset"] == 0)
             and (mode != "waiting" or not advance) and (mode != "unknown" or advance),
             "invalid section placement")
+    if version >= 44:
+        check_surround(section, history, available, before, command, mask)
+    else:
+        require("surround" not in section, "unversioned section witness")
 
 
 def check_block(block, available, before, programs):
@@ -515,7 +609,9 @@ def check_generation(ticket, before, command, *, history=None, clock_history=Non
         require("section" in programs, "missing section trace")
     section = programs.get("section")
     if section is not None:
-        check_section(section, programs["sweeps"], available, before, command)
+        check_section(section, programs["sweeps"], available, before, command,
+                      history=history if clock_history is None else clock_history,
+                      version=ticket.get("version", 0))
     if ticket.get("version", 0) >= 11:
         require("block" in programs, "missing block trace")
     block = programs.get("block")
@@ -887,7 +983,7 @@ def audit(public, *, partial=False, on_receipt=None):
     peak = 0
     session = json.loads((public/"learning/session.json").read_bytes())
     version = session.get("common_action_version")
-    require(version in range(2, 44), "not a common control run")
+    require(version in range(2, 45), "not a common control run")
     for path in ordered_event_paths(public):
         event = json.loads(path.read_bytes())
         key = event["event_id"]

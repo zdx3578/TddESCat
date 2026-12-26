@@ -225,13 +225,15 @@ end
 
 section_line(i,h,axis)=axis==1 ? mod1(i,h) : cld(i,h)
 
+include("SectionWitness.jl")
+
 # Independently moving bands can coexist with a replacement of the larger
 # view. Test a binding on scarce, changed members and the unchanged region
 # outside the band. A disjoint view cannot inherit a wholesale replacement.
-function section_replacement(bank,sweeps,st,frame,command,body)
+function section_replacement(bank,sweeps,st,frame,command,body,equalize)
     history=sweeps.history
     candidates=get(bank.large,command,nothing)
-    isnothing(candidates) && return nothing
+    isnothing(candidates) && return nothing,nothing
     h,w=size(frame)
     shortest=typemax(Int)
     nearest=nothing
@@ -257,7 +259,7 @@ function section_replacement(bank,sweeps,st,frame,command,body)
                     lost+=old!=value
                 end
             end
-            if old!=value && !(st.lo<=section_line(ix,h,st.axis)<=st.hi)
+            if old!=value && ix ∉ st.clock && !(st.lo<=section_line(ix,h,st.axis)<=st.hi)
                 outside+=1
             end
         end
@@ -267,17 +269,23 @@ function section_replacement(bank,sweeps,st,frame,command,body)
             shortest=outside
         end
     end
-    !isnothing(nearest) && return (;rows=edits(frame,nearest.result),source=nearest.event,mode=:replaced)
+    witness=nothing
+    if !isnothing(nearest)
+        witness=section_witness(st,frame,history,candidates,nearest,shortest,equalize)
+        if witness.status in (:same,:repeated)
+            return (;rows=edits(frame,nearest.result),source=nearest.event,mode=:replaced),witness
+        end
+    end
     if length(body)>length(frame)÷6
         for (i,t) in pairs(history)
             t.command==command && t.changed<length(frame)÷6 &&
                 st.levels[i]==(st.occupancy,st.occupancy) || continue
             section_compatible(frame,t.original,st.clock) || continue
-            return (;rows=edits(frame,t.result),source=t.event,mode=:retained)
+            return (;rows=edits(frame,t.result),source=t.event,mode=:retained),witness
         end
-        return (;rows=Edit[],source=nothing,mode=:unresolved)
+        return (;rows=Edit[],source=nothing,mode=:unresolved),witness
     end
-    nothing
+    nothing,witness
 end
 
 function section_template(st,sweeps,frame)
@@ -311,9 +319,9 @@ function section_effect(bank,sweeps,frame,command,values,body;equalize=local_equ
     h,w=size(frame)
     history=sweeps.history
     (;axis,value,occupancy,phase,advance)=st
-    facts=(;axis,value,occupancy,base=st.base,phase,advance,commands=sort!(collect(st.commands)),
+    replacement,surround=section_replacement(bank,sweeps,st,frame,command,body,equalize)
+    facts=(;axis,value,occupancy,base=st.base,phase,advance,surround,commands=sort!(collect(st.commands)),
         sources=[history[s.sample].event for s in st.observations])
-    replacement=section_replacement(bank,sweeps,st,frame,command,body)
     if !isnothing(replacement)
         return replacement.rows,(;facts...,replacement.source,replacement.mode,offset=0)
     end

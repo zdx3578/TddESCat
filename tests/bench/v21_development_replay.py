@@ -50,7 +50,7 @@ def match_issue(data, ticket, order, frame, command):
 
 def check_matrix(folder, public, matrix, events, validator):
     """Match all signed commands of every selected capture, including reset boundaries."""
-    scope = audit_matrix(matrix)
+    scope = audit_matrix(matrix, public=public)
     with gzip.open(matrix, "rt") as records:
         chosen = {json.loads(line)["game"] for line in records}
     manifest = json.loads((folder / "manifest.json").read_bytes())
