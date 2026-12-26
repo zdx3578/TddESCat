@@ -240,6 +240,30 @@ ACRequest := function(stream,op,n,state)
             fi;
         od;
         return ACTiedProbes(List([1..n],i->a{[6*i-5..6*i]}),legs,parameters[1]);
+    elif op=40 then
+        m:=ACRead(stream,1)[1];
+        if m=1 then
+            a:=ACRead(stream,5*n);
+            return ACTransferFit(List([1..n],i->a{[5*i-4..5*i]}));
+        elif m=2 then
+            parameters:=ACRead(stream,12);
+            width:=parameters[12];
+            if width<0 or width>240 then Error("invalid prior table length"); fi;
+            legs:=[];
+            if width>0 then
+                a:=ACRead(stream,5*width);
+                legs:=List([1..width],i->a{[5*i-4..5*i]});
+            fi;
+            a:=ACRead(stream,9*n);
+            return ACTransferApply(List([1..n],i->a{[9*i-8..9*i]}),parameters,legs);
+        elif m=3 then
+            parameters:=ACRead(stream,3);
+            a:=ACRead(stream,5*n);
+            return ACTransferAnswer(List([1..n],i->a{[5*i-4..5*i]}),parameters);
+        elif m=4 then
+            a:=ACRead(stream,6*n);
+            return ACTransferRoles(List([1..n],i->a{[6*i-5..6*i]}));
+        fi;
     fi;
     Error("unknown action operation");
 end;
@@ -247,7 +271,7 @@ end;
 ACServe := function()
     local stream, request, session, seq, ops, op, answer, n, state;
     stream:=InputTextUser(); state:=rec(partitions:=[],readers:=fail,generation:=0);
-    ops:=["matches","cover","binding","visible","preimage","projection","factor","finite","minima","partitions","incidence","rebuild","offsets","inverse","rebind","restrict","trial_order","obligations","synthesize","interpret","derive","consume","retire","constructions","squares","glue","scope_train","scope_apply","leaders","service_plan","service_order","service_front","deadline","round","duties","comparison","preserve_scope","preserve","tied_probes"];
+    ops:=["matches","cover","binding","visible","preimage","projection","factor","finite","minima","partitions","incidence","rebuild","offsets","inverse","rebind","restrict","trial_order","obligations","synthesize","interpret","derive","consume","retire","constructions","squares","glue","scope_train","scope_apply","leaders","service_plan","service_order","service_front","deadline","round","duties","comparison","preserve_scope","preserve","tied_probes","transfer"];
     request:=ACRead(stream,5);
     session:=request[2];
     if request<>[22,session,0,0,0] or session<=0 then Error("invalid action handshake"); fi;
