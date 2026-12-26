@@ -1,0 +1,5 @@
+Precompiling packages...
+    TddESCat Being precompiled by another process (pid: 3171622, pidfile: /home/zdx/github/VSAHDC/.runtime/TddESCat/julia-depot/compiled/v1.12/TddESCat/qXFiq_vtFXe.ji.pidfile)
+  63382.1 ms  ✓ TddESCat
+  1 dependency successfully precompiled in 64 seconds. 171 already precompiled.
+action_cap versions=4.16.1,2026.12-24,2026.12-05 covers=935 distinct_covers=554 equalizers=11757 distinct_equalizers=8485 bindings=0 distinct_bindings=0 quotient_blocks=38564 native_quotients=199 startup_ns=2557263998 bridge_ns=11187645467

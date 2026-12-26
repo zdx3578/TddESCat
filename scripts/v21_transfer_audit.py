@@ -203,7 +203,7 @@ def check_common_transfer(record, before, command, final, available, history=Non
     require(final == (set(prior.values())-opposed) | {e[1:] for e in changes}, "lost transfer consequence")
 
 
-def issued_prefixes(path):
+def issued_prefixes(path, *, holds=None):
     """Reconstruct both history scopes, stopping before reading each command's result."""
     import numpy as np
 
@@ -223,6 +223,9 @@ def issued_prefixes(path):
         frames = np.frombuffer(event.pixels, np.uint8).reshape(-1, event.height, event.width)
         if command[0]:
             transport.observe(command, str(previous.step), str(event.step), previous.image, event.aligned)
+            if holds is not None and event.aligned:
+                holds.observe(str(event.step), previous.image, previous.width, previous.menu, command,
+                              tuple(f.tobytes() for f in frames))
         else:
             transport.previous = None
         previous = event
@@ -232,6 +235,8 @@ def issued_prefixes(path):
             orders[key] = (command, before, list(frames))
         else:
             segment.clear()
+            if holds is not None:
+                holds.restart(clear=status != event.current[1] or (before is not None and before.shape != frames[-1].shape))
             if status != event.current[1] or (before is not None and before.shape != frames[-1].shape):
                 level.clear()
                 orders.clear()
@@ -249,7 +254,8 @@ def audit_matrix(path, *, public=()):
     from tests.bench.v21_common_online import check_generation
 
     counts = Counter()
-    streams, captures = {}, {}
+    from scripts.v21_hold_audit import HoldAudit
+    streams, captures, holds = {}, {}, {}
     paths = {p.name.split(".")[0]: p for p in public}
     with gzip.open(path, "rt") as source:
         for raw in source:
@@ -270,12 +276,15 @@ def audit_matrix(path, *, public=()):
                 name = row["game"]
                 require(name in paths, "missing public matrix capture")
                 if name not in captures:
-                    captures[name] = issued_prefixes(paths[name])
+                    holds[name] = HoldAudit()
+                    captures[name] = issued_prefixes(paths[name], holds=holds[name])
                 expected = next(captures[name], None)
                 require(expected is not None and (index, tuple(command)) == expected[:2]
                         and np.array_equal(before, expected[2]), "matrix prefix differs from public capture")
                 verifier, prior = expected[6:]
                 verifier.prepare(ticket, name, str(prior.step), prior.image, prior.width, prior.menu, tuple(command))
+                holds[name].prepare(ticket, prior.image, prior.width, prior.menu, tuple(command))
+                counts["induced_holds"] += int(ticket.get("holding") is not None)
                 if ticket.get("transport") is not None:
                     counts["rebound_claims"] += len(ticket["transport"]["items"])
                     counts["rebound_writes"] += len(ticket["transport"]["extra"])

@@ -189,6 +189,7 @@ include("CommonMatching.jl")
 include("CommonActions.jl")
 include("GeneratedEffects.jl")
 include("ProcessConditions.jl")
+include("HoldConditions.jl")
 include("CommonBindings.jl")
 include("ControlComparisons.jl")
 mutable struct Memory

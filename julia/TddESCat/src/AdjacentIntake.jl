@@ -1,7 +1,7 @@
 # Public trial history is the durable log. The local index is a derived view,
 # never checkpointed or shared across runs. A restart rebuilds it from the exact
 # predecessor chain, before any action/color/component training projection.
-const COMMON_ACTION_VERSION=49
+const COMMON_ACTION_VERSION=50
 include("TransferCatalog.jl")
 include("TransferEvaluation.jl")
 
@@ -136,6 +136,22 @@ function registered_commitment(bank,frame,command,generated)
     result,merge(proof,(;native))
 end
 
+function hold_commitment(memory,frame,command,menu,forecast,generation)
+    A=AdjacentEffects
+    q=generation.ordered
+    if q.status!=:uncertain || forecast.expects_empty || !isempty(forecast.edits)
+        return forecast,generation,nothing
+    end
+    bank=memory.generated.ordered
+    proof=A.hold_condition(bank,frame,command,menu,q,memory.solve,NativeActionCategory.equalize)
+    isnothing(proof) && return forecast,generation,nothing
+    candidate=(;status=:induced_hold,q.count,windows=[A.Edit[] for _ in 1:q.count],sources=proof.support)
+    ordered=A.ordered_predict(bank,frame,command,A.Edit[],true,();candidate)
+    ordered.status==:induced_hold || return forecast,generation,nothing
+    reads=sort!(union(forecast.reads,proof.sources,proof.seed))
+    merge(forecast,(;expects_empty=true,reads)),merge(generation,(;ordered)),proof
+end
+
 function adjacent_commitment(memory,entry,action,proposal,source;control=nothing,archive=nothing)
     command=action_key(action)
     # Other services can supersede our proposal. Always forecast the final
@@ -148,6 +164,8 @@ function adjacent_commitment(memory,entry,action,proposal,source;control=nothing
     generated,transport=extend_transport(memory,entry,command,generated,archive)
     forecast=generated.prediction
     information,generation=process_commitment(memory,entry,command,generated)
+    forecast,generation,holding=hold_commitment(memory,frame,command,entry.observation.available_actions,
+                                                forecast,generation)
     combination=generation.combination
     route=proposal.route
     adopted=route.changed && route.proposal==command && source==:base
@@ -159,7 +177,8 @@ function adjacent_commitment(memory,entry,action,proposal,source;control=nothing
         isnothing(common.rule.condition) || union!(reads,common.rule.condition.rejected)
     end
     (;version=COMMON_ACTION_VERSION,before=entry.event["event_id"],forecast,route,adopted,
-        common,combination,control,generation,information,transport,registration,category=NativeActionCategory.certificate(),
+        common,combination,control,generation,information,transport,registration,holding,
+        category=NativeActionCategory.certificate(),
         history=memory.history.last,derived_from=memory.last_report,reads=sort!(reads))
 end
 

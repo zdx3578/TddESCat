@@ -632,6 +632,8 @@ def check_generation(ticket, before, command, *, history=None, clock_history=Non
     if ticket.get("version", 0) >= 42:
         from scripts.v21_ordered import check_order
         require("ordered" in trace, "missing ordered commitment")
+        require((trace["ordered"]["status"] == "induced_hold") ==
+                (ticket.get("version", 0) >= 50 and ticket.get("holding") is not None), "unsigned hold")
         if trace["ordered"]["status"] == "process":
             info = ticket.get("information")
             require(ticket["version"] >= 46 and info and info["mode"] == "repeated" and info["applied"]
@@ -999,7 +1001,7 @@ def audit(public, *, partial=False, on_receipt=None):
     peak = 0
     session = json.loads((public/"learning/session.json").read_bytes())
     version = session.get("common_action_version")
-    require(version in range(2, 50), "not a common control run")
+    require(version in range(2, 51), "not a common control run")
     from scripts.v21_process_audit import ProcessAudit
     process_audit = ProcessAudit()
     category_versions = None

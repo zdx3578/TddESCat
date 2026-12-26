@@ -1,0 +1,17 @@
+tests/julia/v21_hold_conditions.jl
+tests/julia/v21_process_conditions.jl
+tests/julia/v21_reference_programs.jl
+tests/julia/v21_registration.jl
+tests/julia/v21_foreign_transport.jl
+tests/julia/v21_heading_programs.jl
+tests/julia/v21_ordered_programs.jl
+tests/julia/v21_generated_effects.jl
+Precompiling packages...
+  94270.2 ms  ✓ TddESCat
+  1 dependency successfully precompiled in 95 seconds. 171 already precompiled.
+action_cap versions=4.16.1,2026.12-24,2026.12-05 covers=3 distinct_covers=3 equalizers=4 distinct_equalizers=3 bindings=0 distinct_bindings=0 quotient_blocks=6 native_quotients=4 startup_ns=3233445205 bridge_ns=57288165
+action_cap versions=4.16.1,2026.12-24,2026.12-05 covers=2 distinct_covers=1 equalizers=7 distinct_equalizers=7 bindings=0 distinct_bindings=0 quotient_blocks=2 native_quotients=2 startup_ns=4762086291 bridge_ns=5230302
+action_cap versions=4.16.1,2026.12-24,2026.12-05 covers=0 distinct_covers=0 equalizers=0 distinct_equalizers=0 bindings=0 distinct_bindings=0 quotient_blocks=0 native_quotients=0 startup_ns=3474255159 bridge_ns=86776782
+action_cap versions=4.16.1,2026.12-24,2026.12-05 covers=0 distinct_covers=0 equalizers=0 distinct_equalizers=0 bindings=0 distinct_bindings=0 quotient_blocks=0 native_quotients=0 startup_ns=2472809035 bridge_ns=1019061701
+Test Summary: | Pass  Total     Time
+专项          | 1446   1446  2m55.1s
