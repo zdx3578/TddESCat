@@ -151,7 +151,7 @@ class Checks:
             ("v22_response_incidence", self.gap, out/"observations.txt"),
             ("v22_role_contrasts", self.gap), ("v22_operational_round", out/"round.json"),
             ("v22_response_admission", out/"admission.json"),
-            ("v22_service_agenda",), ("v22_front",), ("v22_round_service",), ("v22_live_round", out/"live-round.json"),
+            ("v19_execution_trace",), ("v22_service_agenda",), ("v22_front",), ("v22_round_service",), ("v22_live_round", out/"live-round.json"),
             ("v22_commitment", out/"commitment.json", out/"unsent"),
         ]
         self.parallel([(self.jl, *args) for args in suites] + [(self.protocol,)])

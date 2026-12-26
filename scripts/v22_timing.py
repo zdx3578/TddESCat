@@ -17,6 +17,36 @@ def distribution(samples):
                 p95_ms=values[ceil(.95*n)-1]/1e6, max_ms=values[-1]/1e6)
 
 
+ARBITRATION_PHASES = ("interventions", "common", "operator_probes", "experiments", "circuit",
+                      "relation", "policy", "endpoint", "comparison", "observations",
+                      "frontier", "spatial_controls", "constructions", "windows", "effect_invention",
+                      "global_vote", "attachment")
+METRICS = ("wall_ns", "compile_ns", "recompile_ns", "gc_ns", "allocated_bytes",
+           "owner_lock_ns", "owner_wait_read_ns", "missing_wait_reports")
+
+
+def arbitration_interval(prior, current):
+    version = prior.get("arbitration_version")
+    clock = current.get("arbitration")
+    if version is None and clock is None:
+        return None
+    require(type(version) is int and version == 1 and prior["stage"] == "arbitration"
+            and isinstance(clock, dict) and clock["start_ns"] == prior["monotonic_ns"],
+            "Unbound arbitration timing")
+    phases = clock["phases"]
+    complete = current["stage"] == "prediction"
+    require(clock["complete"] is complete and 0 < len(phases) <= len(ARBITRATION_PHASES)
+            and (not complete or len(phases) == len(ARBITRATION_PHASES)), "Missing arbitration phases")
+    start = clock["start_ns"]
+    for name, phase in zip(ARBITRATION_PHASES, phases):
+        require(name == phase["phase"] and all(type(phase[k]) is int and phase[k] >= 0 for k in METRICS)
+                and type(phase["end_ns"]) is int and phase["end_ns"] == start + phase["wall_ns"],
+                "Invalid arbitration phase")
+        start = phase["end_ns"]
+    require(start == current["monotonic_ns"], "Dropped arbitration tail")
+    return clock
+
+
 def measure(records):
     intervals, open_spans, generations = [], [], set()
     prior = None
@@ -35,6 +65,9 @@ def measure(records):
             # The new boundary may name another command. Its elapsed time
             # and work belong to the previous command, including tail work.
             item = dict(elapsed_ns=dt, **{k: prior[k] for k in ("generation", "sequence", "command", "stage")})
+            arbitration = arbitration_interval(prior, r)
+            if arbitration:
+                item["arbitration"] = arbitration
             settlement = r.get("settlement")
             if settlement:
                 phases = settlement["phases"]
@@ -69,6 +102,7 @@ def timing(public, commands, *, partial=False):
     calls = Counter()
     totals = Counter()
     samples = defaultdict(list)
+    rounds = defaultdict(Counter)
     for line in lines:
         cmd, stage, amount = line["command"], line["stage"], line["elapsed_ns"]
         if stage == "public_roundtrip":
@@ -79,6 +113,8 @@ def timing(public, commands, *, partial=False):
         overall[stage] += amount
         rows[cmd][stage] += amount
         totals.update(line.get("settlement", {}))
+        for phase in line.get("arbitration", {}).get("phases", ()):
+            rounds[phase["phase"]].update({k: phase[k] for k in METRICS})
     incomplete = [c for c in commands if calls[c] != 1 or "persist_check" not in rows[c]]
     require(partial or not incomplete, "Missing or repeated roundtrip or settlement")
     for cmd in commands:
@@ -88,5 +124,5 @@ def timing(public, commands, *, partial=False):
     return dict(ledger=lines, unmeasured_tail=gaps, missing_or_repeated=incomplete,
                 unmatched_calls={k: n for k, n in calls.items() if k not in paid},
                 by_stage={k: distribution(v) for k, v in samples.items()}, total_ns=overall,
-                settlement_subset=totals, first=distribution(series[:1]), later=distribution(series[1:]),
+                arbitration_subset=rounds, settlement_subset=totals, first=distribution(series[:1]), later=distribution(series[1:]),
                 per_command={c: rows[c] for c in commands})

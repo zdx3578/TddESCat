@@ -5,9 +5,14 @@ const SETTLEMENT_PHASES = ("source_setup","effect_queries","effect_dependencies"
     "trial_archive","output_observations","observed_conditions","output_construction",
     "certificate_publication","revision_evidence","control_and_service","verdict")
 
+const ARBITRATION_PHASES = ("interventions","common","operator_probes","experiments","circuit",
+    "relation","policy","endpoint","comparison","observations",
+    "frontier","spatial_controls","constructions","windows","effect_invention",
+    "global_vote","attachment")
+
 # Allocation, GC and JIT are Julia-process counters and can overlap. A bridge
 # wait is attributed to the settling task only, never to an async completion.
-mutable struct SettlementClock
+mutable struct PhaseClock
     owner::Task
     phase::Int
     start::UInt64
@@ -22,22 +27,22 @@ mutable struct SettlementClock
     rows::Vector{NamedTuple}
 end
 
-function SettlementClock(now)
+function PhaseClock(now)
     bytes = Ref{Int64}()
     Base.gc_bytes(bytes)
     compilation,recompilation = Base.cumulative_compile_time_ns()
-    result=SettlementClock(current_task(),1,now,now,compilation,recompilation,bytes[],
+    result=PhaseClock(current_task(),1,now,now,compilation,recompilation,bytes[],
         Base.gc_time_ns(),0,0,0,NamedTuple[])
     Base.cumulative_compile_timing(true)
     return result
 end
 
-function close_settlement_phase!(clock,now)
+function close_phase!(clock,now,names)
     bytes=Ref{Int64}()
     Base.gc_bytes(bytes)
     compilation,recompilation=Base.cumulative_compile_time_ns()
     gc=Base.gc_time_ns()
-    push!(clock.rows,(;phase=SETTLEMENT_PHASES[clock.phase],end_ns=now,
+    push!(clock.rows,(;phase=names[clock.phase],end_ns=now,
         wall_ns=now-clock.last,compile_ns=compilation-clock.compilation,
         recompile_ns=recompilation-clock.recompilation,gc_ns=gc-clock.gc,
         allocated_bytes=bytes[]-clock.allocated,owner_lock_ns=clock.lock_ns,
@@ -71,12 +76,13 @@ mutable struct ExecutionTrace
     previous::UInt64
     counters::Dict{String,Int}
     calls::Dict{Tuple{String,String,String},Dict{String,Int}}
-    settlement::Union{Nothing,SettlementClock}
+    settlement::Union{Nothing,PhaseClock}
+    arbitration::Union{Nothing,PhaseClock}
     reuse::Dict{Symbol,ReuseAnalysis}
     program::Union{Nothing,ProgramInterval}
 end
 ExecutionTrace(path,generation,gate,command,before,sequence,previous,counters,calls)=
-    ExecutionTrace(path,generation,gate,command,before,sequence,previous,counters,calls,nothing,Dict(),nothing)
+    ExecutionTrace(path,generation,gate,command,before,sequence,previous,counters,calls,nothing,nothing,Dict(),nothing)
 
 function ExecutionTrace(store)
     path = store_path(store,"learning","execution.jsonl")
@@ -107,8 +113,21 @@ function settlement_phase!(name)
         next=clock.phase==4 && name=="response_learning" ? 8 : clock.phase+1
         clock.owner===current_task() && SETTLEMENT_PHASES[next]==name ||
             error("Unexpected settlement phase")
-        close_settlement_phase!(clock,time_ns())
+        close_phase!(clock,time_ns(),SETTLEMENT_PHASES)
         clock.phase=next
+    end
+end
+
+function arbitration_phase!(name)
+    trace=ACTIVE_EXECUTION[]
+    isnothing(trace) && return
+    lock(trace.gate) do
+        clock=trace.arbitration
+        !isnothing(clock) && clock.owner===current_task() &&
+            clock.phase<length(ARBITRATION_PHASES) && ARBITRATION_PHASES[clock.phase+1]==name ||
+            error("Unexpected arbitration phase")
+        close_phase!(clock,time_ns(),ARBITRATION_PHASES)
+        clock.phase+=1
     end
 end
 
@@ -138,7 +157,7 @@ end
 
 function bridge_work!(trace,generation,op,status,id,marks,service_ns)
     lock(trace.gate) do
-        clock=trace.settlement
+        clock=isnothing(trace.arbitration) ? trace.settlement : trace.arbitration
         if !isnothing(clock) && current_task()===clock.owner
             if marks[2]!=0
                 clock.lock_ns+=Int(marks[2]-marks[1])
@@ -202,14 +221,30 @@ function execution_stage!(stage,rec=nothing;sample=false,projection=nothing)
         if !isnothing(t.settlement)
             clock=t.settlement
             try
-                close_settlement_phase!(clock,now)
+                close_phase!(clock,now,SETTLEMENT_PHASES)
                 row=merge(row,(;settlement=(;start_ns=clock.start,complete=stage=="persist_check",phases=clock.rows)))
             finally
                 t.settlement=nothing
                 Base.cumulative_compile_timing(false)
             end
         end
-        stage=="settle_queries" && (t.settlement=SettlementClock(now))
+        if !isnothing(t.arbitration)
+            clock=t.arbitration
+            try
+                close_phase!(clock,now,ARBITRATION_PHASES)
+                complete=stage=="prediction" && clock.phase==length(ARBITRATION_PHASES)
+                row=merge(row,(;arbitration=(;start_ns=clock.start,complete,phases=clock.rows)))
+            finally
+                t.arbitration=nothing
+                Base.cumulative_compile_timing(false)
+            end
+        end
+        if stage=="arbitration"
+            t.arbitration=PhaseClock(now)
+            row=merge(row,(;arbitration_version=1))
+        elseif stage=="settle_queries"
+            t.settlement=PhaseClock(now)
+        end
         open(t.path,"a") do io
             write(io,JSON.json(row),'\n')
         end

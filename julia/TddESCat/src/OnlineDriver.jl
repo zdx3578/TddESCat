@@ -840,6 +840,7 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
         # service_domain and select_action_group protect *active* repeats,
         # paid branches, deadlines and committed control. Mere presence
         # must not suppress learning or recording the competing proposal.
+        arbitration_phase!("common")
         common_offer=if !frozen && relation_tasks &&
                 get(session_contract,"common_action_version",0)==COMMON_ACTION_VERSION
             native=!isnothing(NativeActionCategory.CHANNEL[])
@@ -851,6 +852,7 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
                 locked=composing || !isnothing(continuation) || !isnothing(program_cursor) ||
                     !isnothing(relation_policy_cursor))
         end
+        arbitration_phase!("operator_probes")
         if object_probes && !frozen && relation_tasks &&
                 get(session_contract,"slot_probe_version",0)===SLOT_PROBE_VERSION
             bind_slot_probes!(interventions,relations.outcomes,obs,knowledge.trials,rec.before_ref,
@@ -868,6 +870,7 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
                     delays=(ranked=decision.ranked,schedule=intervention_memory.primitive_schedule,
                         level=obs.levels_completed,ordinal=count))
         end
+        arbitration_phase!("experiments")
         experiment_offers = if frozen
             NamedTuple[]
         else
@@ -881,6 +884,7 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
         phase_reader = phase_version>=2 ? phase_response_reader(relations,obs,context;
             interpretation_index,dynamic_interpretations=action_object_contract_version>=5) : nothing
         information_routing=relation_tasks && get(session_contract,"information_route_version",0)==1
+        arbitration_phase!("circuit")
         circuit_designs = relation_tasks && haskey(backends,"circuit_query") ?
             evaluate_circuit_designs(responses,relations,context,decision,backends["circuit_query"];
                 before_ref=rec.before_ref,public_output_contract,information_routing) : Dict()
@@ -893,6 +897,7 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
             comparable_circuit_design_scores(circuit_designs,circuit_scores)
         relation_comparison = isempty(relation_scores) ? nothing : Ref{Any}(nothing)
         information_order=information_routing ? Ref{Any}(nothing) : nothing
+        arbitration_phase!("relation")
         relation_offers = if relation_tasks
             proposed = relation_experiments(relations,obs,decision,interventions,context;meters,
                 uncertainty=relation_scores,
@@ -926,6 +931,7 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
                     [candidate],nothing,decision,obs,rec.before_ref,remaining))
             end
         end
+        arbitration_phase!("policy")
         batch=query_batch(rec.before_ref,obs,context,transfer;goals=shared_goals,
             share_roles=get(session_contract,"query_role_version",0)===QUERY_ROLE_VERSION)
         decision=merge(decision,(query_batch=batch,))
@@ -945,6 +951,7 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
                 relations,obs,decision;meters,relation=relation_offers,
                 revalidate=transfer,withdrawn=target_withdrawals,guard_context)
         end
+        arbitration_phase!("endpoint")
         endpoint_projections=frozen || get(session_contract,"common_action_version",0)<54 ? nothing : NamedTuple[]
         revisits=isnothing(endpoint_projections) ? nothing : revisit_projection(adjacent_memory,knowledge,entry;
             version=session_contract["common_action_version"]>=55 ? 2 : 1)
@@ -958,6 +965,7 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
             append!(relation_offers,query_experiments!(relations,obs,decision,meters;endpoint,service,slot_sources,
                 click_sites,click_offers=relation_offers))
         end
+        arbitration_phase!("comparison")
         policy_yield = !isnothing(policy_experiment_after) && !isnothing(relation_policy) &&
             isnothing(relation_policy_cursor)
         comparison_context = isnothing(effect_comparisons) ? nothing : (isnothing(context) ? relation_context(obs) : context)
@@ -966,6 +974,7 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
         comparison = isnothing(effect_comparisons) ? nothing :
             next_effect_comparison(effect_comparisons,obs,decision.groups;context=comparison_context,confirmation,
                 distinction=contrast_reader,compact=compact_distinction,condition_change=()->certified_condition_change(rec.store,entry))
+        arbitration_phase!("observations")
         declared_proofs=dispatch_proofs(backends,obs,rec.before_ref,factor_role_memo)
         contrast_rows = filter(row->row.separation>0,decision.ranked)
         residual_observations=residual_omission_experiments ? knowledge.constructions.residual_omission_observations : nothing
@@ -988,6 +997,7 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
                 knowledge.dependencies.invalid,obs)
             decision=merge(decision,(;binding_lookup))
         end
+        arbitration_phase!("frontier")
         frontier = if relation_tasks && !isnothing(exploration_frontier)
             residual_search=if residual_preparations
                 observations=Dict{String,NamedTuple}()
@@ -1000,6 +1010,7 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
         end
         repair_offers=frozen || isempty(knowledge.open_repairs) ? () :
             open_repair_offers(knowledge,decision,obs,history,meters,rec.before_ref)
+        arbitration_phase!("spatial_controls")
         spatial_offer=spatial_choice
         science_scope=(before_ref=rec.before_ref,cutoff=entry.event["sequence"],context)
         spatial_use=!relation_tasks || isnothing(spatial) || isnothing(visual) ? nothing :
@@ -1028,6 +1039,7 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
         else
             ()
         end
+        arbitration_phase!("constructions")
         construction_offers=action_comparison ? construction_observation_offers(knowledge,obs,rec.before_ref,decision.ranked) : ()
         if relation_tasks && !isempty(goal_offers)
             before_outputs=get(knowledge.access.output_events,rec.before_ref,())
@@ -1047,6 +1059,7 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
                 end
             end
         end
+        arbitration_phase!("windows")
         receipt_goal=adopt_projected_receipts ? projected_receipt_goal(goal_cursor,item) : nothing
         window_requests=available_window_requests(rec.store,epoch.parent,
             !frozen && get(session_contract,"self_diagnosis_version",0) in (1,2,3))
@@ -1063,6 +1076,7 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
         if !isnothing(joint_trial) && !isnothing(joint_trial.offer)
             push!(relation_offers,joint_trial.offer)
         end
+        arbitration_phase!("effect_invention")
         phase_methods=get(session_contract,"effect_invention_version",0)===EFFECT_CONSTRUCTION_VERSION ?
             effect_menu(knowledge,entry,decision.ranked;frozen,release=get(session_contract,"effect_transport_version",0)===6) : nothing
         effect_offers=isnothing(phase_methods) ? () : phase_methods.offers
@@ -1098,6 +1112,7 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
             withhold_priority=get(session_contract,"withhold_motion_priority_sequence",nothing),
             scope_rotation_version,permutation_routes=!frozen && get(session_contract,"permutation_route_version",0)==1,
             coverage_service=coverage_service_version==1 && !frozen,experiment_deadline_version,spatial_start_version)
+        arbitration_phase!("global_vote")
         response_round=nothing
         if !frozen && !isnothing(adjacent_memory.quotient)
             preview=(ar,live,proposal)->preview_operational(adjacent_memory,knowledge,entry,ar,live,proposal,common_offer)
@@ -1114,6 +1129,7 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
             adjacent_proposal=response_round.proposal
         end
         arbitration=isnothing(response_round) ? choose_round(item,()) : response_round.ar
+        arbitration_phase!("attachment")
         arbitration = attach_phase_response(arbitration,phase_reader)
         output_distinctions=something(arbitration.output_distinctions,(;compared=Dict(),prepared=Dict(),sources=Dict()))
         execution_stage!("prediction")

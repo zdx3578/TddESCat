@@ -3,7 +3,7 @@ from copy import deepcopy
 import unittest
 
 from scripts.v22_receipts import aggregate, prediction, ratios, route_contrast, window_edges
-from scripts.v22_timing import distribution, measure
+from scripts.v22_timing import ARBITRATION_PHASES, METRICS, distribution, measure
 
 
 def interval(seq, start, duration, stage="ready", command="a", generation="first"):
@@ -28,6 +28,30 @@ class ReceiptTests(unittest.TestCase):
             mutated[2][key] = value
             with self.subTest(key=key), self.assertRaises(ValueError):
                 measure(mutated)
+
+    def test_arbitration_intervals(self):
+        n = len(ARBITRATION_PHASES)
+        phases = [dict(phase=name, end_ns=101+i, **dict.fromkeys(METRICS, 1))
+                  for i, name in enumerate(ARBITRATION_PHASES)]
+        events = [dict(interval(1, 100, None, "arbitration"), arbitration_version=1),
+                  dict(interval(2, 100+n, n, "prediction"), arbitration=dict(complete=True, start_ns=100, phases=phases))]
+        self.assertEqual(measure(events)[0][0]["arbitration"]["phases"], phases)
+        for key, value in (("phase", "unknown"), ("end_ns", 0), ("wall_ns", True), ("compile_ns", -1)):
+            mutated = deepcopy(events)
+            mutated[1]["arbitration"]["phases"][1][key] = value
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                measure(mutated)
+        for index, key in ((1, "arbitration"), (0, "arbitration_version")):
+            mutated = deepcopy(events)
+            mutated[index].pop(key)
+            with self.assertRaises(ValueError):
+                measure(mutated)
+        events[1]["arbitration"]["phases"].pop()
+        with self.assertRaises(ValueError):
+            measure(events)
+        events[1].update(stage="closed", monotonic_ns=99+n, previous_ns=n-1)
+        events[1]["arbitration"]["complete"] = False
+        self.assertFalse(measure(events)[0][0]["arbitration"]["complete"])
 
     def test_empty_change_with_ordered_restoration(self):
         initial = dict(frame=[[[0, 1]]])

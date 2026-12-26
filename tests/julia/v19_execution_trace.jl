@@ -92,3 +92,37 @@ end
     @test length(reader.keys.encoded)==2
     @test isempty(t.trial_component_reader().measured)
 end
+
+@testset "仲裁独立计量，共享编译和等待边界，异常尾段不充作完整" begin
+    t=TddESCat
+    mktempdir() do dir
+        trace=t.ExecutionTrace(t.RunStore(dir))
+        Base.ScopedValues.with(t.ACTIVE_EXECUTION=>trace) do
+            t.execution_stage!("startup")
+            t.execution_stage!("arbitration")
+            @test_throws ErrorException t.arbitration_phase!("attachment")
+            @sync @async @test_throws ErrorException t.arbitration_phase!("common")
+            marks=UInt64[time_ns()-UInt64(20-i) for i in 1:7]
+            t.bridge_work!(trace,"worker","op","completed",1,marks,0)
+            @sync @async t.bridge_work!(trace,"worker","op","completed",2,marks,0)
+            for name in t.ARBITRATION_PHASES[2:end]
+                t.arbitration_phase!(name)
+            end
+            t.execution_stage!("prediction")
+            rows=t.parse_json.(readlines(trace.path))
+            phases=rows[end]["arbitration"]["phases"]
+            @test rows[2]["arbitration_version"]==1 && rows[3]["arbitration"]["complete"]
+            @test Tuple(p["phase"] for p in phases)==t.ARBITRATION_PHASES
+            @test sum(p["wall_ns"] for p in phases)==rows[end]["previous_ns"]
+            @test sum(p["owner_wait_read_ns"] for p in phases)==marks[5]-marks[4]
+            @test only(rows[end]["calls"])["counts"]["wait_read"]==2*(marks[5]-marks[4])
+            @test isnothing(trace.arbitration) && isnothing(trace.settlement)
+            t.execution_stage!("arbitration")
+            t.execution_stage!("failed")
+            last_row=t.parse_json(last(readlines(trace.path)))
+            @test !last_row["arbitration"]["complete"]
+            @test only(last_row["arbitration"]["phases"])["wall_ns"]==last_row["previous_ns"]
+            @test isnothing(trace.arbitration)
+        end
+    end
+end
