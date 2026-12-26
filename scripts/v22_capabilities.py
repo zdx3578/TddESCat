@@ -565,7 +565,12 @@ def integration_notes(folder, build):
         paths = [x["path"] for x in json.loads(read(base+"network.json")) if x.get("backend_executed")]
         actions = ["/api/cmd/ACTION6", "/api/cmd/RESET", "/api/cmd/ACTION7"] if mode == "coordinates" else [
             "/api/cmd/ACTION1"]
-        require(paths == fault["network"][mode] == ["/api/scorecard/open", "/api/cmd/RESET", *actions],
+        suffix = ["/api/scorecard/close"] if mode == "coordinates" and audit.get("card_closed") == 1 else []
+        if suffix:
+            card = json.loads(read(base+"public/commands/c000000006.json"))
+            require(card["kind"] == "close_scorecard" and card["path"] == suffix[0] and
+                    card["completion"] == "confirmed" and "dispatch" not in card, "unbound scorecard close")
+        require(paths == fault["network"][mode] == ["/api/scorecard/open", "/api/cmd/RESET", *actions, *suffix],
                 "unexpected loopback transmission")
         public = base+"public/"
         contract = json.loads(read(public+"learning/session.json"))["native_action_category"]

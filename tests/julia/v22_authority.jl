@@ -143,6 +143,27 @@ function run(case)
             T.atomic_write(path,saved)
         end
         @test length(T.recover_run(store))==4
+        N.with_backend(N.contract()) do
+            T.with_live_authority(restored,false) do
+                card=restored.card_id
+                body=Dict("card_id"=>card)
+                close()=T.prepare_command(restored,"close_scorecard",T.SCORECARD_CLOSE,body)
+                @test_throws ErrorException T.prepare_command(restored,"close_scorecard",T.RESET_ROUTE,body)
+                @test_throws ErrorException T.prepare_command(restored,"close_scorecard",T.SCORECARD_CLOSE,
+                                                              Dict("card_id"=>"other"))
+                @test_throws ErrorException T.prepare_command(restored,"open_scorecard",T.SCORECARD_OPEN,Dict())
+                @test_throws ErrorException Base.ScopedValues.with(close,T.NATIVE_PERMISSION=>:already_issued)
+                @test restored.next_sequence==6 && restored.card_id==card
+                result=T.close_scorecard!(restored)
+                @test result["completion"]=="confirmed" && isnothing(restored.card_id)
+                @test_throws ErrorException T.close_scorecard!(restored)
+                @test restored.next_sequence==7 && restored.sent_count==4 && restored.ordinary_sent==2
+                for leaf in ("issued","closed")
+                    @test !ispath(T.store_path(store,"learning","authority",leaf,"c000000006.json"))
+                end
+            end
+        end
+        @test length(T.recover_run(store))==4
         @test isnothing(N.CHANNEL[])
     end
 end
