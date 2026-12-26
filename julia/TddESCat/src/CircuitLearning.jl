@@ -3904,7 +3904,7 @@ function circuit_information_proposal(decision,scores,scope;designs=Dict())
     return argmax(p->p.information,filter(p->get(p.obligation,:comparison_domain,nothing)==domain,positive))
 end
 
-function history_walk(model,steps)
+function frozen_history_walk(model,steps)
     state = model["initial"]
     for step in steps
         edge = get(model["edges"][string(state)],step.input,nothing)
@@ -3913,6 +3913,78 @@ function history_walk(model,steps)
         state = edge["state"]
     end
     return (;status=:supported,state,event=nothing)
+end
+
+# Only the symbols of the requested paths cross the native boundary. Share
+# repeated prefixes by input and observed output, retaining the complete
+# source path for each leaf so that equal tests keep distinct witnesses.
+function native_history_paths(worker,model,paths)
+    symbols=Dict{String,Int}()
+    outputs=Dict{String,Int}()
+    unique_nodes=Dict{NTuple{3,Int},Int}()
+    nodes=NTuple{3,Int}[]
+    leaves=Int[]
+    for steps in paths
+        parent=0
+        for step in steps
+            a=get!(symbols,step.input,length(symbols)+1)
+            b=get!(outputs,step.output,length(outputs)+1)
+            node=(parent,a,b)
+            parent=get!(unique_nodes,node) do
+                push!(nodes,node)
+                length(nodes)
+            end
+        end
+        push!(leaves,parent)
+    end
+    edges=NTuple{4,Int}[]
+    if !isempty(nodes)
+        for (key,transitions) in model["edges"]
+            state=parse(Int,key)
+            for (action,edge) in transitions
+                symbol=get(symbols,action,0)
+                (iszero(symbol) || isnothing(edge)) && continue
+                push!(edges,(state,symbol,get(outputs,edge["output"],0),edge["state"]))
+            end
+        end
+    end
+    input=IOBuffer()
+    println(input,"48 ",length(paths))
+    println(input,model["initial"],' ',length(edges),' ',length(nodes))
+    for (s,a,b,next) in edges
+        print(input,s,' ',a,' ',b,' ',next,' ')
+    end
+    println(input)
+    for (p,a,b) in nodes
+        print(input,p,' ',a,' ',b,' ')
+    end
+    println(input)
+    println(input,join(leaves,' '))
+    raw=NativeActionCategory.exchange(worker,input,"history_paths")
+    length(raw)==1+3length(paths) && 0<=raw[1]<=length(nodes) || error("Invalid history reply")
+    statuses=(:supported,:unknown,:contradicted)
+    walks=map(eachindex(paths)) do i
+        code,state,k=raw[3i-1],raw[3i],raw[3i+1]
+        1<=code<=3 && state>=0 && (code==1 ? k==0 : 1<=k<=length(paths[i])) ||
+            error("Unbound history result")
+        (;status=statuses[code],state,event=k==0 ? nothing : paths[i][k].event)
+    end
+    return (;walks,nodes=length(nodes),steps=sum(length,paths),edges=length(edges),evaluated=raw[1])
+end
+
+function history_walk(model,steps)
+    worker=NativeActionCategory.CHANNEL[]
+    isnothing(worker) && return frozen_history_walk(model,steps)
+    return only(native_history_paths(worker,model,(steps,)).walks)
+end
+
+function history_agrees(model,episodes)
+    isempty(episodes) && return true
+    all(ep->ep.origin==model["origin"],episodes) || return false
+    worker=NativeActionCategory.CHANNEL[]
+    isnothing(worker) && return all(ep->frozen_history_walk(model,ep.steps).status!=:contradicted,episodes)
+    batch=native_history_paths(worker,model,[ep.steps for ep in episodes])
+    return all(r->r.status!=:contradicted,batch.walks)
 end
 
 function recorded_history_prefix(agenda,context;scopes=nothing,previous=agenda.previous)
@@ -4803,7 +4875,7 @@ function collect_history_model!(memory,store,agenda)
     applicable = if learned && same_sources
         reads = sort!([step.event for ep in result.corpus.episodes for step in ep.steps])
         model["read_events"] == reads || error("History learner changed the source evidence")
-        all(ep->ep.origin == model["origin"] && history_walk(model,ep.steps).status != :contradicted,corpus.episodes)
+        history_agrees(model,corpus.episodes)
     else
         false
     end
@@ -5313,7 +5385,7 @@ function restore_response_artifacts!(memory,store,agenda,worker;refs=nothing,cha
             memory.spectral = history_spectral_record(r)
             model = r["model"]
             if r["applicable"] && !isnothing(model) &&
-                    all(ep->ep.origin==model["origin"] && history_walk(model,ep.steps).status!=:contradicted,corpus.episodes)
+                    history_agrees(model,corpus.episodes)
                 memory.history.model = model
                 memory.history.scope = r["snapshot"]
                 history = :restored
