@@ -150,3 +150,37 @@ class LateGoalCommands(unittest.TestCase):
             missing["scalar_work"]["competition"].pop(i)
             with self.assertRaises(ValueError):
                 validate(candidate=missing)
+
+    def test_only_independently_replayed_effects_can_supply_an_extra_click(self):
+        decision = self.decision | dict(public_goal_bindings=[])
+        candidate = decision["candidates"][-1]
+        command = candidate["action"]
+        candidate["reason"] = "click_role_unproved"
+        op = "prepare_observed_effect"
+        proof = ("x", (op, command))
+        decision["task_arbitration"] = dict(candidates=[dict(question="x", reason=op, action=command)])
+
+        def verify(bindings):
+            return checked_scalar_work(decision, {}, self.event, 2, prior=self.prior, ledger=True,
+                                       verified_goal_bindings=[], verified_effect_bindings=bindings)
+
+        row, = verify([proof])["late_goal_commands"]
+        self.assertEqual(row["experiments"], [dict(question="x", operation=op)])
+        self.assertEqual(row["goals"], [])
+        self.assertIsNone(row["authorization"])
+        reason = "click_role_unproved,learned_condition_unknown,observed_color_precondition"
+        candidate["reason"] = reason
+        self.assertEqual(verify([proof])["late_goal_commands"][0]["refusal"], reason)
+        for invalid in (reason + ",published_joint_effects", reason + ",uncovered",
+                        reason + ",selection_already_matches,selection_already_matches",
+                        "learned_condition_unknown,click_role_unproved"):
+            candidate["reason"] = invalid
+            with self.assertRaises(ValueError):
+                verify([proof])
+        candidate["reason"] = reason
+        for bindings in ([], [("x", (op, dict(id=6, x=2, y=0)))]):
+            with self.assertRaises(ValueError):
+                verify(bindings)
+        candidate["projected_sources"] = ["unverified"]
+        with self.assertRaises(ValueError):
+            verify([proof])

@@ -206,7 +206,21 @@ def _unbound_offer(contract, decision, event, prediction):
                 "source", "reason", "subject", "action", "question", "before_ref", "queries", "model"}):
         return None
     command = [action["id"], action.get("x", -1), action.get("y", -1)]
-    domain = [reason, command, [], subject[3], [], None, None]
+    # ActionAgenda projects the obligation onto the question domain. Two
+    # offers can share a paid command and the same tests while only one
+    # requests a comparison of still unverified roles.
+    fields = []
+    obligation = subject[4]
+    if reason == "test_concrete_effect" and obligation is not None:
+        if (action["id"] == 6 or not isinstance(obligation, dict)
+                or set(obligation) != {"comparison", "producers"}
+                or obligation["comparison"] != "distinguish_moving_roles"
+                or not isinstance(obligation["producers"], list) or not obligation["producers"]
+                or not isinstance(subject[3], list)
+                or any(not isinstance(p, str) or p not in subject[3] for p in obligation["producers"])):
+            raise ValueError("Unbound comparison lacks its own tested producers")
+        fields.append(["producers", obligation["producers"]])
+    domain = [reason, command, [], subject[3], fields, None, None]
     key = semantic_digest(["relation", domain])
     arbitration = decision["task_arbitration"]
     offers = [p for p in arbitration["candidates"] if p["question"] == key]
@@ -273,7 +287,7 @@ def pending_concrete_effect(contract, decision, event, prediction, endpoints):
     if contract["reason"] != "test_concrete_effect":
         return None
     key = _unbound_offer(contract, decision, event, prediction)
-    if key is None or contract["subject"][4] is not None:
+    if key is None:
         return None
     action, subject, reason = event["action"], contract["subject"], contract["reason"]
     task = decision.get("public_relation_task") or {}
