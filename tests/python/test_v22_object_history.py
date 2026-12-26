@@ -26,6 +26,24 @@ def use():
 
 
 class ObjectHistory(unittest.TestCase):
+    def test_reader_cut_and_classification(self):
+        sample = json.loads((Path(__file__).parents[1]/"fixtures/v22_reader_runtime.json").read_bytes())
+        for row in sample["history"]:
+            for name in ("prior", "after"):
+                row[name] = np.asarray(row[name])
+        program, = sample["report"]["programs"]
+        rows = deletion_evidence(program, sample["history"])["readings"]
+        self.assertEqual(rows["generated"]["status"], "separated")
+        self.assertEqual(rows["click_x"]["status"], "separated")
+        self.assertEqual(rows["click_y"]["status"], "equivalent_here")
+        first, second = program["reader"]["policies"][:2]
+        example = dict(use(), readings=["generated"], reader_code=first["code"])
+        self.assertNotEqual(classify_law(example, 0), classify_law(dict(example, reader_code=second["code"]), 0))
+        translated = dict(example, action=[6, 4, 2], origin=[3, 2], goals=[[3, 2, 1, 0], [3, 3, 1, 0]])
+        self.assertEqual(classify_law(translated, 0), classify_law(example, 0))
+        with self.assertRaisesRegex(ValueError, "reader code"):
+            classify_law(dict(use(), readings=["generated"]), 0)
+
     def test_fixed_claim_removal(self):
         report, history = fixture()
         p = report["programs"][0]
