@@ -492,3 +492,26 @@ ACTiedProbes := function(rows,visits,allow)
 end;
 
 ReadPackage("ActionCognition","gap/Transactions.gi");
+
+# A common prefix (click, intervention, visit count) is paid once. Remove
+# known-history rows only in the history arms. Equal keys retain the first
+# occurrence, even when two sources have the same complete command.
+ACInformationOrders := function(rows)
+    local restricted,field,best,history,winners;
+    if IsEmpty(rows) or ForAny(rows,r->Length(r)<>6 or
+        ForAny(r{[1,2,4]},b->not b in [0,1]) or r[3]<0 or r[5]<1 or r[6]<1)
+    then Error("unbound indirect priority"); fi;
+    restricted:=[1..Length(rows)];
+    for field in [1..3] do
+        best:=Minimum(List(restricted,i->rows[i][field]));
+        restricted:=Filtered(restricted,i->rows[i][field]=best);
+    od;
+    history:=Filtered(restricted,i->rows[i][4]=0);
+    winners:=function(eligible)
+        return [Minimum(List(eligible,i->[rows[i][6],i]))[2],
+                Minimum(List(eligible,i->[rows[i][5],rows[i][6],i]))[3]];
+    end;
+    best:=winners(restricted);
+    if IsEmpty(history) or Length(history)=Length(restricted) then return Concatenation(best,best); fi;
+    return Concatenation(best,winners(history));
+end;

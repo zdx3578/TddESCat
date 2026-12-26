@@ -269,15 +269,16 @@ def statistics(reports, options):
     labels = [v for r in reports for arm in r["arms"] for v in arm["evidence"].values()]
     return dict(trials=len(reports), evaluations=len(cases), unique=len(observations), arms=len(labels),
                 planned=sum(len(r["cases"])+len(r["excluded"]) for r in reports),
-                excluded=sum(len(r["excluded"]) for r in reports), verified_prefix=sum(l["verified"] for l in labels),
-                divergent_prefix=sum(l["status"] == "divergent" for l in labels),
+                excluded=sum(len(r["excluded"]) for r in reports), verified_prefix=sum(row["verified"] for row in labels),
+                divergent_prefix=sum(row["status"] == "divergent" for row in labels),
                 selected_reproduced=sum(int(a["selected_reproduced"]) for r in reports for a in r["arms"]),
                 all=intervals(observations, seed, repeats), changed=intervals(primary, seed, repeats),
                 contrasts={k: intervals([c for c in observations if k in c["plan"]["reasons"]], seed, repeats)
                            for k in ("early", "ranking", "witness", "late", "direct_only", "restored", "adjacent")},
                 by_action={a: intervals([c for c in observations if c["plan"]["selected"][0] == a], seed, repeats)
                            for a in range(1, 8)},
-                by_game={r["game"]: intervals(r["cases"], seed, repeats) for r in reports})
+                by_game={r["game"]: intervals([c for c in observations if c["game"] == r["game"]], seed, repeats)
+                         for r in reports})
 
 
 def read(path):

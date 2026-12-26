@@ -7,7 +7,7 @@ import unittest
 import numpy as np
 
 from scripts.v22_object_history import (compare, deletion_evidence, link_uses, refusal_rows, history_report,
-                                        classify_law)
+                                        classify_law, law_stability)
 
 
 def fixture():
@@ -84,6 +84,41 @@ class ObjectHistory(unittest.TestCase):
         s = history_report([a, dict(a, supplier="duplicate"), next_use])
         self.assertEqual((s["suppliers"], s["unique"], s["complete"], s["reissued"]), (3, 2, 1, 1))
         self.assertEqual(s["laws"][a["law"]]["counts"]["new_position"]["unknown"], 1)
+
+    def test_alias_cannot_hide_or_borrow_the_primary_payment(self):
+        primary = use()
+        primary.update(law=classify_law(primary, 0), next_consumption=dict(served=1, ready=1, shifted=True))
+        alias = dict(primary, supplier="alias", primary=False, pairs=[], next_consumption=None)
+        for entries in ([alias, primary], [primary, alias]):
+            report = history_report(entries)
+            self.assertEqual((report["unique"], report["complete"], report["reissued"]), (1, 1, 1))
+            chains = {row["supplier"]: row for row in report["chains"]}
+            self.assertEqual(set(chains), {"s", "alias"})
+            self.assertTrue(chains["s"]["complete"])
+            self.assertFalse(chains["alias"]["complete"])
+            self.assertEqual(chains["alias"]["paired"], [])
+            self.assertEqual(chains["alias"]["strata"], chains["s"]["strata"])
+            self.assertEqual(report["laws"][primary["law"]]["counts"]["all"]["opportunities"], 1)
+        with self.assertRaisesRegex(ValueError, "inconsistent"):
+            history_report([primary, dict(alias, hit=False)])
+        with self.assertRaisesRegex(ValueError, "duplicate"):
+            history_report([primary, primary])
+
+    def test_new_game_support_requires_the_same_law_and_observed_target(self):
+        first = use()
+        first["law"] = classify_law(first, 0)
+        a = history_report([first, dict(first, supplier="other", primary=False)])
+        b = history_report([dict(first, hit=None)])
+        report = law_stability([("g", a), ("h", b)])
+        self.assertEqual((report["shared"], report["opportunities"]), (1, 2))
+        self.assertFalse(report["transfer_credit"])
+        self.assertEqual(report["repeated"][first["law"]]["counts"]["unknown"], 1)
+        with self.assertRaisesRegex(ValueError, "repeated"):
+            law_stability([("g", a), ("g", b)])
+        self.assertEqual(law_stability([("g", a), ("h", history_report([]))])["shared"], 0)
+        b["unique"] += 1
+        with self.assertRaisesRegex(ValueError, "detached"):
+            law_stability([("g", a), ("h", b)])
 
     def test_no_credit_after_final_refusal(self):
         attempts = [dict(decision=dict(action=dict(id=6, x=3, y=1)), failures=[dict(supplier="lost")])]

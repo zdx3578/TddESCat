@@ -1,7 +1,7 @@
 # One state per native session. Values identifying events, payloads and
 # qualifications are lossless positive integers on the wire; 0 is absent.
 # No command can become eligible due to a lost acknowledgement or restart.
-BindGlobal("ACTransactionWidths",[11,14,7,8,11,10,7,4,5,3,2]);
+BindGlobal("ACTransactionWidths",[11,14,7,8,11,10,7,4,5,3,2,9]);
 
 ACCommandShape := function(cmd)
     if cmd[1]=6 then return Minimum(cmd{[2,3]})>=0 and Maximum(cmd{[2,3]})<64; fi;
@@ -207,6 +207,40 @@ ACProofVerdict := function(rows)
     return [11,2,common,best];
 end;
 
+# Per-owner registration rules. A row contains observations only. No
+# command, proof id, or owner is eligible by virtue of a cached rule.
+# Output: -1 reject before mutation, 0 retain the exact previous record,
+# 1 install subject to the root check, 2 quarantine. The second result bit
+# repairs only the separately stored proof vector of a flat checkpoint.
+ACRegistration := function(rows)
+    local r,damaged;
+    if Length(rows)<>1 then return [0,0,34]; fi;
+    r:=rows[1];
+    if r[1]=3 then
+        # Direct posting gap, flat proof gap, alternative schema, empty
+        # path, unlisted mandatory input, unlisted path input, extra read,
+        # or a separate proof missing from the required inputs.
+        if not ForAll(r{[2..9]},x->x in [0,1]) or (r[4]=0 and Sum(r{[5..9]})>0) or
+           (r[4]=1 and r[3]=1) then return [0,0,35]; fi;
+        damaged:=r[2]=1 or Sum(r{[5..9]})>0;
+        if damaged then return [12,2,r[3]]; fi;
+        return [12,1,r[3]];
+    fi;
+    # New or replacing, tombstone, equal origin and watches, relation
+    # of direct reads and proof reads to the previous sets, a lost common
+    # premise, presence of alternatives and an intact path witness.
+    if not r[1] in [1,2] or not ForAll(r{[2,3,4,7,8,9]},x->x in [0,1]) or
+       not ForAll(r{[5,6]},x->x in [0..2]) or (r[1]=1 and Sum(r{[3..6]})>0) or
+       (r[2]=0 and Maximum(r{[5,6]})=2) or r[9]>r[8] then return [0,0,36]; fi;
+    if r[1]=2 and r{[3..6]}=[1,1,0,0] then return [12,0,0]; fi;
+    if r[8]=1 and (r[7]=1 or r[9]=0) then return [12,-1,0]; fi;
+    # Only an actual new input (2) can reopen an invalidated owner.
+    # A forgotten owner has no comparison basis. Neither changing the
+    # audience nor deleting a failed premise supplies a new observation.
+    if r[7]=1 or (r[2]=1 and Maximum(r{[5,6]})<2) then return [12,2,0]; fi;
+    return [12,1,0];
+end;
+
 ACTransaction := function(state,mode,rows)
     local t,r,k,i,bad,choice,rights,record;
     if IsEmpty(rows) or not mode in [1..Length(ACTransactionWidths)] or
@@ -216,6 +250,7 @@ ACTransaction := function(state,mode,rows)
     if mode=8 then return ACObservedGroups(rows); fi;
     if mode=10 then return ACGroundedConsumers(rows); fi;
     if mode=11 then return ACProofVerdict(rows); fi;
+    if mode=12 then return ACRegistration(rows); fi;
     # Restart is only legal once in a fresh worker. The transport has
     # already validated all raw receipts against the public environment.
     if mode=1 then

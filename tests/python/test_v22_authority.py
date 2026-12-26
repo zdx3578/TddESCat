@@ -112,6 +112,48 @@ class Authority(unittest.TestCase):
                      [[0, 2], [1, -1], [1, 2]], [[0, 2], [1, -1], [2, 0]]):
             self.assertEqual(self.ask(11, *rows)[0], 0)
 
+    def test_registration_uses_only_fresh_evidence(self):
+        # Reconstruct whole owner records. Dropping one obligation, merely
+        # changing its audience, or replaying a tombstone cannot reopen it.
+        old = ("q", "door", {"r"}, {"p"})
+
+        def relation(before, now, closed):
+            if before == now:
+                return 0
+            return 2 if closed and now - before else 1
+
+        for closed, origin, watch, reads, proofs in product(
+                (0, 1), ("q", "r"), ("door", "lamp"), ({"r"}, set(), {"r", "s"}), ({"p"}, set(), {"t"})):
+            new = (origin, watch, reads, proofs)
+            inputs = [2, closed, int(origin == old[0]), int(watch == old[1]),
+                      relation(old[2], reads, closed), relation(old[3], proofs, closed)]
+            for hit, alternatives, intact in ((0, 0, 0), (1, 0, 0), (0, 1, 0), (1, 1, 0), (0, 1, 1)):
+                if old == new:
+                    decision = 0
+                elif alternatives and (hit or not intact):
+                    decision = -1
+                elif hit or closed and reads <= old[2] and proofs <= old[3]:
+                    decision = 2
+                else:
+                    decision = 1
+                self.assertEqual(self.ask(12, inputs+[hit, alternatives, intact]), [12, decision, 0])
+
+        for closed, hit in product(range(2), repeat=2):
+            self.assertEqual(self.ask(12, [1, closed, 0, 0, 0, 0, hit, 0, 0]), [12, 2 if closed or hit else 1, 0])
+        # Flat legacy proof vectors may need a posting. Missing declared
+        # reads and damaged alternatives must never be silently repaired.
+        for posting, flat in product(range(2), repeat=2):
+            self.assertEqual(self.ask(12, [3, posting, flat, 0, 0, 0, 0, 0, 0]), [12, 1+posting, flat])
+        for posting, *faults in product(range(2), repeat=6):
+            self.assertEqual(self.ask(12, [3, posting, 0, 1, *faults]),
+                             [12, 2 if posting or any(faults) else 1, 0])
+        row = [1, 0, 0, 0, 0, 0, 0, 0, 0]
+        self.assertEqual(self.ask(12, row, row)[0], 0)
+        for i, value in enumerate((4, -1, 1, 1, 2, 2, -1, 2, 1)):
+            self.assertEqual(self.ask(12, changed(row, i, value))[0], 0)
+        for invalid in ([2, 0, 1, 1, 2, 0, 0, 0, 0], [3, 0, 1, 1, 0, 0, 0, 0, 0], [3, 0, 1, 0, 0, 0, 0, 1, 0]):
+            self.assertEqual(self.ask(12, invalid)[0], 0)
+
     def test_early_withdrawals(self):
         stale = [3, 11, 8, 9, 0]
         good = [3, 11, 9, 9, 9]
