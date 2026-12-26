@@ -85,6 +85,7 @@ function issue!(episode,menu)
       route=reason,targets,lifted,lift_decision=changed,lift_targets=changed ? targets : Edit[],
       candidates=length(commands),authorized=!isnothing(proof) && proof.enabled,
       signatures=isnothing(proof) ? 0 : proof.candidate_count,
+      invented=isnothing(proof) ? Edit[] : proof.invented,
       witnesses=chosen.reads,versions=episode.learner.quotient.worker.versions)
 end
 

@@ -13,6 +13,8 @@ struct QuotientRule
     dependencies::Vector{String}
 end
 
+include("QuotientMembers.jl")
+
 mutable struct QuotientLearning
     worker::QuotientWorker
     samples::Dict{QuotientScope,Vector{QuotientSample}}
@@ -20,13 +22,15 @@ mutable struct QuotientLearning
     trials::Dict{Any,Tuple{Int,Int}}
     predictions::Dict{Command,NamedTuple}
     counts::Dict{Symbol,Int}
+    members::MemberQuotients
 end
-QuotientLearning(worker)=QuotientLearning(worker,Dict(),Dict(),Dict(),Dict(),Dict())
+QuotientLearning(worker)=QuotientLearning(worker,Dict(),Dict(),Dict(),Dict(),Dict(),MemberQuotients())
 function count_quotient!(learning,name,amount=1)
     learning.counts[name]=get(learning.counts,name,0)+amount
 end
 
 function relative_quotient_answer(sample,reference)
+    reference===:port && return sample.endpoint
     column,row=quotient_origin(sample.input,reference)
     Edit[(edit[1]-column,edit[2]-row,edit[3],edit[4]) for edit in sample.endpoint]
 end
@@ -120,7 +124,7 @@ function fit_quotient!(learning,samples,reference,rules)
     end
 end
 
-function instantiate_quotient(rule,input)
+function bind_quotient(rule,input)
     values=Any[]
     indices=collect(eachindex(rule.proof.classes))
     for axis in rule.axes
@@ -135,6 +139,15 @@ function instantiate_quotient(rule,input)
     index in rule.unresolved && return nothing
     group=rule.proof.classes[index]
     answer=rule.answers[rule.proof.table[group]]
+    identity=(quotient_scope(input),rule.reference,Tuple(axis.program for axis in rule.axes),
+              Tuple(values),answer)
+    (;identity,answer,support=length(indices))
+end
+
+function instantiate_quotient(rule,input)
+    binding=bind_quotient(rule,input)
+    isnothing(binding) && return nothing
+    answer=binding.answer
     col,row=quotient_origin(input,rule.reference)
     result=Edit[]
     for (horizontal,vertical,prior,observed) in answer
@@ -146,9 +159,7 @@ function instantiate_quotient(rule,input)
     end
     # Approval follows the exact program, including its learned codebooks.
     # A new or refined program never inherits its parent's confirmations.
-    identity=(quotient_scope(input),rule.reference,Tuple(axis.program for axis in rule.axes),
-              Tuple(values),answer)
-    (;identity,result,support=length(indices),rule)
+    (;binding.identity,result,binding.support,rule)
 end
 
 function quotient_forecast(memory,frame,command)
@@ -178,7 +189,8 @@ function quotient_forecast(memory,frame,command)
         conflict=!isempty(candidates) && !allequal(candidate.result for candidate in candidates)
         admitted=!conflict && !isempty(confirmed)
         edits=admitted ? first(confirmed).result : Edit[]
-        (;candidates,confirmed,edits,admitted,conflict,reads=sort!(unique!(reads)))
+        members=member_predictions(learning,input,reads)
+        (;candidates,confirmed,edits,admitted,conflict,members,reads=sort!(unique!(reads)))
     end
 end
 
@@ -199,6 +211,7 @@ function learn_quotient!(memory,change,frame)
             count_quotient!(learning,valid ? :confirmations : :refutations)
         end
         input=quotient_input(memory.previous,copy(frame),change.command)
+        learn_members!(learning,input,change,report)
         scope=quotient_scope(input)
         samples=get!(Vector{QuotientSample},learning.samples,scope)
         push!(samples,QuotientSample(input,copy(change.endpoint),change.before,change.event))
@@ -210,5 +223,6 @@ function learn_quotient!(memory,change,frame)
         end
         learning.rules[scope]=rules
     end
+    learning.members.ports=effect_ports(change.endpoint)
     empty!(learning.predictions)
 end

@@ -386,9 +386,9 @@ function freeze(memory,frame,command;unchanged=nothing,contested=Set{Tuple{Int,I
     expects_empty,added,recurrent=complete_endpoint!(output,confirmed,reads,memory,command,frame,
                                                      expects_empty,contested;unchanged)
     quotient=integrate_quotient!(memory,frame,command,output,reads,unchanged,contested,recurrent,expects_empty)
-    if !isnothing(quotient) && quotient.enabled
+    if !isnothing(quotient)
         added+=length(quotient.extra)
-        expects_empty=!any(edit->first(edit)==0,output)
+        expects_empty=(expects_empty || quotient.enabled) && !any(edit->first(edit)==0,output)
     end
     sort!(output)
     sort!(confirmed)

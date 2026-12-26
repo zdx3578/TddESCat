@@ -20,7 +20,6 @@ function integrate_quotient!(memory,frame,command,output,reads,unchanged,contest
             push!(extra,edit)
         end
     end
-    append!(output,((0,edit...) for edit in extra))
     candidate_count=length(report.candidates)
     command_read=enabled && all(report.confirmed) do item
         item.rule.reference===:click || any(axis->axis.program[1] in
@@ -30,7 +29,9 @@ function integrate_quotient!(memory,frame,command,output,reads,unchanged,contest
     series=get(memory.fibers,TemporalKey,nothing)
     eligible=command_read ? Edit[edit for edit in report.edits if
         isnothing(series) || !time_explains(series.sequence,(0,edit...))] : Edit[]
-    (;enabled,extra,eligible,candidate_count,report.conflict,
+    allocation=integrate_members!(report,visible,extra,eligible,unchanged,contested,series,enabled || recurrent || hold)
+    append!(output,((0,edit...) for edit in allocation.extra))
+    (;enabled,allocation.extra,allocation.eligible,allocation.held,allocation.invented,candidate_count,report.conflict,
       confirmed=length(report.confirmed),versions=memory.quotient.worker.versions)
 end
 
@@ -45,12 +46,12 @@ function quotient_control(memory,forecasts,commands,original,owners)
     ranked=Tuple{NTuple{3,Int},Int,Vector{Edit}}[]
     for (index,forecast) in pairs(forecasts)
         proof=get(forecast,:quotient,nothing)
-        (isnothing(proof) || !proof.enabled || isempty(proof.eligible)) && continue
+        (isnothing(proof) || isempty(proof.eligible)) && continue
         targets=Edit[edit for edit in proof.eligible if length(owners[(0,edit...)])==1]
         isempty(targets) && continue
         restores=filter(in(reverse_goal),targets)
         # No-op, unknown and positive alternatives are three different cases.
-        opposed=index!=1 && (baseline.expects_empty || (!isnothing(rival) && rival.enabled) ||
+        opposed=index!=1 && (baseline.expects_empty || (!isnothing(rival) && (rival.enabled || any(edit->edit[1:2] in rival.held,targets))) ||
             any(row->row[1]==0 && any(edit->row[2:3]==edit[1:2] && row[5]!=edit[4],targets),baseline.edits))
         score=(Int(!isempty(restores)),Int(opposed),Int(index==1))
         push!(ranked,(score,index,isempty(restores) ? targets : restores))

@@ -102,7 +102,7 @@ end
 function run_online_recorded!(rec, entry, config, repo_root; session_contract, kwargs...)
     # Keep the native quotient session scoped to this online run. Rebuild
     # evidence on restart from the original public log, never a saved cache.
-    settings=joinpath(dirname(config.path),"v21_recursive_quotient.toml")
+    settings=first(splitext(config.path))*".quotient.toml"
     if !get(kwargs,:frozen,false) && isfile(settings)
         return AdjacentEffects.with_quotient_backend(settings) do worker
             Base.ScopedValues.with(AdjacentEffects.ACTIVE_QUOTIENT=>worker) do

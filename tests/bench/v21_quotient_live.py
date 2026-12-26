@@ -74,6 +74,8 @@ def freeze(prediction, prior):
     base = grid_to_screen(prediction["base"], prior)
     edits = rows(prediction["edits"], prior)
     lifted = rows(prediction["lifted"], prior)
+    invented = rows(prediction.get("invented", []), prior)
+    require(invented <= edits, "alternative is not a committed effect")
     targets = rows(prediction["targets"], prior, target=True)
     lift_targets = rows(prediction["lift_targets"], prior, target=True)
     require(lifted <= edits and not (prediction["held"] and edits), "inconsistent prediction")
@@ -95,6 +97,10 @@ def score(stamp, prior, reply):
     truth = visible_truth(prior, reply)
     edits = set(map(tuple, prediction["edits"]))
     lifted = set(map(tuple, prediction["lifted"]))
+    invented = set(map(tuple, prediction.get("invented", [])))
+    counts.update(invented_issued=int(bool(invented)), invented_writes=len(invented),
+                  invented_hits=len(invented & truth), invented_new=len(invented & lifted),
+                  invented_new_hits=len(invented & lifted & truth))
     previous = edits - lifted
     counts.update(nonempty=int(bool(truth)), actual=len(truth), writes=len(edits),
                   hits=len(edits & truth), wrong=len(edits - truth), missed=len(truth - edits),
@@ -259,6 +265,9 @@ def run(config, output, replay=None):
     mode = "live" if replay is None else "replay"
     identity = dict(config=digest(config), driver=digest(ROOT / DRIVER), runner=digest(Path(__file__)),
                     official_builds=digest(PINS))
+    identity["implementation"] = {path.name: digest(path)
+                                  for path in sorted((ROOT / "julia/TddESCat/src").glob("*"))
+                                  if path.is_file() and path.suffix in (".jl", ".g")}
     save(output / "attempt.json", dict(mode=mode, identity=identity, started_ns=time.time_ns(), games=games))
     totals, diagnostics, by_game, captures = Counter(), Counter(), {}, {}
     actions = {f"ACTION{number}": Counter() for number in range(1, 8)}
