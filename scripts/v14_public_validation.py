@@ -14123,6 +14123,9 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
             from scripts.v21_action_category import verify_ticket
             verify_ticket(decision.get("adjacent_effect"), closure_session,
                           isolated=action["id"] == 7 or decision.get("isolated_probe") is not None)
+            tie = (decision.get("adjacent_effect") or {}).get("coverage")
+            if tie is not None and tie["base"] is not ((arbitration.get("choice") or {}).get("source") == "base"):
+                raise ValueError("Coverage tie changed the issuing service")
             process_gain = None
             if closure_session.get("common_action_version", 0) >= 46:
                 process_gain = process_audit.verify(event, prior, response, decision.get("adjacent_effect"),

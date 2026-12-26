@@ -199,4 +199,10 @@ def verify_ticket(ticket, session, *, isolated=False):
         require("holding" in ticket, "missing hold protocol")
         if ticket["holding"] is not None:
             counts["induced_holds"] += 1
+    if version >= 51 and "forecast" in ticket:
+        require("coverage" in ticket, "missing coverage commitment")
+        if ticket["coverage"] is not None:
+            counts["coverage_offers"] += 1
+            counts["coverage_issued"] += int(ticket["coverage"]["issued"])
+            counts["coverage_base_issued"] += int(ticket["coverage"]["issued"] and ticket["coverage"]["base"])
     return counts

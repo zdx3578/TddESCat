@@ -25,6 +25,18 @@ function control_service_outputs(item,ports)
         for q in required_effect_queries(choice,indices,item.action)]
 end
 
+# A model can have a published shape while its applicable positive
+# queries have been withdrawn, superseded or never confirmed. Only
+# surviving control proofs can make the base offer a joint service.
+function proposal_reason(supports,reasons,agreed)
+    if isempty(supports)
+        isempty(reasons) && return "uncovered"
+        diagnostics=unique([r=="published_joint_effects" ? "unqualified_joint_effects" : r for r in reasons])
+        return join(sort!(diagnostics),",")
+    end
+    agreed ? "published_joint_effects" : "competing_predictions"
+end
+
 service_question_key(source,identity)=content_hash(JSON.json(Vector{UInt8},[string(source),identity]))
 output_observation_identity(scope,events)=(scope,events)
 
@@ -967,7 +979,9 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
     model_outputs = if !isnothing(receipt_goal)
         control_service_outputs((;item.action,item.chosen),nothing)
     elseif base==:base && item.reason=="published_joint_effects"
-        control_service_outputs(item,nothing)
+        outputs=control_service_outputs(item,nothing)
+        isempty(outputs) && error("Joint control offer lost its applicable model outputs")
+        outputs
     else
         NamedTuple[]
     end

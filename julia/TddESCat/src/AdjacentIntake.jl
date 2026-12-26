@@ -1,7 +1,7 @@
 # Public trial history is the durable log. The local index is a derived view,
 # never checkpointed or shared across runs. A restart rebuilds it from the exact
 # predecessor chain, before any action/color/component training projection.
-const COMMON_ACTION_VERSION=50
+const COMMON_ACTION_VERSION=51
 include("TransferCatalog.jl")
 include("TransferEvaluation.jl")
 
@@ -77,6 +77,33 @@ function refresh_adjacent!(memory,knowledge,before)
     memory
 end
 
+# A reset opens a new execution segment. It does not make a repeatedly
+# resolved public question novel. Change only the coverage tie, leaving
+# the original control route intact for audit and any service override.
+function coverage_proposal(memory,frame,menu,route)
+    A=AdjacentEffects
+    commands=route.commands
+    length(commands)>1 && !route.changed && isempty(route.target) &&
+        all(s->iszero(first(s)),route.scores) || return nothing
+    state=memory.generated
+    state.ordered.previous==0 && !isempty(state.ordered.cases) || return nothing
+    test=A.process_query(state,frame,route.baseline,menu,memory.solve,NativeActionCategory.equalize)
+    isnothing(test) && return nothing
+    q=test.query
+    q.mode==:repeated && q.separate && iszero(q.mask) || return nothing
+    allowed=sort!(unique!(collect(Int,menu)))
+    known=Set{A.Command}()
+    sources=String[]
+    for r in state.ordered.cases
+        r.command in commands && r.menu==allowed && r.prior==frame || continue
+        push!(known,r.command)
+        push!(sources,r.event)
+    end
+    index=findfirst(c->c ∉ known,commands)
+    isnothing(index) && return nothing
+    (;version=1,index,alternative=commands[index],query=q,sources=sort!(sources))
+end
+
 function adjacent_selection(memory,knowledge,entry,ranked;locked)
     before=entry.event["event_id"]
     refresh_adjacent!(memory,knowledge,before)
@@ -84,8 +111,12 @@ function adjacent_selection(memory,knowledge,entry,ranked;locked)
     uncommitted(row)=row.rank==baseline.rank && isnothing(row.follow) && isnothing(row.experiment) &&
         isnothing(row.chosen) && 1<=row.action["id"]<=6
     choices=locked || !uncommitted(baseline) ? [baseline] : filter(uncommitted,ranked)
-    decision=AdjacentEffects.choose(memory,last(entry.observation.frames),action_key.(getproperty.(choices,:action)))
-    (;item=choices[decision.index],decision.route)
+    frame=last(entry.observation.frames)
+    decision=AdjacentEffects.choose(memory,frame,action_key.(getproperty.(choices,:action)))
+    coverage=length(choices)>1 && get(baseline,:unvisited,false) ?
+        coverage_proposal(memory,frame,entry.observation.available_actions,decision.route) : nothing
+    index=isnothing(coverage) ? decision.index : coverage.index
+    (;item=choices[index],decision.route,coverage)
 end
 
 function process_commitment(memory,entry,command,generated)
@@ -170,6 +201,11 @@ function adjacent_commitment(memory,entry,action,proposal,source;control=nothing
     route=proposal.route
     adopted=route.changed && route.proposal==command && source==:base
     reads=union(route.reads,forecast.reads)
+    coverage=get(proposal,:coverage,nothing)
+    if !isnothing(coverage)
+        union!(reads,coverage.sources)
+        coverage=merge(coverage,(;issued=coverage.alternative==command,base=source==:base))
+    end
     isnothing(information) || union!(reads,information.sources)
     isnothing(control) || union!(reads,get(control,:sources,String[]))
     if !isnothing(common)
@@ -177,7 +213,7 @@ function adjacent_commitment(memory,entry,action,proposal,source;control=nothing
         isnothing(common.rule.condition) || union!(reads,common.rule.condition.rejected)
     end
     (;version=COMMON_ACTION_VERSION,before=entry.event["event_id"],forecast,route,adopted,
-        common,combination,control,generation,information,transport,registration,holding,
+        common,combination,control,generation,information,transport,registration,holding,coverage,
         category=NativeActionCategory.certificate(),
         history=memory.history.last,derived_from=memory.last_report,reads=sort!(reads))
 end

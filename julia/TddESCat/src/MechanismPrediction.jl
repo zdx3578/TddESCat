@@ -1591,8 +1591,7 @@ function ranked_public_actions(knowledge, observation, history, attempts, max_ac
         disputed = disputed_control_channels(supports,forecasts)
         eligible = isempty(disputed) ? supports : filter(s->isdisjoint(keys(s.expected),disputed),supports)
         agreed = !isempty(eligible) && (!composing || isempty(disputed))
-        reason = isempty(supports) ? (isempty(reasons) ? "uncovered" : join(sort!(unique(reasons)),",")) :
-            agreed ? "published_joint_effects" : "competing_predictions"
+        reason = proposal_reason(supports,reasons,agreed)
         chosen = agreed ? first(eligible) : nothing
         projection = nothing
         projection_contract = nothing
