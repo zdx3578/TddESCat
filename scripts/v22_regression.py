@@ -40,7 +40,7 @@ required=("test_v21_projection.","test_v21_control_sufficiency.","test_v21_quoti
           "test_v21_quotient_control.","test_v22_kernel.","test_v22_operational.",
           "test_v22_current_probes.", "test_v22_capabilities.", "test_v22_reader_runtime.", "test_v22_object_history.",
           "test_v22_transfer.", "test_v22_notebook.", "test_v22_transfer_runtime.","test_v22_transfer_seal.","test_v22_transfer_kernel.","test_v22_transfer_sequences.",
-          "test_v22_acceptance.","test_v22_receipts.","test_v22_circuit_audit.","test_v22_authority.","test_v22_constructions.","test_v22_scope.")
+          "test_v22_acceptance.","test_v22_receipts.","test_v22_circuit_audit.","test_v22_policy_question.","test_v22_authority.","test_v22_constructions.","test_v22_scope.")
 groups={g:[s for s in names if s.startswith(g)] for g in required}
 Path(sys.argv[1]).write_text(json.dumps(dict(tests=names,skipped=skipped,required=groups),indent=2))
 sys.exit(not result.wasSuccessful() or any(not rows or set(rows)&skipped.keys() for rows in groups.values()))
