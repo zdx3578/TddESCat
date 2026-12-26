@@ -114,3 +114,62 @@ function frozen_front(admissible,priority,service_ready,offers,grouped,compariso
     (;admissible,priority,recheck,operational_experiment,common_experiment,permutation_experiment,
         slot_experiment,pulse_experiment,shared_guides,operator_experiment)
 end
+
+function comparable_action_scores(rows; tradeoffs=false,compact=false,finite_route=false)
+    goals=[r.goal for r in rows]
+    science=[r.science for r in rows]
+    comparable_goals=all(g->!isnothing(g) && !isnothing(g.guaranteed) && g.domain==first(goals).domain,goals)
+    comparable_science=all(s->!isnothing(s) && s.status==:compared && s.domain==first(science).domain,science)
+    if finite_route
+        # Service and proof eligibility have already frozen the comparison
+        # scope. Never let an exploratory gain displace a shorter guarantee.
+        comparable_goals && return (;unit=:guaranteed_actions,values=[-g.guaranteed for g in goals])
+        any(!isnothing,goals) && return nothing
+        if comparable_science
+            bounds=joint_read_bound.(science)
+            if any(b->b.guaranteed>0,bounds)
+                # The census is shared, so minimizing the worst pair upper
+                # bound and maximizing exact log2 gain give the same order.
+                return (;unit=:worst_remaining_fraction,values=[-b.worst//b.population for b in bounds])
+            end
+        end
+    end
+    if tradeoffs && comparable_goals && comparable_science
+        steps=[g.guaranteed for g in goals]
+        exclusions=[s.guaranteed for s in science]
+        values=ones(Int,length(rows))
+        best=nothing
+        for i in sortperm(eachindex(steps);by=i->(steps[i],-exclusions[i]))
+            point=(steps[i],-exclusions[i])
+            if !isnothing(best) && point[2]>=best[2] && point!=best
+                values[i]=0
+            elseif isnothing(best) || point[2]<best[2]
+                best=point
+            end
+        end
+        return (;unit=:goal_and_guaranteed_exclusions,values)
+    elseif comparable_goals
+        return (;unit=:guaranteed_actions,values=[-g.guaranteed for g in goals])
+    end
+    if comparable_science
+        guarantees=[s.guaranteed for s in science]
+        if any(>(0),guarantees)
+            return (;unit=:guaranteed_exclusions,values=guarantees)
+        end
+        # Each bound question conditions on all its declared output families being readable.
+        # Keep different completeness conditions in their own fair-service domain.
+        readability(s)=sort!(unique([(r.family,r.window,r.phase) for r in s.readers]))
+        if compact ? same_distinction_readers(science) : all(s->readability(s)==readability(first(science)),science)
+            return (;unit=:conditional_exclusions,values=[s.conditional for s in science])
+        end
+    end
+    return nothing
+end
+
+function frozen_scores(rows,merits;tradeoffs=false,compact=false,finite_route=false)
+    measured=comparable_action_scores(rows;tradeoffs,compact,finite_route)
+    !isnothing(measured) && return measured
+    any(r->!isnothing(r.goal) || !isnothing(r.science),rows) &&
+        return (;unit=:fair_service,values=zeros(Int,length(rows)))
+    (;unit=:fair_service,values=merits)
+end

@@ -406,3 +406,60 @@ function native_duties(worker,leaders,missing,duties,joint,deferred)
     status==2 && return (;duties,eligible,conflict,unserved_by_priority=Tuple(wire[2:7]))
     (;duties,eligible,conflict)
 end
+
+const COMPARISON_UNITS=(:fair_service,:guaranteed_actions,:worst_remaining_fraction,
+    :goal_and_guaranteed_exclusions,:guaranteed_exclusions,:conditional_exclusions)
+
+function comparison_classes(rows,bounds,compact)
+    goals=Dict{Any,Int}()
+    scopes=Dict{Any,Int}()
+    contracts=Dict{Any,Int}()
+    labels=Dict{NTuple{8,Int},Int}()
+    ids=Int[]
+    label!(d,k)=get!(d,k,length(d)+1)
+    for (i,r) in pairs(rows)
+        g,s=r.goal,r.science
+        goal=isnothing(g) ? 0 : label!(goals,g.domain)
+        steps=isnothing(g) ? -1 : something(g.guaranteed,-1)
+        b=isnothing(bounds) ? nothing : bounds[i]
+        key=if isnothing(s) || s.status!=:compared || (!isnothing(b) && b.status!=:compared)
+            (goal,steps,isnothing(s) ? 0 : -1,0,0,0,0,0)
+        else
+            contract=compact ? Set((c.reader,c.family,c.window,c.phase,c.required) for c in s.readers) :
+                Set((c.family,c.window,c.phase) for c in s.readers)
+            (goal,steps,label!(scopes,s.domain),s.guaranteed,s.conditional,label!(contracts,contract),
+             isnothing(b) ? 0 : b.population,isnothing(b) ? 0 : b.worst)
+        end
+        push!(ids,label!(labels,key))
+    end
+    classes=Vector{NTuple{8,Int}}(undef,length(labels))
+    for (k,i) in labels
+        classes[i]=k
+    end
+    (;classes,ids)
+end
+
+function native_scores(worker,rows,merits,bounds;tradeoffs=false,compact=false)
+    (;classes,ids)=comparison_classes(rows,bounds,compact)
+    n=length(classes)
+    input=IOBuffer()
+    println(input,"36 ",n)
+    println(input,Int(tradeoffs),' ',Int(!isnothing(bounds)))
+    for row in classes, x in row
+        print(input,x,' ')
+    end
+    println(input)
+    result=NativeActionCategory.exchange(worker,input,"comparison")
+    code=first(result)
+    if code in (0,1)
+        length(result)==1 || error("Unexpected fair-service scale")
+        return (;unit=:fair_service,values=code==0 ? merits : zeros(Int,length(rows)))
+    end
+    2<=code<=length(COMPARISON_UNITS) && length(result)==2*n+1 ||
+        error("Incomplete command comparison")
+    nums=@view result[2:n+1]
+    dens=@view result[n+2:end]
+    all(d->code==3 ? d>0 : d==1,dens) || error("Invalid comparison denominators")
+    values=code==3 ? [nums[i]//dens[i] for i in ids] : nums[ids]
+    (;unit=COMPARISON_UNITS[code],values)
+end

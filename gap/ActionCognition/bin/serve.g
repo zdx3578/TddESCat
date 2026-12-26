@@ -207,6 +207,10 @@ ACRequest := function(stream,op,n,state)
             if width=0 then Add(rows,[]); else Add(rows,ACRead(stream,width)); fi;
         od;
         return ACDuties(legs,rows,parameters[1]);
+    elif op=36 then
+        parameters:=ACRead(stream,2);
+        a:=ACRead(stream,8*n);
+        return ACComparison(List([1..n],i->a{[8*i-7..8*i]}),parameters);
     fi;
     Error("unknown action operation");
 end;
@@ -214,7 +218,7 @@ end;
 ACServe := function()
     local stream, request, session, seq, ops, op, answer, n, state;
     stream:=InputTextUser(); state:=rec(partitions:=[],readers:=fail,generation:=0);
-    ops:=["matches","cover","binding","visible","preimage","projection","factor","finite","minima","partitions","incidence","rebuild","offsets","inverse","rebind","restrict","trial_order","obligations","synthesize","interpret","derive","consume","retire","constructions","squares","glue","scope_train","scope_apply","leaders","service_plan","service_order","service_front","deadline","round","duties"];
+    ops:=["matches","cover","binding","visible","preimage","projection","factor","finite","minima","partitions","incidence","rebuild","offsets","inverse","rebind","restrict","trial_order","obligations","synthesize","interpret","derive","consume","retire","constructions","squares","glue","scope_train","scope_apply","leaders","service_plan","service_order","service_front","deadline","round","duties","comparison"];
     request:=ACRead(stream,5);
     session:=request[2];
     if request<>[22,session,0,0,0] or session<=0 then Error("invalid action handshake"); fi;

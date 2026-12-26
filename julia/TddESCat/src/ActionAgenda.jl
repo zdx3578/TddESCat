@@ -130,57 +130,6 @@ function same_distinction_readers(science)
     return all(s->key(s)==original,science)
 end
 
-function comparable_action_scores(rows; tradeoffs=false,compact=false,finite_route=false)
-    goals=[r.goal for r in rows]
-    science=[r.science for r in rows]
-    comparable_goals=all(g->!isnothing(g) && !isnothing(g.guaranteed) && g.domain==first(goals).domain,goals)
-    comparable_science=all(s->!isnothing(s) && s.status==:compared && s.domain==first(science).domain,science)
-    if finite_route
-        # Service and proof eligibility have already frozen the comparison
-        # scope. Never let an exploratory gain displace a shorter guarantee.
-        comparable_goals && return (;unit=:guaranteed_actions,values=[-g.guaranteed for g in goals])
-        any(!isnothing,goals) && return nothing
-        if comparable_science
-            bounds=joint_read_bound.(science)
-            if any(b->b.guaranteed>0,bounds)
-                # The census is shared, so minimizing the worst pair upper
-                # bound and maximizing exact log2 gain give the same order.
-                return (;unit=:worst_remaining_fraction,values=[-b.worst//b.population for b in bounds])
-            end
-        end
-    end
-    if tradeoffs && comparable_goals && comparable_science
-        steps=[g.guaranteed for g in goals]
-        exclusions=[s.guaranteed for s in science]
-        values=ones(Int,length(rows))
-        best=nothing
-        for i in sortperm(eachindex(steps);by=i->(steps[i],-exclusions[i]))
-            point=(steps[i],-exclusions[i])
-            if !isnothing(best) && point[2]>=best[2] && point!=best
-                values[i]=0
-            elseif isnothing(best) || point[2]<best[2]
-                best=point
-            end
-        end
-        return (;unit=:goal_and_guaranteed_exclusions,values)
-    elseif comparable_goals
-        return (;unit=:guaranteed_actions,values=[-g.guaranteed for g in goals])
-    end
-    if comparable_science
-        guarantees=[s.guaranteed for s in science]
-        if any(>(0),guarantees)
-            return (;unit=:guaranteed_exclusions,values=guarantees)
-        end
-        # Each bound question conditions on all its declared output families being readable.
-        # Keep different completeness conditions in their own fair-service domain.
-        readability(s)=sort!(unique([(r.family,r.window,r.phase) for r in s.readers]))
-        if compact ? same_distinction_readers(science) : all(s->readability(s)==readability(first(science)),science)
-            return (;unit=:conditional_exclusions,values=[s.conditional for s in science])
-        end
-    end
-    return nothing
-end
-
 include("ServiceProjection.jl")
 include("NativeAgenda.jl")
 include("FrozenAgenda.jl")
@@ -443,18 +392,16 @@ function select_action_group(offers,ready_questions,service_ready,service_index,
             end
             row
         end
-        measured=comparable_action_scores(rows;tradeoffs=get(comparison_inputs,:tradeoffs,false),
-            compact=get(comparison_inputs,:compact,false),finite_route=get(comparison_inputs,:finite_route,false))
-        if !isnothing(measured)
-            scores=measured.values
-        elseif any(r->!isnothing(r.goal) || !isnothing(r.science),rows)
-            scores=zeros(Int,length(rows))
-        end
-        unit=isnothing(measured) ? :fair_service : measured.unit
+        finite_route=get(comparison_inputs,:finite_route,false)
+        tradeoffs=get(comparison_inputs,:tradeoffs,false)
+        compact=get(comparison_inputs,:compact,false)
+        bounds=finite_route ? [joint_read_bound(r.science) for r in rows] : nothing
+        measured=isnothing(worker) ? frozen_scores(rows,scores;tradeoffs,compact,finite_route) :
+            native_scores(worker,rows,scores,bounds;tradeoffs,compact)
+        unit,scores=measured.unit,measured.values
         # The final order uses the complete command, including coordinates.
         comparison=(;scope,scopes,unit,rows,unknown=[r.action for r in rows if isnothing(r.goal) && isnothing(r.science)])
-        if get(comparison_inputs,:finite_route,false)
-            bounds=[joint_read_bound(r.science) for r in rows]
+        if finite_route
             best=maximum(scores)
             tied=[r.action for (r,v) in zip(rows,scores) if v==best]
             comparison=merge(comparison,(;finite_route=(;bounds,tied)))

@@ -366,3 +366,48 @@ ACDuties := function(tiers,missing,joint)
     eligible:=Positions(ranked,best);
     return Concatenation([2],best,ACDutyWitness(missing),eligible);
 end;
+
+# A domain ID records equality only. Never use its ordinal as a value.
+# goal, steps (-1 when unproved), science (-1 unresolved), guaranteed,
+# conditional, read contract, census, worst survivors.
+ACComparison := function(rows,policy)
+    local goals,science,finite,trade,unit,keys,front,best,i,k,values;
+    if not ForAll(policy,k->k in [0,1]) or ForAny(rows,r->
+        r[1]<0 or r[2]< -1 or (r[1]=0 and r[2]<>-1) or r[3]< -1 or
+        r[4]<0 or r[5]<r[4] or (r[3]>0 and r[6]<=0) or
+        (r[3]<=0 and r{[4..8]}<>[0,0,0,0,0]))
+        then Error("invalid comparison evidence"); fi;
+    trade:=policy[1]=1; finite:=policy[2]=1;
+    goals:=ForAll(rows,r->r[1]=rows[1][1] and r[2]>=0);
+    science:=ForAll(rows,r->r[3]=rows[1][3] and r[3]>0);
+    if finite and science and ForAny(rows,r->r[7]<1 or r[8]<1 or
+        r[8]+r[4]<>r[7] or r[5]>=r[7] or r[7]<>rows[1][7])
+    then Error("inconsistent finite bound"); fi;
+    if goals and (finite or not (trade and science)) then
+        unit:=2; values:=List(rows,r->-r[2]);
+    elif finite and ForAny(rows,r->r[1]<>0) then
+        return [1];
+    elif goals and trade and science then
+        # Strict improvement in one coordinate is required. Identical
+        # Pareto points all keep their independently served tickets.
+        keys:=List(rows,r->[r[2],-r[4]]);
+        front:=[]; best:=fail;
+        for k in Set(keys) do
+            if best=fail or k[2]<best then Add(front,k); best:=k[2]; fi;
+        od;
+        values:=[];
+        for k in keys do
+            i:=PositionSorted(front,k);
+            if i<=Length(front) and front[i]=k
+            then Add(values,1); else Add(values,0); fi;
+        od;
+        unit:=4;
+    elif science and ForAny(rows,r->r[4]>0) then
+        if finite then unit:=3; values:=List(rows,r->-r[8]/r[7]);
+        else unit:=5; values:=List(rows,r->r[4]); fi;
+    elif science and ForAll(rows,r->r[6]=rows[1][6]) then
+        unit:=6; values:=List(rows,r->r[5]);
+    elif ForAny(rows,r->r[1]<>0 or r[3]<>0) then return [1];
+    else return [0]; fi;
+    return Concatenation([unit],List(values,NumeratorRat),List(values,DenominatorRat));
+end;
