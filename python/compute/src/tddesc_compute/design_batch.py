@@ -1,7 +1,7 @@
 """Reuse CirKit views across prospective evidence rows within one verified draw set."""
 from collections import Counter, defaultdict
 from copy import deepcopy
-from itertools import product
+from itertools import chain, product
 import math
 
 import numpy as np
@@ -22,11 +22,13 @@ class Marginals:
         self.index = {}
         self.requests = 0
 
-    def bind(self, row):
-        self.requests += 1
+    def key(self, row):
         # The compiler removes only unit carriers. Support is checked on
         # the complete logical assignment before entering this image.
-        key = tuple(row[i] for i in self.model.active)
+        return tuple(row[i] for i in self.model.active)
+
+    def bind(self, key):
+        self.requests += 1
         return self.index.setdefault(key, len(self.index))
 
     def plan(self, row, columns, targets, dimensions):
@@ -36,15 +38,38 @@ class Marginals:
             if columns and supported_assignment(self.model.structure, fixed):
                 return dict(status="excluded_by_evidence", reason="structurally_impossible_random_evidence")
             return dict(status="out_of_domain", reason="structurally_unsupported_input")
-        base = self.bind(row)
-        reference = self.bind(fixed) if columns else base
+        base = self.key(row)
+        reference = self.key(fixed) if columns else None
         cells = []
         for values in product(*(range(n) for n in dimensions)):
             assignment = list(row)
             for j, value in zip(targets, values, strict=True):
                 assignment[j] = value
-            cells.append(self.bind(assignment) if supported_assignment(self.model.structure, assignment) else None)
+            cells.append(self.key(assignment) if supported_assignment(self.model.structure, assignment) else None)
         return base, reference, cells
+
+    def fits(self, plan, capacity):
+        if isinstance(plan, dict):
+            return True
+        base, reference, cells = plan
+        available = capacity - len(self.index)
+        if len(cells) + 2 <= available:
+            return True
+        new_keys = set()
+        for key in chain((base, reference), cells):
+            if key is not None and key not in self.index:
+                new_keys.add(key)
+                if len(new_keys) > available:
+                    return False
+        return True
+
+    def allocate(self, plan):
+        if isinstance(plan, dict):
+            return plan
+        base, reference, cells = plan
+        slot = self.bind(base)
+        fixed = self.bind(reference) if reference is not None else slot
+        return slot, fixed, [self.bind(key) if key is not None else None for key in cells]
 
     @torch.no_grad()
     def run(self, target, draws, work):
@@ -70,6 +95,23 @@ class Marginals:
                 values = circuit() if inputs is None else circuit(inputs)
                 result[i, selector] = values.reshape(len(selector)).double().numpy()
         return result
+
+
+def planned_batches(model, cases, count, width, targets, dimensions):
+    # A structural zero has no matrix column. The complete logical layout,
+    # including zeros, is bounded separately. As before, a single design
+    # larger than the budget is indivisible and must be evaluated in full.
+    capacity = MASS_CELLS // count
+    plan_limit = max(1, MASS_CELLS // max(count, width + 2))
+    image, plans = Marginals(model), []
+    for row, columns in cases:
+        plan = image.plan(row, columns, targets, dimensions)
+        if plans and (len(plans) >= plan_limit or not image.fits(plan, capacity)):
+            yield image, plans
+            image, plans = Marginals(model), []
+        plans.append(image.allocate(plan))
+    if plans:
+        yield image, plans
 
 
 def predict(plan, values, posterior, dimensions, projections, axes, integral):
@@ -106,12 +148,8 @@ def design_batch(target, posterior, targets, rows, random, dimensions, projectio
     width = math.prod(dimensions)
     work = Counter(designs=len(rows), distinct_designs=len(unique), draws=count,
                    requested_draws=len(rows)*count, requested_outcomes=len(rows)*count*width)
-    block = max(1, MASS_CELLS // (count * (width + 2)))
     answers = []
-    cases = list(unique)
-    for i in range(0, len(unique), block):
-        image = Marginals(target.model)
-        plans = [image.plan(row, columns, targets, dimensions) for row, columns in cases[i:i+block]]
+    for image, plans in planned_batches(target.model, unique, count, width, targets, dimensions):
         values = image.run(target, draws, work)
         answers.extend(predict(plan, values, posterior, dimensions, projections, axes, integral) for plan in plans)
         del values
