@@ -1,7 +1,7 @@
 # One state per native session. Values identifying events, payloads and
 # qualifications are lossless positive integers on the wire; 0 is absent.
 # No command can become eligible due to a lost acknowledgement or restart.
-BindGlobal("ACTransactionWidths",[11,14,7,8,11,10,7,4,5,3,2,9,13,9,3,9,3,17,6,8,9,14,7,3,10]);
+BindGlobal("ACTransactionWidths",[11,14,7,8,11,10,7,4,5,3,2,9,13,9,3,9,3,17,6,8,9,14,7,3,10,11]);
 
 ACCommandShape := function(cmd)
     if cmd[1]=6 then return Minimum(cmd{[2,3]})>=0 and Maximum(cmd{[2,3]})<64; fi;
@@ -603,6 +603,76 @@ ACMotionPayment := function(rows)
     return [25,stage,out];
 end;
 
+# Check a sparse policy on the reached states only. State rows carry
+# the public menu and the successor scope. Every observed label binds
+# one child on its entire belief. Only terminal nodes supply base cases.
+ACFinitePolicy := function(rows)
+    local query,n,i,j,h,r,k,reason,remaining,parents,todo,head,id,owner,headers;
+    query:=rows[1][11];
+    if not query in [0,1] then return [0,0,82]; fi;
+    headers:=Filtered(rows,x->x[1]=1);
+    n:=Length(headers);
+    if n=0 or (query=1 and n<>1) then return [0,0,83]; fi;
+    remaining:=List([1..n],x->0);
+    parents:=List([1..n],x->[]);
+    todo:=[];
+    i:=1;
+    for id in [1..n] do
+        if i>Length(rows) then return [0,0,84]; fi;
+        h:=rows[i]; i:=i+1;
+        if h[1]<>1 or h[2]<>id or Minimum(h)<0 or h[4]>h[3] or h[5]>1 or
+           h[6]>1 or h[7]>h[3] or h[9]>h[3] or h[11]<>query then return [0,0,85]; fi;
+        if h[3]=0 then return [26,1]; fi;
+        if h[4]<>h[3] then return [26,2]; fi;
+        if h[5]=0 then return [26,3]; fi;
+        if h[6]=1 then
+            if h[8]<>0 then return [0,0,86]; fi;
+            if query=0 and h[7]<>h[3] then return [26,9]; fi;
+            Add(todo,id);
+            continue;
+        fi;
+        reason:=0;
+        for j in [1..h[3]] do
+            if i>Length(rows) then return [0,0,87]; fi;
+            r:=rows[i]; i:=i+1;
+            if r{[1..3]}<>[2,id,j] or not ForAll(r{[4..9]},x->x in [0,1]) or
+               r[10]<>0 or r[11]<>0 then return [0,0,88]; fi;
+            if r[4]=0 then reason:=5;
+            elif r[5]=0 or r[6]=0 or r[7]=1 or r[8]=0 then reason:=6; fi;
+            if r[9]=1 then reason:=7; fi;
+        od;
+        if reason<>0 then return [26,reason]; fi;
+        if h[8]=0 then return [0,0,89]; fi;
+        for j in [1..h[8]] do
+            if i>Length(rows) then return [0,0,90]; fi;
+            r:=rows[i]; i:=i+1;
+            if r{[1..3]}<>[3,id,j] or r[5]<1 or r[6]<0 or r[6]>r[5] or
+               r{[7..11]}<>[0,0,0,0,0] then return [0,0,91]; fi;
+            if r[5]<>r[6] then return [26,8]; fi;
+            if query=0 then
+                if not r[4] in [1..n] or headers[r[4]][3]<>r[5] then return [0,0,92]; fi;
+                Add(parents[r[4]],id);
+            elif r[4]<>0 then return [0,0,93]; fi;
+        od;
+        if query=0 and (h[9]<>h[3] or h[10]<>0) then return [26,9]; fi;
+        remaining[id]:=h[8];
+    od;
+    if i<>Length(rows)+1 then return [0,0,94]; fi;
+    if rows[1][6]=1 and n=1 then return [26,4]; fi;
+    if query=1 then return [26,0]; fi;
+    if ForAny([2..n],id->IsEmpty(parents[id])) then return [0,0,95]; fi;
+    head:=1;
+    while head<=Length(todo) do
+        k:=todo[head]; head:=head+1;
+        for owner in parents[k] do
+            remaining[owner]:=remaining[owner]-1;
+            if remaining[owner]=0 then Add(todo,owner); fi;
+        od;
+    od;
+    if Length(todo)<>n then return [26,10]; fi;
+    return [26,0];
+end;
+
 ACTransaction := function(state,mode,rows)
     local t,r,k,i,bad,choice,rights,record;
     if IsEmpty(rows) or not mode in [1..Length(ACTransactionWidths)] or
@@ -626,6 +696,7 @@ ACTransaction := function(state,mode,rows)
     if mode=23 then return ACGoalOutcome(rows); fi;
     if mode=24 then return ACSourceVerdict(rows); fi;
     if mode=25 then return ACMotionPayment(rows); fi;
+    if mode=26 then return ACFinitePolicy(rows); fi;
     # Restart is only legal once in a fresh worker. The transport has
     # already validated all raw receipts against the public environment.
     if mode=1 then

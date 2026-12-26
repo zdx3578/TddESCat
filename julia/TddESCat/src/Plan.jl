@@ -28,13 +28,15 @@ function transition_view(model::PlanningModel{S,A,O},state,action) where {S,A,O}
     return scope
 end
 
-function observable_successors(model::PlanningModel{S,A,O},belief,action;goal=model.states,threshold=nothing,observed_only=false) where {S,A,O}
+function observable_successors(model::PlanningModel{S,A,O},belief,action;goal=model.states,threshold=nothing,
+        observed_only=false,policy_rows=nothing,policy_node=0) where {S,A,O}
     observations = Dict{O,Set{S}}()
     reads = Set{String}()
     reason = "exhausted"
     possible,guaranteed = Set{S}(),Set{S}()
     probabilities = Dict{S,Real}()
     preimages = Dict{S,NamedTuple}()
+    ordinal=0
     for state in belief
         scope = transition_view(model,state,action)
         union!(reads,scope.dependencies)
@@ -45,12 +47,21 @@ function observable_successors(model::PlanningModel{S,A,O},belief,action;goal=mo
         if scope.domain != proven || (!observed_only && !scope.complete) || scope.failed || isempty(scope.states)
             reason = !(action in get(model.enabled,state,Set{A}())) ? "action_unavailable" : "unknown_successor_scope"
         end
+        missing=false
         for successor in scope.states
             labels = get(model.observations,successor,Set{O}())
-            isempty(labels) && (reason = "unknown_observation")
+            if isempty(labels)
+                reason="unknown_observation"
+                missing=true
+            end
             for label in labels
                 push!(get!(Set{S},observations,label),successor)
             end
+        end
+        if !isnothing(policy_rows)
+            ordinal+=1
+            push!(policy_rows,(2,policy_node,ordinal,Int(action in get(model.enabled,state,())),
+                Int(scope.domain==proven),Int(scope.complete),Int(scope.failed),Int(!isempty(scope.states)),Int(missing),0,0))
         end
     end
     return (branches=observations,complete=!isempty(belief) && reason=="exhausted",reason,dependencies=reads,
@@ -567,7 +578,72 @@ function policy_step_composition(model::PlanningModel{S,A,O},node,belief,goal) w
     return merge(composition,(;interface))
 end
 
+# The wire contains only reached (policy, belief) pairs. Distinct
+# labels can reference the same pair, without dropping either edge.
+function native_policy_verdict(model,root,initial,goal)
+    shallow=isnothing(goal)
+    rows=NTuple{11,Int}[]
+    queue=Tuple[]
+    seen=IdDict{Any,Dict{Any,Int}}()
+    function identify(node,belief)
+        states=get!(Dict{Any,Int},seen,node)
+        get!(states,belief) do
+            push!(queue,(node,belief))
+            length(queue)
+        end
+    end
+    identify(root,initial)
+    id=0
+    while id<length(queue)
+        id+=1
+        node,belief=queue[id]
+        n=length(belief)
+        kept=count(in(node.belief),belief)
+        current=all(get(model.versions,key,nothing)==value for (key,value) in node.dependencies)
+        leaf=isnothing(node.action)
+        accepted=shallow || !leaf ? 0 : count(in(goal),belief)
+        header=length(rows)+1
+        push!(rows,ntuple(_->0,11))
+        edges=execution=absent=0
+        if n>0 && n==kept && current && !leaf
+            parts=observable_successors(model,belief,node.action;policy_rows=rows,policy_node=id)
+            if parts.complete
+                matched=true
+                for (label,states) in parts.branches
+                    child=get(node.branches,label,nothing)
+                    bound=isnothing(child) ? 0 : count(in(child.belief),states)
+                    matched &= bound==length(states)
+                    next=shallow || !matched ? 0 : identify(child,states)
+                    edges+=1
+                    push!(rows,(3,id,edges,next,length(states),bound,0,0,0,0,0))
+                    matched || break
+                end
+                if matched && !shallow
+                    composition=policy_step_composition(model,node,belief,goal)
+                    execution=count(in(composition.execution_complete),belief)
+                    absent=isnothing(composition.interface) ? 0 : length(composition.interface.absent)
+                end
+            end
+        end
+        rows[header]=(1,id,n,kept,Int(current),Int(leaf),accepted,edges,execution,absent,Int(shallow))
+    end
+    w=NativeActionCategory.CHANNEL[]
+    lock(w.kernel.guard) do
+        process_running(w.kernel.process) || error("Missing native policy worker")
+        get!(w.ledger.policies,rows) do
+            answer=authority_request(26,rows).reply
+            length(answer)==2 && first(answer)==26 && answer[2] in 0:10 || error("Malformed finite policy verdict")
+            ("ready","belief_needs_revision","belief_changed","dependency_changed","achieved",
+                "action_unavailable","unknown_successor_scope","unknown_observation","successors_changed",
+                "incomplete_execution","cyclic_policy")[answer[2]+1]
+        end
+    end
+end
+
 function finite_policy_certificate(model,node,belief,goal)
+    if goal_authority_active()
+        return native_policy_verdict(model,node,belief,goal) in ("achieved","ready")
+    end
     validity = revalidate_policy(model,node,belief)
     isnothing(node.action) && return validity=="achieved" && issubset(belief,goal)
     validity=="ready" || return false
@@ -580,6 +656,7 @@ function finite_policy_certificate(model,node,belief,goal)
 end
 
 function revalidate_policy(model,node,current_belief)
+    goal_authority_active() && return native_policy_verdict(model,node,current_belief,nothing)
     isempty(current_belief) && return "belief_needs_revision"
     issubset(current_belief,node.belief) || return "belief_changed"
     all(get(model.versions,key,nothing)==value for (key,value) in node.dependencies) ||
