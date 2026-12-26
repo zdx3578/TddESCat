@@ -192,6 +192,9 @@ include("ProcessConditions.jl")
 include("HoldConditions.jl")
 include("CommonBindings.jl")
 include("ControlComparisons.jl")
+include("RecursiveQuotients.jl")
+include("QuotientControl.jl")
+const ACTIVE_QUOTIENT = Base.ScopedValues.ScopedValue{Union{Nothing,QuotientWorker}}(nothing)
 mutable struct Memory
     previous::Union{Nothing,Change}
     rules::Dict{Tuple{Command,Command},Bank}
@@ -204,10 +207,12 @@ mutable struct Memory
     solve::Function
     history::CommonHistory
     generated::GeneratedEffects
+    quotient::Union{Nothing,QuotientLearning}
 end
-Memory(;solve=julia_cover)=Memory(nothing,Dict{Context,Bank}(),Set{String}(),(;),
+Memory(;solve=julia_cover,quotient=ACTIVE_QUOTIENT[])= Memory(nothing,Dict{Context,Bank}(),Set{String}(),(;),
     Dict{Projection,Tuple{Context,NTuple{3,String},Vector{Readout}}}(),Dict{String,Dict{Command,Vector{Change}}}(),
-    Dict{Projection,Revision}(),Dict{Command,FrameFibers}(),solve,CommonHistory(),GeneratedEffects())
+    Dict{Projection,Revision}(),Dict{Command,FrameFibers}(),solve,CommonHistory(),GeneratedEffects(),
+    isnothing(quotient) ? nothing : QuotientLearning(quotient))
 function lift!(memory,context,signature,origin,promotions,rows,frame)
     for (field,coarser) in command_projections(context)
         identity=(coarser,signature)
@@ -256,6 +261,9 @@ function boundary!(memory;retain_level=false)
         isnothing(memory.previous) || interrupt_generated!(memory.generated)
     else
         memory.generated=GeneratedEffects()
+    end
+    if !isnothing(memory.quotient)
+        memory.quotient=QuotientLearning(memory.quotient.worker)
     end
     memory.history=CommonHistory()
     memory.previous=nothing
@@ -372,12 +380,21 @@ function freeze(memory,frame,command;unchanged=nothing,contested=Set{Tuple{Int,I
             push!(proof,(;signature,scope,mask,rule.origin,rule.support,rule.confirmations,rule.refutations))
         end
     end
+    if !isnothing(memory.quotient) && isnothing(unchanged)
+        unchanged=falses(size(frame))
+    end
     expects_empty,added,recurrent=complete_endpoint!(output,confirmed,reads,memory,command,frame,
                                                      expects_empty,contested;unchanged)
+    quotient=integrate_quotient!(memory,frame,command,output,reads,unchanged,contested,recurrent,expects_empty)
+    if !isnothing(quotient) && quotient.enabled
+        added+=length(quotient.extra)
+        expects_empty=!any(edit->first(edit)==0,output)
+    end
     sort!(output)
     sort!(confirmed)
     count_net=count(row->first(row)==0,output)
-    (;command,edits=output,confirmed,expects_empty,predicted=count_net,proven=length(confirmed),conflicts,proof,added,recurrent,reads=sort!(collect(reads)))
+    result=(;command,edits=output,confirmed,expects_empty,predicted=count_net,proven=length(confirmed),conflicts,proof,added,recurrent,reads=sort!(collect(reads)))
+    isnothing(quotient) ? result : merge(result,(;quotient))
 end
 
 # Check a public commitment without recalculating it after the action.
@@ -509,6 +526,7 @@ function observe!(memory,change::Change,frame;menu=Int[])
             end
         end
     end
+    learn_quotient!(memory,change,frame)
     learn_sites!(memory,change,frame)
     index_change!(memory.history,change,frame;menu)
     memory.previous=change
@@ -542,11 +560,17 @@ function choose(memory,frame,commands)
     scores=[(length(targets[index]),prediction.proven,-prediction.conflicts)
         for (index,prediction) in enumerate(forecasts)]
     chosen=maximum(first,scores)>0 ? argmax(scores) : 1
+    promotion=isnothing(memory.quotient) || maximum(first,scores)>0 ? nothing :
+        quotient_control(memory,forecasts,commands,chosen,owners)
+    isnothing(promotion) || (chosen=promotion.index)
     selected=forecasts[chosen]
-    target=targets[chosen]
+    target=isnothing(promotion) ? targets[chosen] : promotion.targets
     route=(;baseline=first(commands),proposal=commands[chosen],changed=chosen!=1,
-        scores,commands,target,excluded=selected.proven-length(target),
+        scores,commands,target,excluded=selected.proven-length(targets[chosen]),
         reads=sort!(unique!([evidence;reduce(vcat,[row.reads for row in forecasts])])))
+    if !isnothing(promotion)
+        route=merge(route,(;quotient=promotion.reason))
+    end
     (;index=chosen,forecast=selected,route)
 end
 end # module

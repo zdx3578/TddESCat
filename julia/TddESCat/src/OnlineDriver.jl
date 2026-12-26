@@ -100,6 +100,20 @@ function freeze_late_plan_reads!(prediction,plan_reads)
 end
 
 function run_online_recorded!(rec, entry, config, repo_root; session_contract, kwargs...)
+    # Keep the native quotient session scoped to this online run. Rebuild
+    # evidence on restart from the original public log, never a saved cache.
+    settings=joinpath(dirname(config.path),"v21_recursive_quotient.toml")
+    if !get(kwargs,:frozen,false) && isfile(settings)
+        return AdjacentEffects.with_quotient_backend(settings) do worker
+            Base.ScopedValues.with(AdjacentEffects.ACTIVE_QUOTIENT=>worker) do
+                run_quotient_recorded!(rec,entry,config,repo_root;session_contract,kwargs...)
+            end
+        end
+    end
+    run_quotient_recorded!(rec,entry,config,repo_root;session_contract,kwargs...)
+end
+
+function run_quotient_recorded!(rec, entry, config, repo_root; session_contract, kwargs...)
     get(session_contract,"execution_trace_version",0)==1 ||
         return run_traced!(rec,entry,config,repo_root;session_contract,kwargs...)
     Base.ScopedValues.with(ACTIVE_EXECUTION=>ExecutionTrace(rec.store)) do
