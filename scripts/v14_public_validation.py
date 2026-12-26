@@ -7924,6 +7924,32 @@ def checked_unbound_question(contract, decision, event, prediction, receipt):
     return "pending", "needs_observation"
 
 
+def checked_unbound_policy(c, decision, check, event, prediction):
+    """A served policy may have a port verdict without a measurement of its own."""
+    arbitration = decision["task_arbitration"]
+    offers = [r for r in arbitration["candidates"] if r["question"] == c["question"]]
+    subject = c["subject"]
+    policy = decision.get("relation_policy") or {}
+    feedback = check.get("relation_policy_feedback") or {}
+    scope = feedback.get("claim_scope") or {}
+    definition = policy.get("definition")
+    if (set(c) != {"source", "reason", "subject", "action", "question", "before_ref", "queries", "model"}
+            or c["source"] != "relation_policy" or c["reason"] != "execute_relation_policy"
+            or c["queries"] != [] or c["model"] is not None or c["before_ref"] != event["before_ref"]
+            or c["action"] != event["action"] or event["completion"] != "confirmed"
+            or len(offers) != 1 or offers[0].get("ready") is not True
+            or any(offers[0][k] != c[k] for k in ("source", "reason", "subject", "action"))
+            or c["question"] not in arbitration["served"]
+            or prediction["predicted_values"].get("question-"+c["question"]) != c
+            or not definition or not isinstance(subject, dict)
+            or subject.get("definition") != definition or subject.get("purpose") != policy["purpose"]
+            or feedback.get("event") != event["event_id"] or feedback.get("definition") != definition
+            or (scope.get("definition"), scope.get("event"), scope.get("action")) !=
+               (definition, event["event_id"], event["action"])):
+        raise ValueError("Policy without a measurement lost its original dispatch or evidence")
+    return "pending", "needs_observation"
+
+
 def checked_program_outputs(contract, decision, check, event, prior, response, prediction,
                             declarations, facts, question_effects, *, earlier=None, receipt=None):
     """Verify the actual program step even if a different question won the same command."""
@@ -8513,6 +8539,9 @@ def checked_question_outcomes(decision, check, event, prior, response, endpoint_
             if len(votes)==len(c["queries"]):
                 expected=(("resolved","declared_action_outputs_checked") if all(
                     value in ("supported","refuted") for value in votes.values()) else ("pending","requires_further_evidence"))
+        elif (source == "relation_policy" and c["reason"] == "execute_relation_policy"
+              and legal and not c["queries"] and prediction is not None):
+            expected = checked_unbound_policy(c, decision, check, event, prediction)
         elif legal and ((source == "base" and unbound_base_reason(c["reason"]))
                         or (source == "spatial" and c["reason"] == "approach_untried_region_relation"
                             and receipt is not None and prediction is not None)):
