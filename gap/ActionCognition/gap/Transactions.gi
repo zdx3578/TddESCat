@@ -1,7 +1,7 @@
 # One state per native session. Values identifying events, payloads and
 # qualifications are lossless positive integers on the wire; 0 is absent.
 # No command can become eligible due to a lost acknowledgement or restart.
-BindGlobal("ACTransactionWidths",[11,14,7,8,11,10,7,4,5,3,2,9,13,9]);
+BindGlobal("ACTransactionWidths",[11,14,7,8,11,10,7,4,5,3,2,9,13,9,3,9]);
 
 ACCommandShape := function(cmd)
     if cmd[1]=6 then return Minimum(cmd{[2,3]})>=0 and Maximum(cmd{[2,3]})<64; fi;
@@ -318,6 +318,67 @@ ACScopedFacts := function(rows)
         support,against,proofs,unread);
 end;
 
+# Sparse judgments within one sequential experiment. Row zero states
+# receipt count and number of versioned contracts. Only actually observed
+# columns follow. A missing column on a receipt is unresolved, never a vote.
+ACSeriesProof := function(rows)
+    local n,m,counts,row,i,c,yes,no,grade,strength,out;
+    n:=rows[1][2]; m:=rows[1][3];
+    if rows[1][1]<>0 or n<0 or m<0 or n+m>=Length(rows) then return [0,0,45]; fi;
+    counts:=List([1..m+1],x->[0,0,0]);
+    for i in [2..Length(rows)] do
+        row:=rows[i];
+        if not row[1] in [0..m] or not row[2] in [1..n] or not row[3] in [-1..1] then
+            return [0,0,46];
+        fi;
+        c:=counts[row[1]+1];
+        if row[2]<=c[1] then return [0,0,47]; fi;
+        c[1]:=row[2];
+        if row[3]=1 then c[2]:=c[2]+1;
+        elif row[3]=-1 then c[3]:=c[3]+1; fi;
+        if (i<=n+1)<>(row[1]=0) then return [0,0,48]; fi;
+    od;
+    out:=[15,0,0]; strength:=0;
+    for i in [1..m+1] do
+        c:=counts[i]; yes:=c[2]; no:=c[3];
+        if i>1 and c[1]=0 then return [0,0,49]; fi;
+        if no>0 then
+            if yes>0 then grade:=6; else grade:=5; fi;
+        elif yes>=2 then grade:=4; strength:=3;
+        elif yes=1 then grade:=3; strength:=Maximum(strength,2);
+        elif n=0 then grade:=1;
+        else grade:=2; strength:=Maximum(strength,1); fi;
+        Append(out,[grade,yes,no,n-yes-no]);
+        if n>0 and yes=n then Add(out,1); else Add(out,0); fi;
+    od;
+    out[2]:=strength;
+    if n>=2 and counts[1][2]=n then out[3]:=1; fi;
+    return out;
+end;
+
+# The receipt lifecycle may close a study after a negative response.
+# Closing it does not license transport. A reproducible whole pair and an
+# independently surviving local contract are distinct justifications.
+ACStudyStep := function(rows)
+    local r,pair,transfer,keep;
+    if Length(rows)<>1 then return [0,0,50]; fi;
+    r:=rows[1];
+    if not r[1] in [-1..1] or not ForAll(r{[2,3,5,7,8,9]},x->x in [0,1]) or
+       r[4]<0 or not r[6] in [1..3] or
+       (r[6]<>2 and (r[7]=1 or r[9]=1)) then return [0,0,51]; fi;
+    if r[1]=1 or (r[1]=-1 and r[2]=1) then
+        pair:=0; transfer:=0; keep:=0;
+        if r[7]=1 and r[2]=1 and (r[6]<>2 or r[8]=1) then pair:=1; fi;
+        if pair=1 or r[9]=1 then transfer:=1; fi;
+        if transfer=1 or r[6]=1 then keep:=1; fi;
+        return [16,1,pair,transfer,keep];
+    fi;
+    if r[3]=1 then return [16,2,0,0,0]; fi;
+    if r[4]=0 then return [16,3,0,0,0]; fi;
+    if r[5]=0 then return [16,4,0,0,0]; fi;
+    return [16,5,0,0,0];
+end;
+
 ACTransaction := function(state,mode,rows)
     local t,r,k,i,bad,choice,rights,record;
     if IsEmpty(rows) or not mode in [1..Length(ACTransactionWidths)] or
@@ -330,6 +391,8 @@ ACTransaction := function(state,mode,rows)
     if mode=12 then return ACRegistration(rows); fi;
     if mode=13 then return ACControlEvidence(rows); fi;
     if mode=14 then return ACScopedFacts(rows); fi;
+    if mode=15 then return ACSeriesProof(rows); fi;
+    if mode=16 then return ACStudyStep(rows); fi;
     # Restart is only legal once in a fresh worker. The transport has
     # already validated all raw receipts against the public environment.
     if mode=1 then
