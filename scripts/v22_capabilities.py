@@ -139,6 +139,7 @@ SPECIALIST = {
     "julia-v22_response_sources": (4, 18, 42),
     "julia-v22_role_contrasts": (12, 18, 26),
     "julia-v22_projection_review": (15, 32, 66),
+    "julia-v22_policy": (28, 29, 39),
     "julia-v22_lineage": (60, 70, 73, 74),
     "julia-v22_payments": (24, 27, 29, 31, 32, 42),
     "julia-v22_relation_numeric_inputs": (11, 12, 33),
@@ -160,6 +161,7 @@ SPECIALIST = {
 
 # Static links remain source locators. They convey no runtime evidence.
 BRIDGES = (
+    ((28, 29, 39), "Transactions", "ACFinitePolicy", "Plan", "authority_request(26,"),
     ((60, 70, 73), "Programs", "ACRevisionPair", "GeneratorPublication", 'input,"revision_roots"'),
     ((70, 73, 74), "Programs", "ACRevisionTrial", "GeneratorLineage", 'input,"revision_trial"'),
     ((24, 27, 42), "Transactions", "ACSourceVerdict", "ActionConfirmation", "authority_request(24,"),
@@ -595,7 +597,12 @@ def integration_notes(folder, build):
         paths = [x["path"] for x in json.loads(read(base+"network.json")) if x.get("backend_executed")]
         actions = ["/api/cmd/ACTION6", "/api/cmd/RESET", "/api/cmd/ACTION7"] if mode == "coordinates" else [
             "/api/cmd/ACTION1"]
-        require(paths == fault["network"][mode] == ["/api/scorecard/open", "/api/cmd/RESET", *actions],
+        suffix = ["/api/scorecard/close"] if mode == "coordinates" and audit.get("card_closed") == 1 else []
+        if suffix:
+            card = json.loads(read(base+"public/commands/c000000006.json"))
+            require(card["kind"] == "close_scorecard" and card["path"] == suffix[0] and
+                    card["completion"] == "confirmed" and "dispatch" not in card, "unbound scorecard close")
+        require(paths == fault["network"][mode] == ["/api/scorecard/open", "/api/cmd/RESET", *actions, *suffix],
                 "unexpected loopback transmission")
         public = base+"public/"
         contract = json.loads(read(public+"learning/session.json"))["native_action_category"]

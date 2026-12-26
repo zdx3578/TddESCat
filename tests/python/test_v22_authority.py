@@ -429,6 +429,41 @@ class Authority(unittest.TestCase):
             for i in range(10):
                 self.assertEqual(self.ask(25, changed(row, i, 0 if i == 0 else 2 if i <= width else 1))[0], 0)
 
+    def test_finite_policy(self):
+        def node(i, terminal=0, fanout=1):
+            return [1, i, 1, 1, 1, terminal, terminal, fanout, 1, 0, 0]
+
+        def state(i):
+            return [2, i, 1, 1, 1, 1, 0, 1, 0, 0, 0]
+
+        def edge(i, target, label=1):
+            return [3, i, label, target, 1, 1, 0, 0, 0, 0, 0]
+
+        path = [node(1, fanout=2), state(1), edge(1, 2), edge(1, 2, 2), node(2, 1, 0)]
+        self.assertEqual(self.ask(26, *path), [26, 0])
+        for row, column, value, result in ((0, 3, 0, 2), (0, 4, 0, 3), (0, 8, 0, 9), (0, 9, 1, 9),
+                                           (1, 3, 0, 5), (1, 4, 0, 6), (1, 5, 0, 6), (1, 6, 1, 6),
+                                           (1, 7, 0, 6), (1, 8, 1, 7), (3, 5, 0, 8), (4, 6, 0, 9)):
+            copy = list(path)
+            copy[row] = changed(copy[row], column, value)
+            self.assertEqual(self.ask(26, *copy), [26, result])
+        self.assertEqual(self.ask(26, *path[:-1])[0], 0)
+        self.assertEqual(self.ask(26, *path[:3], path[2], path[-1])[0], 0)
+        # Enumerate all partial functional graphs on three vertices,
+        # retaining only those reached from their root.
+        for targets in product(range(4), repeat=3):
+            chain_seen = set()
+            current = 1
+            while current and current not in chain_seen:
+                chain_seen.add(current)
+                current = targets[current-1]
+            if len(chain_seen) < 3:
+                continue
+            graph = []
+            for i, target in enumerate(targets, 1):
+                graph += [node(i), state(i), edge(i, target)] if target else [node(i, 1, 0)]
+            self.assertEqual(self.ask(26, *graph), [26, 10 if current else 0])
+
     def test_early_withdrawals(self):
         stale = [3, 11, 8, 9, 0]
         good = [3, 11, 9, 9, 9]

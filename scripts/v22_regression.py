@@ -158,7 +158,7 @@ class Checks:
             ("v22_gain_selection", self.gap),
             ("v22_revision_conditions",), ("v22_reader_runtime", out/"reader_runtime.json"),
             ("v21_control_service",), ("v21_slot_routes",), ("v21_native_control",), ("v22_grounded",),
-            ("v22_confirmation",), ("v22_payments",), ("v22_relation_numeric_inputs",),
+            ("v22_confirmation",), ("v22_payments",), ("v22_policy",), ("v22_relation_numeric_inputs",),
             ("v21_native_goal_fibers",), ("v21_capability_selection",), ("v13_exact",),
             ("v21_repeated_coverage",), ("v21_scoped_claims",), ("v21_membership_learning",),
             ("v21_recovery_protocol",), ("v21_member_checkpoint",), ("v22_response_sources",),

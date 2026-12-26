@@ -61,9 +61,10 @@ mutable struct Ledger
     preflight::Dict{NTuple{8,Int},Union{Nothing,Symbol}}
     origins::Dict{NTuple{3,Bool},Symbol}
     motion::Dict{NTuple{10,Int},Symbol}
+    policies::Dict{Vector{NTuple{11,Int}},String}
 end
 Ledger()=Ledger(NamedTuple[],NamedTuple[],Dict(),Dict(),Dict(),NamedTuple[],NamedTuple[],
-    Dict(),Dict(),Dict(),Dict(),Dict(),Dict(),Dict(),Dict())
+    Dict(),Dict(),Dict(),Dict(),Dict(),Dict(),Dict(),Dict(),Dict())
 
 mutable struct Worker
     kernel::AdjacentEffects.ActionKernel

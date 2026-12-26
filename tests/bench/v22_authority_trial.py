@@ -67,7 +67,10 @@ def verify(out):
     raw = json.loads((unknown/"commands/c000000003.json").read_bytes())
     if raw["completion"] != "outcome_unknown" or close["reply"] != [5, 3, 1, 0] or close["event"] is not None:
         raise ValueError("A missing receipt gained authority")
-    return dict(**result, counterexamples=counterexamples, quarantined=1)
+    terminal = json.loads((public/"commands/c000000006.json").read_bytes())
+    if terminal["kind"] != "close_scorecard" or terminal["completion"] != "confirmed" or "dispatch" in terminal:
+        raise ValueError("Missing administrative receipt")
+    return dict(**result, counterexamples=counterexamples, quarantined=1, card_closed=1)
 
 
 def main(out):
@@ -103,7 +106,7 @@ def main(out):
             counts[mode] = [r["path"] for r in proxy.trace if r.get("backend_executed")]
         result.check_returncode()
     start = ["/api/scorecard/open", "/api/cmd/RESET"]
-    if counts != dict(coordinates=start+["/api/cmd/ACTION6", "/api/cmd/RESET", "/api/cmd/ACTION7"],
+    if counts != dict(coordinates=start+["/api/cmd/ACTION6", "/api/cmd/RESET", "/api/cmd/ACTION7", "/api/scorecard/close"],
                       drop=start+["/api/cmd/ACTION1"]):
         raise ValueError("A dropped, withdrawn or replayed command was sent again")
     return dict(network=counts, audit=verify(out))
