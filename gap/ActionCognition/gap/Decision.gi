@@ -515,3 +515,51 @@ ACInformationOrders := function(rows)
     if IsEmpty(history) or Length(history)=Length(restricted) then return Concatenation(best,best); fi;
     return Concatenation(best,winners(history));
 end;
+
+# Earlier ambiguous observations constrain the common image but cannot
+# confirm a refined readout. Only the first two independent origins can pay.
+ACRoleReview := function(rows,labels)
+    local i,r,p,answers,common,seen,start,parents,allowed,groups,witnesses,status;
+    p:=0; answers:=[];
+    for r in rows do
+        if not r[1] in [0,1] or not r[2] in [0,1] or Minimum(r[3],r[4])<0
+            or p+r[4]>Length(labels) then Error("invalid role evidence"); fi;
+        Add(answers,labels{[p+1..p+r[4]]});
+        p:=p+r[4];
+        if Length(Set(Last(answers)))<>r[4] then Error("repeated role origin"); fi;
+    od;
+    if p<>Length(labels) or ForAny(labels,x->x<1) then Error("detached role origin"); fi;
+    common:=Intersection(answers);
+    if IsEmpty(common) then
+        if IsEmpty(labels) then return [1,0,0,0]; fi;
+        return Concatenation([2,0,0,0],Set(labels));
+    fi;
+    seen:=Filtered(answers[1],x->x in common);
+    start:=PositionProperty(rows,r->r[1]=1);
+    if start=fail then start:=1; fi;
+    parents:=Set([1..start-1],i->rows[i][3]);
+    allowed:=Filtered([start..Length(rows)],i->not rows[i][3] in parents);
+    groups:=[]; witnesses:=[0,0]; status:=3;
+    if Length(common)=1 and not IsEmpty(allowed) and ForAll(allowed,i->rows[i][2]=1) then
+        status:=4;
+        for i in allowed do
+            if rows[i][3]<>0 and not rows[i][3] in groups then
+                Add(groups,rows[i][3]); witnesses[Length(groups)]:=i;
+                if Length(groups)=2 then break; fi;
+            fi;
+        od;
+    fi;
+    return Concatenation([status,ACDecisionBit(Length(groups)=2)],witnesses,seen);
+end;
+
+# Pay for one new pixel that minimizes the largest remaining fibre. If
+# every test predicts motion for all origins, retain a stationary case.
+ACRoleReadout := function(sites,n)
+    local stationary,total,winner;
+    if n<1 or IsEmpty(sites) or ForAny(sites,r->r[3]<1 or r[3]>n or Minimum(r[1],r[2])<0)
+        then Error("invalid role readout"); fi;
+    stationary:=ACDecisionBit(ForAll(sites,r->r[3]=n));
+    total:=n+stationary;
+    winner:=Minimum(List([1..Length(sites)],i->[Maximum(sites[i][3],total-sites[i][3]),sites[i]{[1,2]},i]));
+    return [winner[3],stationary,winner[1]];
+end;
