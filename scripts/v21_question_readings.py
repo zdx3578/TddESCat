@@ -4,7 +4,7 @@
 def unbound_base_reason(reason):
     # The producer joins a sorted set. Arbitrary substrings or duplicated reasons
     # must not create a settlement for an unrecognised request.
-    if reason == "click_role_unproved":
+    if reason in ("click_role_unproved", "competing_predictions"):
         return True
     parts = reason.split(",")
     causes = set(parts)
@@ -517,4 +517,51 @@ def program_port_measurements(missing, declarations, check, prediction, event, p
         compare_numeric(q, row, prediction, earlier, prior, response, event["action"],
                         previous["action"]["id"], groups, scalars)
         votes[ref] = measured_base(q, row, scalars[q["numeric_scope"]][2])
+    return votes
+
+
+def local_motion_votes(missing, declarations, check, prediction, event, prior, response):
+    """Compare frozen predicates on a public component, never credit control.
+
+    These are dependent ports. A positive test and its negative total
+    counterpart can disagree even when they use the very same displacement.
+    """
+    from scripts.v14_public_prefix import receipt_boundary
+    from scripts.v14_public_validation import PublicPortReads
+
+    wanted = {k for k in missing if declarations[k]["channel"].startswith("translation-")
+              and declarations[k].get("window") == "final" and declarations[k].get("phase") == -1}
+    if not wanted or receipt_boundary(event, prior, response) != "continuous":
+        return {}
+    images = PublicPortReads(prior["frame"][-1], response["frame"][-1])
+    scope, reads = set(prediction["query_scope"]), set(prediction["event_reads"])
+    votes, observed = {}, {}
+    for row in check["effect_query_checks"]:
+        ref = row["query_ref"]
+        if (ref not in wanted or row.get("independent") is not False or row.get("observable") is not True
+                or row.get("observation_reason") != "observed" or row.get("joint_status") != "established"):
+            continue
+        q = declarations[ref]
+        if q.get("expression") is not None or q.get("binding") is not None:
+            continue
+        positive = q["guard"] == "proven" and q["holds"] is True
+        negative = q["guard"] == "disproven" and q["holds"] is False and q["semantics"] == "total"
+        if not (positive or negative):
+            continue
+        check_numeric_identity(q, prediction["predicted_values"]["claim-"+ref], row, event, scope, reads)
+        if ref in votes or q["action"] != event["action"]:
+            raise ValueError("Repeated or retargeted motion question")
+        witness = images.read(q, row)
+        if not witness:
+            continue
+        raw = row["raw_value"]
+        x, y = (min(c[i] for c in witness["support"]) for i in range(2))
+        status = "supported" if (raw == q["value"]) == q["holds"] else "refuted"
+        if (q["channel"] != f"translation-{x}-{y}" or row["actual"] != raw
+                or row["applicability"] != ("applicable" if positive else "inapplicable")
+                or row["raw_effect"] is not (raw == q["value"]) or row["status"] != status
+                or row["agreement"] != status
+                or observed.setdefault(q["channel"], (witness, raw)) != (witness, raw)):
+            raise ValueError("Inconsistent local motion evidence")
+        votes[ref] = status
     return votes

@@ -7,6 +7,8 @@ import unittest
 ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT / "python/src"), str(ROOT / "scripts"), str(ROOT)]
 from scripts.v21_action_category import ACTION_OPERATIONS
+from scripts.v22_authority import rights
+from scripts.v22_operational import digest
 from tddesc_tools.toolchain import runtime_config
 from tests.bench.v22_partition_audit import kernel
 
@@ -61,6 +63,22 @@ class Authority(unittest.TestCase):
         self.assertEqual(self.ask(4, reset), [4, 4, 0, -1, -1])
         self.assertEqual(self.ask(5, reset+[1, 45, 47]), [1, 5, 3, 1])
 
+    def test_each_public_menu(self):
+        self.start()
+        revoked = 0
+        for mask in range(128):
+            for action in range(1, 8):
+                cmd = [6, 63, 0] if action == 6 else [action, -1, -1]
+                row = [3, 11, 12, HUGE+revoked, revoked, 1, 1, mask]+cmd*2
+                answer = self.ask(2, row)
+                if mask & (1 << (action-1)):
+                    self.assertEqual(answer, [1, 3, revoked])
+                    self.assertEqual(self.ask(3, [2, 1, 97+revoked, 0, 0, 0, 0]), [3, 3, 1])
+                    revoked += 1
+                else:
+                    self.assertEqual(answer[0], 0)
+        self.assertEqual(revoked, 448)
+
     def test_withdraw_each_source(self):
         self.start()
         for i, changed_index in enumerate([0, 1, 2, 2]):
@@ -110,3 +128,26 @@ class Authority(unittest.TestCase):
         local = [4, 15, 17, 0, 0, -1, -1, -1, 2, 0, 0]
         self.assertEqual(self.ask(1, *HEADER, PAID, local), [1, 5, 2, 1])
         self.assertEqual(self.ask(2, TICKET)[0], 0)
+
+
+class QualificationAudit(unittest.TestCase):
+    def test_preserve_origins_and_binding(self):
+        grant = dict(scope="b", grant="bb", mode="adopt")
+        candidates = [dict(ready=True, question=1, control_use=grant),
+                      dict(ready=True, question=1, control_recheck=dict(scope="a", grant="aa")),
+                      dict(ready=True, question=2, control_use=grant),
+                      dict(ready=True, question=3, control_recheck=dict(scope="c", grant="cc")),
+                      dict(ready=False, question=2, control_recheck=dict(scope="d", grant="dd"))]
+        version = digest([["e"], ["u", "v"]])
+        proof = dict(scope=dict(version=version, events=["e"], roots=["u", "v"]), stamp=dict(trials=9))
+        decision = dict(member_observer=dict(methods=["one"]),
+                        task_arbitration=dict(ranking_ready=[1], served=[2], candidates=candidates),
+                        adjacent_effect=dict(operational=proof))
+        self.assertEqual(rights(decision), [
+            dict(kind=1, scope=None, version=digest(["one"]), count=0),
+            dict(kind=2, scope="a", version="aa", count=0),
+            dict(kind=2, scope="b", version="bb", count=0),
+            dict(kind=3, scope=None, version=version, count=9)])
+        proof["scope"]["roots"].append("later")
+        with self.assertRaises(ValueError):
+            rights(decision)

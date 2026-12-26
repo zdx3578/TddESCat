@@ -294,6 +294,7 @@ function prepare_command(rec, kind, path, body; game_id=nothing, guid=nothing, a
             command["dispatch"]=seal
         end
     end
+    permit_prepared!(rec,command)
     save_command(rec.store, command)
     rec.next_sequence += 1
     return command
@@ -405,6 +406,7 @@ function transact!(rec::Recorder, command; rejection=nothing, hook=(_...) -> not
         atomic_json(store_path(store,"command-failures",command["command_id"] * ".json"),
             (;command=command["command_id"],stage,detail=command_failure(error)))
     end
+    close_authority!(rec,command)
     return command
 end
 

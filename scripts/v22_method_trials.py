@@ -2,7 +2,6 @@
 from collections import Counter
 import gzip
 import json
-from pathlib import Path
 from statistics import median
 from time import perf_counter_ns, time_ns
 
@@ -67,7 +66,10 @@ def compare(ask, metrics, graphs, problems, expected):
     middle = {k: {field: median(r[field] for r in rows) for field in rows[0]} for k, rows in runs.items()}
     old, new = middle["parent"], middle["candidate"]
     lower = new["visits"] < old["visits"]
-    kernel_cost = lambda r: r["generation_ns"] + r["execution_ns"]
+
+    def kernel_cost(r):
+        return r["generation_ns"] + r["execution_ns"]
+
     return dict(medians=middle, samples=runs, fewer_visits=lower,
                 faster_compute=kernel_cost(new) < kernel_cost(old),
                 faster_service=new["elapsed_ns"] < old["elapsed_ns"])

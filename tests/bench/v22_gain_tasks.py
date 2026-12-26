@@ -42,7 +42,7 @@ def windows(game, checksum, counts):
     """
     path = EXPERIMENT/"final"/"public"/(game+".jsonl.gz")
     stream = records(path, checksum)
-    previous = image = None
+    previous = image = size = None
     rows, cut = [], 0
     for issue in stream:
         reply, settlement = next(stream), next(stream)
