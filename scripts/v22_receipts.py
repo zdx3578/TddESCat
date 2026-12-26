@@ -334,6 +334,10 @@ def inspect(public, directory, *, partial=False, require_projections=False, requ
     if authority is not None:
         summary["authority"] = authority.summary()
         require(authority.ordinary == summary["actions"], "unowned native action")
+        if not partial:
+            from scripts.v21_action_category import ACTION_OPERATIONS
+            from scripts.v22_native_traffic import verified_traffic
+            summary["native_traffic"] = verified_traffic(public, ledger.rows, ACTION_OPERATIONS)
     history = history_report(ledger.uses)
     summary.update(partial=partial, object_chains=history["complete"], reissued=history["reissued"],
                    refusals=sum(len(row["refused"]) for row in ledger.rows))

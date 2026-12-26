@@ -568,6 +568,24 @@ def transfer_sources(sealed, details, record):
         record((34,), ["dispatch"], compared=used, **details)
 
 
+# Direct, single-purpose calls only. Generic authority transactions and
+# overloaded operations do not identify their sub-mode in the traffic log.
+TRAFFIC_TASKS = {
+    "matches": (7,), "preimage": (28, 39), "projection": (59, 69), "minima": (17,),
+    "incidence": (9, 20), "offsets": (12,), "inverse": (12, 14, 25), "rebind": (14, 22),
+    "trial_order": (25, 31), "obligations": (21, 23), "interpret": (12, 21),
+    "leaders": (31, 32), "service_plan": (29, 32), "service_order": (31, 32),
+    "service_front": (31,), "deadline": (30,), "round": (32,), "duties": (5, 30, 32),
+    "comparison": (26, 53), "preserve": (26, 32), "tied_probes": (25, 31, 32),
+    "gain_select": (17, 53, 59, 71), "reader_policy": (12, 17, 19, 71),
+    "information_orders": (31, 32, 53, 55), "history_paths": (55, 58, 59),
+    "history_feedback": (8, 30, 55), "projection_review": (15, 32, 66),
+    "role_witnesses": (18, 26, 32), "revision_roots": (60, 70, 73), "revision_trial": (70, 73, 74),
+    "concepts": (45,), "rational_rank": (45,), "joint_search": (17, 46), "join_support": (44,),
+    "integer_expressions": (49,), "wire_schedule": (37,), "producer_nodes": (64,),
+}
+
+
 def public_batch(root, kind, status, record, destination):
     """Inspect every original action again, with the active verifier suite."""
     import sys
@@ -604,6 +622,12 @@ def public_batch(root, kind, status, record, destination):
         details = dict(game=game, root=str(public), evidence=str(out), prefix=actual["last_prefix"],
                        commitments=actual["commitments"], steps=sha256((out/"steps.json").read_bytes()).hexdigest())
         total += actual["actions"]
+        if "native_traffic" in actual:
+            traffic = actual["native_traffic"]
+            for op, metrics in sorted(traffic["operations"].items()):
+                if op in TRAFFIC_TASKS:
+                    record(TRAFFIC_TASKS[op], ["kernel"], operation=op, measures=metrics,
+                           log=traffic["log_sha256"], uncovered=traffic["uncovered"], **details)
         record((1, 2, 3, 25, 76), ["production", "dispatch", "independent"], actions=len(steps), **details)
         for tasks, selected in (
             ((14,), [r for r in steps if r["action"][0] == 6]),
@@ -699,7 +723,7 @@ def integration_notes(folder, build):
 
 FACETS = {"specialist": "专项", "independent": "独立复核", "replay": "历史重放",
           "intervention": "专门干预", "specialist_withdrawal": "专项撤证",
-          "production": "生产消费", "dispatch": "主路实发", "withdrawal": "主路撤证"}
+          "kernel": "原生调用", "production": "生产消费", "dispatch": "主路实发", "withdrawal": "主路撤证"}
 
 
 def verify(build, roots, document, destination):
@@ -754,6 +778,7 @@ def render(report):
     out = ["# V22 逐项证据索引", "", "构建 `"+report["build"]+"`", "",
            "各列为本构建可回查的证据条数，一份试验可关联多项。未知包括未观察到机会或尚未复核的情形。"
            "主路只收录正式批次重新核验的动作。专项、历史重放、独立干预及其他构建的证据各自单列。", "",
+           "原生调用按签发会话中的操作种类和游戏计数，具体请求数、传输量和缺测命令见明细。不能据此归因某一步的控制增益。", "",
            "源码定位只表示在构建中找到对应入口，不能证明迁移已完成。各项仍须对照第 06 篇反例验收。", "",
            "| 能力 | 目标归属 | 源码接入点 | "+" | ".join(labels)+" | 未封存专项 | 其他构建 |",
            "|"+"---|"*(len(labels)+5)]
