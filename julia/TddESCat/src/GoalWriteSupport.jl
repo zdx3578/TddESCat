@@ -94,13 +94,81 @@ function goal_rejection(goal,writes,reason,capacity,frame)
     return isnothing(missing) ? nothing : (;reason=:insufficient_writes,missing)
 end
 
+# Work on only those writes left after fixed positions and meter strips.
+# Demand above the total movable patch plus one cannot affect the first
+# exclusion witness. Keep original positions separate from the pure rule.
+function native_goal_producers(pending,typed,writes,reason,capacity,frame;retain=false)
+    writer=reason===:available ? 0 : reason===:unknown_writer ? 1 : 2
+    bound=writer==0 ? sum(values(capacity.movable);init=0)+1 : 0
+    rows=NTuple{6,Int}[]
+    positions=Vector{Int}[]
+    for i in eachindex(pending)
+        goal=pending[i].goal
+        kind=if typed[i]
+            3
+        elseif !isnothing(writes[i])
+            0
+        elseif goal isa PublicPreparation && goal.condition.kind in (:observed_context,:admissible_contact)
+            2
+        else
+            1
+        end
+        header=length(rows)+1
+        push!(rows,(1,i,kind,writer,0,0))
+        local_indices=Int[]
+        retain && push!(positions,local_indices)
+        (writer==0 && kind==0) || continue
+        slots=Dict{Tuple{UInt8,UInt8},Int}()
+        n=0
+        for (j,(x,y,color)) in pairs(writes[i])
+            (x,y,color) in capacity.fixed && continue
+            any(strip->strip_may_write(strip,x,y,color),capacity.strips) && continue
+            key=(frame[y+1,x+1],color)
+            slot=get!(slots,key,length(slots)+1)
+            n+=1
+            push!(rows,(2,i,n,slot,get(capacity.movable,key,0),0))
+            retain && push!(local_indices,j)
+            n==bound && break
+        end
+        rows[header]=(1,i,kind,writer,n,0)
+    end
+    w=NativeActionCategory.CHANNEL[]
+    answer=lock(w.kernel.guard) do
+        process_running(w.kernel.process) || error("Missing native goal producer worker")
+        get!(w.ledger.producers,rows) do
+            result=authority_request(28,rows).reply
+            length(result)==2+3*length(pending) && result[1]==28 && result[2]==length(pending) ||
+                error("Invalid producer domain")
+            result
+        end
+    end
+    accepted=Int[]
+    refusals=NamedTuple[]
+    for i in eachindex(pending)
+        verdict=answer[3i]
+        verdict in 0:4 || error("Unknown producer verdict")
+        if verdict==0
+            push!(accepted,i)
+        elseif retain
+            missing=if verdict==4
+                j=positions[i][answer[3i+1]]
+                x,y,color=writes[i][j]
+                old=frame[y+1,x+1]
+                (;x,y,old,color,required=answer[3i+2],capacity=get(capacity.movable,(old,color),0))
+            end
+            push!(refusals,(;index=i,reason=(:outside_frame,:no_successor_menu,reason,:insufficient_writes)[verdict],missing))
+        end
+    end
+    return (;accepted,refusals)
+end
+
 # Intersect the goal with each rule before expanding click positions.
 # This filter is independent of cursor, history qualification and gate
 # satisfaction. In particular, typed claims need no pixel projection.
 function goal_producer_domain(knowledge,access,pending,before,meters,screen;audit=nothing)
     typed=[joint_goal_output(r.goal) for r in pending]
     pixels=!all(typed)
-    writes=screen && pixels ? [necessary_goal_writes(r.goal,before.frame) for r in pending] : nothing
+    writes=screen && pixels ? [typed[i] ? nothing : necessary_goal_writes(r.goal,before.frame) for (i,r) in enumerate(pending)] : nothing
     domain=Dict{Int,Vector{NamedTuple}}()
     rules=excluded=pairs=0
     for code in unique(before.available_actions)
@@ -111,7 +179,13 @@ function goal_producer_domain(knowledge,access,pending,before,meters,screen;audi
             reason,capacity=screen && pixels ? pixel_write_evidence(model,before.frame,meters) : (:not_screened,nothing)
             accepted=eachindex(pending)
             exclusions=isnothing(audit) ? nothing : NamedTuple[]
-            if screen && pixels
+            if screen && pixels && goal_authority_active()
+                filtered=native_goal_producers(pending,typed,writes,reason,capacity,before.frame;retain=!isnothing(audit))
+                accepted=filtered.accepted
+                for r in filtered.refusals
+                    push!(exclusions,(;target=audit.pending[r.index],r.reason,r.missing))
+                end
+            elseif screen && pixels
                 accepted=filter(accepted) do i
                     typed[i] && return true
                     refusal=goal_rejection(pending[i].goal,writes[i],reason,capacity,before.frame)

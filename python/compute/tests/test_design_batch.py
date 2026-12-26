@@ -72,6 +72,55 @@ class ProspectiveBatch(unittest.TestCase):
                 answers[0]["status"] = "changed"
                 self.assertEqual(answers[4], expected[4])
 
+    def test_use_only_admissible_columns_at_the_exact_matrix_limit(self):
+        query = request(indicators=True)
+        query.update(evidence=[[0, j, 0, None, None] for j in range(3)], random_evidence=[[]]*3)
+        expected = stable_bytes(isolated(query))
+        # Four declared outcomes, two supported cells and the bound input.
+        # Twenty-four draws times nine physical columns fit exactly.
+        original = design_batch.Marginals.run
+        for limit, sizes in ((216, [216]), (215, [144, 72]), (72, [72]*3), (1, [72]*3)):
+            counts = {}
+            allocated = []
+
+            def measured(image, target, draws, work):
+                values = original(image, target, draws, work)
+                allocated.append(values.size)
+                return values
+
+            token = measured_work.set(counts)
+            try:
+                with patch.object(design_batch, "MASS_CELLS", limit), patch.object(
+                        design_batch.Marginals, "run", measured):
+                    result = posterior.query(query)["rows"]
+            finally:
+                measured_work.reset(token)
+            self.assertEqual(stable_bytes(result), expected)
+            self.assertEqual(allocated, sizes)
+            self.assertEqual(counts["batch_groups"], len(sizes))
+            self.assertEqual(counts["draw_updates"], 24*len(sizes))
+            self.assertEqual(counts["requested_outcomes"], 24*4*3)
+            self.assertEqual(counts["evaluated_masses"], 216)
+            self.assertEqual(counts["design_bindings"], 216)
+
+    def test_unit_axes_share_columns_only_after_support_checks(self):
+        query = request(indicators=True)
+        query.update(evidence=[[0, 1, unit, None, None] for unit in (None, 0)], random_evidence=[[], []])
+        expected = stable_bytes(isolated(query))
+        counts = {}
+        token = measured_work.set(counts)
+        try:
+            with patch.object(design_batch, "MASS_CELLS", 72):
+                result = posterior.query(query)["rows"]
+        finally:
+            measured_work.reset(token)
+        self.assertEqual(stable_bytes(result), expected)
+        self.assertEqual(counts["distinct_designs"], 2)
+        self.assertEqual(counts["batch_groups"], 1)
+        self.assertEqual(counts["design_bindings"], 144)
+        self.assertEqual(counts["evaluated_masses"], 72)
+        self.assertIsNot(result[0], result[1])
+
     def test_invalid_evidence_before_projection(self):
         q = request()
         for delta in (dict(target=[0]), dict(schema_sha256="0"*64), dict(random_evidence=[[]]),

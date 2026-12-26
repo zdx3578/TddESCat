@@ -162,6 +162,7 @@ SPECIALIST = {
 
 # Static links remain source locators. They convey no runtime evidence.
 BRIDGES = (
+    ((28, 39), "Transactions", "ACProducerDomain", "GoalWriteSupport", "authority_request(28,"),
     ((31, 32), "Transactions", "ACExperimentEntry", "PermutationRoutes", "authority_request(27,"),
     ((28, 29, 39), "Transactions", "ACFinitePolicy", "Plan", "authority_request(26,"),
     ((60, 70, 73), "Programs", "ACRevisionPair", "GeneratorPublication", 'input,"revision_roots"'),

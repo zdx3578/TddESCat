@@ -487,6 +487,32 @@ class Authority(unittest.TestCase):
         for change in ([1]*13, changed(probe, 10, -1), changed(probe, 7, -1), changed(probe, 6, 3)):
             self.assertEqual(self.ask(27, header(1, 0), first, probe, alias, visual, change)[0], 0)
 
+    def test_whole_goal_writer(self):
+        for kind, writer in product(range(4), range(3)):
+            expected = 0 if kind == 3 or writer == 1 else kind if kind else 3 if writer else 0
+            self.assertEqual(self.ask(28, [1, 1, kind, writer, 0, 0]), [28, 1, expected, 0, 0])
+        for first, second in product(range(3), repeat=2):
+            for colors in product(range(2), repeat=4):
+                limits = [first, second]
+                counts = [0, 0]
+                slots = {}
+                rows = [[1, 1, 0, 0, len(colors), 0]]
+                result = [0, 0, 0]
+                for i, color in enumerate(colors, 1):
+                    counts[color] += 1
+                    slot = slots.setdefault(color, len(slots)+1)
+                    rows.append([2, 1, i, slot, limits[color], 0])
+                    if result[0] == 0 and counts[color] > limits[color]:
+                        result = [4, i, counts[color]]
+                self.assertEqual(self.ask(28, *rows), [28, 1]+result)
+        single = [[1, 1, 0, 0, 1, 0], [2, 1, 1, 1, 1, 0]]
+        another = [changed(row, 1, 2) for row in single]
+        self.assertEqual(self.ask(28, *single, *another), [28, 2, 0, 0, 0, 0, 0, 0])
+        self.assertEqual(self.ask(28, *single, [1, 2, 0, 1, 0, 0])[0], 0)
+        self.assertEqual(self.ask(28, single[0])[0], 0)
+        self.assertEqual(self.ask(28, *single, *single)[0], 0)
+        self.assertEqual(self.ask(28, changed(single[0], 4, 2), single[1], [2, 1, 2, 1, 0, 0])[0], 0)
+
     def test_early_withdrawals(self):
         stale = [3, 11, 8, 9, 0]
         good = [3, 11, 9, 9, 9]

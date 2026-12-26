@@ -1,7 +1,7 @@
 # One state per native session. Values identifying events, payloads and
 # qualifications are lossless positive integers on the wire; 0 is absent.
 # No command can become eligible due to a lost acknowledgement or restart.
-BindGlobal("ACTransactionWidths",[11,14,7,8,11,10,7,4,5,3,2,9,13,9,3,9,3,17,6,8,9,14,7,3,10,11,13]);
+BindGlobal("ACTransactionWidths",[11,14,7,8,11,10,7,4,5,3,2,9,13,9,3,9,3,17,6,8,9,14,7,3,10,11,13,6]);
 
 ACCommandShape := function(cmd)
     if cmd[1]=6 then return Minimum(cmd{[2,3]})>=0 and Maximum(cmd{[2,3]})<64; fi;
@@ -733,6 +733,44 @@ ACExperimentEntry := function(rows)
     return out;
 end;
 
+# One writer per request. Every target has an independent inventory.
+# Fixed writes and matching meter strips need no movable capacity.
+ACProducerDomain := function(rows)
+    local out,i,n,h,r,j,slot,counts,limits,first,required,kind;
+    out:=[28,0]; i:=1; n:=0;
+    while i<=Length(rows) do
+        n:=n+1;
+        h:=rows[i]; i:=i+1;
+        if h[1]<>1 or h[2]<>n or not h[3] in [0..3] or not h[4] in [0..2] or
+           h[4]<>rows[1][4] or h[5]<0 or h[5]+i-1>Length(rows) or h[6]<>0 or
+           (h[5]>0 and (h[3]<>0 or h[4]<>0)) then return [0,0,100]; fi;
+        # Typed goals bypass the pixel screen. Unknown writer families
+        # cannot supply an exclusion theorem.
+        kind:=0;
+        if h[3]<>3 and h[4]<>1 then
+            if h[3]>0 then kind:=h[3];
+            elif h[4]=2 then kind:=3; fi;
+        fi;
+        first:=0; required:=0; counts:=[]; limits:=[];
+        for j in [1..h[5]] do
+            r:=rows[i]; i:=i+1;
+            slot:=r[4];
+            if r{[1..3]}<>[2,n,j] or slot<1 or slot>Length(counts)+1 or
+               r[5]<0 or r[6]<>0 then return [0,0,101]; fi;
+            if not IsBound(counts[slot]) then
+                Add(counts,0); Add(limits,r[5]);
+            elif limits[slot]<>r[5] then return [0,0,102]; fi;
+            counts[slot]:=counts[slot]+1;
+            if first=0 and counts[slot]>limits[slot] then
+                first:=j; required:=counts[slot]; kind:=4;
+            fi;
+        od;
+        Append(out,[kind,first,required]);
+    od;
+    out[2]:=n;
+    return out;
+end;
+
 ACTransaction := function(state,mode,rows)
     local t,r,k,i,bad,choice,rights,record;
     if IsEmpty(rows) or not mode in [1..Length(ACTransactionWidths)] or
@@ -758,6 +796,7 @@ ACTransaction := function(state,mode,rows)
     if mode=25 then return ACMotionPayment(rows); fi;
     if mode=26 then return ACFinitePolicy(rows); fi;
     if mode=27 then return ACExperimentEntry(rows); fi;
+    if mode=28 then return ACProducerDomain(rows); fi;
     # Restart is only legal once in a fresh worker. The transport has
     # already validated all raw receipts against the public environment.
     if mode=1 then
