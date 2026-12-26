@@ -15,6 +15,7 @@ from tests.bench.check_public25 import source_manifest
 
 ROOT = Path(__file__).resolve().parents[1]
 AGENT = ROOT / "config/v14_public25.toml"
+COMMON_AGENT = ROOT / "config/v21_common_public25.toml"
 SUITE = ROOT / "config/acceptance/arc_public25.toml"
 PROFILE = ROOT / "config/v21_diagnostic.toml"
 COMMON_PROFILE = ROOT / "config/v21_common_diagnostic.toml"
@@ -64,9 +65,22 @@ def check_action_category(public, seal):
         raise ValueError("Native action category differs from the sealed launch")
 
 
-def capture_identity(source, games, *, profile=PROFILE):
-    if profile not in (PROFILE, COMMON_PROFILE):
+def runtime_template(profile):
+    if profile == PROFILE:
+        return AGENT
+    if profile != COMMON_PROFILE:
         raise ValueError("Unknown diagnostic profile")
+    old = tomllib.loads(AGENT.read_text())
+    current = tomllib.loads(COMMON_AGENT.read_text())
+    execution = current["execution"]
+    options = (execution.pop("julia_opt_level", None), execution.pop("solver_heap_hint_bytes", None))
+    if (options != (1, 8 << 30) or not all(type(v) is int for v in options) or current != old):
+        raise ValueError("Changed common runtime options or solver policy")
+    return COMMON_AGENT
+
+
+def capture_identity(source, games, *, profile=PROFILE):
+    agent = runtime_template(profile)
     review = verifier_identity()
     if review["dirty"]:
         raise RuntimeError("Capture requires a pinned clean build")
@@ -74,12 +88,12 @@ def capture_identity(source, games, *, profile=PROFILE):
     if suite["game_ids"] != games:
         raise ValueError("Public suite changed")
     official = source_manifest(source / "offline_public_games_manifest.json", source / "environment_files", games)
-    paths = compute_paths(AGENT, tomllib.loads(AGENT.read_text()))
+    paths = compute_paths(agent, tomllib.loads(agent.read_text()))
     build = learning_build_identity(ROOT, runtime_paths(ROOT), compute_paths=paths)
     return dict(schema=1, scope="bounded_diagnostics", commit=review["commit"], games=games,
                 budget=budget(profile), budget_source=str(profile.relative_to(ROOT)) + "#ordinary_actions",
                 profile=file_digest(profile), suite=file_digest(SUITE), unused_suite_cap=suite["actions_per_game"],
-                bundle=str(source), official=official, agent=file_digest(AGENT), launch_build=build,
+                bundle=str(source), official=official, agent=file_digest(agent), launch_build=build,
                 verifier=review, build_root=str(ROOT), native_action_category=action_category_identity())
 
 

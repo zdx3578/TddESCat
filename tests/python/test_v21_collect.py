@@ -17,6 +17,27 @@ class NativeSuite(unittest.TestCase):
         self.assertEqual([(a, b) for a, b in zip(default, extended, strict=True) if a != b],
                          [("300", str(limit))])
 
+    def test_sealed_common_runtime(self):
+        from scripts.v21_capture_identity import COMMON_AGENT, PROFILE, runtime_template
+        from unittest.mock import patch
+
+        self.assertEqual(runtime_template(PROFILE), AGENT)
+        self.assertEqual(runtime_template(COMMON_PROFILE), COMMON_AGENT)
+        games, source = plan()
+        passed = arguments("diagnostic", games[0], Path("captures"), Path("out"), bundle=source,
+                           limit=budget(COMMON_PROFILE), agent=runtime_template(COMMON_PROFILE))
+        self.assertEqual(passed[passed.index("--agent")+1], str(COMMON_AGENT))
+        self.assertNotIn("--julia-opt-level", passed)
+        self.assertEqual(passed[passed.index("--budget")+1], "375")
+        with TemporaryDirectory() as folder:
+            changed = Path(folder) / "changed.toml"
+            with patch("scripts.v21_capture_identity.COMMON_AGENT", changed):
+                for old, new in [("level = 1", "level = true"), ("8589934592", "20"),
+                                 ("relation_guards = true", "relation_guards = false")]:
+                    changed.write_text(COMMON_AGENT.read_text().replace(old, new))
+                    with self.assertRaisesRegex(ValueError, "common runtime"):
+                        runtime_template(COMMON_PROFILE)
+
     def test_unchanged_native_public_entry(self):
         ids, bundle = plan()
         self.assertEqual(25, len(set(ids)))
