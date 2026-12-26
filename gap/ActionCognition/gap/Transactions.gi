@@ -1,7 +1,7 @@
 # One state per native session. Values identifying events, payloads and
 # qualifications are lossless positive integers on the wire; 0 is absent.
 # No command can become eligible due to a lost acknowledgement or restart.
-BindGlobal("ACTransactionWidths",[11,14,7,8,11,10,7,4,5,3,2,9,13,9,3,9,3,17,6,8,9,14,7,3,10,11,13,6]);
+BindGlobal("ACTransactionWidths",[11,14,7,8,11,10,7,4,5,3,2,9,13,9,3,9,3,17,6,8,9,14,7,3,10,11,13,6,4,3]);
 
 ACCommandShape := function(cmd)
     if cmd[1]=6 then return Minimum(cmd{[2,3]})>=0 and Maximum(cmd{[2,3]})<64; fi;
@@ -771,6 +771,63 @@ ACProducerDomain := function(rows)
     return out;
 end;
 
+# Ordered AND/OR saturation of the backwards slice. Each producer is
+# represented by a header [ordinal,0,output,arity] and its role occurrences
+# [ordinal,position,role,isInput]. Only the first grounded owner of an output
+# wakes its consumers. Another binding re-enters with a new restricted slice.
+ACGroundPrograms := function(rows)
+    local n,i,j,k,x,r,seen,wait,last,need,ready,outputs,ord,reply;
+    n:=Length(rows);
+    seen:=ListWithIdenticalEntries(n,0);
+    last:=ListWithIdenticalEntries(n,0);
+    wait:=List([1..n],x->[]);
+    outputs:=[]; need:=[]; ready:=[]; i:=1;
+    while i<=n do
+        r:=rows[i]; ord:=Length(outputs)+1; x:=r[3]; k:=r[4];
+        if r[1]<>ord or r[2]<>0 or not x in [1..n] or seen[x]=1 or
+           k<0 or k>n-i then return [0,0,103]; fi;
+        seen[x]:=2;
+        Add(outputs,x); Add(need,0);
+        for j in [1..k] do
+            i:=i+1; r:=rows[i]; x:=r[3];
+            if r[1]<>ord or r[2]<>j or not x in [1..n] or last[x]=ord or
+               not r[4] in [0,1] or (seen[x]<>0 and seen[x]<>2-r[4]) then
+                return [0,0,104];
+            fi;
+            last[x]:=ord; seen[x]:=2-r[4];
+            if r[4]=0 then
+                need[ord]:=need[ord]+1; Add(wait[x],ord);
+            fi;
+        od;
+        if need[ord]=0 then Add(ready,ord); fi;
+        i:=i+1;
+    od;
+    reply:=[29]; i:=1;
+    while i<=Length(ready) do
+        ord:=ready[i]; i:=i+1; x:=outputs[ord];
+        if seen[x]=2 then
+            seen[x]:=1; Add(reply,ord);
+            for j in wait[x] do
+                need[j]:=need[j]-1;
+                if need[j]=0 then Add(ready,j); fi;
+            od;
+        fi;
+    od;
+    return reply;
+end;
+
+# A route may read retained slots only if they come from this receipt
+# and the caller permits their use. Verification always uses every raw ref.
+ACOriginRoute := function(rows)
+    local r;
+    r:=rows[1];
+    if Length(rows)<>1 or r[1]<1 or r[2]<0 or r[2]>r[1] or
+       not r[3] in [0,1] then return [0,0,105]; fi;
+    if r[2]=0 then return [30,1,r[1]]; fi;
+    if r[3]=1 then return [30,2,r[1]-r[2]]; fi;
+    return [30,3,r[1]];
+end;
+
 ACTransaction := function(state,mode,rows)
     local t,r,k,i,bad,choice,rights,record;
     if IsEmpty(rows) or not mode in [1..Length(ACTransactionWidths)] or
@@ -797,6 +854,8 @@ ACTransaction := function(state,mode,rows)
     if mode=26 then return ACFinitePolicy(rows); fi;
     if mode=27 then return ACExperimentEntry(rows); fi;
     if mode=28 then return ACProducerDomain(rows); fi;
+    if mode=29 then return ACGroundPrograms(rows); fi;
+    if mode=30 then return ACOriginRoute(rows); fi;
     # Restart is only legal once in a fresh worker. The transport has
     # already validated all raw receipts against the public environment.
     if mode=1 then

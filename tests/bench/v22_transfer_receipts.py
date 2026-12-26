@@ -1,6 +1,7 @@
 """Independently reopen frozen decisions, role payments and fresh target evidence."""
 from collections import Counter
 from hashlib import sha256
+from itertools import groupby
 import json
 from pathlib import Path
 import tomllib
@@ -65,13 +66,39 @@ def observed(before, outcome):
     return {(int(x), int(y), int(before[y, x]), int(outcome[y, x])) for x, y in zip(xs, ys, strict=True)}
 
 
+def interface_band(t, frame):
+    """Conservative audit label only. A two-colour run between uniform flanks."""
+    _, _, dx, dy = t["level"]["key"]
+    if bool(dx) == bool(dy):
+        return False
+    lines = frame if dx else frame.T
+    for index in {y if dx else x for x, y in t["members"]}:
+        if not 0 < index < len(lines)-1:
+            return False
+        flank = lines[index-1, 0]
+        if not np.all(lines[[index-1, index+1]] == flank) or flank in (t["u"], t["v"]):
+            return False
+        runs = [k for k, _ in groupby(lines[index])]
+        if runs not in ([flank, t["u"], t["v"], flank], [flank, t["v"], t["u"], flank]):
+            return False
+    return True
+
+
 def score(issued, before, outcome, valid, settled):
     counts = Counter()
     sides = {"game": Counter(), "level": Counter()}
     details = []
     counts.update(trials=len(issued["trials"]), groups=len(issued["items"]))
-    for t in issued["trials"]:
+    continuation = set()
+    for slot, t in enumerate(issued["trials"], 1):
+        if t.get("kind") == "continuation":
+            continuation.add(slot)
+            code = t["level"]["status"]
+            counts.update(continuation_questions=1, continuation_known=int(code == 10),
+                          continuation_withdrawn=int(code == 9), continuation_control=0)
         for k, group in sides.items():
+            if k == "game" and slot in continuation:
+                continue
             r = t[k]
             group.update(queries=1, misbinding_rejected=int(r["wrong"] == 6),
                          empty_rejected=int(r["blank"] != 1), withheld=int(r["status"] == 9),
@@ -87,6 +114,8 @@ def score(issued, before, outcome, valid, settled):
         truth = observed(before, outcome)
         counts.update(added=len(new), correct=len(truth & new), wrong=len(new-truth),
                       empty_false=int(bool(new) and not truth))
+        contributions = {k: set() for k in sides}
+        joined, other, bands = set(), set(), set()
         for item in issued["items"]:
             changes = set(map(tuple, item["changes"]))
             hit = changes <= truth
@@ -94,17 +123,51 @@ def score(issued, before, outcome, valid, settled):
             providers = item["providers"]
             for k in providers:
                 sides[k].update(used=1, exact=int(hit), failed=int(not hit), shared=int(len(providers) > 1))
+                contributions[k].update(changes & new)
                 if len(providers) == 1:
-                    sides[k].update(exclusive=1, added=len(changes & new),
-                                    correct=len(changes & new & truth), wrong=len((changes & new)-truth))
-            details.append(dict(slot=item["slot"], providers=providers, group_hit=hit, extra=len(changes & new)))
+                    sides[k].update(exclusive=1)
+            info = dict(slot=item["slot"], providers=providers, group_hit=hit, extra=len(changes & new))
+            if item["slot"] in continuation:
+                require(providers == ["level"], "directed prediction obtained a foreign provider")
+                counts.update(continuation_used=1, continuation_exact=int(hit), continuation_failed=int(not hit))
+                band = interface_band(issued["trials"][item["slot"]-1], before)
+                info.update(kind="continuation", interface_band=band, control_credit=0)
+                joined.update(changes & new)
+                if band:
+                    bands.update(changes & new)
+            else:
+                other.update(changes & new)
+            details.append(info)
+        # Repeated explanations of the same site are charged once. Removing one
+        # supplier cannot remove a prediction also made by another supplier.
+        for k, peer in (("game", "level"), ("level", "game")):
+            if sides[k]["exclusive"]:
+                delta = contributions[k] - contributions[peer]
+                sides[k].update(added=len(delta), correct=len(delta & truth), wrong=len(delta-truth))
+        if continuation:
+            delta = joined-other
+            band = bands & delta
+            counts.update(continuation_added=len(delta), continuation_correct=len(delta & truth),
+                          continuation_wrong=len(delta-truth), interface_band_added=len(band),
+                          interface_band_correct=len(band & truth), interface_band_wrong=len(band-truth))
         counts.update(compared=len(hits), exact=sum(hits), failed=len(hits)-sum(hits))
         verdict.update(status="settled", hits=len(truth & new), added=len(new), confirmed=hits)
     else:
         counts.update(unknown=len(issued["items"]))
         for item in issued["items"]:
+            if item["slot"] in continuation:
+                counts["continuation_unknown"] += 1
             for k in item["providers"]:
                 sides[k].update(unknown=1)
+    if issued.get("arm") is not None:
+        # A table miss (2) or an unavailable binding (7/8) is not evidence
+        # of a cross-game role. Conflicts (3/4/5/9) still used a real row.
+        matched = sum(not t.get("kind") and t["game"]["status"] in (1, 3, 4, 5, 9)
+                      for t in issued["trials"])
+        used = sides["game"]["used"]
+        require(used <= matched and (not matched or issued["arm"] == "sealed"),
+                "unmatched cross-game payment")
+        counts.update(game_queries=matched, game_used=used)
     require(digest(settled) == digest(verdict), "wrong transfer payment")
     return counts, sides, details
 
@@ -129,7 +192,7 @@ def audit_target(public, game, packet_path, checksum, *, recorded_packet=None):
     prior = prev = None
     rows = []
     by_domain = {"game": Counter(), "level": Counter()}
-    total = Counter()
+    total = Counter(game_queries=0, game_used=0)
     peak = 0
     at = 0
     seen = set()
@@ -186,7 +249,8 @@ def audit_target(public, game, packet_path, checksum, *, recorded_packet=None):
                     by_domain[k].update(sides[k])
                 detail.update(counts=counts, providers=sides, groups=groups, reasons=frozen["reasons"],
                               keys=[dict(game=t["game"]["status"], level=t["level"]["status"],
-                                         witness=t["witness"], local=t["game"]["blockers"] + t["level"]["blockers"])
+                                         witness=t["witness"], local=t["game"]["blockers"] + t["level"]["blockers"],
+                                         **({"kind": t["kind"]} if "kind" in t else {"game_key": t["game"]["key"]}))
                                     for t in frozen["trials"]])
         else:
             total.update(resets=1)

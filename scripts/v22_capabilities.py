@@ -112,7 +112,9 @@ SPECIALIST = {
     "julia-v21_operator_monitor": (64, 66, 67),
     "julia-v19_execution_trace": (64,),
     "julia-v22_transfer": (34, 62),
-    "julia-v22_transfer_runtime": (34, 62),
+    "julia-v22_transfer_runtime": (34, 62, 63),
+    "julia-v22_grounding": (43, 61),
+    "julia-v22_concepts": (45,),
     "julia-v22_gain_selection": (17, 53, 59, 71),
     "julia-v22_checkpoint_edges": (6, 58),
     "julia-v22_checkpoint_chunks": (6, 58, 59),
@@ -162,6 +164,11 @@ SPECIALIST = {
 
 # Static links remain source locators. They convey no runtime evidence.
 BRIDGES = (
+    ((43, 61), "Transactions", "ACGroundPrograms", "ComputeCapabilities", "authority_request(29,"),
+    ((61,), "Transactions", "ACOriginRoute", "OriginDerivations", "authority_request(30,"),
+    ((45,), "Discovery", "ACConcepts", "ConceptAlgebra", 'input,"concepts"'),
+    ((45,), "Discovery", "ACRationalRank", "FactorRankAdapter", 'input,"rational_rank",BigInt'),
+    ((62,), "Transfer", "ACTransferSequence", "V22TransferSequences", "reply=ask(8,rows;"),
     ((28, 39), "Transactions", "ACProducerDomain", "GoalWriteSupport", "authority_request(28,"),
     ((31, 32), "Transactions", "ACExperimentEntry", "PermutationRoutes", "authority_request(27,"),
     ((28, 29, 39), "Transactions", "ACFinitePolicy", "Plan", "authority_request(26,"),

@@ -39,7 +39,7 @@ skipped=dict((case.id(),reason) for case,reason in result.skipped)
 required=("test_v21_projection.","test_v21_control_sufficiency.","test_v21_quotient_live.",
           "test_v21_quotient_control.","test_v22_kernel.","test_v22_operational.",
           "test_v22_current_probes.", "test_v22_capabilities.", "test_v22_reader_runtime.", "test_v22_object_history.",
-          "test_v22_transfer.", "test_v22_notebook.", "test_v22_transfer_runtime.","test_v22_transfer_seal.","test_v22_transfer_kernel.",
+          "test_v22_transfer.", "test_v22_notebook.", "test_v22_transfer_runtime.","test_v22_transfer_seal.","test_v22_transfer_kernel.","test_v22_transfer_sequences.",
           "test_v22_acceptance.","test_v22_receipts.","test_v22_authority.","test_v22_constructions.","test_v22_scope.")
 groups={g:[s for s in names if s.startswith(g)] for g in required}
 Path(sys.argv[1]).write_text(json.dumps(dict(tests=names,skipped=skipped,required=groups),indent=2))
@@ -159,7 +159,7 @@ class Checks:
             ("v22_revision_conditions",), ("v22_reader_runtime", out/"reader_runtime.json"),
             ("v21_control_service",), ("v21_slot_routes",), ("v21_native_control",), ("v22_grounded",),
             ("v22_confirmation",), ("v22_payments",), ("v22_policy",), ("v22_relation_numeric_inputs",),
-            ("v22_guard_offsets",),
+            ("v22_guard_offsets",), ("v22_grounding",), ("v22_concepts",),
             ("v21_native_goal_fibers",), ("v21_capability_selection",), ("v13_exact",),
             ("v21_repeated_coverage",), ("v21_scoped_claims",), ("v21_membership_learning",),
             ("v21_recovery_protocol",), ("v21_member_checkpoint",), ("v22_response_sources",),

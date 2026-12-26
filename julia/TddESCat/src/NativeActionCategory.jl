@@ -64,6 +64,8 @@ mutable struct Ledger
     policies::Dict{Vector{NTuple{11,Int}},String}
     entries::Dict{Vector{NTuple{13,Int}},Vector{Int}}
     producers::Dict{Vector{NTuple{6,Int}},Vector{Int}}
+    groundings::Dict{Vector{NTuple{4,Int}},Vector{Int}}
+    origin_routes::Dict{NTuple{3,Int},Vector{Int}}
 end
 # Each field owns a fresh, typed collection for this prefix.
 Ledger()=Ledger(ntuple(i->fieldtype(Ledger,i)(),Val(fieldcount(Ledger)))...)
@@ -81,9 +83,9 @@ include("NativeSections.jl")
 include("NativeGoals.jl")
 include("NativeProjection.jl")
 
-function exchange(w,request,tag)
+function exchange(w,request,tag,::Type{T}=Int) where T<:Integer
     start=time_ns()
-    answer=AdjacentEffects.action_exchange(w.kernel,request,tag)
+    answer=AdjacentEffects.action_exchange(w.kernel,request,tag,T)
     w.elapsed_ns+=time_ns()-start
     answer
 end

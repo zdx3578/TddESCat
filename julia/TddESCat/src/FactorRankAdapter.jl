@@ -5,6 +5,11 @@ struct FiniteEncoding
 end
 
 function rational_rank_factor(matrix::Matrix{Rational{BigInt}})
+    worker=NativeActionCategory.CHANNEL[]
+    if !isnothing(worker) && !isempty(matrix)
+        return native_rational_rank(worker,matrix)
+    end
+    isnothing(worker) && !isnothing(LIVE_AUTHORITY[]) && error("Missing native rational solver")
     reduced=copy(matrix)
     rows=collect(axes(reduced,1))
     columns=Int[]
@@ -29,6 +34,34 @@ function rational_rank_factor(matrix::Matrix{Rational{BigInt}})
     left,right=matrix[:,columns],reduced[1:rank,:]
     left*right==matrix || error("Rank factors do not reconstruct the declared cut")
     return (;rank,left,right,rows=rows[1:rank],columns,pivots)
+end
+
+function native_rational_rank(worker,matrix)
+    h,w=size(matrix)
+    input=IOBuffer()
+    println(input,"55 ",h)
+    println(input,w)
+    for row in eachrow(matrix)
+        for x in row
+            print(input,numerator(x),' ',denominator(x),' ')
+        end
+        println(input)
+    end
+    raw=NativeActionCategory.exchange(worker,input,"rational_rank",BigInt)
+    rank=Int(first(raw))
+    0<=rank<=min(h,w) && length(raw)==1+(4+2w)*rank || error("Wrong rank proof length")
+    rows=Int.(raw[2:1+rank])
+    cols=Int.(raw[2+rank:1+2rank])
+    allunique(rows) && all(i->1<=i<=h,rows) && issorted(cols) && allunique(cols) &&
+        all(j->1<=j<=w,cols) || error("Invalid rank basis")
+    fraction(i)=raw[i]//raw[i+1]
+    pivots=Rational{BigInt}[fraction(2+2rank+2i) for i in 0:rank-1]
+    all(!iszero,pivots) || error("Zero pivot")
+    right=Rational{BigInt}[fraction(2+4rank+2*((i-1)*w+j-1)) for i in 1:rank,j in 1:w]
+    left=matrix[:,cols]
+    left*right==matrix || error("Rank factors do not reconstruct the declared cut")
+    all(right[i,cols[j]]==(i==j) for i in 1:rank,j in 1:rank) || error("Invalid reduced basis")
+    (;rank,left,right,rows,columns=cols,pivots)
 end
 
 """Exact rank of a declared finite cut, with the legality factor kept separate."""

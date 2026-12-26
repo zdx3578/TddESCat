@@ -6,6 +6,8 @@ import json
 
 import numpy as np
 
+from tests.bench.v22_transfer_sequences import Sequences
+
 
 def require(condition, message):
     if not condition:
@@ -384,9 +386,11 @@ class Target:
         self.checksum = checksum
         self.archive = defaultdict(Evidence)
         self.earlier = defaultdict(list)
+        self.sequence = Sequences()
         self.boundary()
 
     def boundary(self):
+        self.sequence.boundary()
         self.history = Evidence()
         self.events = []
 
@@ -404,6 +408,8 @@ class Target:
             return list(transferred(self.history, frame, cmd, self.source["table"], levels, rows))
 
         trials = trials_for(command)
+        if previous:
+            trials.extend(t for *_, t in self.sequence.assignments(frame, before, command, level))
         final = {tuple(e[1:]) for e in ticket["forecast"]["edits"] if e[0] == 0}
         base = final - set(map(tuple, raw["extra"]))
         verify_assignment(ticket, command, base, final, frame.ravel(), frame.shape[1])
@@ -425,6 +431,8 @@ class Target:
 
     def observe(self, prior, current, before, event, command, level):
         slot = level, prior.shape
+        if self.source["arm"] == "sealed":
+            self.sequence.observe(prior, current, before, event, command, level)
         self.archive[slot].observe(prior, current, before, event, command)
         self.earlier[slot].append(event)
         self.history.observe(prior, current, before, event, command)
