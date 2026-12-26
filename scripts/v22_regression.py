@@ -128,6 +128,9 @@ class Checks:
         self.parallel([
             (self.run, "syntax", [self.julia, "--startup-file=no", "-O0", "-e", SYNTAX, *paths]),
             (self.run, "gap", gap),
+            (self.run, "compute", [self.native["compute_python"]["executable"], "-I", "-B", "-c",
+                'import sys,unittest;sys.path.insert(0,"python/compute/src");unittest.main(module=None)',
+                "discover", "-s", "python/compute/tests", "-p", "test_*.py", "-v"]),
             (self.run, "unittest", [*PY, "-c", IMPORTS+PYTHON, out/"tests.json"]),
             (self.bench, "v22_partition_audit", self.gap),
             (self.bench, "v22_response_audit", self.gap, "--fixture", out/"observations.txt"),
@@ -138,6 +141,9 @@ class Checks:
             (self.bench, "v22_scope_audit", self.gap),
             (self.jl, "v22_kernel"),
         ])
+        compute = (out/"compute.log").read_text()
+        if "test_design_batch." not in compute or "skipped" in compute or not compute.rstrip().endswith("OK"):
+            raise ValueError("Incomplete circuit worker tests")
         if "finite actions checked 4369" not in (out/"gap.log").read_text():
             raise ValueError("Missing direct finite-action checks")
         suites = [
@@ -166,7 +172,8 @@ class Checks:
             if self.results["julia-"+suite]["passed"] < minimum:
                 raise ValueError("Missing original tests in "+suite)
         inventory = json.loads((out/"tests.json").read_bytes())
-        return dict(task_cut=file_digest(out/"cut"/"seal.json"), julia={k: v["passed"] for k, v in self.results.items() if k.startswith("julia-")},
+        return dict(task_cut=file_digest(out/"cut"/"seal.json"),
+                    compute=int(re.search(r"Ran (\d+) tests", compute)[1]), julia={k: v["passed"] for k, v in self.results.items() if k.startswith("julia-")},
                     python=dict(discovered=len(inventory["tests"]), skipped=len(inventory["skipped"]),
                                 required=inventory["required"]), gap=4369)
 

@@ -100,13 +100,14 @@ end
         Base.ScopedValues.with(t.ACTIVE_EXECUTION=>trace) do
             t.execution_stage!("startup")
             t.execution_stage!("arbitration")
+            @test t.OnlineDriver.arbitration_phase! === t.arbitration_phase!
             @test_throws ErrorException t.arbitration_phase!("attachment")
             @sync @async @test_throws ErrorException t.arbitration_phase!("common")
             marks=UInt64[time_ns()-UInt64(20-i) for i in 1:7]
             t.bridge_work!(trace,"worker","op","completed",1,marks,0)
             @sync @async t.bridge_work!(trace,"worker","op","completed",2,marks,0)
             for name in t.ARBITRATION_PHASES[2:end]
-                t.arbitration_phase!(name)
+                t.OnlineDriver.arbitration_phase!(name)
             end
             t.execution_stage!("prediction")
             rows=t.parse_json.(readlines(trace.path))
@@ -125,4 +126,17 @@ end
             @test isnothing(trace.arbitration)
         end
     end
+end
+
+@testset "跨进程电路计数按整份校验" begin
+    t=TddESCat
+    trace=t.ExecutionTrace("","worker",ReentrantLock(),"","",0,0,Dict(),Dict())
+    sample=Dict(k=>1 for k in t.DESIGN_WORK)
+    for (id,report) in enumerate((sample,merge(sample,Dict("draws"=>-1)),
+            merge(Dict{String,Any}(sample),Dict("draws"=>true)),Dict(),sample))
+        t.bridge_work!(trace,"circuit","query_circuit","completed",id,fill(time_ns(),7),1,report)
+    end
+    values_=only(values(trace.calls))
+    @test values_["design_reports"]==2 && values_["invalid_design_reports"]==3
+    @test all(k->values_[k]==2,t.DESIGN_WORK)
 end

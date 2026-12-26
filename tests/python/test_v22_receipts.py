@@ -3,7 +3,7 @@ from copy import deepcopy
 import unittest
 
 from scripts.v22_receipts import aggregate, prediction, ratios, route_contrast, window_edges
-from scripts.v22_timing import ARBITRATION_PHASES, METRICS, distribution, measure
+from scripts.v22_timing import ARBITRATION_PHASES, METRICS, design_cost, distribution, measure
 
 
 def interval(seq, start, duration, stage="ready", command="a", generation="first"):
@@ -52,6 +52,19 @@ class ReceiptTests(unittest.TestCase):
         events[1].update(stage="closed", monotonic_ns=99+n, previous_ns=n-1)
         events[1]["arbitration"]["complete"] = False
         self.assertFalse(measure(events)[0][0]["arbitration"]["complete"])
+
+    def test_separate_batch_costs(self):
+        counts = dict(calls=2, design_reports=1, designs=8, distinct_designs=7, draws=24,
+                      requested_draws=192, requested_outcomes=768, batch_groups=1, design_bindings=384,
+                      evaluated_masses=310, circuit_calls=48, draw_updates=24)
+        row = dict(operation="query_circuit", counts=counts)
+        result = design_cost([row, row])
+        self.assertEqual((result["query_calls"], result["other_or_unmeasured"], result["designs"]), (4, 2, 16))
+        for item in (dict(row, operation="solve"), dict(row, counts=dict(counts, batch_groups=8)),
+                     dict(row, counts=dict(counts, draws=True)), dict(row, counts=dict(counts, invalid_design_reports=1)),
+                     dict(row, counts=dict(counts, evaluated_masses=400))):
+            with self.assertRaises(ValueError):
+                design_cost([item])
 
     def test_empty_change_with_ordered_restoration(self):
         initial = dict(frame=[[[0, 1]]])

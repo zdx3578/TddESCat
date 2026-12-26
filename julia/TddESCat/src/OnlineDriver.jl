@@ -16,7 +16,7 @@ using ..TddESCat: regulation_research, regulation_offer, regulation_intervention
 using ..TddESCat: OperatorMonitor, paired_operator_judgment, primitive_experiments, bind_operator_probes!, timing_experiment, timing_initial, OPERATOR_MONITOR_VERSION
 using ..TddESCat: bind_slot_probes!, SLOT_PROBE_VERSION, bind_pulse_probes!, bind_guide_probes!, PERMUTATION_PLAN_VERSION
 using ..TddESCat: TEMPORAL_INPUT_VERSION, NUMERIC_HISTORY_VERSION, METER_GOAL_VERSION
-using ..TddESCat: ENDPOINT_HISTORY_VERSION, PREFIX_HISTORY_VERSION, register_click_query!, freeze_receipt_dimensions, measured_response_operator, RESPONSE_OPERATOR_VERSION, slot_source_seal, slot_route_sources, QUERY_ROLE_VERSION, query_batch, query_experiments!, query_requires_endpoint, freeze_query_batch, ACTIVE_EXECUTION, ExecutionTrace, execution_stage!,
+using ..TddESCat: ENDPOINT_HISTORY_VERSION, PREFIX_HISTORY_VERSION, register_click_query!, freeze_receipt_dimensions, measured_response_operator, RESPONSE_OPERATOR_VERSION, slot_source_seal, slot_route_sources, QUERY_ROLE_VERSION, query_batch, query_experiments!, query_requires_endpoint, freeze_query_batch, ACTIVE_EXECUTION, ExecutionTrace, execution_stage!, arbitration_phase!,
     joint_method_state, joint_method_offer!, freeze_joint_method, joint_method_reads,
     BindingMethodState, binding_probe_index!, CognitiveEpoch, ComputeWorker, EffectComparisons, ExperimentSchedule, FrontierBranchRoute, GoalCursor,
     GuardQueryFrame, InterventionClosure, InterventionMemory, JSON, MeterContext, OnlineKnowledge,

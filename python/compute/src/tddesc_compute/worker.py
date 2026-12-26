@@ -19,6 +19,7 @@ if __name__ == "__main__" and (sys.prefix != sys.base_prefix or any(
     raise SystemExit("The compute worker requires the configured native host Python")
 
 from . import solver_adapter
+from .service_work import measured_work
 
 PROTOCOL = "compute/v2"
 
@@ -278,8 +279,15 @@ def main():
         # Only the transport envelope contains timing. Never change the
         # model, the scope digest or any value returned by handle().
         started = perf_counter_ns()
-        response = handle(request)
+        work = {}
+        token = measured_work.set(work)
+        try:
+            response = handle(request)
+        finally:
+            measured_work.reset(token)
         response["service_ns"] = perf_counter_ns() - started
+        if work:
+            response["service_work"] = work
         print(json.dumps(response, ensure_ascii=False, allow_nan=False), flush=True)
 
 

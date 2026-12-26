@@ -116,6 +116,18 @@ class Mixture:
         self.compiled = None if root is None else self.context.compile(Circuit(layers, edges, [root]))
         self.views = {(): self.compiled}
 
+    def integrated(self, missing):
+        circuit = self.views.get(missing)
+        if circuit is None:
+            circuit = self.context.integrate(self.compiled, scope=Scope(missing))
+            # New integrated constants are compiled at the default dtype,
+            # including when HMC has already converted the source to float64.
+            parameter = next((p for p in self.compiled.parameters() if p.is_floating_point()), None)
+            if parameter is not None:
+                circuit.to(dtype=parameter.dtype)
+            self.views[missing] = circuit
+        return circuit
+
     def log_mass(self, rows):
         if not rows:
             return torch.empty(0, dtype=torch.float64)
@@ -129,15 +141,7 @@ class Mixture:
             )
         result = [None] * len(rows)
         for missing, indexes in groups.items():
-            circuit = self.views.get(missing)
-            if circuit is None:
-                circuit = self.context.integrate(self.compiled, scope=Scope(missing))
-                # New integrated constants are compiled at the default dtype,
-                # including when HMC has already converted the source to float64.
-                parameter = next((p for p in self.compiled.parameters() if p.is_floating_point()), None)
-                if parameter is not None:
-                    circuit.to(dtype=parameter.dtype)
-                self.views[missing] = circuit
+            circuit = self.integrated(missing)
             if len(missing) == len(self.active):
                 values = circuit().reshape(1).expand(len(indexes))
             else:
@@ -375,26 +379,30 @@ def conditional(model, evidence, target):
             assignments.append(assignment)
         structural = [supported_assignment(model.structure, a) for a in assignments]
         logs = model.log_mass(assignments).detach().double().tolist()
-        # CirKit may encode categorical indicator zeros with a finite log floor.
-        # The compiled tree proves those zeros exactly. The remaining mass must
-        # still independently normalize to one on the actual conditioning input.
-        if any(admitted and not math.isfinite(logp) for admitted, logp in zip(structural, logs, strict=True)):
-            return {"status": "unknown", "reason": "nonfinite_admissible_log_mass"}
-        conditioned = [value - denominator if allowed else None for allowed, value in zip(structural, logs, strict=True)]
-        probabilities = [math.exp(value) if value is not None else 0.0 for value in conditioned]
-        total = sum(probabilities)
-        if not math.isclose(total, 1.0, rel_tol=2e-5):
-            return {"status": "unknown", "reason": "inconsistent_marginal"}
-        # A representable log likelihood can have an unrepresentable linear mass.
-        # Only the Boolean support certificate is evidence of a structural zero.
-        return {
-            "status": "supported",
-            "probabilities": [value / total for value in probabilities],
-            "log_probabilities": [value-math.log(total) if value is not None else None for value in conditioned],
-            "structural_support": structural,
-            "denominator": math.exp(denominator),
-            "log_denominator": denominator,
-        }
+        return conditioned_values(denominator, structural, logs)
+
+
+def conditioned_values(denominator, structural, logs):
+    # CirKit may encode categorical indicator zeros with a finite log floor.
+    # The compiled tree proves those zeros exactly. The remaining mass must
+    # still independently normalize to one on the actual conditioning input.
+    if any(admitted and not math.isfinite(logp) for admitted, logp in zip(structural, logs, strict=True)):
+        return {"status": "unknown", "reason": "nonfinite_admissible_log_mass"}
+    conditioned = [value - denominator if allowed else None for allowed, value in zip(structural, logs, strict=True)]
+    probabilities = [math.exp(value) if value is not None else 0.0 for value in conditioned]
+    total = sum(probabilities)
+    if not math.isclose(total, 1.0, rel_tol=2e-5):
+        return {"status": "unknown", "reason": "inconsistent_marginal"}
+    # A representable log likelihood can have an unrepresentable linear mass.
+    # Only the Boolean support certificate is evidence of a structural zero.
+    return {
+        "status": "supported",
+        "probabilities": [value / total for value in probabilities],
+        "log_probabilities": [value-math.log(total) if value is not None else None for value in conditioned],
+        "structural_support": structural,
+        "denominator": math.exp(denominator),
+        "log_denominator": denominator,
+    }
 
 
 def checked_outcome_relation(observed, dimensions):

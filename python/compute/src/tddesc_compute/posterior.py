@@ -161,18 +161,22 @@ def chain_diagnostics(chains):
         return None
     rhat = np.sqrt(np.divide(var_plus,within,out=np.ones_like(within),where=within>0))
     residual = a-a.mean(axis=1,keepdims=True)
-    rho = []
-    for lag in range(n):
+    # Once all coordinates have left the initial positive sequence, later
+    # autocovariances have exactly zero influence on every diagnostic.
+    def rho(lag):
+        if lag == 0:
+            return np.ones_like(within)
         cov = (residual[:, :n-lag]*residual[:,lag:]).sum(axis=1).mean(axis=0)/n
-        rho.append(np.where(var_plus>0,1-np.divide(within-cov,var_plus,out=np.zeros_like(within),where=var_plus>0),0))
-    rho[0] = np.ones_like(within)
+        return np.where(var_plus>0,1-np.divide(within-cov,var_plus,out=np.zeros_like(within),where=var_plus>0),0)
     tau = np.zeros_like(within)
     alive = np.ones_like(within,dtype=bool)
     previous = np.full_like(within,np.inf)
     for lag in range(0,n-1,2):
-        pair = np.minimum(previous,rho[lag]+rho[lag+1])
+        pair = np.minimum(previous,rho(lag)+rho(lag+1))
         alive &= pair > 0
         tau += np.where(alive,pair,0)
+        if not alive.any():
+            break
         previous = pair
     ess = m*n / np.maximum(1,2*tau-1)
     mcse = np.sqrt(var_plus/ess)
@@ -545,6 +549,11 @@ def query(payload):
     base = {k:posterior[k] for k in ("format","target","layout","policy","threads","artifact_sha256","schema_sha256",
                                      "contract","sample_events","observed_events")}
     check_progress(posterior,base,target.dimension)
+    if (target.dimension and len(rows)>1 and len(events)==len(rows)
+            and not update_prediction and all(e is None for e in events)):
+        from .design_batch import design_batch
+        return {"status":"supported","rows":design_batch(
+            target, posterior, targets, rows, random, dimensions, projections, axes, integral)}
     output=[]
     for row, columns, observed in zip(rows,random,events,strict=True):
         cells = None
@@ -608,38 +617,42 @@ def query(payload):
         if unknown is not None:
             output.append(unknown)
             continue
-        # Conditioning a mixture on additional random evidence changes the
-        # parameter weights. Fixed design inputs already present in the
-        # conditional training likelihood are not counted a second time.
-        lognormal=float(np.logaddexp.reduce(evidence_mass))
-        log_weights=np.asarray(evidence_mass)-lognormal
-        weights=np.exp(log_weights)
-        a=np.asarray(chains)
-        array=a.reshape(-1,len(logrows[0]))
-        logs=np.logaddexp.reduce(np.asarray(logrows)+np.asarray(evidence_mass)[:,None],axis=0)-lognormal
-        mean=np.exp(logs)
-        # Evaluate MC error of the self-normalized estimate via its influence
-        # function on the original autocorrelated chains.
-        centered=weights[:,None]*len(weights)*(array-mean)
-        diagnostics=chain_diagnostics(centered.reshape(a.shape))
-        if not qualified(diagnostics,posterior["policy"],probabilities=True):
-            output.append({"status":"unknown","reason":"design_parameter_integral_unqualified","diagnostics":diagnostics})
-            continue
-        result = {"status":"supported","probabilities":mean.tolist(),
-                  "log_probabilities":[v if math.isfinite(v) else None for v in logs],
-                  "structural_support":forecast["structural_support"],"log_evidence":lognormal-math.log(len(weights)),
-                  "posterior":posterior["target"],"diagnostics":diagnostics}
-        if update_prediction:
-            output.append(receipt_conditioned_prediction(result, logrows, log_weights, cells, a.shape, posterior["policy"]))
-            continue
-        result["conditional_parameter_updates"] = conditional_parameter_updates(
-            logrows, logs, log_weights, a.shape, posterior["policy"])
-        if observed is None:
-            safe=np.where(array>0,array,1)
-            information=float(np.sum(weights*np.sum(np.where(array>0,array*(np.log(safe)-np.where(np.isfinite(logs),logs,0)),0),axis=1)))
-            result["parameter_information"] = max(0.0,information)
-            if projections:
-                result["projections"]=projected_parameter_information(
-                    a,dimensions,projections,axes,weights,posterior["policy"])
-        output.append(result if observed is None else event_probability(result))
+        output.append(integral(posterior, dimensions, projections, axes, chains, logrows, evidence_mass,
+                               forecast["structural_support"], observed, update_prediction, cells))
     return {"status":"supported","rows":output}
+
+
+def integral(posterior, dimensions, projections, axes, chains, logrows, evidence_mass, support,
+             observed=None, update_prediction=False, cells=None):
+    # Conditioning a mixture on additional random evidence changes the
+    # parameter weights. Fixed design inputs already present in the
+    # conditional training likelihood are not counted a second time.
+    lognormal=float(np.logaddexp.reduce(evidence_mass))
+    log_weights=np.asarray(evidence_mass)-lognormal
+    weights=np.exp(log_weights)
+    a=np.asarray(chains)
+    array=a.reshape(-1,len(logrows[0]))
+    logs=np.logaddexp.reduce(np.asarray(logrows)+np.asarray(evidence_mass)[:,None],axis=0)-lognormal
+    mean=np.exp(logs)
+    # Evaluate MC error of the self-normalized estimate via its influence
+    # function on the original autocorrelated chains.
+    centered=weights[:,None]*len(weights)*(array-mean)
+    diagnostics=chain_diagnostics(centered.reshape(a.shape))
+    if not qualified(diagnostics,posterior["policy"],probabilities=True):
+        return {"status":"unknown","reason":"design_parameter_integral_unqualified","diagnostics":diagnostics}
+    result = {"status":"supported","probabilities":mean.tolist(),
+              "log_probabilities":[v if math.isfinite(v) else None for v in logs],
+              "structural_support":support,"log_evidence":lognormal-math.log(len(weights)),
+              "posterior":posterior["target"],"diagnostics":diagnostics}
+    if update_prediction:
+        return receipt_conditioned_prediction(result, logrows, log_weights, cells, a.shape, posterior["policy"])
+    result["conditional_parameter_updates"] = conditional_parameter_updates(
+        logrows, logs, log_weights, a.shape, posterior["policy"])
+    if observed is None:
+        safe=np.where(array>0,array,1)
+        information=float(np.sum(weights*np.sum(np.where(array>0,array*(np.log(safe)-np.where(np.isfinite(logs),logs,0)),0),axis=1)))
+        result["parameter_information"] = max(0.0,information)
+        if projections:
+            result["projections"]=projected_parameter_information(
+                a,dimensions,projections,axes,weights,posterior["policy"])
+    return result if observed is None else event_probability(result)

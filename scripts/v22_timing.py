@@ -47,6 +47,33 @@ def arbitration_interval(prior, current):
     return clock
 
 
+DESIGN_METRICS = ("designs", "distinct_designs", "draws", "requested_draws", "requested_outcomes",
+                  "batch_groups", "design_bindings", "evaluated_masses", "circuit_calls", "draw_updates")
+
+
+def design_cost(calls):
+    """Query time may overlap another worker or the main task."""
+    total = Counter()
+    for row in calls:
+        counts = row["counts"]
+        if row["operation"] != "query_circuit":
+            require("design_reports" not in counts, "Design costs on another operation")
+            continue
+        require(not counts.get("invalid_design_reports"), "Malformed design cost")
+        n = counts.get("design_reports", 0)
+        require(type(n) is int and 0 <= n <= counts["calls"], "Invalid number of design reports")
+        total.update(query_calls=counts["calls"], batched=n, other_or_unmeasured=counts["calls"]-n,
+                     service_ns=counts.get("service_ns", 0), service_reports=counts.get("service_reports", 0))
+        if n:
+            require(all(type(counts.get(k)) is int and counts[k] >= 0 for k in DESIGN_METRICS)
+                    and n <= counts["batch_groups"] <= counts["distinct_designs"] <= counts["designs"]
+                    and counts["draw_updates"] <= counts["requested_draws"] <= counts["requested_outcomes"]
+                    and counts["circuit_calls"] <= counts["evaluated_masses"] <= counts["design_bindings"],
+                    "Inconsistent circuit work")
+            total.update({k: counts[k] for k in DESIGN_METRICS})
+    return total
+
+
 def measure(records):
     intervals, open_spans, generations = [], [], set()
     prior = None
@@ -65,6 +92,9 @@ def measure(records):
             # The new boundary may name another command. Its elapsed time
             # and work belong to the previous command, including tail work.
             item = dict(elapsed_ns=dt, **{k: prior[k] for k in ("generation", "sequence", "command", "stage")})
+            design = design_cost(r.get("calls", ()))
+            if design:
+                item["design"] = design
             arbitration = arbitration_interval(prior, r)
             if arbitration:
                 item["arbitration"] = arbitration
@@ -101,6 +131,7 @@ def timing(public, commands, *, partial=False):
     overall = Counter()
     calls = Counter()
     totals = Counter()
+    circuits = Counter()
     samples = defaultdict(list)
     rounds = defaultdict(Counter)
     for line in lines:
@@ -113,6 +144,7 @@ def timing(public, commands, *, partial=False):
         overall[stage] += amount
         rows[cmd][stage] += amount
         totals.update(line.get("settlement", {}))
+        circuits.update(line.get("design", {}))
         for phase in line.get("arbitration", {}).get("phases", ()):
             rounds[phase["phase"]].update({k: phase[k] for k in METRICS})
     incomplete = [c for c in commands if calls[c] != 1 or "persist_check" not in rows[c]]
@@ -124,5 +156,5 @@ def timing(public, commands, *, partial=False):
     return dict(ledger=lines, unmeasured_tail=gaps, missing_or_repeated=incomplete,
                 unmatched_calls={k: n for k, n in calls.items() if k not in paid},
                 by_stage={k: distribution(v) for k, v in samples.items()}, total_ns=overall,
-                arbitration_subset=rounds, settlement_subset=totals, first=distribution(series[:1]), later=distribution(series[1:]),
+                circuit_subset=circuits, arbitration_subset=rounds, settlement_subset=totals, first=distribution(series[:1]), later=distribution(series[1:]),
                 per_command={c: rows[c] for c in commands})

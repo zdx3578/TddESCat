@@ -1,0 +1,115 @@
+"""End-to-end posterior projections versus independent one-design evaluations."""
+import json
+from pathlib import Path
+import subprocess
+import sys
+import tomllib
+import unittest
+from unittest.mock import patch
+
+import numpy as np
+import torch
+
+from tddesc_compute import design_batch, posterior, worker
+from tddesc_compute.circuit_adapter import Mixture, stable_bytes
+from tddesc_compute.service_work import measured_work
+
+
+def request(indicators=False):
+    torch.manual_seed(14)
+    policy = tomllib.loads((Path(__file__).resolve().parents[3]/"config/circuit-posterior.toml").read_text())
+    # Deliberately small constructed chain fixture only.
+    policy.update(chains=2, warmup=4, min_draws=8, step_size=0.05, transitions_per_slice=16,
+                  leapfrog_steps=1, max_rhat=1000., min_ess=1., max_probability_mcse=2.)
+    tree = None
+    if indicators:
+        tree = dict(kind="product", children=[dict(kind="indicator", variable=i, value=0)
+                    if i in (0, 3) else dict(kind="category", variable=i) for i in range(5)])
+    model = Mixture([2, 3, 1, 2, 2], 2 if tree is None else 1, tree)
+    contract = dict(version=posterior.CONTRACT, missing=posterior.MISSING, before=[0, 1, 2], receipt=[3, 4])
+    common = dict(contract=contract, artifact=model.artifact(), schema_sha256="a"*64)
+    data = [dict(values=[0, j, 0, 0, j % 2], event=str(j)) for j in range(3)]
+    state = posterior.sample(dict(common, policy=policy, threads=1, samples=data))
+    if state["status"] != "qualified":
+        raise ValueError(state["status"])
+    inputs = [[0, 2, 0], [1, 1, 0], [0, 2, None], [None, 1, None],
+              [0, 2, 0], [0, 2, 0], [None]*3, [1, 1, 0]]
+    return dict(common, posterior=state, target=[4, 3], evidence=[row+[None, None] for row in inputs],
+                random_evidence=[[0, 1], [0], [], [], [1, 0], [], [], []],
+                projections=[[1], dict(position=0, classes=[0, 1]), dict(classes=[0, 1, 1, 2])])
+
+
+def isolated(payload):
+    return [posterior.query(dict(payload, evidence=[row], random_evidence=[cols]))["rows"][0]
+            for row, cols in zip(payload["evidence"], payload["random_evidence"], strict=True)]
+
+
+class ProspectiveBatch(unittest.TestCase):
+    def test_every_draw_and_projection_with_rebinding(self):
+        for indicators in (False, True):
+            query = request(indicators)
+            original = stable_bytes(query)
+            expected = isolated(query)
+            for limit in (1, 1 << 20):
+                counts = {}
+                token = measured_work.set(counts)
+                try:
+                    with patch.object(design_batch, "MASS_CELLS", limit):
+                        answers = posterior.query(query)["rows"]
+                finally:
+                    measured_work.reset(token)
+                self.assertEqual(stable_bytes(answers), stable_bytes(expected))
+                self.assertEqual(stable_bytes(query), original)
+                self.assertEqual(counts["distinct_designs"], 7)
+                self.assertEqual(counts["batch_groups"], 7 if limit == 1 else 1)
+                self.assertEqual(counts["requested_outcomes"], 4*8*24)
+                self.assertLessEqual(counts["evaluated_masses"], counts["design_bindings"])
+                self.assertLess(counts["draw_updates"], counts["requested_draws"])
+                if indicators:
+                    self.assertEqual(answers[1]["status"], "excluded_by_evidence")
+                    self.assertEqual(answers[-1]["status"], "out_of_domain")
+                self.assertIsNot(answers[0], answers[4])
+                answers[0]["status"] = "changed"
+                self.assertEqual(answers[4], expected[4])
+
+    def test_invalid_evidence_before_projection(self):
+        q = request()
+        for delta in (dict(target=[0]), dict(schema_sha256="0"*64), dict(random_evidence=[[]]),
+                      dict(outcome_evidence=[None]), dict(random_evidence=[[0, 0]]*8),
+                      dict(evidence=[[1, 1, 0, 1, None]]*8), dict(evidence=[[1, False, 0, None, None]]*8)):
+            with self.assertRaises(ValueError):
+                posterior.query(dict(q, **delta))
+
+    def test_native_transport_keeps_stats_outside_the_prediction(self):
+        payload = request()
+        body = dict(protocol=worker.PROTOCOL, request_id=3, snapshot="test", operation="query_circuit",
+                    backend_pin=worker.backend_pin(), input_digest=worker.digest(payload), payload=payload,
+                    config_digest="a"*64, evidence_cutoff="test")
+        wire = subprocess.run([sys.executable, "-I", "-B", str(Path(worker.__file__).with_name("launch.py"))],
+                              text=True, input=json.dumps(body)+"\n", capture_output=True, check=True)
+        out = json.loads(wire.stdout)
+        self.assertGreater(out.pop("service_ns"), 0)
+        measured = out.pop("service_work")
+        self.assertEqual(measured["draws"], 24)
+        self.assertEqual(measured["draw_updates"], 24)
+        self.assertEqual(measured["designs"], len(payload["evidence"]))
+        self.assertEqual(out, worker.handle(body))
+
+    def test_initial_positive_sequence_matches_full_diagnostics(self):
+        rng = np.random.default_rng(99)
+        for n in (4, 7, 12, 33, 64):
+            for x in (rng.normal(size=(4, n, 3)), np.ones((4, n, 3)), np.cumsum(rng.normal(size=(4, n, 3)), axis=1)):
+                actual = posterior.chain_diagnostics(x)
+                # Force every lag, including those eliminated by the positive sequence.
+                class Alive(np.ndarray):
+                    def any(self, *args, **kwargs):
+                        return True
+                original = np.ones_like
+
+                def full(values, *args, **kwargs):
+                    arr = original(values, *args, **kwargs)
+                    return arr.view(Alive) if kwargs.get("dtype") is bool else arr
+
+                with patch.object(np, "ones_like", side_effect=full):
+                    reference = posterior.chain_diagnostics(x)
+                self.assertEqual(actual, reference)

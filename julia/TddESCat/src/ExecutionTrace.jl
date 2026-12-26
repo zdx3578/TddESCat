@@ -155,7 +155,10 @@ function count_work!(name,amount=1)
     end
 end
 
-function bridge_work!(trace,generation,op,status,id,marks,service_ns)
+const DESIGN_WORK=("designs","distinct_designs","draws","requested_draws","requested_outcomes",
+    "batch_groups","design_bindings","evaluated_masses","circuit_calls","draw_updates")
+
+function bridge_work!(trace,generation,op,status,id,marks,service_ns,service_work=nothing)
     lock(trace.gate) do
         clock=isnothing(trace.arbitration) ? trace.settlement : trace.arbitration
         if !isnothing(clock) && current_task()===clock.owner
@@ -184,6 +187,20 @@ function bridge_work!(trace,generation,op,status,id,marks,service_ns)
            0<=service_ns<=typemax(Int)-get(counts,"service_ns",0)
             counts["service_ns"]=get(counts,"service_ns",0)+Int(service_ns)
             counts["service_reports"]=get(counts,"service_reports",0)+1
+        end
+        if !isnothing(service_work)
+            valid=op=="query_circuit" && service_work isa AbstractDict && length(service_work)==length(DESIGN_WORK) &&
+                all(DESIGN_WORK) do k
+                    v=get(service_work,k,nothing)
+                    v isa Integer && !(v isa Bool) && 0<=v<=typemax(Int)-get(counts,k,0)
+                end
+            if valid
+                for key in DESIGN_WORK
+                    counts[key]=get(counts,key,0)+Int(service_work[key])
+                end
+            end
+            name=valid ? "design_reports" : "invalid_design_reports"
+            counts[name]=get(counts,name,0)+1
         end
         counts["caller_ns"]=get(counts,"caller_ns",0)+Int(time_ns()-marks[1])
     end

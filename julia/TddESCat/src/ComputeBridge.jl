@@ -133,7 +133,7 @@ function compute_request!(worker::ComputeWorker, snapshot::String, operation::St
     marks=isnothing(trace) ? nothing : zeros(UInt64,7)
     isnothing(trace) || (marks[1]=time_ns())
     request_number=nothing
-    service_ns=nothing
+    service_ns=service_work=nothing
     terminal="failed"
     response = try
       answer=lock(worker.lock) do
@@ -164,6 +164,7 @@ function compute_request!(worker::ComputeWorker, snapshot::String, operation::St
             result = parse_json(line)
             isnothing(trace) || (marks[6]=time_ns())
             service_ns=get(result,"service_ns",nothing)
+            service_work=get(result,"service_work",nothing)
             result["protocol"] == COMPUTE_PROTOCOL && result["request_id"] == id &&
                 result["snapshot"] == snapshot || error("Compute response identity mismatch")
             (@atomic worker.available) || return unavailable_computation("invalidated",scope,"worker generation was closed")
@@ -187,7 +188,7 @@ function compute_request!(worker::ComputeWorker, snapshot::String, operation::St
         ex isa InterruptException && (terminal="cancelled")
         rethrow()
     finally
-        isnothing(trace) || bridge_work!(trace,worker.generation,operation,terminal,request_number,marks,service_ns)
+        isnothing(trace) || bridge_work!(trace,worker.generation,operation,terminal,request_number,marks,service_ns,service_work)
     end
     isnothing(stage) || (stage.bridge+=Int(time_ns()-started))
     if !isnothing(calls)
