@@ -11,7 +11,7 @@ import time
 from scripts.v19_cognitive_pages import decoded_page, require
 
 
-def project(public, dispatch, output, limit=None):
+def project(public, dispatch, output, limit=None, *, current_tasks=False):
     start = time.monotonic()
     manifest = json.loads((public / "learning/cognitive-journal" / dispatch).read_bytes())["manifest"]
 
@@ -81,6 +81,26 @@ def project(public, dispatch, output, limit=None):
     def field_names(keys):
         return fields(ref(keys)) if len(keys) == 2 and keys[0] == "ref" else tuple(keys)
 
+    # A delta page may keep rows of an earlier, now retired task. Follow
+    # the root to the active task dictionary before trusting physical slots.
+    current, initial_slots = {}, set()
+    if current_tasks:
+        require(limit is None, "live task projection needs the full directory")
+        owner = graph["root"]
+        for name in ("run", "state", "knowledge"):
+            tag, labels, values = at(ref(owner))
+            require(tag == "named", "bad cognitive owner")
+            owner = values[field_names(labels).index(name)]
+        knowledge = at(ref(owner))
+        require(knowledge[0] == "struct" and types[knowledge[1]-1] == ["type", "OnlineKnowledge"],
+                "unknown knowledge")
+        banks = [at(ref(x)) for x in knowledge[2] if isinstance(x, list) and x[0] == "ref"]
+        bank, = (x for x in banks if x[0] == "struct" and types[x[1]-1] == ["type", "RelationConstructionBank"])
+        tasks = at(ref(bank[2][0]))
+        require(tasks[0] == "dict", "missing task dictionary")
+        current = {ref(x): key for key, x in tasks[2]}
+        require(len(current) == len(tasks[2]), "ambiguous live tasks")
+
     ft = 1 + types.index(["type", "RelationConstructionFrontier"])
     names = ("signature", "library", "program", "prediction_probe")
     probes, catalogs, owners, fronts = {}, {}, {}, {}
@@ -106,9 +126,14 @@ def project(public, dispatch, output, limit=None):
         if selected:
             require(parent in fronts, "missing queue parent")
             sig, lib = fronts[parent]
-            group = intern(dict(family=family, signature=expand(sig, set()), library=expand(lib, set())), catalogs)
+            catalog = dict(family=family, signature=expand(sig, set()), library=expand(lib, set()))
+            if current_tasks:
+                catalog["output"] = expand(at(parent)[2][5], set())
+            group = intern(catalog, catalogs)
             groups[group, tuple(selected)] += 1
             stats["queues"] += 1
+            if current_tasks:
+                stats["initial_queues" if k in initial_slots else "reopened_queues"] += 1
 
     for pos in range(min(limit or len(graph["pages"]), len(graph["pages"]))):
         if pos % 1000 == 0:
@@ -118,13 +143,15 @@ def project(public, dispatch, output, limit=None):
                 continue
             if row[0] == "struct" and row[1] == ft:
                 fronts[k] = row[2][2:4]
-            if row[0] == "named" and len(row[2]) >= 10:
+            if row[0] == "named" and len(row[2]) >= 10 and (not current_tasks or k in current):
                 keys = field_names(row[1])
                 if "family" in keys and "front" in keys and "seeds" in keys:
                     task = dict(zip(keys, row[2], strict=True))
                     if task["family"][0] == "symbol":
                         slot = ref(task["seeds"])
                         require(slot not in owners, "shared mutable task queue")
+                        if current_tasks and task["base_question"] == current[k]:
+                            initial_slots.add(slot)
                         owners[slot] = (ref(task["front"]), task["family"][1])
                         # Incremental checkpoints can reuse an earlier slot. Its owner
                         # may occur later in the graph's physical page order.
@@ -133,6 +160,9 @@ def project(public, dispatch, output, limit=None):
             if row[0] != "array" or not row[3] or k not in owners:
                 continue
             visit_queue(k, row)
+    if current_tasks:
+        require(len(owners) == len(current), "missing current task queue")
+        stats["current_tasks"] = len(current)
     for k in sorted(late):
         visit_queue(k, at(k))
     stats["late_queues"] = len(late)
@@ -155,5 +185,6 @@ if __name__ == "__main__":
     parser.add_argument("dispatch")
     parser.add_argument("output", type=Path)
     parser.add_argument("--limit", type=int)
+    parser.add_argument("--current-tasks", action="store_true")
     args = parser.parse_args()
-    project(args.public, args.dispatch, args.output, args.limit)
+    project(args.public, args.dispatch, args.output, args.limit, current_tasks=args.current_tasks)
