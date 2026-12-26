@@ -79,16 +79,43 @@ function origin_prefix(retained,event,sources)
     return (;refs,prefix=[first(get(retained,key,(0,nothing))) for key in refs])
 end
 
+function native_origin_route(prefix,allow,history)
+    # Keep the individual slots for producer and verifier. Only their
+    # coverage matters for the routing rule.
+    covered=0
+    for slot in prefix
+        0<=slot<=history || error("Uncommitted origin slot")
+        covered+=!iszero(slot)
+    end
+    row=(length(prefix),covered,Int(allow))
+    w=NativeActionCategory.CHANNEL[]
+    answer=lock(w.kernel.guard) do
+        process_running(w.kernel.process) || error("Missing native origin worker")
+        get!(w.ledger.origin_routes,row) do
+            result=authority_request(30,(row,)).reply
+            length(result)==3 && result[1]==30 && result[2] in 1:3 && 0<=result[3]<=row[1] ||
+                error("Invalid origin route")
+            result
+        end
+    end
+    return (answer[2]==2,(:no_prior,:fewer_source_reads,:observe_only)[answer[2]],answer[3])
+end
+
 function origin_route_plan(service,retained,event,sources;allow=true,reason_override=nothing,
                            binding=origin_prefix(retained,event,sources),passive=false)
     (;refs,prefix)=binding
-    prior=any(!iszero,prefix)
-    enabled=allow && prior
-    reason=!prior ? :no_prior : allow ? :fewer_source_reads : :observe_only
+    enabled,reason,raw=if goal_authority_active()
+        native_origin_route(prefix,allow,length(service.calls))
+    else
+        prior=any(!iszero,prefix)
+        route=allow && prior
+        (route,!prior ? :no_prior : allow ? :fewer_source_reads : :observe_only,
+            route ? count(iszero,prefix) : length(refs))
+    end
     isnothing(reason_override) || (reason=reason_override)
     plan=origin_program!(service,enabled;passive)
     return (;refs,prefix,plan,frozen=(;reason,path=enabled ? :reuse : :base,
-        raw=enabled ? count(iszero,prefix) : length(refs),verification=1+length(sources)))
+        raw,verification=1+length(sources)))
 end
 
 function origin_arm(request,sealed,event,sources,retained)
@@ -105,7 +132,7 @@ function origin_arm(request,sealed,event,sources,retained)
         all(t->iszero(t[2]),verified) || error("Lost ordered read or independent verification")
     by_slot=[x[2] for x in produced]
     expected=request.frozen.path===:reuse ? request.prefix : zeros(Int,n)
-    by_slot==expected || error("Origin invocation diverged from frozen route")
+    by_slot==expected && count(iszero,by_slot)==request.frozen.raw || error("Origin invocation diverged from frozen route")
     # Ordinals address [event, sorted sources excluding event]. Verifying a
     # self-read accesses the event twice, and both reads are retained.
     checked=Int[1]

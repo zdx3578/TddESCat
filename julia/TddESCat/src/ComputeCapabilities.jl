@@ -55,6 +55,68 @@ function canonical_producers(catalog,key)
     return length(items)<2 ? items : sort(items;by=capability_id)
 end
 
+# Transport the reachable graph only. Dense local port numbers are stable
+# under renaming. Every activation is rebound to this catalogue and inputs,
+# never to a producer or proof retained from another receipt.
+function native_capability_owners!(known,candidates)
+    owner=Dict{Symbol,ComputeCapability}()
+    isempty(candidates) && return owner
+    ports=Dict{Symbol,Int}()
+    port(key)=get!(ports,key,length(ports)+1)
+    rows=NTuple{4,Int}[]
+    for (i,c) in enumerate(candidates)
+        push!(rows,(i,0,port(c.output),length(c.inputs)))
+        for (j,role) in enumerate(c.inputs)
+            push!(rows,(i,j,port(role),Int(role in known)))
+        end
+    end
+    w=NativeActionCategory.CHANNEL[]
+    answer=lock(w.kernel.guard) do
+        process_running(w.kernel.process) || error("Missing native capability worker")
+        get!(w.ledger.groundings,rows) do
+            result=authority_request(29,rows).reply
+            first(result)==29 && length(result)<=length(candidates)+1 || error("Invalid capability proof")
+            result
+        end
+    end
+    for i in Iterators.drop(answer,1)
+        i in eachindex(candidates) || error("Invalid producer index")
+        c=candidates[i]
+        c.output ∉ known && all(in(known),c.inputs) || error("Ungrounded capability")
+        push!(known,c.output)
+        owner[c.output]=c
+    end
+    return owner
+end
+
+function offline_capability_owners!(known,candidates)
+    # Forward closure. Index only the backwards slice. A prerequisite may
+    # satisfy many producers, but only a full conjunction wakes a producer.
+    waiting=Dict{Symbol,Vector{Int}}()
+    remaining=zeros(Int,length(candidates))
+    ready=Int[]
+    for (i,c) in enumerate(candidates)
+        for name in c.inputs
+            name in known && continue
+            remaining[i]+=1
+            push!(get!(Vector{Int},waiting,name),i)
+        end
+        remaining[i]==0 && push!(ready,i)
+    end
+    owner=Dict{Symbol,ComputeCapability}()
+    for i in ready
+        c=candidates[i]
+        c.output in known && continue
+        owner[c.output]=c
+        push!(known,c.output)
+        for j in get(waiting,c.output,())
+            remaining[j]-=1
+            remaining[j]==0 && push!(ready,j)
+        end
+    end
+    return owner
+end
+
 """Reverse reachability first. A cyclic dependency without a grounded input cannot produce a fact."""
 function grounded_capability(catalog,goal,inputs,bindings,requirements)
     demands=Tuple(requirements)
@@ -83,30 +145,8 @@ function grounded_capability(catalog,goal,inputs,bindings,requirements)
         end
         found || push!(gaps,key)
     end
-    # Forward closure. Index only the backwards slice. A prerequisite may
-    # satisfy many producers, but only a full conjunction wakes a producer.
-    waiting=Dict{Symbol,Vector{Int}}()
-    remaining=zeros(Int,length(candidates))
-    ready=Int[]
-    for (i,c) in enumerate(candidates)
-        for name in c.inputs
-            name in known && continue
-            remaining[i]+=1
-            push!(get!(Vector{Int},waiting,name),i)
-        end
-        remaining[i]==0 && push!(ready,i)
-    end
-    owner=Dict{Symbol,ComputeCapability}()
-    for i in ready
-        c=candidates[i]
-        c.output in known && continue
-        owner[c.output]=c
-        push!(known,c.output)
-        for j in get(waiting,c.output,())
-            remaining[j]-=1
-            remaining[j]==0 && push!(ready,j)
-        end
-    end
+    owner=goal_authority_active() ? native_capability_owners!(known,candidates) :
+        offline_capability_owners!(known,candidates)
     steps=ComputeCapability[]
     if goal in known
         needed=Set{Symbol}()

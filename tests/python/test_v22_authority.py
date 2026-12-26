@@ -513,6 +513,47 @@ class Authority(unittest.TestCase):
         self.assertEqual(self.ask(28, *single, *single)[0], 0)
         self.assertEqual(self.ask(28, changed(single[0], 4, 2), single[1], [2, 1, 2, 1, 0, 0])[0], 0)
 
+    def test_grounding_requires_every_role(self):
+        # Independent monotone closure over three ports, all directed graphs
+        # including self-edges, and a separately supplied input.
+        for mask in range(512):
+            roles = {i: {j for j in (1, 2, 3) if (mask >> (3*(i-1)+j-1)) & 1}
+                     for i in (1, 2, 3)}
+            rows = []
+            for i, deps in roles.items():
+                rows.append([i, 0, i, len(deps)+1])
+                rows.extend([i, j, key, 0] for j, key in enumerate(sorted(deps), 1))
+                rows.append([i, len(deps)+1, 4, 1])
+            expected = set()
+            while True:
+                more = {i for i, deps in roles.items() if deps <= expected} - expected
+                if not more:
+                    break
+                expected.update(more)
+            tag, *order = self.ask(29, *rows)
+            self.assertEqual(tag, 29)
+            self.assertCountEqual(order, expected)
+            for j, i in enumerate(order):
+                self.assertTrue(roles[i] <= set(order[:j]))
+        # Only the first executable producer binds this output. Pinning
+        # its cyclic rival alone leaves the goal ungrounded.
+        cycle = [[1, 0, 1, 1], [1, 1, 1, 0]]
+        self.assertEqual(self.ask(29, *cycle), [29])
+        self.assertEqual(self.ask(29, *cycle, [2, 0, 1, 0], [3, 0, 1, 0]), [29, 2])
+        for rows in ([cycle[0]], [[1, 0, HUGE, 0]], [[1, 0, 1, HUGE]],
+                     [cycle[0], [1, 1, 1, 1]], [cycle[0], [1, 2, 2, 0]],
+                     [[1, 0, 1, 2], [1, 1, 2, 1], [1, 2, 2, 1]],
+                     [[1, 0, 1, 1], [1, 1, 2, 1], [2, 0, 2, 0]]):
+            self.assertEqual(self.ask(29, *rows)[0], 0)
+        for n in range(1, 8):
+            for kept, allow in product(range(n+1), (0, 1)):
+                reuse = kept and allow
+                reason = 2 if reuse else 3 if kept else 1
+                self.assertEqual(self.ask(30, [n, kept, allow]),
+                                 [30, reason, n-kept if reuse else n])
+        for row in ([0, 0, 0], [2, -1, 0], [2, 3, 0], [2, 1, 2]):
+            self.assertEqual(self.ask(30, row)[0], 0)
+
     def test_early_withdrawals(self):
         stale = [3, 11, 8, 9, 0]
         good = [3, 11, 9, 9, 9]
