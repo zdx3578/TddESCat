@@ -156,6 +156,7 @@ SPECIALIST = {
     "julia-v22_lineage": (60, 65, 70, 73, 74),
     "julia-v22_joint_search": (17, 46),
     "julia-v22_join_support": (44,),
+    "julia-v22_support_image_inputs": (59,),
     "julia-v22_open_diagrams": (37,),
     "julia-v21_open_programs": (37,),
     "julia-v22_integer_expressions": (49,),
