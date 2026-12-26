@@ -1,0 +1,37 @@
+{
+  "audit-01": {
+    "elapsed": "1:30.00",
+    "exit_code": 0,
+    "rss_kib": 189040,
+    "system_seconds": 0.65,
+    "user_seconds": 89.18
+  },
+  "checker-01": {
+    "elapsed": "0:02.65",
+    "exit_code": 0,
+    "rss_kib": 25976,
+    "system_seconds": 0.03,
+    "user_seconds": 2.61
+  },
+  "dual-a": {
+    "elapsed": "1:13.91",
+    "exit_code": 0,
+    "rss_kib": 189600,
+    "system_seconds": 1.83,
+    "user_seconds": 72.28
+  },
+  "dual-p": {
+    "elapsed": "1:15.12",
+    "exit_code": 0,
+    "rss_kib": 189236,
+    "system_seconds": 1.68,
+    "user_seconds": 73.67
+  },
+  "suite-01": {
+    "elapsed": "0:14.02",
+    "exit_code": 0,
+    "rss_kib": 142848,
+    "system_seconds": 1.05,
+    "user_seconds": 12.82
+  }
+}
