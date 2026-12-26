@@ -8,16 +8,20 @@ function operational_claim(response,contract,frame,menu,previous)
         A.role_matches(frame,role.pattern,offer.origin) || error("Stale response binding")
     program=role_supplier_record(response,role)
     subject=(program.version,offer.origin,offer.group)
-    contract.subject==subject && row.question==service_question_key(:operational,subject) &&
+    row.admitted && row.command==offer.command && row.group==offer.group && row.origin==offer.origin &&
+        row.basis==offer.basis && row.priority==offer.priority && row.experiment==offer.experiment &&
+        row.positive==length(offer.positive) && row.negative==length(offer.negative) &&
+        contract.subject==subject && row.question==service_question_key(:operational,subject) &&
         row.supplier==service_question_key(:operational,(row.question,offer.command)) ||
         error("Changed response program")
     current=A.role_result(role,offer.origin,offer.command,offer.word,previous)
     !isnothing(current) && isempty(current.held) && current.group==offer.group &&
         current.targets==offer.targets && semantic_hash(current.targets)==row.target ||
         error("Unlicensed response target")
-    positive,negative=A.role_evidence(role,offer.group,offer.command,offer.origin,previous)
-    positive==offer.positive && !isempty(positive) && !isempty(offer.negative) &&
-        all(in(negative),offer.negative) || error("Lost operational contrast")
+    worker=A.ACTIVE_QUOTIENT[]
+    isnothing(worker) && error("Missing native witness review")
+    positive,negative=A.review_role_evidence(worker,role,offer.group,offer.command,offer.origin,previous,frame,menu)
+    positive==offer.positive && negative==offer.negative || error("Lost operational contrast")
     opponent=A.role_opponent(offer,first(offer.negative))
     opponent[1] in menu && opponent!=offer.command &&
         (opponent[1]!=6 || checkbounds(Bool,frame,opponent[3]+1,opponent[2]+1)) ||
