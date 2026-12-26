@@ -217,17 +217,21 @@ def append_assertion(run_dir, identifier, passed, evidence, reason=None, *, unco
     append_status(run_dir,identifier,status,evidence,reason or (None if passed else "worker_assertion"))
 
 
+# The digest and the Git blob check enumerate the same production domain.
+SOURCE_DIRECTORIES = ("config", "gap", "julia", "python", "protocol", "rust", "scripts", "tests", "third_party")
+SOURCE_TOP_FILES = ("Cargo.lock", "Cargo.toml", "rust-toolchain.toml")
+SOURCE_ROOTS = SOURCE_DIRECTORIES + SOURCE_TOP_FILES
+_SOURCE_PREFIXES = tuple(os.fsencode(d)+b"/" for d in SOURCE_DIRECTORIES)
+_SOURCE_NAMES = frozenset(map(os.fsencode, SOURCE_TOP_FILES))
+
+
 def worktree_files(root, *, sources_only=False):
     names = subprocess.check_output(
         ["git", "ls-files", "--cached", "--others", "--exclude-standard", "-z"],
         cwd=root,
     )
     for name in sorted(set(names.split(b"\0")) - {b""}):
-        if sources_only and not (
-            name.startswith((b"config/", b"gap/", b"julia/", b"python/", b"protocol/", b"rust/",
-                             b"scripts/", b"tests/", b"third_party/"))
-            or name in (b"Cargo.lock", b"Cargo.toml", b"rust-toolchain.toml")
-        ):
+        if sources_only and not (name.startswith(_SOURCE_PREFIXES) or name in _SOURCE_NAMES):
             continue
         path = root / os.fsdecode(name)
         if path.is_file():

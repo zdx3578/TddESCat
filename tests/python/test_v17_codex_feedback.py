@@ -25,13 +25,26 @@ class CodexFeedbackTests(unittest.TestCase):
             (root / "python").mkdir()
             source = root / "python/entry.py"
             source.write_text("pass\n")
-            git("add", "python")
+            (root / "gap/ActionCognition/bin").mkdir(parents=True)
+            serve = root / "gap/ActionCognition/bin/serve.g"
+            serve.write_text("1 + 1;\n")
+            git("add", "python", "gap")
             git("-c", "user.name=Test", "-c", "user.email=test@example.org", "-c", "commit.gpgsign=false",
                 "commit", "-qm", "建立本地源码基线")
             build = dict(source_sha256=learning_source_digest(root))
             self.assertEqual(implementation_identity(root, build), (git("rev-parse", "HEAD"), "verified"))
             self.assertEqual(implementation_identity(root, dict(source_sha256="")),
                              (None, "changed_during_build"))
+            git("update-index", "--assume-unchanged", str(serve))
+            old = serve.read_bytes()
+            serve.write_text("2 + 2;\n")
+            self.assertFalse(git("status", "--porcelain"))
+            tampered = dict(source_sha256=learning_source_digest(root))
+            self.assertNotEqual(tampered, build)
+            self.assertEqual(implementation_identity(root, tampered), (None, "uncommitted_sources"))
+            serve.write_bytes(old)
+            git("update-index", "--no-assume-unchanged", str(serve))
+            self.assertEqual(implementation_identity(root, build), (git("rev-parse", "HEAD"), "verified"))
             source.write_text("pass\npass\n")
             self.assertEqual(implementation_identity(root, build), (None, "uncommitted_sources"))
             git("update-index", "--assume-unchanged", "python/entry.py")

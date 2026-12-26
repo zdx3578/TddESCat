@@ -20,7 +20,7 @@ from .isolation import (
     native_access_evidence, native_process, optional_time, persist_private, prepare_native_case, public_bytes, public_parent, public_stream, write_public_bytes,
     remote_access_evidence, stop_native_process,
 )
-from .run import julia_command, runtime_paths
+from .run import SOURCE_ROOTS, julia_command, runtime_paths
 from .toolchain import REPOSITORY, configured_host_python, run_output_root
 from .storage import record_disk_usage
 from .resource_watch import watch_resources
@@ -406,8 +406,7 @@ def implementation_identity(root, build):
     def git(*args):
         return subprocess.check_output(["git", *args], cwd=root, text=True, stderr=subprocess.PIPE).strip()
 
-    roots = ("config", "julia", "python", "protocol", "rust", "scripts", "tests", "third_party",
-             "Cargo.lock", "Cargo.toml", "rust-toolchain.toml")
+    roots = SOURCE_ROOTS
     try:
         head = git("rev-parse", "--verify", "HEAD")
         if not re.fullmatch(r"[0-9a-f]{40}", head):

@@ -24,7 +24,9 @@ from scripts.v21_collect import collect_one, plan, save
 from scripts.v21_public25 import batch
 from scripts.v22_regression import Checks
 from scripts.v22_receipts import aggregate, inspect
+from tddesc_tools.public_run import implementation_identity
 from tddesc_tools.run import runtime_paths
+from tddesc_tools.suite import learning_source_digest
 from tddesc_tools.toolchain import runtime_config
 from tests.bench.v21_quotient_live import verify_bundle
 
@@ -120,7 +122,11 @@ class Context:
     def identity(self, probe=False):
         verifier = verifier_identity()
         require(not verifier["dirty"], "Launch requires a clean checkout")
-        data = dict(stage=self.stage, verifier=verifier, source_tree=git("rev-parse", "HEAD^{tree}"),
+        source_sha256 = learning_source_digest(ROOT)
+        commit, status = implementation_identity(ROOT, dict(source_sha256=source_sha256))
+        require(status == "verified" and commit == verifier["commit"],
+                "Unverified source at preflight: "+status)
+        data = dict(stage=self.stage, verifier=verifier, source_sha256=source_sha256, source_tree=git("rev-parse", "HEAD^{tree}"),
                     machine=platform.node(), uid=os.getuid(), build_root=str(ROOT), profile=file_digest(self.profile),
                     config=self.config, runtime=file_digest(runtime_config(ROOT)),
                     backend=action_category_identity(probe=probe),
@@ -129,6 +135,8 @@ class Context:
         if self.stage in PUBLIC:
             launch = capture_identity(self.bundle, self.games, profile=COMMON_PROFILE)
             require(data["backend"] == launch["native_action_category"], "CAP changed between checks")
+            require(launch["launch_build"]["source_sha256"] == source_sha256 and commit == launch["commit"],
+                    "Launch differs from verified implementation")
             launch.update(profile=data["profile"], budget=self.config["stages"][self.stage],
                           budget_source=str(self.profile.relative_to(ROOT))+"#stages."+self.stage)
             data["launch"] = launch
