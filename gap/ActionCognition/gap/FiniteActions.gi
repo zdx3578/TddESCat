@@ -475,3 +475,61 @@ ACRequireFiniteOperations := function(available)
         Error("missing required finite operations: ",JoinStringsWithSeparator(missing,","));
     fi;
 end;
+
+# A demand names a particular source occurrence, its consuming node,
+# its required sort and whether it writes to the external resource.
+# First prove the typing square on the finite set of all demands. Keep
+# copies separate; a mutation changes the earliest layer of later readers.
+ACWireSchedule := function(n,ports,demands,proposed)
+    local p,size,inputs,uses,universe,arities,values,requests,link,declared,actual,
+          inclusion,r,i,j,stage,latest,writer,scheduled,need;
+    size:=Length(ports); p:=size-n;
+    if p<0 or not Length(proposed) in [0,n] or ForAny(proposed,x->x<1)
+       or ForAny(ports,r->r[1]<1 or not IsSubset([0,1],r{[2..4]})) then
+        return [1];
+    fi;
+    inputs:=List([1..n+1],i->[]); uses:=List(ports,x->0);
+    for r in demands do
+        if not r[1] in [1..size] or not r[2] in [1..n+1] or r[1]>=p+r[2]
+           or r[3]<1 or not r[4] in [0,1] then return [2]; fi;
+        if r[4]=1 and (r[1]>p or ports[r[1]][4]<>1 or r[2]>n) then return [3]; fi;
+        Add(inputs[r[2]],r);
+        uses[r[1]]:=uses[r[1]]+1;
+    od;
+    for i in [1..size] do
+        if uses[i]>1 and ports[i][2]=0 then return [4]; fi;
+        if uses[i]=0 and ports[i][3]=0 then return [5]; fi;
+    od;
+    if not IsEmpty(demands) then
+        arities:=List(ports,First); values:=List(demands,r->r[3]);
+        if Maximum(Maximum(arities),Maximum(values))>size+Length(values) then return [6]; fi;
+        universe:=FinSet1(Maximum(Maximum(arities),Maximum(values)));
+        requests:=FinSet1(Length(demands));
+        link:=MapOfFinSets(requests,List(demands,First),FinSet1(size));
+        declared:=MapOfFinSets(requests,values,universe);
+        actual:=PreCompose(link,MapOfFinSets(FinSet1(size),arities,universe));
+        inclusion:=EmbeddingOfEqualizer([actual,declared]);
+        if not IsIsomorphism(inclusion) then return [6]; fi;
+    fi;
+    latest:=List([1..p],i->0); writer:=ShallowCopy(latest); scheduled:=[];
+    for j in [1..n] do
+        need:=1;
+        for r in inputs[j] do
+            i:=r[1];
+            if i>p then need:=Maximum(need,scheduled[i-p]+1);
+            elif r[4]=1 then need:=Maximum(need,latest[i]+1);
+            else need:=Maximum(need,writer[i]+1); fi;
+        od;
+        if IsEmpty(proposed) then stage:=need;
+        else stage:=proposed[j]; if stage<need then return [7]; fi; fi;
+        Add(scheduled,stage);
+        for r in inputs[j] do
+            i:=r[1];
+            if i<=p then
+                latest[i]:=Maximum(latest[i],stage);
+                if r[4]=1 then writer[i]:=stage; fi;
+            fi;
+        od;
+    od;
+    return Concatenation([0],scheduled);
+end;

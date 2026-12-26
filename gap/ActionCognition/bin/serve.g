@@ -381,6 +381,12 @@ ACRequest := function(stream,op,n,state)
         return ACJoinSupport(n,ACRead(stream,width));
     elif op=58 then
         return ACIntegerExpressions(ACRead(stream,n));
+    elif op=59 then
+        parameters:=ACRead(stream,3);
+        if Minimum(parameters)<0 or not parameters[3] in [0,n-1] then Error("invalid wire sizes"); fi;
+        rows:=List([1..parameters[1]+n-1],i->ACRead(stream,4));
+        legs:=List([1..parameters[2]],i->ACRead(stream,4));
+        return ACWireSchedule(n-1,rows,legs,ACRead(stream,parameters[3]));
     fi;
     Error("unknown action operation");
 end;
@@ -388,7 +394,7 @@ end;
 ACServe := function()
     local stream, request, session, seq, ops, op, answer, n, state;
     stream:=InputTextUser(); state:=rec(partitions:=[],readers:=fail,generation:=0);
-    ops:=["matches","cover","binding","visible","preimage","projection","factor","finite","minima","partitions","incidence","rebuild","offsets","inverse","rebind","restrict","trial_order","obligations","synthesize","interpret","derive","consume","retire","constructions","squares","glue","scope_train","scope_apply","leaders","service_plan","service_order","service_front","deadline","round","duties","comparison","preserve_scope","preserve","tied_probes","transfer","gain_program","modify_generator","authority","gain_select","reader_policy","information_orders","role_review","history_paths","history_feedback","projection_review","role_witnesses","revision_roots","revision_trial","concepts","rational_rank","joint_search","join_support","integer_expressions"];
+    ops:=["matches","cover","binding","visible","preimage","projection","factor","finite","minima","partitions","incidence","rebuild","offsets","inverse","rebind","restrict","trial_order","obligations","synthesize","interpret","derive","consume","retire","constructions","squares","glue","scope_train","scope_apply","leaders","service_plan","service_order","service_front","deadline","round","duties","comparison","preserve_scope","preserve","tied_probes","transfer","gain_program","modify_generator","authority","gain_select","reader_policy","information_orders","role_review","history_paths","history_feedback","projection_review","role_witnesses","revision_roots","revision_trial","concepts","rational_rank","joint_search","join_support","integer_expressions","wire_schedule"];
     request:=ACRead(stream,5);
     session:=request[2];
     if request<>[22,session,0,0,0] or session<=0 then Error("invalid action handshake"); fi;
