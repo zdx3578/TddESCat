@@ -89,13 +89,22 @@ function prefix_ticket(memory,knowledge,prior,commands,command)
     proposal=AdjacentEffects.choose(memory,last(prior.observation.frames),commands)
     proposal.route.proposal==proposal.forecast.command==commands[proposal.index] ||
         error("proposal binding differs")
-    ticket=adjacent_commitment(memory,prior,public_action(command),proposal,:sdk_stream)
+    ticket=adjacent_commitment(memory,prior,public_action(command),proposal,:sdk_stream;archive=knowledge)
     ticket.forecast.command==command && !ticket.adopted || error("replay changed the issued command")
     all(source->source in memory.seen || source in memory.generated.reads,ticket.reads) || error("read outside the observed prefix")
     if first(command)==7
         isempty(ticket.forecast.edits) && !ticket.forecast.expects_empty || error("unisolated ACTION7")
     end
     ticket
+end
+
+function close_domain!(knowledge)
+    isempty(knowledge.trials) && return
+    # As in the online owner, a closed domain can witness experience.
+    # It cannot feed the previous action or any current temporal reads.
+    id=length(knowledge.trial_archive)+1
+    knowledge.trial_archive[(id,)]=copy(knowledge.trials)
+    empty!(knowledge.trials)
 end
 
 function check_file(path;issued_only=false,emit_ticket=issued_only)
@@ -156,6 +165,7 @@ function check_file(path;issued_only=false,emit_ticket=issued_only)
                     if hasproperty(ticket,:information)
                         wire=merge(wire,(;information=ticket.information,))
                     end
+                    hasproperty(ticket,:transport) && (wire=merge(wire,(;transport=ticket.transport,)))
                     println(JSON.json((;game,number,command,shape=size(image),screen=bytes2hex(vec(image)),ticket=wire)))
                     flush(stdout)
                 end
@@ -181,7 +191,7 @@ function check_file(path;issued_only=false,emit_ticket=issued_only)
                 if isnothing(prior)
                     pattern.boundary==:reset && first(command)==0 || error("missing reset boundary")
                     if observation.levels_completed!=level
-                        empty!(knowledge.trials)
+                        close_domain!(knowledge)
                         AdjacentEffects.boundary!(memory)
                     end
                     verify_windows(pattern,nothing,observation.frames)
@@ -212,7 +222,7 @@ function check_file(path;issued_only=false,emit_ticket=issued_only)
                             error("boundary was scored")
                         same_level=level==observation.levels_completed &&
                             size(initial)==size(last(observation.frames))
-                        same_level || empty!(knowledge.trials)
+                        same_level || close_domain!(knowledge)
                         AdjacentEffects.boundary!(memory;retain_level=same_level)
                     end
                 end

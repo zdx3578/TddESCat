@@ -1742,7 +1742,8 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
         end
         if !frozen
             control=CommonControl.commitment(common_offer,arbitration.choice,action_key(item.action))
-            adjacent=adjacent_commitment(adjacent_memory,entry,item.action,adjacent_proposal,arbitration.choice.source;control)
+            adjacent=adjacent_commitment(adjacent_memory,entry,item.action,adjacent_proposal,arbitration.choice.source;
+                                         control,archive=knowledge)
             decision_record["adjacent_effect"]=adjacent
             if !isnothing(prediction)
                 union!(prediction.payload["event_reads"],adjacent.reads)

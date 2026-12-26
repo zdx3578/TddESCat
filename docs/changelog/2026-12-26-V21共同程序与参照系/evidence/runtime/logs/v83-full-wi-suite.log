@@ -1,0 +1,6 @@
+action_cap versions=4.16.1,2026.12-24,2026.12-05 covers=72 distinct_covers=36 equalizers=3 distinct_equalizers=2 bindings=0 distinct_bindings=0 quotient_blocks=742 native_quotients=156 startup_ns=2496792627 bridge_ns=265558430
+action_cap versions=4.16.1,2026.12-24,2026.12-05 covers=2 distinct_covers=1 equalizers=7 distinct_equalizers=7 bindings=0 distinct_bindings=0 quotient_blocks=2 native_quotients=2 startup_ns=3568798139 bridge_ns=3576881
+action_cap versions=4.16.1,2026.12-24,2026.12-05 covers=0 distinct_covers=0 equalizers=0 distinct_equalizers=0 bindings=0 distinct_bindings=0 quotient_blocks=0 native_quotients=0 startup_ns=3064017225 bridge_ns=975903641
+action_cap versions=4.16.1,2026.12-24,2026.12-05 covers=0 distinct_covers=0 equalizers=0 distinct_equalizers=0 bindings=36 distinct_bindings=19 quotient_blocks=0 native_quotients=0 startup_ns=3673758893 bridge_ns=121973789
+Test Summary: | Pass  Total     Time
+共同域        |  750    750  3m51.1s

@@ -181,4 +181,13 @@ def verify_ticket(ticket, session, *, isolated=False):
     counts = verify_category(ticket["category"]) if native else Counter()
     if version >= 47:
         check_plan_diagrams(ticket, native)
+    if version >= 48 and "forecast" in ticket:
+        from scripts.v21_transport_audit import contract
+        require(session.get("transport_library") == contract() and "transport" in ticket,
+                "unsealed transport protocol")
+        if ticket["transport"] is not None:
+            require(ticket["transport"]["library"] == session["transport_library"]["library"],
+                    "changed transfer program")
+            counts["transport_programs"] = len(ticket["transport"]["items"])
+            counts["transport_added"] = len(ticket["transport"]["extra"])
     return counts

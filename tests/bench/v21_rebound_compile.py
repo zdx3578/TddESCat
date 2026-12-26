@@ -73,9 +73,9 @@ def executable(family, atoms, proof, witnesses):
     return list(effects.values())
 
 
-def compile_all(directory, destination, gap, roots):
+def compile_all(directory, destination, gap, roots, *, extra_families=()):
     manifest = json.loads((directory/"manifest.json").read_text())
-    families = sorted({r["game"].split("-")[0] for r in manifest["sources"]})
+    families = sorted({r["game"].split("-")[0] for r in manifest["sources"]}.union(extra_families))
     refs = {family: transitions(directory, family) for family in families}
     queries = {family: tuple(sorted(rows)) for family, rows in refs.items()}
     questions = sorted(set(queries.values()) - {()})

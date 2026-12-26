@@ -640,6 +640,11 @@ def check_generation(ticket, before, command, *, history=None, clock_history=Non
                              available, command, order_history)
         if phase_predictions is not None:
             phase_predictions.extend(result)
+    if ticket.get("version", 0) >= 48:
+        # ProcessAudit checks the additional operator against the raw
+        # predecessor. Verify every underlying stage on its own output.
+        from scripts.v21_transport_audit import original_domain
+        final = original_domain(ticket, final)
     if ticket.get("version", 0) >= 34:
         require("transfer" in programs, "missing common transfer trace")
     if programs.get("transfer") is not None:
@@ -987,7 +992,7 @@ def audit(public, *, partial=False, on_receipt=None):
     peak = 0
     session = json.loads((public/"learning/session.json").read_bytes())
     version = session.get("common_action_version")
-    require(version in range(2, 48), "not a common control run")
+    require(version in range(2, 49), "not a common control run")
     from scripts.v21_process_audit import ProcessAudit
     process_audit = ProcessAudit()
     category_versions = None
