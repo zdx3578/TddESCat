@@ -1,0 +1,300 @@
+{
+  "before": [
+    {
+      "blocks": 44,
+      "classes": 55,
+      "common": 87,
+      "conflicts": 11,
+      "multiple_plans": 6
+    },
+    {
+      "blocks": 50,
+      "classes": 63,
+      "common": 81,
+      "conflicts": 13,
+      "multiple_plans": 1
+    },
+    {
+      "blocks": 63,
+      "classes": 63,
+      "common": 72,
+      "conflicts": 0,
+      "multiple_plans": 0
+    }
+  ],
+  "build": "ce3995a9dd6ab12f5ceb8e857d8aeffde0bee0b1",
+  "counts": {
+    "cap_agreed": 33741,
+    "cap_binding_pairs": 39,
+    "cap_binding_slots": 39,
+    "cap_bindings": 5,
+    "cap_compared": 42214,
+    "cap_covers": 2,
+    "cap_distinct_bindings": 2,
+    "cap_distinct_covers": 2,
+    "cap_distinct_equalizers": 239,
+    "cap_equalizers": 814,
+    "cap_inseparable": 1,
+    "cap_pairs": 324,
+    "cap_projected": 736,
+    "cap_quotient_diagrams": 10
+  },
+  "diagrams": [
+    {
+      "blocks": 2,
+      "classes": 4,
+      "common": 113,
+      "conflicts": 1,
+      "multiple_plans": 2
+    },
+    {
+      "blocks": 8,
+      "classes": 10,
+      "common": 107,
+      "conflicts": 1,
+      "multiple_plans": 6
+    },
+    {
+      "blocks": 27,
+      "classes": 28,
+      "common": 88,
+      "conflicts": 1,
+      "multiple_plans": 11
+    },
+    {
+      "blocks": 44,
+      "classes": 44,
+      "common": 72,
+      "conflicts": 0,
+      "multiple_plans": 0
+    }
+  ],
+  "distinctions": [
+    {
+      "answer": {
+        "mask": 96,
+        "pairs_count": 48,
+        "unknown": 0
+      },
+      "name": "progress",
+      "observations": 19
+    },
+    {
+      "answer": {
+        "mask": 66,
+        "pairs_count": 276,
+        "unknown": 1
+      },
+      "name": "members",
+      "observations": 131
+    }
+  ],
+  "followups": [
+    {
+      "advanced": false,
+      "command": [
+        6,
+        23,
+        41
+      ],
+      "errors": 0,
+      "game": "lp85-305b61c3",
+      "input": 39,
+      "maintained": false,
+      "nontrivial": false,
+      "number": 29,
+      "predicted": false,
+      "windows": 1
+    },
+    {
+      "advanced": false,
+      "command": [
+        6,
+        23,
+        41
+      ],
+      "errors": 0,
+      "game": "lp85-305b61c3",
+      "input": 52,
+      "maintained": false,
+      "nontrivial": false,
+      "number": 44,
+      "predicted": false,
+      "windows": 1
+    },
+    {
+      "advanced": false,
+      "command": [
+        6,
+        35,
+        41
+      ],
+      "errors": 0,
+      "game": "lp85-305b61c3",
+      "input": 68,
+      "maintained": false,
+      "nontrivial": false,
+      "number": 60,
+      "predicted": false,
+      "windows": 1
+    },
+    {
+      "advanced": false,
+      "command": [
+        6,
+        6,
+        15
+      ],
+      "errors": 0,
+      "game": "lp85-305b61c3",
+      "input": 99,
+      "maintained": false,
+      "nontrivial": false,
+      "number": 96,
+      "predicted": false,
+      "windows": 1
+    },
+    {
+      "advanced": false,
+      "command": [
+        6,
+        6,
+        15
+      ],
+      "errors": 0,
+      "game": "lp85-305b61c3",
+      "input": 104,
+      "maintained": false,
+      "nontrivial": false,
+      "number": 101,
+      "predicted": false,
+      "windows": 1
+    },
+    {
+      "advanced": true,
+      "command": [
+        6,
+        15,
+        25
+      ],
+      "errors": 0,
+      "game": "lp85-305b61c3",
+      "input": 119,
+      "maintained": true,
+      "nontrivial": true,
+      "number": 118,
+      "predicted": true,
+      "windows": 1
+    },
+    {
+      "advanced": false,
+      "command": [
+        6,
+        9,
+        7
+      ],
+      "errors": 0,
+      "game": "lp85-305b61c3",
+      "input": 122,
+      "maintained": false,
+      "nontrivial": false,
+      "number": 123,
+      "predicted": false,
+      "windows": 1
+    },
+    {
+      "advanced": false,
+      "command": [
+        6,
+        9,
+        7
+      ],
+      "errors": 0,
+      "game": "lp85-305b61c3",
+      "input": 126,
+      "maintained": false,
+      "nontrivial": false,
+      "number": 127,
+      "predicted": false,
+      "windows": 1
+    }
+  ],
+  "holding_possible": [
+    [
+      "lp85-305b61c3",
+      44,
+      [
+        [
+          6,
+          35,
+          41
+        ]
+      ]
+    ],
+    [
+      "lp85-305b61c3",
+      60,
+      [
+        [
+          6,
+          23,
+          41
+        ]
+      ]
+    ],
+    [
+      "lp85-305b61c3",
+      118,
+      [
+        [
+          6,
+          15,
+          25
+        ]
+      ]
+    ]
+  ],
+  "member_counterexamples": [
+    [
+      "ar25-e3c63847",
+      "changed",
+      1
+    ],
+    [
+      "bp35-0a0ad940",
+      "changed",
+      1
+    ],
+    [
+      "dc22-4c9bff3e",
+      "changed",
+      2
+    ],
+    [
+      "dc22-4c9bff3e",
+      "unchanged",
+      9
+    ],
+    [
+      "m0r0-dadda488",
+      "changed",
+      1
+    ],
+    [
+      "re86-4e57566e",
+      "changed",
+      1
+    ]
+  ],
+  "modeled_continuations": 97,
+  "observed_continuations": 89,
+  "outcomes": {
+    "in_transit": 97,
+    "lost_reference": 4,
+    "member_counterexample": 15,
+    "reached_without_progress": 15,
+    "supported_progress": 4
+  },
+  "plans": 46,
+  "steps": 135
+}
