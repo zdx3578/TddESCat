@@ -1,6 +1,7 @@
 # Decide qualification, question propagation, reopening and ranking on the
 # same frozen prefix. A disabled prior never deletes the underlying offer.
-function decide_experiment_round(available,independent,context;early=true,prefer=true,record=false)
+function decide_experiment_round(available,independent,context;early=true,prefer=true,record=false,
+                                 grouped=command_groups(available))
     (;history_starts,visual_continuations,committed_control,spatial_start_version,
         fresh,coverage_service,window_history,service_index,history_offer,settings)=context
     action_comparison=settings.enabled
@@ -57,7 +58,7 @@ function decide_experiment_round(available,independent,context;early=true,prefer
         any(p->p.question in round_ready && unexplored_command_offer(p),available)
     comparison_inputs=merge(settings,(;slot_reopened,pulse_reopened,operator_reopened,coverage_start,
         permutation_experiments=prefer))
-    ranked_group=select_action_group(available,selection,round_ready,service_index,comparison_inputs)
+    ranked_group=select_action_group(available,selection,round_ready,service_index,comparison_inputs;grouped)
     history_review=nothing
     history_wait=nothing
     visit=nothing
@@ -80,12 +81,12 @@ function decide_experiment_round(available,independent,context;early=true,prefer
         elseif !all(observational_start(p) for p in available if p.question in history_starts)
             :incompatible_history_start
         else
-            ordinary=select_action_group(available,round_ready,round_ready,service_index,comparison_inputs)
+            ordinary=select_action_group(available,round_ready,round_ready,service_index,comparison_inputs;grouped)
             deferred=nothing
             if get(window_history,:routing_version,1)>=2 && ordinary.choice.question in history_starts
                 ordinary_ready=setdiff(round_ready,history_starts)
                 if !isempty(ordinary_ready)
-                    intervention_round=select_action_group(available,ordinary_ready,round_ready,service_index,comparison_inputs)
+                    intervention_round=select_action_group(available,ordinary_ready,round_ready,service_index,comparison_inputs;grouped)
                     if intervention_round.choice.source==:intervention && intervention_round.choice.action["id"]==request["action_id"]
                         # A mandatory continuation can spend each turn of the ordinary
                         # intervention domain. Defer only unstarted observations.
@@ -127,13 +128,13 @@ function decide_experiment_round(available,independent,context;early=true,prefer
         comparison_inputs,coverage_start,ranked_group,trace)
 end
 
-function compare_permutation_routes(available,independent,context,actual)
+function compare_permutation_routes(available,independent,context,actual;grouped=command_groups(available))
     # If no question is admitted solely by the early exception, the two
     # disabled routes coincide. Compute the second judgment only once.
-    ranked=decide_experiment_round(available,independent,context;prefer=false,record=true).trace
+    ranked=decide_experiment_round(available,independent,context;grouped,prefer=false,record=true).trace
     additional=setdiff(actual.seeds,independent,context.history_starts)
     withdrawn=isempty(additional) ? ranked :
-        decide_experiment_round(available,independent,context;early=false,prefer=false,record=true).trace
+        decide_experiment_round(available,independent,context;grouped,early=false,prefer=false,record=true).trace
     changed(r)=(;changed_candidates=r.eligible!=actual.eligible,
         changed_question=r.choice.question!=actual.choice.question,changed_command=r.choice.action!=actual.choice.action)
     return (;version=1,independent=sort!(collect(independent)),additional,actual,
