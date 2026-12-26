@@ -70,9 +70,9 @@ include("NativeSections.jl")
 include("NativeGoals.jl")
 include("NativeProjection.jl")
 
-function exchange(w,request,tag)
+function exchange(w,request,tag,::Type{T}=Int) where T<:Integer
     start=time_ns()
-    answer=AdjacentEffects.action_exchange(w.kernel,request,tag)
+    answer=AdjacentEffects.action_exchange(w.kernel,request,tag,T)
     w.elapsed_ns+=time_ns()-start
     answer
 end

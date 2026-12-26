@@ -619,3 +619,64 @@ ACScopeBoundary := function(frontier,seen)
     od;
     return next;
 end;
+
+# Sparse three-valued incidence. The positive closure and its possible
+# extension must stay separate even for an unobserved object.
+ACConcepts := function(n,m,cells,seeds)
+    local known,excluded,row,i,j,seed,intent,closed,possible,visited,answer;
+    known:=List([1..m],i->[]);
+    excluded:=List([1..m],i->[]);
+    for row in cells do
+        i:=row[1]; j:=row[2];
+        if not i in [1..n] or not j in [1..m] or not row[3] in [0,1]
+            or i in known[j] or i in excluded[j] then Error("invalid incidence"); fi;
+        if row[3]=1 then AddSet(known[j],i); else AddSet(excluded[j],i); fi;
+    od;
+    visited:=[]; answer:=[0];
+    for seed in seeds do
+        if not IsSubset([1..n],seed) then Error("unknown seed"); fi;
+        if IsEmpty(seed) then continue; fi;
+        intent:=Filtered([1..m],j->IsSubset(known[j],seed));
+        if IsEmpty(intent) or intent in visited then continue; fi;
+        AddSet(visited,intent);
+        closed:=Intersection(known{intent});
+        possible:=Difference([1..n],Union(excluded{intent}));
+        answer[1]:=answer[1]+1;
+        Append(answer,[Length(closed),Length(intent),Length(possible)]);
+        Append(answer,closed); Append(answer,intent); Append(answer,possible);
+    od;
+    return answer;
+end;
+
+# Preserve first-pivot order and witnesses. The protocol transmits integer
+# numerator/denominator pairs, including for pivots outside machine range.
+ACRationalRank := function(rows,width)
+    local a,order,cols,pivots,k,j,p,row,v,i,answer,x;
+    if ForAny(rows,r->ForAny([1..width],j->r[2*j]<=0)) then
+        Error("invalid rational denominator");
+    fi;
+    a:=List(rows,r->List([1..width],j->r[2*j-1]/r[2*j]));
+    order:=[1..Length(a)]; cols:=[]; pivots:=[];
+    for j in [1..width] do
+        k:=Length(cols)+1;
+        if k>Length(a) then break; fi;
+        p:=First([k..Length(a)],i->a[i][j]<>0);
+        if p=fail then continue; fi;
+        if p<>k then
+            a{[p,k]}:=a{[k,p]};
+            order{[p,k]}:=order{[k,p]};
+        fi;
+        v:=a[k][j]; Add(pivots,v); Add(cols,j);
+        a[k]:=a[k]/v;
+        for i in [1..Length(a)] do
+            if i<>k and a[i][j]<>0 then a[i]:=a[i]-a[i][j]*a[k]; fi;
+        od;
+    od;
+    k:=Length(cols);
+    answer:=Concatenation([k],order{[1..k]},cols);
+    for x in pivots do Append(answer,[NumeratorRat(x),DenominatorRat(x)]); od;
+    for row in a{[1..k]} do
+        for x in row do Append(answer,[NumeratorRat(x),DenominatorRat(x)]); od;
+    od;
+    return answer;
+end;
