@@ -2166,6 +2166,7 @@ function check_dispatch_permissions(index,ticket,action,before;obs=nothing,known
     check_operational_permissions(index,obs,before,action,record,arbitration;context,withdraw)
 end
 
+include("ActionAuthority.jl")
 include("UnsentDecisions.jl")
 
 function authorize_and_issue!(rec,entry,state,ticket,prediction,config)
@@ -2176,11 +2177,13 @@ function authorize_and_issue!(rec,entry,state,ticket,prediction,config)
         gate.before==rec.before_ref==entry.event["event_id"] && gate.command==action_key(action) &&
             gate.remaining==remaining_public_actions(rec) && action["id"] in rec.observation.available_actions ||
             error("Frozen action opportunity no longer matches its public prefix")
-        for (scope,grant) in gate.grants
-            live=active_control_grant(state.knowledge.dependencies,scope)
-            if isnothing(live) || live.id!=grant
-                change=(;reason=:grant,scope,previous=grant,current=isnothing(live) ? nothing : live.id)
-                return archive_unissued!(rec,entry,ticket,change)
+        if isnothing(NATIVE_PERMISSION[])
+            for (scope,grant) in gate.grants
+                live=active_control_grant(state.knowledge.dependencies,scope)
+                if isnothing(live) || live.id!=grant
+                    change=(;reason=:grant,scope,previous=grant,current=isnothing(live) ? nothing : live.id)
+                    return archive_unissued!(rec,entry,ticket,change)
+                end
             end
         end
     end
@@ -2301,7 +2304,11 @@ function run_online!(rec, entry, config, repo_root; knowledge=OnlineKnowledge(),
         with_library_writer(rec.store) do
             with_member_router(session_contract,frozen,restored) do
                 NativeActionCategory.with_backend(get(session_contract,"native_action_category",nothing);frozen) do
-                    run_online_recorded!(rec,entry,config,repo_root;session_contract,knowledge,frozen,visual_state,backends,restored)
+                    V22Transfer.with_prior(config,session_contract,frozen) do
+                        with_live_authority(rec,frozen) do
+                            run_online_recorded!(rec,entry,config,repo_root;session_contract,knowledge,frozen,visual_state,backends,restored)
+                        end
+                    end
                 end
             end
         end

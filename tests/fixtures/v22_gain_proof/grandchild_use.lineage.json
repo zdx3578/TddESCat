@@ -1,0 +1,24 @@
+[
+  {
+    "verified_ns": 1798318679434881171,
+    "closed": "75b8280c7ace7720764e5f3a08d17dc995cfb5578ff4f1192811062b9416e50d",
+    "review": "8c069016737dc9880b699cdb17f11f6a493b0e5e742814c21fe889f4a6c66b22",
+    "generator": "4fe4fd238533b6efc3f1044ecc6825a5d5bb36c8281627b20a9bcd53f85d6e85",
+    "proposal": "3b3f4596d671b7b00ed0b2eca61bbef3fd3e2620ef7824e9f5d167c5ae2e8677",
+    "accepted": true,
+    "authority": "calculation_only",
+    "consumed": "187754e24a5d8d02ba5c5c66f6d1d3c3307b90f7043c9c6defaebc6adefec6b2",
+    "next_source": "61315ee9d5c1f6fbdb29750b87bf9e4806192e6b48fb746d4482add9d3c6c367"
+  },
+  {
+    "verified_ns": 1798318723125187407,
+    "closed": "61315ee9d5c1f6fbdb29750b87bf9e4806192e6b48fb746d4482add9d3c6c367",
+    "review": "434260b5f519f73f3ef3d49bebc7e690612c168dd5f08950c8b33f8a1572812e",
+    "generator": "260ec40d67ed20fa448b797431409e4b5e1ae08ff8d9ca5b97a3d9ab706407c4",
+    "proposal": "e55c662c4e4903ff56fe51d12e432f5e72ef374023e53cbf687cc3ec3bc97cf6",
+    "accepted": true,
+    "authority": "calculation_only",
+    "consumed": "e2accef9a06c4ebaeb2732522c1d9c477d1490a2ce4aaffd7bc16e47cf96c400",
+    "next_source": "b00644dc2fcfcf6b542bd4ebf6ed0abaf734ce3184b2ed8d9462b631aa9ad717"
+  }
+]

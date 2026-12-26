@@ -1,12 +1,24 @@
 from copy import deepcopy
+import json
+from tempfile import TemporaryDirectory
 from pathlib import Path
 import unittest
 
-from scripts.v22_acceptance import PROFILE, capacity, read, validate
+from scripts.v22_acceptance import PROFILE, capacity, read, summarize_laws, validate
 from scripts.v21_collect import arguments
 
 
 class V22Acceptance(unittest.TestCase):
+    def test_law_summary_reads_the_actual_json_encoding(self):
+        with TemporaryDirectory() as d:
+            report = Path(d)
+            ledger = report/"one"/"receipts"
+            ledger.mkdir(parents=True)
+            (ledger/"law_history.json").write_text('{"laws": {}, "unique": 0}')
+            totals = summarize_laws(report, [dict(game="one")])
+            self.assertEqual(totals["shared_laws"], 0)
+            self.assertEqual(json.loads((report/"stability.json").read_bytes())["games"], 1)
+
     def test_frozen_search(self):
         spec = read(PROFILE)
         validate(PROFILE, spec)

@@ -110,7 +110,7 @@ function obligation_failures(worker,claims,forecast,blocked)
     bysite=Dict(e[1:2]=>e for e in writes)
     length(bysite)==length(writes) || error("Duplicate final assignment")
     request=IOBuffer()
-    println(request,"18 ",length(claims))
+    println(request,findfirst(==("obligations"),AdjacentEffects.ACTION_OPERATIONS),' ',length(claims))
     println(request,length(writes))
     isempty(writes) || println(request,join(Iterators.flatten(writes),' '))
     for claim in claims
@@ -128,8 +128,8 @@ function obligation_failures(worker,claims,forecast,blocked)
             position+=1
             site=target[1:2]
             observed=get(bysite,site,nothing)
-            k=site in blocked ? 1 : isnothing(observed) ? 2 : target!=observed ? 3 : 0
-            codes[position]==k || error("Unverified final obligation")
+            k=codes[position]
+            k in 0:3 || error("Unknown native obligation")
             k==0 && continue
             push!(missing,(;target,observed,reason=(:protected,:omitted,:overwritten)[k]))
         end
@@ -150,6 +150,69 @@ function response_blocked(adjacent,frame,claims)
     blocked
 end
 
+# Request a fresh eligible set only after all postprocessors and the
+# obligation check. Preserve even the unclaimed original alternatives.
+function remaining_response_suppliers(active,trial,removed,base,fallback)
+    claims=Dict(c.supplier=>c for c in trial.claims)
+    failures=Dict(f.supplier=>f for f in trial.failures)
+    length(claims)==length(trial.claims) && length(failures)==length(trial.failures) ||
+        error("Repeated operational obligation")
+    rows=Tuple[]
+    function addrow(supplier,kind)
+        c=pop!(claims,supplier,nothing)
+        f=pop!(failures,supplier,nothing)
+        if !isnothing(c)
+            c.kind===kind && !isempty(c.targets) || error("Mismatched response claim")
+        end
+        if !isnothing(f)
+            !isnothing(c) && f.kind===kind && c.question==f.question && !isempty(f.missing) ||
+                error("Foreign response failure")
+        end
+        push!(rows,(kind===:operational ? 1 : 2,authority_id(supplier),
+            isnothing(c) ? 0 : length(c.targets),isnothing(f) ? 0 : length(f.missing),
+            Int(supplier in removed),Int(base),Int(fallback)))
+    end
+    for a in active
+        addrow(a.row.supplier,:operational)
+    end
+    for c in trial.claims
+        c.kind===:adjacent && addrow(c.supplier,:adjacent)
+    end
+    isempty(claims) && isempty(failures) || error("No active supplier for claim")
+    verdict=authority_request(7,rows).reply
+    length(verdict)>=2 && verdict[1]==7 && verdict[2] in (0,1) ||
+        error("Invalid native supplier decision")
+    indices=verdict[3:end]
+    issorted(indices) && allunique(indices) && all(in(eachindex(active)),indices) &&
+        length(active)-length(indices)+verdict[2]==length(trial.failures) ||
+        error("Invalid native supplier selection")
+    active[indices],Bool(verdict[2])
+end
+
+function operational_grades(proof,claims,observed)
+    if isnothing(NativeActionCategory.CHANNEL[])
+        # Recovery and frozen evidence replay must not start a worker.
+        isnothing(LIVE_AUTHORITY[]) || error("Lost native receipt owner")
+        return [(isnothing(values) ? nothing : values==last.(c.targets), c.supplier==proof.primary,
+                 c.supplier==proof.primary && proof.changed_by_supplier) for (c,values) in zip(claims,observed)]
+    end
+    rows=Tuple[]
+    primary=authority_id(proof.primary)
+    for (i,c) in enumerate(claims)
+        push!(rows,(-i,authority_id(c.supplier),primary,Int(proof.changed_by_supplier)))
+        for (j,(x,y,_,desired)) in enumerate(c.targets)
+            0<=x<64 && 0<=y<64 || error("Out-of-frame response target")
+            value=isnothing(observed[i]) ? -1 : observed[i][j]
+            push!(rows,(i,64*y+x,desired,value))
+        end
+    end
+    verdict=authority_request(8,rows).reply
+    length(verdict)==3*length(claims)+1 && first(verdict)==8 ||
+        error("Missing native operational verdict")
+    [(verdict[i]==-1 ? nothing : Bool(verdict[i]),Bool(verdict[i+1]),Bool(verdict[i+2]))
+     for i in 2:3:length(verdict)]
+end
+
 # At most one deletion per original supplier, plus the local adjacent
 # promotion. A failed batch cannot advance a caller's cursor or service.
 function resolve_response_round(decide,preview,initial,proposal,allowed,baseline)
@@ -167,21 +230,12 @@ function resolve_response_round(decide,preview,initial,proposal,allowed,baseline
         if isempty(trial.failures)
             return (;ar,item,proposal=local_offer,attempts,claims=trial.claims,preview=trial.adjacent)
         end
-        rejected=Set(r.supplier for r in trial.failures)
-        isdisjoint(removed,rejected) && length(rejected)==length(trial.failures) &&
-            issubset(rejected,Set(c.supplier for c in trial.claims)) ||
-            error("Repeated or foreign authorization withdrawal")
-        original=length(active)
-        active=filter(c->c.row.supplier ∉ rejected,active)
-        local_failure=any(r->r.kind===:adjacent,trial.failures)
+        active,local_failure=remaining_response_suppliers(active,trial,removed,selected.source===:base,fallback)
         if local_failure
-            !fallback && selected.source===:base || error("Cannot replace a locked continuation")
             item,local_offer=baseline()
             fallback=true
         end
-        original-length(active)+Int(local_failure)==length(rejected) ||
-            error("Retry did not remove its originating suppliers")
-        union!(removed,rejected)
+        union!(removed,(r.supplier for r in trial.failures))
         decision=(;selected.source,selected.action,selected.question)
         push!(attempts,(;decision,ar.served,trial.claims,trial.failures,blocked=sort!(collect(trial.blocked)),
             endpoint=[Base.tail(e) for e in trial.adjacent.forecast.edits if e[1]==0]))
@@ -282,12 +336,16 @@ function check_operational_permissions(index,obs,before,action,record,ar;context
     if !isempty(proof.claims) || !isempty(proof.attempts)
         !isnothing(scope) && !isnothing(context) && all(in(ticket.reads),scope.events) &&
             scope.version==semantic_hash((scope.events,scope.roots)) || error("Corrupt operational evidence")
-        live=current_response_scope(index,context.knowledge)
-        excluded=intersect(scope.roots,index.invalid)
-        if live!=scope || stamp.trials!=length(context.knowledge.trials) || !isempty(excluded)
-            withdraw || error("Changed operational sources")
-            return (;reason=:response_sources,previous=scope.version,current=live.version,
-                prior_count=stamp.trials,current_count=length(context.knowledge.trials),excluded)
+        # Offline rechecks cannot rely on a live permit. In the locked
+        # native path the same snapshot was already sent to the authority.
+        if isnothing(NATIVE_PERMISSION[])
+            live=current_response_scope(index,context.knowledge)
+            excluded=intersect(scope.roots,index.invalid)
+            if live!=scope || stamp.trials!=length(context.knowledge.trials) || !isempty(excluded)
+                withdraw || error("Changed operational sources")
+                return (;reason=:response_sources,previous=scope.version,current=live.version,
+                    prior_count=stamp.trials,current_count=length(context.knowledge.trials),excluded)
+            end
         end
     else
         error("Unconsumed operational evidence")
@@ -326,15 +384,16 @@ function settle_operational(ticket,concrete,frames,boundary)
     proof=get(ticket,:operational,nothing)
     results=NamedTuple[]
     isnothing(proof) && return results
-    for c in proof.claims
-        c.kind===:operational || continue
+    claims=filter(c->c.kind===:operational,proof.claims)
+    isempty(claims) && return results
+    samples=map(claims) do c
         c.command==concrete.command && proof.stamp.before==concrete.before &&
-            semantic_hash(c.targets)==c.target || error("Detached operational receipt")
-        observed=boundary===:continuous ?
-            [Int(last(frames)[y+1,x+1]) for (x,y,_,_) in c.targets] : nothing
-        hit=isnothing(observed) ? nothing : observed==last.(c.targets)
-        push!(results,(;concrete.event,c.question,c.supplier,c.target,c.command,observed,hit,
-            primary=c.supplier==proof.primary,changed=c.supplier==proof.primary && proof.changed_by_supplier))
+            !isempty(c.targets) && semantic_hash(c.targets)==c.target || error("Detached operational receipt")
+        boundary===:continuous ? [Int(last(frames)[y+1,x+1]) for (x,y,_,_) in c.targets] : nothing
+    end
+    grades=operational_grades(proof,claims,samples)
+    for (c,observed,(hit,primary,changed)) in zip(claims,samples,grades)
+        push!(results,(;concrete.event,c.question,c.supplier,c.target,c.command,observed,hit,primary,changed))
     end
     results
 end

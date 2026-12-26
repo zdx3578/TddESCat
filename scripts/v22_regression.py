@@ -38,7 +38,9 @@ result=unittest.TextTestRunner(verbosity=2).run(program)
 skipped=dict((case.id(),reason) for case,reason in result.skipped)
 required=("test_v21_projection.","test_v21_control_sufficiency.","test_v21_quotient_live.",
           "test_v21_quotient_control.","test_v22_kernel.","test_v22_operational.",
-          "test_v22_acceptance.","test_v22_receipts.","test_v22_constructions.","test_v22_scope.")
+          "test_v22_current_probes.", "test_v22_capabilities.", "test_v22_reader_runtime.", "test_v22_object_history.",
+          "test_v22_transfer.", "test_v22_notebook.", "test_v22_transfer_runtime.","test_v22_transfer_seal.","test_v22_transfer_kernel.",
+          "test_v22_acceptance.","test_v22_receipts.","test_v22_authority.","test_v22_constructions.","test_v22_scope.")
 groups={g:[s for s in names if s.startswith(g)] for g in required}
 Path(sys.argv[1]).write_text(json.dumps(dict(tests=names,skipped=skipped,required=groups),indent=2))
 sys.exit(not result.wasSuccessful() or any(not rows or set(rows)&skipped.keys() for rows in groups.values()))
@@ -139,6 +141,7 @@ class Checks:
             (self.bench, "v22_reader_audit", self.gap),
             (self.bench, "v22_derived", self.gap),
             (self.bench, "v22_scope_audit", self.gap),
+            (self.bench, "v22_authority_trial", out/"authority"),
             (self.jl, "v22_kernel"),
         ])
         compute = (out/"compute.log").read_text()
@@ -148,27 +151,38 @@ class Checks:
         if "finite actions checked 4369" not in direct or "generated gain definitions checked 21388" not in direct:
             raise ValueError("Missing direct finite-action or generator checks")
         suites = [
+            ("v22_history_paths",), ("v22_history_feedback",), ("v19_history",), ("v19_conditional_history",),
+            ("v22_role_review",), ("v22_role_service",),
+            ("v22_information_orders",), ("v22_information_routes", out/"information.json"),
             ("v21_native_projection",), ("v21_service_projection",), ("v21_recursive_quotient", self.gap),
-            ("v21_control_service",), ("v21_slot_routes",), ("v21_native_control",),
+            ("v22_gain_selection", self.gap),
+            ("v22_revision_conditions",), ("v22_reader_runtime", out/"reader_runtime.json"),
+            ("v21_control_service",), ("v21_slot_routes",), ("v21_native_control",), ("v22_grounded",),
+            ("v22_confirmation",),
             ("v21_native_goal_fibers",), ("v21_capability_selection",), ("v13_exact",),
             ("v21_repeated_coverage",), ("v21_scoped_claims",), ("v21_membership_learning",),
             ("v21_recovery_protocol",), ("v21_member_checkpoint",), ("v22_response_sources",),
             ("v21_source_routes", out/"sources.json", out/"phases.json"),
             ("v21_dispatch_inventory", out/"inventory.json"),
             ("v22_response_incidence", self.gap, out/"observations.txt"),
-            ("v22_role_contrasts", self.gap), ("v22_operational_round", out/"round.json"),
+            ("v22_role_contrasts", self.gap),
+            ("v22_projection_review", self.gap), ("v22_operational_round", out/"round.json"),
             ("v22_response_admission", out/"admission.json"),
             ("v19_execution_trace",), ("v19_finite_route",), ("v22_comparison",),
             ("v18_preservation",), ("v21_placement_effects",), ("v21_operator_monitor",), ("v22_ties",),
             ("v22_service_agenda",), ("v22_front",), ("v22_round_service",), ("v22_live_round", out/"live-round.json"),
+            ("v22_checkpoint_chunks",), ("v22_checkpoint_edges",), ("v22_initial_prediction",), ("intervention_learning",), ("relation_use",),
+            ("competitive_role_binding",), ("role_boundary_contrasts",),
+            ("v22_transfer",), ("v22_transfer_runtime", out/"transfer.json"),
             ("v22_commitment", out/"commitment.json", out/"unsent"),
         ]
         self.parallel([(self.jl, *args) for args in suites] + [(self.protocol,)])
         self.bench("v22_commitment_audit", out/"commitment.json", "--withdrawal", out/"unsent")
         self.bench("v22_round_audit", out)
-        if json.loads((out/"admission.json").read_bytes()) != json.loads(
-                (ROOT/"tests/fixtures/v22_admission.json").read_bytes()):
-            raise ValueError("Stale admission fixture")
+        for sample in ("admission", "transfer", "reader_runtime"):
+            if json.loads((out/(sample+".json")).read_bytes()) != json.loads(
+                    (ROOT/"tests/fixtures"/("v22_"+sample+".json")).read_bytes()):
+                raise ValueError("Stale "+sample+" fixture")
         expected = {"v21_native_projection": 84, "v21_service_projection": 33, "v21_recursive_quotient": 60}
         for suite, minimum in expected.items():
             if self.results["julia-"+suite]["passed"] < minimum:

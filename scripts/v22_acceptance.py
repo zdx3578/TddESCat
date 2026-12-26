@@ -33,7 +33,7 @@ from tests.bench.v21_quotient_live import verify_bundle
 
 PROFILE = ROOT/"config/v22_public25.toml"
 PUBLIC = ("public50", "public300")
-STAGES = ("regression", "replay", "intervention", "readers", "derived", "constructions", "refine", *PUBLIC)
+STAGES = ("regression", "replay", "intervention", "readers", "derived", "constructions", "refine", "methods", "transfer", *PUBLIC)
 
 
 def require(ok, message):
@@ -57,8 +57,8 @@ def resources():
 
 def capacity(policy, measured, requested, stage):
     require(requested is None or type(requested) is int and requested > 0, "Invalid parallel job count")
-    cpu = max(1, measured["cores"]//(4 if stage in PUBLIC else 2))
-    per_job = policy["per_game_gib"] if stage in PUBLIC else 4
+    cpu = max(1, measured["cores"]//(4 if stage in (*PUBLIC, "transfer") else 2))
+    per_job = policy["per_game_gib"] if stage in (*PUBLIC, "transfer") else 4
     memory = (measured["available"]//(1 << 30) - policy["reserve_gib"])//per_job
     require(memory >= 1, "Insufficient free memory for one native process tree")
     return min(requested or policy["jobs"], policy["jobs"], cpu, memory)
@@ -83,7 +83,7 @@ def validate(profile, source):
             and execution["one_inflight_per_guid"] and execution["post_retry"] is False
             and execution["memory_enforcement"] == source["resources"]["mode"] == "native_process",
             "Wrong native dispatch contract")
-    require([source["stages"][k] for k in (*PUBLIC, "diagnosis")] == [50, 300, 5], "Wrong observation horizon")
+    require([source["stages"][k] for k in (*PUBLIC, "diagnosis", "transfer")] == [50, 300, 5, 50], "Wrong observation horizon")
     protocol = (ROOT/"julia/TddESCat/src/AdjacentIntake.jl").read_text()
     require(re.search(r"(?m)^const COMMON_ACTION_VERSION="+str(source["solver_protocol"])+"$", protocol),
             "Driver protocol differs from the profile")
@@ -107,7 +107,7 @@ class Context:
         self.games, default = plan()
         home = self.settings.parent
         self.bundle = (args.bundle or default).resolve()
-        if self.stage in (*PUBLIC, "intervention", "readers", "derived", "refine"):
+        if self.stage in (*PUBLIC, "transfer", "intervention", "readers", "derived", "refine"):
             verify_bundle(self.bundle, self.games)
         self.start = resources()
         self.jobs = capacity(self.config["resources"], self.start, args.jobs, self.stage)
@@ -140,7 +140,7 @@ class Context:
         if self.stage == "constructions":
             from scripts.v22_cap_extensions import identify
             data["extensions"] = identify()
-        if self.stage in PUBLIC:
+        if self.stage in (*PUBLIC, "transfer"):
             launch = capture_identity(self.bundle, self.games, profile=COMMON_PROFILE)
             require(data["backend"] == launch["native_action_category"], "CAP changed between checks")
             require(launch["launch_build"]["source_sha256"] == source_sha256 and commit == launch["commit"],
@@ -172,6 +172,14 @@ def run_game(work):
     return row
 
 
+def summarize_laws(report, audited):
+    from scripts.v22_object_history import law_stability
+    shared = law_stability((r["game"], json.loads((report/r["game"]/"receipts"/"law_history.json").read_bytes()))
+                           for r in audited)
+    save(report/"stability.json", shared)
+    return dict(shared_laws=shared["shared"], shared_observations=shared["opportunities"])
+
+
 def public(context, seal):
     directory = context.output/"captures"
     report = context.output/"checks"
@@ -193,6 +201,8 @@ def public(context, seal):
     original = json.loads((report/"batch/summary.json").read_bytes())
     audited = [r["receipts"] for r in rows if "receipts" in r]
     totals = aggregate(audited) if audited else None
+    if totals is not None:
+        totals.update(summarize_laws(report, audited))
     save(report/"receipts.json", dict(planned=planned, verified=totals,
                                      unverified=[r["game"] for r in rows if "receipts" not in r]))
     if not passed or len(audited) != len(rows):
@@ -218,12 +228,18 @@ def run(args):
         elif args.stage in ("readers", "derived"):
             from scripts.v22_fresh_readers import execute
             result = execute(context)
+        elif args.stage == "methods":
+            from scripts.v22_method_trials import execute
+            result = execute(context)
         elif args.stage == "refine":
             from scripts.v22_scope_trials import execute
             result = execute(context, args.source)
         elif args.stage == "constructions":
             from tests.bench.v22_constructions import run as constructions
             result = constructions(context, args.source)
+        elif args.stage == "transfer":
+            from scripts.v22_transfer import execute
+            result = execute(context, args.source)
         elif args.stage == "intervention":
             from scripts.v22_forks import intervention
             result = intervention(context, args.source)
@@ -249,7 +265,7 @@ if __name__ == "__main__":
     parser.add_argument("--jobs", type=int)
     parser.add_argument("--source", type=Path, help="Sealed upstream evidence directory for the selected stage")
     args = parser.parse_args()
-    if args.source is not None and args.stage not in ("intervention", "constructions", "refine"):
+    if args.source is not None and args.stage not in ("intervention", "constructions", "refine", "transfer"):
         parser.error("This stage takes no upstream evidence")
     if args.source is None and args.stage in ("constructions", "refine"):
         parser.error("Use --source with a sealed derived batch")

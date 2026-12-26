@@ -116,6 +116,17 @@ function exercise(worker)
     @test isempty(s.receipts) && isempty(s.pending)
     revoked=resolve(:first)
     @test length(revoked.attempts)==1 && length(only(revoked.attempts).failures)==2
+    failed=only(revoked.attempts)
+    survivors,local_retry=T.remaining_response_suppliers(allowed,failed,Set{String}(),false,false)
+    @test !local_retry && only(survivors).row.supplier==only(revoked.claims).supplier
+    @test_throws ErrorException T.remaining_response_suppliers(allowed,failed,
+        Set([first(failed.failures).supplier]),false,false)
+    @test_throws ErrorException T.remaining_response_suppliers(survivors,failed,Set{String}(),false,false)
+    rival=(;kind=:adjacent,supplier="adjacent",question="local",targets=[(1,2,3,4)])
+    lost_local=(;claims=[rival],failures=[(;rival.kind,rival.supplier,rival.question,missing=[1])])
+    @test T.remaining_response_suppliers(allowed,lost_local,Set{String}(),true,false)==(allowed,true)
+    @test_throws ErrorException T.remaining_response_suppliers(allowed,lost_local,Set{String}(),false,false)
+    @test_throws ErrorException T.remaining_response_suppliers(allowed,lost_local,Set{String}(),true,true)
     @test length(revoked.claims)==1 && revoked.ar.choice.action==complete.ar.choice.action
     @test length(revoked.ar.served)==1
     @test only(revoked.claims).targets==[(5,2,2,3),(5,3,2,3)]
@@ -174,6 +185,17 @@ function exercise(worker)
     end
     verdict=grade(final)
     @test only(verdict.operational).hit
+    @test only(verdict.operational).primary && only(verdict.operational).changed
+    multi=T.freeze_response_commitment(m,k,prefix,complete,complete.preview)
+    concrete=(;before="u",event="v",command=T.action_key(command))
+    for (image,boundary) in ((final,:continuous),(frame,:continuous),(final,:terminal))
+        online=T.settle_operational(multi,concrete,[image],boundary)
+        offline=Base.ScopedValues.with(N.CHANNEL=>nothing) do
+            T.settle_operational(multi,concrete,[image],boundary)
+        end
+        @test online==offline && length(online)==3 && count(r->r.primary,online)==1
+        @test all(r->isnothing(r.hit)==(boundary==:terminal),online)
+    end
     @test !only(grade(frame).operational).hit
     effects=T.observed_effects(entry,result).pattern
     bound=T.adjacent_settlement(restored,entry,result,effects,(;history=:terminal))

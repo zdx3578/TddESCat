@@ -91,7 +91,7 @@ function role_evidence(role,group,command,origin,previous)
         a,x,y=example.command
         alt=a==6 ? (a,x+origin[1]-example.origin[1],y+origin[2]-example.origin[2]) : example.command
         alt==command && continue
-        key=role_key(role.axes,alt,origin,role.offsets[i],previous)
+        key=role_key(role.axes,alt,origin,role.offsets[i],previous,relative_read(role.reader,alt,origin))
         c=get(role.classes,key,0)
         (c==0 || c in role.conflict || c!=role.proof.classes[i]) && continue
         push!(negative,i)
@@ -160,21 +160,49 @@ function rank_role_offers!(plan,worker,admissible)
     end
 end
 
-function exclude_role_conflicts!(plan,pending)
-    readings=Dict{Tuple{Command,Address},Int}()
-    conflict=Set{Tuple{Command,Address}}()
-    for offer in pending, (x,y,_,v) in offer.targets
-        key=(offer.command,(x,y))
-        get!(readings,key,v)==v || push!(conflict,key)
+function review_projections(worker,jobs,pending)
+    # Restrict the equality diagram before transmission. Commands with a
+    # single writer and sites without overlap cannot have two answers.
+    commands=Dict{Command,Int}()
+    for offer in pending
+        commands[offer.command]=get(commands,offer.command,0)+1
     end
-    isempty(conflict) && return
-    filter!(pending) do offer
-        if any(e->(offer.command,e[1:2]) in conflict,offer.targets)
-            defer_role!(plan,:incompatible,offer.role.pattern,[offer.origin])
-            return false
+    writes=Dict{Tuple{Command,Address},Vector{Tuple{Int,Int}}}()
+    for (i,o) in pairs(pending)
+        commands[o.command]>1 || continue
+        for (x,y,_,value) in o.targets
+            push!(get!(Vector{Tuple{Int,Int}},writes,(o.command,(x,y))),(i,value))
         end
-        true
     end
+    shared=filter(v->length(v)>1,collect(values(writes)))
+    input=IOBuffer()
+    println(input,"50 ",length(jobs))
+    println(input,length(pending),' ',sum(length,shared;init=0))
+    for job in jobs
+        print(input,length(job.pattern),' ')
+    end
+    println(input)
+    for (key,rows) in pairs(shared), (i,v) in rows
+        print(input,key,' ',i,' ',v,' ')
+    end
+    println(input)
+    result=action_exchange(worker,input,"projection_review")
+    conflicts=result[2:end]
+    1<=first(result)<=length(jobs) && issorted(conflicts) && allunique(conflicts) &&
+        all(i->1<=i<=length(pending),conflicts) || error("Invalid projection review")
+    return (;job=first(result),conflicts)
+end
+
+function apply_projection_review!(worker,work,plan,jobs,pending)
+    isempty(jobs) && return
+    review=review_projections(worker,jobs,pending)
+    next=jobs[review.job]
+    work.expected=(next.pattern,first(next.origins))
+    for i in review.conflicts
+        offer=pending[i]
+        defer_role!(plan,:incompatible,offer.role.pattern,[offer.origin])
+    end
+    deleteat!(pending,review.conflicts)
 end
 
 # This is an ordinary-menu operation. A caller considering an already
@@ -185,7 +213,8 @@ function propose_roles(worker,index,frame,menu,attempts;previous=0,bind=rebind_r
     isempty(index.records) && return plan
     count_offer!(plan,:scope_rows,length(index.records))
     work=ProjectionWork()
-    for job in anchored_roles(worker,index,frame,plan,bind)
+    jobs=anchored_roles(worker,index,frame,plan,bind)
+    for job in jobs
         examples=projection_examples!(work,index,job.pattern,job.origins)
         count_offer!(plan,:bound_examples,length(examples))
         prior=last.(job.pattern)
@@ -195,11 +224,13 @@ function propose_roles(worker,index,frame,menu,attempts;previous=0,bind=rebind_r
             continue
         end
         role=fit_role(worker,job.pattern,job.origins,examples,length(index.records))
-        if isnothing(role) || isdisjoint(role.axes,(:command,:offsets,:radius))
+        if isnothing(role) || isdisjoint(role.axes,(:command,:offsets,:radius,:generated))
             count_offer!(plan,:no_action_read)
             continue
         end
         count_offer!(plan,:fits)
+        isnothing(role.reader) || count_offer!(plan,:reader_solutions,length(role.reader.proof.policies))
+        :generated in role.axes && count_offer!(plan,:reader_uses)
         count_offer!(plan,:disputed_rows,role.unresolved)
         candidates=role_preimages(worker,role,previous,menu)
         for origin in job.locations, (relative,word) in candidates
@@ -208,9 +239,9 @@ function propose_roles(worker,index,frame,menu,attempts;previous=0,bind=rebind_r
             role_offer!(plan,pending,index,role,origin,job.basis,command,word,previous,frame,menu,attempts)
         end
     end
+    apply_projection_review!(worker,work,plan,jobs,pending)
     plan.projection=projection_diagnosis(index.work,work)
     index.work=work
-    exclude_role_conflicts!(plan,pending)
     rank_role_offers!(plan,worker,pending)
     count_offer!(plan,:offered,length(plan.offers))
     count_offer!(plan,:commands,length(unique(o.command for o in plan.offers)))

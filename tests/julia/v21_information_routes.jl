@@ -109,5 +109,6 @@ using TddESCat, Test
         "metered_motion_version"=>1,"motion_experiment_version"=>2)
     @test T.cognitive_run_protocol(session,false).information_route_version==1
     @test_throws ErrorException T.cognitive_run_protocol(session,true)
-    haskey(ENV,"TDDE_INFORMATION_ROUTES") && T.atomic_json(ENV["TDDE_INFORMATION_ROUTES"],captures)
+    destination=isempty(ARGS) ? get(ENV,"TDDE_INFORMATION_ROUTES",nothing) : only(ARGS)
+    isnothing(destination) || T.atomic_json(destination,captures)
 end

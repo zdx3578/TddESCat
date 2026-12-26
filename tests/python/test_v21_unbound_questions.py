@@ -34,7 +34,7 @@ class UnboundQuestions(unittest.TestCase):
 
     def test_pending_is_distinct_from_support(self):
         for reason in ("click_role_unproved", "incomplete_effect_binding", "approach_untried_region_relation",
-                       "unqualified_joint_effects", "incomplete_effect_binding,unqualified_joint_effects"):
+                       "competing_predictions", "unqualified_joint_effects", "incomplete_effect_binding,unqualified_joint_effects"):
             packet = self.case(reason)
             self.assertEqual(self.audit(packet), {"q": ("pending", "needs_observation")})
             damaged = deepcopy(packet)

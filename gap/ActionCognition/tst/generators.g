@@ -36,7 +36,7 @@ ACTestGainMethods := function()
                     Add(expected,v);
                 od;
                 for code in generated do
-                    q:=ACGenerateGain(code,g,cols,a);
+                    q:=ACGenerateGain(code,g,cols,[1..Length(cols)],a);
                     trial:=ACRunGain(q);
                     for i in [1..Length(cols)] do
                         x:=i;

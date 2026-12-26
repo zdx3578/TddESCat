@@ -34,6 +34,47 @@ function track_reads!(index::DependencyIndex,consumer,reads)
     return consumer
 end
 
+# Serialize only the induced slice. All outside inputs are live (0) or
+# already invalid (-1). Keep original identities in the owner records.
+function native_grounded_consumers(index,affected,incoming)
+    isempty(incoming) && return Set{String}()
+    names=collect(keys(incoming))
+    positions=Dict(id=>i for (i,id) in pairs(names))
+    rows=NTuple{3,Int}[]
+    for (i,id) in pairs(names)
+        owner=get(index.owners,id,nothing)
+        paths=isnothing(owner) ? () : get(owner.origin,:proof_paths,())
+        required=isempty(paths) ? () : mandatory_proof_reads(owner,paths)
+        start=length(rows)
+        if !isdisjoint(required,index.invalid)
+            push!(rows,(i,0,-1))
+            continue
+        end
+        for ref in incoming[id]
+            isempty(paths) || ref in required || ref ∉ owner.reads || continue
+            push!(rows,(i,0,get(positions,ref,-1)))
+        end
+        for (path,refs) in enumerate(paths)
+            offset=length(rows)
+            for ref in refs
+                if ref in index.invalid
+                    push!(rows,(i,path,-1))
+                    break
+                elseif ref in affected
+                    push!(rows,(i,path,get(positions,ref,-1)))
+                end
+            end
+            length(rows)==offset && push!(rows,(i,path,0))
+        end
+        length(rows)==start && push!(rows,(i,0,0))
+    end
+    answer=authority_request(10,rows).reply
+    selected=answer[2:end]
+    first(answer)==10 && issorted(selected) && allunique(selected) &&
+        all(in(eachindex(names)),selected) || error("Invalid native proof support")
+    Set(names[selected])
+end
+
 # Affected consumers start without support. An outside live path can seed
 # the slice. A cycle cannot seed itself. Count each local edge once, including
 # ownerless plan dependencies installed by track_reads!.
@@ -47,6 +88,11 @@ function grounded_consumers(index,affected,forced;roots=())
         (id in forced || id in index.invalid) && continue
         get!(Vector{String},incoming,id)
     end
+    if !isnothing(NativeActionCategory.CHANNEL[])
+        return native_grounded_consumers(index,affected,incoming)
+    end
+    isnothing(LIVE_AUTHORITY[]) || error("Live proof validation lost the native owner")
+    # Frozen evidence and offline replay retain an independent work queue.
     waits=Dict{String,Vector{Tuple{String,Int}}}()
     missing=Dict{String,Int}()
     path_missing=Int[]
@@ -182,6 +228,49 @@ function check_proof_roots!(index,roots)
     return
 end
 
+# This finite rule table is local to the current dispatch. Every caller
+# still measures its own inputs and updates only its own postings. In
+# particular, live grants and evidence identities never enter this table.
+function native_registration(row::NTuple{9,Int})
+    w=NativeActionCategory.CHANNEL[]
+    lock(w.kernel.guard) do
+        process_running(w.kernel.process) || error("Missing native registration worker")
+        get!(w.ledger.registrations,row) do
+            answer=authority_request(12,(row,)).reply
+            length(answer)==3 && answer[1]==12 && answer[2] in (row[1]==3 ? (1,2) : (-1,0,1,2)) &&
+                answer[3] in (row[1]==3 ? (0,1) : (0,)) || error("Invalid native registration decision")
+            (answer[2],Bool(answer[3]))
+        end
+    end
+end
+
+function restored_registration(readers,id,owner)
+    paths=get(owner.origin,:proof_paths,())
+    missing=any(r->id ∉ get(readers,r,()),owner.reads)
+    separate=isempty(paths) && any(r->id ∉ get(readers,r,()),owner.proofs)
+    if isnothing(NativeActionCategory.CHANNEL[])
+        isnothing(LIVE_AUTHORITY[]) || error("Live restoration lost the native owner")
+        if !isempty(paths)
+            required=mandatory_proof_reads(owner,paths)
+            declared=union(required,Iterators.flatten(paths))
+            missing |= any(isempty,paths) || !issetequal(declared,owner.reads) ||
+                !issubset(owner.proofs,hasproperty(owner.origin,:required_reads) ? required : declared)
+        end
+        return missing,separate
+    end
+    facts=(0,0,0,0,0)
+    if !isempty(paths)
+        required=mandatory_proof_reads(owner,paths)
+        declared=Set(owner.reads)
+        facts=(Int(any(isempty,paths)),Int(!issubset(required,declared)),
+            Int(any(p->!issubset(p,declared),paths)),
+            Int(!issubset(declared,union(required,Iterators.flatten(paths)))),
+            Int(!issubset(owner.proofs,hasproperty(owner.origin,:required_reads) ? required : declared)))
+    end
+    decision,repair=native_registration((3,Int(missing),Int(separate),Int(!isempty(paths)),facts...))
+    return decision==2,repair
+end
+
 function restore_dependency_index(readers,invalid,owners,generation,watches=Dict{Tuple,Set{String}}())
     empty!(watches)
     index=DependencyIndex(readers,invalid,owners,watches,generation)
@@ -191,14 +280,9 @@ function restore_dependency_index(readers,invalid,owners,generation,watches=Dict
         end
         # The former flat schema did not post its separate proof vector.
         # A missing declared read is damage, not permission to invent an edge.
-        all(r->id in get(readers,r,()),owner.reads) || push!(invalid,id)
-        isempty(owner.proofs) || post_reads!(index,id,owner.proofs)
-        paths=get(owner.origin,:proof_paths,())
-        if !isempty(paths)
-            required=mandatory_proof_reads(owner,paths)
-            (any(isempty,paths) || !issubset(required,owner.reads) ||
-                !all(p->issubset(p,owner.reads),paths)) && push!(invalid,id)
-        end
+        damaged,repair=restored_registration(readers,id,owner)
+        damaged && push!(invalid,id)
+        repair && post_reads!(index,id,owner.proofs)
     end
     isempty(invalid) || revalidate_consumers!(index;withdrawn=invalid)
     # A cycle can pass through mandatory proofs and anonymous plan edges.
@@ -236,6 +320,70 @@ function forget_consumer!(index,id)
     return
 end
 
+# Preserve only references that disappeared during quarantine. They are
+# not active reads and must never create new dependency edges. Keeping this
+# difference prevents dropping an input and re-adding it after a restart.
+function prior_registration_inputs(previous)
+    seen=Set{String}(previous.reads)
+    union!(seen,previous.proofs,get(previous,:retired_inputs,()))
+end
+
+function retained_registration_inputs(entry,previous)
+    removed=prior_registration_inputs(previous)
+    setdiff!(removed,entry.reads,entry.proofs)
+    isempty(removed) ? entry : merge(entry,(retired_inputs=sort!(collect(removed)),))
+end
+
+# Equal, changed, or changed with a new input. A new reference occurring
+# only in incomplete alternatives (3) cannot serve as fresh evidence.
+function registration_delta(now,old,seen)
+    now==old && return 0
+    !isnothing(seen) && !issubset(now,seen) && return 2
+    1
+end
+
+function registration_decision(index,id,entry,previous,paths)
+    closed=id in index.invalid
+    if isnothing(NativeActionCategory.CHANNEL[])
+        isnothing(LIVE_AUTHORITY[]) || error("Live registration lost the native owner")
+        if !isnothing(previous)
+            previous.origin==entry.origin && previous.watches==entry.watches &&
+                previous.reads==entry.reads && previous.proofs==entry.proofs && return 0
+        end
+        if !isempty(paths)
+            isdisjoint(entry.origin.required_reads,index.invalid) &&
+                any(path->isdisjoint(path,index.invalid),paths) || return -1
+        elseif !isdisjoint(entry.reads,index.invalid) || !isdisjoint(entry.proofs,index.invalid)
+            return 2
+        end
+        closed || return 1
+        isnothing(previous) && return 2
+        old=union(previous.reads,previous.proofs,get(previous,:retired_inputs,()))
+        live=isempty(paths) ? union(entry.reads,entry.proofs) :
+            union(entry.origin.required_reads,Iterators.flatten(p for p in paths if isdisjoint(p,index.invalid)))
+        return issubset(live,old) ? 2 : 1
+    end
+    if isnothing(previous)
+        row=(1,Int(closed),0,0,0,0)
+    else
+        seen=closed ? prior_registration_inputs(previous) : nothing
+        reads=registration_delta(entry.reads,previous.reads,seen)
+        proofs=registration_delta(entry.proofs,previous.proofs,seen)
+        if reads==2 && !isempty(paths) && issubset(entry.origin.required_reads,seen) &&
+                !any(p->isdisjoint(p,index.invalid) && !issubset(p,seen),paths)
+            reads=3
+        end
+        row=(2,Int(closed),Int(previous.origin==entry.origin),Int(previous.watches==entry.watches),reads,proofs)
+    end
+    if isempty(paths)
+        missing=!isdisjoint(entry.reads,index.invalid) || !isdisjoint(entry.proofs,index.invalid)
+        return first(native_registration((row...,Int(missing),0,0)))
+    end
+    missing=!isdisjoint(entry.origin.required_reads,index.invalid)
+    intact=!missing && any(path->isdisjoint(path,index.invalid),paths)
+    first(native_registration((row...,Int(missing),1,Int(intact))))
+end
+
 function register_consumer!(index,id,origin;reads=String[],watches=(),proofs=String[],receipt_columns=nothing)
     paths=get(origin,:proof_paths,())
     if !isempty(paths)
@@ -248,18 +396,14 @@ function register_consumer!(index,id,origin;reads=String[],watches=(),proofs=Str
     entry=(;origin,reads=sort!(unique(String[reads...])),watches=unique(collect(NamedTuple,watches)),
         proofs=sort!(unique(String[proofs...])))
     previous=get(index.owners,id,nothing)
-    previous==entry && return id
+    decision=registration_decision(index,id,entry,previous,paths)
+    decision==0 && return id
     all(w->w.kind in (:range,:interest),entry.watches) || error("Unknown knowledge watch")
-    if !isempty(paths)
-        isdisjoint(origin.required_reads,index.invalid) && any(path->isdisjoint(path,index.invalid),paths) ||
-            throw(ArgumentError("No complete live proof for consumer"))
-    end
-    # Repeating a claim or changing only its audience or watches does not
-    # provide fresh evidence. Every replacement still needs live inputs.
-    stale=id in index.invalid && (isnothing(previous) ||
-        (issubset(entry.reads,previous.reads) && issubset(entry.proofs,previous.proofs)))
-    lost=isempty(paths) && (!isdisjoint(entry.reads,index.invalid) || !isdisjoint(entry.proofs,index.invalid))
+    decision==-1 && throw(ArgumentError("No complete live proof for consumer"))
     isnothing(receipt_columns) || (entry=freeze_effect_reader(entry,receipt_columns))
+    if decision==2 && !isnothing(previous)
+        entry=retained_registration_inputs(entry,previous)
+    end
     detach_consumer!(index,id)
     post_reads!(index,id,entry.reads)
     isempty(paths) && !isempty(entry.proofs) && post_reads!(index,id,entry.proofs)
@@ -269,7 +413,7 @@ function register_consumer!(index,id,origin;reads=String[],watches=(),proofs=Str
         end
     end
     index.owners[id]=entry
-    if stale || lost
+    if decision==2
         invalidate_dependents!(index,(id,))
     else
         delete!(index.invalid,id)
@@ -284,6 +428,37 @@ function register_consumer!(index,id,origin;reads=String[],watches=(),proofs=Str
     return id
 end
 
+# A caller may ask only about the grant or relation on this exact version.
+# Materialize one group at a time. Shared inputs retain all their positions,
+# but the proof reader runs only once per input in this question.
+function native_proof_status(record,paths,vote)
+    common=isempty(paths) ? record.proofs : mandatory_proof_reads(record,paths)
+    memo=Dict{String,Int}()
+    bound=(1,-1)
+    for i in 0:length(paths)
+        i==0 && isempty(common) && !isempty(paths) && continue
+        group=i==0 ? common : paths[i]
+        rows=NTuple{2,Int}[(i,length(paths)),bound]
+        for (j,ref) in enumerate(group)
+            status=get!(memo,ref) do
+                value=vote(ref)
+                isequal(value,true) ? 1 : isequal(value,false) ? -1 : 0
+            end
+            push!(rows,(j,status))
+            # One actual counterexample refutes this conjunction.
+            status<0 && break
+        end
+        answer=authority_request(11,rows).reply
+        if length(answer)==2 && answer[1]==11 && answer[2] in -1:1
+            return (:withdrawn,:recheck,:preserved)[answer[2]+2]
+        end
+        length(answer)==4 && answer[1:2]==[11,2] && i<length(paths) ||
+            error("Invalid native proof continuation")
+        bound=(answer[3],answer[4])
+    end
+    error("Unresolved native proof")
+end
+
 # Flat proofs remain mandatory. Only explicitly recorded, complete paths
 # are alternatives. An unknown path cannot keep an authorization live.
 function dependency_proof_status(index,id,record,proof_live)
@@ -294,6 +469,10 @@ function dependency_proof_status(index,id,record,proof_live)
     end
     isnothing(proof_live) && return :recheck
     vote(ref)=ref in index.invalid ? false : proof_live(ref)
+    if !isnothing(NativeActionCategory.CHANNEL[])
+        return native_proof_status(record,paths,vote)
+    end
+    isnothing(LIVE_AUTHORITY[]) || error("Live proof query lost the native owner")
     if isempty(paths)
         isempty(record.proofs) && return :recheck
         votes=map(vote,record.proofs)

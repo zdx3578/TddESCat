@@ -9,6 +9,13 @@ from tests.bench.v14_program_process import Fairness
 
 
 class InformationRoutes(unittest.TestCase):
+    routes = os.getenv("TDDE_INFORMATION_ROUTES")
+
+    def load_capture(self):
+        if not self.routes:
+            self.skipTest("needs Julia arbitration records")
+        return json.loads(Path(self.routes).read_bytes())
+
     @staticmethod
     def prior(row):
         previous = Fairness()
@@ -48,9 +55,8 @@ class InformationRoutes(unittest.TestCase):
         with self.assertRaises(ValueError):
             active.observe(dict(isolated, task_arbitration=dict(circuit_routes={})), {}, True)
 
-    @unittest.skipUnless(os.getenv("TDDE_INFORMATION_ROUTES"), "needs Julia arbitration records")
     def test_rebuild_all_eight_from_the_same_paid_round(self):
-        rows = json.loads(Path(os.environ["TDDE_INFORMATION_ROUTES"]).read_bytes())
+        rows = self.load_capture()
         self.assertEqual(len(rows), 10)
         commands = questions = evaluations = 0
         for row in rows:
@@ -94,9 +100,8 @@ class InformationRoutes(unittest.TestCase):
             with self.assertRaises(ValueError):
                 check_routes(arb, self.prior(first), set(), enabled=True)
 
-    @unittest.skipUnless(os.getenv("TDDE_INFORMATION_ROUTES"), "needs Julia arbitration records")
     def test_no_credit_for_a_missing_design(self):
-        first = json.loads(Path(os.environ["TDDE_INFORMATION_ROUTES"]).read_bytes())[0]
+        first = self.load_capture()[0]
         audit = InformationAudit(None, None, 1)
         with self.assertRaisesRegex(ValueError, "posterior"):
             audit.observe(dict(task_arbitration=first["arb"], information_route_version=1), {}, False)

@@ -21,8 +21,8 @@ using ..TddESCat: ENDPOINT_HISTORY_VERSION, PREFIX_HISTORY_VERSION, register_cli
     BindingMethodState, binding_probe_index!, CognitiveEpoch, ComputeWorker, EffectComparisons, ExperimentSchedule, FrontierBranchRoute, GoalCursor,
     GuardQueryFrame, InterventionClosure, InterventionMemory, JSON, MeterContext, OnlineKnowledge,
     ProgramCursor, ProgramRankingRoot, ProjectedState, PublicFrontier, PublicPreparation, RelationAgenda, RelationPredicate,
-    ResponseLearning, ServiceRound, SpatialLearning, Truth, VisualControl, abstraction_followup, action_key,
-    activate_trial_domain!, active_control_grant, active_id, active_policy,
+    PublicActionKey, ResponseLearning, ServiceRound, SpatialLearning, Truth, VisualControl, abstraction_followup, action_key,
+    activate_trial_domain!, screen_control_grants!, active_id, active_policy,
     active_window_construction_request, active_window_history_request, add_response_prediction,
     adopted_control_proofs, advancement_task, append_forecast_reads!, append_live_projection_reads!,
     atomic_json, attach_phase_response, available_window_requests, bind_observed_goal,
@@ -820,11 +820,14 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
         execution_stage!("arbitration")
         tasks_started = time_ns()
         primitive_menu=nothing
+        # This index lives only between the two immutable reads of this
+        # observation. It never enters selected offers, replanning or dispatch.
+        empty_followups=object_probes && relation_tasks ? Set{PublicActionKey}() : nothing
         interventions = if object_probes
             intervention_offers(intervention_memory,click_scene,obs,decision.ranked,attempts;
                 explore=!frozen,goal_learning=relation_goals,confirmed_count=count,
                 agenda=relation_tasks ? relations : nothing,groups=decision.groups,
-                meters,condition_view)
+                meters,condition_view,empty_followups)
         elseif !frozen && !composing && !isnothing(visual) && 6 ∉ obs.available_actions &&
                 any(id->1<=id<=5,obs.available_actions) &&
                 get(session_contract,"primitive_probe_version",0)===1 &&
@@ -899,7 +902,7 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
         information_order=information_routing ? Ref{Any}(nothing) : nothing
         arbitration_phase!("relation")
         relation_offers = if relation_tasks
-            proposed = relation_experiments(relations,obs,decision,interventions,context;meters,
+            proposed = relation_experiments(relations,obs,decision,interventions,context;meters,empty_followups,
                 uncertainty=relation_scores,
                 circuit_ref=isnothing(relation_comparison) ? nothing : responses.scope,
                 circuit_comparison=relation_comparison,information_order,
@@ -2096,16 +2099,7 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
                 if p.ready && p.question in concerns && hasproperty(p,:control_recheck)))
             sort!(unique!(grants))
         end
-        changed=false
-        for (scope,grant) in grants
-            live=active_control_grant(knowledge.dependencies,scope)
-            !isnothing(live) && live.id==grant && continue
-            stale=(;before=rec.before_ref,scope,grant)
-            stale in withdrawn_before_dispatch && error("Arbitration regenerated a withdrawn qualification")
-            push!(withdrawn_before_dispatch,stale)
-            changed=true
-        end
-        if changed
+        if screen_control_grants!(withdrawn_before_dispatch,rec,knowledge.dependencies,grants,frozen)
             (;continuation,goal_pending,contact_pending,program_cursor,policy_needs_review,pending_policy,
              policy_counterexample,relation_policy_cursor,policy_experiment_after,spatial,spatial_origin,
              consumed_depth)=original_cursors

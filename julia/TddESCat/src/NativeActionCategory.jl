@@ -6,7 +6,7 @@ import TOML
 function package_digest()
     root=AdjacentEffects.ACTION_PACKAGE
     paths=sort!([relpath(joinpath(dir,name),root) for (dir,_,files) in walkdir(root)
-                for name in files if splitext(name)[2] in (".g",".gd",".gi") &&
+                for name in files if splitext(name)[2] in (".g",".gd",".gi",".proof") &&
                     !startswith(relpath(joinpath(dir,name),root),"tst/")])
     isempty(paths) && error("Missing ActionCognition")
     content_hash(join((name*"="*content_hash(read(joinpath(root,name)))*"\n" for name in paths)))
@@ -54,8 +54,11 @@ mutable struct Ledger
     bindings::Vector{NamedTuple}
     replies::Vector{NamedTuple}
     projections::Dict{NTuple{3,Vector{Int}},NamedTuple}
+    registrations::Dict{NTuple{9,Int},Tuple{Int,Bool}}
+    scoped_facts::Dict{Vector{NTuple{9,Int}},Vector{Int}}
+    series_proofs::Dict{Vector{NTuple{3,Int}},Vector{Int}}
 end
-Ledger()=Ledger(NamedTuple[],NamedTuple[],Dict(),Dict(),Dict(),NamedTuple[],NamedTuple[],Dict())
+Ledger()=Ledger(NamedTuple[],NamedTuple[],Dict(),Dict(),Dict(),NamedTuple[],NamedTuple[],Dict(),Dict(),Dict(),Dict())
 
 mutable struct Worker
     kernel::AdjacentEffects.ActionKernel

@@ -154,7 +154,16 @@ function load_run_config(path::AbstractString)
     exec = require_keys(data["execution"], ("max_public_commands", "one_inflight_per_guid",
         "post_retry", "redirect", "memory_enforcement");
         optional=("solver_memory_bytes", "learning_memory_bytes", "solver_heap_hint_bytes", "julia_opt_level", "julia_trace_compile", "measure_origin_prices", "withdraw_click_sequence", "withdraw_scoped_use", "withhold_motion_grant_sequence", "withhold_regulation_sequence", "withhold_motion_priority_sequence",
-            "frozen_evaluation", "max_ordinary_actions","compute_shutdown_grace_seconds","required_cognition_seconds"), at="execution")
+            "v22_transfer_file","v22_transfer_sha256","frozen_evaluation", "max_ordinary_actions","compute_shutdown_grace_seconds","required_cognition_seconds"), at="execution")
+    if haskey(exec,"v22_transfer_file") || haskey(exec,"v22_transfer_sha256")
+        prior_file=get(exec,"v22_transfer_file",nothing)
+        seal=get(exec,"v22_transfer_sha256",nothing)
+        nonempty_string(prior_file) && isabspath(prior_file) && nonempty_string(seal) &&
+            occursin(r"^[0-9a-f]{64}\z",seal) && !get(exec,"frozen_evaluation",false) &&
+            haskey(exec,"max_ordinary_actions") && selection=="explicit" &&
+            !env["competition_mode"] && haskey(data,"learning") && !haskey(data["learning"],"prior_evidence") ||
+            throw(ArgumentError("Expected a bounded live transfer target with a sealed source"))
+    end
     seconds(get(exec,"compute_shutdown_grace_seconds",2)) || throw(ArgumentError("Invalid compute shutdown grace"))
     haskey(exec,"required_cognition_seconds") && !seconds(exec["required_cognition_seconds"]) &&
         throw(ArgumentError("Invalid required cognition deadline"))

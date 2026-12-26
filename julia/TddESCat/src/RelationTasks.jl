@@ -1093,9 +1093,12 @@ function prepare_relation_tests(agenda,context,obs,groups,action;meters=(),condi
     isnothing(role_index) && !isnothing(competition) && (role_index = EffectRoleIndex(competition))
     previous = agenda.previous
     tests = NamedTuple[]
+    numeric_cache = isnothing(condition_view) ? nothing : get(condition_view,:numeric_cache,nothing)
+    condition_key = isnothing(condition_view) ? relation_condition_key : get(condition_view,:condition_key,relation_condition_key)
+    version = isnothing(condition_view) ? active_id : get(condition_view,:version,active_id)
     for key in ids
         producer = agenda.producers[key]
-        models = isnothing(condition_view) ? () : get(condition_view.models,relation_condition_key(producer.rule),())
+        models = isnothing(condition_view) ? () : get(condition_view.models,condition_key(producer.rule),())
         if competing_only && !any(m->!isnothing(role_boundary_condition(m.condition)),models)
             targets = [role.target for role in enclosure]
             ambiguous(effect) = effect.family == :translation &&
@@ -1122,28 +1125,33 @@ function prepare_relation_tests(agenda,context,obs,groups,action;meters=(),condi
             history = isnothing(before_ref) ? nothing : get(condition_view,:history,nothing)
             settled_commands(history,1) && last(history)==obs.action["id"] || (history=nothing)
             eval = evaluate_joint_rule(rule,frame,groups,enclosure,action;meters,relative_transfer=true,role_index,
-                history=guard_input(history,action["id"]),before_ref)
+                history=guard_input(history,action["id"]),before_ref,numeric_cache)
             assessable_binding(eval) || reject(eval.reason;result=eval) || continue
         else
             matches = NamedTuple[]
             for model in models
                 known = candidate_evaluation(model,frame,groups,enclosure,action,condition_view.history;
-                    meters,transients=condition_view.transients,role_index,relative_transfer=true,source=get(condition_view,:source,nothing),
+                    meters,numeric_cache,transients=condition_view.transients,role_index,relative_transfer=true,source=get(condition_view,:source,nothing),
                     components=get(condition_view,:components,nothing))
-                assessable_binding(known) || reject(known.reason;result=known,rule=model.rule,
-                    condition=rejected_condition(model,known,action,frame,condition_view)) || continue
+                if !assessable_binding(known)
+                    isnothing(rejections) || reject(known.reason;result=known,rule=model.rule,
+                        condition=rejected_condition(model,known,action,frame,condition_view))
+                    continue
+                end
                 # The condition may be shared with another training instance. Bind this
                 # producer's roles as well before attributing that instance's prediction.
                 bound = if model.rule === rule
                     known
                 else
                     candidate_evaluation(model,frame,groups,enclosure,action,condition_view.history;rule,
-                        meters,transients=condition_view.transients,role_index,relative_transfer=true,
+                        meters,numeric_cache,transients=condition_view.transients,role_index,relative_transfer=true,
                         source=get(condition_view,:source,nothing),components=get(condition_view,:components,nothing))
                 end
-                assessable_binding(bound) && plan_channels(bound.fragments) == plan_channels(known.fragments) ||
-                    reject(assessable_binding(bound) ? "channel_mismatch" : bound.reason;result=bound,
-                        condition=(;version=active_id(model),reads=condition_view.reads(model))) || continue
+                if !assessable_binding(bound) || plan_channels(bound.fragments) != plan_channels(known.fragments)
+                    isnothing(rejections) || reject(assessable_binding(bound) ? "channel_mismatch" : bound.reason;result=bound,
+                        condition=(;version=version(model),reads=condition_view.reads(model)))
+                    continue
+                end
                 push!(matches,(;model,bound))
             end
             isempty(matches) && continue
@@ -1152,7 +1160,7 @@ function prepare_relation_tests(agenda,context,obs,groups,action;meters=(),condi
                 reject("competing_channels") || continue
             for match in matches
                 model = match.model
-                push!(conditions,(;version=active_id(model),reads=condition_view.reads(model)))
+                push!(conditions,(;version=version(model),reads=condition_view.reads(model)))
                 if scope == :unverified && !isempty(model.condition.excluded)
                     scope = verified_instance(agenda,producer,context,point,previous,obs.levels_completed;
                         condition=model.condition)
@@ -1391,6 +1399,7 @@ function ordered_preparation_followup!(offers,agenda,obs,decision,plan,context,b
 end
 
 function relation_experiments(agenda,obs,decision,interventions,context;meters=(),uncertainty=Dict{Int,Float64}(),
+                             empty_followups=nothing,
                              circuit_ref=nothing,history_model=nothing,frontier=nothing,circuit_comparison=nothing,information_order=nothing,
                              role_control_index=nothing,click_sites=nothing,joint_roles=false,phase_responses=true,
                              phase_reader=nothing,role_interpretation_index=nothing,before_ref=nothing,
@@ -1561,29 +1570,18 @@ function relation_experiments(agenda,obs,decision,interventions,context;meters=(
         priority(row) = (row.action["id"] == 6,
             !isnothing(intervention) && row.action != intervention.action,
             length(get(agenda.visits,(context,action_key(row.action)),Int[])))
-        baseline = argmin(row->(priority(row),row.rank),rows)
         scored=!isnothing(circuit_ref) && (isnothing(information_order) || comparable_information(rows,uncertainty))
-        information(row) = scored ? experimental_response_score(uncertainty,row.action,decision.groups) : 0.0
-        circuit = !scored ? baseline : argmin(row->(priority(row),-information(row),row.rank),rows)
-        preferred = isnothing(history_model) ? circuit :
-            argmin(row->(priority(row),!unseen(row),-information(row),row.rank),rows)
-        if !isnothing(information_order)
-            order=relation_order_record(rows,priority,unseen,uncertainty,relation_ref(prior),prior.unchanged,
-                !isnothing(history_model),scored)
-            (order.baseline,order.circuit,order.preferred)==(baseline.action,circuit.action,preferred.action) ||
-                error("Detached information order")
-            information_order[]=order
-        end
+        order=relation_order_record(rows,priority,unseen,uncertainty,relation_ref(prior),prior.unchanged,
+            !isnothing(history_model),scored;score=r->experimental_response_score(uncertainty,r.action,decision.groups))
+        isnothing(information_order) || (information_order[]=order)
         if scored && !isnothing(circuit_comparison)
-            circuit_comparison[]=(;baseline=baseline.action,circuit=circuit.action,preferred=preferred.action,
-                history_active=!isnothing(history_model),rows=[(;row.action,row.rank,priority=priority(row),
-                    unseen=unseen(row),information=information(row)) for row in rows])
+            circuit_comparison[]=(;order.baseline,order.circuit,order.preferred,order.history_active,order.rows)
         end
         prefix_reads = isnothing(history_model) ? String[] : unique!([
             [s.event for s in recorded_history_prefix(agenda,context).steps];get(history_model,:reads,String[])])
-        for row in sort(rows;by=r->r.action!=preferred.action,alg=Base.Sort.MergeSort)
+        for row in sort(rows;by=r->r.action!=order.preferred,alg=Base.Sort.MergeSort)
             history = if unseen(row)
-                (;scope=history_model.scope,state=history_model.state,answer="unknown",changed_action=row.action != circuit.action)
+                (;scope=history_model.scope,state=history_model.state,answer="unknown",changed_action=row.action != order.circuit)
             end
             prior.unchanged || !isnothing(history) || continue
             tests = prepare_relation_tests(agenda,context,obs,decision.groups,row.action;meters,condition_view)
@@ -1591,20 +1589,26 @@ function relation_experiments(agenda,obs,decision,interventions,context;meters=(
             if prior.unchanged
                 push!(offers,(;action=row.action,intent=:test_delayed_effect,tests,reads,
                     obligation=(prefix=relation_ref(prior),prefix_before=prior.effects.before_id,
-                        action=prior.effects.action,history=nothing,baseline=baseline.action)))
+                        action=prior.effects.action,history=nothing,baseline=order.baseline)))
             end
             if !isnothing(history)
                 # The model content address identifies a derived prediction. The
                 # event ledger retains the public steps actually read to bind it.
                 push!(offers,(;action=row.action,intent=:test_history_response,tests,reads=union(reads,prefix_reads),
-                    obligation=(prefix=relation_ref(prior),action=prior.effects.action,history,baseline=baseline.action)))
+                    obligation=(prefix=relation_ref(prior),action=prior.effects.action,history,baseline=order.baseline)))
             end
         end
     end
     for choice in supplied
         action = choice.action
         tests = get(choice,:tests,nothing)
-        isnothing(tests) && (tests = prepare_relation_tests(agenda,context,obs,decision.groups,action;meters,condition_view))
+        if isnothing(tests)
+            # Only the negative result can be carried from this round's object
+            # pass. A changed context still has its own independent question.
+            absent=!isnothing(empty_followups) && action_key(action) in empty_followups
+            tests=absent ? NamedTuple[] :
+                prepare_relation_tests(agenda,context,obs,decision.groups,action;meters,condition_view)
+        end
         if hasproperty(choice,:changed_context)
             push!(offers,(;action,intent=:distinguish_changed_context,tests,reads=choice.changed_context.reads,
                 obligation=choice.changed_context))
@@ -1724,7 +1728,7 @@ changed_context_probe(args...) = first_offer(changed_context_probes(args...))
 
 """Offer an experiment for a concrete effect whose current scope still needs a comparison."""
 function object_effect_followups(agenda::RelationAgenda,obs,context,candidates;
-                                groups=nothing,meters=(),condition_view=nothing)
+                                groups=nothing,meters=(),condition_view=nothing,empty_followups=nothing)
     offers = NamedTuple[]
     options = NamedTuple[]
     level = obs.levels_completed
@@ -1760,7 +1764,10 @@ function object_effect_followups(agenda::RelationAgenda,obs,context,candidates;
         observed_failure(agenda,context,action_key(action),agenda.previous) && continue
         tests = prepare_relation_tests(agenda,context,obs,groups,action;
             meters,condition_view,enclosure,role_index)
-        isempty(tests) && continue
+        if isempty(tests)
+            isnothing(empty_followups) || push!(empty_followups,action_key(action))
+            continue
+        end
         pending = [test.key for test in tests if
             effect_experiment_scope(level,action_key(action),history,test) ∉ agenda.checked_effects]
         isempty(pending) && continue

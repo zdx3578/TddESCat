@@ -70,7 +70,8 @@ def held_targets(ticket, prior):
     for b in ticket["generation"]["programs"]["bindings"]:
         if b["status"] == "issued":
             sites.update(tuple(p[1:3]) for p in b.get("held", ()))
-    return [(x, y, int(prior[y, x])) for x, y in sorted(sites)]
+    # Plans are compared again after the sealed schedule is read as JSON.
+    return [[x, y, int(prior[y, x])] for x, y in sorted(sites)]
 
 
 def make_pairs(decision, prior, position, prefix):
@@ -92,7 +93,10 @@ def make_pairs(decision, prior, position, prefix):
                 options.update(variants)
             offer = decision["operational_domain"]["offers"][c["slot"]-1]
             p = decision["operational_domain"]["programs"][offer["program"]-1]
-            family = digest([c["kind"], p["axes"], p["pattern"], offer["group"]])
+            identity = [c["kind"], p["axes"], p["pattern"], offer["group"]]
+            if "generated" in p["axes"]:
+                identity.append(p["reader"]["policies"][0]["code"])
+            family = digest(identity)
             basis = offer["basis"]
         else:
             require(c["kind"] == "adjacent" and ticket["adopted"], "unpaid branch")
@@ -157,7 +161,8 @@ def window_edges(prior, current):
 
 
 class Receipts:
-    def __init__(self, projections=None, *, native=False):
+    def __init__(self, projections=None, *, native=False, authority=None):
+        self.authority = authority
         self.native = native
         self.projections = projections
         self.by_action = {a: Counter() for a in range(1, 8)}
@@ -173,6 +178,8 @@ class Receipts:
         self.segment = 0
 
     def __call__(self, event, decision, check, prior, data):
+        if self.authority is not None:
+            self.authority.check(event, decision, prior)
         cmd = binding(event["action"])
         event_id = event["event_id"]
         if self.prefix is None:
@@ -253,6 +260,8 @@ class Receipts:
                        basis=offered["basis"], question=c["question"], goals=targets, experiment=c["experiment"],
                        positive=c["positive"], negative=c["negative"], opponent=c["opponent"],
                        primary=c["supplier"] == primary, changed=changed, hit=hit, next_consumption=None)
+            if "generated" in p["axes"]:
+                use["reader_code"] = p["reader"]["policies"][0]["code"]
             support = report["events"]
             require(event_id not in support, "post-action evidence entered the learned scope")
             key = digest([p["version"], support])
@@ -315,11 +324,16 @@ class Receipts:
 
 def inspect(public, directory, *, partial=False, require_projections=False, require_native=False):
     directory.mkdir(parents=True, exist_ok=False)
-    ledger = Receipts(ProjectionLedger(public, require_projections), native=require_native)
+    from scripts.v22_authority import AuthorityAudit
+    authority = AuthorityAudit(public) if require_native else None
+    ledger = Receipts(ProjectionLedger(public, require_projections), native=require_native, authority=authority)
     result = audit(public, partial=partial, on_receipt=ledger)
     require(result["version"] >= 56, "not a V22 ledger")
     timed = timing(public, [r["command"] for r in ledger.rows], partial=partial)
     summary = ledger.finish(result, timed)
+    if authority is not None:
+        summary["authority"] = authority.summary()
+        require(authority.ordinary == summary["actions"], "unowned native action")
     history = history_report(ledger.uses)
     summary.update(partial=partial, object_chains=history["complete"], reissued=history["reissued"],
                    refusals=sum(len(row["refused"]) for row in ledger.rows))

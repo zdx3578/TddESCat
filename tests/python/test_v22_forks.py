@@ -6,6 +6,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
+from scripts.v22_receipts import held_targets, image
 from scripts.v22_forks import (RESET, effect, fixtures, intervals, outcomes, read_arm, statistics)
 
 
@@ -62,6 +63,20 @@ class Forks(unittest.TestCase):
             with self.assertRaises(ValueError):
                 verify(packet+packet[-2:])
 
+    def test_planned_holds_survive_seal_and_readback(self):
+        ticket = dict(forecast=dict(quotient=dict(held=[[1, 1]])), generation=dict(programs=dict(bindings=[
+            dict(status="issued", held=[[0, 1, 1]]), dict(status="unpaid", held=[[0, 0, 0]])])))
+        plan = dict(goal(), holds=held_targets(ticket, image(data()["frame"][-1])))
+        self.assertEqual(plan["holds"], [[1, 1, 8]])
+        self.assertEqual(plan, json.loads(json.dumps(plan)))
+        planned = [dict(command="c1", event="reset", response=data()),
+                   dict(step=1, action=(1, -1, -1), command="c2", decision="d", prefix="p")]
+        restored = json.loads(json.dumps(list(fixtures("example", planned, [plan]))))
+        self.assertEqual(restored[0]["tasks"], [plan])
+        restored[0]["tasks"][0]["holds"][0][-1] += 1
+        with self.assertRaisesRegex(ValueError, "unlicensed hold"):
+            list(fixtures("example", planned, restored[0]["tasks"]))
+
     def test_prior_identity_and_holds(self):
         event = dict(step=1, action=(1,-1,-1), command="c2", decision="d", prefix="p")
         prior = dict(command="c1", event="reset", response=data())
@@ -103,3 +118,4 @@ class Forks(unittest.TestCase):
         overall = statistics(reports, dict(bootstrap_seed=19, bootstrap_replicates=500))
         self.assertEqual((overall["evaluations"], overall["unique"]), (7,6))
         self.assertEqual(overall["changed"], x)
+        self.assertEqual(sum(g["comparable"] for g in overall["by_game"].values()), 5)

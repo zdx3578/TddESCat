@@ -490,3 +490,142 @@ ACTiedProbes := function(rows,visits,allow)
     fi;
     return [0];
 end;
+
+ReadPackage("ActionCognition","gap/Transactions.gi");
+
+# A common prefix (click, intervention, visit count) is paid once. Remove
+# known-history rows only in the history arms. Equal keys retain the first
+# occurrence, even when two sources have the same complete command.
+ACInformationOrders := function(rows)
+    local restricted,field,best,history,winners;
+    if IsEmpty(rows) or ForAny(rows,r->Length(r)<>6 or
+        ForAny(r{[1,2,4]},b->not b in [0,1]) or r[3]<0 or r[5]<1 or r[6]<1)
+    then Error("unbound indirect priority"); fi;
+    restricted:=[1..Length(rows)];
+    for field in [1..3] do
+        best:=Minimum(List(restricted,i->rows[i][field]));
+        restricted:=Filtered(restricted,i->rows[i][field]=best);
+    od;
+    history:=Filtered(restricted,i->rows[i][4]=0);
+    winners:=function(eligible)
+        return [Minimum(List(eligible,i->[rows[i][6],i]))[2],
+                Minimum(List(eligible,i->[rows[i][5],rows[i][6],i]))[3]];
+    end;
+    best:=winners(restricted);
+    if IsEmpty(history) or Length(history)=Length(restricted) then return Concatenation(best,best); fi;
+    return Concatenation(best,winners(history));
+end;
+
+# Earlier ambiguous observations constrain the common image but cannot
+# confirm a refined readout. Only the first two independent origins can pay.
+ACRoleReview := function(rows,labels)
+    local i,r,p,answers,common,seen,start,parents,allowed,groups,witnesses,status;
+    p:=0; answers:=[];
+    for r in rows do
+        if not r[1] in [0,1] or not r[2] in [0,1] or Minimum(r[3],r[4])<0
+            or p+r[4]>Length(labels) then Error("invalid role evidence"); fi;
+        Add(answers,labels{[p+1..p+r[4]]});
+        p:=p+r[4];
+        if Length(Set(Last(answers)))<>r[4] then Error("repeated role origin"); fi;
+    od;
+    if p<>Length(labels) or ForAny(labels,x->x<1) then Error("detached role origin"); fi;
+    common:=Intersection(answers);
+    if IsEmpty(common) then
+        if IsEmpty(labels) then return [1,0,0,0]; fi;
+        return Concatenation([2,0,0,0],Set(labels));
+    fi;
+    seen:=Filtered(answers[1],x->x in common);
+    start:=PositionProperty(rows,r->r[1]=1);
+    if start=fail then start:=1; fi;
+    parents:=Set([1..start-1],i->rows[i][3]);
+    allowed:=Filtered([start..Length(rows)],i->not rows[i][3] in parents);
+    groups:=[]; witnesses:=[0,0]; status:=3;
+    if Length(common)=1 and not IsEmpty(allowed) and ForAll(allowed,i->rows[i][2]=1) then
+        status:=4;
+        for i in allowed do
+            if rows[i][3]<>0 and not rows[i][3] in groups then
+                Add(groups,rows[i][3]); witnesses[Length(groups)]:=i;
+                if Length(groups)=2 then break; fi;
+            fi;
+        od;
+    fi;
+    return Concatenation([status,ACDecisionBit(Length(groups)=2)],witnesses,seen);
+end;
+
+# Pay for one new pixel that minimizes the largest remaining fibre. If
+# every test predicts motion for all origins, retain a stationary case.
+ACRoleReadout := function(sites,n)
+    local stationary,total,winner;
+    if n<1 or IsEmpty(sites) or ForAny(sites,r->r[3]<1 or r[3]>n or Minimum(r[1],r[2])<0)
+        then Error("invalid role readout"); fi;
+    stationary:=ACDecisionBit(ForAll(sites,r->r[3]=n));
+    total:=n+stationary;
+    winner:=Minimum(List([1..Length(sites)],i->[Maximum(sites[i][3],total-sites[i][3]),sites[i]{[1,2]},i]));
+    return [winner[3],stationary,winner[1]];
+end;
+
+# Selected protocols, passive tests, predictive confidence and pending
+# actions have independent obligations even on the same receipt.
+ACHistoryFeedback := function(kind,rows)
+    local reply,row,applied,matched,code;
+    reply:=[];
+    for row in rows do
+        if ForAny(row{[1..4]},b->not b in [0,1]) or
+            not row[5] in [0..1+ACDecisionBit(kind=1)] then Error("invalid history facts"); fi;
+        if kind=1 then
+            applied:=row[1]=1 and row[2]=1 and row[3]=1;
+            if row[5]=2 then code:=1;
+            elif not applied then code:=2+ACDecisionBit(row[2]=1);
+            elif row[4]=1 then code:=4;
+            elif row[5]=1 then code:=1;
+            else code:=5; fi;
+            Append(reply,[code,ACDecisionBit(applied)]);
+        elif kind=2 then
+            matched:=row[3]=1 and row[4]=1;
+            if row[1]=0 or row[2]=0 then code:=1;
+            elif row[5]=0 then code:=2;
+            elif matched then code:=3;
+            else code:=4; fi;
+            Append(reply,[code,ACDecisionBit(matched and code<>1)]);
+        elif kind=3 then
+            if row[1]=0 then code:=1;
+            elif row[2]=1 then code:=2;
+            else code:=3; fi;
+            Add(reply,code);
+            if row[3]=0 then code:=1;
+            elif row[4]=0 then code:=2;
+            elif row[5]=1 then code:=3;
+            else code:=4; fi;
+            Add(reply,code);
+        elif kind=4 then
+            if row[3]=1 then Add(reply,2);
+            elif row[2]=1 or row[1]=0 then Add(reply,0);
+            else Add(reply,1); fi;
+        else Error("unknown history review"); fi;
+    od;
+    return reply;
+end;
+
+# The widest current test predicts the next repeated computation. Ties
+# retain observation order. Multiple incompatible values on a common
+# (command, cell) invalidate *all* writers of that cell, even early ones.
+ACProjectionReview := function(widths,n,rows)
+    local conflicts,group,values,r;
+    if Minimum(widths)<1 then Error("empty projection"); fi;
+    conflicts:=BlistList([1..n],[]);
+    group:=0; values:=[];
+    for r in rows do
+        if r[1]<1 or r[1]>Length(rows) or not r[2] in [1..n] or not r[3] in [0..255] then
+            Error("unbound projection output");
+        fi;
+        if r[1]<>group then
+            if r[1]<>group+1 then Error("out of order projection"); fi;
+            group:=r[1]; Add(values,r[3]);
+        elif values[group]<>r[3] then values[group]:=fail;
+        fi;
+    od;
+    for r in rows do
+        if values[r[1]]=fail then conflicts[r[2]]:=true; fi;
+    od;
+    return Concatenation([Position(widths,Maximum(widths))],ListBlist([1..n],conflicts));
+end;

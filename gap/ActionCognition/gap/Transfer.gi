@@ -157,3 +157,137 @@ ACTransferRoles := function(rows)
     od;
     return output;
 end;
+
+# The bridge indexes the public prefix by the measured command and the
+# ordered, colour-labelled member correspondence. Row 1 is the question
+# (unknown answer = 0); all subsequent rows are earlier receipts of that
+# same correspondence. An obstruction affects only its own purpose.
+ACTransferAdmission := function(rows,p)
+    local query,key,answered,eligible,chosen,flags,used,denied,side,s,v,i,r,mask,result;
+    query:=rows[1];
+    key:=query{[1..4]};
+    if not (query[5]=0 and key[1] in [0,1] and key[2] in [0,1] and
+            key[3] in [-1..3] and key[4] in [0..15] and
+            ForAll(rows,r->Minimum(r{[6,7]})>=0 and Maximum(r{[6,7]})<64)) then
+        Error("invalid transfer assignment");
+    fi;
+    flags:=[p[1],p[3]]; answered:=[p[2],p[4]];
+    denied:=[[],[]]; used:=0;
+    for side in [1,2] do
+        s:=flags[side]; v:=answered[side];
+        if not (s in [1..8] and ((s<>1 and v=0) or
+                (s=1 and v in [1..4] and ACTransferSignature(Concatenation(key,[v]))))) then
+            Error("invalid prior outcome");
+        fi;
+    od;
+    for i in [2..Length(rows)] do
+        r:=rows[i];
+        if not ACTransferSignature(r) or r[5]=0 then Error("invalid witnessed outcome"); fi;
+        if r{[1..4]}<>key then continue; fi;
+        if r{[6,7]}=query{[6,7]} then used:=1; fi;
+        for side in [1,2] do
+            if flags[side]=1 and answered[side]<>r[5] then Add(denied[side],i-1); fi;
+        od;
+    od;
+    eligible:=[];
+    for side in [1,2] do
+        if not IsEmpty(denied[side]) then flags[side]:=9; fi;
+        if flags[side]=1 then Add(eligible,side); fi;
+    od;
+    mask:=Sum(eligible,i->2^(i-1));
+    if mask=0 then chosen:=0;
+    elif mask=3 and answered[1]<>answered[2] then chosen:=-1;
+    else chosen:=eligible[1]; fi;
+    result:=[flags[1],flags[2],mask,chosen,used,Length(denied[1]),Length(denied[2])];
+    return Concatenation(result,denied[1],denied[2]);
+end;
+
+# First ask which commands may be expanded. When eligible, the second
+# pass consumes only locally witnessed questions, in the original order.
+ACTransferExplore := function(rows,p)
+    local keys,candidates,i,slot;
+    keys:=List(rows,First);
+    if not (p[1] in [0,1] and p[2] in [0,1] and p[3]>=0 and p[4] in [0,1] and
+            IsSortedList(keys) and Last(keys)<=Length(keys) and Set(keys)=[1..Last(keys)] and
+            ForAll(rows,r->r[3] in [-1..2] and r[4] in [0,1])) then
+        Error("invalid transfer exploration domain");
+    fi;
+    if p[4]=0 and (not IsSet(keys) or ForAny(rows,r->r[3]<>0 or r[4]<>0)) then
+        Error("premature transfer expansion");
+    fi;
+    if p[1]<>0 or p[2]<>0 or p[3]<>0 or Last(keys)<2 or ForAny(rows,r->r[2]<>0) then
+        return [];
+    fi;
+    if p[4]=0 then return keys; fi;
+    candidates:=Filtered([1..Length(rows)],i->rows[i][3]>0 and rows[i][4]=0);
+    if IsEmpty(candidates) then return []; fi;
+    slot:=keys[First(candidates)];
+    return Concatenation([slot],candidates);
+end;
+
+# Reject a competing write as a whole. Only proposals that have survived
+# local validity and holds participate in the global overlap test.
+ACTransferResolve := function(rows,p)
+    local groups,status,locations,emitted,answers,slot,i,g,r,k,extra,
+          available,site,conflict;
+    if not ForAll(p,x->x in [0,1]) then Error("invalid prior safeguards"); fi;
+    groups:=[]; status:=[];
+    for i in [1..Length(rows)] do
+        r:=rows[i]; slot:=r[1];
+        if slot=Length(groups)+1 then Add(groups,[]); fi;
+        if slot<>Length(groups) or slot<1 or not r[2] in [-1..1] then
+            Error("noncontiguous prior groups");
+        fi;
+        if r[2]<>1 then
+            if not ForAll(r{[3..11]},IsZero) then Error("unadmitted write"); fi;
+        elif not (Minimum(r{[3,4]})>=0 and Maximum(r{[3,4]})<64 and r[5]<>r[6] and
+                Minimum(r{[5,6]})>=0 and Maximum(r{[5,6,7,8]})<256 and
+                (r{[7,8]}=[-1,-1] or Minimum(r{[7,8]})>=0 and r[7]<>r[8]) and
+                ForAll(r{[9..11]},x->x in [0,1])) then Error("invalid prior write"); fi;
+        Add(groups[slot],i);
+    od;
+    site:=r->r{[3,4]};
+    available:=r->r{[5,6]}=r{[7,8]};
+    conflict:=r->not available(r) and (r[10]=1 or r[7]>=0 or p[2]=1);
+    locations:=NewDictionary([1,1],true);
+    for slot in [1..Length(groups)] do
+        g:=rows{groups[slot]};
+        if Length(Set(List(g,r->r[2])))<>1 or (g[1][2]<>1 and Length(g)<>1)
+            or Length(Set(List(g,site)))<>Length(g) then Error("mixed prior group"); fi;
+        if g[1][2]=-1 then k:=1;
+        elif g[1][2]=0 then k:=2;
+        elif p[1]=1 then k:=3;
+        elif ForAny(g,r->r[9]=1) then k:=4;
+        elif ForAny(g,conflict) then k:=5;
+        elif ForAny(g,r->r[11]=1) then k:=6;
+        else
+            k:=7;
+            for r in g do
+                answers:=LookupDictionary(locations,site(r));
+                if answers=fail then
+                    answers:=[];
+                    AddDictionary(locations,site(r),answers);
+                fi;
+                AddSet(answers,r{[5,6]});
+            od;
+        fi;
+        Add(status,k);
+    od;
+    emitted:=NewDictionary([1,1],true);
+    extra:=[];
+    for slot in [1..Length(groups)] do
+        if status[slot]<>7 then continue; fi;
+        g:=groups[slot];
+        if ForAny(g,i->Length(LookupDictionary(locations,site(rows[i])))>1) then
+            status[slot]:=8;
+            continue;
+        fi;
+        for i in g do
+            r:=rows[i];
+            if available(r) or LookupDictionary(emitted,site(r))<>fail then continue; fi;
+            AddDictionary(emitted,site(r),true);
+            Add(extra,i);
+        od;
+    od;
+    return Concatenation(status,extra);
+end;

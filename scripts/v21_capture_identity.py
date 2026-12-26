@@ -45,16 +45,21 @@ def file_digest(path):
 def verifier_identity():
     return dict(commit=subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip(),
                 dirty=bool(subprocess.check_output(["git", "status", "--porcelain"], cwd=ROOT)),
-                benchmarks={p.name: file_digest(p) for p in sorted((ROOT/"tests/bench").glob("v22_*"))
+                benchmarks={p.name: file_digest(p) for p in sorted([*(ROOT/"tests/bench").glob("v22_*"),
+                    ROOT/"tests/bench/v21_probe_projection.py"])
                             if p.is_file() and p.suffix in (".py", ".jl")},
                 scripts={f: file_digest(ROOT / "scripts" / f) for f in (
                     "v21_capture_identity.py", "v21_public25.py", "v21_collect.py", "v21_native_report.py",
                     "v14_public_validation.py", "v14_public_windows.py", "v21_action_category.py",
                     "v21_projection.py", "v21_process_audit.py", "v14_public_prefix.py",
-                    "v22_operational.py", "v22_commitment.py", "v22_acceptance.py", "v22_regression.py",
+                    "v22_operational.py", "v22_reader_check.py", "v22_commitment.py", "v22_acceptance.py", "v22_regression.py",
                     "v22_receipts.py", "v22_timing.py", "v22_forks.py", "v22_projection.py", "v22_object_history.py",
                     "v22_fresh_readers.py", "v22_sdk_branches.py", "v22_cap_extensions.py", "v22_reader_receipts.py",
-                    "v22_scope_trials.py", "v22_agenda.py")})
+                    "v21_question_readings.py", "v14_public_diagnosis_audit.py", "v18_scalar_work.py",
+                    "v22_scope_trials.py", "v22_agenda.py", "v22_authority.py", "v22_ranking.py",
+                    "v22_methods.py", "v22_method_trials.py", "v22_publish_gain.py", "v22_transfer_seal.py",
+                    "v22_transfer.py", "v22_transfer_seal.jl", "v22_notebook.py", "v22_notebook_bootstrap.py",
+                    "v22_capabilities.py", "v22_transfer_target.py", "v21_transport_audit.py", "v21_viewport_audit.py")})
 
 
 def action_category_identity(path=None, *, probe=False):
@@ -85,7 +90,7 @@ def action_category_identity(path=None, *, probe=False):
     program = package / "bin/serve.g"
     expected = [versions[k] for k in names]
     paths = sorted(path for path in package.rglob("*") if path.is_file()
-                   and path.suffix in (".g", ".gd", ".gi") and path.relative_to(package).parts[0] != "tst")
+                   and path.suffix in (".g", ".gd", ".gi", ".proof") and path.relative_to(package).parts[0] != "tst")
     if program not in paths:
         raise ValueError("Missing ActionCognition package")
     contents = "".join(f"{path.relative_to(package)}={file_digest(path)}\n" for path in paths)

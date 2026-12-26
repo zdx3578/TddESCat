@@ -1,0 +1,464 @@
+# One state per native session. Values identifying events, payloads and
+# qualifications are lossless positive integers on the wire; 0 is absent.
+# No command can become eligible due to a lost acknowledgement or restart.
+BindGlobal("ACTransactionWidths",[11,14,7,8,11,10,7,4,5,3,2,9,13,9,3,9]);
+
+ACCommandShape := function(cmd)
+    if cmd[1]=6 then return Minimum(cmd{[2,3]})>=0 and Maximum(cmd{[2,3]})<64; fi;
+    return cmd[1] in [0..7] and cmd{[2,3]}=[-1,-1];
+end;
+
+# kind, subject, frozen version, current version, counts, excluded reads.
+# The first three fields identify a right; the others are witnesses for its
+# continued use or removal. A stale right cannot return with a new witness.
+ACRightChange := function(rows)
+    local i,r,firstBad;
+    if rows=[[0,0,0,0,0,0,0]] then return 0; fi;
+    firstBad:=0;
+    for i in [1..Length(rows)] do
+        r:=rows[i];
+        if not r[1] in [1..4] or (r[1]=4 and r[2]<>1) or Minimum(r{[2,3]})<=0 or Minimum(r{[4..7]})<0 or
+           (r[1]<>3 and r{[5..7]}<>[0,0,0]) or (r[1]<>2 and r[4]=0) then
+            return fail;
+        fi;
+        if firstBad=0 and (r[3]<>r[4] or r[5]<>r[6] or r[7]>0) then firstBad:=i; fi;
+    od;
+    return firstBad;
+end;
+
+# Row: slot, previous event and response, decision and prediction,
+# (action,x,y), completion, observed event and response.
+# Special actions -1 and 8 mark a local rejection and the opened card.
+ACConsumeCommand := function(t,r)
+    local a;
+    if r[1]<>t.slot or r[2]<>t.before or r[3]<>t.reply or t.phase=5 then return false; fi;
+    a:=r[6];
+    if r[9]=0 then
+        t.phase:=5;
+        return true;
+    elif r[9]=2 then
+        if t.slot=1 or r{[4..8]}<>[0,0,-1,-1,-1] or r{[10,11]}<>[0,0] then return false; fi;
+    elif r[9]<>1 then return false;
+    elif a=8 then
+        if t.slot<>1 or r{[4..8]}<>[0,0,8,-1,-1] or r{[10,11]}<>[0,0] then return false; fi;
+    else
+        if t.slot=1 or not ACCommandShape(r{[6..8]}) or
+           (a=0 and r{[4,5]}<>[0,0]) or (a>0 and Minimum(r{[2..5]})<=0) or
+           Minimum(r{[10,11]})<=0 or r[10] in t.events then return false; fi;
+        t.before:=r[10]; t.reply:=r[11]; AddSet(t.events,t.before);
+        t.sent:=t.sent+1;
+        if a>0 then t.ordinary:=t.ordinary+1; fi;
+    fi;
+    t.slot:=t.slot+1;
+    t.phase:=1; t.withdrawn:=[]; t.lost:=[]; t.screened:=[];
+    return true;
+end;
+
+# One row per active source in original order, followed by the optional
+# adjacent promotion. The caller supplies witnesses, never a replacement.
+# Columns: kind, source, claimed sites, missing sites, tombstone, base, used.
+ACRemainingSuppliers := function(rows)
+    local i,r,answer,removed;
+    answer:=[7,0];
+    removed:=0;
+    if Length(Set(List(rows,r->r[2])))<>Length(rows) then return [0,0,15]; fi;
+    for i in [1..Length(rows)] do
+        r:=rows[i];
+        if not r[1] in [1,2] or r[2]<=0 or r[3]>4096 or r[3]<r[4] or r[4]<0 or
+           r[5]<>0 or not r[6] in [0,1] or not r[7] in [0,1] or
+           r{[6,7]}<>rows[1]{[6,7]} then return [0,i,16]; fi;
+        if r[1]=2 then
+            if i<>Length(rows) or r[3]=0 or r{[6,7]}<>[1,0] then return [0,i,17]; fi;
+            if r[4]>0 then answer[2]:=1; fi;
+        elif r[4]=0 then
+            Add(answer,i);
+        fi;
+        if r[4]>0 then removed:=removed+1; fi;
+    od;
+    if removed=0 then return [0,0,18]; fi;
+    return answer;
+end;
+
+# Negative ordinals introduce a group (supplier, primary, changed).
+# Positive ordinals carry (site, predicted colour, observed colour).
+# The last frame is common to all claims. A boundary is unknown in all
+# groups. An unaffected member cannot compensate for a missed member.
+ACObservedGroups := function(rows)
+    local g,r,seen,sites,colour,known,primary,changed,selected,answer,hit,headers;
+    g:=0; known:=fail; selected:=false; primary:=rows[1][3]; changed:=rows[1][4];
+    if primary<0 or not changed in [0,1] or (primary=0 and changed=1) then return [0,0,19]; fi;
+    answer:=[8]; sites:=[]; seen:=[]; headers:=[];
+    for r in rows do
+        if r[1]<0 then
+            if r[1]<>-g-1 or r[2]<=0 or r[3]<>primary or r[4]<>changed or
+               (g>0 and IsEmpty(seen)) then return [0,g,20]; fi;
+            Add(headers,r[2]);
+            g:=g+1; seen:=[];
+            hit:=ACDecisionBit(r[2]=primary);
+            if hit=1 then selected:=true; fi;
+            Append(answer,[1,hit,hit*changed]);
+        else
+            if g=0 or r[1]<>g or r[2]<0 or r[2]>=4096 or r[3]<0 or r[3]>255 or
+               r[4]<-1 or r[4]>255 or IsBound(seen[r[2]+1]) then return [0,g,21]; fi;
+            if known=fail then known:=r[4]>=0;
+            elif known<>(r[4]>=0) then return [0,g,22]; fi;
+            colour:=r{[3,4]};
+            if IsBound(sites[r[2]+1]) and sites[r[2]+1]<>colour then return [0,g,23]; fi;
+            sites[r[2]+1]:=colour;
+            seen[r[2]+1]:=true;
+            if not known then answer[3*g-1]:=-1;
+            elif r[3]<>r[4] then answer[3*g-1]:=0; fi;
+        fi;
+    od;
+    if IsEmpty(seen) or Length(Set(headers))<>g or (primary>0 and not selected) then return [0,g,24]; fi;
+    return answer;
+end;
+
+# An arbitration can lose more than one scoped grant before any ticket
+# exists. Preserve that loss separately from already sealed withdrawals.
+ACScreenGrants := function(t,rows)
+    local i,r,result,rights;
+    if t.phase<>1 then return [0,t.slot,25]; fi;
+    rights:=[]; result:=[9,t.slot];
+    for i in [1..Length(rows)] do
+        r:=rows[i];
+        if r[1]<>t.slot or r[2]<>t.before or r[3]<=0 or r[4]<=0 or r[5]<0 or
+           [2,r[3],r[4]] in t.lost or [2,r[3],r[4]] in t.screened then
+            return [0,t.slot,26];
+        fi;
+        Add(rights,[2,r[3],r[4]]);
+        if r[4]<>r[5] then Add(result,i); fi;
+    od;
+    if Length(Set(rights))<>Length(rights) then return [0,t.slot,27]; fi;
+    for i in result{[3..Length(result)]} do Add(t.screened,rights[i]); od;
+    return result;
+end;
+
+# A consumer needs all its direct dependencies and one complete alternative
+# (if present). A row is (dense consumer, path or 0, provider). Provider 0
+# is an outside root, -1 is withdrawn. Every other provider is in the slice.
+# Start only from outside support. A cycle cannot be its own witness.
+ACGroundedConsumers := function(rows)
+    local needed,alternatives,waiting,closed,queue,ready,r,i,j,k;
+    needed:=[]; alternatives:=[]; waiting:=[];
+    for r in rows do
+        i:=r[1]; j:=r[2]; k:=r[3];
+        if i=Length(needed)+1 then
+            Add(needed,0); Add(alternatives,[]);
+        fi;
+        if i<1 or i<>Length(needed) or j<Length(alternatives[i]) or
+           j>Length(alternatives[i])+1 or k< -1 or k>Length(rows) then return [0,i,29]; fi;
+        if j>Length(alternatives[i]) then Add(alternatives[i],0); fi;
+        if k<>0 then
+            if j=0 then needed[i]:=needed[i]+1;
+            else alternatives[i][j]:=alternatives[i][j]+1; fi;
+        fi;
+        if k>0 then
+            if not IsBound(waiting[k]) then waiting[k]:=[]; fi;
+            Add(waiting[k],[i,j]);
+        fi;
+    od;
+    if Length(waiting)>Length(needed) then return [0,0,30]; fi;
+    ready:=[]; queue:=[]; closed:=[];
+    for i in [1..Length(needed)] do
+        closed[i]:=IsEmpty(alternatives[i]) or 0 in alternatives[i];
+        if not closed[i] then needed[i]:=needed[i]+1; fi;
+        if needed[i]=0 then Add(queue,i); fi;
+    od;
+    while not IsEmpty(queue) do
+        k:=Remove(queue); Add(ready,k);
+        if not IsBound(waiting[k]) then continue; fi;
+        for r in waiting[k] do
+            i:=r[1]; j:=r[2];
+            if j>0 then
+                if closed[i] then continue; fi;
+                alternatives[i][j]:=alternatives[i][j]-1;
+                if alternatives[i][j]>0 then continue; fi;
+                closed[i]:=true;
+            fi;
+            needed[i]:=needed[i]-1;
+            if needed[i]=0 then Add(queue,i); fi;
+        od;
+    od;
+    return Concatenation([10],Set(ready));
+end;
+
+# Read one mandatory group (0) or one alternative. This is a pure fold:
+# -1 refuted, 0 unknown, 1 supported. A 2 in the result asks for the next
+# path only if it can still change the verdict. The common requirement
+# bounds the strongest possible answer, even for a perfect remaining path.
+ACProofVerdict := function(rows)
+    local i,total,common,best,part,k;
+    if Length(rows)<2 then return [0,0,31]; fi;
+    i:=rows[1][1]; total:=rows[1][2]; common:=rows[2][1]; best:=rows[2][2];
+    if i<0 or i>total or not common in [0,1] or not best in [-1,0] or
+       (i=0 and [common,best]<>[1,-1]) or (i=1 and best<>-1) or best>=common then
+        return [0,0,32];
+    fi;
+    part:=1;
+    if Length(rows)=2 and total=0 then part:=0; fi;
+    for k in [3..Length(rows)] do
+        if rows[k][1]<>k-2 or not rows[k][2] in [-1..1] then return [0,0,33]; fi;
+        part:=Minimum(part,rows[k][2]);
+    od;
+    if i=0 then common:=part; else best:=Maximum(best,part); fi;
+    if total=0 or best>=common then return [11,common]; fi;
+    if i=total then return [11,best]; fi;
+    return [11,2,common,best];
+end;
+
+# Per-owner registration rules. A row contains observations only. No
+# command, proof id, or owner is eligible by virtue of a cached rule.
+# Output: -1 reject before mutation, 0 retain the exact previous record,
+# 1 install subject to the root check, 2 quarantine. The second result bit
+# repairs only the separately stored proof vector of a flat checkpoint.
+ACRegistration := function(rows)
+    local r,damaged;
+    if Length(rows)<>1 then return [0,0,34]; fi;
+    r:=rows[1];
+    if r[1]=3 then
+        # Direct posting gap, flat proof gap, alternative schema, empty
+        # path, unlisted mandatory input, unlisted path input, extra read,
+        # or a separate proof missing from the required inputs.
+        if not ForAll(r{[2..9]},x->x in [0,1]) or (r[4]=0 and Sum(r{[5..9]})>0) or
+           (r[4]=1 and r[3]=1) then return [0,0,35]; fi;
+        damaged:=r[2]=1 or Sum(r{[5..9]})>0;
+        if damaged then return [12,2,r[3]]; fi;
+        return [12,1,r[3]];
+    fi;
+    # New or replacing, tombstone, equal origin and watches, relation
+    # of direct reads and proof reads to the previous sets, a lost common
+    # premise, presence of alternatives and an intact path witness.
+    if not r[1] in [1,2] or not ForAll(r{[2,3,4,7,8,9]},x->x in [0,1]) or
+       not r[5] in [0..3] or not r[6] in [0..2] or (r[1]=1 and Sum(r{[3..6]})>0) or
+       (r[2]=0 and Maximum(r{[5,6]})>=2) or r[9]>r[8] or
+       (r[5]=3 and (r[8]=0 or r[6]=2)) then return [0,0,36]; fi;
+    if r[1]=2 and r{[3..6]}=[1,1,0,0] then return [12,0,0]; fi;
+    if r[8]=1 and (r[7]=1 or r[9]=0) then return [12,-1,0]; fi;
+    # Only an actual new input (2) can reopen an invalidated owner.
+    # A forgotten owner has no comparison basis. Neither changing the
+    # audience nor deleting a failed premise supplies a new observation.
+    # A novel reference confined to a broken path (3) has no such power.
+    if r[7]=1 or (r[2]=1 and not 2 in r{[5,6]}) then return [12,2,0]; fi;
+    return [12,1,0];
+end;
+
+# Same-scope receipt settlement. Results 1/2/3 write a grant, refusal
+# or withdrawal once. Results 4/5/6 reconstruct that earlier change from a
+# sealed receipt; no replay may grant a second time or erase a later loss.
+ACControlEvidence := function(rows)
+    local r,stored,issued,withdrawn,frozen;
+    if Length(rows)<>1 then return [0,0,37]; fi;
+    r:=rows[1];
+    # Learn, verdict, outside group, proof paths, invalid scope, scope and
+    # observed scope, event and observed event, original grant digest and
+    # event, refusal/withdrawal event, exact grant frozen before dispatch.
+    if not ForAll(r{[1,3,5]},x->x in [0,1]) or not r[2] in [-1..1] or r[4]<0 or
+       Minimum(r{[6..9]})<=0 or r[6]<>r[7] or r[8]<>r[9] or
+       Minimum(r{[10..13]})<0 then return [0,0,38]; fi;
+    stored:=r[10]; issued:=r[11]; withdrawn:=r[12]; frozen:=r[13];
+    if (stored=0)<>(issued=0) or (issued>0 and issued=withdrawn) then return [0,0,39]; fi;
+    if issued=r[8] then
+        if frozen<>0 then return [0,0,40]; fi;
+        return [13,4];
+    fi;
+    if frozen<>0 and frozen<>stored then return [0,0,41]; fi;
+    if withdrawn=r[8] then
+        if frozen<>stored then return [0,0,42]; fi;
+        if stored=0 then return [13,5]; fi;
+        return [13,6];
+    fi;
+    if r[1]=0 or withdrawn>0 then return [13,0]; fi;
+    if r[2]=-1 then
+        if stored=0 then return [13,2]; fi;
+        if frozen=stored then return [13,3]; fi;
+    elif stored=0 and r[5]=0 and r[2]=1 and r[3]=1 and r[4]>0 then
+        return [13,1];
+    fi;
+    return [13,0];
+end;
+
+# One input row per distinct fact. The transport interns group, proof,
+# reader and scope independently. Only a complete, later successor can
+# consume a pending fact. Multiple proofs from one group are one vote.
+ACScopedFacts := function(rows)
+    local r,i,n,j,base,replaced,support,against,proofs,unread,status;
+    if rows=[[0,0,0,0,0,0,0,0,0]] then return [14,0,0,0,0,0]; fi;
+    n:=Length(rows);
+    replaced:=BlistList([1..n],[]);
+    for i in [1..n] do
+        r:=rows[i];
+        # Scope, proof, purpose, reader, sequence, group, eligible, outcome,
+        # fact replaced (zero when not a successor).
+        if not ForAll(r{[1,2,4]},x->x in [1..n]) or not r[3] in [0..2] or
+           r[5]<0 or not r[6] in [0..n] or not r[7] in [0,1] or
+           not r[8] in [-1..2] or not r[9] in [0..n] or
+           (r[6]=0 and r[7]=1 and r[8] in [-1,1]) then return [0,0,43]; fi;
+        j:=r[9];
+        if j<>0 then
+            base:=rows[j];
+            if replaced[j] or base[8]<>2 or base[5]>=r[5] or r[3]=0 or
+               base{[1..4]}<>r{[1..4]} then return [0,0,44]; fi;
+            replaced[j]:=true;
+        fi;
+    od;
+    support:=[]; against:=[]; proofs:=[]; unread:=[];
+    for i in [1..n] do
+        if replaced[i] then continue; fi;
+        r:=rows[i];
+        if r[7]=0 or not r[8] in [-1,1] then Add(unread,i);
+        elif r[8]=-1 then Add(against,r[6]);
+        else Add(support,r[6]); Add(proofs,r[2]); fi;
+    od;
+    support:=Set(support); against:=Set(against); proofs:=Set(proofs);
+    status:=0;
+    if not IsEmpty(support) then status:=1; fi;
+    if not IsEmpty(against) then status:=status+2; fi;
+    return Concatenation([14,status,Length(support),Length(against),Length(proofs),Length(unread)],
+        support,against,proofs,unread);
+end;
+
+# Sparse judgments within one sequential experiment. Row zero states
+# receipt count and number of versioned contracts. Only actually observed
+# columns follow. A missing column on a receipt is unresolved, never a vote.
+ACSeriesProof := function(rows)
+    local n,m,counts,row,i,c,yes,no,grade,strength,out;
+    n:=rows[1][2]; m:=rows[1][3];
+    if rows[1][1]<>0 or n<0 or m<0 or n+m>=Length(rows) then return [0,0,45]; fi;
+    counts:=List([1..m+1],x->[0,0,0]);
+    for i in [2..Length(rows)] do
+        row:=rows[i];
+        if not row[1] in [0..m] or not row[2] in [1..n] or not row[3] in [-1..1] then
+            return [0,0,46];
+        fi;
+        c:=counts[row[1]+1];
+        if row[2]<=c[1] then return [0,0,47]; fi;
+        c[1]:=row[2];
+        if row[3]=1 then c[2]:=c[2]+1;
+        elif row[3]=-1 then c[3]:=c[3]+1; fi;
+        if (i<=n+1)<>(row[1]=0) then return [0,0,48]; fi;
+    od;
+    out:=[15,0,0]; strength:=0;
+    for i in [1..m+1] do
+        c:=counts[i]; yes:=c[2]; no:=c[3];
+        if i>1 and c[1]=0 then return [0,0,49]; fi;
+        if no>0 then
+            if yes>0 then grade:=6; else grade:=5; fi;
+        elif yes>=2 then grade:=4; strength:=3;
+        elif yes=1 then grade:=3; strength:=Maximum(strength,2);
+        elif n=0 then grade:=1;
+        else grade:=2; strength:=Maximum(strength,1); fi;
+        Append(out,[grade,yes,no,n-yes-no]);
+        if n>0 and yes=n then Add(out,1); else Add(out,0); fi;
+    od;
+    out[2]:=strength;
+    if n>=2 and counts[1][2]=n then out[3]:=1; fi;
+    return out;
+end;
+
+# The receipt lifecycle may close a study after a negative response.
+# Closing it does not license transport. A reproducible whole pair and an
+# independently surviving local contract are distinct justifications.
+ACStudyStep := function(rows)
+    local r,pair,transfer,keep;
+    if Length(rows)<>1 then return [0,0,50]; fi;
+    r:=rows[1];
+    if not r[1] in [-1..1] or not ForAll(r{[2,3,5,7,8,9]},x->x in [0,1]) or
+       r[4]<0 or not r[6] in [1..3] or
+       (r[6]<>2 and (r[7]=1 or r[9]=1)) then return [0,0,51]; fi;
+    if r[1]=1 or (r[1]=-1 and r[2]=1) then
+        pair:=0; transfer:=0; keep:=0;
+        if r[7]=1 and r[2]=1 and (r[6]<>2 or r[8]=1) then pair:=1; fi;
+        if pair=1 or r[9]=1 then transfer:=1; fi;
+        if transfer=1 or r[6]=1 then keep:=1; fi;
+        return [16,1,pair,transfer,keep];
+    fi;
+    if r[3]=1 then return [16,2,0,0,0]; fi;
+    if r[4]=0 then return [16,3,0,0,0]; fi;
+    if r[5]=0 then return [16,4,0,0,0]; fi;
+    return [16,5,0,0,0];
+end;
+
+ACTransaction := function(state,mode,rows)
+    local t,r,k,i,bad,choice,rights,record;
+    if IsEmpty(rows) or not mode in [1..Length(ACTransactionWidths)] or
+       not ForAll(rows,x->Length(x)=ACTransactionWidths[mode]) then Error("bad transaction frame"); fi;
+    # Read-only decisions can also be exercised in a pure kernel fixture.
+    if mode=7 then return ACRemainingSuppliers(rows); fi;
+    if mode=8 then return ACObservedGroups(rows); fi;
+    if mode=10 then return ACGroundedConsumers(rows); fi;
+    if mode=11 then return ACProofVerdict(rows); fi;
+    if mode=12 then return ACRegistration(rows); fi;
+    if mode=13 then return ACControlEvidence(rows); fi;
+    if mode=14 then return ACScopedFacts(rows); fi;
+    if mode=15 then return ACSeriesProof(rows); fi;
+    if mode=16 then return ACStudyStep(rows); fi;
+    # Restart is only legal once in a fresh worker. The transport has
+    # already validated all raw receipts against the public environment.
+    if mode=1 then
+        if IsBound(state.authority) then return [0,0,1]; fi;
+        t:=rec(slot:=1,before:=0,reply:=0,sent:=0,ordinary:=0,phase:=1,events:=[]);
+        for r in rows do
+            if not ACConsumeCommand(t,r) then return [0,t.slot,2]; fi;
+        od;
+        if t.phase<>5 and t.before=0 then return [0,t.slot,3]; fi;
+        state.authority:=t;
+        return [t.phase,t.slot,t.sent,t.ordinary];
+    fi;
+    if not IsBound(state.authority) then return [0,0,4]; fi;
+    t:=state.authority;
+    if t.phase=5 then return [0,t.slot,5]; fi;
+    if mode=9 then return ACScreenGrants(t,rows); fi;
+    if mode=6 then
+        # Reattach unsent tombstones, never an authorization to reissue.
+        if t.phase<>1 or not IsEmpty(t.withdrawn) then return [0,t.slot,6]; fi;
+        rights:=[]; record:=[];
+        for r in rows do
+            if r[1]<>t.slot or r[2]<>t.before or r[3]<=0 or r[3] in record or
+               ACRightChange([r{[4..10]}])<>1 or r{[4..6]} in rights then return [0,t.slot,7]; fi;
+            Add(record,r[3]); Add(rights,r{[4..6]});
+        od;
+        t.withdrawn:=record; t.lost:=rights;
+        return [1,t.slot,Length(record)];
+    fi;
+    if mode=3 then
+        if t.phase<>2 then return [0,t.slot,8]; fi;
+        if ForAny(rows,x->x{[1..3]} in t.screened) then return [0,t.slot,28]; fi;
+        bad:=ACRightChange(rows);
+        if bad=fail or ForAny(rows,x->x{[1..3]} in t.lost) then return [0,t.slot,9]; fi;
+        if bad>0 then
+            Add(t.withdrawn,t.bound[4]); Add(t.lost,rows[bad]{[1..3]}); t.phase:=1;
+            return [3,t.slot,bad];
+        fi;
+        t.phase:=3;
+        return [2,t.slot,0];
+    fi;
+    if Length(rows)<>1 then return [0,t.slot,10]; fi;
+    r:=rows[1];
+    if r{[1..3]}<>[t.slot,t.before,t.reply] then return [0,t.slot,11]; fi;
+    if mode=2 then
+        # Freeze the selected command *and* the separately bound command.
+        # Require matching public predecessor, menu and remaining budget.
+        choice:=r{[9..11]};
+        if t.phase<>1 or r[5]<>Length(t.withdrawn) or r[4] in t.withdrawn or
+           r[6]<=0 or r[6]<>r[7] or not r[8] in [0..127] or
+           choice<>r{[12..14]} or not ACCommandShape(choice) or
+           (choice[1]=0 and (r[4]<>0 or r[5]<>0 or not IsEmpty(t.screened))) or
+           (choice[1]>0 and (r[4]<=0 or QuoInt(r[8],2^(choice[1]-1)) mod 2=0))
+        then return [0,t.slot,12]; fi;
+        t.bound:=Concatenation(r{[1..4]},choice); t.phase:=2;
+        return [1,t.slot,Length(t.withdrawn)];
+    elif mode=4 then
+        # Only the prepared action and sealed prediction can consume this
+        # permission. After this point every failure requires a raw receipt.
+        if t.phase<>3 or r{[1,2,3,4,6,7,8]}<>t.bound or
+           (r[6]=0 and r[5]<>0) or (r[6]>0 and r[5]<=0) then return [0,t.slot,13]; fi;
+        t.flight:=r; t.phase:=4;
+        return Concatenation([4,t.slot],r{[6..8]});
+    elif mode=5 then
+        if t.phase<>4 or r{[1..8]}<>t.flight or not r[9] in [0,1] or
+           not ACConsumeCommand(t,r) then return [0,t.slot,14]; fi;
+        return [t.phase,t.slot,t.sent,t.ordinary];
+    fi;
+    Error("unknown action transaction");
+end;

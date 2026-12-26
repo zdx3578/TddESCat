@@ -18,14 +18,38 @@ function relation_preference(order,information,history)
     return row.action
 end
 
-function relation_order_record(rows,priority,unseen,scores,prefix,delayed,history_active,scored)
+# The host binds ordered values to integers, without rounding the score or
+# assuming that a rank is scalar. The kernel alone selects the live winners.
+function information_orders(order)
+    worker=NativeActionCategory.CHANNEL[]
+    if isnothing(worker)
+        return ntuple(i->relation_preference(order,iseven(i),i>2),4)
+    end
+    rows=order.rows
+    ranks=first(agenda_labels(r.rank for r in rows))
+    merits=order.scored ? first(agenda_labels(-r.information for r in rows)) : nothing
+    input=IOBuffer()
+    println(input,"46 ",length(rows))
+    for r in rows
+        click,other,visits=r.priority
+        print(input,Int(click),' ',Int(other),' ',visits,' ',Int(order.history_active && !r.unseen),' ',
+            order.scored ? merits[-r.information] : 1,' ',ranks[r.rank],' ')
+    end
+    println(input)
+    selected=NativeActionCategory.exchange(worker,input,"information_orders")
+    length(selected)==4 && all(i->1<=i<=length(rows),selected) || error("Invalid information order")
+    return ntuple(i->rows[selected[i]].action,4)
+end
+
+function relation_order_record(rows,priority,unseen,scores,prefix,delayed,history_active,scored;
+        score=r->scores[action_key(r.action)])
     # For a declared domain, a missing command or a missing member makes
     # this entire ordering unavailable. History remains independently usable.
     material=[(;r.action,r.rank,priority=priority(r),unseen=unseen(r),
-        information=scored ? scores[action_key(r.action)] : nothing) for r in rows]
+        information=scored ? score(r) : nothing) for r in rows]
     order=(;rows=material,prefix,delayed,history_active,scored)
-    return (;order...,baseline=relation_preference(order,false,false),
-        circuit=relation_preference(order,true,false),preferred=relation_preference(order,true,true))
+    baseline,circuit,history_only,preferred=information_orders(order)
+    return (;order...,baseline,circuit,preferred,history_only)
 end
 
 function information_relation(p)
@@ -99,7 +123,8 @@ function information_routes(proposals,order,service,domain,context_for,original,
     # the same expensive selection up to eight times or copying its ledger.
     index=Dict{Tuple{Bool,Vector{Int}},Int}()
     for direct in (true,false), indirect in (true,false), history in (true,false)
-        preferred=isnothing(order) ? nothing : relation_preference(order,indirect,history)
+        preferred=isnothing(order) ? nothing : history ? (indirect ? order.preferred : order.history_only) :
+            (indirect ? order.circuit : order.baseline)
         positions=information_permutation(proposals,layout,preferred)
         key=(direct && !isempty(direct_slots),positions)
         id=get!(index,key) do
@@ -122,7 +147,9 @@ function information_routes(proposals,order,service,domain,context_for,original,
             changed_question=trace.choice.question!=original.trace.choice.question,
             changed_command=trace.choice.action!=original.trace.choice.action))
     end
-    return (;version=INFORMATION_ROUTE_VERSION,direct_slots,relation_slots=layout.slots,order,cases,outcomes)
+    # The fourth winner is already bound in cases. Preserve the public order schema.
+    public_order=isnothing(order) ? nothing : Base.structdiff(order,(;history_only=nothing))
+    return (;version=INFORMATION_ROUTE_VERSION,direct_slots,relation_slots=layout.slots,order=public_order,cases,outcomes)
 end
 
 function comparable_information_scores(designs,scores)

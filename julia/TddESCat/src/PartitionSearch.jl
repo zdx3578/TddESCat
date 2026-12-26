@@ -144,3 +144,58 @@ function differing_input_pair(inputs,group,answers)
     end
     best
 end
+
+# Candidates are produced only for a concrete conflicting pair. Build
+# each observed column once, before sending numeric evidence. If the
+# entire domain induces a single partition, every definition is tied
+# by construction and no ranking is needed.
+function separating_reads(learning,groups,columns,answers)
+    n=length(groups)
+    n==length(answers)>0 || throw(ArgumentError("unaligned read target"))
+    index=Dict{Vector{Int},Int}()
+    representatives=Vector{Int}[]
+    origins=Int[]
+    for column in columns
+        length(column)==n || throw(ArgumentError("unaligned candidate"))
+        key=quotient_codes(column)
+        id=get!(index,key) do
+            push!(representatives,key)
+            length(representatives)
+        end
+        push!(origins,id)
+    end
+    isempty(origins) && return Int[]
+    if !isnothing(learning)
+        count_quotient!(learning,:gain_definitions,length(origins))
+        count_quotient!(learning,:gain_partitions,length(index))
+    end
+    length(index)==1 && return collect(eachindex(origins))
+    if isnothing(learning)
+        # Standalone, worker-free reference tests.
+        scores=[distinction_gain(groups,column,answers) for column in representatives]
+        return findall(==(maximum(scores)),scores[origins])
+    end
+    worker=learning.worker
+    request=IOBuffer()
+    println(request,findfirst(==("gain_select"),ACTION_OPERATIONS)," ",n)
+    println(request,length(origins))
+    println(request,join(quotient_codes(groups),' '))
+    println(request,join(quotient_codes(answers),' '))
+    println(request,length(index))
+    println(request,join(Iterators.flatten(representatives),' '))
+    println(request,join(origins,' '))
+    result=action_exchange(worker,request,"gain_select")
+    length(result)>=4 || error("missing separating definitions")
+    width,nodes,best=result[1:3]
+    winners=result[4:end]
+    width==length(index) && nodes==2width+2 && 0<best<=n*(n-1)÷2 &&
+        issorted(winners) && allunique(winners) && 1<=first(winners)<=last(winners)<=length(origins) ||
+        error("invalid gain image or work")
+    selected=BitSet(origins[winners])
+    findall(in(selected),origins)==winners || error("dropped tied read definition")
+    count_quotient!(learning,:gain_requests)
+    count_quotient!(learning,:gain_histograms,nodes)
+    count_quotient!(learning,:gain_row_visits,n*nodes)
+    count_quotient!(learning,:gain_ties,length(winners))
+    winners
+end

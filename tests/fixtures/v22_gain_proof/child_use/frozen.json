@@ -1,0 +1,74 @@
+{
+  "purpose": "total_single_valued_history_gain",
+  "stage": "child_use",
+  "source": "b8e6ee9ac6d2dd398b06084a7ccb74619f89a0cd54b36ef97ced8886817578c9",
+  "graphs": {
+    "candidate": [
+      [
+        1,
+        0,
+        0
+      ],
+      [
+        5,
+        1,
+        0
+      ],
+      [
+        7,
+        2,
+        0
+      ],
+      [
+        2,
+        3,
+        0
+      ],
+      [
+        3,
+        4,
+        0
+      ],
+      [
+        4,
+        5,
+        0
+      ],
+      [
+        9,
+        6,
+        2
+      ]
+    ],
+    "parent": [
+      [
+        1,
+        0,
+        0
+      ],
+      [
+        2,
+        1,
+        0
+      ],
+      [
+        3,
+        2,
+        0
+      ],
+      [
+        4,
+        3,
+        0
+      ]
+    ]
+  },
+  "games": {
+    "ka59-9f096b4a": "e1e7c515d832e26634656d130c0d726d8f5bd6d573b2af4cc2cd424e6f60ca42",
+    "m0r0-dadda488": "f970cc09d90acde842834aa3849d4a63b8ee7fc9ccf72a017f9a77b4a5a653b9",
+    "sk48-41055498": "900f41b14927a6ac109e0b475f7d9298e663ed632a5c261eb13c7e88ae5bfdf4",
+    "tu93-2b534c15": "9afab241c71cf0a68d058b51c393ec96811a5b088c73b2ed9d7b9c0bf57b242b",
+    "sp80-0ee2d095": "edc003e6aa95342ebdc2ecfa1b00a400e19eb3f4765fb8297b1d93a085f385bc"
+  },
+  "pairs": 4
+}

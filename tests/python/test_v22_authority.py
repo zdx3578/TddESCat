@@ -1,0 +1,440 @@
+"""Audit the native command authority through the public integer protocol."""
+from itertools import chain, product
+from pathlib import Path
+import sys
+import unittest
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path[:0] = [str(ROOT / "python/src"), str(ROOT / "scripts"), str(ROOT)]
+from scripts.v21_action_category import ACTION_OPERATIONS
+from scripts.v22_authority import rights
+from scripts.v22_operational import digest
+from tddesc_tools.toolchain import runtime_config
+from tests.bench.v22_partition_audit import kernel
+
+HEADER = [[1, 0, 0, 0, 0, 8, -1, -1, 1, 0, 0],
+          [2, 0, 0, 0, 0, 0, -1, -1, 1, 11, 12]]
+HUGE = 2**256 - 17
+TICKET = [3, 11, 12, HUGE, 0, 19, 19, 32, 6, 0, 63, 6, 0, 63]
+ISSUE = [3, 11, 12, HUGE, 24, 6, 0, 63]
+PAID = ISSUE + [1, 15, 17]
+VALID = [[1, 4242, 56, 56, 0, 0, 0], [2, 8, 9, 9, 0, 0, 0], [3, 10, 13, 13, 4, 4, 0]]
+
+
+def changed(row, pos, value):
+    return row[:pos]+[value]+row[pos+1:]
+
+
+class Authority(unittest.TestCase):
+    def setUp(self):
+        talk, _ = self.enterContext(kernel(runtime_config(ROOT).with_name("action-category.toml")))
+        self.ask = lambda mode, *rows: talk(ACTION_OPERATIONS.index("authority")+1, len(rows),
+                                             "authority", [[mode], list(chain.from_iterable(rows))])
+
+    def start(self):
+        self.assertEqual(self.ask(1, *HEADER), [1, 3, 1, 0])
+        self.assertEqual(self.ask(1, *HEADER)[0], 0)
+
+    def test_only_failed_suppliers_can_be_withdrawn(self):
+        self.start()
+        for state in product(range(3), repeat=4):
+            # No claim, complete claim, or one missing member.
+            active = [[1, HUGE+i, 2*int(x > 0), int(x == 2), 0, 1, 0] for i, x in enumerate(state)]
+            for adjacent in (0, 1, 2):
+                rows = active + ([[2, 9, 3, int(adjacent == 2), 0, 1, 0]] if adjacent else [])
+                answer = self.ask(7, *rows)
+                if 2 in state or adjacent == 2:
+                    self.assertEqual(answer, [7, int(adjacent == 2)]+[i+1 for i, x in enumerate(state) if x != 2])
+                else:
+                    self.assertEqual(answer[0], 0)
+        failed = [1, HUGE, 2, 2, 0, 0, 1]
+        self.assertEqual(self.ask(7, failed), [7, 0])
+        self.assertEqual(self.ask(7, failed, failed)[0], 0)
+        for i, value in enumerate((2, 0, 1, -1, 1, 3, 4)):
+            self.assertEqual(self.ask(7, changed(failed, i, value))[0], 0)
+        self.assertEqual(self.ask(2, TICKET), [1, 3, 0])
+
+    def test_independent_group_assessment(self):
+        a, b = [-1, HUGE, HUGE, 1], [-2, 2, HUGE, 1]
+        for colors in [*product(range(3), repeat=3), (-1, -1, -1)]:
+            x, y, z = colors
+            rows = [a, [1, 0, 0, x], [1, 4095, 2, y], b, [2, 1, 0, z], [2, 0, 0, x]]
+            expected = (-1, -1) if x < 0 else (int((x, y) == (0, 2)), int((z, x) == (0, 0)))
+            self.assertEqual(self.ask(8, *rows), [8, expected[0], 1, 1, expected[1], 0, 0])
+        member = [1, 7, 8, 8]
+        self.assertEqual(self.ask(8, [-1, HUGE, 0, 0], member), [8, 1, 0, 0])
+        for rows in ([a], [member], [b, member], [a, member, member], [a, member, [1, 8, 0, -1]],
+                     [a, member, b], [a, member, b, [2, 7, 8, 9]], [a, member, b, [2, 7, 9, 8]],
+                     [a, member, [-2, HUGE, HUGE, 1], [2, 0, 3, 3]], [[-1, 9, 1, 1], member],
+                     [[-1, HUGE, 0, 1], member], [a, member, [-2, 2, HUGE, 0], [2, 0, 3, 3]]):
+            self.assertEqual(self.ask(8, *rows)[0], 0)
+        for i, value in enumerate((2, 4096, -1, 256)):
+            self.assertEqual(self.ask(8, a, changed(member, i, value))[0], 0)
+
+    def test_grounded_paths(self):
+        # A separate fixed-point iteration checks the incremental GAP queue.
+        choices = [(), ((0, -1),), ((0, 0),), ((0, 1),), ((0, 2),), ((0, 3),),
+                   ((1, 1), (2, 3)), ((1, 1), (1, 2), (2, -1)), ((0, 1), (1, -1), (2, 0))]
+        for graph in product(choices, repeat=3):
+            rows = [[i, p, k] for i, edges in enumerate(graph, 1) for p, k in edges or [(0, 0)]]
+            supported = {0}
+            for _ in graph:
+                for i, edges in enumerate(graph, 1):
+                    paths = {p for p, _ in edges if p}
+                    if all(k in supported for p, k in edges if not p) and (
+                            not paths or any(all(k in supported for q, k in edges if p == q) for p in paths)):
+                        supported.add(i)
+            self.assertEqual(self.ask(10, *rows), [10, *sorted(supported - {0})])
+        for rows in ([[2, 0, 0]], [[1, 0, 2]], [[1, 3, 0]], [[1, -1, 0]], [[1, 1, -2]],
+                     [[1, 1, 0], [1, 0, 0]], [[1, 1, 0], [2, 0, 1], [1, 1, 1]]):
+            self.assertEqual(self.ask(10, *rows)[0], 0)
+
+    def test_proof_is_only_as_strong_as_its_common_inputs(self):
+        def ask(i, n, old, votes):
+            return self.ask(11, [i, n], old, *[[j, v] for j, v in enumerate(votes, 1)])
+
+        self.assertEqual(ask(0, 0, [1, -1], []), [11, 0])
+        for votes in product([-1, 0, 1], repeat=5):
+            common, first, second = votes[0], votes[1:3], votes[3:5]
+            expected = min(common, max(min(first), min(second)))
+            self.assertEqual(ask(0, 0, [1, -1], votes), [11, min(votes)])
+            answer = ask(0, 2, [1, -1], [common])
+            if common < 0:
+                self.assertEqual(answer, [11, -1])
+                continue
+            self.assertEqual(answer, [11, 2, common, -1])
+            answer = ask(1, 2, answer[2:], first)
+            if min(first) < common:
+                self.assertEqual(answer, [11, 2, common, min(first)])
+                answer = ask(2, 2, answer[2:], second)
+            self.assertEqual(answer, [11, expected])
+        for rows in ([[0, 0]], [[1, 0], [1, -1]], [[1, 2], [0, 0]], [[0, 2], [-1, -1]],
+                     [[0, 2], [1, -1], [1, 2]], [[0, 2], [1, -1], [2, 0]]):
+            self.assertEqual(self.ask(11, *rows)[0], 0)
+
+    def test_registration_uses_only_fresh_evidence(self):
+        # Reconstruct whole owner records. Dropping one obligation, merely
+        # changing its audience, or replaying a tombstone cannot reopen it.
+        old = ("q", "door", {"r"}, {"p"})
+
+        def relation(before, now, closed):
+            if before == now:
+                return 0
+            return 2 if closed and now - before else 1
+
+        for closed, origin, watch, reads, proofs in product(
+                (0, 1), ("q", "r"), ("door", "lamp"), ({"r"}, set(), {"r", "s"}), ({"p"}, set(), {"t"})):
+            new = (origin, watch, reads, proofs)
+            inputs = [2, closed, int(origin == old[0]), int(watch == old[1]),
+                      relation(old[2], reads, closed), relation(old[3], proofs, closed)]
+            for hit, alternatives, intact in ((0, 0, 0), (1, 0, 0), (0, 1, 0), (1, 1, 0), (0, 1, 1)):
+                if old == new:
+                    decision = 0
+                elif alternatives and (hit or not intact):
+                    decision = -1
+                elif hit or closed and reads <= old[2] and proofs <= old[3]:
+                    decision = 2
+                else:
+                    decision = 1
+                self.assertEqual(self.ask(12, inputs+[hit, alternatives, intact]), [12, decision, 0])
+
+        for closed, hit in product(range(2), repeat=2):
+            self.assertEqual(self.ask(12, [1, closed, 0, 0, 0, 0, hit, 0, 0]), [12, 2 if closed or hit else 1, 0])
+        # A new label confined to a blocked path is not a new witness.
+        self.assertEqual(self.ask(12, [2, 1, 0, 1, 3, 0, 0, 1, 1]), [12, 2, 0])
+        self.assertEqual(self.ask(12, [2, 1, 0, 1, 3, 0, 0, 1, 0]), [12, -1, 0])
+        self.assertEqual(self.ask(12, [2, 1, 0, 1, 3, 0, 0, 0, 0])[0], 0)
+        self.assertEqual(self.ask(12, [2, 1, 0, 1, 2, 0, 0, 1, 1]), [12, 1, 0])
+        # Flat legacy proof vectors may need a posting. Missing declared
+        # reads and damaged alternatives must never be silently repaired.
+        for posting, flat in product(range(2), repeat=2):
+            self.assertEqual(self.ask(12, [3, posting, flat, 0, 0, 0, 0, 0, 0]), [12, 1+posting, flat])
+        for posting, *faults in product(range(2), repeat=6):
+            self.assertEqual(self.ask(12, [3, posting, 0, 1, *faults]),
+                             [12, 2 if posting or any(faults) else 1, 0])
+        row = [1, 0, 0, 0, 0, 0, 0, 0, 0]
+        self.assertEqual(self.ask(12, row, row)[0], 0)
+        for i, value in enumerate((4, -1, 1, 1, 2, 2, -1, 2, 1)):
+            self.assertEqual(self.ask(12, changed(row, i, value))[0], 0)
+        for invalid in ([2, 0, 1, 1, 2, 0, 0, 0, 0], [3, 0, 1, 1, 0, 0, 0, 0, 0], [3, 0, 1, 0, 0, 0, 0, 1, 0]):
+            self.assertEqual(self.ask(12, invalid)[0], 0)
+
+    def test_control_changes_and_recovery(self):
+        # Build an independent ledger of accepted grants, refusals and
+        # withdrawals. The receipt identity is preserved across every replay.
+        for live, support, outside, paths, invalid in product(range(2), range(-1, 2), range(2), (0, 1, 3), range(2)):
+            row = [live, support, outside, paths, invalid, HUGE, HUGE, 31, 31, 0, 0, 0, 0]
+            expected = 0
+            if live and support < 0:
+                expected = 2
+            if live and support > 0 and outside and paths and not invalid:
+                expected = 1
+            self.assertEqual(self.ask(13, row), [13, expected])
+            stored = row[:9]+[HUGE, 16, 0, HUGE]
+            self.assertEqual(self.ask(13, stored), [13, 3 if live and support < 0 else 0])
+            self.assertEqual(self.ask(13, changed(stored, 12, 0)), [13, 0])
+            self.assertEqual(self.ask(13, changed(stored, 11, 30)), [13, 0])
+            self.assertEqual(self.ask(13, changed(row, 11, 30)), [13, 0])
+        valid = [1, 1, 1, 1, 0, HUGE, HUGE, 31, 31, 0, 0, 0, 0]
+        self.assertEqual(self.ask(13, valid[:9]+[HUGE, 31, 32, 0]), [13, 4])
+        self.assertEqual(self.ask(13, valid[:9]+[HUGE, 31, 0, 0]), [13, 4])
+        refuted = changed(valid, 1, -1)
+        self.assertEqual(self.ask(13, refuted[:9]+[0, 0, 31, 0]), [13, 5])
+        self.assertEqual(self.ask(13, refuted[:9]+[HUGE, 30, 31, HUGE]), [13, 6])
+        for corrupt in ([0, 0, 31, HUGE], [HUGE, 31, 31, 0], [HUGE, 0, 0, HUGE], [HUGE, 31, 0, HUGE],
+                        [HUGE, 30, 31, 0], [HUGE, 30, 0, HUGE+1]):
+            self.assertEqual(self.ask(13, refuted[:9]+corrupt)[0], 0)
+        self.assertEqual(self.ask(13, valid, valid)[0], 0)
+        for i, value in enumerate((2, 2, 2, -1, -1, 0, HUGE+1, 0, 30, -1, -1, -1, -1)):
+            self.assertEqual(self.ask(13, changed(valid, i, value))[0], 0)
+
+    def test_scoped_facts_follow_complete_successors(self):
+        from scripts.v21_scoped_claims import adjudicate
+        status = ("unresolved", "supported", "refuted", "conflict")
+        outcomes = {-1: "refuted", 0: "unread", 1: "supported", 2: "awaiting_successor"}
+
+        def check(rows):
+            facts = []
+            for i, (scope, proof, purpose, reader, seq, group, eligible, outcome, previous) in enumerate(rows, 1):
+                fact = dict(id=i, reader=reader, scope=scope, sequence=seq, question="q", purpose="control",
+                            eligible=bool(eligible), outcome=outcomes[outcome], group=group, proof=proof)
+                if purpose == 2:
+                    fact["purpose"] = "motion_return"
+                if previous:
+                    fact["resolves"] = previous
+                facts.append(fact)
+            try:
+                ref = adjudicate(list(reversed(facts)))["judgment"]
+            except ValueError:
+                self.assertEqual(self.ask(14, *rows)[0], 0)
+                return
+            columns = [ref[k] for k in ("support", "against", "proofs", "unread")]
+            expected = [14, status.index(ref["status"]), *map(len, columns), *chain.from_iterable(columns)]
+            self.assertEqual(self.ask(14, *rows), expected)
+
+        self.assertEqual(self.ask(14, [0]*9), [14, 0, 0, 0, 0, 0])
+        cases = [(1, 1, 1), (1, 1, -1), (2, 1, 1), (2, 1, -1), (0, 0, 1), (0, 0, 0)]
+        for entries in product(cases, repeat=3):
+            check([[1, i, 1, 1, i, *case, 0] for i, case in enumerate(entries, 1)])
+        # All partitions of three proofs, crossed with all partitions of
+        # their actual event groups. A delayed payment cites only fact one.
+        partitions = ((1, 1, 1), (1, 2, 2), (1, 1, 2), (1, 2, 1), (1, 2, 3))
+        for evidence in product(((-1, 1), (0, 1), (1, 0), (1, 1), (2, 1)), repeat=3):
+            for proofs, groups in product(partitions, repeat=2):
+                check([[1, proof, 1, 1, i, group, live, vote, int(i == 3 and evidence[0][0] == 2)]
+                       for i, (proof, group, (vote, live)) in enumerate(zip(proofs, groups, evidence), 1)])
+        for purpose in (1, 2):
+            pending = [1, 1, purpose, 1, 10, 1, 1, 2, 0]
+            paid = [1, 1, purpose, 1, 11, 2, 1, 1, 1]
+            check([pending, paid])
+            check([changed(paid, 8, 2), pending])
+            for i, value in enumerate((2, 2, 3-purpose, 2, 10, 0, 2, 3, 3)):
+                self.assertEqual(self.ask(14, pending, changed(paid, i, value))[0], 0)
+            self.assertEqual(self.ask(14, pending, paid, paid)[0], 0)
+            self.assertEqual(self.ask(14, changed(pending, 7, 0), paid)[0], 0)
+            self.assertEqual(self.ask(14, changed(pending, 2, 0), changed(paid, 2, 0))[0], 0)
+
+    def test_confidence_counts_absence_per_version(self):
+        def evidence(votes):
+            yes, no = votes.count(1), votes.count(-1)
+            unknown = len(votes)-yes-no
+            if no:
+                grade = 6 if yes else 5
+            elif yes:
+                grade = 3 if yes == 1 else 4
+            else:
+                grade = 2 if votes else 1
+            return [grade, yes, no, unknown, int(bool(votes) and yes == len(votes))]
+
+        self.assertEqual(self.ask(15, [0, 0, 0]), [15, 0, 0, 1, 0, 0, 0, 0])
+        for votes in product((-1, 0, 1), repeat=6):
+            whole, first, second = votes[:2], votes[2:4], votes[4:]
+            grades = [evidence(c) for c in (whole, first, second)]
+            rows = [[0, 2, 2]] + [[k, i, v] for k, pair in enumerate((whole, first, second))
+                                   for i, v in enumerate(pair, 1) if k == 0 or v or i == 1]
+            strength = max({4: 3, 3: 2, 2: 1}.get(c[0], 0) for c in grades)
+            expected = [15, strength, int(all(v == 1 for v in whole)), *chain.from_iterable(grades)]
+            self.assertEqual(self.ask(15, *rows), expected)
+        for rows in ([[0, 1, 1]], [[0, 1, 0], [0, 1, 2]], [[0, 1, 0], [0, 1, 1], [0, 1, 1]],
+                     [[0, 1, 1], [1, 1, 1], [0, 1, 1]], [[0, 1, 1], [0, 1, 1], [2, 1, 1]],
+                     [[0, 2, 1], [0, 1, 1], [0, 2, 1], [1, 1, 1], [1, 1, -1]]):
+            self.assertEqual(self.ask(15, *rows)[0], 0)
+
+    def test_confirmation_completion_never_grants_transfer_by_itself(self):
+        for done, reproduced, terminal, budget, menu, stage, ready, history, local in product(
+                (-1, 0, 1), range(2), range(2), (0, 3), range(2), (1, 2, 3), range(2), range(2), range(2)):
+            row = [done, reproduced, terminal, budget, menu, stage, ready, history, local]
+            if stage != 2 and (ready or local):
+                self.assertEqual(self.ask(16, row)[0], 0)
+                continue
+            complete = done == 1 if done >= 0 else reproduced
+            pair = complete and ready and reproduced and history
+            transfer = complete and (pair or local)
+            retain = complete and (stage == 1 or transfer)
+            status = 1 if complete else 2 if terminal else 3 if not budget else 4 if not menu else 5
+            self.assertEqual(self.ask(16, row), [16, status, int(pair), int(transfer), int(retain)])
+        row = [1, 1, 0, 1, 1, 2, 1, 1, 1]
+        for i, value in enumerate((2, -1, -1, -1, 3, 5, 3, 2, 2)):
+            self.assertEqual(self.ask(16, changed(row, i, value))[0], 0)
+
+    def test_early_withdrawals(self):
+        stale = [3, 11, 8, 9, 0]
+        good = [3, 11, 9, 9, 9]
+        expired = [3, 11, HUGE, HUGE+1, HUGE+2]
+        self.assertEqual(self.ask(9, good)[0], 0)
+        self.start()
+        for i, wrong in enumerate([2, 12, 0, 0, -1]):
+            self.assertEqual(self.ask(9, stale, changed(good, i, wrong))[0], 0)
+        self.assertEqual(self.ask(9, good), [9, 3])
+        self.assertEqual(self.ask(9, stale, stale)[0], 0)
+        self.assertEqual(self.ask(9, stale, good, expired), [9, 3, 1, 3])
+        self.assertEqual(self.ask(9, changed(stale, 4, 9))[0], 0)
+        self.assertEqual(self.ask(9, good), [9, 3])
+        self.assertEqual(self.ask(2, TICKET), [1, 3, 0])
+        self.assertEqual(self.ask(9, good)[0], 0)
+        self.assertEqual(self.ask(3, *VALID)[0], 0)
+        self.assertEqual(self.ask(3, [2, 9, 9, 9, 0, 0, 0]), [2, 3, 0])
+        self.assertEqual(self.ask(4, ISSUE), [4, 3, 6, 0, 63])
+        self.assertEqual(self.ask(5, PAID), [1, 4, 2, 1])
+        self.assertEqual(self.ask(9, [4, 15, 8, 9, 9]), [9, 4])
+
+    def test_frozen_prefix(self):
+        self.assertEqual(self.ask(2, TICKET)[0], 0)
+        self.start()
+        for pos, v in enumerate([2, 12, 13, 0, 1, 12, 0, 31, 5, 1, 60, 4, 7, 8]):
+            self.assertEqual(self.ask(2, changed(TICKET, pos, v))[0], 0)
+        for x, y in ((-1, 7), (3, 64)):
+            self.assertEqual(self.ask(2, TICKET[:8]+[6, x, y]*2)[0], 0)
+        self.assertEqual(self.ask(2, TICKET), [1, 3, 0])
+        self.assertEqual(self.ask(2, TICKET)[0], 0)
+        self.assertEqual(self.ask(4, ISSUE)[0], 0)
+        self.assertEqual(self.ask(3, *VALID), [2, 3, 0])
+        for i, value in enumerate([4, 33, 31, HUGE+1, 0, 2, 2, 1]):
+            self.assertEqual(self.ask(4, changed(ISSUE, i, value))[0], 0)
+        self.assertEqual(self.ask(4, ISSUE), [4, 3, 6, 0, 63])
+        self.assertEqual(self.ask(4, ISSUE)[0], 0)
+        self.assertEqual(self.ask(2, TICKET)[0], 0)
+        self.assertEqual(self.ask(3, *VALID)[0], 0)
+        for i, value in enumerate([4, 33, 31, HUGE+1, 23, 2, 2, 1, 2, 11, 0]):
+            self.assertEqual(self.ask(5, changed(PAID, i, value))[0], 0)
+        self.assertEqual(self.ask(5, PAID), [1, 4, 2, 1])
+        self.assertEqual(self.ask(5, PAID)[0], 0)
+        self.assertEqual(self.ask(2, TICKET)[0], 0)
+        self.assertEqual(self.ask(2, [4, 15, 17, 0, 0, 18, 18, 0]+[0, -1, -1]*2), [1, 4, 0])
+        self.assertEqual(self.ask(3, [0]*7), [2, 4, 0])
+        reset = [4, 15, 17, 0, 0, 0, -1, -1]
+        self.assertEqual(self.ask(4, reset), [4, 4, 0, -1, -1])
+        self.assertEqual(self.ask(5, reset+[1, 45, 47]), [1, 5, 3, 1])
+
+    def test_each_public_menu(self):
+        self.start()
+        revoked = 0
+        for mask in range(128):
+            for action in range(1, 8):
+                cmd = [6, 63, 0] if action == 6 else [action, -1, -1]
+                row = [3, 11, 12, HUGE+revoked, revoked, 1, 1, mask]+cmd*2
+                answer = self.ask(2, row)
+                if mask & (1 << (action-1)):
+                    self.assertEqual(answer, [1, 3, revoked])
+                    self.assertEqual(self.ask(3, [2, 1, 97+revoked, 0, 0, 0, 0]), [3, 3, 1])
+                    revoked += 1
+                else:
+                    self.assertEqual(answer[0], 0)
+        self.assertEqual(revoked, 448)
+
+    def test_withdraw_each_source(self):
+        self.start()
+        for i, changed_index in enumerate([0, 1, 2, 2]):
+            request = TICKET[:3]+[HUGE+i, i]+TICKET[5:]
+            self.assertEqual(self.ask(2, request), [1, 3, i])
+            rights = [changed(r, 1, r[1]+i) for r in VALID]
+            lost = rights[changed_index]
+            if i == 3:
+                lost[6] = 1
+            elif i == 2:
+                lost[5] += 1
+            else:
+                lost[3] = 0 if i == 1 else 78
+            self.assertEqual(self.ask(3, *rights), [3, 3, changed_index+1])
+            self.assertEqual(self.ask(2, changed(request, 4, i+1))[0], 0)
+            self.assertEqual(self.ask(4, ISSUE)[0], 0)
+
+    def test_resume_pending_revisions(self):
+        self.start()
+        row = [3, 11, HUGE, 2, 8, 9, 0, 0, 0, 0]
+        self.assertEqual(self.ask(6, row, row)[0], 0)
+        self.assertEqual(self.ask(6, row), [1, 3, 1])
+        self.assertEqual(self.ask(6, row)[0], 0)
+        self.assertEqual(self.ask(2, changed(TICKET, 4, 1))[0], 0)
+        self.assertEqual(self.ask(2, [3, 11, 12, 48, 1]+TICKET[5:]), [1, 3, 1])
+        self.assertEqual(self.ask(3, *VALID)[0], 0)
+
+    def test_transfer_retraction(self):
+        self.start()
+        lost = [4, 1, 172, 173, 0, 0, 0]
+        self.assertEqual(self.ask(2, TICKET), [1, 3, 0])
+        self.assertEqual(self.ask(3, *VALID, lost), [3, 3, 4])
+        self.assertEqual(self.ask(4, ISSUE)[0], 0)
+
+    def test_transfer_recovery(self):
+        self.start()
+        lost = [4, 1, 172, 173, 0, 0, 0]
+        self.assertEqual(self.ask(6, [3, 11, HUGE, *lost]), [1, 3, 1])
+        self.assertEqual(self.ask(2, [3, 11, 12, 48, 1]+TICKET[5:]), [1, 3, 1])
+        self.assertEqual(self.ask(3, changed(lost, 3, 172))[0], 0)
+        self.assertEqual(self.ask(3, *VALID, changed(lost, 2, 173)), [2, 3, 0])
+
+    def test_unknown_quarantines_live(self):
+        self.start()
+        self.ask(2, TICKET)
+        self.ask(3, *VALID)
+        self.ask(4, ISSUE)
+        self.assertEqual(self.ask(5, ISSUE+[0, 0, 0]), [5, 3, 1, 0])
+        self.assertEqual(self.ask(4, ISSUE)[0], 0)
+        self.assertEqual(self.ask(1, *HEADER)[0], 0)
+        self.assertEqual(self.ask(5, PAID)[0], 0)
+
+    def test_unknown_quarantines_restart(self):
+        self.assertEqual(self.ask(1, *HEADER, ISSUE+[0, 0, 0]), [5, 3, 1, 0])
+        self.assertEqual(self.ask(2, TICKET)[0], 0)
+
+    def test_rebuild_confirmed_only_once(self):
+        for pos, value in ((0, 2), (1, 13), (2, 22), (3, 0), (4, 0), (6, 64), (7, -1), (8, 8),
+                           (9, 11), (10, 0)):
+            self.assertEqual(self.ask(1, *HEADER, changed(PAID, pos, value))[0], 0)
+        self.assertEqual(self.ask(1, *HEADER, PAID, PAID)[0], 0)
+        self.assertEqual(self.ask(1, [1, 0, 0, 0, 0, -1, -1, -1, 2, 0, 0], HEADER[1])[0], 0)
+        local = [4, 15, 17, 0, 0, -1, -1, -1, 2, 0, 0]
+        self.assertEqual(self.ask(1, *HEADER, PAID, local), [1, 5, 2, 1])
+        self.assertEqual(self.ask(2, TICKET)[0], 0)
+
+
+class QualificationAudit(unittest.TestCase):
+    def test_transfer_right(self):
+        transfer = dict(version=2, active="active", archived=["a", "b"])
+        ticket = dict(task_arbitration={}, adjacent_effect=dict(transport=transfer))
+        self.assertEqual(rights(ticket), [
+            dict(kind=4, scope=None, version=digest(["active", ["a", "b"]]), count=0)])
+        transfer["version"] = 1
+        self.assertEqual(rights(ticket), [])
+
+    def test_preserve_origins_and_binding(self):
+        grant = dict(scope="b", grant="bb", mode="adopt")
+        candidates = [dict(ready=True, question=1, control_use=grant),
+                      dict(ready=True, question=1, control_recheck=dict(scope="a", grant="aa")),
+                      dict(ready=True, question=2, control_use=grant),
+                      dict(ready=True, question=3, control_recheck=dict(scope="c", grant="cc")),
+                      dict(ready=False, question=2, control_recheck=dict(scope="d", grant="dd"))]
+        version = digest([["e"], ["u", "v"]])
+        proof = dict(scope=dict(version=version, events=["e"], roots=["u", "v"]), stamp=dict(trials=9))
+        decision = dict(member_observer=dict(methods=["one"]),
+                        task_arbitration=dict(ranking_ready=[1], served=[2], candidates=candidates),
+                        adjacent_effect=dict(operational=proof))
+        self.assertEqual(rights(decision), [
+            dict(kind=1, scope=None, version=digest(["one"]), count=0),
+            dict(kind=2, scope="a", version="aa", count=0),
+            dict(kind=2, scope="b", version="bb", count=0),
+            dict(kind=3, scope=None, version=version, count=9)])
+        proof["scope"]["roots"].append("later")
+        with self.assertRaises(ValueError):
+            rights(decision)

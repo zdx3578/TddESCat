@@ -314,7 +314,7 @@ def original_domain(ticket, before, command, final, history):
                     sorted(net_edits(x, y)) != list(map(tuple, claimed))
                     for x, y, claimed in zip((start, *frames[:-1]), frames, windows, strict=True))):
                 disputed.append(event)
-    if order["status"] != "process" and not ticket["transport"]:
+    if order["status"] != "process" and not (ticket["transport"] or {}).get("extra"):
         duration = course["duration"] if course else len(windows) or None
         if disputed:
             status = "ambiguous"
