@@ -1176,7 +1176,8 @@ function output_comparison_domain(seeds,observed,events)
 end
 
 """Use the same public quantity binding and receipt reader during construction and dispatch."""
-function register_quantity_output!(knowledge,schema,model,seeds,observed,events,corpus,library)
+function register_quantity_output!(knowledge,schema,model,seeds,observed,events,corpus,library;
+                                   seed_batch=IdDict{Any,Any}())
     effect=only(model.effects)
     family=effect.family
     first_source=first(seeds)
@@ -1241,7 +1242,7 @@ function register_quantity_output!(knowledge,schema,model,seeds,observed,events,
         [s.event for s in sources],[s.before for s in sources],mechanism_key(model)])
     language=output_construction_language(family,library;access=knowledge.access)
     return register_output_task!(knowledge,schema.ref,model,family,root,nothing,nothing,sources,language;
-        library_ready=!isnothing(library))
+        seed_batch,library_ready=!isnothing(library))
 end
 
 function activate_constructed_schemas!(knowledge,corpus,pairs,limits;library=nothing)
@@ -1252,6 +1253,7 @@ function activate_constructed_schemas!(knowledge,corpus,pairs,limits;library=not
     owners=Set(r.id for r in knowledge.rules)
     activated=String[]
     frame_components=trial_component_reader()
+    seed_batch=IdDict{Any,Any}()
     language_size=length(knowledge.role_language)
     has_parameter(t)=t isa Parameter || t isa Call && any(has_parameter,t.children)
     for schema in corpus.schemas
@@ -1288,11 +1290,11 @@ function activate_constructed_schemas!(knowledge,corpus,pairs,limits;library=not
             model=observed_joint_model(slice,before,after;references=[schema.ref])
             if !isempty(examples) && event==first(schema.sources)
                 if scalar
-                    register_quantity_output!(knowledge,schema,model,examples,observed,events,corpus,library)
+                    register_quantity_output!(knowledge,schema,model,examples,observed,events,corpus,library;seed_batch)
                 else
                     domain=output_comparison_domain(examples,observed,events)
                     src=[merge(row,(phase_proofs=get(get(corpus,:residual_proofs,Dict()),row.event,()),)) for row in domain]
-                    register_output_construction!(knowledge,schema,src,model,library)
+                    register_output_construction!(knowledge,schema,src,model,library;seed_batch)
                 end
             end
             value_is_open && isnothing(open_relation) && continue

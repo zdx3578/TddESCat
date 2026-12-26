@@ -442,6 +442,36 @@ function same_wire_container(x::Vector,entry,edges,owners)
     k==length(edges)
 end
 
+# An unchanged parent already supplies its children's exact slots. Revisit
+# mutable JSON and leaf vectors directly, in the original DFS order. The
+# parent proves only identity. A child still has to match every value and
+# edge, even when it is also reachable through a sealed branch.
+function revisit_cognitive_edges!(pack,epoch::CognitiveEpoch,slots,seen,unchanged_vectors,
+                                  stable_owners,@nospecialize(dispatch_forecasts))
+    for slot in slots
+        slot in seen && continue
+        x=epoch.by_slot[slot]
+        entry=epoch.nodes[slot]
+        if !isnothing(entry) && x!==dispatch_forecasts &&
+                (isnothing(stable_owners) || x ∉ stable_owners)
+            children=epoch.edges[slot]
+            if x isa CheckedLeafVector && isempty(children) && isequal(x,entry[4])
+                push!(seen,slot)
+                unchanged_vectors[]+=1
+                continue
+            end
+            if x isa CheckedWireContainer && same_wire_container(x,entry,children,epoch.by_slot)
+                push!(seen,slot)
+                revisit_cognitive_edges!(pack,epoch,children,seen,unchanged_vectors,
+                    stable_owners,dispatch_forecasts)
+                continue
+            end
+        end
+        # Maintains special ownership, sealed-branch and changed-slot rules.
+        pack(x,slot)
+    end
+end
+
 Base.@nospecializeinfer function pack_cognition(@nospecialize(value);store=nothing,epoch=nothing,stable_owners=nothing,
                                              dispatch_forecasts=nothing,
                                              full_walk=false,canonical_claim_index=nothing)
@@ -472,7 +502,7 @@ Base.@nospecializeinfer function pack_cognition(@nospecialize(value);store=nothi
             length(types)
         end
     end
-    function pack(@nospecialize(x),via_edge=false)
+    function pack(@nospecialize(x),edge_slot::Int=0)
         (isnothing(x) || x isa Bool || x isa String || x isa Int) && return x
         # Store only the visible text, never the backing string or Julia's
         # internal byte offsets. Typed vectors still retain their element type.
@@ -482,7 +512,7 @@ Base.@nospecializeinfer function pack_cognition(@nospecialize(value);store=nothi
         x isa Symbol && return ["symbol",String(x)]
         x isa Enum && return Any["enum",typeid(typeof(x)),Int(x)]
         x isa Number && return Any["number",typeid(typeof(x)),string(x)]
-        slot = get(objects,x,0)
+        slot = edge_slot==0 ? get(objects,x,0) : edge_slot
         if isnothing(epoch)
             slot != 0 && return Any["ref",slot]
             slot = length(nodes)+1
@@ -509,7 +539,7 @@ Base.@nospecializeinfer function pack_cognition(@nospecialize(value);store=nothi
                 objects[x] = slot
                 push!(epoch.live,slot)
             end
-            via_edge || isempty(enclosing) || push!(epoch.edges[last(enclosing)],slot)
+            edge_slot!=0 || isempty(enclosing) || push!(epoch.edges[last(enclosing)],slot)
             slot in seen && return Any["ref",slot]
             # Observations, historical samples, and owned receipt claims are sealed.
             # Scalar records cannot reach mutable owners, even if they carry strings.
@@ -553,9 +583,8 @@ Base.@nospecializeinfer function pack_cognition(@nospecialize(value);store=nothi
                          epoch.by_slot[first(epoch.edges[slot])]===keys(x))) ||
                     (x isa CheckedWireContainer &&
                         same_wire_container(x,nodes[slot],epoch.edges[slot],epoch.by_slot)))
-                for child in epoch.edges[slot]
-                    child in seen || pack(epoch.by_slot[child],true)
-                end
+                revisit_cognitive_edges!(pack,epoch,epoch.edges[slot],seen,unchanged_vectors,
+                    stable_owners,dispatch_forecasts)
                 return Any["ref",slot]
             end
             empty!(epoch.edges[slot])
