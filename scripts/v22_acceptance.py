@@ -33,7 +33,7 @@ from tests.bench.v21_quotient_live import verify_bundle
 
 PROFILE = ROOT/"config/v22_public25.toml"
 PUBLIC = ("public50", "public300")
-STAGES = ("regression", "replay", "intervention", *PUBLIC)
+STAGES = ("regression", "replay", "intervention", "readers", *PUBLIC)
 
 
 def require(ok, message):
@@ -107,7 +107,7 @@ class Context:
         self.games, default = plan()
         home = self.settings.parent
         self.bundle = (args.bundle or default).resolve()
-        if self.stage in (*PUBLIC, "intervention"):
+        if self.stage in (*PUBLIC, "intervention", "readers"):
             verify_bundle(self.bundle, self.games)
         self.start = resources()
         self.jobs = capacity(self.config["resources"], self.start, args.jobs, self.stage)
@@ -133,6 +133,10 @@ class Context:
                     backend=action_category_identity(probe=probe),
                     agent=file_digest(COMMON_AGENT), suite=file_digest(SUITE), games=self.games,
                     tools={k: self.runtime[k]["version"] for k in ("python","julia","rustc","cargo")})
+        if self.stage == "readers":
+            from tests.bench.check_public25 import source_manifest
+            data["official"] = source_manifest(self.bundle/"offline_public_games_manifest.json",
+                                               self.bundle/"environment_files", self.games)
         if self.stage in PUBLIC:
             launch = capture_identity(self.bundle, self.games, profile=COMMON_PROFILE)
             require(data["backend"] == launch["native_action_category"], "CAP changed between checks")
@@ -208,6 +212,9 @@ def run(args):
         save(output/"manifest.json", identity)
         if args.stage in PUBLIC:
             result = public(context, identity["launch"])
+        elif args.stage == "readers":
+            from scripts.v22_fresh_readers import execute
+            result = execute(context)
         elif args.stage == "intervention":
             from scripts.v22_forks import intervention
             result = intervention(context, args.source)
