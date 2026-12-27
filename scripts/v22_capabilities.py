@@ -7,8 +7,11 @@ import json
 from pathlib import Path
 import re
 import subprocess
+import sys
 
 ROOT = Path(__file__).resolve().parents[1]
+if __name__ == "__main__":
+    sys.path.insert(0, str(ROOT))
 PLAN = "097bad3ab6516f0cee4bb3cc8ab509a58c7ae09f"
 START = "e98006040e62721e7677aeb30ef73ca9a4b6b129"
 INDEX = ("docs/changelog/2026-12-26-V21跨游戏最小差异抽象与滚动视域/"
@@ -416,6 +419,7 @@ def add_evidence(report, evidence, tasks, facets, **details):
 
 
 PYTHON_PROBES = {
+    "test_v22_health.": (76,), "test_v22_live_health.": (76,), "test_v22_health_catalog.": (76,),
     "test_v21_review_delivery.": (77,), "test_v21_review_cadence.": (77,), "test_v22_reflection.": (77,),
     "test_v21_operator_monitor.": (66, 67, 68),
     "test_v22_producer_nodes.": (64,), "test_v22_native_traffic.": (64, 75),
@@ -1036,6 +1040,7 @@ def public_batch(root, kind, status, record, destination):
     sys.path[:0] = [str(ROOT), str(ROOT/"scripts"), str(ROOT/"python/src")]
     from scripts.v22_receipts import batch_horizon, inspect
     from scripts import v22_reflection
+    from scripts import v22_health_review
 
     _, raw = evidence_file(root, "manifest.json")
     manifest = json.loads(raw)
@@ -1057,6 +1062,10 @@ def public_batch(root, kind, status, record, destination):
     payments, handoffs = {}, {}
     version = launch.get("review_verification")
     has_traffic, expected_version, require_modes = launch_accounting(manifest)
+    observed = version is not None and b'launch["step_health_version"]' in git(
+        "show", launch["commit"]+":scripts/v22_acceptance.py")
+    require(observed == ("step_health" in summary) and launch.get("step_health_version") ==
+            (v22_health_review.VERSION if observed else None), "unbound step health")
     require(version == expected_version and (version is not None) == ("reflection" in summary),
             "Unbound independent review launch")
     if version is not None:
@@ -1071,7 +1080,12 @@ def public_batch(root, kind, status, record, destination):
         public = Path(row["public"]).resolve(strict=True)
         require(public.is_relative_to(root/"captures"/game), "foreign public ledger")
         out = destination/game
-        actual = inspect(public, out, require_projections=True, require_native=True, require_modes=require_modes)
+        health = v22_health_review.Review(public, manifest["config"]["stages"]["diagnosis"]) if observed else None
+        actual = inspect(public, out, require_projections=True, require_native=True, require_modes=require_modes,
+                         **(dict(health_review=health) if observed else {}))
+        if observed:
+            require(health.finish(actual) == row["health"] ==
+                    json.loads(evidence_file(root, "checks/"+game+"/health.json")[1]), "changed game health")
         saved = json.loads((out/"summary.json").read_bytes())
         if not has_traffic:
             saved.pop("native_traffic", None)
@@ -1149,6 +1163,10 @@ def public_batch(root, kind, status, record, destination):
             if any(r["next_consumption"] for r in uses):
                 record((20,), ["production"], uses=digest(uses), count=actual["consumption"], **details)
     require(total == summary["selected"], "inconsistent aggregate public actions")
+    if observed:
+        captured = json.loads(evidence_file(root, "checks/health.json", summary["step_health"])[1])
+        require(captured == v22_health_review.batch_health(checks) and
+                captured["capabilities"]["contract"] == launch["step_health_contract"], "changed step health batch")
     if version is not None:
         report = json.loads(evidence_file(root, "checks/reflection.json")[1])
         require(v22_reflection.aggregate(reviewed) == summary["reflection"] == report["summary"]
@@ -1178,6 +1196,8 @@ def public_batch(root, kind, status, record, destination):
             issues.append("incomplete_review")
         return dict(issues=issues, payments=payments, handoffs=handoffs,
                     by_action=action_coverage(ledgers, usages, histories),
+                    step_health=dict(digest=summary["step_health"], rates=captured["rates"],
+                                     coverage=captured["capabilities"]["groups"]) if observed else None,
                     windows=counters["windows"], selected=total, charged=charged,
                     lengths=lengths, early_wins=lengths["early_wins"])
     return dict(issues=["missing_reflection"])
@@ -1266,6 +1286,12 @@ def verify(build, roots, document, destination):
         row.update(evidence=[], observed=dict.fromkeys(FACETS, 0), bridges=[])
     source_bridges(items, commit)
     workplan = bind_workplan(items, (ROOT/"config/v22_workplan.json").read_bytes())
+    from scripts.v22_health_catalog import load_catalog
+    monitoring = load_catalog()
+    for row in items:
+        contract = monitoring["tasks"][row["id"]]
+        row["monitoring"] = dict(review=contract["review"], rates=contract["rates"],
+                                 kernel=contract["kernel"])
     report = dict(schema=22, plan=PLAN, contract=PIN, baseline=START, build=commit, items=items, workplan=workplan,
                   stages=[], evidence=[], object_paths=[])
     seen = set()
@@ -1336,6 +1362,20 @@ def action_tables(stages):
         if not stage_row.get("by_action"):
             continue
         rows += ["", f"## 证据 {i} 的逐动作核对", ""]
+        if stage_row.get("step_health"):
+            health = stage_row["step_health"]
+            rows += ["| 逐步复核 | 命中 | 可比机会 | 比率 |", "|---|---:|---:|---:|"]
+            for key, label in (("local_multi", "局部多格全对"), ("final_multi", "最终多格全对"),
+                               ("stable_group", "原点再次稳定"), ("translated", "换位全组命中"),
+                               ("programs", "采用算子命中"), ("program_retry", "失败后同算子再试命中"),
+                               ("control", "局部控制"), ("control_and_frame", "控制且整屏正确"),
+                               ("prefix_valid", "计划成员和参照到位"), ("goal_due", "到期计划目标兑现")):
+                score = health["rates"].get(key)
+                if not score or not score["trials"]:
+                    rows.append(f"| {label} | 未知 | 0 | 未知 |")
+                else:
+                    rows.append(f'| {label} | {score["hits"]} | {score["trials"]} | {score["rate"]:.2%} |')
+            rows += ["", "同批每项验收原文、关联读数、待做检查及各游戏原始分母见该批 checks/health.json。", ""]
         if stage_row["stage"] == "intervention":
             t = stage_row["trials"]
             rows += [f"父批次清单 `{stage_row['parent']['manifest']}`，状态 `{stage_row['parent']['status']}`。",

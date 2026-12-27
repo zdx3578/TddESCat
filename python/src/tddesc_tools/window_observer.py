@@ -95,6 +95,7 @@ class PublicWindowObserver:
         self.epoch = None
         self.final_state = None
         self.last_error = None
+        self.health = None
 
     def publish(self, identity, name, body):
         path = self.directory / identity / (name+".json")
@@ -162,12 +163,15 @@ class PublicWindowObserver:
             game = event["version_refs"]["game"]
             check_receipt_command(command,event,game,allow_sent=True)
             response = confirmed_public_response(self.public,event,command)
+            decision = None
             if event["action"]["id"]:
                 if (self.preceding is None or event["action"]["id"] not in self.preceding[1]["available_actions"]
                         or event.get("dispatch") is None):
                     raise ValueError("A window transport action lost its legal frozen dispatch")
-                check_dispatch_seal(self.public,event,command,self.preceding)
+                decision = check_dispatch_seal(self.public,event,command,self.preceding)
                 self.actions.append(event)
+            if self.health is not None:
+                self.health.accept(event, decision, self.preceding[1] if self.preceding else None, response)
             self.preceding = event,response
             if event["action"]["id"] and len(self.actions)%WINDOW_SIZE==0:
                 self.publish_boundary("recovered_confirmation" if self.recovered else "confirmed",terminal=False)
@@ -272,6 +276,9 @@ class PublicWindowObserver:
                 if self.enabled:
                     config = tomllib.loads(read_public_file(self.public,"agent.toml")[0].decode())
                     self.game = config["environment"]["game_id"]
+                    if launch.get("common_action_version", 0) >= 56 and not launch.get("frozen", False):
+                        from scripts.v22_live_health import LiveHealth
+                        self.health = LiveHealth(self.public, self.write, self.game, WINDOW_SIZE)
             if self.enabled:
                 self.publish_committed()
                 self.ingest_receipts(final=final)
@@ -283,6 +290,8 @@ class PublicWindowObserver:
                     self.replay_terminals = False
                 if final:
                     self.publish_boundary(self.final_state or "supervisor_interrupted",terminal=True)
+                    if self.health is not None:
+                        self.health.snapshot(final=True)
                 self.deliver_feedback()
             self.last_error = None
         except FileNotFoundError:
@@ -294,6 +303,8 @@ class PublicWindowObserver:
             self._error(str(error))
 
     def _error(self, message):
+        if self.health is not None:
+            self.health.fail(message)
         if message != self.last_error:
             print(f"五步诊断监视失败 {self.public} {message}",file=sys.stderr,flush=True)
             self.last_error = message

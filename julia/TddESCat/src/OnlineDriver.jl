@@ -1888,6 +1888,8 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
                 adjacent=freeze_response_commitment(adjacent_memory,knowledge,role_prefix,response_round,adjacent)
             end
             decision_record["adjacent_effect"]=adjacent
+            decision_record["capacity_reading"]=AdjacentEffects.capacity_reading(
+                adjacent_memory,rec.before_ref,adjacent.forecast.command)
             if !isnothing(prediction)
                 union!(prediction.payload["event_reads"],adjacent.reads)
             end

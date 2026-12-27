@@ -504,12 +504,17 @@ class Receipts:
                     windows=windows, plans=len(self.pairs), consumption=sum(bool(u["next_consumption"]) for u in self.uses))
 
 
-def inspect(public, directory, *, partial=False, require_projections=False, require_native=False, require_modes=True):
+def inspect(public, directory, *, partial=False, require_projections=False, require_native=False, require_modes=True,
+            health_review=None):
     directory.mkdir(parents=True, exist_ok=False)
     from scripts.v22_authority import AuthorityAudit
     authority = AuthorityAudit(public) if require_native else None
     ledger = Receipts(ProjectionLedger(public, require_projections), native=require_native, authority=authority)
-    result = audit(public, partial=partial, on_receipt=ledger)
+    def reviewed(event, decision, check, prior, data):
+        ledger(event, decision, check, prior, data)
+        if health_review is not None:
+            health_review.check(event, decision, check, prior, data, ledger)
+    result = audit(public, partial=partial, on_receipt=reviewed)
     require(result["version"] >= 56, "not a V22 ledger")
     timed = timing(public, [r["command"] for r in ledger.rows], partial=partial)
     summary = ledger.finish(result, timed)

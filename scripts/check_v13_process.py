@@ -92,6 +92,8 @@ def check_dispatch_seal(public, event, command, previous=None):
             digest = chunk["sha256"]
             require(read_public_file(public, Path("blobs") / digest, digest=True)[0] == digest,
                     f"Frozen effect declaration blob changed at {ref}")
+    # The supervisor can reuse the exact bytes checked above without reopening a mutable path.
+    return chosen
 
 
 def check_command_binding(public, event, game, *, previous=None):

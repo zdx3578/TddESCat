@@ -26,6 +26,8 @@ from scripts.v21_public25 import batch
 from scripts.v22_window_archive import FORMAT as WINDOW_STORAGE
 from scripts.v22_regression import Checks
 from scripts import v22_reflection
+from scripts import v22_health_review
+from scripts.v22_health_catalog import load_catalog
 from scripts.v22_receipts import aggregate, batch_horizon, inspect
 from tddesc_tools.public_run import implementation_identity
 from tddesc_tools.run import runtime_paths
@@ -151,6 +153,8 @@ class Context:
                           budget_source=str(self.profile.relative_to(ROOT))+"#stages."+self.stage)
             if self.stage in PUBLIC:
                 launch["review_verification"] = v22_reflection.VERSION
+                launch["step_health_version"] = v22_health_review.VERSION
+                launch["step_health_contract"] = load_catalog()["digest"]
             data["launch"] = launch
         return data
 
@@ -166,9 +170,13 @@ def run_game(work):
     row = collect_one(game, directory, report, bundle, seal=seal, agent=COMMON_AGENT)
     if row.get("public"):
         try:
-            detail = inspect(Path(row["public"]), report/game/"receipts", require_projections=True, require_native=True)
+            health = v22_health_review.Review(Path(row["public"]), read(PROFILE)["stages"]["diagnosis"])
+            detail = inspect(Path(row["public"]), report/game/"receipts", require_projections=True, require_native=True,
+                             health_review=health)
             require(detail["game"] == game and detail["protocol"] == protocol, "Wrong receipt attribution")
             row["receipts"] = detail
+            row["health"] = health.finish(detail)
+            save(report/game/"health.json", row["health"])
         except Exception:
             row["receipt_error"] = traceback.format_exc()
             print(game, "receipt_error", row["receipt_error"], flush=True)
@@ -222,6 +230,9 @@ def public(context, seal):
                                         games={r["game"]: r["reflection"] for r in rows if "reflection" in r}))
     if not passed or len(audited) != len(rows) or len(reviewed) != len(rows):
         raise ValueError("Not all selected attempts passed the original and independent checks")
+    require(all("health" in row for row in rows), "Missing per-step health verification")
+    health = v22_health_review.batch_health(rows)
+    save(report/"health.json", health)
     require(not overview["statuses"].get("violated") and not overview["counts"]["missing_windows"]
             and not overview["counts"]["terminal_pending"], "Unresolved review violations or missing checks")
     require(totals["actions"] == original["actions"] == overview["counts"]["actions"]
@@ -235,7 +246,8 @@ def public(context, seal):
     return dict(summary="checks/batch/summary.json", games=len(rows), planned_actions=planned,
                 actual=original["charged_actions"], selected=totals["actions"], wins=original["wins"],
                 full_horizon=lengths["full_horizon"], lengths=lengths, opportunities=totals["plans"],
-                comparison="checks/receipts.json", reflection=overview, window_archives=original["window_archives"])
+                comparison="checks/receipts.json", reflection=overview, window_archives=original["window_archives"],
+                step_health=file_digest(report/"health.json"))
 
 
 def run(args):
