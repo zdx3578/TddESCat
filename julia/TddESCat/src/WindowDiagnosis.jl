@@ -1184,7 +1184,7 @@ function current_window_work(knowledge,request,task)
     return !isnothing(current_output_task(knowledge,task;restart=true)) && current_window_source(knowledge,request)
 end
 
-function active_window_construction_request(requests,knowledge,observation)
+function active_window_construction_request(requests,knowledge,observation;record=nothing)
     tasks=[r for r in requests if r["owner"]=="construction"]
     isempty(tasks) && return nothing
     domain=trial_domain(observation)
@@ -1192,19 +1192,32 @@ function active_window_construction_request(requests,knowledge,observation)
     available=Set(knowledge.constructions.queue)
     rows=NTuple{6,Bool}[]
     owners=Int[]
-    checked=Set{Tuple{String,String,String,Bool}}()
+    checked=Dict{Tuple{String,String,String,Bool},Int}()
+    # Keep only the inputs actually inspected. An alias shares the queue
+    # lookup, never its source proof, selected service or publication.
+    evidence=NamedTuple[]
     for (i,request) in pairs(tasks)
         # Equal eligibility columns use the first ranked witness. Neither
         # its proof nor its later consumption belongs to the other requests.
         scope=response_digest(request["scope"])
         retry=haskey(request,"continuation")
         slot=(request["question"],request["catalog"],scope,retry)
-        slot in checked && continue
+        if haskey(checked,slot)
+            isnothing(record) || push!(evidence,(id=request["id"],alias=checked[slot]))
+            continue
+        end
         task=get(knowledge.constructions.tasks,request["question"],nothing)
-        current_window_work(knowledge,request,task) || continue
-        push!(checked,slot)
+        if !current_window_work(knowledge,request,task)
+            isnothing(record) || push!(evidence,(id=request["id"],live=false))
+            continue
+        end
+        checked[slot]=i
         current=!retry || get(request["source"],"version",0)===3 ||
             (!isnothing(task) && isempty(task.accepted) && !isnothing(current_output_task(knowledge,task;restart=true)))
+        if !isnothing(record)
+            present=isnothing(task) ? nothing : (catalog=task.front.catalog,scope=task.domain)
+            push!(evidence,(;id=request["id"],live=true,current,present,queued=request["question"] in available))
+        end
         push!(rows,(current,scope==key,!isnothing(task),!isnothing(task) && task.front.catalog==request["catalog"],
             !isnothing(task) && task.domain==domain,request["question"] in available))
         push!(owners,i)
@@ -1212,7 +1225,11 @@ function active_window_construction_request(requests,knowledge,observation)
     count_work!("window_construction_requests",length(tasks))
     count_work!("window_construction_checks",length(rows))
     index,_=window_demand(rows)
-    return index==0 ? nothing : tasks[owners[index]]
+    selected=index==0 ? nothing : tasks[owners[index]]
+    if !isnothing(record)
+        record["window_construction_gate"]=(;version=1,evidence,selected=isnothing(selected) ? nothing : selected["id"])
+    end
+    return selected
 end
 
 function active_window_history_request(requests,relations,observation,context;routing_version=1)

@@ -2143,7 +2143,7 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
             decision_record["policy_counterexample"] = policy_counterexample
             policy_counterexample = nothing
         end
-        diagnosis_request=active_window_construction_request(window_requests,knowledge,obs)
+        diagnosis_request=active_window_construction_request(window_requests,knowledge,obs;record=decision_record)
         isnothing(diagnosis_request) || (decision_record["window_construction_request"]=diagnosis_request)
         register_dispatch!(decision_record,session_contract,frozen)
         seal_dispatch_inventory!(decision_record,arbitration)
