@@ -10,7 +10,11 @@ from scripts.v21_effect_invention import InventionAudit, canonical, digest, emit
 
 
 def verify(data):
+    from scripts.v21_scoped_claims import receipt_root
+    from scripts.v22_phase_lineage import PhaseLineage, replay_uses
     audit = InventionAudit()
+    repairs = PhaseLineage()
+    records = []
     trace = data["entries"]
     activities = {}
     for prior, current, out in zip(trace[:-1], trace[1:], data["outputs"], strict=True):
@@ -31,6 +35,9 @@ def verify(data):
         audit.history.append((command, source, frame, frames))
         audience = selected["trace"]["parts"] if selected else []
         audit.validate_generation(row["generation"], command, audience=audience)
+        uses = replay_uses(event, out["decision"], row)
+        records.append([event, receipt_root(event), selected, row, uses, ref, frame, frames])
+        repairs.observe(*records[-1])
         if command[0] == 1:
             activities[ref] = {a["definition"]: a["status"] for a in actions}
     a, b, c, d = (activities[k] for k in ("e6", "e8", "e12", "e14"))
@@ -40,8 +47,85 @@ def verify(data):
     replacement, = c.keys() - b.keys()
     require(c == {survivor: "used", replacement: "admitted"} and c.keys() == d.keys()
             and set(d.values()) == {"used"}, "Unverified recovery")
+    report = repairs.report()
+    link, = report["links"]
+    require((link["parent"]["event"], link["failure"]["event"], link["child"]["event"],
+             link["validation"]["event"], link["reuses"][0]["event"]) == ("e4", "e8", "e10", "e12", "e14")
+            and link["child"]["definition"] == replacement and link["parent"]["definition"] != survivor
+            and link["witnesses"] == [dict(removed=3, counterexample=[4, 1, 0], earlier=[1, 1, 0])]
+            and report["independent_events"] == report["reissued_events"] == report["unique_phase_writes"] == 1
+            and report["repair_outcomes"] == {"used": 1}, "Broken paid repair chain")
     return dict(events=len(data["outputs"]), versions=audit.counts["versions"], retained=survivor,
-                revised=replacement, final=d)
+                revised=replacement, final=d, phase_lineage=report, lineage_controls=lineage_controls(records))
+
+
+def lineage_controls(records):
+    """Perturb a single handoff after upstream checks, not the upstream rule generator."""
+    from scripts.v22_phase_lineage import PhaseLineage
+
+    def check(case):
+        history = PhaseLineage()
+        for record in deepcopy(records):
+            event, _, selected, result, uses, _, *_ = record
+            key = event["event_id"]
+            if key == "e10":
+                branch, = result["generation"]["accepted"]
+                route = branch["path"]["route"]
+                if case == "wrong_member":
+                    route["deletions"][-1]["right"][1] += 1
+                elif case == "old_read":
+                    route["deletions"][-1]["removed"] = 2
+                elif case == "other_origin":
+                    route["deletions"][-1]["left"][0] = 5
+                elif case == "lost_origin":
+                    branch["sources"][1]["before"] = "different"
+                elif case == "missing_port":
+                    route["selected"] = [3]
+                elif case == "reset":
+                    history.reset()
+            if key in ("e12", "e14"):
+                if case == "no_calls":
+                    continue
+                if case == "no_targets":
+                    selected["trace"]["parts"][1]["cells"] = []
+                    uses.pop()
+                    result["parts"][1]["status"] = "no_targets"
+                    result["generation"]["decisions"][1]["status"] = "awaiting_recurrence"
+            if key == "e12" and case == "grant":
+                record[5] = "e10"
+            if key == "e14":
+                if case == "dependent":
+                    record[5] = "e12"
+                elif case == "missing_use":
+                    uses.pop()
+                elif case == "duplicate":
+                    uses.append(uses[-1])
+                elif case == "foreign":
+                    result["parts"][1]["definition"] = "another"
+                elif case == "other_provider":
+                    x, y = selected["trace"]["parts"]
+                    x["cells"].extend(y["cells"])
+            history.observe(*record)
+        return history.report()
+
+    for case in ("wrong_member", "old_read", "other_origin", "lost_origin", "missing_port", "reset"):
+        result = check(case)
+        require(not result["links"] and not result["repairs"], "Spurious phase witness: " + case)
+    for case in ("missing_use", "duplicate", "foreign", "grant"):
+        try:
+            check(case)
+        except ValueError:
+            continue
+        raise ValueError("Unrejected phase audience: " + case)
+    require(check("no_calls")["repair_outcomes"] == {"no_calls": 1}, "Missing call became evidence")
+    require(check("no_targets")["repair_outcomes"] == {"awaiting_only": 1}, "Empty result became support")
+    result = check("dependent")
+    require(result["reissued_events"] == 1 and not result["independent_events"]
+            and not result["unique_phase_writes"], "Repeated group granted credit")
+    result = check("other_provider")
+    require(result["independent_events"] == 1 and not result["unique_phase_writes"],
+            "Shared effect granted exclusive credit")
+    return 14
 
 
 def adverse(data):
