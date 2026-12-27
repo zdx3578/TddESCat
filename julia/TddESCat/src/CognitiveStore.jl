@@ -210,7 +210,6 @@ end
 # tuple and the wrapper around each answer map are immutable. Factor those
 # two products into columns, keeping every mutable descendant in the graph.
 const ScalarClaimTable = Dict{Tuple,NamedTuple}
-const ScalarClaimKey = Tuple{ScalarProgram,Tuple{Vararg{NumericAtom}}}
 
 # A numeric work queue can contain millions of references to the same
 # small palettes. A pair occupies two machine words; expose the original

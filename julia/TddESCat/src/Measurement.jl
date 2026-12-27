@@ -72,6 +72,7 @@ function inverted_programs(x,y,capacity)
 end
 
 const NumericAtom = Tuple{String,Int}
+const ScalarClaimKey = Tuple{ScalarProgram,Tuple{Vararg{NumericAtom}}}
 const NUMERIC_GUARD_COVER = Base.ScopedValues.ScopedValue(false)
 const COUNT_EXPRESSION_READS = Base.ScopedValues.ScopedValue(false)
 numeric_state(x) = (;slots=Dict{String,Int}(),features=isnothing(x) ? Dict{String,Int}() : Dict("value"=>x))

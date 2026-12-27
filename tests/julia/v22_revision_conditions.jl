@@ -248,4 +248,37 @@ end
         @test String(copy(work.scratch))==T.JSON.json(terms)
     end
 end
+
+@testset "修订行按规范内容复用，修改来源、相位与读数后立即分离" begin
+    work=T.RevisionReadings()
+    state=(;slots=Dict("x"=>0,"y"=>2),features=Dict("a"=>0,"b"=>3))
+    row=(;before=0,after=1,state,capacity=9,phase=:final,reads=["before","event"])
+    check(r)=begin
+        version=T.revision_row!(work,r)
+        @test version==T.semantic_hash([r.before,r.after,r.state,r.capacity,string(r.phase),r.reads])
+        version
+    end
+    id=check(row)
+    same=(features=Dict("b"=>3,"a"=>0),slots=Dict("y"=>2,"x"=>0))
+    @test check(merge(deepcopy(row),(;state=same)))==id
+    @test check(merge(row,(;guard_input=(;instance="second"))))==id
+    @test length(work.rows)==1
+    for change in ((;before=1),(;after=nothing),(;phase=:initial),(;capacity=nothing),
+                   (;reads=reverse(row.reads)),(;reads=["before","other"]))
+        @test check(merge(row,change))!=id
+    end
+    copy_row=deepcopy(row)
+    row.state.features["a"]=7
+    @test check(row)!=id
+    row.state.slots["x"]=3
+    @test check(row)!=id
+    reverse!(row.reads)
+    @test check(row)!=id
+    @test check(copy_row)==id && length(work.rows)==10
+    # Numeric equality alone cannot decide the canonical representation.
+    @test check(merge(copy_row,(;before=false)))!=id
+    @test check(merge(copy_row,(;phase="final")))==id
+    @test work.seen_rows==15 && work.separate_rows==2
+    @test isempty(T.RevisionReadings().rows)
+end
 end

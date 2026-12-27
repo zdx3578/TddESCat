@@ -490,6 +490,8 @@ function mechanism_revisions!(syntax,pairs_to_check,checks,event_id,new_scene)
             "event_ref"=>event_id,"counterexamples"=>model.counterexamples,
             "outstanding"=>[model.condition.unresolved; model.condition.excluded; model.unknown]))
     end
+    count_work!("revision_numeric_rows",readings.seen_rows)
+    count_work!("revision_numeric_row_encodings",length(readings.rows)+readings.separate_rows)
     count_work!("revision_numeric_columns",readings.columns)
     count_work!("revision_numeric_sorts",length(readings.groups))
     count_work!("revision_numeric_history_images",length(readings.histories))
