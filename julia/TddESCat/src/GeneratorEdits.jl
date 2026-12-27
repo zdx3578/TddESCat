@@ -166,17 +166,27 @@ end
 # Measure only adjacent alternatives of the actual unsatisfied clause.
 # No candidate tuple is formed across other clauses or their Cartesian
 # product. Sources paid by the fixed prefix are free on both branches.
-function generation_context(q,selected,missing,branch)
-    paid=BitSet()
+# A search uses one temporary price table. Its branch is consumed before
+# descent and no proof may keep references into the scratch arrays.
+struct GenerationScratch
+    paid::BitSet
+    degree::Vector{Int}
+    quote_cost::Vector{Int}
+    reuse::Vector{Int}
+end
+GenerationScratch(n)=GenerationScratch(BitSet(),zeros(Int,n),zeros(Int,n),zeros(Int,n))
+
+function generation_context(q,selected,missing,branch,buffer=GenerationScratch(length(q.costs)))
+    paid=empty!(buffer.paid)
     for p in selected
         union!(paid,q.resources[p])
     end
-    degree=zeros(Int,length(q.costs))
+    degree=fill!(buffer.degree,0)
     for row in missing, i in row
         degree[i]+=1
     end
-    quote_cost=copy(q.costs)
-    reuse=zeros(Int,length(q.costs))
+    quote_cost=copyto!(buffer.quote_cost,q.costs)
+    reuse=fill!(buffer.reuse,0)
     for i in branch, s in q.resources[i]
         if s in paid
             reuse[i]+=q.prices[s]
@@ -264,10 +274,14 @@ function checked_conclusion(ctx,active,y)
     return (;port=y,charge=ctx.quote_cost[y],covered=length(ctx.missing),alternatives=length(active))
 end
 
-mutable struct ReadGenerationRun
-    question::NamedTuple
+# Keep the priced question concrete through the recursive search. The
+# generator definition and its tests remain runtime data, so a new edit
+# does not compile a fresh search implementation.
+mutable struct ReadGenerationRun{Q<:NamedTuple}
+    question::Q
     input::NamedTuple
     rules::Vector{NamedTuple}
+    scratch::Union{Nothing,GenerationScratch}
     trace::Bool
     forks::Vector{NamedTuple}
     calls::Int
@@ -296,12 +310,18 @@ function generate_read_extensions!(run::ReadGenerationRun,selected,missing,branc
     active=branches
     proof=NamedTuple[]
     if !isempty(run.rules) && (!singleton || may_close)
-        ctx=generation_context(run.question,selected,missing,branches)
-        for (k,rule) in pairs(run.rules)
+        isnothing(run.scratch) && (run.scratch=GenerationScratch(length(run.question.costs)))
+        ctx=generation_context(run.question,selected,missing,branches,run.scratch)
+        for (k,entry) in pairs(run.rules)
+            # Both shapes are validated by generation_rules before a pass.
+            rule=entry::Union{@NamedTuple{selector::Int,tests::Vector{Int}},
+                              @NamedTuple{selector::Int,tests::Vector{Int},op::String}}
+            selector=rule.selector
+            tests=rule.tests
             if closes_residual(rule)
-                y=generation_target(ctx,active,rule.selector)
+                y=generation_target(ctx,active,selector)
                 matched=true
-                for test in rule.tests
+                for test in tests
                     run.reads+=1
                     if conclusion_signal(ctx,active,y,abs(test))!=(test>0)
                         matched=false
@@ -321,12 +341,12 @@ function generate_read_extensions!(run::ReadGenerationRun,selected,missing,branc
                 return ClosedReadExtension(y,solved.charge)
             end
             length(active)>1 || continue
-            target=generation_target(ctx,active,rule.selector)
+            target=generation_target(ctx,active,selector)
             original=active
             for x in original
                 x==target && continue
                 matched=true
-                for test in rule.tests
+                for test in tests
                     run.reads+=1
                     if generation_signal(ctx,x,target,abs(test))!=(test>0)
                         matched=false
@@ -362,7 +382,7 @@ function execute_generator(generator,q;limit=100000,trace=true)
 end
 
 function run_read_generator(q,input,rules,limit,trace)
-    run=ReadGenerationRun(q,input,rules,trace,NamedTuple[],0,0,0,0,0,0)
+    run=ReadGenerationRun(q,input,rules,nothing,trace,NamedTuple[],0,0,0,0,0,0)
     work=DiscoveryWork(limit)
     selected=minimum_read_cover(input.cuts,input.costs,work;input.reads,input.prices,execution=run)
     return (;status=isnothing(selected) ? "work_limit" : "solved",selected,states=work.used,

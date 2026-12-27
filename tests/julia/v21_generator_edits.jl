@@ -287,3 +287,35 @@ end
         T.atomic_json(ENV["TDDE_CONCLUSION"],(;parent,train,verified,learned,first,fresh,held,second,grant))
     end
 end
+
+@testset "同一次搜索只复用临时列，兄弟分支逐项重新计价" begin
+    T=TddESCat
+    q=(;rows=[[1,2,4],[2,3],[1,3],[3,4]],costs=[2,0,1,1],
+       resources=[[1,65],[2,125],[1,2],[65,125]],prices=mod.(collect(1:125),7))
+    before=deepcopy(q)
+    buffer=T.GenerationScratch(length(q.costs))
+    for selected in (BitSet([1]),BitSet([2]),BitSet(),BitSet([3]),BitSet([1,4]),BitSet())
+        missing=[BitSet(r) for r in q.rows if isdisjoint(r,selected)]
+        isempty(missing) && continue
+        pivot=argmin(length,missing)
+        paid=Set(j for i in selected for j in q.resources[i])
+        ctx=T.generation_context(q,selected,missing,pivot,buffer)
+        @test ctx.paid===buffer.paid && ctx.degree===buffer.degree
+        @test ctx.reuse===buffer.reuse && ctx.quote_cost===buffer.quote_cost
+        @test ctx.paid==paid
+        for i in eachindex(q.costs)
+            @test ctx.degree[i]==count(r->i in r,missing)
+            prices=i in pivot ? q.resources[i] : Int[]
+            @test ctx.quote_cost[i]==q.costs[i]+sum(q.prices[setdiff(prices,paid)])
+            @test ctx.reuse[i]==sum(q.prices[intersect(prices,paid)])
+        end
+    end
+    @test q==before
+    for selector in 1:7
+        program=T.build_generator([T.generator_rule(selector,[7]),T.conclusion_rule(1,[-15,16])])
+        traced=T.execute_generator(program,q)
+        @test traced.selected==cheapest_independent(q)
+        @test T.execute_generator(program,q;trace=false)==merge(traced,(;forks=NamedTuple[]))
+        @test T.execute_generator(program,q)==traced
+    end
+end
