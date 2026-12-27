@@ -38,13 +38,19 @@ def write_json(path, value):
     return digest(raw)
 
 
-def contract(events, public, game, maximum):
+def contract(events, public, game, maximum, *, scorecard=False):
     """Package historical dispatches as protocol test inputs. No SDK calls or policy outputs."""
     previous = None
     previous_blob = None
     prior = None
     guid = "historical-test-input"
-    for sequence, issue in enumerate(events, 1):
+    if scorecard:
+        result = json.dumps(dict(card_id="test-card")).encode()
+        (public/"blobs"/digest(result)).write_bytes(result)
+        write_json(public/"commands/c000000001.json", dict(command_id="c000000001", sequence=1, before_ref=None,
+            kind="open_scorecard", path="/api/scorecard/open", completion="confirmed", http_status=200,
+            request_body="{}", request_sha256=digest(b"{}"), response_blob=digest(result)))
+    for sequence, issue in enumerate(events, 2 if scorecard else 1):
         reply, _ = next(events), next(events)
         data = dict(reply["value"], guid=guid, game_id=game)
         blob = json.dumps(data).encode()
@@ -56,6 +62,8 @@ def contract(events, public, game, maximum):
         if action["id"] == 6:
             action.update(x=binding[1], y=binding[2])
         body = json.dumps(dict(action, game_id=game))
+        if scorecard and not launched:
+            body = json.dumps(dict(card_id="test-card", game_id=game))
         command = dict(command_id=ref, event_id=event_id, sequence=sequence, expected_game_id=game,
                        expected_guid=guid, request_body=body, request_sha256=digest(body.encode()),
                        before_ref=previous, response_blob=digest(blob), completion="confirmed",
@@ -107,6 +115,35 @@ class LiveHealthTests(unittest.TestCase):
     def feed(self, limit=14):
         stream = self.enterContext(gzip.open(self.source))
         return contract(map(json.loads, stream), self.public, self.game, limit)
+
+    def test_confirmed_scorecard_before_first_reset_only(self):
+        stream = self.enterContext(gzip.open(self.source))
+        packets = list(contract(map(json.loads, stream), self.public, self.game, 2, scorecard=True))
+        observer = PublicWindowObserver(self.public, atomic_json)
+        observer.observe(final=True)
+        self.assertIsNone(observer.last_error)
+        self.assertIsNone(observer.health.fault)
+        self.assertEqual((observer.health.sequence, observer.health.monitor.steps), (4, 2))
+        replay = LiveHealth(self.public, None, self.game, 5, verify=True)
+        for packet in packets:
+            replay.consume(*packet)
+        self.assertEqual(replay.chain, observer.health.chain)
+        path = self.public/"commands/c000000001.json"
+        opening = json.loads(path.read_bytes())
+        other = json.dumps(dict(card_id="other")).encode()
+        (self.public/"blobs"/digest(other)).write_bytes(other)
+        for field, value in dict(kind="reset", sequence=2, completion="sent", request_sha256="0"*64,
+                                 response_blob=digest(other), event_id="hidden").items():
+            write_json(path, dict(opening, **{field: value}))
+            with self.subTest(field=field), self.assertRaises(ValueError):
+                LiveHealth(self.public, None, self.game, 5, verify=True).consume(*packets[0])
+        write_json(path, opening)
+        with self.assertRaises(ValueError):
+            LiveHealth(self.public, None, self.game, 5, verify=True).consume(*packets[1])
+        probe = LiveHealth(self.public, None, self.game, 5, verify=True)
+        probe.consume(*packets[0])
+        with self.assertRaises(ValueError):
+            probe.consume(*packets[2])
 
     def test_every_archived_final_public_action(self):
         # Only local and final forecasts survive in this archive. Do not credit intermediate stages.

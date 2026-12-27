@@ -1,5 +1,6 @@
 """Observe already verified transport receipts. This module never sends actions."""
 from collections import Counter, deque
+from hashlib import sha256
 import json
 import sys
 
@@ -14,6 +15,31 @@ VERSION = 2
 def root_for(public):
     # One supervisor owns each attempt. Keep diagnostic outputs outside learner inputs.
     return public.parent/"grade"/"step-health"
+
+
+def check_scorecard_open(public, event, game):
+    """The recorder's opening request occupies slot one without creating a game event."""
+    from scripts.check_v13_process import check_receipt_command
+    from scripts.v14_public_prefix import public_blob, read_public_file
+
+    require(event["command_ref"] == "c000000002" and event["before_ref"] is None
+            and event["action"] == {"id": 0}, "missing first reset")
+    opening = json.loads(read_public_file(public, "commands/c000000001.json")[0])
+    require(opening["command_id"] == "c000000001" and type(opening["sequence"]) is int
+            and opening["sequence"] == 1 and opening["before_ref"] is None
+            and opening["kind"] == "open_scorecard" and opening["path"] == "/api/scorecard/open"
+            and opening["completion"] == "confirmed" and 200 <= opening["http_status"] < 300
+            and opening.get("event_id") is None and not opening.get("dispatch")
+            and sha256(opening["request_body"].encode()).hexdigest() == opening["request_sha256"],
+            "unverified scorecard opening")
+    body = json.loads(opening["request_body"])
+    require(body == {} or isinstance(body, dict) and set(body) == {"competition_mode"}
+            and body["competition_mode"] is True, "invalid scorecard request")
+    card = json.loads(public_blob(public, opening["response_blob"]))["card_id"]
+    reset = json.loads(read_public_file(public, "commands/c000000002.json")[0])
+    check_receipt_command(reset, event, game, allow_sent=True)
+    require(isinstance(card, str) and card and json.loads(reset["request_body"]) == dict(game_id=game, card_id=card),
+            "reset from another scorecard")
 
 
 def feedback(row):
@@ -131,6 +157,7 @@ def revisit_failures(pending, detail, counts, step):
 
 class LiveHealth:
     def __init__(self, public, write, game, width, *, verify=False):
+        self.public = public
         self.root = root_for(public)
         self.write = write
         self.verify = verify
@@ -192,7 +219,11 @@ class LiveHealth:
         self.growth.clear()
 
     def consume(self, event, decision, prior, data):
-        require(event["before_ref"] == self.previous and event["sequence"] == self.sequence+1
+        expected = self.sequence+1
+        if not self.started and event["sequence"] == 2:
+            check_scorecard_open(self.public, event, self.monitor.game)
+            expected = 2
+        require(event["before_ref"] == self.previous and type(event["sequence"]) is int and event["sequence"] == expected
                 and data["game_id"] == self.monitor.game, "gap in public prefix")
         cmd = list(action(event["action"]))
         row = None
