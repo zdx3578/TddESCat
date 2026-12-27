@@ -212,8 +212,53 @@ function sequence_step!(signature, slots, positions, output, action, offset, com
         input_ports=inputs,output_ports=ports,role_slots,first_step=offset,last_step=offset)
 end
 
+# Number complete typed values independently of member labels. Distinct
+# occurrences of a port stay in the diagram, even for equal values.
+mutable struct ProgramPortLabels
+    values::Dict{Any,Int}
+    members::Dict{Any,Int}
+end
+ProgramPortLabels()=ProgramPortLabels(Dict{Any,Int}(),Dict{Any,Int}())
+program_label!(ids,x)=get!(ids,x,length(ids)+1)
+
+function write_program_port!(input,labels,port,members)
+    cells=members && port isa AbstractVector ? port : ()
+    println(input,program_label!(labels.values,port),' ',length(cells))
+    isempty(cells) || println(input,join((program_label!(labels.members,c) for c in cells),' '))
+end
+
+function program_wire_reasons(worker,requests)
+    isempty(requests) && return Int[]
+    input=IOBuffer()
+    println(input,length(requests))
+    println(input,"-1 0 0")
+    for (links,outgoing,incoming) in requests
+        labels=ProgramPortLabels()
+        println(input,length(outgoing),' ',length(incoming),' ',length(links))
+        for (a,b) in links
+            println(input,Int(a)+1,' ',Int(b)+1)
+        end
+        for ports in (outgoing,incoming),port in ports
+            write_program_port!(input,labels,port,length(links)>1)
+        end
+    end
+    raw=NativeActionCategory.exchange(worker,input,"wire_schedule")
+    length(raw)==length(requests) && all(x->0<=x<=6,raw) || error("Invalid program boundary reply")
+    raw
+end
+
 """Check shared roles as one boundary, including a partition or union of supports."""
 function program_interfaces_match(pairs,outgoing,incoming)
+    isempty(pairs) && return true
+    worker=NativeActionCategory.CHANNEL[]
+    if !isnothing(worker)
+        return only(program_wire_reasons(worker,((pairs,outgoing,incoming),)))==0
+    end
+    isnothing(LIVE_AUTHORITY[]) || error("Missing native program boundary solver")
+    recorded_program_interfaces_match(pairs,outgoing,incoming)
+end
+
+function recorded_program_interfaces_match(pairs,outgoing,incoming)
     pending = Set((Int(i)+1,Int(j)+1) for (i,j) in pairs)
     while !isempty(pending)
         i,j = first(pending)

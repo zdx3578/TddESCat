@@ -89,6 +89,56 @@ ACReadJointBindings:=function(stream,n)
     return ACJointBindings(pieces,distinct,params,frontier,partial,required);
 end;
 
+ACReadPorts := function(stream,n)
+    local ports,info,values,i;
+    if n<0 then Error("invalid port count"); fi;
+    ports:=[];
+    for i in [1..n] do
+        info:=ACRead(stream,2);
+        if info[1]<1 or info[2]<0 then Error("invalid program port"); fi;
+        values:=[];
+        if info[2]>0 then
+            values:=ACRead(stream,info[2]);
+            if Minimum(values)<1 then Error("invalid program member"); fi;
+        fi;
+        Add(ports,[info[1],values]);
+    od;
+    return ports;
+end;
+
+ACReadWires := function(stream,n)
+    local k,info,links,a,b,result;
+    result:=[];
+    for k in [1..n] do
+        info:=ACRead(stream,3);
+        if Minimum(info)<0 then Error("invalid program arity"); fi;
+        links:=List([1..info[3]],j->ACRead(stream,2));
+        a:=ACReadPorts(stream,info[1]);
+        b:=ACReadPorts(stream,info[2]);
+        Add(result,ACWireReason(ACWireComponents(info[1],info[2],links),a,b));
+    od;
+    return result;
+end;
+
+ACReadClicks := function(stream,n,parameters)
+    local shapes,programs,i,info,port,xy,edges,a;
+    if parameters[2]<0 or not parameters[3] in [0,1] then Error("invalid click domain"); fi;
+    shapes:=[]; programs:=[];
+    for i in [1..parameters[2]] do
+        info:=ACRead(stream,5); port:=ACReadPorts(stream,1)[1];
+        xy:=ACReadGroup(stream,2);
+        Add(shapes,[info,port,xy]);
+    od;
+    for i in [1..n] do
+        info:=ACRead(stream,10);
+        if Minimum(info{[1,8]})<1 or Minimum(info{[2,7,9,10]})<0 then Error("invalid click clause"); fi;
+        a:=ACReadPorts(stream,info[9]);
+        edges:=List([1..info[10]],j->ACRead(stream,2));
+        Add(programs,[info,a,edges]);
+    od;
+    return ACProgramClicks(shapes,programs,parameters[3]=1);
+end;
+
 ACRequest := function(stream,op,n,state,initial)
     local a,m,legs,answers,rows,revision,parameters,width,i;
     if op="matches" then
@@ -490,6 +540,8 @@ ACRequest := function(stream,op,n,state,initial)
         return ACIntegerExpressions(ACRead(stream,initial));
     elif op="wire_schedule" then
         parameters:=ACRead(stream,initial);
+        if parameters=[-1,0,0] then return ACReadWires(stream,n); fi;
+        if parameters[1]=-2 then return ACReadClicks(stream,n,parameters); fi;
         if Minimum(parameters)<0 or not parameters[3] in [0,n-1] then Error("invalid wire sizes"); fi;
         rows:=List([1..parameters[1]+n-1],i->ACRead(stream,4));
         legs:=List([1..parameters[2]],i->ACRead(stream,4));

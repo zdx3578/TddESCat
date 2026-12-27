@@ -576,6 +576,114 @@ end;
 # its required sort and whether it writes to the external resource.
 # First prove the typing square on the finite set of all demands. Keep
 # copies separate; a mutation changes the earliest layer of later readers.
+# Ports carry a whole-value label and a list of public member labels.
+# The pushout of the declared span gives connected components, including
+# independent components with equal support. Never merge their obligations.
+ACWireComponents := function(n,m,links)
+    local apex,span,left,right,ids,id,result;
+    if IsEmpty(links) then return []; fi;
+    if ForAny(links,p->not p[1] in [1..n] or not p[2] in [1..m]) then return fail; fi;
+    if Length(links)=1 then return [[[links[1][1]],[links[1][2]],links]]; fi;
+    apex:=FinSet1(Length(links));
+    span:=[MapOfFinSets(apex,List(links,First),FinSet1(n)),
+           MapOfFinSets(apex,List(links,Last),FinSet1(m))];
+    left:=InjectionOfCofactorOfPushout(span,1);
+    right:=InjectionOfCofactorOfPushout(span,2);
+    if PreCompose(span[1],left)<>PreCompose(span[2],right) then
+        Error("noncommuting program boundary");
+    fi;
+    ids:=AsList(PreCompose(span[1],left));
+    left:=AsList(left); right:=AsList(right);
+    result:=[];
+    for id in Set(ids) do
+        Add(result,[Positions(left,id),Positions(right,id),links{Positions(ids,id)}]);
+    od;
+    return result;
+end;
+
+# 0 accepted, 1 missing endpoint, 2 changed whole, 3 non-partitionable,
+# 4 overlapping aliases, 5 unequal unions, 6 unsupported claimed edge.
+ACWireReason := function(components,outputs,inputs)
+    local block,a,b,x,y;
+    if components=fail then return 1; fi;
+    for block in components do
+        a:=outputs{block[1]}; b:=inputs{block[2]};
+        if Length(a)=1 and Length(b)=1 then
+            if a[1][1]<>b[1][1] then return 2; fi;
+        else
+            if ForAny(Concatenation(a,b),port->IsEmpty(port[2])) then return 3; fi;
+            x:=Concatenation(List(a,port->Set(port[2])));
+            y:=Concatenation(List(b,port->Set(port[2])));
+            if Length(Set(x))<>Length(x) or Length(Set(y))<>Length(y) then return 4; fi;
+            if Set(x)<>Set(y) then return 5; fi;
+            if ForAny(block[3],p->IsEmpty(Intersection(outputs[p[1]][2],inputs[p[2]][2]))) then
+                return 6;
+            fi;
+        fi;
+    od;
+    return 0;
+end;
+
+# Derive all command bindings in one request. The host gives full public
+# groups, typed readings, the unfiltered contracts and the active cursors.
+# Work at a geometry is shared. Keep each program's substitutions and
+# boundary separate, even when it yields an identical command.
+ACProgramClicks := function(shapes,programs,permitted)
+    local byform,k,s,a,output,p,rule,links,span,reject,hits,domain,why,
+          numerator,denominator,target,point,valid,address;
+    byform:=[];
+    for k in [1..Length(shapes)] do
+        s:=shapes[k]; a:=s[1];
+        if not a[1] in [1..Length(shapes)+Length(programs)] or
+           a[2]<1 or not a[3] in [0..63] or not a[4] in [0..63] or not a[5] in [1..64]
+           or IsEmpty(s[3]) or ForAny(s[3],z->z[1]<0 or z[1]>z[2] or z[2]>4095)
+           or ForAny([2..Length(s[3])],i->s[3][i-1][2]>=s[3][i][1]-1) then
+            Error("invalid public group");
+        fi;
+        if not IsBound(byform[a[1]]) then byform[a[1]]:=[]; fi;
+        Add(byform[a[1]],k);
+    od;
+    output:=[];
+    for p in programs do
+        rule:=p[1];
+        # 1..6 are the shared boundary reasons. 7..12 are permission,
+        # form, appearance, frozen parameter, grid and membership.
+        reject:=List([1..12],i->0); hits:=[]; domain:=[];
+        if permitted then
+            if IsBound(byform[rule[1]]) then domain:=byform[rule[1]]; fi;
+            reject[8]:=Length(shapes)-Length(domain);
+        else
+            reject[7]:=Length(shapes);
+        fi;
+        if not IsEmpty(domain) then
+            links:=List(Filtered(p[3],e->e[2]=rule[8]),e->[e[1],1]);
+            span:=ACWireComponents(Length(p[2]),1,links);
+            numerator:=rule{[4,5]}; denominator:=rule[6];
+            valid:=rule[3]=1 and ForAll(numerator,x->x in [0..63]) and
+                denominator in [1..64] and Gcd(Concatenation(numerator,[denominator]))=1;
+            for k in domain do
+                s:=shapes[k]; a:=s[1];
+                if rule[2]<>0 and rule[2]<>a[2] then why:=9;
+                elif rule[7]<>0 and rule[7]<>s[2][1] then why:=10;
+                elif not valid or ForAny(numerator,x->(x*a[5]) mod denominator<>0) then why:=11;
+                else
+                    target:=List(numerator,x->QuoInt(x*a[5],denominator));
+                    point:=a{[3,4]}+target;
+                    address:=point[1]+64*point[2];
+                    if not ForAll(point,x->x in [0..63]) or
+                       not ForAny(s[3],z->z[1]<=address and address<=z[2]) then why:=12;
+                    else why:=ACWireReason(span,p[2],[s[2]]); fi;
+                fi;
+                if why=0 then Add(hits,[k,point[1],point[2]]);
+                else reject[why]:=reject[why]+1; fi;
+            od;
+        fi;
+        Add(output,Length(hits)); Append(output,reject);
+        for a in hits do Append(output,a); od;
+    od;
+    return output;
+end;
+
 ACWireSchedule := function(n,ports,demands,proposed)
     local p,size,inputs,uses,universe,arities,values,requests,link,declared,actual,
           inclusion,r,i,j,stage,latest,writer,scheduled,need;

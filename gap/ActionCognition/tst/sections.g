@@ -160,3 +160,25 @@ ACTestJointBinding:=function()
     Print("joint binding fibres checked 4 including sparse budget and null\n");
 end;
 ACTestJointBinding();
+
+ACTestBoundary := function()
+    local span,parts,shape,p,raw;
+    span:=ACWireComponents(2,1,[[1,1],[2,1]]);
+    parts:=[[1,[1,1]],[2,[2]]];
+    if ACWireReason(span,parts,[[3,[1,2]]])<>0
+      or ACWireReason(span,parts,[[3,[1]]])<>5
+      or ACWireReason(span,[[4,[]],parts[2]],[[3,[1,2]]])<>3
+      or ACWireReason(span,[parts[2],parts[2]],[[3,[1,2]]])<>4
+      or ACWireReason(ACWireComponents(2,2,[[1,1],[1,2],[2,2]]),parts,parts)<>6 then
+        Error("lost typed partition or empty link");
+    fi;
+    shape:=[[1,1,6,9,2],[3,[1,2]],[[582,583]]];
+    p:=[[1,1,1,1,0,2,0,3,2,2],parts,[[1,3],[2,3]]];
+    raw:=ACProgramClicks([shape],[p],true);
+    if raw{[1,14,15,16]}<>[1,1,7,9] or Sum(raw{[2..13]})<>0 then
+        Error("lost rescaled click");
+    fi;
+    if ACProgramClicks([shape],[p],false)[8]<>1 then Error("illegal click"); fi;
+    Print("program boundaries checked 7\n");
+end;
+ACTestBoundary();
