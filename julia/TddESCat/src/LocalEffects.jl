@@ -600,12 +600,22 @@ function compose_effects(terms, lo=firstindex(terms), hi=lastindex(terms))
 end
 
 function observed_effect_interfaces(output)
+    interfaces=NamedTuple[]
+    each_effect_interface(output) do index,definition,data
+        push!(interfaces,(;definition...,rows=[data],complete=true))
+    end
+    return interfaces
+end
+
+# Replay the exact declared occurrences from the source, including nested
+# count members and alias identity. This never selects a witness or solves
+# a second join. Visit one interface at a time during the handoff.
+function each_effect_interface(visit,output)
     component_ids,phases = Dict{Symbol,IdDict}(:before=>IdDict(),:after=>IdDict()),(:before,:after)
     event = "event-" * output.event_id
     action = "action-" * output.event_id
     state = (before="state-" * output.before_id,after="state-" * output.event_id)
     prefix = "public-prefix-through-" * output.before_id
-    interfaces = NamedTuple[]
     for (index,effect) in enumerate(output.effects)
         ports = [(ref=event,sort="Event",phase="event"),(ref=action,sort="PublicCommand",phase="event"),
             (ref=state.before,sort="SceneBefore",phase="before"),(ref=state.after,sort="SceneAfter",phase="after"),
@@ -654,10 +664,10 @@ function observed_effect_interfaces(output)
             return name
         end
         push!(edges,(ids[1],ids[2]))
-        push!(interfaces,(ref=string(event,"-effect-",index),event,before=ids[1],after=ids[2],
-            ports,incidence=edges,rows=[data],complete=true,distinct))
+        operation=(String(effect.family),Tuple(effect.values))
+        visit(index,(;ref=string(event,"-effect-",index),event,before=ids[1],after=ids[2],
+            ports,incidence=edges,distinct,operation),data)
     end
-    return interfaces
 end
 
 # Only one source role per competing template is selected for a first
@@ -819,8 +829,10 @@ function relation_corpus(pairs; previous_signature=nothing, observations=Dict{St
                 "ambiguous_scene_transform" : "unresolved_effect_queries"
             continue
         end
+        count_work!("role_interface_opportunities")
         interfaces = interface_reader(output)
         joined = join_effect_roles(interfaces)
+        count_work!("role_interface_"*string(joined.resolution))
         if joined.status != :bound
             dispositions[output.event_id] = "unresolved_effect_interfaces"
             interface_failures[output.event_id] = Dict("event"=>output.event_id,"before"=>output.before_id,
@@ -839,9 +851,7 @@ function relation_corpus(pairs; previous_signature=nothing, observations=Dict{St
         end
         role_slots = [(role_slot(pre,effect,false),role_slot(post,effect,true))
             for (effect,(pre,post)) in zip(output.effects, joined.roles)]
-        effect_terms = ConceptTerm[effect_program(effect,Slot(pre),Slot(post))
-            for (effect,(pre,post)) in zip(output.effects,role_slots)]
-        diagram=bound_effect_program(output,interfaces,joined,role_slots,effect_terms)
+        diagram=bound_effect_program(output,interfaces,joined,role_slots)
         # Only the terms returned across the typed interface reach definition
         # discovery. No effect, call or proof is granted by graph shape alone.
         effect_terms=diagram.terms
@@ -895,6 +905,7 @@ function relation_corpus(pairs; previous_signature=nothing, observations=Dict{St
         end
         rendered = render_term(term)
         syntax = decode_program(rendered,registry)
+        count_work!("role_program_consumptions")
         index = length(programs)
         push!(programs, rendered)
         dispositions[output.event_id] = output.complete ? "compiled" : "compiled_with_unresolved_interpretation"

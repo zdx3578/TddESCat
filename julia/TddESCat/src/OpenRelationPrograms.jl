@@ -142,23 +142,28 @@ function open_program_schedule(graph,registry;layers=nothing)
     copy(answer)
 end
 
-function lower_relation_program(graph,registry;boundary=(),layers=nothing)
+function checked_relation_program(graph,registry;boundary=(),layers=nothing)
     graph.version==1 || throw(ArgumentError("Unknown program representation"))
-    open_program_schedule(graph,registry;layers)
-    terms=ConceptTerm[]
-    for (i,w) in enumerate(graph.wires)
-        all(k->1<=k<i,w.args) || throw(ArgumentError("Cyclic or missing role edge"))
+    schedule=open_program_schedule(graph,registry;layers)
+    order=sortperm(schedule)
+    terms=Vector{ConceptTerm}(undef,length(order))
+    for i in order
+        w=graph.wires[i]
+        all(k->1<=k<i && isassigned(terms,k),w.args) || throw(ArgumentError("Cyclic or missing role edge"))
         t=w.kind=="read" ? Slot(w.op) : w.kind=="literal" ? Literal(w.sort,w.op) :
             w.kind in ("call","boundary") ? Call(w.op,terms[w.args]) : throw(ArgumentError("Unknown edge kind"))
-        push!(terms,t)
+        terms[i]=t
     end
     outputs=terms[graph.outputs]
     # Reject smuggled dead operations, changed read order, branches and
     # multiplicity, including otherwise well-typed rewiring.
     open_relation_program(outputs,graph.ports,registry;boundary)==graph ||
         throw(ArgumentError("Relation program lost a port or occurrence"))
-    return outputs
+    return (;terms=outputs,order)
 end
+
+lower_relation_program(graph,registry;boundary=(),layers=nothing)=
+    checked_relation_program(graph,registry;boundary,layers).terms
 
 function read_role_port(p,binding,invalid)
     lost=p.source in invalid || (p.source,p.phase,p.ref) in invalid
@@ -211,75 +216,117 @@ function run_relation_terms(terms,ports,binding;invalid=(),boundary=())
     end
 end
 
-# Independent linear execution of the string diagram. Each wire is fed
-# by an already executed occurrence and each consumer keeps argument order.
-function run_relation_diagram(graph,binding;invalid=())
+# Standalone interpretation retains the original strict failure order.
+# A total pure program also runs in the checked layer order. Its result
+# and trace remain indexed by the original occurrence, including aliases.
+run_relation_diagram(graph,binding;invalid=())=execute_relation_diagram(graph,binding,invalid,nothing)
+
+function execute_relation_diagram(graph,binding,invalid,order)
     sources=Dict(p.index=>p for p in graph.ports)
-    values=Any[]
-    reads=Int[]
-    calls=String[]
-    branches=Tuple{Int,Int}[]
-    for (i,w) in enumerate(graph.wires)
-        fail(reason)=relation_result(reason,nothing,i,reads,calls,branches)
+    values=Vector{Any}(undef,length(graph.wires))
+    planned=!isnothing(order)
+    if planned
+        isempty(invalid) && all(w->w.kind!="boundary",graph.wires) ||
+            throw(ArgumentError("Only total pure relations can run out of order"))
+    end
+    slots=planned ? Dict{Int,Any}() : nothing
+    function finish(status,failed=nothing)
+        !isnothing(failed) && planned && error("Grounded relation lost a required input")
+        reads=Int[]
+        calls=String[]
+        branches=Tuple{Int,Int}[]
+        for i in 1:something(failed,length(graph.wires))
+            w=graph.wires[i]
+            if w.kind=="read"
+                push!(reads,w.op)
+            elseif w.kind=="call"
+                push!(calls,w.op)
+                w.op=="choose" && push!(branches,(i,values[first(w.args)] ? 2 : 3))
+            end
+        end
+        if planned
+            count_work!("role_wire_occurrences",length(order))
+            count_work!("role_wire_reordered",count(i->order[i]!=i,eachindex(order)))
+            count_work!("role_port_fetches",length(slots))
+            count_work!("role_port_reuses",length(reads)-length(slots))
+        end
+        result=isnothing(failed) ? values[graph.outputs] : nothing
+        relation_result(status,result,failed,reads,calls,branches)
+    end
+    for i in something(order,eachindex(graph.wires))
+        w=graph.wires[i]
         if w.kind=="read"
-            push!(reads,w.op)
-            value=read_role_port(sources[w.op],binding,invalid)
-            isnothing(value) && return fail(:unknown)
+            # Only a repeated read on the exact same input slot is shared.
+            # No value, validity or authority survives this application.
+            if planned && haskey(slots,w.op)
+                value=slots[w.op]
+            else
+                value=read_role_port(sources[w.op],binding,invalid)
+                isnothing(value) && return finish(:unknown,i)
+                planned && (slots[w.op]=value)
+            end
         elseif w.kind=="literal"
             value=w.op
         elseif w.kind=="boundary"
-            return fail(:boundary)
+            return finish(:boundary,i)
         else
             w.kind=="call" || throw(ArgumentError("Unregistered operation"))
-            push!(calls,w.op)
-            args=values[w.args]
-            w.op=="choose" && push!(branches,(i,first(args) ? 2 : 3))
             value=try
-                relation_application(w.op,args)
+                relation_application(w.op,values[w.args])
             catch ex
                 ex isa OverflowError || rethrow()
-                return fail(:overflow)
+                return finish(:overflow,i)
             end
         end
-        push!(values,value)
+        values[i]=value
     end
-    return relation_result(:value,values[graph.outputs],nothing,reads,calls,branches)
+    return finish(:value)
 end
 
-function bound_effect_program(output,interfaces,joined,roles,terms)
+function bound_effect_program(output,interfaces,joined,roles,supplied=nothing)
     joined.status==:bound && joined.resolution==:closed_single && joined.binding.complete &&
         length(joined.binding.rows)==1 && isnothing(joined.binding.cursor) ||
         throw(ArgumentError("Unresolved joint role assignment"))
-    length(terms)==length(interfaces)==length(roles) || throw(ArgumentError("Lost an effect port"))
+    length(output.effects)==length(interfaces)==length(roles)==length(joined.roles) ||
+        throw(ArgumentError("Lost an effect port"))
+    role_witness_stamp(interfaces,joined)==get(joined,:witness,nothing) ||
+        throw(ArgumentError("Stale role witness"))
     inputs=Dict{Int,NamedTuple}()
     binding=only(joined.binding.rows)
-    root="event-"*output.event_id
-    get(binding,root,nothing)==output.event_id &&
-        get(binding,"action-"*output.event_id,nothing)==semantic_hash(output.action) &&
-        get(binding,"state-"*output.before_id,nothing)==(output.before_id,output.frame_before) &&
-        get(binding,"state-"*output.event_id,nothing)==(output.event_id,output.frame_after) &&
-        get(binding,"public-prefix-through-"*output.before_id,nothing)==output.before_id ||
-        throw(ArgumentError("Substituted effect source"))
-    for (c,(before,after)) in zip(interfaces,roles)
-        c.event==root && c.complete && any(row->all(k->haskey(binding,k) &&
-            order_binding_equal(row[k],binding[k]),keys(row)),c.rows) ||
-            throw(ArgumentError("Mixed effect roots or stale assignment"))
-        for (index,ref) in ((before,c.before),(after,c.after))
-            sort,phase=joined.types[ref]
-            source=phase=="before" ? output.before_id : output.event_id
-            p=(;index,ref,sort,phase,source)
+    terms=ConceptTerm[]
+    each_effect_interface(output) do i,expected,data
+        c=interfaces[i]
+        c.complete && get(c,:guard,proven)==proven ||
+            throw(ArgumentError("Unresolved effect occurrence $i"))
+        for key in keys(expected)
+            get(c,key,nothing)==expected[key] ||
+                throw(ArgumentError("Changed effect $i declaration $key"))
+        end
+        for (key,value) in data
+            haskey(binding,key) && order_binding_equal(binding[key],value) ||
+                throw(ArgumentError("Changed effect $i binding $key"))
+        end
+        before,after=roles[i]
+        for (index,ref,source) in ((before,c.before,output.before_id),(after,c.after,output.event_id))
+            sort_name,phase=joined.types[ref]
+            p=(;index,ref,sort=sort_name,phase,source)
             get!(inputs,index,p)==p || throw(ArgumentError("Distinct roles assigned to the same slot"))
         end
+        push!(terms,effect_program(output.effects[i],Slot(before),Slot(after)))
     end
+    isnothing(supplied) || render_term.(supplied)==render_term.(terms) ||
+        throw(ArgumentError("Rewired effect occurrences"))
     registry=evidence_signature()
     graph=open_relation_program(terms,values(inputs),registry)
-    lowered=lower_relation_program(graph,registry)
-    render_term.(lowered)==render_term.(terms) || error("Changed ordered effect program")
+    plan=checked_relation_program(graph,registry)
+    render_term.(plan.terms)==render_term.(terms) || error("Changed ordered effect program")
     original=run_relation_terms(terms,graph.ports,binding)
-    diagram=run_relation_diagram(graph,binding)
-    original.status==:value && original==diagram || error("Unfaithful effect diagram")
-    proof=(;graph,result=response_digest(original),inputs=length(inputs),calls=length(original.calls))
-    return (;terms=lowered,proof)
+    original.status==:value || error("Incomplete effect diagram")
+    diagram=execute_relation_diagram(graph,binding,(),plan.order)
+    original==diagram || error("Unfaithful effect diagram")
+    count_work!("role_program_verified")
+    proof=(;graph,result=response_digest(diagram),inputs=length(inputs),calls=length(diagram.calls))
+    return (;terms=plan.terms,proof)
 end
 
 """Keep every ordered read, including two visits to the same free slot.

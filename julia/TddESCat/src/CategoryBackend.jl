@@ -181,7 +181,23 @@ function join_effect_roles(contracts::AbstractVector;distinct=Tuple{String,Strin
         native_role_vertices(worker,contracts,types)
     end
     roles=[(vertices[c.before],vertices[c.after]) for c in contracts]
-    return (;status,resolution,roles,event=vertices[first(contracts).event],vertices,types,binding,conflict=binding.conflict)
+    result=(;status,resolution,roles,event=vertices[first(contracts).event],vertices,types,binding,conflict=binding.conflict)
+    # A finished assignment can be handed to the effect compiler. The
+    # ordinal CAP diagram alone is reusable across unrelated receipts.
+    status==:bound && all(c->haskey(c,:operation),contracts) || return result
+    return (;result...,witness=role_witness_stamp(contracts,result,distinct))
+end
+
+# Keep the whole input relation, including rejected rows and guards, bound
+# to the exact assignment and the images of the original role occurrences.
+# Adding a competitor invalidates uniqueness even if the old row survives.
+function role_witness_stamp(contracts,joined,extra=())
+    inputs=[(c.ref,c.event,c.before,c.after,get(c,:operation,nothing),
+        [(p.ref,p.sort,p.phase) for p in c.ports],
+        c.incidence,get(c,:distinct,()),c.rows,c.complete,string(get(c,:guard,proven)),
+        string(get(c,:kind,:sufficient)),get(c,:query,nothing)) for c in contracts]
+    semantic_hash((inputs,extra,joined.binding.reads,joined.binding.rows,
+        joined.vertices,joined.types,joined.event,joined.roles))
 end
 
 role_interface_conflict(c,name,reason)=(status=:conflict,resolution=:closed_empty,
