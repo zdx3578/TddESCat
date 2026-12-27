@@ -42,20 +42,43 @@ def freeze(process, before, fresh, number):
     print(frame_text(image), file=process.stdin, flush=True)
     seq, n, elapsed, calls, sent, received, *counts = map(int, process.stdout.readline().split())
     require(seq == number, "future or duplicate decision")
+    require(len(counts) == len(COUNTERS) and min(n, elapsed, calls, sent, received, *counts) >= 0,
+            "invalid work counters")
     frozen = []
     for _ in range(n):
         a, x, y, b, u, v, repeated, translated, refined, pos, neg, width, *raw = map(int, process.stdout.readline().split())
-        require(a in menu and b in menu and (a, x, y) != (b, u, v) and pos and neg
-                and a != 7 and b != 7, "invalid paired proposal")
+        require(a in menu and b in menu and (a, x, y) != (b, u, v) and pos > 0 and neg > 0
+                and 1 <= a <= 6 and 1 <= b <= 6 and {repeated, translated, refined} <= {0, 1}, "invalid paired proposal")
         for kind, col, row in [(a, x, y), (b, u, v)]:
             require(0 <= col < 64 and 0 <= row < 64 if kind == 6 else col == row == -1, "off-grid action")
         targets = [raw[i:i+4] for i in range(0, len(raw), 4)]
         require(len(raw) == 4*width and width == len({tuple(e[:2]) for e in targets}) >= 2
-                and all(image[j][i] == p and p != q for i, j, p, q in targets), "unbound target")
+                and all(0 <= j < len(image) and 0 <= i < len(image[j]) and 0 <= p <= 255 and 0 <= q <= 255
+                        and image[j][i] == p for i, j, p, q in targets)
+                and any(p != q for _, _, p, q in targets), "unbound target")
         frozen.append(dict(command=[a, x, y], opponent=[b, u, v], repeated=repeated,
                            translated=translated, refined=refined, pos=pos, neg=neg, targets=targets))
     return dict(offers=frozen, elapsed_ns=elapsed, calls=calls, sent=sent, received=received,
                 work=dict(zip(COUNTERS, counts, strict=True)))
+
+
+def score(offers, action, frames):
+    hits = []
+    counts = dict(mixed_offered=0, mixed_matched=0, mixed_hits=0, mixed_change_misses=0, mixed_hold_misses=0)
+    for item in offers:
+        targets = item["targets"]
+        mixed = any(p == q for _, _, p, q in targets)
+        counts["mixed_offered"] += mixed
+        if not frames or item["command"] != action:
+            continue
+        misses = {p == q for i, j, p, q in targets if frames[-1][j][i] != q}
+        hits.append(not misses)
+        if mixed:
+            counts["mixed_matched"] += 1
+            counts["mixed_hits"] += int(not misses)
+            counts["mixed_change_misses"] += int(False in misses)
+            counts["mixed_hold_misses"] += int(True in misses)
+    return hits, counts
 
 
 def review(julia, settings, dest, mode):
@@ -87,12 +110,12 @@ def review(julia, settings, dest, mode):
                     print(frame_text(image), file=process.stdin)
                 process.stdin.flush()
                 offers = plan["offers"]
-                matched = [item for item in offers if item["command"] == action and continuous]
-                hits = [all(frames[-1][j][i] == value for i, j, _, value in item["targets"])
-                        for item in matched]
+                require(bool(frames) == bool(continuous), "missing endpoint")
+                hits, mixed = score(offers, action, frames)
+                counts.update(mixed)
                 counts.update(steps=1, eligible=int(continuous), opportunities=int(bool(offers)),
                               offered=len(offers), opposed=int(any(o["command"] != action for o in offers)),
-                              matched_steps=int(bool(matched)), matched=len(matched), matched_hits=sum(hits),
+                              matched_steps=int(bool(hits)), matched=len(hits), matched_hits=sum(hits),
                               translated=sum(o["translated"] for o in offers),
                               refined=sum(o["refined"] for o in offers), **plan["work"])
                 for key in ("calls", "elapsed_ns", "sent", "received"):
