@@ -120,7 +120,7 @@ def train(ask, recipes, frames, rows, shape):
     require(len(columns) <= 16, "outside finite exhaustive reference")
     audit = verify_minima(ledger, columns, y)
     proof_rows = [tuple(next(raw) for _ in range(next(raw))) for _ in range(proofs)]
-    slots, explains = {}, []
+    slots, explains, origins = {}, [], []
     for key in recipes_found:
         tuples = [tuple(columns[j][i] for j in key) for i in range(len(rows))]
         classes = canonical(tuples)
@@ -128,6 +128,10 @@ def train(ask, recipes, frames, rows, shape):
         response = table(tuples, y)
         require(slots.setdefault(classes, len(slots)+1) == index and
                 proof_rows[index-1] == (max(classes), 0, 0, *classes, *response.values()), "invalid CAP action")
+        sources = {}
+        for row, pattern in enumerate(tuples, 1):
+            sources.setdefault(pattern, []).append(row)
+        origins.append(sources)
         explains.append((key, response))
     require(len(slots) == proofs and next(raw, None) is None, "unexplained proof")
     summary = dict(revision=revision, generation=generation, templates=templates, answers=palette,
@@ -136,7 +140,49 @@ def train(ask, recipes, frames, rows, shape):
                    positions=unique, minimal=[s[0] for s in explains], proof_hash=digest(proof_rows), proofs=proofs,
                    concrete_explanations=sum(prod(len(aliases[j]) for j in key) for key, _ in explains),
                    ledger=ledger, work=audit)
-    return dict(summary=summary, keys=keys, codes=codes, aliases=aliases, explains=explains, shape=shape)
+    return dict(summary=summary, keys=keys, codes=codes, aliases=aliases, explains=explains, origins=origins, shape=shape)
+
+
+def section_reference(possibilities):
+    """Concrete expansion for the finite audit. GAP visits observed tuples only."""
+    rows, gaps, pair = [], [], []
+    for index, (answer, sources) in enumerate(possibilities, 1):
+        if answer is None:
+            require(not sources, "unknown answer with borrowed roots")
+            if not gaps or gaps[-1][1] != index-1:
+                gaps.append([index, index])
+            else:
+                gaps[-1][1] = index
+        else:
+            require(answer > 0 and sources and sorted(set(sources)) == sources, "unbound source")
+            rows.append([index, answer, sources])
+            if not pair and answer != rows[0][1]:
+                pair = [1, len(rows)]
+    values = sorted({r[1] for r in rows})
+    if pair:
+        code = -2 if gaps else -1
+    else:
+        code = 0 if gaps or not values else values[0]
+    return dict(size=len(possibilities), values=values, gaps=gaps, conflict=pair, code=code, rows=rows)
+
+
+def checked_section(raw, possibilities, verdict, *, joined=False):
+    expected = section_reference(possibilities)
+    wire = [expected["size"]]
+    for k in ("values", "gaps", "conflict"):
+        data = expected[k]
+        wire.append(len(data))
+        wire.extend(chain.from_iterable(data) if k == "gaps" else data)
+    rows = expected["rows"]
+    if joined:
+        del expected["rows"]  # ordered concatenation of each preceding proof
+    else:
+        wire.append(len(rows))
+        for position, answer, sources in rows:
+            wire.extend([position, answer, len(sources), *sources])
+    require(verdict == expected["code"] and [next(raw, None) for _ in wire] == wire,
+            "changed scope conflict, coverage or origins")
+    return expected
 
 
 def apply(ask, model, frame, questions):
@@ -158,23 +204,30 @@ def apply(ask, model, frame, questions):
             options.append([labels.get(x, 0) for x in value(rows, [frame], definition, model["keys"])])
         candidates[slot] = [tuple(sorted(set(states))) for states in zip(*options, strict=True)]
     patterns = [tuple(candidates[j][i] for j in needed) for i in range(len(rows))]
-    require(classes == canonical(patterns) and max(classes) == groups and next(raw, None) is None and
+    require(classes == canonical(patterns) and max(classes) == groups and next(raw, None) == 1 and
             current == revision and winners == len(model["explains"]), "unbound action result")
     positions = {(q["click"][0]-q["members"][0][0], q["click"][1]-q["members"][0][1]) for q in questions}
     require(pixels == cells*sizes[1] and len(positions) == unique and nodes == unique*union_size(model["codes"]),
             "unmatched activation")
-    forecasts = []
+    proofs = []
     for i, group in enumerate(classes):
-        results = []
-        for key, action in model["explains"]:
-            # This small independent verifier enumerates the exact possibilities.
-            answers = {action.get(tuple(v)) for v in product(*(candidates[j][i] for j in key))}
-            results.append(0 if None in answers else -1 if len(answers) > 1 else next(iter(answers)))
-        require(results == choices[group-1], "suppressed alternate outcome")
-        verdict = set(results)
-        forecasts.append(list(summary["answers"][results[0]-1]) if len(verdict) == 1 and results[0] > 0 else None)
+        if group <= len(proofs):
+            continue
+        all_rows, sections = [], []
+        for slot, (key, action) in enumerate(model["explains"]):
+            sources = model["origins"][slot]
+            possible = [(action.get(v), sources.get(v, [])) for v in product(*(candidates[j][i] for j in key))]
+            sections.append(checked_section(raw, possible, choices[group-1][slot]))
+            all_rows.extend(possible)
+        joined = checked_section(raw, all_rows, next(raw, None), joined=True)
+        proofs.append(dict(choices=patterns[i], sections=sections, combined=joined))
+    require(next(raw, None) is None, "unexplained scope evidence")
+    codes = [proofs[k-1]["combined"]["code"] for k in classes]
+    forecasts = [list(summary["answers"][code-1]) if code > 0 else None for code in codes]
     return dict(forecasts=forecasts, classes=classes, answers=choices, nodes=nodes, pixels=pixels,
-                positions=unique, groups=groups, requests=len(rows))
+                positions=unique, groups=groups, requests=len(rows), proof_version=1, evidence=proofs,
+                conflicts=[i+1 for i, code in enumerate(codes) if code < 0],
+                uncovered=[i+1 for i, code in enumerate(codes) if code in (0, -2)])
 
 
 def fixture(ask):
@@ -193,6 +246,18 @@ def fixture(ask):
     m = train(ask, recipes, [first], examples([1, 4]), shape)
     a = apply(ask, m, [first[0]+[0, 1, 2, 3, 1, 3]], [case(x, 1) for x in (1, 4, 7, 10)])
     require(a["answers"] == [[2], [1], [-1], [0]], "ambiguous and unseen values mixed")
+    # Four aliases agreed during training. A new binding produces two
+    # known answers and an unseen label. A repeated source stays traceable.
+    interior = [[0, 0, 0, 2, 2, 2], first[0], [0, 0, 0, 2, 2, 2]]
+    shifted = [(i, dict(q, members=[[q["members"][0][0], 1]], click=[q["click"][0], 1]))
+               for i, q in examples([1, 4])]
+    mixed = train(ask, recipes, [interior], shifted + [shifted[1]], shape)
+    both = apply(ask, mixed, [[3, 3, 3], [0, 1, 2], [2, 2, 2]], [
+        dict(members=[[1, 1]], click=[2, 1], before=[1])])
+    certificate = both["evidence"][0]["sections"][0]
+    require(both["answers"] == [[-2]] and both["conflicts"] == both["uncovered"] == [1]
+            and both["forecasts"] == [None] and certificate["gaps"] == [[1, 1]]
+            and certificate["rows"] == [[2, 2, [2, 5]], [3, 1, [4]]], "missing mixed witness or backup")
     second = [[0, 0, 1, 0, 0, 2, 0, 1, 0, 2]]
     deep = train(ask, recipes, [second], examples([2, 7]), shape)
     require(deep["summary"]["depth"] == 2, "missed higher-order boundary")
@@ -205,7 +270,7 @@ def fixture(ask):
             "invented hidden distinction")
     require(retire(ask, unresolvable["summary"]["generation"], [2]) == [1], "lost evidence dependency")
     return dict(depths=[r["summary"]["depth"] for r in (initial, m, deep, constant, unresolvable)],
-                unknown=a, unresolved=unresolvable["summary"]["current"])
+                unknown=a, mixed=both, unresolved=unresolvable["summary"]["current"])
 
 
 if __name__ == "__main__":

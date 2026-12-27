@@ -46,5 +46,6 @@ for unavailable in ACFiniteRequirements do
     end)<>[unavailable] then Error("missing operation escaped startup check"); fi;
 od;
 Print("finite startup requirements checked ",Length(ACFiniteRequirements),"\n");
+ReadPackage("ActionCognition","tst/sections.g");
 ReadPackage("ActionCognition","tst/generators.g");
 QUIT_GAP(0);

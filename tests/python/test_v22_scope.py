@@ -34,3 +34,41 @@ class ScopeEvidence(unittest.TestCase):
                          [[1], [1], [0], None, [0]], [[1], [1], [0], [1], None])
         self.assertEqual(counts, dict(questions=5, both=1, lost=1, recovered=2, holds=2, changes=1,
                                       unknown=2, incomparable=1))
+
+    def test_joint_conflict_with_unknown_survives_permutations_and_removal(self):
+        from itertools import permutations, product
+        from tests.bench.v22_scope_audit import section_reference
+
+        mixed = withdrawn = 0
+        for word in product((None, 1, 2), repeat=3):
+            values = [(v, [i] if v else []) for i, v in enumerate(word, 1)]
+            proof = section_reference(values)
+            known = {x for x in word if x}
+            self.assertEqual(proof["values"], sorted(known))
+            self.assertEqual(bool(proof["conflict"]), len(known) > 1)
+            self.assertEqual(bool(proof["gaps"]), None in word)
+            mixed += proof["code"] == -2
+            for perm in permutations(values):
+                other = section_reference(perm)
+                self.assertEqual((proof["code"], proof["values"]), (other["code"], other["values"]))
+            for i in range(3):
+                subset = values.copy()
+                subset[i] = (None, [])
+                fresh = section_reference(subset)
+                self.assertEqual(fresh["rows"], [r for r in proof["rows"] if r[0] != i+1])
+                withdrawn += 1
+        self.assertEqual((mixed, withdrawn), (6, 81))
+
+    def test_wire_cannot_hide_missing_values_conflicts_or_roots(self):
+        from tests.bench.v22_scope_audit import checked_section
+        rows = [(None, []), (2, [2, 5]), (1, [4])]
+        wire = [3, 2, 1, 2, 1, 1, 1, 2, 1, 2, 2, 2, 2, 2, 2, 5, 3, 1, 1, 4]
+        self.assertEqual(checked_section(iter(wire), rows, -2)["conflict"], [1, 2])
+        for i in range(len(wire)):
+            broken = list(wire)
+            broken[i] += 1
+            with self.assertRaises(ValueError):
+                checked_section(iter(broken), rows, -2)
+        for false_code in (-1, 0, 1, 2):
+            with self.assertRaises(ValueError):
+                checked_section(iter(wire), rows, false_code)
