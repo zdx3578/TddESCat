@@ -83,6 +83,34 @@ function response_positions(frame)
     return bycolor
 end
 
+# Each vertex and each directed incidence is an occurrence at its own
+# origin. Relative endpoints are part of the role, not an undirected count.
+function rigid_ports(pose)
+    cells=Dict((x,y)=>c for (x,y,c) in pose)
+    length(cells)==length(pose) || throw(ArgumentError("Repeated composite member"))
+    A=AdjacentEffects
+    out=A.RegisteredReading[]
+    for (x,y,c) in pose
+        origin=(x,y)
+        push!(out,A.RegisteredReading((1,0,0),origin,c))
+        for d in RESPONSE_NEIGHBOURS
+            target=origin.+d
+            haskey(cells,target) || continue
+            push!(out,A.RegisteredReading((2,d...),origin,cells[target]))
+        end
+    end
+    out
+end
+
+function rigid_correspondence(left,right,diagram)
+    isempty(left) && return false
+    proof=AdjacentEffects.registered_section(left,right,diagram)
+    count_work!("rigid_diagram_blocks",proof.blocks)
+    count_work!("rigid_matched_ports",length(proof.equal))
+    isempty(proof.lost) && isempty(proof.entered) && isempty(proof.residual) &&
+        length(proof.equal)==length(left)==length(right)
+end
+
 function rigid_bind(frame,screen,rule)
     # Cache only on immutable retained frames, scoped to the live index.
     key=(rule.background,first(rule.poses))
@@ -94,14 +122,31 @@ function rigid_bind(frame,screen,rule)
         all(c->haskey(positions,c),colors) || return nothing
         rare=argmin(c->(length(positions[c]),c),colors)
         result=nothing
+        worker=NativeActionCategory.CHANNEL[]
+        isnothing(worker) && !isnothing(LIVE_AUTHORITY[]) && error("Missing composite correspondence")
+        diagram=nothing
         for pose in rule.poses
             anchor=first(c for c in pose if last(c)==rare)[1:2]
             sites=Set(c[1:2] for c in pose)
+            source=nothing
             for cell in positions[rare]
                 p=cell.-anchor
-                all(c->response_at(frame,p.+c[1:2])==c[3],pose) || continue
-                all(q->all(d->q.+d in sites || response_at(frame,p.+q.+d) in (-1,rule.background),
-                    RESPONSE_NEIGHBOURS),sites) || continue
+                if isnothing(worker)
+                    all(c->response_at(frame,p.+c[1:2])==c[3],pose) || continue
+                    all(q->all(d->q.+d in sites || response_at(frame,p.+q.+d) in (-1,rule.background),
+                        RESPONSE_NEIGHBOURS),sites) || continue
+                else
+                    # Reject impossible placements before materializing a diagram.
+                    # Re-read the actual support independently of the proposed links.
+                    all(c->response_at(frame,p.+c[1:2])==c[3],(first(pose),last(pose))) || continue
+                    all(q->all(d->q.+d in sites || response_at(frame,p.+q.+d) in (-1,rule.background),
+                        RESPONSE_NEIGHBOURS),sites) || continue
+                    target=ResponseCell[(x,y,response_at(frame,p.+(x,y))) for (x,y,_) in pose]
+                    any(c->c[3] in (-1,rule.background),target) && continue
+                    isnothing(diagram) && (diagram=NativeActionCategory.SectionMemo())
+                    isnothing(source) && (source=rigid_ports(pose))
+                    rigid_correspondence(source,rigid_ports(target),diagram) || continue
+                end
                 isnothing(result) || return nothing
                 result=(;origin=p,pose)
             end

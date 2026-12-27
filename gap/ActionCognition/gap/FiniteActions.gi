@@ -451,6 +451,8 @@ ACFiniteRequirements := Immutable([
     "EmbeddingOfEqualizer",
     "ImageEmbedding",
     "ProjectionInFactorOfFiberProduct",
+    "InjectionOfCofactorOfPushout",
+    "UniversalMorphismFromPushout",
     "ProjectionOntoCoequalizer",
     "UniversalMorphismIntoDirectProduct",
     "ClassifyingMorphismOfSubobject",
@@ -532,4 +534,49 @@ ACWireSchedule := function(n,ports,demands,proposed)
         od;
     od;
     return Concatenation([0],scheduled);
+end;
+
+# A typed directed multigraph is a diagram of sets. Ports are identified
+# along the pullback of their reference maps. The shared interface is
+# discrete: every witnessed edge keeps its own occurrence in the coproduct.
+ACRolePushout := function(pieces)
+    local p,v,t,names,types,vertices,sources,targets,part,labels,legs,l,r,
+          ports,tau,joint,maps,pull,checks,i,j,k,a,b;
+    v:=Sum(pieces,x->Length(x[1]));
+    t:=FinSet1(v);
+    names:=MapOfFinSets(FinSet1(0),[],t);
+    types:=MapOfFinSets(FinSet1(0),[],t);
+    vertices:=[]; sources:=[]; targets:=[];
+    for p in pieces do
+        if Length(Set(p[1]))<>Length(p[1]) or Length(p[1])<>Length(p[2])
+          or Length(p[3])<>Length(p[4]) or
+          ForAny(Concatenation(p[1],p[2]),x->x<1 or x>v) or
+          ForAny(Concatenation(p[3],p[4]),x->x<1 or x>Length(p[1])) then
+            Error("invalid typed multigraph");
+        fi;
+        part:=FinSet1(Length(p[1]));
+        ports:=MapOfFinSets(part,p[1],t);
+        labels:=MapOfFinSets(part,p[2],t);
+        legs:=[names,ports];
+        pull:=[ProjectionInFactorOfFiberProduct(legs,1),ProjectionInFactorOfFiberProduct(legs,2)];
+        if PreCompose(pull[1],names)<>PreCompose(pull[2],ports) then Error("changed shared port"); fi;
+        a:=AsList(PreCompose(pull[1],types)); b:=AsList(PreCompose(pull[2],labels));
+        k:=PositionProperty([1..Length(a)],i->a[i]<>b[i]);
+        if k<>fail then return [-1,AsList(pull[2])[k]]; fi;
+        maps:=[InjectionOfCofactorOfPushout(pull,1),InjectionOfCofactorOfPushout(pull,2)];
+        if PreCompose(pull[1],maps[1])<>PreCompose(pull[2],maps[2]) then Error("noncommuting port pushout"); fi;
+        checks:=[];
+        for tau in [[names,ports],[types,labels]] do
+            joint:=UniversalMorphismFromPushout(pull,t,tau);
+            if ForAny([1,2],j->PreCompose(maps[j],joint)<>tau[j]) then Error("lost pushout reader"); fi;
+            Add(checks,joint);
+        od;
+        names:=checks[1]; types:=checks[2];
+        l:=AsList(maps[1]); r:=AsList(maps[2]);
+        vertices:=Concatenation(l{vertices},r);
+        sources:=Concatenation(l{sources},r{p[3]});
+        targets:=Concatenation(l{targets},r{p[4]});
+    od;
+    if Length(Set(AsList(names)))<>Length(AsList(names)) then Error("duplicate variable"); fi;
+    return Concatenation([Length(AsList(names))],AsList(names),AsList(types),vertices,sources,targets);
 end;

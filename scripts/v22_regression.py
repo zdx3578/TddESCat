@@ -148,10 +148,11 @@ class Checks:
         if "test_design_batch." not in compute or "skipped" in compute or not compute.rstrip().endswith("OK"):
             raise ValueError("Incomplete circuit worker tests")
         direct = (out/"gap.log").read_text().splitlines()
-        if not {"finite actions checked 4369", "finite startup requirements checked 14",
+        if not {"finite actions checked 4369", "finite startup requirements checked 16",
                 "generated gain definitions checked 21388"}.issubset(direct):
             raise ValueError("Missing direct finite-action or generator checks")
         suites = [
+            ("v22_role_pushout",), ("v22_rigid_ports",), ("v21_response_composites",), ("v21_rigid_supports",),
             ("v22_spatial_readings",), ("v19_numeric_relevance",), ("v21_phase_occupation",), ("v21_spatial_crossing",),
             ("v22_order_retrieval",), ("v21_order_invalidation",), ("v21_order_domains",),
             ("stitch_rounds", out/"stitch-restart"), ("v22_plan_replay",), ("finite_policy",),
