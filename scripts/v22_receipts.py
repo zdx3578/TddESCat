@@ -7,7 +7,7 @@ from scripts.v22_commitment import comparison_ticket
 from scripts.v22_operational import digest, legal, require
 from scripts.v22_timing import timing
 from scripts.v22_projection import ProjectionLedger
-from scripts.v22_object_history import classify_law, deletion_evidence, history_report, link_uses, refusal_rows, sufficient_readings
+from scripts.v22_object_history import classify_law, deletion_evidence, history_report, link_uses, refusal_rows, scope_guards, sufficient_readings
 from tests.bench.v22_object_closure import handoffs, payment_key, question_outcomes
 from tests.bench.v21_common_online import audit, binding, classify, edits, image
 
@@ -442,6 +442,9 @@ class Receipts:
             if key not in self.deletions:
                 witnesses = deletion_evidence(p, [self.history[k] for k in support])
                 self.deletions[key] = dict(version=p["version"], support=support, **witnesses)
+            guards = scope_guards(use, self.deletions[key])
+            if guards:
+                use["scope_guards"] = guards
             use.update(level=prior["levels_completed"], fixed_target=key,
                        pairs=[plan["id"] for plan in plans if c["supplier"] in plan["suppliers"]])
             before = event["before_ref"]

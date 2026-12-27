@@ -11,6 +11,32 @@ function example!(worker,index,frame,command,effect;before=nothing)
 end
 
 with_test_kernel(only(ARGS)) do worker
+    @testset "区分已知作用差异和隔离反证的适用条件" begin
+        pattern=A.RolePattern([(0,0,1),(1,0,2)])
+        origins=A.Address[(0,0),(3,0),(6,0)]
+        function learn(rows)
+            examples=A.RoleExample[A.RoleExample(i,origins[b],(a,-1,-1),0,[x,2])
+                                   for (i,(a,b,x)) in pairs(rows)]
+            A.fit_role(worker,pattern,origins,examples,length(examples))
+        end
+        # Two effects for exactly the same observable input at the second
+        # site. Its rows cannot witness a functional answer at the first.
+        rows=[(1,1,1),(2,1,4),(1,2,1),(1,2,4),(2,2,4)]
+        restricted=learn(rows)
+        @test restricted.axes==[:command,:binding]
+        @test restricted.unresolved==2
+        @test only(restricted.scope_deletions)==[(1,2,5,3,4),(0,0,1,3,4)]
+        @test isnothing(A.role_result(restricted,origins[2],(1,-1,-1),A.OffsetWord(),0))
+        @test !isnothing(A.role_result(restricted,origins[1],(1,-1,-1),A.OffsetWord(),0))
+        # A third site supplies the missing positive comparison. Preserve
+        # the original conflict certificate even when the answer is known.
+        both=learn([rows;(1,3,4)])
+        @test only(both.scope_deletions)==[(1,2,5,3,4),(1,6,1,3,4)]
+        @test isempty(learn(rows[1:2]).scope_deletions)
+        alternate=learn([(1,1,1),(1,2,1),(1,2,4)])
+        @test only(alternate.scope_deletions)==[(0,0,1,2,3)]
+        @test alternate.axes==[:binding]
+    end
     @testset "换位后的反例进入下一次拟合，保留内部保持并隔离歧义" begin
         index=A.ResponseIndex()
         first_frame=UInt8[4 2 0 0 0 0]

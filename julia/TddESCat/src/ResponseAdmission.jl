@@ -51,6 +51,7 @@ function role_supplier_record(index,role)
     exposures=unique(e.origin for e in role.examples if e.origin ∉ role.origins)
     isempty(exposures) || (program=merge(program,(exposure=only(exposures),)))
     isnothing(role.reader) || (program=merge(program,(reader=role.reader.proof,)))
+    isempty(role.scope_deletions) || (program=merge(program,(scope_deletions=role.scope_deletions,)))
     length(role.alternatives)>1 && (program=merge(program,(axis_agreement=1,)))
     haskey(index.counters,:multi_window) && (program=merge(program,(membership=AdjacentEffects.role_membership(index,role),)))
     (;program...,version=semantic_hash((;program,atoms)),atoms,role.obstruction,role.deletions,

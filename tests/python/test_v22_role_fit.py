@@ -94,7 +94,35 @@ class RoleFit(unittest.TestCase):
         for choice in keys:
             self.assertEqual([next(raw) for _ in range(1+len(choice))],
                              [len(choice), *(AXES.index(k)+1 for k in choice)])
-        self.assertEqual(list(raw), list(chain.from_iterable(cuts)))
+        self.assertEqual([next(raw) for _ in range(2*len(cuts))], list(chain.from_iterable(cuts)))
+        # Compare to a quadratic oracle that is independent of both
+        # operating implementations. Retain the original observation order.
+        if failed:
+            for key in keys:
+                for name in key:
+                    values = [projection(r, [k for k in key if k != name]) for r in inputs]
+                    pairs = [(i, j) for j in range(len(rows)) for i in range(j) if values[i] == values[j]]
+                    change = next(([i+1,j+1] for i,j in pairs if i+1 not in failed and j+1 not in failed
+                                   and answers[i] != answers[j]), [0,0])
+                    guard = [0,0,0]
+                    for i, j in pairs:
+                        if (i+1 in failed) == (j+1 in failed):
+                            continue
+                        known, blocked = (j, i) if i+1 in failed else (i, j)
+                        opponent = next(n for n, f in enumerate(inputs)
+                                        if f == inputs[blocked] and answers[n] != answers[blocked])
+                        guard = [known+1, blocked+1, opponent+1]
+                        break
+                    self.assertTrue(change[0] or guard[0])
+                    self.assertEqual([next(raw) for _ in range(5)], change + guard)
+        self.assertIsNone(next(raw, None))
+
+    def test_known_and_conflicting_domains_share_an_axis(self):
+        rows = [((a,-1,-1), 0, b) for a,b in [(1,1),(2,1),(1,2),(1,2),(2,2),(1,3)]]
+        for answers in product((1,2), repeat=len(rows)):
+            self.compare(rows, answers)
+            self.compare(rows[:-1], answers[:-1])
+            self.compare(rows[::-1], answers[::-1])
 
     def test_native_menu_binding_and_all_competing_explanations(self):
         # Enumerate every legal point independently. The kernel can use the

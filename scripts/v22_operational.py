@@ -155,6 +155,52 @@ def conflict(inputs, answers, names):
     return [0, 0]
 
 
+def scope_deletions(inputs, answers, raw, family):
+    """Separate known responses and conflict boundaries on the very same rows."""
+    if None not in answers:
+        return []
+    # A blocked row really has two opposed observations under the entire
+    # input language. A row with no observation cannot stand in for either.
+    fibres = defaultdict(dict)
+    rows = list(zip(inputs, answers, raw, strict=True))
+    for i, (features, _, result) in enumerate(rows, 1):
+        require(result is not None, "Missing raw observation")
+        fibres[tuple(sorted(features.items()))].setdefault(result, i)
+    opposite = {}
+    for i, (features, answer, result) in enumerate(rows, 1):
+        group = fibres[tuple(sorted(features.items()))]
+        require((len(group) > 1 and answer is None) or (len(group) == 1 and result == answer),
+                "Unsubstantiated conflict boundary")
+        if answer is None:
+            opposite[i] = next(n for v, n in group.items() if v != result)
+
+    def dropped(remaining):
+        observed, first = {}, {}
+        change, guard = [0, 0], [0, 0, 0]
+        for i, (row, answer, _) in enumerate(rows, 1):
+            k = projection(row, remaining)
+            initial = first.setdefault(k, i)
+            blocked = answer is None
+            if not guard[0] and (initial in opposite) != blocked:
+                known, failed = (initial, i) if blocked else (i, initial)
+                guard = [known, failed, opposite[failed]]
+            if not blocked:
+                prior = observed.setdefault(k, i)
+                if not change[0] and answers[prior - 1] != answer:
+                    change = [prior, i]
+        require(change[0] or guard[0], "Non-minimal input")
+        return change + guard
+
+    return [[dropped([x for x in key if x != name]) for name in key] for key in family]
+
+
+def role_scope_cuts(pattern, rows, inputs, answers, family):
+    if None not in answers:
+        return []
+    raw = [tuple(int(r["after"][y+v, x+u]) for x, y, _ in pattern) for r, (u, v) in rows]
+    return scope_deletions(inputs, answers, raw, family)
+
+
 def response_frontier(pattern, rows, by_event):
     """Rebuild all minimal readings, including after deletion of a response."""
     inputs, outputs = [], []
@@ -217,6 +263,8 @@ def check_program(p, history, patterns, by_event, *, translated_frame=None):
         require(type(p["axis_agreement"]) is int and p["axis_agreement"] == 1 and len(p["alternatives"]) > 1,
                 "invalid agreement version")
         program["axis_agreement"] = p["axis_agreement"]
+    if "scope_deletions" in p:
+        program["scope_deletions"] = p["scope_deletions"]
     if "membership" in p:
         program["membership"] = p["membership"]
     require(p["version"] == digest(dict(program=program, atoms=p["atoms"])), "program version")
@@ -236,6 +284,9 @@ def check_program(p, history, patterns, by_event, *, translated_frame=None):
     require(reader == p.get("reader") and (reader is not None) == ("reader" in p),
             "unverified reader frontier")
     require(values.count(None) == p["unresolved"], "unresolved evidence")
+    if "scope_deletions" in p:
+        cuts = role_scope_cuts(pattern, rows, inputs, values, minima)
+        require(cuts and digest(p["scope_deletions"]) == digest(cuts), "Unverified role separation")
     axes = p["axes"]
     require(list(map(list, minima)) == p["alternatives"] and axes == p["alternatives"][0]
             and set(axes) & {"command", "radius", "offsets", "generated"}, "not minimal or missing alternatives")

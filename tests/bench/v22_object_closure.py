@@ -505,7 +505,7 @@ def next_uses(use, by_event, steps):
                 version_changed=nxt["program"] != use["program"], admitted=nxt["ready"], issued=issued)
 
 
-def success(use, chain, steps, by_event, deletions, cases, arms, events):
+def checked_selection(use, chain, steps, deletions, cases, arms, events):
     row = steps[use["event"]]
     require(row["source"] == "operational" and use["primary"] and use["changed"] and use["hit"]
             and chain["complete"] and chain["discriminated"] and use["next_consumption"]["ready"],
@@ -535,6 +535,11 @@ def success(use, chain, steps, by_event, deletions, cases, arms, events):
             and all(steps[ref]["step"] < row["step"] for ref in tested["support"])
             and {ref for ref, _ in use["source_atoms"]} <= set(tested["support"]),
             "stale or partial member evidence")
+    return row, plan, case, arm, evidence, tested
+
+
+def success(use, chain, steps, by_event, deletions, cases, arms, events):
+    row, plan, case, arm, evidence, tested = checked_selection(use, chain, steps, deletions, cases, arms, events)
     witnesses = {name: tested["readings"][name] for name in use["readings"]}
     require(witnesses and all(x["status"] == "separated" and x["witness"]
                               and x["witness"]["left_answer"] != x["witness"]["right_answer"]
@@ -585,7 +590,8 @@ def close_game(game, ledger, report, linked, timeline):
     direct = direct_index(ledger.uses, rows)
     excluded = {p["id"]: p for p in report.get("excluded", ())}
     chains = {(c["event"], c["supplier"]): c for c in linked["chains"]}
-    rejected, completed = [], []
+    from scripts.v22_object_history import scope_guards
+    rejected, completed, limited = [], [], []
     for row in ledger.rows:
         rejected_row = withdrawal(row, {u["supplier"] for u in uses[row["event"]]})
         if rejected_row:
@@ -593,6 +599,19 @@ def close_game(game, ledger, report, linked, timeline):
     for u, chain in zip(ledger.uses, linked["chains"], strict=True):
         require(all(u[k] == chain[k] for k in ("step", "event", "supplier", "action", "law", "origin")),
                 "reordered supplier link")
+        proof = ledger.deletions.get(u.get("fixed_target"), {})
+        guards = scope_guards(u, proof)
+        require(guards == u.get("scope_guards", []) == chain.get("scope_guards", []),
+                "missing or borrowed role boundary")
+        if guards:
+            require(not chain["connected"], "domain guard claimed a known response")
+            if chain["complete"] and chain["discriminated"]:
+                row, plan, _, _, _, _ = checked_selection(u, chain, rows, ledger.deletions,
+                                                          cases, report["arms"], events)
+                limited.append(dict(**reference(row), supplier=u["supplier"], program=u["program"],
+                                    branch=plan["id"], deletion=u["fixed_target"],
+                                    restrictions=[dict(cut, atoms=[u["source_atoms"][i-1] for i in cut["rows"]])
+                                                  for cut in guards]))
         if chain["connected"]:
             verified = success(u, chain, rows, uses, ledger.deletions, cases, report["arms"], events)
             verified["subsequent"] = subsequent(u, direct, rows, chains, cases, excluded, report["arms"], events)
@@ -619,7 +638,11 @@ def close_game(game, ledger, report, linked, timeline):
                   object_refusals=sum(i["kind"] == "operational" for r in ledger.rows for i in r["refused"]),
                   refused=sum(len(r["refused"]) for r in ledger.rows),
                   retries=sum(len(r["retries"]) for r in rejected))
-    return dict(game=game, counts=counts, successes=completed, withdrawals=rejected, causal_authority=False)
+    result = dict(game=game, counts=counts, successes=completed, withdrawals=rejected, causal_authority=False)
+    if limited:
+        counts["scope_limited"] = len(limited)
+        result["scope_limited"] = limited
+    return result
 
 
 def coverage(games, budget=50):

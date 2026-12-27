@@ -154,6 +154,45 @@ class ObjectHistory(unittest.TestCase):
         row, = refusal_rows(attempts, {"kept"}, [6, 3, 1], "abc")
         self.assertEqual(row["issued_supplier"], ["kept"])
 
+    def test_domain_separation_needs_a_genuine_conflicting_pair(self):
+        from scripts.v22_operational import scope_deletions
+        inputs = [dict(command=x, binding=y) for x,y in [(1,1),(2,1),(1,2),(1,2),(2,2),(1,3)]]
+        raw = [(1,), (4,), (1,), (4,), (4,), (4,)]
+        labels = [*raw[:2], None, None, *raw[4:]]
+        family = [["command","binding"], ["binding","command"]]
+        evidence = scope_deletions(inputs, labels, raw, family)
+        self.assertEqual(evidence[0], [[1,2,5,3,4], [1,6,1,3,4]])
+        self.assertEqual(evidence[1], evidence[0][::-1])
+        limited = scope_deletions(inputs[:-1], labels[:-1], raw[:-1], family)
+        self.assertEqual(limited[0][1], [0,0,1,3,4])
+        with self.assertRaises(ValueError):
+            scope_deletions(inputs, labels, [*raw[:3], raw[2], *raw[4:]], family)
+        with self.assertRaises(ValueError):
+            scope_deletions(inputs, [*labels[:2], (1,), *labels[3:]], raw, family)
+        self.assertEqual(scope_deletions(inputs[:2], labels[:2], raw[:2], [["command"]]), [])
+
+    def test_observed_guards_never_replace_response_differences(self):
+        from scripts.v22_object_history import pair_chains, scope_guards
+        entry = use()
+        entry.update(law=classify_law(entry, 0), next_consumption=dict(served=1, ready=1, shifted=False),
+                     source_atoms=[["a", [0,0]], ["b", [0,0]], ["c", [0,0]]])
+        proof = dict(scope_deletions=[[[0,0,1,2,3]]],
+                     readings=dict(radius=dict(status="unresolved", witness=None, unknown=2)))
+        entry["scope_guards"] = scope_guards(entry, proof)
+        self.assertEqual(entry["scope_guards"], [dict(axes=["radius"], name="radius", rows=[1,2,3])])
+        history = history_report([entry])
+        plan = dict(id="f", step=1, suppliers=["s"], reasons=["early"])
+        trials = dict(game="g", arms=[dict(index=0, selected_reproduced=True)], excluded=[],
+                      cases=[dict(game="g", step=1, plan=plan, verdict="selected_only")])
+        summary = pair_chains(history, trials, [dict(game="g",tasks=[plan])])
+        link, = summary["chains"]
+        self.assertTrue(link["discriminated"] and link["complete"] and link["reissued"])
+        self.assertFalse(link["connected"])
+        self.assertEqual(summary["verified"], 0)
+        for invalid in ([0,0,0,0,0], [0,0,1,2,2], [0,0,1,2,4], [1,3,1,2,3]):
+            with self.assertRaises(ValueError):
+                scope_guards(entry, dict(proof, scope_deletions=[[invalid]]))
+
     def test_counterfactual_cannot_replace_consumption(self):
         from scripts.v22_object_history import pair_chains
         record = use()

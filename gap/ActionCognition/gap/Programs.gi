@@ -847,6 +847,42 @@ ACRoleBasis := function(columns,names,answers)
     return rec(wire:=wire,keys:=List(keys,t->t[5]));
 end;
 
+# A deletion can change the answer on the known image, or only prevent
+# crossing into a contradictory fibre. Keep both witnesses when present.
+# Each guard points to a known row and two real, opposing rows in one
+# full-input class. A missing answer is never used as an observed colour.
+ACRoleScopeCuts := function(columns,keys,labels,full,failed)
+    local n,mask,known,i,groups,key,j,col,seen,proof,answer,guard,x,y,z,result;
+    if IsEmpty(failed) then return []; fi;
+    n:=Length(labels); mask:=BlistList([1..n],failed);
+    known:=Filtered([1..n],i->not mask[i]);
+    groups:=ACClassRows(full);
+    seen:=NewDictionary([],true); result:=[];
+    for key in keys do
+        for j in key do
+            col:=ACRoleJoint(columns,Difference(key,[j]),n);
+            proof:=LookupDictionary(seen,col);
+            if proof=fail then
+                answer:=ACCollision(col{known},labels{known});
+                guard:=ACCollision(col,mask);
+                if IsEmpty(answer) and IsEmpty(guard) then Error("redundant role dimension"); fi;
+                if IsEmpty(answer) then proof:=[0,0]; else proof:=known{answer}; fi;
+                if IsEmpty(guard) then Append(proof,[0,0,0]);
+                else
+                    if mask[guard[1]] then x:=guard[2]; y:=guard[1];
+                    else x:=guard[1]; y:=guard[2]; fi;
+                    z:=First(groups[full[y]],i->labels[i]<>labels[y]);
+                    if z=fail then Error("unwitnessed role conflict"); fi;
+                    Append(proof,[x,y,z]);
+                fi;
+                AddDictionary(seen,col,proof);
+            fi;
+            Append(result,proof);
+        od;
+    od;
+    return result;
+end;
+
 # Relative questions are unique. The evidence rows retain their own
 # predecessor, binding and response. No event number or future site enters
 # the search. Widen the vocabulary only at an actual collision.
@@ -904,6 +940,7 @@ ACFitRole := function(sites,questions,rows,invent)
                         ACRoleWordsWire(words));
     basis:=ACRoleBasis(columns,names,purpose);
     Append(wire,basis.wire);
+    Append(wire,ACRoleScopeCuts(columns,basis.keys,labels,full,failed));
     return rec(wire:=wire,keys:=basis.keys,columns:=columns,words:=words,failed:=failed);
 end;
 

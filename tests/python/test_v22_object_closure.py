@@ -81,6 +81,30 @@ class ObjectClosure(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "unproven alternative"):
             close_game("g", ledger, report, links, events)
 
+    def test_guard_cannot_claim_or_conceal_a_confirmed_effect(self):
+        ledger, report, links, events = ledger_case()
+        use = ledger.uses[0]
+        proof = ledger.deletions[use["fixed_target"]]
+        link = links["chains"][0]
+        use["source_atoms"].extend([["1", [0,0]], ["1", [1,0]]])
+        proof.update(scope_deletions=[[[0,0,1,2,3]]],
+                     readings=dict(radius=dict(status="unresolved", witness=None, unknown=2)))
+        guards = [dict(axes=["radius"], name="radius", rows=[1,2,3])]
+        with self.assertRaisesRegex(ValueError, "missing or borrowed"):
+            close_game("g", ledger, report, links, events)
+        link["scope_guards"] = use["scope_guards"] = guards
+        with self.assertRaisesRegex(ValueError, "domain guard"):
+            close_game("g", ledger, report, links, events)
+        link["connected"] = False
+        links.update(verified=0, reissued=0)
+        checked = close_game("g", ledger, report, links, events)
+        self.assertEqual(len(checked["successes"]), 0)
+        self.assertEqual(checked["counts"]["scope_limited"], 1)
+        self.assertEqual(checked["scope_limited"][0]["restrictions"][0]["atoms"], use["source_atoms"])
+        report["cases"][0]["plan"]["selected"] = [6, 2, 2]
+        with self.assertRaisesRegex(ValueError, "unbound full-domain"):
+            close_game("g", ledger, report, links, events)
+
     def test_member_holds_are_compared_separately(self):
         ledger, report, links, events = ledger_case()
         ledger.uses[0]["goals"][1][3] = 1

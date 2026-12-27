@@ -34,6 +34,11 @@ def deletion_evidence(p, history):
 
     readings = cuts(axes)
     families = {}
+    if None in answers:
+        from scripts.v22_operational import role_scope_cuts
+        family = p["alternatives"] if "axis_agreement" in p else [axes]
+        families["scope_deletions"] = (p["scope_deletions"] if "scope_deletions" in p else
+                                       role_scope_cuts(shape, rows, inputs, answers, family))
     if "axis_agreement" in p:
         families["axis_deletions"] = [dict(axes=key, readings=cuts(key)) for key in p["alternatives"]]
     if any(f["command"] == 6 for f in inputs):
@@ -72,6 +77,30 @@ def deletion_evidence(p, history):
                 indistinguishable_bindings=len(shape)-len(witnesses), invalid_positions=invalid,
                 # Even a distinguishing preimage does not license causal credit.
                 causal_authority=False, **families)
+
+
+def scope_guards(use, proof):
+    """A necessary domain restriction alone does not prove functional separation."""
+    if "scope_deletions" not in proof:
+        return []
+    cuts = proof["scope_deletions"]
+    family = sufficient_readings(use)
+    bound = len(use["source_atoms"])
+    require(len(cuts) == len(family), "Missing scope family")
+    guards = []
+    for j, (axes, tests) in enumerate(zip(family, cuts, strict=True)):
+        readings = proof["readings"] if j == 0 else proof["axis_deletions"][j]["readings"]
+        for name, (a, b, x, y, z) in zip(axes, tests, strict=True):
+            item = readings[name]
+            require(all(type(q) is int and 0 <= q <= bound for q in (a, b, x, y, z))
+                    and ((not a and not b) or 0 < a < b)
+                    and ((not x and not y and not z) or (min(x, y, z) > 0 and len({x, y, z}) == 3))
+                    and (a or x) and bool(a) == (item["status"] == "separated") == bool(item["witness"]),
+                    "Invalid deletion evidence")
+            if not a:
+                require(item["status"] == "unresolved" and item["unknown"] >= 2, "Unproved scope guard")
+                guards.append(dict(axes=axes, name=name, rows=[x, y, z]))
+    return guards
 
 
 def sites(pattern, origin):
@@ -207,6 +236,8 @@ def history_report(uses):
                          status=status, strata=strata, paired=r["pairs"],
                          changed=r["changed"], hit=r["hit"], consumption=consumed,
                          complete=complete, reissued=replayed))
+        if r.get("scope_guards"):
+            rows[-1]["scope_guards"] = r["scope_guards"]
     return dict(suppliers=len(uses), unique=len(seen), chains=rows,
                 complete=len(completed), reissued=len(reissued),
                 laws={key: dict(initial=g["initial"], counts=dict(g["counts"]),
@@ -257,7 +288,8 @@ def pair_chains(history, trials, schedule):
                                      reproduced=arms[key][1]["selected_reproduced"]))
         require(len(outcomes) <= 1, "multiple counterfactuals for the same early ablation")
         paired = bool(outcomes and outcomes[0]["reproduced"] and outcomes[0]["verdict"] == "selected_only")
-        linked.append(dict(**chain, early=outcomes, discriminated=paired, connected=chain["complete"] and paired))
+        linked.append(dict(**chain, early=outcomes, discriminated=paired,
+                           connected=chain["complete"] and paired and not chain.get("scope_guards")))
     return dict(game=trials["game"], chains=linked, verified=sum(r["connected"] for r in linked),
                 different_position=sum(r["connected"] and r["consumption"]["shifted"] for r in linked),
                 reissued=sum(r["connected"] and r["reissued"] for r in linked), causal_authority=False)

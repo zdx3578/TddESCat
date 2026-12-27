@@ -18,6 +18,7 @@ struct ObservedRole
     conflict::BitSet
     obstruction::Tuple{Int,Int}
     deletions::Vector{Tuple{Int,Int}}
+    scope_deletions::Vector{Vector{NTuple{5,Int}}}
     frontier::Int
     unresolved::Int
 end
@@ -179,9 +180,42 @@ function checked_role_plan(fields,table,invent)
         at+=width
     end
     axes=first(alternatives)
-    allunique(alternatives) && at+2length(axes)==length(fields)+1 || error("unbound role proof")
-    deletions=Tuple{Int,Int}[(fields[i],fields[i+1]) for i in at:2:length(fields)]
-    (;obstruction,failed,reader,offsets,alternatives,axes,deletions)
+    last=at+2length(axes)-1
+    extra=isempty(failed) ? 0 : 5sum(length,alternatives)
+    allunique(alternatives) && last+extra==length(fields) || error("unbound role proof")
+    deletions=Tuple{Int,Int}[(fields[i],fields[i+1]) for i in at:2:last]
+    scope_deletions=Vector{NTuple{5,Int}}[]
+    if !isempty(failed)
+        at=last+1
+        readings=Dict{Int,Tuple}()
+        function input(i)
+            get!(readings,i) do
+                e=table.examples[i]
+                role_key(ROLE_AXES,e.command,e.origin,offsets[i],e.previous,relative_read(reader,e.command,e.origin))
+            end
+        end
+        for family in alternatives
+            positions=Int[findfirst(==(name),ROLE_AXES) for name in family]
+            evidence=NTuple{5,Int}[]
+            for selected in positions
+                a,b,x,y,z=ntuple(k->fields[at+k-1],5)
+                at+=5
+                differs(i,j)=all(k->(input(i)[k]!=input(j)[k])==(k==selected),positions)
+                if (a,b)!=(0,0)
+                    1<=a<b<=n && a ∉ failed && b ∉ failed && labels[a]!=labels[b] && differs(a,b) ||
+                        error("unproven known role separation")
+                end
+                if (x,y,z)!=(0,0,0)
+                    all(i->1<=i<=n,(x,y,z)) && x ∉ failed && y in failed && z in failed && differs(x,y) &&
+                        input(y)==input(z) && labels[y]!=labels[z] || error("unproven role boundary")
+                end
+                (a>0 || x>0) || error("empty role separation")
+                push!(evidence,(a,b,x,y,z))
+            end
+            push!(scope_deletions,evidence)
+        end
+    end
+    (;obstruction,failed,reader,offsets,alternatives,axes,deletions,scope_deletions)
 end
 
 function fit_role(worker,pattern,origins,examples,cutoff;invent=true)
@@ -220,7 +254,7 @@ function materialize_role(worker,table,plan)
         i in failed && push!(blocked,c)
     end
     ObservedRole(pattern,origins,examples,offsets,alternatives,axes,reader,proof,labels,
-        classes,support,blocked,obstruction,deletions,cutoff,length(failed))
+        classes,support,blocked,obstruction,deletions,plan.scope_deletions,cutoff,length(failed))
 end
 
 function fit_role(worker,index,pattern,origins;cutoff=length(index.records))
