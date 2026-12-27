@@ -25,6 +25,21 @@ class ReadApplications(unittest.TestCase):
         self.assertEqual(comparison["parent"]["states"] * 2, self.counts["states"])
         self.assertEqual(comparison["rounds"][1]["parent_limit"], 99990)
 
+    def test_search_factors_preserve_independent_charges_and_one_training_vote(self):
+        actual = {}
+        counts, seeds = read_cases(unedited(), dict(root="a"), 3, [self.route]*2,
+                                   ports=self.ports, execution=actual)
+        self.assertEqual((counts, seeds), (self.counts, self.samples))
+        self.assertEqual(actual["rounds"], 4)
+        self.assertEqual(actual["reused"], [[3,1], [4,2]])
+        self.assertEqual({k: 2*v for k,v in actual["executed"].items()}, counts)
+        other = deepcopy(self.route)
+        other["conflict"][0]["cut"] = [1, 2, 4]
+        fresh = {}
+        read_cases(unedited(), dict(root="b"), 3, [self.route, other], ports=self.ports, execution=fresh)
+        self.assertEqual(fresh["reused"], [[3,1]])
+        self.assertGreater(fresh["executed"]["states"], actual["executed"]["states"])
+
     def test_incomplete_parent_cannot_claim_savings(self):
         comparison = compare_read_route(unedited(), self.route, self.traces[0], parent_budget=11)
         self.assertEqual(comparison["status"], "incomplete")

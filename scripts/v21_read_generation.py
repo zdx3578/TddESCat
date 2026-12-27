@@ -115,12 +115,16 @@ def read_comparison_report(grants, applications):
                 outcomes=dict(Counter(p["status"] for p in pairs)), matched_costs=totals)
 
 
-def read_cases(program, scope, order, routes, *, ports=PORTS, traces=None):
+def read_cases(program, scope, order, routes, *, ports=PORTS, traces=None, execution=None):
     counts = Counter()
     examples = []
     seen = set()
     rules = unpack(program)
     base = question(ports)
+    # One transaction, one program and one priced port layout. The
+    # verifier still solves every occurrence, including the repeated ones.
+    first, repeated, executed = {}, [], Counter()
+    rounds = 0
     for route in routes:
         if traces is not None:
             traces.append([])
@@ -130,6 +134,13 @@ def read_cases(program, scope, order, routes, *, ports=PORTS, traces=None):
             limit = 100000 - used
             q = dict(base, rows=list(cuts))
             result = reconstruct(q, rules, limit)
+            if execution is not None:
+                rounds += 1
+                owner = first.setdefault((limit, tuple(map(tuple, cuts))), rounds)
+                if owner != rounds:
+                    repeated.append([rounds, owner])
+                else:
+                    executed.update({k: result[k] for k in METRICS})
             if traces is not None:
                 traces[-1].append((q, limit, result))
             for field in METRICS:
@@ -148,11 +159,14 @@ def read_cases(program, scope, order, routes, *, ports=PORTS, traces=None):
             seen.add(key)
             item = dict(parent=program["definition"], q=q, root=scope["root"], order=order, limit=limit, trace=result)
             examples.append(dict(item, id=digest(item)))
+    if execution is not None:
+        execution.update(version=1, rounds=rounds, reused=repeated, executed=dict(executed))
     return dict(counts), examples
 
 
 class ReadGenerationAudit:
-    def __init__(self, *, compare_uses=False):
+    def __init__(self, *, compare_uses=False, factorized=False):
+        self.factorized = factorized
         self.applications = [] if compare_uses else None
         self.order = 0
         self.events = set()
@@ -235,7 +249,8 @@ class ReadGenerationAudit:
         grant, status, shared, withdrawn = self.choice(scope, invalid)
         program = grant["program"] if grant else unedited()
         traces = [] if self.applications is not None and grant and routes else None
-        counts, examples = read_cases(program, scope, self.order, routes, ports=ports, traces=traces)
+        execution = {} if self.factorized or "execution" in packet else None
+        counts, examples = read_cases(program, scope, self.order, routes, ports=ports, traces=traces, execution=execution)
         if status != "available":
             examples = []
             decision = dict(status=status)
@@ -247,7 +262,12 @@ class ReadGenerationAudit:
                         proof=grant["definition"] if grant else None, epoch=grant["epoch"] if grant else 0,
                         shared=shared, withdrawn=withdrawn, questions=len(routes), counters=counts,
                         sources=[e["id"] for e in examples], decision=decision)
+        if execution and execution["reused"]:
+            expected["execution"] = execution
         require(canonical(expected) == canonical(packet), "Changed generation authority, identity, costs or use")
+        if self.factorized:
+            self.stats.update(read_rounds=execution["rounds"], reused_rounds=len(execution["reused"]))
+            self.stats.update({"executed_"+k: v for k, v in execution["executed"].items()})
         if traces is not None:
             self.applications.append(compare_read_use(self.grants, grant, expected, routes, traces))
         self.stats.update(counts)

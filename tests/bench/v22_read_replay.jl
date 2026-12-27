@@ -3,12 +3,12 @@
 using TddESCat, Statistics
 const T=TddESCat
 
-function read_rules(program)
+function read_program(program)
     nodes=NamedTuple[T.generation_node(r["op"],r["sort"],r["args"],r["value"]) for r in program["nodes"]]
-    return T.generation_rules((;version=program["version"],nodes,definition=program["definition"]))
+    return (;version=program["version"],nodes,definition=program["definition"])
 end
 
-function load_panel(source)
+function load_panel(source;identified=false)
     rows=T.read_json(source)
     length(rows)>0 || error("Empty read panel")
     items=NamedTuple[]
@@ -17,8 +17,9 @@ function load_panel(source)
         key=(entry["game"],entry["event"],entry["position"])
         key in seen && error("Repeated read use")
         push!(seen,key)
-        parent=read_rules(entry["parent"])
-        child=read_rules(entry["child"])
+        parent=T.generation_rules(read_program(entry["parent"]))
+        program=read_program(entry["child"])
+        child=T.generation_rules(program)
         length(child)==length(parent)+1 && child[1:end-1]==parent || error("Not an immediate child")
         for round in entry["rounds"]
             raw=round["q"]
@@ -39,7 +40,11 @@ function load_panel(source)
                     result==merge(expected,(;forks=NamedTuple[])) || error("Changed non-recording run")
                 end
             end
-            push!(items,(;q,input,parent,child,parent_limit,child_limit,trace=entry["trace"],game=entry["game"]))
+            row=(;q,input,parent,child,parent_limit,child_limit,trace=entry["trace"],game=entry["game"])
+            if identified
+                row=merge(row,(;event=(entry["game"],entry["event"]),position=entry["position"],program))
+            end
+            push!(items,row)
         end
     end
     return items,length(seen)
@@ -89,4 +94,4 @@ function main(source,out)
     per_game=Dict(g=>measure(filter(r->r.game==g,items)) for g in sort!(unique(r.game for r in items)))
     T.atomic_json(out,(;input=T.content_hash(read(source)),uses,total,per_game))
 end
-main(ARGS...)
+abspath(PROGRAM_FILE)==abspath(@__FILE__) && main(ARGS...)

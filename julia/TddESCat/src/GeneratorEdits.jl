@@ -750,8 +750,28 @@ function eligible_generator(book::VerifiedGenerationLineage,root,order;invalid=(
     return (;program=deepcopy(current),proof,epoch)
 end
 
-# A request owns its trace and all intermediate cuts. Program references
-# cross a request boundary, search stacks and results never do.
+# One pass is already scoped to a single owner, active generator and trace
+# policy. A question includes every ordered cut, private price and resource
+# incidence, numbered by first use. The remaining search budget is part of
+# its key. A renamed port may therefore share a proof but never a receipt.
+const ReadCoverQuestion = @NamedTuple{rows::Vector{Vector{Int}},costs::Vector{Int},
+                                     resources::Vector{Vector{Int}},prices::Vector{Int}}
+const ReadCoverAnswer=@NamedTuple{status::String,selected::Union{Nothing,Vector{Int}},states::Int,
+    calls::Int,created::Int,removed::Int,probes::Int,refused::Int,reads::Int,forks::Vector{NamedTuple}}
+const ReadCoverReport=@NamedTuple{number::Int,q::ReadCoverQuestion,limit::Int,result::ReadCoverAnswer}
+const ReadCoverImage=Dict{Tuple{Int,ReadCoverQuestion},Int}
+const READ_WORK_FIELDS=(:states,:calls,:created,:removed,:probes,:refused,:reads)
+
+const READ_WORK_KEYS=string.(READ_WORK_FIELDS)
+
+read_work_values(r)=(r.states,r.calls,r.created,r.removed,r.probes,r.refused,r.reads)
+
+function charge_read_search!(counters,result)
+    for (k,n) in zip(READ_WORK_KEYS,read_work_values(result))
+        counters[k]=get(counters,k,0)+n
+    end
+end
+
 mutable struct ReadGenerationPass
     owner::Task
     program::String
@@ -759,45 +779,121 @@ mutable struct ReadGenerationPass
     trace::Bool
     questions::Int
     counters::Dict{String,Int}
-    records::Vector{NamedTuple}
+    records::Vector{ReadCoverReport}
+    local_runs::Vector{ReadCoverReport}
+    depths::Vector{Int}
+    image::Union{Nothing,ReadCoverImage}
+    reused::Vector{Tuple{Int,Int}}
+    sealed::Bool
 end
 
 function ReadGenerationPass(program;trace=false)
     rules=generation_rules(program)
-    return ReadGenerationPass(current_task(),program.definition,rules,trace,0,Dict{String,Int}(),NamedTuple[])
+    return ReadGenerationPass(current_task(),program.definition,rules,trace,0,Dict{String,Int}(),
+        ReadCoverReport[],ReadCoverReport[],Int[],nothing,Tuple{Int,Int}[],false)
+end
+
+function read_factorization(pass)
+    pass.owner===current_task() && !pass.sealed || error("Stale read execution")
+    executed=copy(pass.counters)
+    table=pass.trace ? pass.records : pass.local_runs
+    for (_,prior) in pass.reused
+        r=table[prior].result
+        for (k,n) in zip(READ_WORK_KEYS,read_work_values(r))
+            executed[k]-=n
+        end
+    end
+    return (;version=1,rounds=length(table),reused=copy(pass.reused),executed)
+end
+
+# Each extra conflict adds exactly one ordered row. A depth with a
+# single question only needs its first occurrence. If a second version
+# occurs, build the full index only on a later query of that depth.
+function read_cover_owner!(pass,table,q,limit)
+    depth=length(q.rows)+1
+    index=pass.image
+    next=length(table)+1
+    if isnothing(index)
+        while length(pass.depths)<depth
+            push!(pass.depths,0)
+        end
+        pos=pass.depths[depth]
+        if pos==0
+            pass.depths[depth]=next
+            return next
+        elseif pos>0
+            old=table[pos]
+            old.limit==limit && old.q==q && return pos
+            pass.depths[depth]=-1
+            return next
+        end
+        index=ReadCoverImage()
+        for (i,r) in pairs(table)
+            get!(index,(r.limit,r.q),i)
+        end
+        pass.image=index
+    end
+    return get!(index,(limit,q),next)
 end
 
 function prepare_generation_pass(pass::ReadGenerationPass,ports,costs)
-    pass.owner===current_task() || error("Generator crossed tasks")
+    pass.owner===current_task() && !pass.sealed || error("Generator crossed tasks")
     pass.questions+=1
     return (;pass,number=pass.questions,base=generation_question((),costs;reads=ports))
 end
 
-function generated_read_cover!(plan,cuts,costs,work,reads,prices)
+# On the next conflict, share immutable snapshots of the old rows when
+# they still have exactly the same members. Neither a changed early row
+# nor a different order can be smuggled through by an equal final row.
+function read_cover_question(base,table,number,cuts)
+    isempty(cuts) && return base
+    rows=Vector{Vector{Int}}(undef,length(cuts))
+    prior=isempty(table) || last(table).number!=number ? base.rows : last(table).q.rows
+    for (i,cut) in pairs(cuts)
+        if i<=length(prior) && length(prior[i])==length(cut) && all(x->x in cut,prior[i])
+            rows[i]=prior[i]
+        else
+            rows[i]=collect(cut)
+        end
+    end
+    return merge(base,(;rows))
+end
+
+function generated_read_cover!(plan,cuts,work)
     (;pass,base)=plan
-    pass.owner===current_task() && plan.number==pass.questions && costs==base.costs ||
+    pass.owner===current_task() && !pass.sealed && plan.number==pass.questions ||
         error("Stale read generator")
     work.remaining>0 || return nothing
     limit=work.remaining
-    q=pass.trace ? merge(base,(;rows=collect.(cuts))) : base
-    # The trusted search still runs on the exact original rows and
-    # prices. The graph receives a name-free, sharing-preserving view.
-    input=(;cuts,costs=base.costs,reads,prices)
-    result=run_read_generator(q,input,pass.rules,limit,pass.trace)
+    table=pass.trace ? pass.records : pass.local_runs
+    q=read_cover_question(base,table,plan.number,cuts)
+    round=length(table)+1
+    owner=read_cover_owner!(pass,table,q,limit)
+    if owner!=round
+        result=table[owner].result
+        push!(pass.reused,(round,owner))
+    elseif isempty(cuts)
+        # The empty cover is a terminal search state under every rule.
+        result=(;status="solved",selected=Int[],states=1,calls=0,created=0,
+                removed=0,probes=0,refused=0,reads=0,forks=NamedTuple[])
+    else
+        # No caller-owned price or port table can diverge from the key.
+        input=(;cuts,costs=base.costs,reads=base.resources,prices=base.prices)
+        result=run_read_generator(q,input,pass.rules,limit,pass.trace)
+    end
+    # Logical budgets are per caller. The separate execution proof counts
+    # one search per observed input and retains every consumer in order.
     work.remaining-=result.states
     work.used+=result.states
-    for name in (:states,:calls,:created,:removed,:probes,:refused,:reads)
-        k=string(name)
-        pass.counters[k]=get(pass.counters,k,0)+getproperty(result,name)
-    end
-    pass.trace && push!(pass.records,(;plan.number,q,limit,result))
-    return result.selected
+    charge_read_search!(pass.counters,result)
+    push!(table,(;plan.number,q,limit,result))
+    return isnothing(result.selected) ? nothing : copy(result.selected)
 end
 
 function captured_generation_example(pass,root,order;record=last(pass.records))
     pass.owner===current_task() && pass.trace && record in pass.records ||
         error("No generation recorded for this owner")
     root isa String && !isempty(root) && positive_integer(order) || error("Missing actual source")
-    data=(;parent=pass.program,record.q,root,order,record.limit,trace=record.result)
+    data=deepcopy((;parent=pass.program,record.q,root,order,record.limit,trace=record.result))
     return (;data...,id=semantic_hash(data))
 end

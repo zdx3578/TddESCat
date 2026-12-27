@@ -671,9 +671,15 @@ class InventionAudit:
                 and type(decision.get("read_generation_version", 0)) is int
                 and decision.get("read_generation_version", 0) == read_version,
                 "Changed read generator protocol")
+        factor = session.get("read_factor_version", 0)
+        require(type(factor) is int and 0 <= factor <= read_version
+                and type(decision.get("read_factor_version", 0)) is int
+                and decision.get("read_factor_version", 0) == factor, "Wrong read factor protocol")
         if read_version and self.reader is None:
             from scripts.v21_read_generation import ReadGenerationAudit
-            self.reader = ReadGenerationAudit(compare_uses=self.compare_reads)
+            self.reader = ReadGenerationAudit(compare_uses=self.compare_reads, factorized=bool(factor))
+        if self.reader is not None:
+            require(self.reader.factorized == bool(factor), "Changed read computation protocol")
         require((self.reader is not None) == bool(read_version), "Replaced generation ledger")
         require(type(version) is int and version in (0, 1) and (key in decision) == (key in check) == bool(version),
                 "Wrong phase invention protocol")

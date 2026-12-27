@@ -1882,6 +1882,8 @@ function verify_cognitive_decision(store,ticket;verify_storage=false)
                 error("Effect transport changed after dispatch")
             get(record,"read_generation_version",0)===get(ticket.decision_record,"read_generation_version",0) ||
                 error("Read generation changed after dispatch")
+            get(record,"read_factor_version",0)===get(ticket.decision_record,"read_factor_version",0) ||
+                error("Read execution changed after dispatch")
             get(record,"phase_route_version",0)===get(ticket.decision_record,"phase_route_version",0) ||
                 error("Generated relation comparison changed after dispatch")
             get(record,"unclaimed_version",0)===get(ticket.decision_record,"unclaimed_version",0) ||
@@ -2060,6 +2062,10 @@ function cognitive_run_protocol(session,frozen)
         confirmation===CONFIRMATION_SOURCE_VERSION && get(session,"effect_invention_version",0)===EFFECT_CONSTRUCTION_VERSION) ||
         error("Unknown read generation protocol")
     read_version===0 || (fields=merge(fields,(read_generation_version=read_version,)))
+    factor=get(session,"read_factor_version",0)
+    factor===0 || (factor===1 && read_version===READ_GENERATOR_VERSION) ||
+        error("Unknown read execution protocol")
+    factor===0 || (fields=merge(fields,(read_factor_version=factor,)))
     membership=get(session,"member_observer_version",0)
     membership===0 || (!frozen && membership===MEMBER_OBSERVER_VERSION &&
         confirmation===CONFIRMATION_SOURCE_VERSION) || error("Unknown membership observation protocol")
@@ -2172,6 +2178,8 @@ function checked_recovery_protocol(session,run,frozen)
         error("Changed effect transport checkpoint")
     get(run,:read_generation_version,0)===get(expected,:read_generation_version,0)===
         (isnothing(journal) ? 0 : journal.version) || error("Missing read generation checkpoint")
+    get(run,:read_factor_version,0)===get(expected,:read_factor_version,0) ||
+        error("Changed read execution checkpoint")
     isnothing(journal) || restore_read_generation(journal,run.state.confirmations.seen)
     get(run,:member_observer_version,0)===get(expected,:member_observer_version,0) &&
         (isnothing(get(run.state,:membership,nothing)) ? 0 : run.state.membership.version)===
@@ -2323,6 +2331,8 @@ function recover_session_watermarks!(store,sources,config,session,frozen)
                 error("Missing effect transport ticket")
             get(record,"read_generation_version",0)===get(protocol,:read_generation_version,0) ||
                 error("Missing read generation ticket")
+            get(record,"read_factor_version",0)===get(protocol,:read_factor_version,0) ||
+                error("Missing read execution ticket")
             get(record,"phase_route_version",0)===get(protocol,:phase_route_version,0) ||
                 error("Missing generated relation comparison ticket")
             get(record,"regulation_experiment_version",0)===get(protocol,:regulation_experiment_version,0) ||

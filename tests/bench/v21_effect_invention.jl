@@ -56,7 +56,7 @@ function replay_effect_invention(public,limit;verify=true,learn=false,release=fa
     end
     isnothing(pending[]) || error("Pending effect action")
     base=(;game,rows,phase_branch_version=release ? 2 : 1)
-    return learn ? (;base...,read_generation_version=1) : base
+    return learn ? (;base...,read_generation_version=1,read_factor_version=1) : base
 end
 
 function export_effect_invention(args)

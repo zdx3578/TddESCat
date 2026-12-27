@@ -57,6 +57,16 @@ using Test,TddESCat
             version=T.cognitive_run_protocol(edit,false)
             state=(;generator=1,read_generation=T.read_generation_journal(),confirmations=(;seen=Dict()))
             grant=T.cognitive_run_record(version,state,nothing,nothing,nothing)
+            measured=merge(edit,Dict("read_factor_version"=>1))
+            priced_reads=T.cognitive_run_protocol(measured,false)
+            bill=T.cognitive_run_record(priced_reads,state,nothing,nothing,nothing)
+            @test T.checked_recovery_protocol(measured,bill,false)==priced_reads
+            @test_throws ErrorException T.checked_recovery_protocol(measured,grant,false)
+            @test_throws ErrorException T.checked_recovery_protocol(edit,bill,false)
+            @test_throws ErrorException T.cognitive_run_protocol(merge(phase,Dict("read_factor_version"=>1)),false)
+            for bad in (true,-1,2)
+                @test_throws ErrorException T.cognitive_run_protocol(merge(edit,Dict("read_factor_version"=>bad)),false)
+            end
             @test T.checked_recovery_protocol(edit,grant,false)==version
             motion=merge(edit,Dict("effect_transport_version"=>1))
             live=T.cognitive_run_protocol(motion,false)

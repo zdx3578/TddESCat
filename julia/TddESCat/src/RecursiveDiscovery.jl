@@ -82,6 +82,35 @@ function section_dependencies(reads)
     return prices
 end
 
+# Both generation_question and read_generation_inputs have checked that
+# the sum of *all* private and shared prices fits in Int. A cover pays
+# each at most once. Use the already numbered resources on this path.
+function read_cover_cost(selected,costs::Vector{Int},reads::Vector{Vector{Int}},prices::Vector{Int})
+    cost=sum(i->costs[i],selected;init=0)
+    isempty(prices) && return cost
+    paid=BitSet()
+    for i in selected, id in reads[i]
+        if !(id in paid)
+            push!(paid,id)
+            cost+=prices[id]
+        end
+    end
+    return cost
+end
+
+function read_cover_cost(selected,costs,reads,prices)
+    cost=sum(i->big(costs[i]),selected;init=big(0))
+    if !isempty(prices)
+        paid=Set{String}()
+        for i in selected, (id,_) in get(reads[i],:inputs,())
+            id in paid && continue
+            push!(paid,id)
+            cost+=prices[id]
+        end
+    end
+    return cost
+end
+
 function minimum_read_cover(cuts,costs,work;reads=(),prices=section_dependencies(reads),execution=nothing)
     isnothing(execution) || check_generation_run(execution,cuts,costs,reads,prices)
     visited=Set{BitSet}()
@@ -90,15 +119,7 @@ function minimum_read_cover(cuts,costs,work;reads=(),prices=section_dependencies
         selected in visited && return true
         discovery_step!(work) || return false
         push!(visited,selected)
-        cost=sum(i->big(costs[i]),selected;init=big(0))
-        if !isempty(prices)
-            paid=Set{String}()
-            for i in selected, (id,_) in get(reads[i],:inputs,())
-                id in paid && continue
-                push!(paid,id)
-                cost+=prices[id]
-            end
-        end
+        cost=read_cover_cost(selected,costs,reads,prices)
         key=(cost,length(selected),Tuple(selected))
         !isnothing(best) && key>=best && return true
         missing=filter(row->isdisjoint(selected,row),cuts)
@@ -359,7 +380,7 @@ function separate_readings(rows,ports;work=DiscoveryWork(100000),generator=nothi
     plan=isnothing(generator) ? nothing : prepare_generation_pass(generator,ports,costs)
     while true
         selected=isnothing(plan) ? minimum_read_cover(cuts,costs,work;reads=ports,prices) :
-            generated_read_cover!(plan,cuts,costs,work,ports,prices)
+            generated_read_cover!(plan,cuts,work)
         isnothing(selected) && return result(:work_limit)
         empty!(seen)
         conflict=nothing
