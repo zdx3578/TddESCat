@@ -42,7 +42,7 @@ function integrate_quotient!(memory,frame,command,output,reads,unchanged,contest
         target in allocation.eligible || continue
         push!(distinctions,(;target,first(item.distinctions)...))
     end
-    (;enabled,allocation.extra,allocation.eligible,allocation.held,invented=usage,distinctions,candidate_count,report.conflict,
+    (;enabled,allocation.extra,allocation.eligible,allocation.held,allocation.applied,invented=usage,distinctions,candidate_count,report.conflict,
       confirmed=length(report.confirmed),versions=memory.quotient.worker.versions)
 end
 
@@ -167,4 +167,42 @@ function quotient_control(memory,forecasts,commands,original,owners)
     reason=score[2]==1 ? :quotient_contrast : :quotient_experiment
     prior=argmax([(item[1][1],item[1][2],item[1][5]) for item in ranked])
     (;index,reason,without_distinction=commands[ranked[prior][2]],targets=[(0,edit...) for edit in targets])
+end
+
+# Materialise only the program instances admitted by the composition.
+# A two-dimensional map key is a value, not a JSON object property.
+function read_program_image(program)
+    map(program) do v
+        v isa AbstractDict ? [(k,v[k]) for k in sort!(collect(keys(v)))] : v
+    end
+end
+
+function paid_quotient_bindings(memory,forecast)
+    q=get(forecast,:quotient,nothing)
+    groups=NamedTuple[]
+    (isnothing(q) || (!q.enabled && isempty(q.applied))) && return groups
+    report=memory.quotient.predictions[forecast.command]
+    report.admitted || !q.enabled || error("Unconfirmed endpoint read")
+    function programs(items)
+        definitions=NamedTuple[]
+        for (identity,sources) in items
+            scope,reference,axes,values,answer=identity
+            push!(definitions,(;scope,reference,axes=map(read_program_image,axes),values,answer,sources))
+        end
+        isempty(definitions) && error("Unwitnessed quotient use")
+        allunique(definitions) || error("Repeated quotient reader")
+        definitions
+    end
+    if q.enabled
+        active=programs((x.identity,x.rule.dependencies) for x in report.confirmed)
+        push!(groups,(;kind="endpoint",port=nothing,targets=report.edits,active))
+    end
+    for i in q.applied
+        m=report.members[i]
+        m.value>=0 || error("Conflicting member use")
+        active=programs((x.reading,x.sources) for x in m.candidates if x.verified)
+        targets=Edit[(site...,m.observed,m.value) for site in m.sites]
+        push!(groups,(;kind="member",port=m.scope,targets,active))
+    end
+    groups
 end

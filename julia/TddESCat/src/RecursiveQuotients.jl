@@ -340,6 +340,16 @@ function instantiate_quotient(rule,input)
     (;binding.identity,result,binding.support,rule)
 end
 
+# A block of rules can share its input rows. Exact aliases of the
+# dependency vector are traversed once, including non-matching rules.
+function read_quotient_sources!(reads,rules)
+    seen=Base.IdSet{Vector{String}}()
+    for rule in rules
+        in!(rule.dependencies,seen) || append!(reads,rule.dependencies)
+    end
+    reads
+end
+
 function quotient_forecast(memory,frame,command)
     learning=memory.quotient
     previous=memory.previous
@@ -352,7 +362,7 @@ function quotient_forecast(memory,frame,command)
         reads=String[previous.before,previous.event]
         rules=get(learning.rules,quotient_scope(input),nothing)
         if !isnothing(rules)
-            isempty(rules) || append!(reads,first(rules).dependencies)
+            read_quotient_sources!(reads,rules)
             for rule in rules
                 candidate=instantiate_quotient(rule,input)
                 isnothing(candidate) || push!(candidates,candidate)

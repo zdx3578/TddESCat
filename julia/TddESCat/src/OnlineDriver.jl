@@ -42,7 +42,7 @@ using ..TddESCat: ENDPOINT_HISTORY_VERSION, PREFIX_HISTORY_VERSION, register_cli
     effect_preparation_reads, endpoint_preparation_note, evaluate_circuit_designs, executed_intervention,
     experiment_entry, experiment_event, failure_retry!, family_control, finalize_learning!, finish_startup!,
     frame_key, freeze_circuit_prediction, freeze_construction_use_lineage, freeze_control_use,
-    CONFIRMATION_SOURCE_VERSION, SCOPED_USE_VERSION, freeze_scoped_uses, attach_scoped_history!,
+    CONFIRMATION_SOURCE_VERSION, SCOPED_USE_VERSION, freeze_scoped_uses, attach_scoped_history!, finalize_scoped_uses!,
     UNCLAIMED_VERSION, pending_observations, member_forecast, member_reads, frontier_forecast, frontier_reads, freeze_exact_response,
     freeze_control_uses, freeze_spatial_replications!, freeze_effect_choice_adoptions, freeze_effect_values!, freeze_history_prediction,
     freeze_parent_predictions, freeze_policy_inputs, freeze_prefix_responses, freeze_program_probe,
@@ -2171,6 +2171,7 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
             decision_record["effect_invention"]=bind_effect_menu(phase_methods.menu,item.action;
                 primary=hasproperty(selected,:effect_probe),served=any(c->hasproperty(c,:effect_probe),contracts))
         end
+        finalize_scoped_uses!(decision_record,knowledge.dependencies;memory=adjacent_memory)
         execution_stage!("persist_decision")
         frozen || freeze_relation_reads!(rec.store,knowledge,decision_record)
         decision_digest = write_public_decision(rec.store,id * ".json",decision_record)

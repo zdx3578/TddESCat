@@ -227,6 +227,9 @@ using Test,TddESCat
             edit=merge(alternatives,Dict("withdraw_scoped_use"=>cut))
             sealed=T.cognitive_run_protocol(edit,false)
             @test sealed.withdraw_scoped_use==cut
+            @test sealed.scoped_use_version==5
+            @test T.cognitive_run_protocol(merge(edit,Dict("scoped_use_version"=>4)),false).withdraw_scoped_use==cut
+            @test_throws ErrorException T.cognitive_run_protocol(merge(edit,Dict("scoped_use_version"=>3)),false)
             cursor=T.cognitive_run_record(sealed,(generator=1,),nothing,nothing,nothing)
             @test T.checked_recovery_protocol(edit,cursor,false)==sealed
             @test_throws ErrorException T.checked_recovery_protocol(alternatives,cursor,false)
