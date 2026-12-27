@@ -125,7 +125,8 @@ function admit_response_roles(prefix,memory,knowledge,entry,decision,capacity)
     # The previous optional domain and explicit capacity exclusions make
     # candidate deletion different from an ablation of the ranking signal.
     events=isnothing(index) ? String[] : String[r.change.event for r in index.records]
-    report=(;version=1,stamp,capacity,domain,programs,offers,probes,counts,census,events)
+    reading_review=(;version=1,rows=prefix.plan.readings)
+    report=(;version=1,stamp,capacity,domain,programs,offers,probes,counts,census,events,reading_review)
     if !isnothing(prefix.plan.projection) && hasproperty(prefix.plan.projection,:translations)
         report=merge(report,(translation_review=1,))
     end

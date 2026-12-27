@@ -931,7 +931,11 @@ ACFitRole := function(sites,questions,rows,invent)
     for group in groups do
         if ForAny(group,j->labels[j]<>labels[group[1]]) then Append(failed,group); fi;
     od;
-    if Length(failed)=n then return rec(wire:=[0]); fi;
+    if Length(failed)=n then
+        # A completely blocked image has no executable program. Keep the
+        # first opposing pair in every full input class for the bound query.
+        return rec(wire:=[0],pairs:=List(groups,g->[g[1],First(g,j->labels[j]<>labels[g[1]])]));
+    fi;
     purpose:=ShallowCopy(labels);
     for i in failed do purpose[i]:=0; od;
     if not IsEmpty(failed) then Sort(failed); purpose:=ACPartitionKey(purpose); fi;
@@ -1035,7 +1039,7 @@ end;
 # Only raw rows, legal commands and visible bindings enter this routine.
 # Return one evidence pool per class and action, not a copied proof for
 # every point in an inverse fibre. All indices refer to pre-action rows.
-ACBoundRole := function(sites,questions,rows,scope,locations,hold)
+ACBoundRole := function(sites,questions,rows,scope,locations,hold,review)
     local legal,previous,i,j,r,q,contrast,fit,sections,classes,inverse,
           answer,totals,wire,origin,opponents,positive,bucket,
           key,point,a,x,y,group,verdict,pools,located,n,neg,known,project,exposure;
@@ -1066,7 +1070,11 @@ ACBoundRole := function(sites,questions,rows,scope,locations,hold)
         return [-1];
     fi;
     fit:=ACFitRole(sites,questions,rows,1);
-    if fit.wire=[0] or IsEmpty(Intersection(fit.keys[1],[1..4])) then return [0]; fi;
+    if fit.wire=[0] then
+        if review=2 then return Concatenation([-3],Concatenation(fit.pairs)); fi;
+        return [0];
+    fi;
+    if IsEmpty(Intersection(fit.keys[1],[1..4])) then return [0]; fi;
     sections:=ACRoleSections(fit,rows);
     classes:=sections[1].classes;
     inverse:=ACRoleInverse(sites,questions,rows,fit,legal,hold,exposure);
@@ -1131,5 +1139,16 @@ ACBoundRole := function(sites,questions,rows,scope,locations,hold)
     answer:=Concatenation([Length(fit.wire)],fit.wire,totals,[Length(pools)]);
     for bucket in pools do Add(answer,Length(bucket)); Append(answer,bucket); od;
     Append(answer,wire);
+    # Mixed scopes already carry cuts for all keys. In a fully observed
+    # scope only the leading key was certified in the legacy fit wire.
+    if review=2 and IsEmpty(fit.failed) and Length(fit.keys)>1 then
+        for key in fit.keys{[2..Length(fit.keys)]} do
+            for i in key do
+                verdict:=ACCollision(ACRoleJoint(fit.columns,Difference(key,[i]),n),List(rows,Last));
+                if IsEmpty(verdict) then Error("missing alternative role witness"); fi;
+                Append(answer,verdict);
+            od;
+        od;
+    fi;
     return answer;
 end;

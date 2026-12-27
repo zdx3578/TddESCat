@@ -20,8 +20,9 @@ mutable struct RoleOffers
     deferred::Vector{NamedTuple}
     projection::Union{Nothing,NamedTuple}
     joint::Union{Nothing,NamedTuple}
+    readings::Vector{NamedTuple}
 end
-RoleOffers()=RoleOffers(RoleOffer[],Dict(),NamedTuple[],nothing,nothing)
+RoleOffers()=RoleOffers(RoleOffer[],Dict(),NamedTuple[],nothing,nothing,NamedTuple[])
 
 function count_offer!(plan,name,amount=1)
     plan.counts[name]=get(plan.counts,name,0)+amount
@@ -119,10 +120,68 @@ function role_witness_pool(fields,at,n)
     rows,at+m
 end
 
-function bound_role_offers!(worker,plan,pending,index,job,table,fields,previous,frame,menu,attempts)
+# A row number is meaningful only under the sorted job, binding and
+# frozen event list. Do not persist another copy of the input images.
+function blocked_role_pairs(table,fields)
+    n=length(table.examples)
+    length(fields)>=3 && isodd(length(fields)) && fields[1]==-3 || error("Truncated blocked role")
+    pairs=Tuple{Int,Int}[]
+    for k in 2:2:length(fields)
+        i,j=fields[k],fields[k+1]
+        1<=i<j<=n || error("Unknown blocked role row")
+        a,b=table.examples[i],table.examples[j]
+        a.origin==b.origin && a.previous==b.previous && a.command[1]==b.command[1] &&
+            a.answer!=b.answer || error("Unbound blocked role")
+        if a.command!=b.command
+            # A displaced click may yield the same complete signed word.
+            function nearest(e)
+                point=role_query(e)[3:4]
+                distances=[point .- site for site in role_geometry(table.pattern)]
+                minimum_cost=minimum(d->sum(abs,d),distances)
+                sort!(filter!(d->sum(abs,d)==minimum_cost,distances))
+            end
+            a.command[1]==6 && nearest(a)==nearest(b) || error("Displaced blocked role")
+        end
+        push!(pairs,(i,j))
+    end
+    issorted(pairs) && allunique(first.(pairs)) || error("Repeated blocked role")
+    pairs
+end
+
+function competing_cuts(role,fields,at)
+    extra=Tuple{Int,Int}[]
+    if isempty(role.scope_deletions)
+        for key in Iterators.drop(role.alternatives,1), name in key
+            at+1<=length(fields) || error("Missing competing role witness")
+            i,j=fields[at],fields[at+1]
+            at+=2
+            1<=i<j<=length(role.examples) && role.labels[i]!=role.labels[j] ||
+                error("Unknown competing role witness")
+            function projected(row)
+                e=role.examples[row]
+                role_key(key,e.command,e.origin,role.offsets[row],e.previous,
+                    relative_read(role.reader,e.command,e.origin))
+            end
+            left,right=projected(i),projected(j)
+            all(k->(left[k]!=right[k])==(key[k]==name),eachindex(key)) ||
+                error("Inconsistent competing role witness")
+            push!(extra,(i,j))
+        end
+    end
+    at==length(fields)+1 || error("Trailing competing role witness")
+    extra
+end
+
+function bound_role_offers!(worker,plan,pending,index,job,table,fields,previous,frame,menu,attempts,slot)
     n=fields[1]
-    if n<=0
+    if n==-3
+        pairs=blocked_role_pairs(table,fields)
+        push!(plan.readings,(;slot,status="blocked",pairs))
+        count_offer!(plan,:no_action_read)
+        return
+    elseif n<=0
         n in (-2,-1,0) && length(fields)==1 || error("Unknown role rejection")
+        n==0 && push!(plan.readings,(;slot,status="no_action_axis"))
         count_offer!(plan,n==-2 ? :unsupported_translation : n==-1 ? :no_contrast : :no_action_read)
         return
     end
@@ -167,7 +226,9 @@ function bound_role_offers!(worker,plan,pending,index,job,table,fields,previous,
             role_offer!(pending,index,role,origin,job.basis,command,word,previous,attempts,group,pools[pool],negative)
         end
     end
-    at==length(fields)+1 && length(pending)-start==stats[1]-sum(stats[2:4]) ||
+    extra=competing_cuts(role,fields,at)
+    push!(plan.readings,(;slot,status="fitted",extra,unknown=stats[5],conflict=stats[6],both=stats[7]))
+    length(pending)-start==stats[1]-sum(stats[2:4]) ||
         error("Lost inverse command")
 end
 
@@ -423,10 +484,10 @@ function propose_roles(worker,index,frame,menu,attempts;previous=0,bind=rebind_r
         end
         response=bound_role_request(worker,tables,jobs,frame,menu,previous)
         at=1
-        for (job,table) in zip(jobs,tables)
+        for (slot,(job,table)) in enumerate(zip(jobs,tables))
             n=response[at]
             n>0 && at+n<=length(response) || error("Truncated member response")
-            bound_role_offers!(worker,plan,pending,index,job,table,response[at+1:at+n],previous,frame,menu,attempts)
+            bound_role_offers!(worker,plan,pending,index,job,table,response[at+1:at+n],previous,frame,menu,attempts,slot)
             at+=n+1
         end
         at==length(response)+1 || error("Trailing member responses")

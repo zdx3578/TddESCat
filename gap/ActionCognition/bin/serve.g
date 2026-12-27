@@ -762,13 +762,14 @@ ACRequest := function(stream,op,n,state,initial)
         return ACConstructionSlice(n,ACRead(stream,initial));
     elif op="fit_role" then
         parameters:=ACRead(stream,initial); m:=parameters[1];
-        if parameters=[-1,1] then
+        if parameters in [[-1,1],[-1,2]] then
+            width:=parameters[2];
             revision:=ACRead(stream,9);
             answers:=[];
             for i in [1..n] do
                 parameters:=ACRead(stream,3);
                 legs:=ACReadRole(stream,parameters[1],parameters[2]);
-                rows:=ACBoundRole(legs[1],legs[2],legs[3],revision,ACReadGroup(stream,3),parameters[3]);
+                rows:=ACBoundRole(legs[1],legs[2],legs[3],revision,ACReadGroup(stream,3),parameters[3],width);
                 Add(answers,Length(rows)); Append(answers,rows);
             od;
             return answers;
