@@ -20,6 +20,8 @@ def review(public, image):
     else:
         session = json.loads((public / "learning/session.json").read_bytes())
     audit = InventionAudit()
+    from scripts.v22_phase_lineage import PhaseLineage, replay_uses
+    lineage = PhaseLineage()
     previous = None
     for path in sorted((public / "events").glob("*.json"), key=lambda p: int(p.stem.split("-c")[-1])):
         event = json.loads(path.read_bytes())
@@ -29,6 +31,7 @@ def review(public, image):
         require(response["game_id"] == game, "Wrong game")
         if not event["action"]["id"]:
             audit.reset()
+            lineage.reset()
         else:
             ref = event["command_ref"] + ".json"
             check = json.loads((public / "checks" / ref).read_bytes())
@@ -44,9 +47,17 @@ def review(public, image):
             else:
                 decision = json.loads((public / "decisions" / ref).read_bytes())
             audit.verify(session, decision, check, event, previous, response)
+            if session.get("phase_branch_version") and not session["frozen"]:
+                ticket, result = decision["effect_invention"], check["effect_invention"]
+                uses = replay_uses(event, ticket, result)
+                group = (check.get("repeat_confirmation") or {}).get("group")
+                lineage.record(event, ticket, result, uses, group, previous[1], response)
         previous = event, response
     require(image is None or next(rows, None) is None, "Unknown receipt")
-    return dict(game=game, **audit.report())
+    report = dict(game=game, **audit.report())
+    if session.get("phase_branch_version") and not session["frozen"]:
+        report["phase_lineage"] = dict(**lineage.report(), fixed_replay=image is not None)
+    return report
 
 
 if __name__ == "__main__":

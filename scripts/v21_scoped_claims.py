@@ -370,6 +370,7 @@ class ScopedAudit:
         self.consumption = []
         self.programs = []
         self.quotient_paths = []
+        self.phase_lineage = None
         self.events = set()
         self.goal_protocol = False
         self.pending_goals = {}
@@ -533,6 +534,7 @@ class ScopedAudit:
         self.goal_protocol |= version >= 3
         self.events.add(ref)
         self.unverified.update(unverified)
+        uses = []
         if version == 5 and extra["applications"]:
             # The same event can pay for several providers. Replaced targets
             # stay visible without becoming interventions or confirmations.
@@ -549,6 +551,13 @@ class ScopedAudit:
                     verdicts[r["role"] + "/" + r["status"]] += 1
                 self.quotient_paths.append(dict(**paths, sequence=seq, root=root, verdicts=dict(verdicts)))
             self.programs.append(dict(event=ref, sequence=seq, root=root, uses=uses))
+        if version == 5 and session.get("phase_branch_version") and not session["frozen"]:
+            from scripts.v22_phase_lineage import PhaseLineage
+            if self.phase_lineage is None:
+                self.phase_lineage = PhaseLineage()
+            confirmation = check.get("repeat_confirmation") or {}
+            self.phase_lineage.record(event, decision["effect_invention"], check["effect_invention"],
+                                      uses, confirmation.get("group"), *frames)
         self.receipts[seq] = root
         self.removed.update(cuts)
         for row in facts:
@@ -574,6 +583,8 @@ class ScopedAudit:
 
         if event["action"] != {"id": 0}:
             raise ValueError("A goal interruption requires RESET")
+        if self.phase_lineage is not None:
+            self.phase_lineage.reset()
         if self.motion_requests or motion is not None:
             from scripts.v21_motion_settlements import check_boundary
             check_boundary(self, event, motion)
@@ -627,6 +638,8 @@ class ScopedAudit:
             summary["program_events"] = self.programs
         if self.quotient_paths:
             summary["quotient_paths"] = self.quotient_paths
+        if self.phase_lineage is not None:
+            summary["phase_lineage"] = self.phase_lineage.report()
         if self.motion_applications:
             summary["motion_applications"] = list(self.motion_applications.values())
         if self.motion_requests:
