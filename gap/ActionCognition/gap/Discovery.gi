@@ -781,3 +781,53 @@ ACJointSearch := function(cols,choices,limit,queue,solutions,at,checked)
     od;
     return result;
 end;
+
+# A proposed write, an unexplained endpoint and an ordered transition are
+# distinct evidence. A read of one frame cannot answer a reversal question.
+# Collect only the first representative of each exact readout definition.
+ACUnclaimed := function(rows)
+    local seen, reply, i, r, kind, phase, value, key;
+    seen:=NewDictionary([0,0,0,0],true);
+    reply:=[];
+    for i in [1..Length(rows)] do
+        r:=rows[i];
+        if not r[1] in [1..3] or r[6]<-1 or not IsSubset([0,1],r{[7..9]}) then
+            Error("invalid observation inputs");
+        fi;
+        kind:=0; phase:=-1; value:=r[3];
+        if r[1]=1 then
+            if r[7]=1 and r[4]<>r[5] and r[3]=r[4] then kind:=1; value:=r[5]; fi;
+        elif r[1]=2 then
+            if r[2]<>r[3] and r[8]=0 and r[9]=0 then kind:=2; fi;
+        elif r[6]>=0 and r[5]<>r[2] and r[3]=r[2] then
+            kind:=3; phase:=r[6]; value:=r[5];
+        elif r[7]=1 and r[8]=0 and r[9]=0 and r[2]<>r[3] then
+            kind:=4;
+        fi;
+        if kind>0 then
+            key:=[kind,r[2],value,phase];
+            if LookupDictionary(seen,key)=fail then
+                AddDictionary(seen,key,i);
+                Append(reply,[i,kind,phase,value]);
+            fi;
+        fi;
+    od;
+    return reply;
+end;
+
+# Every fact set is already bound to a physical before frame. Retain both
+# an experiment and a prediction when they use the same paid action.
+ACObservationAgenda := function(rows)
+    local order, key, previous, selected, i;
+    if ForAny(rows,r->r[1]<1 or not r[2] in [0,1] or r[3]<1 or r[4]<0 or r[5]<1) then
+        Error("invalid observation proposal");
+    fi;
+    order:=[1..Length(rows)];
+    SortBy(order,i->Concatenation(rows[i],[i]));
+    selected:=[]; previous:=fail;
+    for i in order do
+        key:=rows[i]{[1,2]};
+        if key<>previous then Add(selected,i); previous:=key; fi;
+    od;
+    return selected;
+end;
