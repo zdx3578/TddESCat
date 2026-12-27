@@ -102,3 +102,55 @@ class ObjectClosure(unittest.TestCase):
                 change(*case)
                 with self.assertRaises(ValueError):
                     close_game("g", *case)
+
+    def test_first_consumption_can_precede_first_paid_rebind(self):
+        ledger, report, links, timeline = ledger_case()
+        main, other = ledger.uses
+        main["next_consumption"]["served"] = 0
+        links["reissued"] = 0
+        fourth = dict(ledger.rows[-1], event="4", step=4, command="c4", prefix="p4", before="3",
+                      decision="d4", action=[6, 4, 0], comparisons={"early": [1, -1, -1]})
+        timeline.append(dict(fourth, response={"frame": [4]}))
+        ledger.rows.append(fourth)
+        other.update(step=4, event="4", action=fourth["action"], pairs=["pair4"], program="revised-again")
+        links["chains"][1] = dict(other, connected=False,
+                                  early=[dict(id="pair4", verdict="selected_only", arm=1, reproduced=True)])
+        arm = deepcopy(report["arms"][0])
+        arm["index"] = 1
+        arm["evidence"]["selected"]["receipt"] = digest(timeline[3]["response"])
+        report["arms"].append(arm)
+        plan = dict(report["cases"][0]["plan"], id="pair4", step=4, command="c4", prefix="p4",
+                    decision_sha256="d4", suppliers=["later"], selected=[6, 4, 0], alternative=[1, -1, -1],
+                    goals=deepcopy(other["goals"]))
+        case = deepcopy(report["cases"][0])
+        case["plan"] = plan
+        case["effects"]["alternative"].update(changes=[False, True], holds=[])
+        report["cases"].append(case)
+        result = close_game("g", ledger, report, links, timeline)
+        self.assertEqual(result["counts"]["reissued"], 0)
+        self.assertEqual(result["counts"]["later_unique_events"], 1)
+        self.assertEqual(result["counts"]["later_unique_pairs"], 1)
+        data = result["successes"][0]["subsequent"]
+        self.assertEqual([r["step"] for r in data.values()], [4, 4, 4])
+        self.assertEqual(data["moved_primary_hit"]["comparison"]["alternative"], [1, -1, -1])
+        for edit in (lambda b: b["cases"][1]["plan"].update(command="c3"),
+                     lambda b: b["cases"][1]["plan"].update(holds=[[2, 2, 2]]),
+                     lambda b: b["cases"][1]["effects"]["alternative"].update(hit=True),
+                     lambda b: b["arms"][1]["evidence"]["selected"].update(receipt="different")):
+            bad = deepcopy(report)
+            edit(bad)
+            with self.assertRaises(ValueError):
+                close_game("g", ledger, bad, links, timeline)
+
+    def test_primary_and_shifted_must_apply_to_one_paid_record(self):
+        ledger, report, links, events = ledger_case()
+        other = ledger.uses[1]
+        other["primary"] = False
+        later = dict(other, supplier="another", primary=True, origin=[2, 0], goals=ledger.uses[0]["goals"])
+        ledger.uses.append(later)
+        links["chains"].append(dict(later, connected=False))
+        ledger.uses[0]["next_consumption"]["served"] = 2
+        result = close_game("g", ledger, report, links, events)
+        self.assertEqual(result["counts"]["later_moved"], 1)
+        self.assertEqual(result["counts"]["later_moved_primary_hit"], 0)
+        self.assertIsNone(result["successes"][0]["subsequent"]["moved_primary_hit"])
