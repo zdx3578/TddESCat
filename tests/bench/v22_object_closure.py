@@ -1,0 +1,164 @@
+"""Reconstruct complete object and withdrawal paths from independently verified inputs."""
+from collections import Counter, defaultdict
+
+from scripts.v22_operational import action, digest, require
+
+
+def reference(row):
+    return {k: row[k] for k in ("step", "event", "command", "action", "before", "decision", "prefix")}
+
+
+def withdrawal(row, paid):
+    """Keep the supplier as the unit of withdrawal even on same-command retries."""
+    groups = {}
+    for item in row["refused"]:
+        order = item["order"]
+        key = item["supplier"]
+        require(item["decision"] == row["decision"] and item["issued"] == row["action"]
+                and key not in item["issued_supplier"] and key not in paid
+                and item["missing"], "withdrawal got credit or lost its reason")
+        attempt = list(action(item["attempted"]))
+        block = groups.setdefault(order, dict(order=order, attempted=attempt, removed=[]))
+        require(block["attempted"] == attempt, "multiple actions in one trial")
+        for mismatch in item["missing"]:
+            reason, target, observed = (mismatch[k] for k in ("reason", "target", "observed"))
+            require(reason == "protected" or (reason == "omitted" and observed is None)
+                    or (reason == "overwritten" and observed is not None and target[:2] == observed[:2]
+                        and target != observed), "unsupported withdrawal condition")
+        block["removed"].append({k: item[k] for k in ("supplier", "kind", "question", "missing")})
+    require(list(groups) == list(range(1, row["retries"]+1))
+            and [f for block in groups.values() for f in block["removed"]] == row["failures"],
+            "missing or reordered arbitration retry")
+    if not groups:
+        return None
+    for order, trial in groups.items():
+        trial["reselected"] = groups[order+1]["attempted"] if order < len(groups) else row["action"]
+    issued = row["refused"][0]["issued_supplier"]
+    require(all(i["issued_supplier"] == issued for i in row["refused"]) and paid.issubset(issued),
+            "reassignment of settled suppliers")
+    return dict(**reference(row), retries=list(groups.values()), issued=issued)
+
+
+def next_uses(use, by_event, steps):
+    """Follow the exact source preimage. A different offer may have shifted without winning."""
+    nxt = use["next_consumption"]
+    later = steps[nxt["event"]]
+    require(use["step"] < later["step"] == nxt["step"] and 0 <= nxt["served"] <= nxt["ready"],
+            "invalid successor order")
+    atom = [use["event"], nxt["binding"]]
+    issued = []
+    for other in by_event[nxt["event"]]:
+        if other["program"] != nxt["program"] or atom not in other["source_atoms"]:
+            continue
+        current = {(x+nxt["binding"][0], y+nxt["binding"][1], v) for x, y, v in other["members"]}
+        rebound = {(x+other["origin"][0], y+other["origin"][1], v) for x, y, v in other["members"]}
+        require(current == {tuple(t[:3]) for t in use["goals"]}
+                and rebound == {tuple(t[:3]) for t in other["goals"]}
+                and len(rebound) == len(other["goals"]) == len(current), "successor dropped bound members")
+        issued.append(dict(supplier=other["supplier"], origin=other["origin"], hit=other["hit"],
+                           moved=other["origin"] != nxt["binding"], primary=other["primary"],
+                           goals=other["goals"]))
+    require(len(issued) == nxt["served"], "reuse lacks a paid successor")
+    return dict(**reference(later), program=nxt["program"], source=atom,
+                revised=nxt["program"] != use["program"], admitted=nxt["ready"], issued=issued)
+
+
+def success(use, chain, steps, by_event, deletions, cases, arms, events):
+    row = steps[use["event"]]
+    require(row["source"] == "operational" and use["primary"] and use["changed"] and use["hit"]
+            and chain["complete"] and chain["discriminated"] and use["next_consumption"]["ready"],
+            "unverified global object selection")
+    early, = chain["early"]
+    case = cases[early["id"]]
+    plan, arm = case["plan"], arms[early["arm"]]
+    require(case["verdict"] == "selected_only" and arm["selected_reproduced"]
+            and case["effects"]["selected"]["hit"] and not case["effects"]["alternative"]["hit"]
+            and len(case["effects"]["selected"]["changes"]) == len(plan["goals"])
+            and len(case["effects"]["selected"]["holds"]) == len(plan["holds"])
+            and all(case["effects"]["selected"]["changes"]) and all(case["effects"]["selected"]["holds"])
+            and plan["prefix"] == row["prefix"] and plan["command"] == row["command"]
+            and plan["step"] == use["step"] and plan["decision_sha256"] == row["decision"]
+            and plan["selected"] == row["action"] != plan["alternative"] == row["comparisons"]["early"]
+            and "early" in plan["reasons"] and plan["id"] in use["pairs"]
+            and use["supplier"] in plan["suppliers"] and sorted(use["goals"]) == plan["goals"],
+            "unbound full-domain intervention")
+    evidence = arm["evidence"]
+    require(set(evidence) == {"selected", "alternative"}
+            and evidence["selected"]["receipt"] == digest(events[use["event"]]["response"])
+            and all(r["status"] == "aligned" for r in evidence.values()), "reply not reproduced")
+    tested = deletions[use["fixed_target"]]
+    require(tested["version"] == use["program"] and tested["goal_offsets"] == digest(use["members"])
+            and tested["goal_size"] == len(use["goals"]) == len(use["members"]) >= 2
+            and digest([use["program"], tested["support"]]) == use["fixed_target"]
+            and all(steps[ref]["step"] < row["step"] for ref in tested["support"])
+            and {ref for ref, _ in use["source_atoms"]} <= set(tested["support"]),
+            "stale or partial member evidence")
+    witnesses = {name: tested["readings"][name] for name in use["readings"]}
+    require(witnesses and all(x["status"] == "separated" and x["witness"]
+                              and x["witness"]["left_answer"] != x["witness"]["right_answer"]
+                              for x in witnesses.values()), "no separating evidence for chosen reader")
+    later = next_uses(use, by_event, steps)
+    return dict(**reference(row), supplier=use["supplier"], program=use["program"], law=use["law"],
+                members=use["members"], sources=use["source_atoms"], readings=witnesses,
+                code=use.get("reader_code"), deletion=use["fixed_target"], basis=use["basis"], origin=use["origin"],
+                goals=plan["goals"], holds=plan["holds"], branch=plan["id"], alternative=plan["alternative"],
+                arm=arm["index"], responses={k: v["sha256"] for k, v in evidence.items()},
+                effects=case["effects"], next=later)
+
+
+def close_game(game, ledger, report, linked, timeline):
+    """Only call after independent decision, original HTTP and branch reconstruction."""
+    require(game == linked["game"] == report["game"], "cross-game object chain")
+    rows = {r["event"]: r for r in ledger.rows}
+    require(len(rows) == len(ledger.rows) and [r["step"] for r in ledger.rows] == list(range(1, len(rows)+1)),
+            "ambiguous actual action order")
+    events = {r["event"]: r for r in timeline if r["action"][0] != 0}
+    require(list(events) == list(rows) and len(events) == sum(r["action"][0] != 0 for r in timeline),
+            "different public actions")
+    for r in ledger.rows:
+        event = events[r["event"]]
+        require(all(r[k] == event[k] for k in ("step", "command", "prefix", "decision"))
+                and list(event["action"]) == r["action"], "different issued command")
+    cases = {r["plan"]["id"]: r for r in report["cases"]}
+    uses = defaultdict(list)
+    for u in ledger.uses:
+        row = rows[u["event"]]
+        require(u["step"] == row["step"] and u["action"] == row["action"], "foreign paid claim")
+        uses[u["event"]].append(u)
+    rejected, completed = [], []
+    for row in ledger.rows:
+        rejected_row = withdrawal(row, {u["supplier"] for u in uses[row["event"]]})
+        if rejected_row:
+            rejected.append(rejected_row)
+    for u, chain in zip(ledger.uses, linked["chains"], strict=True):
+        require(all(u[k] == chain[k] for k in ("step", "event", "supplier", "action", "law", "origin")),
+                "reordered supplier link")
+        if chain["connected"]:
+            completed.append(success(u, chain, rows, uses, ledger.deletions, cases, report["arms"], events))
+    reissued = sum(bool(c["next"]["issued"]) for c in completed)
+    require((len(completed), reissued) == (linked["verified"], linked["reissued"]),
+            "inconsistent object chain totals")
+    counts = dict(actions=len(rows), connected=len(completed), reissued=reissued,
+                  translated=sum(c["basis"] == "translated" for c in completed),
+                  reissued_elsewhere=sum(any(i["moved"] for i in c["next"]["issued"]) for c in completed),
+                  reissued_hit=sum(any(i["hit"] is True for i in c["next"]["issued"]) for c in completed),
+                  rebound_hit=sum(any(i["primary"] and i["hit"] is True and
+                                      (c["basis"] == "translated" or i["moved"]) for i in c["next"]["issued"])
+                                  for c in completed),
+                  revised=sum(c["next"]["revised"] for c in completed), refusal_steps=len(rejected),
+                  object_refusals=sum(i["kind"] == "operational" for r in ledger.rows for i in r["refused"]),
+                  refused=sum(len(r["refused"]) for r in ledger.rows),
+                  retries=sum(len(r["retries"]) for r in rejected))
+    return dict(game=game, counts=counts, successes=completed, withdrawals=rejected, causal_authority=False)
+
+
+def coverage(games):
+    require(len({r["game"] for r in games}) == len(games), "duplicate object review")
+    totals = Counter()
+    for r in games:
+        totals.update(r["counts"])
+    return dict(games=len(games), counts=dict(totals), complete_horizon=len(games) == 25
+                and all(r["counts"]["actions"] == 50 for r in games),
+                success_games=sum(r["counts"]["connected"] > 0 for r in games),
+                rejection_games=sum(r["counts"]["object_refusals"] > 0 for r in games),
+                causal_authority=False)

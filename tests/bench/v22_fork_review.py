@@ -39,7 +39,7 @@ def review_game(root, game, history, plans, identities):
     return report, items
 
 
-def review(root, status, source, launch, rows, options):
+def review(root, status, source, launch, rows, options, *, on_game=None):
     schedule = root/"schedule.json"
     summary = status["summary"]
     seal = file_digest(schedule)
@@ -53,10 +53,12 @@ def review(root, status, source, launch, rows, options):
         game = job["game"]
         public, ledger = select(source, launch, row)
         require(job == dict(game=game, public=str(public), plans=ledger.pairs), "changed intervention inputs")
-        observations = timeline(public, game) if ledger.pairs else []
+        observations = timeline(public, game) if ledger.pairs or on_game is not None else []
         report, items = review_game(root/game, game, observations, ledger.pairs, identities)
         reports.append(report)
         links.append(pair_chains(history_report(ledger.uses), report, items))
+        if on_game is not None:
+            on_game(game, ledger, report, links[-1], observations)
     require(links == read(root/"object-chains.json"), "unverified assignment to object trials")
     result = statistics(reports, options)
     result.update(connected=sum(r["verified"] for r in links), reissued=sum(r["reissued"] for r in links),

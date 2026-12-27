@@ -595,10 +595,11 @@ def supplemental(root, kind, summary, record):
         raise ValueError("no evidence reader for "+kind)
 
 
-def fork_batch(root, status, record):
+def fork_batch(root, status, record, destination):
     import sys
     sys.path[:0] = [str(ROOT), str(ROOT/"scripts"), str(ROOT/"python/src")]
     from tests.bench.v22_fork_review import review
+    from tests.bench.v22_object_closure import close_game, coverage
 
     def verified(directory, name):
         return json.loads(evidence_file(directory, name)[1])
@@ -624,16 +625,39 @@ def fork_batch(root, status, record):
     for game in launch["games"]:
         start = verified(root, game+"/start.json")
         require(start["servers"] == expected and start["sdk"] == sdk, "different intervention environment")
-    actual = review(root, status, source, launch, rows, manifest["config"]["stages"])
+    paths = []
+
+    def collect(*args):
+        paths.append(close_game(*args))
+
+    actual = review(root, status, source, launch, rows, manifest["config"]["stages"], on_game=collect)
+    totals = coverage(paths)
+    require(totals["counts"]["actions"] == short["summary"]["selected"]
+            and totals["counts"]["connected"] == actual["connected"]
+            and totals["counts"]["reissued"] == actual["reissued"], "object path count mismatch")
+    destination.mkdir()
+    sources = {}
+    for item in paths:
+        data = (json.dumps(item, ensure_ascii=False, indent=2)+"\n").encode()
+        key = item["game"]
+        require(Path(key).name == key and key not in (".", ".."), "invalid game path")
+        (destination/(key+".json")).write_bytes(data)
+        sources[key] = sha256(data).hexdigest()
+    closure = dict(source=str(source), destination=str(destination), public_build=evidence["build"],
+                   verifier_build=manifest["verifier"]["commit"], schedule=actual["schedule"], files=sources,
+                   **totals)
+    (destination/"summary.json").write_text(json.dumps(closure, indent=2)+"\n")
     details = dict(public=evidence, schedule=actual["schedule"], pairs=actual["arms"]//2,
                    comparable=actual["all"]["comparable"], verified=actual["verified_prefix"],
                    different=actual["divergent_prefix"], selected_reproduced=actual["selected_reproduced"],
-                   changed=actual["changed"], connected=actual["connected"], reissued=actual["reissued"])
+                   changed=actual["changed"], connected=actual["connected"], reissued=actual["reissued"],
+                   object_paths=digest(closure))
     record((75, 76), ["independent"], **details)
     if actual["exercised"]:
         record((25, 26, 27, 78), ["intervention"], **details)
     if actual["connected"]:
         record((18, 32), ["intervention"], **details)
+    return closure
 
 
 def transfer_batch(root, status, record):
@@ -889,7 +913,7 @@ def verify(build, roots, document, destination):
         row.update(evidence=[], observed=dict.fromkeys(FACETS, 0), bridges=[])
     source_bridges(items, commit)
     report = dict(schema=22, plan=PLAN, contract=PIN, baseline=START, build=commit, items=items,
-                  stages=[], evidence=[])
+                  stages=[], evidence=[], object_paths=[])
     seen = set()
     for path in roots:
         root = path.resolve(strict=True)
@@ -910,7 +934,7 @@ def verify(build, roots, document, destination):
         elif kind == "transfer":
             transfer_batch(root, status, record)
         elif kind == "intervention":
-            fork_batch(root, status, record)
+            report["object_paths"].append(fork_batch(root, status, record, destination/f"intervention-{index}"))
         elif kind in ("public50", "public300"):
             public_batch(root, kind, status, record, destination/f"public-{index}")
         else:
@@ -947,6 +971,18 @@ def render(report):
                 "推送记录与目标提交一致。以下记录单列，未参与逐项计数。", "",
                 "目录 `"+local["root"]+"`", ""]
         out += [f"- `{name}` 共 {count} 项" for name, count in local["tests"].items()]
+    for paths in report["object_paths"]:
+        counts = paths["counts"]
+        out += ["", "## 独立干预与实发对象链", "",
+                f"实发构建 `{paths['public_build']}`，干预构建 `{paths['verifier_build']}`。",
+                f"共 {paths['games']} 款，{counts['actions']} 次实际动作。逐款满 50 步为"
+                + ("是。" if paths["complete_horizon"] else "否。"),
+                f"早期改令、仅获选命中且复用证据再次入选 {counts['connected']} 次。"
+                f"其中再次签发 {counts['reissued']} 次，再次命中 {counts['reissued_hit']} 次。"
+                f"首次为重绑或后续改变绑定位置且再次作为主供应者命中 {counts['rebound_hit']} 次。",
+                f"共 {counts['refusal_steps']} 个动作发生过拒绝，涉及 {counts['retries']} 轮重选、"
+                f"{counts['refused']} 条拒绝，其中对象来源 {counts['object_refusals']} 条。",
+                f"逐款的成员、反例、决策、双侧回执、后续签发和拒绝顺序见 `{paths['destination']}`。"]
     out += ["", "## 证据来源", ""]
     for i, evidence in enumerate(report["stages"]):
         out.append(f"- {i} `{evidence['build']}` `{evidence['root']}`")
