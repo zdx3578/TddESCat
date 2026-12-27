@@ -1779,6 +1779,18 @@ function rank_public!(rows,history=nothing,composing=false)
     rows
 end
 
+# The alternatives are frozen for the duration of one public menu.
+# Cache even the negative result, and preserve every occurrence and its
+# port wrapper. Never share a verdict, version or outgoing record.
+relation_leaf_cache()=IdDict{Vector{MotionPredicate},Vector{MotionPredicate}}()
+
+function ranking_relation_leaves!(cache,terms)
+    get!(cache,terms) do
+        MotionPredicate[a for term in terms for a in guard_leaves(term)
+            if inner_predicate(a) isa RelationPredicate]
+    end
+end
+
 function ranked_public_actions(knowledge, observation, history, attempts, max_action_coordinates;
         composing=false, required_action=nothing,sequence_by_event=nothing, programs_pending=false, program_cursor=nothing,meters=(),
         program_continuations=(),include_program_starts=isnothing(program_cursor),
@@ -1857,7 +1869,8 @@ function ranked_public_actions(knowledge, observation, history, attempts, max_ac
     prior_feedback=scalar_work_version==2 ? EffectFeedbackDomain(knowledge.query_feedback) : knowledge.query_feedback
     feedback_digests=meter_activation>=2 ? covered_feedback_digests(knowledge.query_feedback,effect_definition_memo()) : nothing
     function project_action(action,numeric_cache=nothing,shared_work=nothing,required=false,
-                             guard_components=frame_regions,identity_table=nothing,diagrams=nothing)
+                             guard_components=frame_regions,identity_table=nothing,diagrams=nothing,
+                             relation_leaves=relation_leaf_cache())
         action["id"] in observation.available_actions || error("Unavailable public action")
         supports = []
         forecasts = NamedTuple[]
@@ -1955,11 +1968,11 @@ function ranked_public_actions(knowledge, observation, history, attempts, max_ac
                 end
                 push!(forecasts,(choice=forecast_choice,claims,qualification=selected.reason))
             end
-            for term in model.condition.atoms, atom in guard_leaves(term)
-                inner_predicate(atom) isa RelationPredicate || continue
-                selected.reason in ("published_joint_effects","learned_condition_false","learned_condition_unknown") || continue
-                push!(relation_reads,merge(predicate_record(atom),Dict("truth"=>string(selected.truth),
-                    "model"=>version(model))))
+            if selected.reason in ("published_joint_effects","learned_condition_false","learned_condition_unknown")
+                for atom in ranking_relation_leaves!(relation_leaves,model.condition.atoms)
+                    push!(relation_reads,merge(predicate_record(atom),Dict("truth"=>string(selected.truth),
+                        "model"=>version(model))))
+                end
             end
             push!(reasons,selected.reason)
             push!(sources,(;model,selected,claims,retired,count_bases))
@@ -2091,7 +2104,8 @@ function ranked_public_actions(knowledge, observation, history, attempts, max_ac
     work=proposal_work()
     judged = try
         diagrams=PublicSourceDiagram()
-        [project_action(action,numeric_cache,work,false,partition,identities,diagrams) for action in values.actions]
+        leaves=relation_leaf_cache()
+        [project_action(action,numeric_cache,work,false,partition,identities,diagrams,leaves) for action in values.actions]
     finally
         partition isa GuardPartition && close(partition)
     end
