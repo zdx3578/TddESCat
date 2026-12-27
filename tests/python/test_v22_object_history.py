@@ -26,6 +26,33 @@ def use():
 
 
 class ObjectHistory(unittest.TestCase):
+    def test_common_answer_retains_every_projection(self):
+        first = use()
+        a = dict(first, axis_agreement=1, alternatives=[["radius"], ["preceding", "offsets"]])
+        b = dict(first, axis_agreement=1, alternatives=[["radius"], ["offsets"]])
+        self.assertEqual(classify_law(first, 0), classify_law(dict(first, alternatives=b["alternatives"]), 0))
+        self.assertEqual(len({classify_law(first, 0), classify_law(a, 0), classify_law(a, 1),
+                              classify_law(b, 1)}), 4)
+        shifted = dict(a, action=[6, 4, 2], origin=[3, 2], goals=[[3, 2, 1, 0], [3, 3, 1, 0]])
+        self.assertEqual(classify_law(shifted, 0), classify_law(a, 0))
+        for alt in ([], [["radius"]], [["radius"], ["radius"]], [["command"], ["radius"]]):
+            with self.assertRaises(ValueError):
+                classify_law(dict(a, alternatives=alt), 0)
+        with self.assertRaises(ValueError):
+            classify_law(dict(a, axis_agreement=True), 0)
+
+    def test_generated_reading_needed_only_by_secondary_projection(self):
+        sample = json.loads((Path(__file__).parents[1]/"fixtures/v22_reader_runtime.json").read_bytes())
+        program, = sample["report"]["programs"]
+        codes = [item["code"] for item in program["reader"]["policies"]]
+        row = dict(use(), axis_agreement=1, alternatives=[["radius"], ["generated"]])
+        with self.assertRaises(ValueError):
+            classify_law(row, 0)
+        self.assertNotEqual(classify_law(dict(row, reader_codes=codes), 0),
+                            classify_law(dict(row, reader_codes=codes[:1]), 0))
+        with self.assertRaises(ValueError):
+            classify_law(dict(row, reader_codes=codes, action=[1, -1, -1]), 0)
+
     def test_reader_cut_and_classification(self):
         sample = json.loads((Path(__file__).parents[1]/"fixtures/v22_reader_runtime.json").read_bytes())
         for row in sample["history"]:

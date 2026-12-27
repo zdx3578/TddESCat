@@ -28,8 +28,14 @@ def deletion_evidence(p, history):
     shape, locations, rows, inputs, answers, _, _, _ = check_program(
         p, history, members(history, 2 if "membership" in p else 1), by_event)
     atoms, axes = p["atoms"], p["axes"]
-    readings = {name: compare(inputs, answers, atoms,
-                              lambda f: projection(f, [k for k in axes if k != name])) for name in axes}
+    def cuts(key):
+        return {name: compare(inputs, answers, atoms,
+                              lambda f: projection(f, [k for k in key if k != name])) for name in key}
+
+    readings = cuts(axes)
+    families = {}
+    if "axis_agreement" in p:
+        families["axis_deletions"] = [dict(axes=key, readings=cuts(key)) for key in p["alternatives"]]
     if any(f["command"] == 6 for f in inputs):
         for f, (r, (u, v)) in zip(inputs, rows, strict=True):
             a, x, y = r["command"]
@@ -65,7 +71,7 @@ def deletion_evidence(p, history):
                 binding_witnesses=[dict(member=k+1, **v) for k, v in sorted(witnesses.items())],
                 indistinguishable_bindings=len(shape)-len(witnesses), invalid_positions=invalid,
                 # Even a distinguishing preimage does not license causal credit.
-                causal_authority=False)
+                causal_authority=False, **families)
 
 
 def sites(pattern, origin):
@@ -109,10 +115,24 @@ def link_uses(waiting, report, step, event, segment, issued):
         del waiting[ref]
 
 
+def sufficient_readings(use, field="readings"):
+    primary = use[field]
+    if "axis_agreement" not in use:
+        return [primary]
+    family = use.get("alternatives")
+    require(type(use["axis_agreement"]) is int and use["axis_agreement"] == 1
+            and isinstance(family, list) and len(family) > 1 and family[0] == primary
+            and all(isinstance(key, list) and key and all(isinstance(k, str) for k in key)
+                    and len(set(key)) == len(key) for key in family)
+            and len(set(map(tuple, family))) == len(family), "invalid sufficient reading family")
+    return family
+
+
 def classify_law(use, previous):
     from scripts.v22_operational import features
     # Output values are part of the learned claim. The actual reply is not.
-    generated = "generated" in use["readings"]
+    family = sufficient_readings(use)
+    generated = any("generated" in key for key in family)
     codes = use.get("reader_codes")
     if "reader_codes" in use:
         require(isinstance(codes, list) and codes and "reader_code" not in use
@@ -121,6 +141,7 @@ def classify_law(use, previous):
     reader = {"policies": [{"code": use["reader_code"]}]} if "reader_code" in use else None
     f = features(use["members"], tuple(use["origin"]), use["action"], previous, reader)
     if codes:
+        require(use["action"][0] == 6, "non-pointer reader family")
         from scripts.v22_reader_check import policy_word
         point = tuple(x-u for x, u in zip(use["action"][1:], use["origin"], strict=True))
         f["generated"] = tuple(policy_word(code, use["members"], point) for code in codes)
@@ -130,6 +151,11 @@ def classify_law(use, previous):
     require({(x, y, c) for x, y, c, _ in outcome} == set(map(tuple, use["members"])),
             "contract changed its fixed target")
     identity = [use["members"], use["readings"], key, outcome]
+    if len(family) > 1:
+        # The first projection addresses a table. A later dispatch can
+        # only inherit the law if every other required address also matches.
+        identity.append(["axis_agreement", use["axis_agreement"],
+                         [[axes, projection(f, axes)] for axes in family[1:]]])
     if generated:
         identity.append(codes or use["reader_code"])
     return digest(identity)

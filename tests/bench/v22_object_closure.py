@@ -203,8 +203,23 @@ def success(use, chain, steps, by_event, deletions, cases, arms, events):
     require(witnesses and all(x["status"] == "separated" and x["witness"]
                               and x["witness"]["left_answer"] != x["witness"]["right_answer"]
                               for x in witnesses.values()), "no separating evidence for chosen reader")
+    family = {}
+    if "reader_codes" in use:
+        family["codes"] = use["reader_codes"]
+    if "axis_agreement" in use or "axis_deletions" in tested:
+        from scripts.v22_object_history import sufficient_readings
+        readings = sufficient_readings(use)
+        cuts = tested.get("axis_deletions", [])
+        require(len(readings) > 1 and [e["axes"] for e in cuts] == readings
+                and cuts[0]["readings"] == witnesses, "missing sufficient reading family")
+        for item in cuts:
+            require(set(item["axes"]) == set(item["readings"])
+                    and all(x["status"] == "separated" and x["witness"]
+                            and x["witness"]["left_answer"] != x["witness"]["right_answer"]
+                            for x in item["readings"].values()), "unproven alternative projection")
+        family["axis_deletions"] = cuts
     later = next_uses(use, by_event, steps)
-    return dict(**reference(row), supplier=use["supplier"], program=use["program"], law=use["law"],
+    return dict(**reference(row), **family, supplier=use["supplier"], program=use["program"], law=use["law"],
                 members=use["members"], sources=use["source_atoms"], readings=witnesses,
                 code=use.get("reader_code"), deletion=use["fixed_target"], basis=use["basis"], origin=use["origin"],
                 goals=plan["goals"], holds=plan["holds"], branch=plan["id"], alternative=plan["alternative"],

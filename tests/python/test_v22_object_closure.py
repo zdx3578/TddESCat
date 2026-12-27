@@ -60,6 +60,21 @@ class ObjectClosure(unittest.TestCase):
         full[1]["counts"]["actions"] += 1
         self.assertFalse(coverage(full)["complete_horizon"])
 
+    def test_new_multi_axis_claim_requires_all_witnesses(self):
+        ledger, report, links, events = ledger_case()
+        use = ledger.uses[0]
+        use.update(axis_agreement=1, alternatives=[["radius"], ["offsets"]])
+        proof = ledger.deletions[use["fixed_target"]]
+        with self.assertRaisesRegex(ValueError, "missing sufficient"):
+            close_game("g", ledger, report, links, events)
+        proof["axis_deletions"] = [
+            dict(axes=["radius"], readings=proof["readings"]),
+            dict(axes=["offsets"], readings=dict(offsets=deepcopy(proof["readings"]["radius"])))]
+        self.assertEqual(close_game("g", ledger, report, links, events)["counts"]["rebound_hit"], 1)
+        proof["axis_deletions"][1]["readings"]["offsets"]["status"] = "unresolved"
+        with self.assertRaisesRegex(ValueError, "unproven alternative"):
+            close_game("g", ledger, report, links, events)
+
     def test_member_holds_are_compared_separately(self):
         ledger, report, links, events = ledger_case()
         ledger.uses[0]["goals"][1][3] = 1
