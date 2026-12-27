@@ -81,7 +81,8 @@ def checked_calls(record, steps, *, prices=None):
             stats["primary_ns"] += call["monitor"]["elapsed_ns"]
             stats["priced"] += int(priced)
             stats["changed"] += int(priced and not reuse)
-        require(canonical(call) == canonical(expected), "Invalid origin choice, access trace or intervention")
+        require(canonical(call) == canonical(expected),
+                f"Invalid origin choice, access trace or intervention at slot {i}")
         stats["calls"] += 1
         stats["raw"] += active["frozen"]["raw"]
         stats["verification"] += len(checked)

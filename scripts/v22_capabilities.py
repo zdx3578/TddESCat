@@ -148,6 +148,8 @@ SPECIALIST = {
     "julia-v22_order_retrieval": (33,),
     "julia-v21_order_invalidation": (33,),
     "julia-v21_order_domains": (33,),
+    "julia-v21_order_context": (33, 35), "julia-v21_order_programs": (33,),
+    "julia-v21_origin_derivations": (43, 60), "relation-receipts": (33, 36, 37, 38),
     "compute": (52,),
     "julia-v13_exact": (44, 47, 50),
     "julia-stitch_rounds": (57,),
@@ -430,6 +432,9 @@ PYTHON_PROBES = {
     "test_v22_motion_votes.": (76,), "test_v22_policy_question.": (76,),
     "test_v22_circuit_audit.": (52, 76), "test_v22_notebook.": (75,),
     "test_v22_transfer_sequences.": (62, 63),
+    "test_v21_order_replay.": (33,), "test_v21_origin_derivations.": (43, 60),
+    "test_v22_origin_routes.": (60, 63), "test_v22_fibre_synthesis.": (71, 72),
+    "test_v22_process_health.": (27, 55), "test_v22_phase_consumption.": (23, 76),
 }
 
 
@@ -487,6 +492,42 @@ def python_probes(root, status, record):
         record(tasks, ["specialist"], command="unittest", seal=address, log=log, inventory=summary, checked=ids)
 
 
+PAIRED_RECEIPTS = {
+    "process-receipts": (("test_v21_process_audit", "test_v21_repeated_coverage"),
+                         {"process.json", "coverage.json"},
+                         {"test_v21_process_audit.ProcessTests.test_native_signed_learning",
+                          "test_v21_repeated_coverage.RepeatedCoverage.test_reconstruct_unanswered_alternative"}),
+    "relation-receipts": (("test_v21_order_context", "test_v21_open_programs.HandoffMonitor",
+                           "test_v21_open_programs.EffectDiagrams.test_protected_answers_and_deletions"),
+                          {"context.json", "partition-readers.json"},
+                          {"test_v21_order_context.ContextTest.test_counterexample_and_application",
+                           "test_v21_open_programs.HandoffMonitor.test_coverage_windows_restart_and_exclude_unknown_answers",
+                           "test_v21_open_programs.EffectDiagrams.test_protected_answers_and_deletions"}),
+}
+
+
+def paired_receipts(root, name, item, contents):
+    """These are verbose unittest runs with Julia data, not JSON-producing benchmarks."""
+    selectors, files, required = PAIRED_RECEIPTS[name]
+    expected = ["-B", "-m", "unittest", "-v", *("tests.python."+entry for entry in selectors)]
+    require(item["command"][1:] == expected, "different paired evidence command")
+    text = contents.decode()
+    ids = re.findall(r"^(test_\w+) \(tests\.python\.([\w.]+)\) \.\.\. ok$", text, re.M)
+    lines = text.rstrip().splitlines()
+    names = {test for _, test in ids}
+    require(len(lines) >= 3 and lines[-1] == "OK" and len(names) == len(ids) and required <= names
+            and re.fullmatch(rf"Ran {len(names)} tests in [\d.]+s", lines[-3])
+            and all(full.endswith("."+part) and any(full == sel or full.startswith(sel+".") for sel in selectors)
+                    for part, full in ids), "missing, duplicated or skipped paired evidence")
+    paired = item.get("paired")
+    # The first process-only build did not seal the input digests in the command.
+    if paired is not None or name == "relation-receipts" or (root/"relation-receipts.command.json").is_file():
+        require(type(paired) is dict and paired.keys() == files, "missing paired receipt seals")
+        for path, address in paired.items():
+            require(evidence_file(root, path)[0] == address, "changed paired receipt "+path)
+    return dict(checked=sorted(names), paired=paired)
+
+
 def regression(root, status, record):
     python_probes(root, status, record)
     for name, tasks in SPECIALIST.items():
@@ -510,6 +551,8 @@ def regression(root, status, record):
                     0 < checks == item["passed"] == status["summary"]["julia"][name],
                     "incomplete Julia check "+source)
             details["assertions"] = checks
+        elif name in PAIRED_RECEIPTS:
+            details.update(paired_receipts(root, name, item, contents))
         elif name == "compute":
             expected = ["-I", "-B", "-c",
                         'import sys,unittest;sys.path.insert(0,"python/compute/src");unittest.main(module=None)',

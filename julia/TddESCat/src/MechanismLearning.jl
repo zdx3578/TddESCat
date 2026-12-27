@@ -2080,7 +2080,7 @@ function advance_output_constructions!(knowledge,work,directory,limits;query_wor
     prediction_batch=IdDict{Any,Any}()
     for slice in 1:work
         isempty(bank.queue) && break
-        key=slice==1 ? window_construction_slice(bank,diagnosis,feedback) : popfirst!(bank.queue)
+        key=slice==1 ? window_construction_slice(bank,diagnosis,feedback;knowledge) : popfirst!(bank.queue)
         push!(bank.queue,key)
         previous=bank.tasks[key]
         task=current_output_task(knowledge,previous;restart=true)

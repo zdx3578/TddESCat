@@ -2,7 +2,9 @@
 from collections import Counter, defaultdict
 import json
 
+from scripts.v14_public_prefix import read_public_file
 from scripts.v21_scoped_claims import digest as canonical
+from scripts.v22_role_handoffs import reading
 from scripts.v21_role_interfaces import check_ports, resolution, role_questions
 from tests.bench.v14_computation_process import digest
 
@@ -84,8 +86,10 @@ def checked_program(binding, event, evidence):
 
 class RoleProgramAudit:
     """Inspect only the jobs of a sealed prefix, using the existing action traversal."""
-    def __init__(self, public, session, complete, *, applications=None):
+    def __init__(self, public, session, complete, *, applications=None, verify_inputs=False):
         self.by_event = defaultdict(list)
+        self.attempts = defaultdict(list)
+        self.inputs = {}
         self.stats = Counter()
         self.questions = defaultdict(list)
         self.rejected = defaultdict(list)
@@ -97,8 +101,9 @@ class RoleProgramAudit:
                 "Role experiment outside observation protocol")
         if not complete or version == 0:
             return
+        completed = set()
         for filename in sorted((public / "learning").glob("job-*/observations.json")):
-            job = json.loads(filename.read_bytes())
+            job = json.loads(read_public_file(public, filename.relative_to(public))[0])
             require(job.get("open_program_version") == 1, "Missing role program declaration")
             required = {key for key, disposition in job["dispositions"].items()
                         if disposition in ("compiled", "compiled_with_unresolved_interpretation")}
@@ -116,7 +121,23 @@ class RoleProgramAudit:
                         "Lost or detached role uncertainty")
                 require(not (unresolved or job["role_questions"]) or job["scope_complete"] is False,
                         "Open role scope declared complete")
-                for key in job["dispositions"]:
+                if verify_inputs:
+                    require(completed.isdisjoint(job["dispositions"]), "duplicate completed role job")
+                    assessment = filename.parent / "assessment.json"
+                    if assessment.is_file():
+                        result = json.loads(read_public_file(public, assessment.relative_to(public))[0])
+                        if result["complete"]:
+                            completed.update(job["dispositions"])
+                    path = (filename.parent / "batch.json").relative_to(public)
+                    inputs = json.loads(read_public_file(public, path)[0])["inputs"]
+                    require(len(inputs) == len(job["dispositions"]) and
+                            {ref for _, ref, _ in inputs} == job["dispositions"].keys(), "missing role job source")
+                    for (before, ref, receipt), evidence in zip(inputs, job["events"], strict=True):
+                        row = (before, receipt, canonical(evidence))
+                        require(evidence["event_ref"] == ref and self.inputs.setdefault(ref, row) == row,
+                                "substituted role source")
+                for key, label in job["dispositions"].items():
+                    self.attempts[key].append((filename.parent.name, label))
                     self.questions[key].append(job["role_questions"].get(key, []))
                 for key, item in job["interface_failures"].items():
                     self.rejected[key].append(item)
@@ -131,6 +152,10 @@ class RoleProgramAudit:
             require(canonical(expected) == canonical(recorded), "Missing or changed role experiment")
             if expected:
                 self.stats["role_questions"] += len(expected)
+        if ref in self.inputs:
+            require(self.inputs.pop(ref) == (event["before_ref"], event["response_blob"], canonical(check["evidence"])),
+                    "different role job evidence")
+        failures = []
         for item in self.rejected.pop(ref, ()):
             require((item["event"], item["before"], item["action"]) ==
                     (ref, event["before_ref"], event["action"]), "Foreign rejected span")
@@ -138,9 +163,8 @@ class RoleProgramAudit:
             require(result["status"] != "bound" and canonical(result) == canonical(item["result"]),
                     "False role conflict or discarded unique binding")
             self.stats[result["resolution"]] += 1
+            failures.append(result["resolution"])
         seen = self.by_event.pop(ref, ())
-        if not seen:
-            return
         for binding in seen:
             if self.roles:
                 check_ports(binding, event, check["evidence"])
@@ -148,8 +172,12 @@ class RoleProgramAudit:
             outputs = len(proof["graph"]["outputs"])
             self.stats.update(programs=1, outputs=outputs, calls=proof["calls"], inputs=proof["inputs"],
                               shared=outputs*2-proof["inputs"])
-        self.stats["distinct_receipts"] += 1
+        if seen:
+            self.stats["distinct_receipts"] += 1
+        if self.roles:
+            return reading(event, check.get("evidence") or {}, self.attempts.pop(ref, ()), seen, failures)
 
     def report(self):
-        require(not (self.by_event or self.questions or self.rejected), "Effect binding refers to an absent receipt")
+        require(not (self.by_event or self.questions or self.rejected or self.attempts or self.inputs),
+                "Effect binding refers to an absent receipt")
         return dict(self.stats)

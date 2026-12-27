@@ -2134,7 +2134,7 @@ function cognitive_run_protocol(session,frozen)
     end
     if haskey(session,"window_carry_version")
         v=session["window_carry_version"]
-        v===0 || (v===1 || v===2) && !frozen && get(session,"recursive_discovery_version",0)==7 &&
+        v===0 || (v===1 || v===2 || v===3) && !frozen && get(session,"recursive_discovery_version",0)==7 &&
             get(session,"self_diagnosis_version",0)==3 && get(session,"request_order_version",0)==1 ||
             error("Unsupported window evidence protocol")
         fields=merge(fields,(window_carry_version=v,))

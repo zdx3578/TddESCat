@@ -131,45 +131,57 @@ function order_context(index,ids,cases;max_work=2048,spatial=contextual_endpoint
     inversion=inverse_extent(rows,labels;bindings=group,max_work)
     alternatives=inversion.alternatives
     # A partial cover or an unknown input is never promoted to a separator.
-    used=inversion.status=="covered" ? first(alternatives).selected : Int[]
+    used=inversion.status=="covered" ? sort!(unique!(Int[j for a in alternatives for j in a.selected])) : Int[]
     ranks=Dict{String,Int}()
+    answers=Vector{Int}[]
     tested=copy(group)
     if !isempty(used)
         for id in sort!(setdiff(ids,group))
+            # Revoked observations remain in recall but cannot supply their
+            # old history or frame through the explanatory context.
+            order_finite(orders.records[id*"/time"].value) || continue
             push!(tested,id)
             push!(readings,context_reading(index.entries[id]))
             push!(history,index.entries[id].sample.previous_actions)
         end
-        chosen=predicates[used]
-        use_peers=any(p->p.op==:peer_edge,chosen)
+        use_peers=any(j->predicates[j].op==:peer_edge,used)
+        score=Vector{Int}(undef,length(predicates))
         for (id,r,h) in zip(tested,readings,history)
-            ranks[id]=context_rank(chosen,r,h,use_peers ? edges(id) : nothing)
+            peer=use_peers ? edges(id) : nothing
+            for j in used
+                score[j]=context_predicate_rank(predicates[j],r,h,peer)
+            end
+            # Conjunction within each separator, unanimity across separators.
+            # Keep all distinct answers including contradiction plus unknown.
+            votes=sort!(unique!([maximum(j->score[j],a.selected;init=0) for a in alternatives]))
+            push!(answers,votes)
+            ranks[id]=consensus_rank(votes)
         end
     end
-    return (;version=1,group,tested,readings,predicates,status=inversion.status,alternatives,used,ranks,
+    return (;version=2,group,tested,readings,predicates,status=inversion.status,alternatives,used,ranks,answers,
         inversion.work,inversion.witness)
 end
 
+# Ranking hints only. Disagreement, missing input and no separator are
+# neutral. Neither a majority nor enumeration order can break the tie.
+consensus_rank(votes)=isempty(votes) || !allequal(votes) ? 1 : first(votes)
+
 function context_rank(predicates,r,history,peer=nothing)
-    uncertain=false
-    for p in predicates
-        value=if p.op==:click_offset
-            isnothing(r.click) || isnothing(r.origin) ? nothing : r.click[p.axis]-r.origin[p.axis]
-        elseif p.op==:peer_edge
-            isnothing(peer) ? nothing : peer[p.axis][1+p.upper]
-        elseif p.op==:entry_count
-            entry=r.entries[p.direction]
-            isnothing(entry) ? nothing : entry[p.member+1]
-        elseif p.op==:command_count
-            length(history)<p.width ? nothing : count(==(p.member),@view history[end-p.width+1:end])
-        else
-            throw(ArgumentError("Unknown contextual comparison"))
-        end
-        if isnothing(value)
-            uncertain=true
-        elseif !context_accepts(value,p)
-            return 2
-        end
+    return maximum(p->context_predicate_rank(p,r,history,peer),predicates;init=0)
+end
+
+function context_predicate_rank(p,r,history,peer)
+    value=if p.op==:click_offset
+        isnothing(r.click) || isnothing(r.origin) ? nothing : r.click[p.axis]-r.origin[p.axis]
+    elseif p.op==:peer_edge
+        isnothing(peer) ? nothing : peer[p.axis][1+p.upper]
+    elseif p.op==:entry_count
+        entry=r.entries[p.direction]
+        isnothing(entry) ? nothing : entry[p.member+1]
+    elseif p.op==:command_count
+        length(history)<p.width ? nothing : count(==(p.member),@view history[end-p.width+1:end])
+    else
+        throw(ArgumentError("Unknown contextual comparison"))
     end
-    return uncertain ? 1 : 0
+    return isnothing(value) ? 1 : context_accepts(value,p) ? 0 : 2
 end

@@ -665,7 +665,7 @@ def committed_action_verdicts(public, head, *, observations=None):
     session = json.loads(read_public_file(public, path)[0]) if (public/path).is_file() else {}
     stable = session.get("request_order_version", 0)
     carry = session.get("window_carry_version", 0)
-    if type(carry) is not int or carry not in (0, 1, 2) or carry and stable != 1:
+    if type(carry) is not int or carry not in (0, 1, 2, 3) or carry and stable != 1:
         raise ValueError("Unbound construction evidence protocol")
     if type(stable) is not int or stable not in (0, 1):
         raise ValueError("Unknown diagnosis request ordering")
@@ -676,10 +676,15 @@ def committed_action_verdicts(public, head, *, observations=None):
         if stable and current is not None:
             if current["record"] != prev_ref:
                 prev_ref, later = current["record"], None
-                original = json.loads(public_blob(public, prev_ref))["pending_requests"]
+                record = json.loads(public_blob(public, prev_ref))
+                original = record["pending_requests"]
                 basis = current.get("construction_evidence")
                 waiting = current.get("construction_waiting")
-            if carry == 2 and (not isinstance(waiting, dict) or current.get("construction_waiting") != waiting):
+                segment = record["source_sequence"] - record["end_step"] if carry == 3 else None
+            if carry == 3 and (type(current.get("construction_segment")) is not int
+                               or current["construction_segment"] != segment):
+                raise ValueError("Changed construction segment within a diagnosis window")
+            if carry >= 2 and (not isinstance(waiting, dict) or current.get("construction_waiting") != waiting):
                 raise ValueError("Changed blocked construction within a diagnosis window")
             if carry and (not isinstance(basis, dict) or current.get("construction_evidence") != basis):
                 raise ValueError("Changed construction evidence within a diagnosis window")

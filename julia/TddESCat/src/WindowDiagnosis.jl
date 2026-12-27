@@ -334,15 +334,71 @@ function preservation_comparison(frozen,feedback)
         feedback,unissued_outcome=nothing)
 end
 
-function diagnosis_construction_requests(state,interventions,window)
+# The task catalog identifies reusable work, not the fact that asked for it.
+# A scoped claim indexes alternatives. Only retracting a live fact requires
+# another reduction of its current image.
+function window_scoped_source(index,scope)
+    owner=get(index.owners,scoped_claim_key(scope),nothing)
+    isnothing(owner) && return nothing
+    claim=owner.origin
+    claim.kind==:scoped_claim && claim.scope==scope || return nothing
+    live=[index.owners[key].origin.fact for key in claim.facts if key ∉ index.invalid]
+    isempty(live) && return nothing
+    revision=length(live)==length(claim.facts) ? claim.revision :
+        scoped_revision(scope,reduce_scoped_facts(live),live)
+    isnothing(revision) && return nothing
+    events=sort!(unique([r.event for r in live if r.sequence>=revision.since]))
+    return (;kind="scoped_use_revision",id=scope,events,revision)
+end
+
+function current_window_source(knowledge,request)
+    source=request["source"]
+    events=source["events"]
+    question=request["question"]
+    index=knowledge.dependencies
+    isempty(events) && return false
+    isdisjoint(request_sources(request),index.invalid) || return false
+    if source["kind"]=="scoped_use_revision"
+        current=window_scoped_source(index,source["id"])
+        return !isnothing(current) && current.revision.question==question &&
+            response_digest(current.revision)==response_digest(source["revision"]) &&
+            issubset(events,current.events)
+    elseif source["kind"]=="retained_input_conflict"
+        id=source["id"]
+        id ∉ index.invalid && haskey(index.owners,id) || return false
+        r=index.owners[id].origin
+        return r.kind==:construction_residual && r.key==question &&
+            r.status in (:needs_before_attribute,:blocked_read) && string(r.status)==source["status"] &&
+            r.language==source["language"] && events==sort!([row.event for row in r.receipts])
+    elseif source["kind"]=="repeated_unexplained_read"
+        links=source["links"]
+        length(links)==length(events)>=2 && allunique(events) || return false
+        for (id,event) in zip(links,events)
+            id ∉ index.invalid && haskey(index.owners,id) || return false
+            r=index.owners[id].origin
+            r.kind==:construction_source_use && r.task==question && r.event==event || return false
+        end
+        return true
+    end
+    return false
+end
+
+# A confirmed RESET advances the public sequence without paying an ordinary
+# action. This difference also identifies a reset *inside* a five-step window.
+function construction_segment_rows(rows,previous_step,segment)
+    return [r for (offset,r) in enumerate(rows) if r.sequence-previous_step-offset==segment]
+end
+
+function diagnosis_construction_requests(state,interventions,window;verify_sources=false,segment=0)
     bank=state.knowledge.constructions
     isempty(bank.queue) && return NamedTuple[]
     index=state.knowledge.dependencies
-    recent=Set(r.event for r in interventions)
+    recent=Set(r.event for r in interventions if !verify_sources || !isnothing(r.check))
     linked=Dict{String,NamedTuple}()
     repetitions=Dict{String,Dict{String,String}}()
     revised=Set{String}()
     for ref in recent, id in get(index.readers,ref,())
+        verify_sources && (ref in index.invalid || id in index.invalid) && continue
         owner=get(index.owners,id,nothing)
         isnothing(owner) && continue
         origin=owner.origin
@@ -355,14 +411,12 @@ function diagnosis_construction_requests(state,interventions,window)
             fact=origin.fact
             fact.scope in revised && continue
             push!(revised,fact.scope)
-            claim=index.owners[scoped_claim_key(fact.scope)].origin
-            live=[index.owners[key].origin.fact for key in claim.facts if key ∉ index.invalid]
-            revision=scoped_revision(fact.scope,reduce_scoped_facts(live),live)
-            isnothing(revision) && continue
+            source=window_scoped_source(index,fact.scope)
+            isnothing(source) && continue
+            verify_sources && isdisjoint(recent,source.events) && continue
+            revision=source.revision
             task=get(bank.tasks,revision.question,nothing)
             (isnothing(task) || revision.question ∉ bank.queue) && continue
-            events=sort!(unique([r.event for r in live if r.sequence>=revision.since]))
-            source=(;kind="scoped_use_revision",id=fact.scope,events,revision)
             candidate=(;question=revision.question,catalog=task.front.catalog,scope=task.domain,source)
             prior=get(linked,revision.question,nothing)
             if isnothing(prior) || prior.source.kind!="scoped_use_revision" ||
@@ -377,6 +431,10 @@ function diagnosis_construction_requests(state,interventions,window)
         isnothing(task) && continue
         base in bank.queue || continue
         source=(;kind="retained_input_conflict",id,events=sort!([r.event for r in origin.receipts]))
+        if verify_sources
+            isdisjoint(recent,source.events) && continue
+            source=merge(source,(;status=string(origin.status),origin.language))
+        end
         choice=(;question=base,catalog=task.front.catalog,scope=task.domain,source)
         prior=get(linked,base,nothing)
         (isnothing(prior) || prior.source.kind!="scoped_use_revision" && source.id<prior.source.id) && (linked[base]=choice)
@@ -394,9 +452,10 @@ function diagnosis_construction_requests(state,interventions,window)
     return map(sort!(collect(keys(linked)))) do key
         task=linked[key]
         source=task.source
-        identity=source.kind=="scoped_use_revision" ? (;source.kind,source.id,source.revision) : source
+        verify_sources && (source=merge(source,(;version=3,segment)))
+        identity=!verify_sources && source.kind=="scoped_use_revision" ? (;source.kind,source.id,source.revision) : source
         id=response_digest([task.question,task.catalog,task.scope,identity])
-        (;id,window,owner="construction",task...)
+        (;id,window,owner="construction",task...,source)
     end
 end
 
@@ -474,15 +533,66 @@ function construction_problem(row)
     return response_digest([response_field(row,:question),response_field(source,:kind),response_field(source,:id)])
 end
 
-# A physical attempt is retired once. Its problem can outlive a failed
-# attempt. Carry only the last blocked request, its receipt and the original
-# residuals. Parent ids lead to earlier immutable windows.
-function construction_attempts(proposals,original,previous,bases,consumed,pending,interventions,window,game)
+# Supersede a changed question instead of carrying residuals or a blocked
+# proof from a no-longer comparable revision. Repeated reads retain the
+# exact use edge per event, not just the event count.
+function construction_replaced(prior,candidate,verify_sources)
+    isnothing(candidate) && return false
+    (candidate.catalog!=prior["catalog"] || response_digest(candidate.scope)!=response_digest(prior["scope"])) &&
+        return true
+    verify_sources || return false
+    old=prior["source"]
+    fresh=candidate.source
+    issubset(old["events"],fresh.events) || return true
+    if fresh.kind=="scoped_use_revision"
+        return response_digest(fresh.revision)!=response_digest(old["revision"])
+    elseif fresh.kind=="retained_input_conflict"
+        return fresh.language!=old["language"] || string(fresh.status)!=old["status"]
+    end
+    links=Dict(zip(fresh.events,fresh.links))
+    return any(links[e]!=id for (e,id) in zip(old["events"],old["links"]))
+end
+
+function construction_retry_source(old,candidate,events,verify_sources)
+    source=(;kind=old["kind"],events)
+    haskey(old,"id") && (source=merge(source,(id=old["id"],)))
+    verify_sources || return source
+    source=merge(source,(version=3,segment=old["segment"]))
+    if source.kind=="scoped_use_revision"
+        return merge(source,(revision=old["revision"],))
+    elseif source.kind=="retained_input_conflict"
+        return merge(source,(status=old["status"],language=old["language"]))
+    end
+    links=isnothing(candidate) ? Dict(zip(old["events"],old["links"])) :
+        Dict(zip(candidate.source.events,candidate.source.links))
+    return merge(source,(links=[links[e] for e in events],))
+end
+
+# A physical attempt is retired once. Keep only its receipt and original
+# residuals per problem. Parent ids lead to earlier immutable windows.
+function construction_attempts(proposals,original,previous,bases,consumed,pending,interventions,window,game;
+                               verify_sources=false,segment=0)
+    prior_waiting=(response_field(entry,:request) for entry in values(previous))
+    for request in Iterators.flatten((proposals,original,pending,prior_waiting))
+        response_field(request,:owner)=="construction" || continue
+        source=response_field(request,:source)
+        response_field(source,:version,0)===(verify_sources ? 3 : 0) ||
+            error("Construction request belongs to another evidence protocol")
+        if verify_sources
+            stamp=response_field(source,:segment)
+            stamp isa Int && 0<=stamp<=segment || error("Invalid construction segment")
+        end
+    end
     waiting=Dict{String,Any}(previous)
     inherited=Dict{String,Any}()
     blocked=("public_scope_changed","no_construction_work","stale_construction_scope")
     for result in consumed
-        response_field(result,:owner)=="construction" && response_field(result,:status) in blocked || continue
+        response_field(result,:owner)=="construction" || continue
+        # Taking a slice settles that attempt only. Another verified, later
+        # observation of the same demand can still justify a new attempt.
+        status=response_field(result,:status)
+        status in blocked || verify_sources && status in ("ordinary_slice_already_due","construction_slice_reordered") ||
+            continue
         id=response_field(result,:id)
         prior=only(r for r in original if r["id"]==id)
         q=construction_problem(prior)
@@ -493,12 +603,25 @@ function construction_attempts(proposals,original,previous,bases,consumed,pendin
     end
     offered=Dict(construction_problem(r)=>r for r in proposals if r.owner=="construction")
     superseded=NamedTuple[]
+    if verify_sources
+        all(r->r.source.segment==segment,values(offered)) || error("Old construction entered a new segment")
+        # Retire only the priority of this physical attempt. Knowledge remains
+        # available for a fresh proposal based on a receipt after the reset.
+        for (problem,entry) in collect(waiting)
+            prior=response_field(entry,:request)
+            prior["source"]["segment"]==segment && continue
+            push!(superseded,(;prior=prior["id"],replacement=nothing,segment))
+            delete!(waiting,problem)
+        end
+    end
     live=Set{String}()
     for r in pending
         r["owner"]=="construction" || continue
         problem=construction_problem(r)
         fresh=get(offered,problem,nothing)
-        if !isnothing(fresh) && (fresh.catalog!=r["catalog"] || response_digest(fresh.scope)!=response_digest(r["scope"]))
+        if verify_sources && r["source"]["segment"]!=segment
+            push!(superseded,(;prior=r["id"],replacement=nothing,segment))
+        elseif construction_replaced(r,fresh,verify_sources)
             push!(superseded,(;prior=r["id"],replacement=fresh.id))
         else
             push!(live,problem)
@@ -513,13 +636,13 @@ function construction_attempts(proposals,original,previous,bases,consumed,pendin
         stopped=waiting[q]
         old=response_field(stopped,:request)
         candidate=get(offered,q,nothing)
-        if !isnothing(candidate) && (candidate.catalog!=old["catalog"] ||
-                response_digest(candidate.scope)!=response_digest(old["scope"]))
+        if construction_replaced(old,candidate,verify_sources)
             push!(superseded,(;prior=old["id"],replacement=candidate.id))
             push!(out,candidate)
             delete!(waiting,q)
             continue
         end
+        isnothing(candidate) && response_field(stopped,:status)!="public_scope_changed" && continue
         # No clock, restart, retry counter or unrelated observation can
         # qualify. The blocking receipt itself is never a fresh observation.
         event=response_field(stopped,:event)
@@ -551,8 +674,7 @@ function construction_attempts(proposals,original,previous,bases,consumed,pendin
         support=sort!(unique!([collect(seen);event;trigger]))
         id=response_digest(["construction-attempt",root,support])
         events=sort!(unique!(String[old["source"]["events"]...;fresh...]))
-        source=(;kind=old["source"]["kind"],events)
-        haskey(old["source"],"id") && (source=merge(source,(id=old["source"]["id"],)))
+        source=construction_retry_source(old["source"],candidate,events,verify_sources)
         inherited[id]=response_field(stopped,:basis)
         continuation=(;root,parent=old["id"],event,proof=response_field(stopped,:proof),
             status=response_field(stopped,:status),reason,trigger,support,
@@ -886,6 +1008,10 @@ Base.@nospecializeinfer function next_window_diagnosis(store,event,phase,progres
     identity=content_hash(codeunits(JSON.json([1,game,first_event,last_event])))
     enabled=get(run,:enforce_ordinary_closure,false)
     pressure=diagnosis_pressure(interventions)
+    carry=get(run,:window_carry_version,0)
+    verify_sources=carry===3
+    segment=verify_sources ? event["sequence"]-n : 0
+    eligible=verify_sources ? construction_segment_rows(interventions,prior_step,segment) : interventions
     proposed=NamedTuple[]
     problems=NamedTuple[]
     discovery=nothing
@@ -966,11 +1092,11 @@ Base.@nospecializeinfer function next_window_diagnosis(store,event,phase,progres
             problems=invention.problems
             append!(proposed,invention.requests)
         end
-        append!(proposed,diagnosis_construction_requests(run.state,interventions,identity))
+        append!(proposed,diagnosis_construction_requests(run.state,eligible,identity;verify_sources,segment))
         append!(proposed,diagnosis_history_requests(store,get(run.state,:relations,nothing),interventions,identity))
         append!(proposed,exact_join_window_proposals(identity))
     end
-    retry=get(run,:window_carry_version,0)==2
+    retry=carry>=2
     waiting=retry && !isnothing(old) ? old["construction_waiting"] : Dict{String,Any}()
     inherited=Dict{String,Any}()
     superseded=NamedTuple[]
@@ -985,7 +1111,7 @@ Base.@nospecializeinfer function next_window_diagnosis(store,event,phase,progres
         end
         bases=isnothing(old) ? Dict() : old["construction_evidence"]
         attempts=construction_attempts(proposed,original,waiting,bases,consumed,pending,
-            phase=="settled" ? interventions : (),identity,game)
+            phase=="settled" ? eligible : (),identity,game;verify_sources,segment)
         scheduling=attempts.proposals
         (;waiting,inherited,superseded)=attempts
     end
@@ -995,16 +1121,17 @@ Base.@nospecializeinfer function next_window_diagnosis(store,event,phase,progres
     end
     schedule=schedule_window_diagnoses(store,old,scheduling,enabled)
     retry && (schedule=merge(schedule,(;construction_waiting=waiting)))
+    verify_sources && (schedule=merge(schedule,(construction_segment=segment,)))
     removed=NamedTuple[]
     if version>=3 && phase=="settled"
         schedule,removed=prune_preservation_requests(schedule,interventions)
     end
     routing=nothing
-    prior_basis=if get(run,:window_carry_version,0)>=1
+    prior_basis=if carry>=1
         isnothing(old) ? Dict{String,Any}() : old["construction_evidence"]
     end
     if !isnothing(discovery)
-        schedule,routing=route_window_requests(schedule,interventions,pressure,run.state.confirmations.seen,identity;
+        schedule,routing=route_window_requests(schedule,eligible,pressure,run.state.confirmations.seen,identity;
             previous=prior_basis,inherited)
     elseif !isnothing(prior_basis)
         schedule=merge(schedule,(construction_evidence=prior_basis,))
@@ -1032,7 +1159,29 @@ function available_window_requests(store,digest,enabled)
     manifest=parse_json(String(read_blob(store,digest)))
     diagnosis=get(manifest,"self_diagnosis",nothing)
     (isnothing(diagnosis) || !isempty(manifest["cognitive_progress"]["open"])) && return ()
-    return diagnosis["pending_requests"]
+    requests=diagnosis["pending_requests"]
+    haskey(diagnosis,"construction_segment") || return requests
+    segment=manifest["sequence"]-manifest["cognitive_progress"]["counts"]["N"]
+    # A reset is committed immediately, while the next diagnosis can still
+    # be several ordinary receipts away.
+    return [r for r in requests if r["owner"]!="construction" ||
+        r["source"]["segment"]==diagnosis["construction_segment"]==segment]
+end
+
+# Validate before collapsing equal queue columns, then again when the
+# selected slice is actually consumed. Admission transfers no permission.
+function current_window_work(knowledge,request,task)
+    source=get(request,"source",nothing)
+    version=response_field(something(source,(;)),:version,0)
+    version===0 && return true
+    version===3 || error("Unknown construction source protocol")
+    (isnothing(knowledge) || isnothing(task)) && return false
+    request["question"]==get(task,:base_question,nothing) &&
+        response_digest(task.domain)==response_digest(request["scope"]) || return false
+    # An accepted program can itself be the subject of a scoped failure.
+    # Only a repeated unexplained reading requires a still empty answer.
+    source["kind"]=="repeated_unexplained_read" && !isempty(task.accepted) && return false
+    return !isnothing(current_output_task(knowledge,task;restart=true)) && current_window_source(knowledge,request)
 end
 
 function active_window_construction_request(requests,knowledge,observation)
@@ -1051,10 +1200,11 @@ function active_window_construction_request(requests,knowledge,observation)
         retry=haskey(request,"continuation")
         slot=(request["question"],request["catalog"],scope,retry)
         slot in checked && continue
-        push!(checked,slot)
         task=get(knowledge.constructions.tasks,request["question"],nothing)
-        current=!retry || (!isnothing(task) && isempty(task.accepted) &&
-            !isnothing(current_output_task(knowledge,task;restart=true)))
+        current_window_work(knowledge,request,task) || continue
+        push!(checked,slot)
+        current=!retry || get(request["source"],"version",0)===3 ||
+            (!isnothing(task) && isempty(task.accepted) && !isnothing(current_output_task(knowledge,task;restart=true)))
         push!(rows,(current,scope==key,!isnothing(task),!isnothing(task) && task.front.catalog==request["catalog"],
             !isnothing(task) && task.domain==domain,request["question"] in available))
         push!(owners,i)
@@ -1075,13 +1225,14 @@ function active_window_history_request(requests,relations,observation,context;ro
     return (;request=tasks[index],visited,routing_version)
 end
 
-function window_construction_slice(bank,request,feedback)
+function window_construction_slice(bank,request,feedback;knowledge=nothing)
     original=first(bank.queue)
     isnothing(request) && return popfirst!(bank.queue)
     question=request["question"]
     candidates=copy(bank.queue)
     position=findfirst(==(question),bank.queue)
-    current=!isnothing(position) && bank.tasks[question].front.catalog==request["catalog"]
+    current=!isnothing(position) && bank.tasks[question].front.catalog==request["catalog"] &&
+        current_window_work(knowledge,request,bank.tasks[question])
     chosen,disposition=construction_slice(length(candidates),position,current)
     if disposition==1
         feedback[]=(;id=request["id"],window=request["window"],question,original,

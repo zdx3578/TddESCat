@@ -376,6 +376,107 @@ class PublicRecall(unittest.TestCase):
 
 
 
+def frontier_case():
+    template = receipt()["requests"][:6]
+    template[5]["definition"]["version"] = 2
+    template[5].update(known=["1"], possible=["1"])
+    shapes = dict(ref=[(0, 0), (1, 0), (0, 1)], aa=[(0, 0), (1, 0)], zz=[(0, 0), (0, 1)],
+                  bb=[(0, 0)], rival=[(0, 0)])
+    ids = {k: k+"/"+semantic_digest(v) for k, v in shapes.items()}
+    rows, reads = [], set()
+    for name, shape in shapes.items():
+        objects = [["selected", "contains", *p, 7] for p in sorted(shape)]
+        values = deepcopy(template) + [projection([col], objects) for col in (4, 3)]
+        for i, members in ((0, sorted(shape)), (3, objects), (4, [[6, 7, 8 if name == "rival" else 7]])):
+            values[i]["known"] = values[i]["possible"] = list(map(key, members))
+        bindings = dict(event=name, instance=ids[name], subject="role-1")
+        if name == "ref":
+            requests, known = values, [bindings]
+        sources = sorted(["prior", name, ids[name]])
+        reads.update(sources)
+        rows.extend(dict(id=ids[name]+"/"+v["axis"], indexed=True, value=v,
+                         reads=sources, bindings=bindings) for v in values)
+    groups = sorted([[v["axis"], v["domain"]] for v in requests])
+    checkpoint = dict(rows=sorted(rows, key=lambda r: r["id"]), closed=groups,
+                      versions=[[*g, len(shapes)+1] for g in groups])
+    postings = [dict(axis=v["axis"], domain=v["domain"], atom=a, digest=sha256(a.encode()).hexdigest(),
+                     records=sorted(row["id"] for row in rows if row["value"]["axis"] == v["axis"]
+                                    and a in row["value"]["known"]))
+                for v in requests for a in v["known"]]
+    study = dict(ref=ids["ref"], eligible=[ids["rival"]], unresolved=[], selected=[],
+                 alternatives=[dict(columns=[j], deletions=[dict(column=j, rival=ids["rival"])]) for j in (4, 3)])
+    guard = dict(scope=None, rule="rule", slot=1, input=[ids[i] for i in ("zz", "aa", "zz", "rival", "bb", "ref")],
+                 order=[6, 2, 1, 3, 5, 4])
+    info = dict(order_schema=8, role_semantics="present-or-unbound", input=dict(contents=checkpoint),
+                requests=requests, query_event="ref", postings=postings, known=known, unknown=[],
+                reads=sorted(reads), ranked=list(ids.values()), eligible={v: k for k, v in ids.items()},
+                consumer="recall_associations", shared_conflict=None, missing=[], contrasts=study,
+                spatial=None, context=None, shape_hints=[], guard_use=guard,
+                projection_votes=[[0, 0], [2, 0], [0, 2], [2, 2], [2, 2]])
+    sign(info)
+    return info, {"prior": 1, **{name: i for i, name in enumerate(shapes, 2)}}
+
+
+class CommonProjection(unittest.TestCase):
+    def test_effect_signals_scope_and_windows(self):
+        from scripts.v22_health import History
+        from scripts.v22_order_frontier import frontier_observations, order_frontier
+
+        info, seq = frontier_case()
+        trial = order_frontier(info, seq, "rival")
+        excluded = [dict(trial, guard=None), dict(trial, separation_complete=None)]
+        self.assertEqual(frontier_observations(excluded, "rival"), {})
+        with self.assertRaises(ValueError):
+            frontier_observations([trial], "prior")
+        history = History(5)
+        for step in range(1, 16):
+            # Three disjoint windows with 0, 1 and 2 failed separations.
+            sample = dict(trial, cutoff=str(step))
+            rows = [sample, sample, dict(sample, separation_complete=step not in (10, 14, 15))]
+            observations = frontier_observations(rows, str(step))
+            self.assertEqual(len(observations), 1)
+            signal = history.update(step, next(iter(observations.values())))
+        self.assertEqual(signal["trend"], "worsening_twice")
+        self.assertEqual(signal["failures_latest_first"], [2, 1, 0])
+        self.assertEqual(signal["first_failure"], 14)
+        self.assertEqual(history.update(16, True)["event"], "recovered")
+        different = dict(trial, guard=dict(trial["guard"], owner="other"))
+        self.assertEqual(len(frontier_observations([trial, different], "rival")), 2)
+
+    def test_common_answer_and_guard_occurrences(self):
+        from scripts.v22_order_frontier import order_frontier
+
+        info, seq = frontier_case()
+        result = order_frontier(info, seq, "rival")
+        self.assertEqual(result["opportunity"], 1)
+        self.assertTrue(result["separation_complete"])
+        self.assertEqual(result["guard"]["occurrences"], 6)
+        self.assertEqual(result["conflicts"], 2)
+        self.assertEqual(result["without_projections"]["moved"], 2)
+        self.assertEqual(result["removals"][0]["columns"], [4])
+        self.assertEqual(result["removals"][1]["first"]["position"], 2)
+        self.assertEqual(order_frontier(receipt(), dict(prior=1, event=2), "event")["status"], "unobserved")
+        for mutate in (
+            lambda v: v["requests"].pop(),
+            lambda v: v["projection_votes"].pop(),
+            lambda v: v["projection_votes"][1].__setitem__(0, 0),
+            lambda v: v["projection_votes"][0].__setitem__(0, False),
+            lambda v: v["contrasts"].update(selected=[4]),
+            lambda v: v["contrasts"]["alternatives"][0]["deletions"].clear(),
+            lambda v: v["ranked"].reverse(),
+            lambda v: v["guard_use"]["order"].pop(),
+            lambda v: v["guard_use"]["order"].__setitem__(2, 3),
+            lambda v: v["shape_hints"].append({}),
+            lambda v: v.update(order_schema=7),
+        ):
+            broken = deepcopy(info)
+            mutate(broken)
+            with self.assertRaises(ValueError):
+                order_frontier(broken, seq, "rival")
+        with self.assertRaises(ValueError):
+            order_frontier(info, seq, "ref")
+
+
 class ProjectionCover(unittest.TestCase):
     def test_all_rivals_and_deletion_witnesses(self):
         from tests.bench.v14_program_process import _check_projection_cover

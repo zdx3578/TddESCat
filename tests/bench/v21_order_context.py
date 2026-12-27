@@ -62,6 +62,84 @@ def original_peers(frame, atoms, origin):
     return sorted(json.dumps([a-x, b-y], separators=(",", ":")) for a, b in locations)
 
 
+def original_regions(frame):
+    """Four-neighbour regions in row-major discovery order and their adjacency."""
+    at, components = {}, []
+    for y, row in enumerate(frame):
+        for x, value in enumerate(row):
+            if (x, y) in at:
+                continue
+            todo = [(x, y)]
+            index = len(components)
+            at[x, y] = index
+            pixels = []
+            while todo:
+                a, b = todo.pop()
+                pixels.append((a, b, value))
+                for u, v in ((a-1, b), (a+1, b), (a, b-1), (a, b+1)):
+                    if ((u, v) not in at and 0 <= v < len(frame) and 0 <= u < len(row)
+                            and frame[v][u] == value):
+                        at[u, v] = index
+                        todo.append((u, v))
+            components.append(sorted(pixels))
+    edges = set()
+    for (x, y), i in at.items():
+        for p in ((x+1, y), (x, y+1)):
+            if p in at and at[p] != i:
+                edges.add((i, at[p]))
+    return components, at, edges
+
+
+def original_hints(regions, row):
+    """Read the support and its two rounds of neighbours from the original motion frame."""
+    from scripts.v22_health import identity
+
+    binding = row["bindings"]
+    if binding["subject"] is None:
+        return ()
+    components, at, edges = regions
+    subject = int(binding["subject"].removeprefix("role-"))-1
+    atoms = sorted((x, y, c) for _, _, x, y, c in map(json.loads, row["value"]["known"]))
+    require(0 <= subject <= len(components) and atoms)
+
+    def matches(cells):
+        encoded = json.dumps(cells, separators=(",", ":"))
+        return binding["instance"] == binding["event"]+"/"+identity(encoded)
+
+    joined = set()
+    if subject == len(components):
+        # A composite binds whole components. Locate its translation by
+        # the immutable event/instance id before merging their neighbours.
+        dx, dy, c = atoms[0]
+        for (x, y), k in at.items():
+            if components[k][0][2] != c:
+                continue
+            cells = [(a+x-dx, b+y-dy, v) for a, b, v in atoms]
+            if matches(cells):
+                joined = {at[a, b] for a, b, _ in cells}
+                require(len(joined) > 1 and cells == sorted(p for i in joined for p in components[i]))
+                components = [*components, cells]
+                break
+        require(joined)
+    require(matches(components[subject]))
+    neighbours = [set() for _ in components]
+    for i, j in edges:
+        i, j = (subject if i in joined else i), (subject if j in joined else j)
+        if i != j:
+            neighbours[i].add(j)
+            neighbours[j].add(i)
+    labels = []
+    for i, cells in enumerate(components):
+        x, y = min(a for a, _, _ in cells), min(b for _, b, _ in cells)
+        template = [(a-x, b-y, c) for a, b, c in cells]
+        require(i != subject or template == atoms)
+        labels.append(identity(["support", 4, template]))
+    shape = labels[subject]
+    for _ in range(2):
+        labels = [identity([labels[i], sorted(labels[k] for k in peers)]) for i, peers in enumerate(neighbours)]
+    return shape, labels[subject]
+
+
 def minimal_contexts(exclusions, budget=2048):
     # Enumerate uncovered obligations in a fixed order. Check irredundancy
     # against the full original rival list, including supersets.
@@ -138,7 +216,10 @@ def replay_context(info, by_instance):
         return {}
     group = [i for i in sorted(info["eligible"]) if bound(i, "object") == bound(ref, "object")
              and bound(i, "mechanism") is not None]
-    require(context["group"] == group and context["version"] == 1)
+    version = context["version"]
+    require(context["group"] == group and type(version) is int and version in (1, 2))
+    if "order_schema" in info:
+        require(version == (2 if info["order_schema"] >= 8 else 1))
     pos = [i for i in group if i not in rivals]
     profiles = {i: reading["entries"] for i, reading in zip(context["tested"], context["readings"], strict=True)}
     for entries in profiles.values():
@@ -213,13 +294,26 @@ def replay_context(info, by_instance):
         status, witness = "missing_read", [pending]
     else:
         status, work, solutions = minimal_contexts(exclusions)
-    used = solutions[0]["selected"] if status == "covered" else []
-    tested = group + (sorted(set(info["eligible"]) - set(group)) if used else [])
-    ranks = {}
+    active = solutions if status == "covered" else []
+    if version == 1:
+        active = active[:1]
+    used = sorted({j for a in active for j in a["selected"]})
+    outsiders = sorted(set(info["eligible"]) - set(group))
+    if version == 2:
+        outsiders = [i for i in outsiders if bound(i, "time") is not None]
+    tested = group + (outsiders if used else [])
+    ranks, answers = {}, []
     for i in tested if used else ():
-        votes = [test(i, predicates[j-1]) for j in used]
-        ranks[i] = 2 if False in votes else 1 if None in votes else 0
-    expected = dict(version=1, group=group, tested=tested, readings=context["readings"], predicates=predicates,
+        votes = {j: test(i, predicates[j-1]) for j in used}
+        distinct = set()
+        for a in active:
+            ballot = [votes[j] for j in a["selected"]]
+            distinct.add(2 if False in ballot else 1 if None in ballot else 0)
+        answers.append(sorted(distinct))
+        ranks[i] = 2 if distinct == {2} else 0 if distinct == {0} else 1
+    expected = dict(version=version, group=group, tested=tested, readings=context["readings"], predicates=predicates,
                     status=status, witness=witness, work=work, alternatives=solutions, used=used, ranks=ranks)
+    if version == 2:
+        expected["answers"] = answers
     require(canonical(expected) == canonical(context))
     return ranks

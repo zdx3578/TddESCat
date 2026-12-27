@@ -1,5 +1,5 @@
 include("audit_partial_public_queries.jl")
-function main_orders(public,out)
+function main_orders(public,out;guard=false)
     game=pinned_source(public)
     entries=NamedTuple[]
     each_receipt(r->push!(entries,r),public,7)
@@ -37,27 +37,41 @@ function main_orders(public,out)
         T.close_order_domain!(idx.orders,g...)
     end
     changed=dynamic=calls=0
+    owners=Dict{Tuple,Any}()
     Base.ScopedValues.with(T.OPERATION_RECEIPTS=>capture) do
-        for ex in Iterators.take(Iterators.reverse(chosen),6)
-            sorted=T.recall_associations(idx,ex)
-            ids=[T.association_instance(idx,x) for x in sorted]
+        for k in Iterators.take(Iterators.reverse(eachindex(chosen)),6)
+            ex=chosen[k]
+            source=idx
+            if guard
+                # Same frozen population and query as direct recall. Submit
+                # actual occurrences, including repeats, with the query last.
+                live=T.effect_port_guard_sources([chosen[1:k-1];chosen[k+1:end];ex])
+                owner=((game,"historical-order-replay"),"guard-replay",ex.sample.action)
+                sorted=T.rank_guard_sources!(owners,owner...,live)
+                source=T.scoped_association_index!(owners,owner...)
+            else
+                sorted=T.recall_associations(idx,ex)
+            end
+            ids=[T.association_instance(source,x) for x in sorted]
             support=T.support_features(ex.sample.before,ex.binding)
             r=T.observed_orders(ex,support)
-            query(values)=T.query_orders(idx.orders,[(;value=v) for v in values])
+            query(values)=T.query_orders(source.orders,[(;value=v) for v in values])
             exact=Set(x["instance"] for x in query(r).rows)
             functional=Set(x["instance"] for x in query((r.mechanism,r.condition)).rows)
-            score(id)=count(h->id in get(idx.inverse_features,h,()),support.hints)
+            score(id)=count(h->id in get(source.inverse_features,h,()),support.hints)
             old=sort(ids;by=id->(id ∉ exact,id ∉ functional,-score(id),id))
             changed+=Int(old!=ids)
             calls+=1
-            dynamic+=Int(any(!isnothing(x.value.definition.program) && x.bindings["instance"]==T.association_instance(idx,ex) for x in values(idx.orders.records)))
+            dynamic+=Int(any(!isnothing(x.value.definition.program) && x.bindings["instance"]==T.association_instance(source,ex) for x in values(source.orders.records)))
         end
     end
-    T.atomic_json(T.store_path(store,"audit.json"),(;game,calls,dynamic,changed,seq))
+    T.atomic_json(T.store_path(store,"audit.json"),(;game,calls,dynamic,changed,seq,guard))
     println(game," ",calls," ",dynamic," ",changed)
     flush(stdout)
 end
-length(ARGS)>1 && !ispath(first(ARGS)) || error("Expected NEW_OUTPUT PUBLIC_DIR...")
-for p in ARGS[2:end]
-    main_orders(p,first(ARGS))
+guard_replay=!isempty(ARGS) && first(ARGS)=="--guard"
+inputs=ARGS[1+guard_replay:end]
+length(inputs)>1 && !ispath(first(inputs)) || error("Expected [--guard] NEW_OUTPUT PUBLIC_DIR...")
+for p in inputs[2:end]
+    main_orders(p,first(inputs);guard=guard_replay)
 end

@@ -38,7 +38,13 @@ using Test,TddESCat
             saved2=T.cognitive_run_record(plan2,(;generator=1),nothing,nothing,nothing)
             @test T.checked_recovery_protocol(retry,saved2,false)==plan2
             @test_throws ErrorException T.checked_recovery_protocol(carried,saved2,false)
-            @test_throws ErrorException T.cognitive_run_protocol(merge(retry,Dict("window_carry_version"=>3)),false)
+            guarded=merge(retry,Dict("window_carry_version"=>3))
+            plan3=T.cognitive_run_protocol(guarded,false)
+            saved3=T.cognitive_run_record(plan3,(;generator=1),nothing,nothing,nothing)
+            @test T.checked_recovery_protocol(guarded,saved3,false)==plan3
+            @test_throws ErrorException T.checked_recovery_protocol(retry,saved3,false)
+            @test_throws ErrorException T.checked_recovery_protocol(guarded,saved2,false)
+            @test_throws ErrorException T.cognitive_run_protocol(merge(retry,Dict("window_carry_version"=>4)),false)
             delivered=T.cognitive_run_record(ordered,(;generator=1),nothing,nothing,nothing)
             @test T.checked_recovery_protocol(carried,delivered,false)==ordered
             @test_throws ErrorException T.checked_recovery_protocol(phase,delivered,false)

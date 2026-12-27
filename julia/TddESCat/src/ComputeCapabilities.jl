@@ -117,6 +117,28 @@ function offline_capability_owners!(known,candidates)
     return owner
 end
 
+# Keep the actual dependency slice, never a fresh selection from the same
+# catalogue. A retained intermediate inherits its own input proof only.
+function capability_steps!(steps,owner,goal)
+    needed=Set{Symbol}()
+    # Emit a dependency before its consumer exactly once, even when a
+    # generated chain is much deeper than the process call stack.
+    stack=Tuple{Symbol,Bool}[(goal,false)]
+    while !isempty(stack)
+        key,done=pop!(stack)
+        if done
+            push!(steps,owner[key])
+        elseif haskey(owner,key) && key ∉ needed
+            push!(needed,key)
+            push!(stack,(key,true))
+            for input in Iterators.reverse(owner[key].inputs)
+                push!(stack,(input,false))
+            end
+        end
+    end
+    return steps
+end
+
 """Reverse reachability first. A cyclic dependency without a grounded input cannot produce a fact."""
 function grounded_capability(catalog,goal,inputs,bindings,requirements)
     demands=Tuple(requirements)
@@ -149,22 +171,7 @@ function grounded_capability(catalog,goal,inputs,bindings,requirements)
         offline_capability_owners!(known,candidates)
     steps=ComputeCapability[]
     if goal in known
-        needed=Set{Symbol}()
-        # Emit a dependency before its consumer exactly once, even when a
-        # generated chain is much deeper than the process call stack.
-        stack=Tuple{Symbol,Bool}[(goal,false)]
-        while !isempty(stack)
-            key,done=pop!(stack)
-            if done
-                push!(steps,owner[key])
-            elseif haskey(owner,key) && key ∉ needed
-                push!(needed,key)
-                push!(stack,(key,true))
-                for input in Iterators.reverse(owner[key].inputs)
-                    push!(stack,(input,false))
-                end
-            end
-        end
+        capability_steps!(steps,owner,goal)
         empty!(gaps)
     elseif isempty(gaps)
         append!(gaps,setdiff(relevant,known))
@@ -252,6 +259,10 @@ function rebind_capability(plan,output,producer,version)
     return next
 end
 
+function require_capability_delivery(catalog,steps)
+    all(c->capability_available(catalog,c),steps) || error("Proof withdrawn before delivery")
+end
+
 function execute_capability(plan,inputs::NamedTuple)
     plan.ready && issetequal(keys(inputs),plan.inputs) || throw(ArgumentError("Missing capability input"))
     values=Dict{Symbol,Any}(pairs(inputs))
@@ -263,7 +274,7 @@ function execute_capability(plan,inputs::NamedTuple)
         c.verify(value,args...)===true || error("Unverified capability output: $(c.name)")
         values[c.output]=value
     end
-    all(c->capability_available(plan.catalog,c),plan.steps) || error("Proof withdrawn before delivery")
+    require_capability_delivery(plan.catalog,plan.steps)
     return values[plan.goal]
 end
 
@@ -376,12 +387,24 @@ end
 
 confirmation_group(service::ReceiptSources,ref)=confirmation_group(service.origins,ref)
 
+# Proof identity is local to the receipt. An identity or key hit skips
+# evaluation but must pass the same producer check as a fresh delivery.
+function check_source_slot(service,slot)
+    if isnothing(service.routing)
+        require_capability_delivery(service.plan.catalog,service.plan.steps)
+    else
+        route=service.routing
+        require_capability_delivery(route.catalog,route.published[slot].steps)
+    end
+    return slot
+end
+
 function source_position!(service,sources)
     start=time_ns()
     canonical=sort!(unique!(collect(String,sources)))
-    service.construction_count+=1
-    service.construction_ns+=time_ns()-start
-    return get!(service.positions,canonical) do
+    construction=time_ns()-start
+    slot=get(service.positions,canonical,0)
+    if iszero(slot)
         t=time_ns()
         result=if isnothing(service.routing)
             execute_capability(service.plan,(;groups=service.origins,event=service.event,sources=canonical))
@@ -392,9 +415,15 @@ function source_position!(service,sources)
         service.execution_ns+=solved-t
         push!(service.proofs,(;reads=canonical,result...))
         push!(service.eligibility,0)
-        service.construction_ns+=time_ns()-solved
-        length(service.proofs)
+        slot=length(service.proofs)
+        service.positions[canonical]=slot
+        construction+=time_ns()-solved
+    else
+        check_source_slot(service,slot)
     end
+    service.construction_count+=1
+    service.construction_ns+=construction
+    return slot
 end
 
 # The declaration reader is part of the original settlement pass, not a second
@@ -407,7 +436,13 @@ end
 function consume_source_declaration!(service::ReceiptSources,reads)
     require_open_origin_service(service)
     start=time_ns()
-    slot=get!(() -> source_position!(service,reads),service.ordered,reads)
+    slot=get(service.ordered,reads,0)
+    if iszero(slot)
+        slot=source_position!(service,reads)
+        service.ordered[reads]=slot
+    else
+        check_source_slot(service,slot)
+    end
     restore=time_ns()
     service.requests+=1
     if isempty(service.runs) || last(service.runs)[1]!=slot

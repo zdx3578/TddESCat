@@ -135,7 +135,7 @@ end
     # Any lookup of domains, records or the matching definition's members
     # would fail in this index. Posting retrieval needs none of them.
     buckets=Dict(g=>Dict{Any,Any}(key=>(key==d ? nothing : value) for (key,value) in ix.definitions[g]))
-    only_postings=(;ix.postings,ix.digest,ix.partial,definitions=buckets)
+    only_postings=(;ix.postings,ix.endpoints,ix.digest,ix.partial,definitions=buckets)
     req=(;value=val(1))
     requests=[req]
     @test T.order_candidates(only_postings,req,true)==["1","foreign","missing","open","other"]
@@ -184,6 +184,62 @@ end
         for id in sort!(collect(keys(index.records)))
             T.withdraw_order_record!(index,id,index.records[id])
         end
-        @test all(isempty,(index.domains,index.readers,index.stamps,index.definitions,index.partial,index.postings))
+        @test all(isempty,(index.domains,index.readers,index.stamps,index.definitions,index.partial,index.postings,index.endpoints))
+    end
+end
+
+@testset "自定义同域下界按首尾共同查找，保留异定义、开界、碰撞与重复" begin
+    T=TddESCat
+    for op in (:subset,:extension,:prefix,:subsequence)
+        d=T.DimensionDefinition(:attribute,:member,"projection";comparison=op,version=3)
+        value(v)=T.order_value(d,"shared",v)
+        ix=T.AssociationOrders()
+        put(i,v;indexed=true)=T.revise_order!(ix,string(i),value(v),Dict("i"=>string(i));indexed,reads=["source-$i"])
+        for i in 1:256
+            put(i,[0,i])
+            put(-i,[i,999])
+        end
+        put("empty",Int[])
+        put("same",[0,1])
+        put("outer",[0,2,999])
+        put("interior",[0,4,999])
+        put("repeat",[0,0,1])
+        put("not-indexed",[1,2,3];indexed=false)
+        T.revise_order!(ix,"gap",T.order_value(d,"shared",[0];possible=nothing),Dict("i"=>"gap"))
+        T.revise_order!(ix,"different",T.order_value(:attribute,"shared",[9]),Dict("i"=>"different"))
+        T.close_order_domain!(ix,:attribute,"shared")
+        request(v)=(;value=value(v),direction=:below)
+        sparse=request([0,1])
+        @test length(T.order_candidates(ix,sparse,true))<=8
+        @test length(T.order_candidates(ix,request([1,999]),true))<=8
+        # No records, population or definition bucket are exposed here.
+        dictionary=(;ix.postings,ix.endpoints,ix.partial,ix.digest,definitions=ix.definitions)
+        @test T.order_candidates(dictionary,sparse,true)==T.order_candidates(ix,sparse,true)
+        function verify(index)
+            for v in (Int[],[1],[0,1],[1,0],[0,0,1],[1,999],[0,2,999],[0,999],[0,1,2,4,999])
+                req=request(v)
+                full=T.query_orders(index,[req];indexed=false,compressed=false)
+                hit=T.query_orders(index,[req])
+                @test Set(hit.rows)==Set(full.rows) && Set(hit.unknown)==Set(full.unknown)
+                @test hit.complete==full.complete && hit.missing==full.missing && hit.conflict==full.conflict
+                @test Set(hit.reads)==Set(full.reads)
+            end
+        end
+        verify(ix)
+        page=T.query_orders(ix,[sparse];max_work=2,compressed=false)
+        @test page.status==:partial
+        before=T.query_orders(ix,[sparse])
+        mirror=T.restore_orders(T.order_checkpoint(ix))
+        @test Set(T.query_orders(mirror,[sparse];cursor=page.cursor,compressed=false).rows)==Set(before.rows)
+        @test T.invalidate_order_read!(ix,"source-1")==Set(["1"])
+        @test T.query_orders(ix,[sparse];cursor=page.cursor,compressed=false).status==:invalidated
+        source=T.query_orders(ix,[sparse])
+        @test any(r->r["i"]=="1",source.unknown) && any(r->r["i"]=="same",source.rows)
+        verify(T.restore_orders(T.order_checkpoint(ix)))
+        put(1,[0,2])
+        @test "1" ∉ T.order_candidates(ix,sparse,true)
+        put(1,[0,1])
+        @test Set(T.query_orders(ix,[sparse]).rows)==Set(before.rows) && !T.orders_current(ix,before)
+        verify(T.restore_orders(T.order_checkpoint(ix);digest=_->"collision"))
     end
 end

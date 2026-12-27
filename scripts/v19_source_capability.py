@@ -110,10 +110,10 @@ def check_source_capability(version, groups, event, decision, check, *, derivati
             or not all(map(_natural, record["consumers"].values()))):
         raise ValueError("Inconsistent physical source work or declaration coverage")
     seen = set()
-    for proof in proofs:
+    for slot, proof in enumerate(proofs, 1):
         refs = tuple(proof["reads"])
         if refs in seen or proof != _assessment(groups, event, refs):
-            raise ValueError("Duplicate or inaccurate source witness")
+            raise ValueError(f"Duplicate or inaccurate source witness at slot {slot}")
         seen.add(refs)
     answers, direct = Counter(), set()
     position = previous = 0
@@ -129,7 +129,7 @@ def check_source_capability(version, groups, event, decision, check, *, derivati
             q = declarations[i]
             if (q["query_ref"] != check["effect_query_checks"][i]["query_ref"]
                     or proof["reads"] != sorted(set(q["reads"]))):
-                raise ValueError("Source witness belongs to another declaration")
+                raise ValueError(f"Source witness belongs to another declaration at slot {slot} claim {i+1}")
         position += count
     if position != requests or any(not n and i not in direct for i, n in enumerate(uses, 1)):
         raise ValueError("Missing or unclaimed source evidence")

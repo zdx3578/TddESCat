@@ -38,6 +38,7 @@ if not names or len(names)!=len(set(names)):
 result=unittest.TextTestRunner(verbosity=2).run(program)
 skipped=dict((case.id(),reason) for case,reason in result.skipped)
 required=("test_v22_health.", "test_v22_live_health.", "test_v22_health_catalog.", "test_v22_process_health.", "test_v22_phase_consumption.",
+          "test_v21_order_replay.", "test_v21_origin_derivations.", "test_v22_origin_routes.", "test_v22_fibre_synthesis.",
           "test_v22_scoped_programs.", "test_v21_review_delivery.","test_v21_review_cadence.","test_v22_reflection.","test_v21_operator_monitor.","test_v21_projection.","test_v21_control_sufficiency.","test_v21_quotient_live.",
           "test_v21_quotient_control.","test_v22_kernel.","test_v22_protocol.", "test_v22_role_prefix.","test_v22_operational.",
           "test_v22_current_probes.", "test_v22_capabilities.", "test_v22_reader_runtime.", "test_v22_object_history.", "test_v22_object_closure.", "test_v22_handoffs.", "test_v22_role_fit.",
@@ -68,6 +69,10 @@ class Checks:
         if path.exists():
             raise FileExistsError(path)
         item = dict(command=command, start_ns=time_ns(), log=log.name)
+        if name.endswith("-receipts"):
+            inputs = [Path(env[key]) for key in ("TDDE_PROCESS_CASE", "TDDE_COVERAGE_CASE",
+                                                "TDDE_CONTEXT_CASE", "TDDE_PARTITION_READERS") if key in env]
+            item["paired"] = {str(source.relative_to(self.root)): file_digest(source) for source in inputs}
         save(path, item)
         with log.open("xb") as stream:
             out = stdout.open("xb") if stdout else stream
@@ -106,6 +111,10 @@ class Checks:
             env["TDDE_PROCESS_CASE"] = str(self.root/"process.json")
         elif name == "v21_repeated_coverage":
             env["TDDE_COVERAGE_CASE"] = str(self.root/"coverage.json")
+        elif name == "v21_order_context":
+            env["TDDE_CONTEXT_CASE"] = str(self.root/"context.json")
+        elif name == "v18_partition_rewrite":
+            env["TDDE_PARTITION_READERS"] = str(self.root/"partition-readers.json")
         self.run("julia-"+name, argv, env=env)
 
     def bench(self, name, *args):
@@ -165,6 +174,7 @@ class Checks:
             ("v22_role_pushout",), ("v22_rigid_ports",), ("v21_response_composites",), ("v21_rigid_supports",),
             ("v22_spatial_readings",), ("v19_numeric_relevance",), ("v21_phase_occupation",), ("v21_spatial_crossing",),
             ("v22_order_retrieval",), ("v21_order_invalidation",), ("v21_order_domains",),
+            ("v21_order_context",), ("v21_order_programs",), ("v21_origin_derivations",),
             ("stitch_rounds", out/"stitch-restart"), ("v22_plan_replay",), ("finite_policy",),
             ("v21_planning_mechanisms",), ("v21_planning_partitions",),
             ("v21_response_clocks",), ("v21_stroke_clocks",), ("v21_role_interfaces",),
@@ -208,6 +218,14 @@ class Checks:
         process = (out/"process-receipts.log").read_text()
         if "skipped" in process or not process.rstrip().endswith("OK"):
             raise ValueError("Missing native process receipts")
+        self.run("relation-receipts", [*PY, "-m", "unittest", "-v", "tests.python.test_v21_order_context",
+                                       "tests.python.test_v21_open_programs.HandoffMonitor",
+                                       "tests.python.test_v21_open_programs.EffectDiagrams.test_protected_answers_and_deletions"],
+                 env=dict(os.environ, PYTHONPATH="python/src:scripts:.", TDDE_CONTEXT_CASE=str(out/"context.json"),
+                          TDDE_PARTITION_READERS=str(out/"partition-readers.json")))
+        relation = (out/"relation-receipts.log").read_text()
+        if "skipped" in relation or not relation.rstrip().endswith("OK"):
+            raise ValueError("Missing native relation receipts")
         self.bench("v22_commitment_audit", out/"commitment.json", "--withdrawal", out/"unsent",
                    "--mixed", out/"commitment.json.mixed")
         self.bench("v22_round_audit", out)

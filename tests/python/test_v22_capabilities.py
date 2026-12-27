@@ -117,6 +117,22 @@ class CapabilityEvidence(unittest.TestCase):
         self.assertEqual(row["observed"]["specialist"], 1)
         self.assertIn("dispatch", row["unknown"])
 
+    def test_paired_native_runs_require_the_right_readers_and_original_files(self):
+        for name, (selectors, files, required) in C.PAIRED_RECEIPTS.items():
+            argv = ["python", "-B", "-m", "unittest", "-v", *("tests.python."+entry for entry in selectors)]
+            item = dict(command=argv, paired={path: self.save(path, [name]) for path in files})
+            ids = sorted(required)
+            def output(names):
+                rows = "".join(f"{test.split('.')[-1]} (tests.python.{test}) ... ok\n" for test in names)
+                return (rows+f"\n---\nRan {len(names)} tests in 0.99s\n\nOK\n").encode()
+            raw = output(ids)
+            self.assertEqual(C.paired_receipts(self.root, name, item, raw)["checked"], ids)
+            for bad in (output(ids[:-1]), output(ids+ids[:1]), raw.replace(b"ok", b"skipped", 1)):
+                self.assertRaises(ValueError, C.paired_receipts, self.root, name, item, bad)
+            self.assertRaises(ValueError, C.paired_receipts, self.root, name, dict(item, command=argv[:-1]), raw)
+            self.save(next(iter(files)), ["foreign"])
+            self.assertRaises(ValueError, C.paired_receipts, self.root, name, item, raw)
+
     def test_only_present_required_python_groups_are_evidence(self):
         from unittest.mock import patch
         group = "test_v21_review_delivery."
