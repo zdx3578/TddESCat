@@ -92,6 +92,10 @@ def inventory(data, build):
 
 # Links to a relevant *partial* test, not an assertion of the full contract.
 SPECIALIST = {
+    "julia-v22_spatial_readings": (11,),
+    "julia-v19_numeric_relevance": (11,),
+    "julia-v21_phase_occupation": (11,),
+    "julia-v21_spatial_crossing": (11,),
     "julia-v22_order_retrieval": (33,),
     "julia-v21_order_invalidation": (33,),
     "julia-v21_order_domains": (33,),
@@ -195,6 +199,9 @@ SPECIALIST = {
 
 # Static links remain source locators. They convey no runtime evidence.
 BRIDGES = (
+    ((11,), "Discovery", "ACMeasureIntervals", "PhaseOccupation", 'buf,"measure_intervals"'),
+    ((11,), "Discovery", "ACOccupiedGap", "SpatialCrossing", 'buf,"occupied_gap"'),
+    ((11,), "Discovery", "ACNumericRoles", "NumericRelevance", 'buf,"numeric_roles"'),
     ((33,), "Discovery", "ACOrderBounds", "OrderRetrieval", 'buf,"order_bounds"'),
     ((33,), "Discovery", "ACOrderCovers", "OrderRetrieval", 'buf,"order_covers"'),
     ((56,), "Programs", "ACAntiUnify", "ConceptTerms", 'buf,"anti_unify"'),
@@ -657,6 +664,7 @@ def transfer_sources(sealed, details, record):
 # Direct, single-purpose calls only. Generic authority transactions and
 # overloaded operations do not identify their sub-mode in the traffic log.
 TRAFFIC_TASKS = {
+    "measure_intervals": (11,), "occupied_gap": (11,), "numeric_roles": (11,),
     "order_bounds": (33,),
     "matches": (7,), "preimage": (28, 39), "projection": (59, 69), "minima": (17,),
     "incidence": (9, 20), "offsets": (12,), "inverse": (12, 14, 25), "rebind": (14, 22),
