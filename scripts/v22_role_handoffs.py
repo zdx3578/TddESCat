@@ -73,6 +73,17 @@ def query(effect):
     return digest([family, key, effect["before"], effect["after"], effect["values"]])
 
 
+def pure_schedule(graph):
+    """Recompute earliest layers for verified, write-free role occurrences."""
+    layers = []
+    for w in graph["wires"]:
+        require(w["kind"] in ("read", "literal", "call") and
+                all(type(i) is int and 1 <= i <= len(layers) for i in w["args"]), "non-pure or cyclic role program")
+        layers.append(1+max((layers[i-1] for i in w["args"]), default=0))
+    order = sorted(range(len(layers)), key=layers.__getitem__)
+    return len(layers), sum(i != node for i, node in enumerate(order))
+
+
 def reading(event, evidence, attempts, bindings, failures):
     # One outcome per source event, even if a later job tries a prior interpretation again.
     ref = event["event_id"]
@@ -98,6 +109,7 @@ def reading(event, evidence, attempts, bindings, failures):
     # count, the sharing pattern and the ordered outputs stay fixed.
     wires = [w for w in proofs[0]["graph"]["wires"] if w["kind"] == "read"] if proofs else []
     inputs = proofs[0]["inputs"] if proofs else 0
+    occurrences, reordered = pure_schedule(proofs[0]["graph"]) if proofs else (0, 0)
     require(all(p["inputs"] == inputs for p in proofs), "divergent repeated role sharing")
     status = ("verified" if proofs else "unresolved" if failures else "pending" if eligible else
               "ineligible" if eligible is not None else "unknown")
@@ -105,7 +117,8 @@ def reading(event, evidence, attempts, bindings, failures):
                 receipt=event.get("response_blob"), command=event.get("command_ref"), attempts=attempts,
                 eligible=eligible, attempted=bool(bindings or failures), unused=failures,
                 consumed=bool(proofs), outputs=len(wires)//2, reads=len(wires), inputs=inputs,
-                repeated_reads=len(wires)-inputs, results=[p["result"] for p in proofs])
+                repeated_reads=len(wires)-inputs, wire_occurrences=occurrences, wire_reordered=reordered,
+                results=[p["result"] for p in proofs])
 
 
 def verify_members(evidence, prior, response):
@@ -139,7 +152,8 @@ def read_handoffs(public, width=5):
     source = RoleProgramAudit(root, session, True, verify_inputs=True)
     rows, segments = [], []
     totals = Counter(opportunities=0, pending=0, attempted=0, unresolved=0, consumed=0,
-                     outputs=0, reads=0, inputs=0, repeated_reads=0, member_pixels=0)
+                     outputs=0, reads=0, inputs=0, repeated_reads=0, member_pixels=0,
+                     wire_occurrences=0, wire_reordered=0)
     last = prior = monitor = None
     for path in ordered_event_paths(root):
         event = load(path.relative_to(root))
@@ -178,7 +192,8 @@ def read_handoffs(public, width=5):
             else:
                 totals["pending"] += 1
         totals.update(member_pixels=pixels, consumed=int(row["consumed"]), outputs=row["outputs"], reads=row["reads"],
-                      inputs=row["inputs"], repeated_reads=row["repeated_reads"])
+                      inputs=row["inputs"], repeated_reads=row["repeated_reads"],
+                      wire_occurrences=row["wire_occurrences"], wire_reordered=row["wire_reordered"])
         rows.append(row)
         if boundary != "continuous" or event["action"]["id"] == 7:
             monitor = None

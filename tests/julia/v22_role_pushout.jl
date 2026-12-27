@@ -246,7 +246,7 @@ function role_handoff()
     # if the outer role and aggregate count are unchanged.
     a,b=[(2,1,3)],[(5,1,3)]
     context=(;before_variable="lhs",after_variable="rhs",before_members=[a,b],after_members=[a])
-    tally=(;family=:count,before=vcat(a,b),after=copy(a),context,values=[-1])
+    tally=(;family=:count,before=vcat(a,b),after=copy(a),context,values=[-1],changed=[(5,1)])
     counted=merge(output,(;effects=[tally]))
     original=T.observed_effect_interfaces(counted)
     fresh=T.join_effect_roles(original)
@@ -257,6 +257,9 @@ function role_handoff()
     @test_throws ArgumentError compile(mutated)
     mutated=deepcopy(counted)
     first(mutated.effects).values[1]=1
+    @test_throws ArgumentError compile(mutated)
+    mutated=deepcopy(counted)
+    empty!(first(mutated.effects).changed)
     @test_throws ArgumentError compile(mutated)
     mutated=deepcopy(counted)
     empty!(first(mutated.effects).context.after_members)

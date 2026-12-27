@@ -101,6 +101,7 @@ class RoleProgramAudit:
                 "Role experiment outside observation protocol")
         if not complete or version == 0:
             return
+        completed = set()
         for filename in sorted((public / "learning").glob("job-*/observations.json")):
             job = json.loads(read_public_file(public, filename.relative_to(public))[0])
             require(job.get("open_program_version") == 1, "Missing role program declaration")
@@ -121,6 +122,12 @@ class RoleProgramAudit:
                 require(not (unresolved or job["role_questions"]) or job["scope_complete"] is False,
                         "Open role scope declared complete")
                 if verify_inputs:
+                    require(completed.isdisjoint(job["dispositions"]), "duplicate completed role job")
+                    assessment = filename.parent / "assessment.json"
+                    if assessment.is_file():
+                        result = json.loads(read_public_file(public, assessment.relative_to(public))[0])
+                        if result["complete"]:
+                            completed.update(job["dispositions"])
                     path = (filename.parent / "batch.json").relative_to(public)
                     inputs = json.loads(read_public_file(public, path)[0])["inputs"]
                     require(len(inputs) == len(job["dispositions"]) and

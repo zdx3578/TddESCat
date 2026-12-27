@@ -664,7 +664,8 @@ function each_effect_interface(visit,output)
             return name
         end
         push!(edges,(ids[1],ids[2]))
-        operation=(String(effect.family),Tuple(effect.values))
+        footprint=hasproperty(effect,:changed) ? effect.changed : ()
+        operation=(String(effect.family),Tuple(effect.values),footprint)
         visit(index,(;ref=string(event,"-effect-",index),event,before=ids[1],after=ids[2],
             ports,incidence=edges,distinct,operation),data)
     end

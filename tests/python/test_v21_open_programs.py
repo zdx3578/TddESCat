@@ -149,6 +149,8 @@ class HandoffMonitor(unittest.TestCase):
         report = read_handoffs(self.root)
         self.assertEqual(report["totals"]["consumed"], 1)
         self.assertEqual(report["totals"]["reads"], 4)
+        self.assertEqual(report["totals"]["wire_occurrences"], 10)
+        self.assertEqual(report["totals"]["wire_reordered"], 5)
         self.assertEqual(report["rows"][0]["eligible"], [1, 2])
         bad = deepcopy(job)
         b = bad["bindings"]["effects-e-c1"]
@@ -193,3 +195,35 @@ class HandoffMonitor(unittest.TestCase):
         self.assertEqual(report["totals"]["outputs"], 2)
         self.assertEqual(len(report["rows"][0]["attempts"]), 2)
         self.assertEqual(report["verification"]["programs"], 2)
+        self.write("learning/job-000001/assessment.json", dict(complete=True))
+        with self.assertRaisesRegex(ValueError, "duplicate completed"):
+            read_handoffs(self.root)
+
+    def test_session_and_sequence_are_the_only_exchange_width_correction(self):
+        from tests.bench.v22_binding_replay import compare_sequences
+        original, replayed = [], []
+        for number in range(1, 11):
+            initial, probe = number, number*2-1
+            old, new = 14+len(str(initial)), 15+len(str(probe))
+            base = dict(number=number, game="g", status="bound", traffic=[1, old+4, old+5, 10], interfaces=1,
+                        pushout=[0, 0, 0, 0], sources=f"s-{number}")
+            audit = dict(session_digits=15, after_join=probe, after_replay=probe+1, traffic=[1, 100, 100, 4],
+                         counters=dict(role_port_fetches=2, role_port_reuses=0, role_program_verified=1,
+                                       role_wire_occurrences=5, role_wire_reordered=0),
+                         outputs=1, withdrawn=False)
+            original.append(base)
+            replayed.append(dict(base, traffic=[1, new+4, new+5, 7], handoff=audit))
+        totals = compare_sequences(original, replayed, 14)
+        self.assertEqual((totals["baseline_requests"], totals["replay_requests"]), (10, 20))
+        for mutation in ("ordinal", "request", "reply", "source", "counter"):
+            bad = deepcopy(replayed)
+            if mutation == "ordinal":
+                bad[5]["handoff"]["after_join"] += 1
+            elif mutation == "source":
+                bad[5]["sources"] = "other"
+            elif mutation == "counter":
+                bad[5]["handoff"]["counters"]["role_wire_reordered"] = 6
+            else:
+                bad[5]["traffic"][1 if mutation == "request" else 2] += 1
+            with self.subTest(mutation=mutation), self.assertRaises(ValueError):
+                compare_sequences(original, bad, 14)

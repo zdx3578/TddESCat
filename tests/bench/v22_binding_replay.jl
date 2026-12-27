@@ -32,6 +32,7 @@ function witness_replay(trace,output,contracts,joined,reference)
     w=N.CHANNEL[]
     wire=T.AdjacentEffects.action_number("wire_schedule")
     before=w.kernel.traffic[wire]
+    after_join=w.kernel.sequence
     started=time_ns()
     empty!(trace.counters)
     actual=Base.ScopedValues.with(T.ACTIVE_EXECUTION=>trace) do
@@ -73,7 +74,8 @@ function witness_replay(trace,output,contracts,joined,reference)
         @assert T.render_term.(reduced.terms)==T.render_term.(actual.terms[1:end-1])
     end
     (;outputs=length(contracts),withdrawn,proof=T.semantic_hash(actual.proof),
-        ns,traffic,counters=copy(trace.counters))
+        ns,traffic,counters=copy(trace.counters),after_join,after_replay=w.kernel.sequence,
+        session_digits=ndigits(w.kernel.session))
 end
 
 function verify()
