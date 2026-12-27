@@ -103,6 +103,43 @@ end
     entry(w)=w["nodes"][epoch.objects[table]]
     snapshot(w,d)=w["nodes"][epoch.objects[d]]
     @test entry(raw)[1]=="scalar_claims"
+    # Even if the key and proof columns match, mutable children are still
+    # visited and the answer column is built against the new root.
+    live=epoch.nodes[epoch.objects[table]]
+    canonical=[ref[2] for column in live[2:4] for ref in column]
+    @test epoch.edges[epoch.objects[table]][1:length(canonical)]==canonical
+    initial=deepcopy(epoch.edges)
+    @test save_columns()==raw
+    @test epoch.edges==initial
+    function repeated()
+        visits=Any[]
+        claims=T.repeated_claim_columns(table,live,epoch.by_slot,v->push!(visits,v))
+        if isnothing(claims)
+            @test isempty(visits)
+        else
+            @test claims[5]===live[5] && isempty(claims[6])
+            @test length(visits)==sum(length,live[2:4])
+        end
+        claims
+    end
+    @test !isnothing(repeated())
+    push!(evidence,2)
+    @test !isnothing(repeated())
+    @test T.unpack_cognition(save_columns()).evidence==[1,2]
+    pop!(evidence)
+    before=table[key(1,4)]
+    cover=before.numeric_cover
+    table[key(1,4)]=merge(before,(;numeric_cover=merge(cover,(;expression=merge(cover.expression,(;code="0"))))))
+    @test isnothing(repeated())
+    table[key(1,4)]=merge(before,(;numeric_cover=merge(cover,(;evidence=copy(evidence)))))
+    @test isnothing(repeated())
+    table[key(1,4)]=merge(before,(;cover_only=true))
+    @test isnothing(repeated())
+    table[key(1,4)]=before
+    @test !isnothing(repeated())
+    @test isnothing(T.repeated_claim_columns(table,nothing,epoch.by_slot,identity))
+    @test isnothing(T.repeated_claim_columns(table,Any["dict"],epoch.by_slot,identity))
+    @test T.unpack_cognition(save_columns()).evidence==[1]
     @test snapshot(raw,shared)[1]=="answer_map"
     @test snapshot(raw,shared)==snapshot(raw,other)
     @test snapshot(raw,long)[1]=="dict"
