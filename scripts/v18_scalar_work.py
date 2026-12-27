@@ -210,6 +210,11 @@ def ranked_repeat_command(decision, prior, confirmation_history):
     offer = offers[0]
     receipt, decision_at, check_at = confirmation_history
     last = decision["before_ref"]
+    subject = offer.get("subject")
+    require(isinstance(subject, list) and len(subject) == 3, "Missing repeat subject")
+    if subject[2] == "revisit":
+        from scripts.v21_revisit_proofs import ranked_revisit
+        return ranked_revisit(offer, last, prior, confirmation_history, digest)
     group = check_at(last).get("repeat_confirmation") or {}
     require(group.get("schema_version") == 2 and group["status"] == "pending"
             and group["remaining"] == 1 and group["last_event"] == last and group["question"] is not None,

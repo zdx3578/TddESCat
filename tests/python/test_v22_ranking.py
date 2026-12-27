@@ -69,3 +69,31 @@ class OperationalRanking(unittest.TestCase):
                 d["scalar_work"]["competition"].pop()
             with self.subTest(name=name), self.assertRaises(ValueError):
                 checked_scalar_work(d, {}, event, 2, verified_operational=d["operational_domain"], **options)
+
+    def test_unresolved_program_role_is_a_required_click_without_a_control_vote(self):
+        from scripts.v22_operational import digest
+        groups = components([[1, 1, 1, 1, 1]])
+        report = dict(version=1, stamp=dict(before="b"), capacity=3,
+                      domain=dict(visible=[[2, 0]], protected=[[0, 0], [1, 0]]),
+                      offers=[], probes=[], supplements=[])
+        def binding(x):
+            use = ["a"*64, "observe_program_binding", [6, x, 0]]
+            scope = "e"*64
+            return candidate(x, source="public_goal", reason=use[1], control=False, contrast=True,
+                             subject=use, question=digest(["public_goal", [use, scope]]),
+                             program_binding_scope=scope, planning_service=dict(binding=True, linked=False))
+        role = binding(1)
+        d = dict(operational_domain=report, before_ref="b", task_arbitration=dict(candidates=[role]),
+                 candidates=[candidate(x) for x in (0, 1, 2)])
+        repeat = (6, 0, 0)
+        self.assertEqual(verified_ranking(d, report, groups, set(), repeat), ({(6, x, 0) for x in range(3)}, 3))
+        for change in (dict(source="base"), dict(question="e"*64), dict(program_binding_scope="1"*64),
+                       dict(contrast=False), dict(control=True), dict(reason="regress_public_endpoint"),
+                       dict(planning_service=dict(binding=False, linked=False)), dict(subject=binding(0)["subject"]),
+                       dict(action=candidate(0)["action"]), dict(program_binding_scope=None)):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                d["task_arbitration"]["candidates"] = [dict(role, **change)]
+                verified_ranking(d, report, groups, set(), repeat)
+        d["task_arbitration"]["candidates"] = [role, binding(0)]
+        with self.assertRaises(ValueError):
+            verified_ranking(d, report, groups, set(), repeat)

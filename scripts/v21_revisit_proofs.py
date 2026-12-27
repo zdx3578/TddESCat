@@ -211,3 +211,112 @@ def missing_pigment_votes(missing, declarations, check, prediction, event, prior
             raise ValueError("Unobserved local pigment asserted a measured value")
         verified[key] = "unknown"
     return verified
+
+
+def ranked_revisit(offer, last, prior, readers, digest):
+    """Replay a protected click even when the selected task was unrelated."""
+    from scripts.v18_scalar_work import action_key, require
+    from tests.bench.check_effect_confirmation import changed
+
+    receipt, decision_at, check_at = readers
+    origin, question, mode = offer["subject"]
+    action = offer["action"]
+    require(mode == "revisit" and origin != last and question is not None
+            and offer["source"] == "repeat_confirmation" and offer["reason"] == "confirm_changed_action"
+            and offer["control"] is False and offer["contrast"] is True and set(action) == {"id", "x", "y"}
+            and action["id"] == 6 and legal(action, prior)
+            and offer["question"] == digest(["repeat_confirmation", offer["subject"]]),
+            "Invalid scalar revisit candidate")
+    # Follow only confirmed predecessors. A RESET has a response but does
+    # not have an action check. Never ask for its nonexistent scalar proof.
+    ref = last
+    chain, seen = [], set()
+    while True:
+        require(ref and ref not in seen, "Revisit origin outside this prefix")
+        seen.add(ref)
+        row, response = receipt(ref)
+        require(row["event_id"] == ref and row["completion"] == "confirmed", "Unconfirmed revisit input")
+        chain.append((row, response))
+        if ref == origin:
+            break
+        ref = row.get("before_ref")
+    chain.reverse()
+    first = chain[0][0]
+    initial, start = receipt(first["before_ref"])
+    require(initial["event_id"] == first["before_ref"] and first["before_ref"] not in seen
+            and initial["completion"] == "confirmed", "Unconfirmed scalar revisit predecessor")
+    context = _context(start, digest)
+    require(prior == chain[-1][1] and context == _context(prior, digest) and not boundary(start, prior)
+            and start["state"] == prior["state"] == "NOT_FINISHED", "Revisit changed the public input")
+    before, sequence, values = start, [], []
+    open_question = None
+    separated = False
+    for i, (event, after) in enumerate(chain):
+        ref = event["event_id"]
+        cmd = event["action"]
+        if cmd["id"] == 0:
+            require(i > 0 and _restart(before, cmd, after), "Unbound reset inside scalar revisit")
+            separated = True
+            before = after
+            continue
+        require(before["state"] == "NOT_FINISHED" and legal(cmd, before)
+                and (not boundary(before, after) or _failed_in_same_domain(before, after)),
+                "Scalar revisit escaped its observation domain")
+        if not separated:
+            issued = decision_at(ref)
+            plan = issued.get("repeat_confirmation") or {}
+            require(issued["action"] == cmd and issued["before_ref"] == event["before_ref"],
+                    "Stale scalar revisit dispatch")
+            if i == 0:
+                require(not plan and cmd == action and (changed(start, after) or
+                        (issued.get("effect_comparison") or {}).get("stage") == "one_condition"),
+                        "Unsupported scalar revisit origin")
+                trigger = "public_change" if changed(start, after) else "controlled_absence"
+                window = dispatch_confirmation_window(issued, start, after)
+            elif plan.get("mode") == "sequential" and plan.get("origin") == origin:
+                require(plan["ordinal"] == i and plan["group"] == origin and plan["question"] == open_question
+                        and cmd == plan["action"] == action and plan["before_ref"] == event["before_ref"],
+                        "Changed sequential visit before interruption")
+            else:
+                pending = [r for r in issued["task_arbitration"]["candidates"] if r["source"] == "repeat_confirmation"]
+                subject = [origin, open_question, "sequential"]
+                require(not plan and len(pending) == 1 and pending[0]["subject"] == subject
+                        and pending[0]["action"] == action and pending[0]["question"] ==
+                        digest(["repeat_confirmation", subject]), "No interruption of the original confirmation")
+                separated = True
+        if not separated:
+            group = check_at(ref).get("repeat_confirmation") or {}
+            interrupted = after["state"] == "GAME_OVER" or not legal(action, after)
+            reason = ("public_game_over" if after["state"] == "GAME_OVER" else "action_unavailable") if interrupted else None
+            require(group.get("schema_version") == 2 and group["group"] == group["origin"] == origin
+                    and group["trigger"] == trigger and group["evidence_unit"] == "one_sequential_confirmation_group"
+                    and group["effect_stability"] == "not_inferred" and not group.get("followups")
+                    and group["status"] == ("interrupted" if interrupted else "pending")
+                    and group.get("reason") == reason and group.get("blocked_command") is None
+                    and group["action"] == cmd and group["last_event"] == ref
+                    and group["before_ref"] == first["before_ref"] and group["confirmed_repeats"] == i
+                    and group["receipts"] == [e["event_id"] for e, _ in chain[1:i+1]]
+                    and group["remaining"] == 1
+                    and len(group["observations"]) == i+1 and not group.get("history_test"),
+                    "Unverified scalar revisit group")
+            item = _observation(group["observations"][i], event, before, after, window, digest)
+            sequence.append(item)
+            open_question = next_question(sequence)
+            require(open_question and group["question"] == open_question, "Resolved sequential revisit")
+            require(group.get("revisit") == (open_question if interrupted else None), "Stale revisit status")
+            if interrupted:
+                separated = True
+            if item[0] == context and item[1] is not None:
+                values.append(item[1])
+        elif open_question and cmd == action and _context(before, digest) == context:
+            value = projected_response(before, after, window)
+            value = value if window == "public_result" else value["pattern"]
+            if value is not None:
+                values.append(value)
+                open_question = None if all(v == values[0] for v in values) else "distinguish_history_response"
+        before = after
+    require(separated and open_question == question, "Missing or already settled scalar revisit")
+    if chain[-1][0]["action"]["id"]:
+        latest = check_at(last).get("repeat_confirmation") or {}
+        require(latest.get("status") != "pending", "A sequential confirmation precedes a revisit")
+    return action_key(action)
