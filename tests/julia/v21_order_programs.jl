@@ -130,3 +130,76 @@ end
     @test_throws ArgumentError T.incidence_coordinates(make(1,true,7))
     @test_throws ArgumentError T.incidence_coordinates(make(1,2,16))
 end
+
+@testset "并列极小投影共同召回，换证和删源不抹去其他方向" begin
+    T=TddESCat
+    function sample(id,pixels,out;history=Int[])
+        frame=zeros(UInt8,8,8)
+        after=copy(frame)
+        for (x,y) in pixels
+            frame[3+y,3+x]=3
+            after[3+y,3+x]=out
+        end
+        s=T.point_component(T.public_components(frame),(2,2))
+        return T.AssociationExample(T.MotionExample(id,"pre-"*id,1,frame,after,history),
+            T.MotionBinding(s,T.anchor(s)),T.proven)
+    end
+    horizontal=[(0,0),(1,0)]
+    q=sample("ref",[(0,0),(1,0),(0,1)],7)
+    rival=sample("rival",[(0,0)],8)
+    x=sample("aa",horizontal,7)
+    y=sample("zz",[(0,0),(0,1)],7)
+    neither=sample("bb",[(0,0)],7)
+    examples=[q,rival,x,y,neither]
+    index=T.AssociationIndex()
+    foreach(ex->T.index_association!(index,ex),examples)
+    id(e)=T.association_instance(index,e)
+    ids=id.(examples)
+    plan=T.projection_contrasts(index.orders,ids,id(q))
+    @test [a.columns for a in plan.alternatives]==[[4],[3]] && isempty(plan.selected)
+    @test all(a->only(a.deletions).rival==id(rival),plan.alternatives)
+    recall()=[r.sample.event_id for r in T.recall_associations(index,q)]
+    @test recall()==["ref","aa","zz","bb","rival"]
+    records=index.orders.records
+    projected(e,c)=id(e)*"/"*String(T.incidence_projection([c]).name)
+    @test all(haskey(records,projected(e,c)) for c in 3:4 for e in examples)
+    views=[records[projected(q,c)].value for c in (4,3)]
+    matches=T.query_orders(index.orders,[(;value=v) for v in views];retain_matches=true)
+    basis=collect(values(T.observed_orders(q,T.support_features(q.sample.before,q.binding))))
+    joined=T.query_orders(index.orders,[(;value=v) for v in [basis;views]];retain_matches=true)
+    _,votes=T.association_priorities(index.orders,ids,[basis;views],joined.matches)
+    @test votes[id(q)]==[0,0] && votes[id(x)]==[2,0] && votes[id(y)]==[0,2]
+    @test votes[id(neither)]==votes[id(rival)]==[2,2]
+    @test T.consensus_rank(votes[id(x)])==T.consensus_rank(votes[id(y)])==1
+    owners=Dict{Tuple,Any}()
+    function guarded(src)
+        ranked=T.rank_guard_sources!(owners,("scope",1,(8,8)),"effect",1,src)
+        return [e.sample.event_id for e in ranked]
+    end
+    @test guarded([y,x,y,rival,neither,q])==["ref","aa","zz","zz","bb","rival"]
+    @test guarded([x,y,q])==["ref","aa","zz"]
+    @test guarded([x,y,rival,neither,q])==["ref","aa","zz","bb","rival"]
+    @test only(matches.rows)["instance"]==id(q)
+    restore()=T.restore_orders(T.order_checkpoint(index.orders))
+    @test T.orders_current(restore(),matches)
+    revised=sample("aa",horizontal,7;history=[1])
+    T.index_association!(index,revised)
+    @test !T.orders_current(restore(),matches)
+    @test all(!haskey(records,projected(x,c)) && haskey(records,projected(y,c)) for c in 3:4)
+    @test recall()==["ref","aa","zz","bb","rival"]
+    @test T.order_checkpoint(restore())==T.order_checkpoint(index.orders)
+    # A new horizontal counterexample rules out x but not y. Withdrawing
+    # only that source reopens the horizontal direction with an unknown.
+    other=sample("another",horizontal,8)
+    T.index_association!(index,other)
+    recall()
+    @test !haskey(records,projected(q,3)) && haskey(records,projected(q,4))
+    T.invalidate_order_read!(index.orders,"pre-another")
+    @test "another" in recall()
+    @test all(haskey(records,projected(q,c)) && !records[projected(other,c)].indexed for c in 3:4)
+    @test all(only(T.query_orders(restore(),[(;value=v)]).unknown)["event"]=="another" for v in views)
+    @test T.order_checkpoint(restore())==T.order_checkpoint(index.orders)
+    # Re-evaluating the same immutable event cannot silently change its predecessor.
+    altered=T.MotionExample("aa","different",1,x.sample.before,x.sample.after,Int[])
+    @test_throws ErrorException T.index_association!(index,T.AssociationExample(altered,x.binding,x.verdict))
+end

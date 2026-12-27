@@ -2235,10 +2235,18 @@ def _check_projection_cover(info, by_instance):
             deletions = [dict(column=j, rival=survives(set(columns) - {j})) for j in columns]
             if all(d["rival"] is not None for d in deletions):
                 alternatives.append(dict(columns=columns, deletions=deletions))
-    selected = alternatives[0]["columns"] if alternatives else []
+    full = info.get("order_schema", 1) >= 8
+    active = [a["columns"] for a in alternatives] if full else [a["columns"] for a in alternatives[:1]]
+    if full:
+        axes = {v["axis"] for v in info["requests"]}
+        for name in info["eligible"]:
+            factors = by_instance[name]
+            verify(factors.keys() == axes and all(factors[axis]["indexed"] == factors["object"]["indexed"]
+                   for axis in axes - _ORDER_VIEWS.keys()), "Stale or detached association projection")
+    selected = active[0] if len(active) == 1 else []
     expected = dict(ref=ref, eligible=eligible, unresolved=residual, alternatives=alternatives, selected=selected)
     dynamic = [v["definition"]["program"]["columns"] for v in info["requests"] if v["axis"] not in _ORDER_VIEWS]
-    verify(key(evidence) == key(expected) and dynamic == ([selected] if selected else []),
+    verify(key(evidence) == key(expected) and dynamic == active,
            "Projection ignored a rival, lost a residual or changed a deletion witness")
 
 
@@ -2336,18 +2344,20 @@ def _order_posting_hits(info, postings):
     return hits, collisions
 
 
-def order_read(info, state, ref, sequence, cutoff):
+def order_read(info, state, ref, sequence, cutoff, *, frontier=None):
     """Verify a complete public recall before crediting any evidence."""
     try:
-        return _replay_order(info, state, ref, sequence, cutoff)
+        return _replay_order(info, state, ref, sequence, cutoff, frontier)
     except (AttributeError, KeyError, IndexError, TypeError) as exc:
         raise ValueError("Malformed association checkpoint or request") from exc
 
 
-def _replay_order(info, state, ref, sequence, cutoff):
+def _replay_order(info, state, ref, sequence, cutoff, frontier):
     schema = info.get("order_schema", 1)
-    verify(type(schema) is int and schema in (1, 2, 3, 4, 5, 6, 7), "Unknown order receipt schema")
-    verify(("context" in info) == (schema >= 6) and ("spatial" in info) == (schema == 7),
+    verify(type(schema) is int and schema in (1, 2, 3, 4, 5, 6, 7, 8), "Unknown order receipt schema")
+    verify(("context" in info) == (schema >= 6) and ("spatial" in info) == (schema >= 7)
+           and ("projection_votes" in info) == (schema >= 8) and ("shape_hints" in info) == (schema >= 8)
+           and ("guard_use" in info) == (schema >= 8),
            "Missing contextual reader contract")
     verify(info.get("role_semantics") == ("present-or-unbound" if schema >= 3 else None),
            "Missing or incompatible role semantics")
@@ -2391,8 +2401,6 @@ def _replay_order(info, state, ref, sequence, cutoff):
     functional = {json.loads(row)["instance"] for row in natural_join([
         rows for (axis, _), rows in zip(groups, known) if axis in ("mechanism", "condition")])}
     ranked = info["ranked"]
-    projected = {row["instance"] for (axis, _), rows in zip(groups, known) if axis not in _ORDER_VIEWS
-                 for row in rows}
     contexts = {}
     if schema >= 6:
         from tests.bench.v21_order_context import replay_context
@@ -2401,9 +2409,18 @@ def _replay_order(info, state, ref, sequence, cutoff):
         for r in checkpoint["rows"]:
             instances[r["bindings"]["instance"]][r["value"]["axis"]] = r
         contexts = replay_context(info, instances)
-    priorities = [(v not in exact, v not in functional, v not in projected, contexts.get(v, 1)) for v in ranked]
-    verify(sorted(ranked) == sorted(info["eligible"]) and priorities == sorted(priorities),
-           "Production association recall discarded or misranked a matching instance")
+    if schema >= 8:
+        from scripts.v22_order_frontier import check_ranking
+
+        check_ranking(info, known, possible, exact, functional, contexts, len(_ORDER_VIEWS), frontier)
+        if frontier is not None:
+            frontier.update(event=info["query_event"], cutoff=cutoff)
+    else:
+        projected = {row["instance"] for (axis, _), rows in zip(groups, known) if axis not in _ORDER_VIEWS
+                     for row in rows}
+        priorities = [(v not in exact, v not in functional, v not in projected, contexts.get(v, 1)) for v in ranked]
+        verify(sorted(ranked) == sorted(info["eligible"]) and priorities == sorted(priorities),
+               "Production association recall discarded or misranked a matching instance")
     for axis in _ORDER_VIEWS:
         state.record("P13", axis, ref)
     if yes:

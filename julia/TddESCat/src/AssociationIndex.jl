@@ -205,6 +205,7 @@ mutable struct AssociationOrders
     records::Dict{String,NamedTuple}
     domains::Dict{Tuple{Symbol,String},Set{String}}
     postings::Dict{Tuple{Symbol,String,String},Set{String}}
+    endpoints::Dict{Tuple{Symbol,String,String},Dict{String,Set{String}}}
     partial::Dict{Tuple{Symbol,String},Set{String}}
     generations::Dict{Tuple{Symbol,String},Int}
     stamps::Dict{Tuple{Symbol,String},OrderStamp}
@@ -216,7 +217,7 @@ mutable struct AssociationOrders
 end
 association_bucket(value) = content_hash(codeunits(value))
 order_epochs(index) = [(String(axis),domain,n) for ((axis,domain),n) in sort!(collect(index.generations);by=first)]
-AssociationOrders(;digest=association_bucket) = AssociationOrders(Dict(),Dict(),Dict(),Dict(),Dict(),Dict(),Dict(),Dict(),Set(),digest,ReentrantLock())
+AssociationOrders(;digest=association_bucket) = AssociationOrders(Dict(),Dict(),Dict(),Dict(),Dict(),Dict(),Dict(),Dict(),Dict(),Set(),digest,ReentrantLock())
 
 # Encoded JSON atoms are never the empty string.
 posting_atoms(value)=isempty(value.known) ? ("",) : value.known
@@ -227,23 +228,69 @@ function drop_order_posting!(table,key,id)
     isempty(bucket) && delete!(table,key)
 end
 
+# A finite nonempty subobject must admit both terminal atoms in the
+# upper bound. The inner posting groups observed pairs only. A common
+# first (or last) atom no longer forces enumeration of its entire bucket.
+function update_order_postings!(index,id,value,add)
+    group=order_group(value)
+    head=tail=nothing
+    for atom in posting_atoms(value)
+        tail=index.digest(atom)
+        isnothing(head) && (head=tail)
+        key=(group...,tail)
+        if add
+            push!(get!(Set{String},index.postings,key),id)
+        else
+            drop_order_posting!(index.postings,key,id)
+        end
+    end
+    if !isempty(value.known) && order_finite(value)
+        key=(group...,head)
+        if add
+            tails=get!(Dict{String,Set{String}},index.endpoints,key)
+            push!(get!(Set{String},tails,tail),id)
+        else
+            tails=index.endpoints[key]
+            drop_order_posting!(tails,tail,id)
+            isempty(tails) && delete!(index.endpoints,key)
+        end
+    end
+    return nothing
+end
+
+function lower_order_candidates(index,g,possible)
+    # The empty object has no atom but is a valid subobject.
+    ids=copy(get(index.postings,(g...,index.digest("")),Set{String}()))
+    allowed=Set(index.digest(x) for x in possible)
+    for atom in allowed
+        tails=get(index.endpoints,(g...,atom),nothing)
+        isnothing(tails) && continue
+        if length(tails)<length(allowed)
+            for (other,hits) in tails
+                other in allowed && union!(ids,hits)
+            end
+        else
+            for other in allowed
+                union!(ids,get(tails,other,()))
+            end
+        end
+    end
+    return ids
+end
+
 function withdraw_order_record!(index,id,existing)
     g = order_group(existing.value)
     for read in existing.reads
         drop_order_posting!(index.readers,read,id)
     end
     drop_order_posting!(index.domains,g,id)
+    existing.indexed && update_order_postings!(index,id,existing.value,false)
     if existing.indexed && order_finite(existing.value)
         definitions=index.definitions[g]
         drop_order_posting!(definitions,existing.value.definition,id)
         isempty(definitions) && delete!(index.definitions,g)
     else
         drop_order_posting!(index.partial,g,id)
-    end
-    if existing.indexed
-        for x in posting_atoms(existing.value)
-            drop_order_posting!(index.postings,(g...,index.digest(x)),id)
-        end
     end
     stamp=update_order_stamp!(index.stamps[g],id,nothing)
     isnothing(stamp) ? delete!(index.stamps,g) : (index.stamps[g]=stamp)
@@ -268,16 +315,12 @@ function revise_order!(index,id,value,bindings;reads=String[],indexed=true)
             push!(get!(Set{String},index.readers,read),id)
         end
         push!(get!(Set{String},index.domains,group),id)
+        indexed && update_order_postings!(index,id,value,true)
         if indexed && order_finite(value)
             definitions=get!(Dict{DimensionDefinition,Set{String}},index.definitions,group)
             push!(get!(Set{String},definitions,value.definition),id)
         else
             push!(get!(Set{String},index.partial,group),id)
-        end
-        if indexed
-            for x in posting_atoms(value)
-                push!(get!(Set{String},index.postings,(group...,index.digest(x))),id)
-            end
         end
         leaf=order_stamp_hash(canonical_bytes((id,row.material,row.bindings,row.reads,row.indexed)))
         index.stamps[group]=update_order_stamp!(get(index.stamps,group,nothing),id,leaf)
@@ -344,13 +387,8 @@ function order_candidates(index,request,indexed)
             intersect!(ids,list)
         end
     elseif supported && direction==:below && !isnothing(value.possible)
-        # A nonempty finite subobject must have an atom within the upper
-        # bound. The empty object has its own posting. Recheck order and
-        # multiplicity in dimension_order, including with colliding digests.
-        ids=copy(posting(""))
-        for atom in value.possible
-            union!(ids,posting(atom))
-        end
+        # Recheck interior atoms, order, multiplicity and digest collisions.
+        ids=lower_order_candidates(index,g,value.possible)
     else
         return sort!(collect(get(index.domains,g,Set{String}())))
     end
@@ -413,7 +451,7 @@ Compressed search shares comparison results for exactly equal canonical values.
 Alternative memberships keep their original bindings and source references.
 """
 function query_orders(index,requests;indexed=true,compressed=true,max_work=typemax(Int),cursor=nothing,
-                      distinct=(),constraints=(),explain=false)
+                      distinct=(),constraints=(),explain=false,retain_matches=false)
     rules=order_constraints(distinct,constraints)
     all(r->get(r,:direction,:above) in (:above,:below),requests) || throw(ArgumentError("Unknown order direction"))
     positive_integer(max_work) && !isempty(requests) || throw(ArgumentError("Empty order request or work budget"))
@@ -488,6 +526,7 @@ function query_orders(index,requests;indexed=true,compressed=true,max_work=typem
             end
         end
         result = summarize_order_matches(index,matches,groups;rules,finished=true)
+        retain_matches && (result=merge(result,(;matches)))
         return (;result...,proofs,status=:completed,complete=isempty(result.unknown) && isempty(result.missing),work,cursor=nothing)
     end
 end
@@ -783,10 +822,14 @@ function index_association!(index,example;identity=nothing)
         ref = isnothing(identity) ? association_instance(index,example) : identity
         if haskey(index.entries,ref)
             prior = index.entries[ref]
-            prior.sample.before == example.sample.before && prior.sample.after == example.sample.after &&
+            prior.sample.before_id==example.sample.before_id && prior.sample.event_id==event &&
+                prior.sample.before == example.sample.before && prior.sample.after == example.sample.after &&
                 prior.sample.action == example.sample.action && prior.sample.click==example.sample.click ||
                 error("Changed public event identity")
             prior.verdict==example.verdict && prior.sample.previous_actions==example.sample.previous_actions && return index
+            # Retire this instance’s derived rows before replacing its base.
+            # A checkpoint between the revision and the next recall must be valid.
+            prune_projections!(index.orders,ref,())
             invalidate_order_read!(index.orders,ref)
         end
         support = support_features(example.sample.before,example.binding)
@@ -861,37 +904,53 @@ function rank_guard_sources!(owners,scope,rule,slot,sources)
         for (axis,domain) in keys(index.orders.domains)
             close_order_domain!(index.orders,axis,domain)
         end
-        recalled=recall_associations(index,last(sources))
-        ranks=Dict(association_instance(index,e)=>i for (i,e) in pairs(recalled))
-        # Reorder the input list rather than returning the posting list.
-        # A repeated occurrence may have the same event/binding identifier.
-        return sort(sources;by=e->get(ranks,association_instance(index,e),length(ranks)+1))
+        return recall_associations(index,last(sources);guard=(;scope,rule,slot,sources))
     end
 end
 
-function recall_associations(index,current)
+# Keep the same binding for the joint effect/condition answer. All
+# projections reuse the verified axis comparisons from the complete join.
+function association_priorities(orders,ids,views,matches)
+    function accepted(axis)
+        by_id=matches[findfirst(v->v.axis==axis,views)]
+        return Set(orders.records[k].bindings for (k,t) in by_id if
+            t==string(proven) && bound_row(orders.records[k].bindings))
+    end
+    functional=Set(b["instance"] for b in intersect!(accepted(:mechanism),accepted(:condition)))
+    projections=length(ASSOCIATION_AXES)+1:length(views)
+    votes=Dict(id=>fill(2,length(projections)) for id in ids)
+    for (j,i) in enumerate(projections), (k,t) in matches[i]
+        binding=orders.records[k].bindings
+        row=get(votes,binding["instance"],nothing)
+        isnothing(row) || (row[j]=t==string(proven) && bound_row(binding) ? 0 : 1)
+    end
+    return functional,votes
+end
+
+function recall_associations(index,current;guard=nothing)
     lock(index.orders.lock) do
-        action = current.sample.action
         support = support_features(current.sample.before,current.binding)
         r = observed_orders(current,support)
-        query(values) = query_orders(index.orders,[(value=v,) for v in values])
         ids=copy(get(index.ports,association_domain_port(current),String[]))
         contrasts=Ref{NamedTuple}()
-        projection=refresh_projection!(index.orders,ids,association_instance(index,current);report=contrasts)
+        projections=refresh_projections!(index.orders,ids,association_instance(index,current);report=contrasts)
         spatial=contextual_endpoints(index,ids,contrasts[])
         context=order_context(index,ids,contrasts[];spatial)
-        views=isnothing(projection) ? collect(r) : [values(r)...,projection]
-        all_axes = query(views)
-        exact = Set(row["instance"] for row in all_axes.rows)
-        # This retrieval route deliberately uses the effect and the neighbor
-        # condition across shapes. A missed/partial index still has the original
-        # action-domain posting, including competing negative examples.
-        functional = Set(row["instance"] for row in query((r.mechanism,r.condition)).rows)
-        projected=isnothing(projection) ? Set{String}() :
-            Set(row["instance"] for row in query((projection,)).rows)
+        views=OrderValue[values(r)...,projections...]
+        all_axes=query_orders(index.orders,[(value=v,) for v in views];retain_matches=true)
+        exact=Set(row["instance"] for row in all_axes.rows)
+        functional,votes=association_priorities(index.orders,ids,views,all_axes.matches)
         score(id) = count(hint->id in get(index.inverse_features,hint,()),support.hints)
         context_order(id)=isnothing(context) ? 1 : get(context.ranks,id,1)
-        sort!(ids;by=id->(id ∉ exact,id ∉ functional,id ∉ projected,context_order(id),-score(id),id))
+        sort!(ids;by=id->(id ∉ exact,id ∉ functional,consensus_rank(votes[id]),context_order(id),-score(id),id))
+        # A guard can contain repeated observations. Reorder the supplied
+        # list, never issue only one occurrence per posting.
+        consumer=if !isnothing(guard)
+            ranks=Dict(id=>i for (i,id) in pairs(ids))
+            input=[association_instance(index,e) for e in guard.sources]
+            order=sortperm(input;by=id->get(ranks,id,length(ranks)+1))
+            (;guard.scope,guard.rule,guard.slot,input,order)
+        end
         record_operation!("orders","recall",length(index.orders.records)+length(ids)) do
             checkpoint = order_checkpoint(index.orders)
             postings=NamedTuple[]
@@ -902,13 +961,20 @@ function recall_associations(index,current)
                 push!(postings,(;axis=String(request.axis),request.domain,atom,digest,
                     records=sort!(collect(posting_ids))))
             end
-            (;order_schema=7,role_semantics="present-or-unbound",contrasts=contrasts[],spatial,context,
+            # Freeze the subordinate shape tie-break inputs, independently of
+            # the issued ordering, for a same-request deletion comparison.
+            population=sort(ids)
+            shape_hints=[(;hint,positions=findall(in(get(index.inverse_features,hint,())),population))
+                for hint in support.hints]
+            (;order_schema=8,shape_hints,guard_use=consumer,role_semantics="present-or-unbound",contrasts=contrasts[],spatial,context,
+                projection_votes=[votes[id] for id in ids],
                 input=checkpoint,postings,requests=[order_material(v) for v in views],known=all_axes.rows,
                 unknown=all_axes.unknown,missing=all_axes.missing,shared_conflict=all_axes.conflict,
                 reads=sort!(all_axes.reads),
                 ranked=ids,eligible=Dict(id=>index.entries[id].sample.event_id for id in ids),
                 query_event=current.sample.event_id,consumer="recall_associations")
         end
+        isnothing(consumer) || return guard.sources[consumer.order]
         return [index.entries[id] for id in ids]
     end
 end

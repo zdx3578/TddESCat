@@ -16,7 +16,8 @@ using Test,TddESCat
     wrong=example("wrong",-1,[2,1],3)
     history=example("history",1,[3,1],3)
     held=example("novel",1,[2,1],4;shape=8,x=0)
-    samples=[q,same,wrong,history,held]
+    split=example("split",1,[4,1],4;shape=8)
+    samples=[q,same,wrong,history,held,split]
     index=T.AssociationIndex()
     id(x)=T.association_instance(index,x)
     foreach(x->T.index_association!(index,x),samples)
@@ -26,10 +27,15 @@ using Test,TddESCat
         T.order_context(index,ids,contrasts;kw...)
     end
     plan=compute(ids)
-    @test plan.status=="covered" && length(plan.used)==2
+    @test plan.status=="covered" && length(plan.alternatives)>1
+    @test plan.used==sort!(unique!([k for a in plan.alternatives for k in a.selected]))
     @test plan==compute(reverse(ids))
     @test plan.ranks[id(q)]==0 && id(held) ∉ plan.group
-    @test plan.ranks[id(held)]==1  # the chosen left-side cut is unobservable at x=0
+    @test plan.ranks[id(held)]==1  # a left-side cut is unobservable at x=0
+    @test plan.ranks[id(split)]==1
+    @test plan.answers[findfirst(==(id(split)),plan.tested)]==[0,2]
+    @test plan.answers[findfirst(==(id(held)),plan.tested)]==[0,1]
+    @test T.consensus_rank([2,0,0])==T.consensus_rank([0,0,2])==T.consensus_rank(Int[])==1
     @test T.context_rank(plan.predicates[plan.used],T.context_reading(example("inner",1,[2,1];shape=8)),[2,1])==0
     @test plan.ranks[id(wrong)]==plan.ranks[id(history)]==2
     @test Set(p.op for p in plan.predicates[plan.used])==Set([:entry_count,:command_count])

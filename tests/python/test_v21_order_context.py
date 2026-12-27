@@ -14,7 +14,19 @@ class ContextTest(unittest.TestCase):
         info, rows = packet["info"], packet["records"]
         c = info["context"]
         ranks = replay_context(info, rows)
-        self.assertEqual(len(ranks), 5)
+        self.assertEqual(len(ranks), len(info["eligible"]))
+        if c["version"] == 2:
+            self.assertIn([0, 2], c["answers"])
+            self.assertIn([0, 1], c["answers"])
+            split = c["tested"][c["answers"].index([0, 2])]
+            self.assertEqual(ranks[split], 1)
+            for field in ("used", "answers", "alternatives"):
+                bad = deepcopy(info)
+                bad["context"][field].pop()
+                with self.assertRaises(ValueError):
+                    replay_context(bad, rows)
+            with self.assertRaises(ValueError):
+                replay_context(dict(info, order_schema=7), rows)
         for k, r in zip(c["tested"], c["readings"], strict=True):
             frame = packet["frames"][k]
             self.assertEqual(original_context(frame, rows[k]["object"]["value"]["known"], r["origin"]),

@@ -77,7 +77,7 @@ function projection_contrasts(orders,ids,ref)
     unresolved=NamedTuple[]
     alternatives=NamedTuple[]
     function result()
-        selected=isempty(alternatives) ? Int[] : first(alternatives).columns
+        selected=length(alternatives)==1 ? only(alternatives).columns : Int[]
         return (;ref,eligible,unresolved,alternatives,selected)
     end
     ref in ids && length(ids)>1 || return result()
@@ -131,12 +131,22 @@ end
 
 include("OrderContext.jl")
 
-function distinguishing_projection(orders,ids,ref)
-    columns=projection_contrasts(orders,ids,ref).selected
-    return isempty(columns) ? nothing : incidence_projection(columns)
+# A separator is local to its current counterexamples. Removing one
+# direction must not erase a sibling proved by the same original objects.
+function prune_projections!(orders,id,active)
+    for key in copy(get(orders.readers,id,Set{String}()))
+        row=orders.records[key]
+        d=row.value.definition
+        isnothing(d.program) && continue
+        get(row.bindings,"instance",nothing)==id || continue
+        d in active && continue
+        get(parse_json(d.program),"op",nothing)=="project" || continue
+        incidence_columns(d)
+        withdraw_order_record!(orders,key,row)
+    end
 end
 
-function refresh_projection!(orders,ids,ref;report=nothing)
+function refresh_projections!(orders,ids,ref;report=nothing)
     capture=OPERATION_RECEIPTS[]
     if !isnothing(capture)
         recorder=capture.recorder
@@ -152,33 +162,26 @@ function refresh_projection!(orders,ids,ref;report=nothing)
     end
     cases=projection_contrasts(orders,ids,ref)
     isnothing(report) || (report[]=cases)
-    d=isempty(cases.selected) ? nothing : incidence_projection(cases.selected)
-    # Drop unused views as a unit, keeping each authoritative input and its
-    # counterexamples. A withdrawal changes the old domain epoch for readers.
+    active=[incidence_projection(a.columns) for a in cases.alternatives]
     for id in ids
-        for key in copy(get(orders.readers,id,Set{String}()))
-            row=orders.records[key]
-            program=row.value.definition.program
-            isnothing(program) && continue
-            get(parse_json(program),"op",nothing)=="project" || continue
-            incidence_columns(row.value.definition)
-            row.value.definition==d || withdraw_order_record!(orders,key,row)
-        end
-    end
-    isnothing(d) && return nothing
-    suffix="/"*String(d.name)
-    for id in ids
+        prune_projections!(orders,id,active)
+        isempty(active) && continue
         row=orders.records[id*"/object"]
         # Standalone callers supply a single simultaneous finite slice.
         t=isnothing(capture) ? 0 : sequence[row.bindings["event"]]
-        proof=evaluate_dimension(d,row.value;bindings=row.bindings,reads=row.reads,
-            observed_at=t,cutoff=isnothing(capture) ? 0 : cutoff)
-        isnothing(proof.value) && error("Unbound association projection")
-        revise_order!(orders,id*suffix,proof.value,proof.bindings;reads=proof.reads,indexed=row.indexed)
+        for d in active
+            proof=evaluate_dimension(d,row.value;bindings=row.bindings,reads=row.reads,
+                observed_at=t,cutoff=isnothing(capture) ? 0 : cutoff)
+            isnothing(proof.value) && error("Unbound association projection")
+            revise_order!(orders,id*"/"*String(d.name),proof.value,proof.bindings;
+                reads=proof.reads,indexed=row.indexed)
+        end
     end
-    value=orders.records[ref*suffix].value
-    if order_group(orders.records[ref*"/object"].value) in orders.closed
-        close_order_domain!(orders,order_group(value)...)
+    result=OrderValue[orders.records[ref*"/"*String(d.name)].value for d in active]
+    if !isempty(result) && order_group(orders.records[ref*"/object"].value) in orders.closed
+        for value in result
+            close_order_domain!(orders,order_group(value)...)
+        end
     end
-    return value
+    return result
 end
