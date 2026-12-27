@@ -43,9 +43,34 @@ function relative_quotient_answer(sample,reference)
     Edit[(edit[1]-column,edit[2]-row,edit[3],edit[4]) for edit in sample.endpoint]
 end
 
+# A step is a proper quotient iff each current class has one image and at
+# least two distinct classes have the same image. Test the CURRENT pair,
+# irrespective of the joint answer, the label numbers or their order.
+# Keep a conflicting pair of original rows for a non-function.
+const QuotientSteps=Dict{Tuple{Vector{Int},Vector{Int}},
+    NamedTuple{(:strict,:witness),Tuple{Bool,Tuple{Int,Int}}}}
+
+function quotient_step!(steps,parent,child)
+    length(parent)==length(child) || throw(DimensionMismatch("Unaligned quotient observations"))
+    get!(steps,(parent,child)) do
+        first_row=Dict{Int,Int}()
+        images=Set{Int}()
+        merged=false
+        for i in eachindex(parent,child)
+            earlier=get!(first_row,parent[i],i)
+            if earlier==i
+                merged |= in!(child[i],images)
+            elseif child[earlier]!=child[i]
+                return (strict=false,witness=(earlier,i))
+            end
+        end
+        (strict=merged,witness=(0,0))
+    end
+end
+
 # Within one axis, recurse towards coarser forms while keeping the same
 # joint purpose. Equal finite partitions share proofs, not their algorithms.
-function quotient_descend!(solutions,selection,alternatives,answers,seen,checks)
+function quotient_descend!(solutions,selection,alternatives,answers,seen,checks,steps=QuotientSteps())
     identity=Tuple(axis.program for axis in selection)
     identity in seen && return
     push!(seen,identity)
@@ -53,7 +78,8 @@ function quotient_descend!(solutions,selection,alternatives,answers,seen,checks)
     for (position,axis) in pairs(selection)
         children=get(alternatives,axis.program[1],QuotientAxis[])
         for child in children
-            maximum(child.column)<maximum(axis.column) || continue
+            child.column===axis.column && continue
+            quotient_step!(steps,axis.column,child.column).strict || continue
             candidate=copy(selection)
             candidate[position]=child
             key=Tuple(item.column for item in candidate)
@@ -62,7 +88,7 @@ function quotient_descend!(solutions,selection,alternatives,answers,seen,checks)
             end
             sufficient || continue
             expanded=true
-            quotient_descend!(solutions,candidate,alternatives,answers,seen,checks)
+            quotient_descend!(solutions,candidate,alternatives,answers,seen,checks,steps)
         end
     end
     expanded || push!(solutions,selection)
@@ -118,12 +144,13 @@ function fit_quotient!(learning,samples,reference,rules)
     purposes=[answers,quotient_codes(length.(outputs)),
         quotient_codes([sort!(unique!([edit[4] for edit in output])) for output in outputs]),
         quotient_codes([isempty(output) for output in outputs])]
+    # Both caches are local to this exact observation set. Two different
+    # parents reaching the same candidate need independent order checks.
+    steps=QuotientSteps()
     alternatives=Dict{Symbol,Vector{QuotientAxis}}()
     for axis in primary
         children=coarsen_quotient_axis(axis,inputs,purposes)
-        # Test the restriction once per parent, before branching on
-        # the other axes. Algebraic descendants can share a partition.
-        filter!(child->quotient_conflict([axis.column],child.column)==(0,0),children)
+        filter!(child->quotient_step!(steps,axis.column,child.column).strict,children)
         isempty(children) && continue
         alternatives[axis.program[1]]=children
         count_quotient!(learning,:coarsenings,length(children))
@@ -141,8 +168,10 @@ function fit_quotient!(learning,samples,reference,rules)
     seen=Set{Any}()
     checks=Dict{Tuple,Bool}()
     for key in minima
-        quotient_descend!(solutions,axes[key],alternatives,answers,seen,checks)
+        quotient_descend!(solutions,axes[key],alternatives,answers,seen,checks,steps)
     end
+    count_quotient!(learning,:projection_checks,length(steps))
+    count_quotient!(learning,:nonfunctional_projections,count(e->e.witness!=(0,0),values(steps)))
     count_quotient!(learning,:relaxation_checks,length(checks))
     dependencies=sort!(unique!(vcat([sample.before for sample in samples],[sample.event for sample in samples])))
     kinds=[input.command[1] for input in inputs]

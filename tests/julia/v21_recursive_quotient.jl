@@ -11,7 +11,101 @@ include(joinpath(@__DIR__,"../bench/v22_test_kernel.jl"))
     @test any(item->item.column==[1,2,2,1],children)
 end
 
+function crossed_click_samples(E)
+    samples=E.QuotientSample[]
+    frame=zeros(UInt8,8,8)
+    for (x,y) in ((1,1),(1,2),(2,1),(2,2),(3,3),(4,3)), previous in 1:2, repetition in 1:2
+        input=E.QuotientInput((6,x,y),(previous,-1,-1),(-1,-1),0,1,frame)
+        color=xor(x<=2,previous==1) ? 1 : 2
+        n=length(samples)
+        push!(samples,E.QuotientSample(input,E.Edit[(0,0,0,color)],"p$n","e$n"))
+    end
+    samples
+end
+
+@testset "每一条递归边都是当前划分的真商" begin
+    # Independent oracle on all partitions of up to five observations.
+    # Repeated observations, relabelled aliases and equal counts occur here.
+    steps=Effects.QuotientSteps()
+    partitions=[Int[1]]
+    for n in 1:5
+        for parent in partitions, child in partitions
+            expected=all(parent[i]!=parent[j] || child[i]==child[j] for i in 1:n for j in 1:i)
+            strict=expected && any(parent[i]!=parent[j] && child[i]==child[j] for i in 1:n for j in 1:i)
+            edge=Effects.quotient_step!(steps,parent,child)
+            @test edge.strict==strict
+            i,j=edge.witness
+            @test expected ? (i,j)==(0,0) : 1<=i<j<=n && parent[i]==parent[j] && child[i]!=child[j]
+            @test Effects.quotient_step!(steps,10 .- parent,3 .* child).strict==strict
+        end
+        partitions=[[p;v] for p in partitions for v in 1:maximum(p)+1]
+    end
+    @test_throws DimensionMismatch Effects.quotient_step!(steps,[1,2],[1])
+    # Split a valid projection on new evidence, then remove the counterexample.
+    @test Effects.quotient_step!(steps,[1,2,3,4],[1,1,2,2]).strict
+    @test Effects.quotient_step!(steps,[1,2,3,4,1],[1,1,2,2,2]).witness==(1,5)
+    @test Effects.quotient_step!(steps,[1,2,3,4],[1,1,2,2]).strict
+end
+
+@testset "不可比的祖先不能复用另一条边的资格，等价程序保留各自身份" begin
+    axis(name,values)=Effects.QuotientAxis((:click,name,nothing),Any[values...],values)
+    root=axis(:identity,[1,2,3,4,5,6])
+    x=axis(:column,[1,1,2,2,3,4])
+    y=axis(:row,[1,2,1,2,3,3])
+    other=axis(:side,copy(x.column))
+    top=axis(:direction,[1,1,1,1,2,2])
+    for order in ([x,y,other],[y,other,x])
+        steps=Effects.QuotientSteps()
+        answers=[1,1,1,1,2,2]
+        found=Vector{Effects.QuotientAxis}[]
+        checks=Dict{Tuple,Bool}()
+        Effects.quotient_descend!(found,[root],Dict(:click=>order),answers,Set{Any}(),checks,steps)
+        @test Set(only(row).program[2] for row in found)==Set([:column,:row,:side])
+        @test length(checks)==2
+        @test steps[(root.column,y.column)].strict && !steps[(x.column,y.column)].strict
+        # A real common coarsening still suppresses finer leaves.
+        empty!(found)
+        Effects.quotient_descend!(found,[root],Dict(:click=>[order;top]),answers,Set{Any}(),checks,steps)
+        @test only(only(found)).program==top.program
+        # A genuine quotient must still answer the task.
+        empty!(found)
+        Effects.quotient_descend!(found,[x],Dict(:click=>[top]),x.column,Set{Any}(),Dict{Tuple,Bool}(),steps)
+        @test only(only(found)).program==x.program
+    end
+end
+
 with_test_kernel(only(ARGS)) do worker
+    @testset "横纵读数并列保留、分别换位并在答案相反时拒绝签发" begin
+        E=Effects
+        samples=crossed_click_samples(E)
+        memory=E.Memory(;quotient=worker)
+        learning=memory.quotient
+        input=first(samples).input
+        scope=E.quotient_scope(input)
+        memory.previous=E.Change("prior","origin",input.previous,(8,8),[E.Edit[]],E.Edit[])
+        rules=E.QuotientRule[]
+        E.fit_quotient!(learning,samples,:screen,rules)
+        learning.rules[scope]=rules
+        @test length(rules)==2
+        @test Set(axis.program[2] for r in rules for axis in r.axes if axis.program[1]==:click)==Set([:column,:row])
+        @test all(any(a->a.program[1]==:previous_kind,r.axes) for r in rules)
+        @test learning.counts[:nonfunctional_projections]>0
+        for (x,y,read) in ((3,5,:column),(5,3,:row))
+            report=E.quotient_forecast(memory,input.frame,(6,x,y))
+            @test length(report.candidates)==1 && !report.conflict && !report.admitted
+            candidate=only(report.candidates)
+            @test any(a->a.program==(:click,read,nothing),candidate.rule.axes)
+            @test candidate.result==[(0,0,0,1)]
+        end
+        disputed=(6,3,1)
+        report=E.quotient_forecast(memory,input.frame,disputed)
+        @test length(report.candidates)==2 && report.conflict
+        @test Set(only(item.result) for item in report.candidates)==Set([(0,0,0,1),(0,0,0,2)])
+        learning.trials[first(report.candidates).identity]=(1,0)
+        empty!(learning.predictions)
+        refused=E.quotient_forecast(memory,input.frame,disputed)
+        @test length(refused.confirmed)==1 && refused.conflict && !refused.admitted && isempty(refused.edits)
+    end
     @testset "native minimal distinctions" begin
         minimal(c,y)=Effects.materialize_minima(Effects.partition_search(worker,c,y))
         @test minimal([[1,1,2,2],[1,2,2,1]],[1,2,3,4])==[[1,2]]
