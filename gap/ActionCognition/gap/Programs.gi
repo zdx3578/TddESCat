@@ -671,3 +671,44 @@ ACProducerNodes := function(tokens)
     od;
     return Concatenation(counts,busiest,[branch]);
 end;
+
+# Interned nodes [sort, tag, symbol, children...] are postordered. Output
+# is a preorder recipe over existing source nodes and fresh parameters.
+# Identical free slots are parameters too. Their runtime bindings can move.
+ACAntiUnify := function(nodes,roots)
+    local args, slots, result, count, walk, i, p, left, right;
+    if Length(roots)<>2 or not ForAll(roots,i->i in [1..Length(nodes)]) then Error("invalid roots"); fi;
+    for i in [1..Length(nodes)] do
+        p:=nodes[i];
+        if Length(p)<3 or p[1]<1 or p[3]<1 or not p[2] in [1..3] or
+           (p[2]<>3 and Length(p)<>3) or
+           ForAny([4..Length(p)],j->p[j]<1 or p[j]>=i) then Error("ill-founded term"); fi;
+    od;
+    args:=[]; slots:=NewDictionary([1,1],true); result:=[]; count:=0;
+    walk:=function(a,b)
+        local x,y,j,k;
+        x:=nodes[a]; y:=nodes[b];
+        if x[1]<>y[1] then return false; fi;
+        if x[2]=3 and y[2]=3 and x[3]=y[3] then
+            if Length(x)<>Length(y) then return false; fi;
+            Add(result,a);
+            for j in [4..Length(x)] do
+                if not walk(x[j],y[j]) then return false; fi;
+            od;
+        elif x[2]=1 and x=y then
+            Add(result,a);
+        else
+            k:=LookupDictionary(slots,[a,b]);
+            if k=fail then
+                count:=count+1; k:=count;
+                AddDictionary(slots,[a,b],k);
+                Append(args,[a,b]);
+            fi;
+            Add(result,-k);
+        fi;
+        return true;
+    end;
+    left:=roots[1]; right:=roots[2];
+    if not walk(left,right) then return [-1]; fi;
+    return Concatenation([count],args,result);
+end;

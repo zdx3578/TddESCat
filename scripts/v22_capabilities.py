@@ -158,6 +158,8 @@ SPECIALIST = {
     "julia-v22_joint_search": (17, 46),
     "julia-v22_join_support": (44,),
     "julia-v22_producer_nodes": (64,),
+    "julia-v22_anti_unify": (56,),
+    "julia-v21_process_terms": (56,),
     "julia-v22_unclaimed": (16,),
     "julia-v22_window_routing": (67, 68),
     "julia-v14_window_diagnosis": (67, 68),
@@ -185,6 +187,7 @@ SPECIALIST = {
 
 # Static links remain source locators. They convey no runtime evidence.
 BRIDGES = (
+    ((56,), "Programs", "ACAntiUnify", "ConceptTerms", 'buf,"anti_unify"'),
     ((16,), "Discovery", "ACUnclaimed", "UnclaimedObservations", 'input,"unclaimed"'),
     ((16,), "Discovery", "ACObservationAgenda", "UnclaimedObservations", 'input,"observation_agenda"'),
     ((67, 68), "Decision", "ACWindowOrder", "WindowRouting", 'input,"window_order"'),
@@ -656,7 +659,7 @@ TRAFFIC_TASKS = {
     "role_witnesses": (18, 26, 32), "revision_roots": (60, 70, 73), "revision_trial": (70, 73, 74),
     "concepts": (45,), "rational_rank": (45,), "joint_search": (17, 46), "join_support": (44,),
     "integer_expressions": (49,), "wire_schedule": (37,), "producer_nodes": (64,), "window_demand": (67, 68), "window_order": (67, 68),
-    "unclaimed": (16,), "observation_agenda": (16,),
+    "anti_unify": (56,), "unclaimed": (16,), "observation_agenda": (16,),
 }
 
 
