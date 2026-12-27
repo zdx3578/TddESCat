@@ -67,7 +67,7 @@ function window_demand(rows)
     end
     input=IOBuffer()
     width=length(first(rows))
-    width in (2,6) && all(r->length(r)==width,rows) || error("Invalid demand width")
+    width in (2,4,6) && all(r->length(r)==width,rows) || error("Invalid demand width")
     println(input,"62 ",n)
     println(input,width)
     for row in rows
@@ -91,4 +91,55 @@ function window_demand(rows)
     count_work!("window_demand_checked",n)
     chosen>0 && count_work!("window_demand_selected")
     return chosen,blocked
+end
+
+function window_history_gate(probe,free,uncommitted,starts)
+    # Do not materialize an observational start until it could change a vote.
+    compatible=!(free && uncommitted && starts) || probe()
+    _,blocked=window_demand([(free,uncommitted,starts,compatible)])
+    guards=(:continuing_history,:committed_control,:no_history_start,:incompatible_history_start)
+    pos=only(blocked)
+    iszero(pos) ? nothing : guards[pos]
+end
+
+function window_review(intervention,ranked,ordinary,confirmed)
+    worker=NativeActionCategory.CHANNEL[]
+    reasons=(:ordinary_not_intervention,:same_action,:previously_confirmed)
+    if isnothing(worker)
+        isnothing(LIVE_AUTHORITY[]) || error("Missing history intervention solver")
+        return !intervention ? reasons[1] : ranked==ordinary ? reasons[2] : confirmed ? reasons[3] : nothing
+    end
+    a,b=action_key(ranked),action_key(ordinary)
+    (a==b)==(ranked==ordinary) || error("Ambiguous public command in history review")
+    row=(Int(intervention),a...,b...,Int(confirmed))
+    input=IOBuffer()
+    println(input,"72 1")
+    println(input,join(row,' '))
+    status=only(NativeActionCategory.exchange(worker,input,"window_review"))
+    0<=status<=3 || error("Invalid history decision")
+    valid=(intervention && a!=b && !confirmed,!intervention,intervention && a==b,intervention && a!=b && confirmed)
+    valid[status+1] || error("Unwitnessed history displacement")
+    count_work!(iszero(status) ? "history_review_proposed" : "history_review_wait")
+    iszero(status) ? nothing : reasons[status]
+end
+
+function construction_slice(n,position,current)
+    worker=NativeActionCategory.CHANNEL[]
+    at=something(position,0)
+    0<=at<=n && n>0 || throw(ArgumentError("Invalid construction position"))
+    if isnothing(worker)
+        isnothing(LIVE_AUTHORITY[]) || error("Missing construction selection solver")
+        !current || at==0 ? (1,1) : (at,at==1 ? 2 : 3)
+    else
+        input=IOBuffer()
+        println(input,"73 ",n)
+        println(input,at,' ',Int(current))
+        result=NativeActionCategory.exchange(worker,input,"construction_slice")
+        length(result)==2 || error("Unbound construction choice")
+        chosen,code=result
+        (code==1 && chosen==1 && (!current || at==0) || code==2 && chosen==at==1 && current ||
+            code==3 && chosen==at>1 && current) || error("Invalid construction displacement")
+        count_work!(code==3 ? "construction_reordered" : "construction_unchanged")
+        chosen,code
+    end
 end

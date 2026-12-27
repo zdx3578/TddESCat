@@ -910,14 +910,16 @@ function window_construction_slice(bank,request,feedback)
     question=request["question"]
     candidates=copy(bank.queue)
     position=findfirst(==(question),bank.queue)
-    if isnothing(position) || bank.tasks[question].front.catalog!=request["catalog"]
+    current=!isnothing(position) && bank.tasks[question].front.catalog==request["catalog"]
+    chosen,disposition=construction_slice(length(candidates),position,current)
+    if disposition==1
         feedback[]=(;id=request["id"],window=request["window"],question,original,
             selected=original,status="stale_construction_scope",catalog=request["catalog"],candidates)
         return popfirst!(bank.queue)
     end
-    selected=splice!(bank.queue,position)
+    selected=splice!(bank.queue,chosen)
     feedback[]=(;id=request["id"],window=request["window"],question,original,selected,
-        status=position==1 ? "ordinary_slice_already_due" : "construction_slice_reordered",
+        status=disposition==2 ? "ordinary_slice_already_due" : "construction_slice_reordered",
         catalog=request["catalog"],candidates)
     return selected
 end

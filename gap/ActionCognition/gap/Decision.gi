@@ -691,7 +691,7 @@ ACWindowDemand := function(rows)
     selected:=0; blocked:=[];
     for i in [1..Length(rows)] do
         p:=rows[i];
-        if not Length(p) in [2,6] or ForAny(p,x->not x in [0,1]) then Error("invalid demand"); fi;
+        if not Length(p) in [2,4,6] or ForAny(p,x->not x in [0,1]) then Error("invalid demand"); fi;
         missing:=Position(p,0);
         if missing<>fail then
             Add(blocked,missing);
@@ -702,4 +702,23 @@ ACWindowDemand := function(rows)
         fi;
     od;
     return Concatenation([selected],blocked);
+end;
+
+# History may displace the current group only for a different intervention
+# with no confirmed prior occurrence. Keep the complete public command.
+ACWindowReview := function(row)
+    if not row[1] in [0,1] or not row[8] in [0,1] then Error("invalid review guard"); fi;
+    if row[1]=0 then return [1]; fi;
+    if row{[2..4]}=row{[5..7]} then return [2]; fi;
+    if row[8]=1 then return [3]; fi;
+    return [0];
+end;
+
+# Return both the selected position and its disposition. A stale catalog
+# can never consume the scheduling right of a newer construction.
+ACConstructionSlice := function(n,request)
+    if request[1]<0 or request[1]>n or not request[2] in [0,1] then Error("invalid construction queue"); fi;
+    if request[1]=0 or request[2]=0 then return [1,1]; fi;
+    if request[1]=1 then return [1,2]; fi;
+    return [request[1],3];
 end;
