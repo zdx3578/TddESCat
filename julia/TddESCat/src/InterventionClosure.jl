@@ -1027,7 +1027,8 @@ function adjudicate_intervention!(store,state,event,work;advance=()->nothing,opt
         evaluation=nothing
         if answer.truth!=unknown_truth
             source=only(t for t in state.knowledge.trials if t.sample.event_id==ref)
-            source.assessments[owner.duty.rule]=JointTrialAssessment(answer.truth,effect_role.(c.fragments),measured_scope(c.fragments))
+            record_trial_assessment!(source,owner.duty.rule,
+                JointTrialAssessment(answer.truth,effect_role.(c.fragments),measured_scope(c.fragments)))
             result=repair_open_effect_condition!(store,state.knowledge,owner.duty,answer.origin,fit.open_limits;
                 advance,optimize=optimize_open,continuation=ref,frozen_guard)
             result=record_open_query_rechecks!(state.knowledge,owner.duty,result,event;watch=watch_open,frozen_guard)

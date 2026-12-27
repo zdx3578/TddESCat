@@ -177,6 +177,39 @@ function initialize_trial_evidence!(knowledge,prior)
     return knowledge
 end
 
+# A fitted rule contains its numeric search frontier. IdDict keys in a
+# trial are strong references, including keys whose answer was nothing.
+# Use the just-committed object graph, which excludes generated trial
+# memo entries. The same id may denote several live versions at once.
+function retire_trial_memos!(trials,owners)
+    expired=JointMechanism[]
+    examined=retired=0
+    for trial in trials
+        empty!(expired)
+        for rule in keys(trial.cache_inputs)
+            examined+=1
+            haskey(owners,rule) || push!(expired,rule)
+        end
+        for rule in expired
+            delete!(trial.assessments,rule)
+            delete!(trial.role_trials,rule)
+            delete!(trial.cache_inputs,rule)
+        end
+        retired+=length(expired)
+    end
+    examined>0 && count_work!("trial_memos_examined",examined)
+    retired>0 && count_work!("trial_memos_retired",retired)
+    return (;examined,retired)
+end
+
+# A direct intervention owns a label even when the same instance was
+# previously evaluated. It must never enter the set of derived entries.
+function record_trial_assessment!(trial,rule,answer::JointTrialAssessment)
+    delete!(trial.cache_inputs,rule)
+    delete!(trial.role_trials,rule)
+    trial.assessments[rule]=answer
+end
+
 function refresh_trial_inputs!(trial,rule,components)
     # Explicit joint-only labels are observations, independent of a generated
     # assessment. Never turn a frozen intervention into a port label.
@@ -1588,8 +1621,9 @@ function repair_open_effect_condition!(store,knowledge,duty,event,limits;advance
         return (;parent=duty.parent,rule=duty.rule.id,event,queries=duty.queries,status="awaiting_joint_binding",gains,
             missing,original_domain=duty.domain,branches=NamedTuple[],next_query=request("awaiting_joint_binding",missing))
     end
-    knowledge.trials[source].assessments[duty.rule]=JointTrialAssessment(disproven,effect_role.(duty.fragments),
-        any(isnothing,duty.fragments) ? nothing : measured_scope(duty.fragments))
+    record_trial_assessment!(knowledge.trials[source],duty.rule,
+        JointTrialAssessment(disproven,effect_role.(duty.fragments),
+            any(isnothing,duty.fragments) ? nothing : measured_scope(duty.fragments)))
     branches=NamedTuple[]
     certificate=(;store,branches,support_count=Ref(0),event,queries=getproperty.(duty.queries,:query_ref),frozen_guard)
     while true

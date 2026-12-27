@@ -2,6 +2,46 @@ module V22CheckpointEdges
 using Test, TddESCat
 const T=TddESCat
 
+@testset "只释放已离开检查点的派生试验缓存" begin
+    function make_trial(event="y")
+        before=zeros(UInt8,6,10)
+        before[2:3,2:3].=3
+        after=zeros(UInt8,6,10)
+        after[2:3,4:5].=3
+        T.PublicTrial(T.MotionExample(event,"before",1,before,after,[1]),Dict("id"=>1))
+    end
+    t=make_trial()
+    role=T.point_component(T.public_components(t.sample.before),(1,1))
+    effect=T.EffectModel(:translation,T.shape_template(role),nothing,[2,0],T.MotionShape(),false)
+    rule=T.JointMechanism("same",1,[effect],String[],"y",[T.anchor(role)],[(0,0)],UInt8[0],nothing,nothing)
+    expired,ongoing,suspended,explicit,empty=ntuple(_->deepcopy(rule),5)
+    @test expired!==ongoing && expired.id==ongoing.id
+    for r in (expired,ongoing,suspended,explicit)
+        @test T.evaluate_joint_trial(r,t).verdict==T.proven
+        t.role_trials[r]=NamedTuple[(;source="y")]
+    end
+    t.cache_inputs[empty]="numeric"
+    t.assessments[empty]=nothing
+    label=T.JointTrialAssessment(T.disproven,NamedTuple[],nothing)
+    T.record_trial_assessment!(t,explicit,label)
+    @test T.evaluate_joint_trial(explicit,t)===label && !haskey(t.cache_inputs,explicit)
+    epoch=T.CognitiveEpoch()
+    owners=(;trials=[t],active=ongoing,archive=[suspended])
+    T.pack_cognition(merge(owners,(;prior=expired,));epoch)
+    packed=T.pack_cognition(owners;epoch)
+    old=T.JSON.json((;epoch.nodes,epoch.types,packed.root))
+    keep=t.assessments[ongoing]
+    @test T.retire_trial_memos!([t],epoch.objects)==(;examined=4,retired=2)
+    @test all(!haskey(table,r) for table in (t.cache_inputs,t.assessments,t.role_trials) for r in (expired,empty))
+    @test t.assessments[ongoing]===keep && t.assessments[explicit]===label
+    @test all(haskey(table,r) for table in (t.cache_inputs,t.assessments,t.role_trials) for r in (ongoing,suspended))
+    @test T.retire_trial_memos!([t],epoch.objects)==(;examined=2,retired=0)
+    again=T.pack_cognition(owners;epoch,full_walk=true)
+    @test T.JSON.json((;epoch.nodes,epoch.types,again.root))==old
+    @test T.evaluate_joint_trial(expired,t).verdict==T.proven
+    @test T.evaluate_joint_trial(explicit,t)===label
+end
+
 function compare!(epoch,owners)
     empty!(epoch.dirty)
     packed=T.pack_cognition(owners;epoch)

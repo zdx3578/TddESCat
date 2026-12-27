@@ -5,7 +5,7 @@ module OnlineDriver
 Base.Experimental.@compiler_options infer=false optimize=0
 
 using ..TddESCat: unsent_revisions, resolve_response_round, preview_operational, freeze_response_commitment, verify_response_prefix
-using ..TddESCat: recover_positions!, position_readout
+using ..TddESCat: recover_positions!, position_readout, retire_trial_memos!
 using ..TddESCat: revisit_projection, prepare_response_prefix!, admit_response_roles, freeze_response_domain
 using ..TddESCat: NativeActionCategory, AdjacentEffects, adjacent_selection, adjacent_commitment, CommonControl, COMMON_ACTION_VERSION
 using ..TddESCat: bind_read_generation, bind_member_journal!, open_member_command!, record_member_decision!
@@ -373,7 +373,14 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
     protocol=cognitive_run_protocol(session_contract,frozen)
     function checkpoint(entry,ticket=nothing;state=current_state(),intervention=nothing,diagnosis_final=false)
         run=cognitive_run_record(protocol,state,current_jobs(),ticket,intervention;diagnosis_final)
-        checkpoint_cognition!(rec.store,entry.event,(;run),build;response_refs=response_artifact_refs(responses),epoch)
+        digest=checkpoint_cognition!(rec.store,entry.event,(;run),build;response_refs=response_artifact_refs(responses),epoch)
+        # Only the successful publication knows the complete active and
+        # suspended owners. Keep pending duties and archived models alive.
+        retire_trial_memos!(state.knowledge.trials,epoch.objects)
+        for trials in values(state.knowledge.trial_archive)
+            retire_trial_memos!(trials,epoch.objects)
+        end
+        return digest
     end
     commit_intervention(entry,state,work) = checkpoint(entry;state,intervention=work)
     startup_measurement=if isnothing(restored) || !isnothing(restored.ticket)
