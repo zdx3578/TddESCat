@@ -133,6 +133,8 @@ function resume_session(config,public_dir)
             error("Cannot resume a different response operator protocol")
         get(session,"common_action_version",nothing)===(session["frozen"] ? 0 : TddESCat.COMMON_ACTION_VERSION) ||
             error("Cannot resume a different common action protocol")
+        get(session,"controller_tasks_version",nothing)===(session["frozen"] ? 0 : 1) ||
+            error("Cannot resume a different controller task protocol")
         get(session,"native_action_category",nothing)==TddESCat.NativeActionCategory.contract(session["frozen"]) ||
             error("Cannot resume a different native action backend")
         get(session,"transport_library",nothing)==TddESCat.V22Transfer.contract(config,session["frozen"]) ||
@@ -283,6 +285,7 @@ function capture_ready(config,public_dir,collect_only,native)
                 "effect_transport_version"=>(frozen ? 0 : TddESCat.EFFECT_TRANSPORT_VERSION),
                 "response_operator_version"=>TddESCat.RESPONSE_OPERATOR_VERSION,
                 "common_action_version"=>(frozen ? 0 : TddESCat.COMMON_ACTION_VERSION),
+                "controller_tasks_version"=>(frozen ? 0 : 1),
                 "window_carry_version"=>(frozen ? 0 : 2),
                 "native_action_category"=>native,
                 "transport_library"=>TddESCat.V22Transfer.contract(config,frozen),

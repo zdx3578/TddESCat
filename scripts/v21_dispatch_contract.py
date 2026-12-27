@@ -12,6 +12,15 @@ UNREAD = (
 ASSUMPTION = "verify_public_parameter_in_isolated_cognitive_scope"
 
 
+def check_isolated_probe(proof, before):
+    pending = proof.get("unfinished") if isinstance(proof, dict) else None
+    require(isinstance(pending, list) and pending and all(isinstance(s, str) and s for s in pending)
+            and sorted(set(pending)) == pending and type(proof.get("version")) is int
+            and proof == dict(version=1, before=before, unfinished=pending, input="public_legal_actions_and_binding",
+                              reason="unfinished_endpoint_fit", unread=list(UNREAD)),
+            "Changed open work, read scope or public prefix")
+
+
 def raw_measurement(session, decision, prediction):
     """A dispatch version binds a protocol, never permission to skip an ordinary model check."""
     raw = ASSUMPTION in prediction.get("assumptions", ())
@@ -25,12 +34,7 @@ def raw_measurement(session, decision, prediction):
         return False
     proof = decision["isolated_probe"]
     before = decision["before_ref"]
-    pending = proof.get("unfinished") if isinstance(proof, dict) else None
-    require(isinstance(pending, list) and pending and all(isinstance(s, str) and s for s in pending)
-            and sorted(set(pending)) == pending and type(proof.get("version")) is int
-            and proof == dict(version=1, before=before, unfinished=pending, input="public_legal_actions_and_binding",
-                              reason="unfinished_endpoint_fit", unread=list(UNREAD)),
-            "Changed open work, read scope or public prefix")
+    check_isolated_probe(proof, before)
     require(prediction.get("assumptions") == [ASSUMPTION] and prediction.get("event_reads") == [before]
             and prediction.get("model_version") == "public-question" and prediction.get("action") == decision["action"]
             and prediction.get("guard_truth") == "unknown" and prediction.get("enumeration_complete") is False

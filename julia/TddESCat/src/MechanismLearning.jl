@@ -536,7 +536,8 @@ function mechanism_version(model::ActiveMechanism,numeric,readings=nothing)
                 [let r=frontier.rows[e];semantic_hash([r.before,r.after,r.state,r.capacity,string(r.phase),r.reads]) end for e in frontier.order]))
         end
     end
-    return "mechanism-" * content_hash(JSON.json(fields))
+    digest=isnothing(readings) ? content_hash(JSON.json(fields)) : revision_digest!(revision_json,readings,fields)
+    return "mechanism-" * digest
 end
 
 predicate_meaning(p::EffectPortPredicate) = (;kind="effect_port",p.port,predicate=predicate_meaning(p.predicate))

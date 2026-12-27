@@ -119,29 +119,129 @@ class Projections:
         return status
 
 
+# Positions in the versioned GAP wire, in input order. These are checked
+# against the archived session and public frame, never a GAP replay.
+TASK_FACTS = ("composing", "visual", "continuation", "program", "policy", "confirmation",
+              "common", "primitive", "operator", "monitor", "slot", "information", "circuit",
+              "goal_batch", "recursive", "family")
+TASK_CURSORS = {"continuation", "program", "policy"}
+
+
+def task_context(public):
+    import tomllib
+
+    folder = public/"learning"
+    session_file = folder/"session.json"
+    if not session_file.is_file():
+        return None
+    session = json.loads(session_file.read_text())
+    version = session.get("controller_tasks_version", 0)
+    require(type(version) is int and version in (0, 1), "unsupported task admission protocol")
+    if not version:
+        return None
+    require(session.get("frozen") is False, "frozen controller issued live tasks")
+    planning = tomllib.loads((public/"agent.toml").read_text()).get("planning", {})
+    engines = folder/"backends.json"
+    wired = json.loads(engines.read_text()) if engines.is_file() else {}
+    versions = dict(common=("common_action", 56), primitive=("primitive_probe", 1),
+                    operator=("response_operator", 50), monitor=("operator_monitor", 1),
+                    slot=("slot_probe", 3), information=("information_route", 1),
+                    goal_batch=("goal_batch", 1), recursive=("recursive_discovery", 1),
+                    family=("family_audit", 1))
+    facts = dict(composing="goal" in planning, visual=planning.get("autonomous", False),
+                 circuit="circuit_query" in wired)
+    for k, (name, expected) in versions.items():
+        v = session.get(name + "_version")
+        require(type(v) is int and v >= 0, "unbound capability " + name)
+        facts[k] = v >= expected if k == "recursive" else v == expected
+    return facts
+
+
+def check_tasks(proof, menu, context, locked=None):
+    require(isinstance(proof, dict) and set(proof) == {"version", "menu", "facts", "blocked"}
+            and type(proof["version"]) is int and proof["version"] == 1 and context is not None,
+            "missing or unversioned task declaration")
+    require(menu and proof["menu"] == menu and len(set(menu)) == len(menu) and
+            all(type(x) is int and 1 <= x <= 7 for x in [*menu, *proof["menu"]]), "different task menu")
+    facts, codes = proof["facts"], proof["blocked"]
+    require(isinstance(facts, dict) and facts.keys() == set(TASK_FACTS)
+            and all(type(v) is bool for v in facts.values()) and
+            all(facts[k] == v for k, v in context.items()), "controller fact differs from session")
+    f = [None, *(facts[k] for k in TASK_FACTS), 6 in menu, any(a <= 5 for a in menu)]
+
+    def first(*guards):
+        return next((i for i in guards if f[abs(i)] != (i > 0)), 0)
+
+    busy = first(-1, -3, -4, -5)
+    click = first(2, -1, 17)
+    pulse = click or first(9)
+    expected = dict(unlocked=busy, objects=click, primitive=first(2, -1, -17, 18, 8, 9, 10),
+                    common=first(7), slots=click or first(11), pulse=pulse, monitor=pulse or first(10),
+                    positions=busy or first(-6, 7, 17), information=first(12), circuit=first(13),
+                    producer=first(14), discovery=first(15), families=first(15, 16))
+    require(codes == expected and all(type(v) is int for v in codes.values()), "unjustified task admission")
+    require(locked is None or locked is bool(busy), "task lock differs from member prefix")
+    return expected
+
+
+def check_review(initial, review, menu, context):
+    if initial is None or initial["blocked"]["common"]:
+        require(review is None, "unexpected second common control")
+        return None
+    require(isinstance(review, dict) and set(review) == {"locked", "changed"}
+            and type(review["locked"]) is bool, "missing common task consumption")
+    current = review["changed"]
+    if current is None:
+        require(review["locked"] is bool(initial["blocked"]["unlocked"]), "changed lock with no new cursor")
+    else:
+        check_tasks(current, menu, context, review["locked"])
+        changed = {k for k in TASK_FACTS if initial["facts"][k] != current["facts"][k]}
+        require(changed and changed <= TASK_CURSORS, "common review changed unrelated facts")
+    return review
+
+
 class ProjectionLedger:
     def __init__(self, public, required):
         self.checker = Projections()
         self.input = {}
         self.rows = {}
         self.generation = None
-        self.required = required
+        self.tasks = task_context(public)
+        self.required = required or self.tasks is not None
         with (public/"learning/execution.jsonl").open() as f:
             for r in map(json.loads, f):
                 if r["stage"] == "spatial":
                     self.rows.setdefault(r["command"], []).append(r)
                     self.required |= "member_projection" in r
 
-    def check(self, event, prior, report, reply, continuous):
+    def check(self, event, prior, report, reply, continuous, *, review=None, isolated=None):
         if not self.required:
             return dict(status="unmeasured")
         key = event["event_id"]
         if continuous:
             self.input[key] = dict(event=key, prior=prior["frame"][-1], after=reply["frame"][-1], frames=reply["frame"])
+        stages = self.rows.get(event["command_ref"], ())
+        if (self.tasks is not None and isolated is None) or review is not None:
+            require(stages, "task dispatch without a public prefix")
+        menus = prior.get("available_actions")
+        for r in stages:
+            raw = r.get("member_projection") or {}
+            if self.tasks is not None or "tasks" in raw:
+                require(r["before"] == event["before_ref"] and type(raw.get("locked")) is bool,
+                        "task dispatched on the wrong prefix")
+                check_tasks(raw.get("tasks"), menus, self.tasks, raw["locked"])
+        if isolated is not None:
+            from scripts.v21_dispatch_contract import check_isolated_probe
+            check_isolated_probe(isolated, event["before_ref"])
+            require(not report and review is None, "isolated probe consumed the ordinary controller")
+            # Abandoned spatial attempts were checked above. None supplied the isolated decision.
+            return dict(status="isolated", abandoned=len(stages))
+        initial = (stages[-1].get("member_projection") or {}).get("tasks") if stages else None
+        final = check_review(initial, review, menus, self.tasks)
         if not report:
-            return dict(status="isolated")
+            return dict(status="isolated", tasks=initial, review=final) if initial else dict(status="isolated")
+        require(stages, "missing projection")
         trials = []
-        stages = self.rows[event["command_ref"]]
         for r in stages:
             require(r["before"] == event["before_ref"], "projection observed after the fact")
             if r["generation"] != self.generation:
@@ -163,4 +263,8 @@ class ProjectionLedger:
                 stage["translation_review"] = 1
             status = self.checker.verify(stage, records, prior["frame"][-1], sample)
             trials.append(dict(status=status, evidence=sample, generation=self.generation, sequence=r["sequence"]))
+            if self.tasks is not None:
+                trials[-1]["tasks"] = raw["tasks"]
+        if final is not None:
+            trials[-1]["review"] = final
         return dict(**trials[-1], previous_trials=trials[:-1])

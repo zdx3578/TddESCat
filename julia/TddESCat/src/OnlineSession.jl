@@ -492,6 +492,8 @@ function mechanism_revisions!(syntax,pairs_to_check,checks,event_id,new_scene)
     end
     count_work!("revision_numeric_columns",readings.columns)
     count_work!("revision_numeric_sorts",length(readings.groups))
+    count_work!("revision_numeric_history_images",length(readings.histories))
+    count_work!("revision_numeric_ordered_terms",length(readings.rank))
     count_work!("revision_version_columns",length(readings.version_text))
     count_work!("revision_semantic_columns",length(readings.semantic_text))
     count_work!("revision_numeric_claims",readings.claims)

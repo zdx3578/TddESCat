@@ -801,12 +801,34 @@ function refit_numeric_frontier(source)
     return f
 end
 
-function valid_numeric_claim(f,c)
-    return length(c.answers)==length(f.order) &&
-        (!get(c,:cover_only,false) || !isnothing(get(c,:numeric_cover,nothing))) &&
-        any(==(:positive),values(c.answers)) && !any(==(:counterexample),values(c.answers))
+# NumericHistory shares only its read-only image. A writer first
+# detaches it. Qualification and obligations remain local to the claim.
+function supported_numeric_history(answers)
+    positive=false
+    for status in values(answers)
+        status===:counterexample && return false
+        positive |= status===:positive
+    end
+    positive
 end
-numeric_claims(f) = ((key,c) for (key,c) in f.claims if valid_numeric_claim(f,c))
+function valid_numeric_claim(f,c,images=nothing)
+    answers=c.answers
+    length(answers)==length(f.order) &&
+        (!get(c,:cover_only,false) || !isnothing(get(c,:numeric_cover,nothing))) || return false
+    if answers isa NumericHistory
+        entries=answers.entries
+        if answers.shared && !isnothing(images)
+            return get!(images,entries) do
+                supported_numeric_history(entries)
+            end
+        end
+        return supported_numeric_history(entries)
+    end
+    supported_numeric_history(answers)
+end
+numeric_claims(f,images=nothing) = ((key,c) for (key,c) in f.claims if valid_numeric_claim(f,c,images))
+
+numeric_order_key(x)=(length(x.code),x.code,x.ports,x.guard)
 
 # A fit holds its refined frontier fixed while rating historical trials.
 # Consensus depends on which programs have at least one true guard. An
@@ -865,7 +887,7 @@ end
 
 function numeric_meaning(f)
     return sort!([(code=string(term.code),ports=term.ports,guard) for ((term,guard),_) in numeric_claims(f)];
-        by=x->(length(x.code),x.code,x.ports,x.guard))
+        by=numeric_order_key)
 end
 
 function numeric_expression_text(expr,spellings)

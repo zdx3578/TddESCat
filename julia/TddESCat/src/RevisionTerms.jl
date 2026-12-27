@@ -37,16 +37,31 @@ end
 mutable struct RevisionReadings
     indices::Dict{Tuple,Int}
     expressions::Vector{ScalarEffectExpression}
+    order::Vector{Int}
+    rank::Vector{Int}
+    histories::IdDict{Dict{String,Symbol},Bool}
     groups::Dict{Vector{Int},Vector{ScalarEffectExpression}}
     projections::IdDict{Vector{ScalarEffectExpression},Vector{Int}}
     # These buffers belong to freshly sorted, read-only groups in this
     # receipt only. Row evidence and condition order remain model-local.
     version_text::IdDict{Vector{ScalarEffectExpression},JSON.JSONText}
     semantic_text::IdDict{Vector{ScalarEffectExpression},String}
+    scratch::Vector{UInt8}
     columns::Int
     claims::Int
 end
-RevisionReadings()=RevisionReadings(Dict(),ScalarEffectExpression[],Dict(),IdDict(),IdDict(),IdDict(),0,0)
+RevisionReadings()=RevisionReadings(Dict(),ScalarEffectExpression[],Int[],Int[],IdDict(),Dict(),IdDict(),IdDict(),IdDict(),UInt8[],0,0)
+
+# A single private workspace for the two encodings. Every preimage is
+# written from offset zero. Only the digest escapes, never a slice of the
+# reusable storage. Use the same JSON and canonical writers as uncached ids.
+function revision_digest!(writer,work,value)
+    io=IOBuffer(work.scratch;read=false,write=true,truncate=true)
+    writer(io,value)
+    work.scratch=take!(io)
+    content_hash(work.scratch)
+end
+revision_json(io,value)=JSON.json(io,value;bufsize=16384)
 
 # A version uses field order. A meaning uses the canonical key order.
 # Neither representation is accepted from the caller as raw text.
@@ -57,9 +72,36 @@ function revision_version_column!(work,terms)
     end
 end
 
+# Assign local ranks to the language once, independently of the order
+# in which a model happened to enumerate its claims. Extending the order
+# never changes the relative order or slot number of earlier expressions.
+function rank_revision_terms!(work)
+    n=length(work.expressions)
+    old=work.order
+    length(old)==n && return work.rank
+    key(i)=numeric_order_key(work.expressions[i])
+    additions=collect(length(old)+1:n)
+    sort!(additions;by=key)
+    ordered=Vector{Int}(undef,n)
+    start=1
+    for (offset,id) in pairs(additions)
+        stop=searchsortedfirst(old,id,start,length(old),Base.Order.By(key))
+        copyto!(ordered,start+offset-1,old,start,stop-start)
+        ordered[stop+offset-1]=id
+        start=stop
+    end
+    copyto!(ordered,start+length(additions),old,start,length(old)-start+1)
+    work.order=ordered
+    resize!(work.rank,n)
+    for (i,id) in pairs(ordered)
+        work.rank[id]=i
+    end
+    work.rank
+end
+
 function revision_reading!(work,frontier)
     ids=Int[]
-    for (key,_) in numeric_claims(frontier)
+    for (key,_) in numeric_claims(frontier,work.histories)
         slot=get(work.indices,key,0)
         if slot==0
             term,guard=key
@@ -75,7 +117,10 @@ function revision_reading!(work,frontier)
     work.claims+=length(ids)
     sort!(ids)
     return get!(work.groups,ids) do
-        sort!(work.expressions[ids];by=x->(length(x.code),x.code,x.ports,x.guard))
+        rank=rank_revision_terms!(work)
+        # The group key stays in slot order. Only its private image is
+        # permuted for publication.
+        work.expressions[sort(ids;by=i->rank[i])]
     end
 end
 
@@ -135,7 +180,8 @@ function revision_evidence!(syntax,meaning,conditions=nothing,work=nothing)
             RevisionConditionBytes(text)
         end
     end
-    return (;meaning=projected,digest=semantic_hash(normalized))
+    digest=isnothing(work) ? semantic_hash(normalized) : revision_digest!(canonical_write,work,normalized)
+    return (;meaning=projected,digest)
 end
 
 function pack_revision_terms(check,syntax=nothing)

@@ -232,6 +232,10 @@ ACRequest := function(stream,op,n,state,initial)
     elif op="public_domain" then
         parameters:=ACRead(stream,initial);
         a:=ACRead(stream,n);
+        if parameters[1]=-5 then
+            if parameters{[2..7]}<>[16,0,0,0,0,0] then Error("invalid public task header"); fi;
+            return ACPublicTasks(a,ACRead(stream,16));
+        fi;
         if parameters[1]=-4 then
             if parameters[4]=1 then
                 if n<>1 or not a[1] in [1..7] or parameters[2]<1 or parameters[3]<>0

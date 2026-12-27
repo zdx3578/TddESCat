@@ -681,6 +681,34 @@ ACWindowOrder := function(rows)
     return Concatenation(order,moves);
 end;
 
+# Each signed requirement names the input fact to add or retire. Keep the
+# first obstruction in declared dependency order, including a negative
+# requirement when a conflicting cursor is still live.
+ACUnsatisfied := function(facts,guard)
+    local key;
+    for key in guard do
+        if facts[AbsInt(key)]<>ACDecisionBit(key>0) then return key; fi;
+    od;
+    return 0;
+end;
+
+# The caller sends the entire menu, raw cursor presence and installed
+# capabilities. GAP decides when to open each task. A confirmation can
+# protect a click without suppressing discovery of competing objects.
+ACPublicTasks := function(menu,facts)
+    local input,open,click,pulse,requirements;
+    if IsEmpty(menu) or Length(Set(menu))<>Length(menu) or not IsSubset([1..7],menu)
+       or Length(facts)<>16 or not IsSubset([0,1],facts) then Error("invalid public task prefix"); fi;
+    input:=Concatenation(facts,[ACDecisionBit(6 in menu),ACDecisionBit(ForAny(menu,a->a<=5))]);
+    open:=[-1,-3,-4,-5];
+    click:=[2,-1,17];
+    pulse:=Concatenation(click,[9]);
+    requirements:=[open,click,[2,-1,-17,18,8,9,10],[7],Concatenation(click,[11]),
+        pulse,Concatenation(pulse,[10]),Concatenation(open,[-6,7,17]),
+        [12],[13],[14],[15],[15,16]];
+    return List(requirements,r->ACUnsatisfied(input,r));
+end;
+
 # Only an outstanding request with a currently matching binding can
 # select a computation. The first blocked port is its future wake condition.
 # No authority, success or elapsed benefit is granted by this decision.
@@ -690,8 +718,8 @@ ACWindowDemand := function(rows)
     for i in [1..Length(rows)] do
         p:=rows[i];
         if not Length(p) in [2,4,6] or ForAny(p,x->not x in [0,1]) then Error("invalid demand"); fi;
-        missing:=Position(p,0);
-        if missing<>fail then
+        missing:=ACUnsatisfied(p,[1..Length(p)]);
+        if missing<>0 then
             Add(blocked,missing);
         elif selected=0 then
             selected:=i; Add(blocked,0);
