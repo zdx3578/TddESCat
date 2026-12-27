@@ -1,0 +1,35 @@
+{
+  "runs": [
+    [
+      "checked",
+      32768
+    ],
+    [
+      "checked",
+      49152
+    ],
+    [
+      "checked",
+      65536
+    ],
+    [
+      "individual",
+      32768
+    ],
+    [
+      "dense82",
+      65536
+    ]
+  ],
+  "domains": [
+    "shakespeare",
+    "book",
+    "source",
+    "zh"
+  ],
+  "seeds": [
+    202,
+    919,
+    1709
+  ]
+}

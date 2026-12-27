@@ -1,0 +1,10 @@
+{
+  "targets": 65536,
+  "domains": ["book", "source", "zh"],
+  "seeds": [202, 919, 1709],
+  "vocabulary": 256,
+  "methods": ["individual", "checked", "dense", "dense82"],
+  "matched_dense_initial_units": 50,
+  "induction": "induction_settings.json",
+  "manifest": "corpus_sources.json"
+}
