@@ -13421,7 +13421,7 @@ def check_click_withdrawal(execution, session):
 
 
 def audit_game(public, game, *, window_snapshot=None, measure_costs=False, replay_groups=None, window_summary=False,
-               control_links=None, program_links=None, archive_windows=False):
+               control_links=None, program_links=None, archive_windows=False, generation_links=None):
     from tests.bench.v14_computation_process import (
         circuit_question_verifier, frontier_information_observation, history_question_verifier, response_context,
     )
@@ -13466,7 +13466,7 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
     from scripts.v21_response_operator import OperatorAudit
     from scripts.v21_effect_tasks import EffectAudit
     from scripts.v21_effect_invention import InventionAudit
-    effect_invention = InventionAudit()
+    effect_invention = InventionAudit(compare_reads=generation_links is not None)
     from scripts.v21_process_audit import ProcessAudit
     process_audit = ProcessAudit()
     from scripts.v22_operational import OperationalAudit
@@ -15156,6 +15156,8 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
             source_groups=control_group_outcomes(row["outcomes"]),
             source_outside_readable=counts["supported"]+counts["refuted"],source_outside_support=counts["supported"],
             unread_attempts=counts["unread"],distinct_groups=len(row["groups"]),distinct_backgrounds=len(row["backgrounds"]))
+    if generation_links is not None and effect_invention.reader is not None:
+        generation_links.update(effect_invention.reader.comparisons())
     if applications is not None:
         program_links.update(applications.report())
     if control_links is not None and inventory is not None and closure_session.get("scoped_use_version", 0) >= 2:
@@ -15455,9 +15457,9 @@ def checked_capture(directory, *, reaudit_template=None):
     old = result
     original_hash = sha256_file(diagnostic_report_path(root)) if reaudit_template is not None else None
     origins = {}
-    control_links, program_links = {}, {}
+    control_links, program_links, generation_links = {}, {}, {}
     audited = audit_game(public, identity["game"], measure_costs=True, replay_groups=origins,
-                         control_links=control_links, program_links=program_links)
+                         control_links=control_links, program_links=program_links, generation_links=generation_links)
     if reaudit_template is not None:
         result = repeat_failed_audit(root, identity, old, public, audited, reaudit_template)
     capture = summarize_capture(root, identity, result, public, audited)
@@ -15480,6 +15482,8 @@ def checked_capture(directory, *, reaudit_template=None):
         capture["summary"]["control_lineage"] = control_links
     if program_links:
         capture["summary"]["program_applications"] = program_links
+    if generation_links:
+        capture["summary"]["read_generation_comparisons"] = generation_links
     capture["confirmed_origins"] = origins
     return capture
 

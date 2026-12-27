@@ -2,7 +2,7 @@
 from collections import Counter
 
 from scripts.v21_effect_invention import PORTS, canonical, digest, require
-from scripts.v21_generator_edits import reconstruct, unpack, verify_admission, verify_derivation
+from scripts.v21_generator_edits import compare, reconstruct, unpack, verify_admission, verify_derivation
 
 
 def unedited():
@@ -34,20 +34,105 @@ def source_scope(rows, groups):
     return dict(data, root=digest(data))
 
 
-def read_cases(program, scope, order, routes, *, ports=PORTS):
+METRICS = ("states", "calls", "created", "removed", "probes", "refused", "reads")
+
+
+def compare_read_route(parent, route, traces, *, parent_budget=100000):
+    """Withdraw the last approved edit and replay the same sequence of cuts.
+
+    The evidence for a later cut is relevant only when the previous round
+    selected the same ports. Parent and child each spend their own budget.
+    A truncated comparison never earns credit for the unvisited suffix.
+    """
+    rules = unpack(parent)
+    require(len(traces) == len(route["conflict"]) + 1, "Missing generation round")
+    before, after = Counter(), Counter()
+    cuts, rounds = [], []
+    work, issued, complete = 0, 0, True
+    for (q, limit, actual), witness in zip(traces, [*route["conflict"], None], strict=True):
+        require(q["rows"] == cuts and actual["status"] == "solved"
+                and actual["selected"] == (witness or route)["selected"] and limit == 100000 - issued,
+                "Unbound read generation round")
+        after.update({k: actual[k] for k in METRICS})
+        overhead = 0 if witness is None else 6 + len(witness["cut"])
+        issued += actual["states"] + overhead
+        if complete:
+            left = parent_budget - work
+            old = reconstruct(q, rules, left) if left > 0 else None
+            row = dict(question=digest(q), parent_limit=max(0, left), child_limit=limit,
+                       status=old["status"] if old else "exhausted", child=digest(actual))
+            if old:
+                row.update(parent=digest(old), difference=compare(old, actual))
+                before.update({k: old[k] for k in METRICS})
+                work += old["states"] + overhead
+            rounds.append(row)
+            complete = bool(old and old["status"] == "solved")
+        if witness is not None:
+            cuts.append(witness["cut"])
+    require(issued == route["work"], "Changed read generation charge")
+    for bill in (before, after):
+        bill["extensions"] = bill["created"] - bill["removed"]
+    savings = None
+    status = "incomplete"
+    if complete:
+        savings = {k: before[k] - after[k] for k in ("states", "extensions")}
+        status = ("regressed" if min(savings.values()) < 0 else
+                  "reduced" if min(savings.values()) > 0 else "partial" if max(savings.values()) > 0 else "equal")
+    return dict(route=digest(route), status=status, rounds=rounds, parent=dict(before), child=dict(after),
+                parent_work=work if complete else None, child_work=issued, savings=savings)
+
+
+def compare_read_use(grants, grant, packet, routes, traces):
+    # A grandchild is charged against its immediate parent. Removing an
+    # entire lineage at once would also count the parent's own savings.
+    prior = grant["prior"]
+    by_id = {g["definition"]: g for g in grants}
+    require(len(by_id) == len(grants) and by_id.get(grant["definition"]) == grant,
+            "Missing or repeated read grant")
+    parent = unedited() if prior is None else by_id[prior]["program"]
+    require(parent["definition"] == grant["parent"] and packet["proof"] == grant["definition"]
+            and packet["program"] == grant["program"]["definition"] and grant["through"] < packet["order"]
+            and packet["scope"]["root"] not in grant["roots"], "Detached generation parent")
+    pairs = [dict(position=i, **compare_read_route(parent, route, trace))
+             for i, (route, trace) in enumerate(zip(routes, traces, strict=True), 1)]
+    require(len(pairs) == packet["questions"] and
+            all(sum(row["child"][k] for row in pairs) == packet["counters"][k] for k in METRICS),
+            "Incomplete read generation attribution")
+    return dict(event=packet["scope"]["events"][-1], root=packet["scope"]["root"], order=packet["order"],
+                grant=grant["definition"], before=parent["definition"], after=packet["program"], pairs=pairs)
+
+
+def read_comparison_report(grants, applications):
+    published = []
+    for grant in grants:
+        published.append({k: grant[k] for k in ("definition", "prior", "parent", "proposal", "roots", "through",
+                                                "training", "sources", "epoch")} | dict(child=grant["program"]["definition"]))
+    pairs = [p for t in applications for p in t["pairs"]]
+    matched = [p for p in pairs if p["savings"] is not None]
+    totals = {side: {k: sum(p[side][k] for p in matched) for k in (*METRICS, "extensions")}
+              for side in ("parent", "child")}
+    return dict(publications=published, applications=applications, charged=len(pairs), compared=len(matched),
+                outcomes=dict(Counter(p["status"] for p in pairs)), matched_costs=totals)
+
+
+def read_cases(program, scope, order, routes, *, ports=PORTS, traces=None):
     counts = Counter()
     examples = []
     seen = set()
     rules = unpack(program)
     base = question(ports)
     for route in routes:
+        if traces is not None:
+            traces.append([])
         cuts = []
         used = 0
         for w in [*route["conflict"], None]:
             limit = 100000 - used
             q = dict(base, rows=list(cuts))
             result = reconstruct(q, rules, limit)
-            for field in ("states", "calls", "created", "removed", "probes", "refused", "reads"):
+            if traces is not None:
+                traces[-1].append((q, limit, result))
+            for field in METRICS:
                 counts[field] += result[field]
             used += result["states"]
             require(result["status"] == "solved" and result["selected"] == (w or route)["selected"],
@@ -67,7 +152,8 @@ def read_cases(program, scope, order, routes, *, ports=PORTS):
 
 
 class ReadGenerationAudit:
-    def __init__(self):
+    def __init__(self, *, compare_uses=False):
+        self.applications = [] if compare_uses else None
         self.order = 0
         self.events = set()
         self.sources = {}
@@ -148,7 +234,8 @@ class ReadGenerationAudit:
         self.order += 1
         grant, status, shared, withdrawn = self.choice(scope, invalid)
         program = grant["program"] if grant else unedited()
-        counts, examples = read_cases(program, scope, self.order, routes, ports=ports)
+        traces = [] if self.applications is not None and grant and routes else None
+        counts, examples = read_cases(program, scope, self.order, routes, ports=ports, traces=traces)
         if status != "available":
             examples = []
             decision = dict(status=status)
@@ -161,6 +248,8 @@ class ReadGenerationAudit:
                         shared=shared, withdrawn=withdrawn, questions=len(routes), counters=counts,
                         sources=[e["id"] for e in examples], decision=decision)
         require(canonical(expected) == canonical(packet), "Changed generation authority, identity, costs or use")
+        if traces is not None:
+            self.applications.append(compare_read_use(self.grants, grant, expected, routes, traces))
         self.stats.update(counts)
         self.stats.update(transactions=1, questions=len(routes), roots=int(bool(examples)), examples=len(examples),
                           uses=len(routes) if grant else 0)
@@ -170,6 +259,12 @@ class ReadGenerationAudit:
             self.first.setdefault("used", event)
             if counts["removed"]:
                 self.first.setdefault("changed", event)
+
+    def comparisons(self):
+        require(self.applications is not None, "Missing generation comparisons")
+        result = read_comparison_report(self.grants, self.applications)
+        require(result["charged"] == self.stats["uses"], "Unmatched generator use")
+        return result
 
     def report(self):
         return dict(counts=dict(self.stats), first=dict(self.first), grants=[g["definition"] for g in self.grants])
