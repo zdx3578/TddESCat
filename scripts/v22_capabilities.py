@@ -45,6 +45,45 @@ def read_index(data):
     return answers
 
 
+REVIEW = "a88ca287f99686eeb706b6d2e4f76f5f82bcbdb6"
+WORKPLAN = "4a1b97426f1ffaca892d6f79b23e92398aa08c7572f48dae3aa66be2ceedcf24"
+
+
+def bind_workplan(items, raw):
+    """Attach the pinned audit obligations. Static routes confer no runtime evidence."""
+    require(sha256(raw).hexdigest() == WORKPLAN, "changed runtime audit contract")
+    plan = json.loads(raw)
+    tasks = plan.pop("tasks")
+    groups = plan["milestones"]
+    require(plan["source"] == REVIEW and plan["foundations"][0] == PLAN
+            and list(tasks) == [row["id"] for row in items] and len(items) == 78
+            and list(groups) == ["1", "2"], "wrong task inventory")
+    assigned = set()
+    for phase, size in ((1, 44), (2, 34)):
+        slots = groups[str(phase)]
+        require(len(slots) == 4 and sum(len(s["tasks"]) for s in slots) == size, "wrong milestone size")
+        for slot in slots:
+            for number in slot["tasks"]:
+                row = items[number-1]
+                entry = tasks[f"{number:02d}"]
+                require(number not in assigned and entry["stage"] == phase and entry["group"] == slot["name"]
+                        and entry["owner"] == row["owner"] and entry["name"] == row["name"] and entry["check"],
+                        "duplicated or reassigned obligation")
+                assigned.add(number)
+                row["work"] = dict(milestone=phase, group=entry["group"], route_at_review=entry["route"],
+                                   acceptance=entry["check"], categories=[])
+    require(assigned == set(range(1, 79)), "unassigned capability")
+    require([c["id"] for c in plan["categories"]] == [f"{i:02d}" for i in range(1, 21)], "missing category")
+    for category in plan["categories"]:
+        targets = category["tasks"]
+        require(targets and len(set(targets)) == len(targets) and set(targets) <= assigned
+                and category["check"], "unbound category")
+        for number in targets:
+            items[number-1]["work"]["categories"].append(category["id"])
+    plan["contract"] = WORKPLAN
+    return plan
+
+
 def snapshot(build, paths):
     """Read precisely these blobs, including builds outside this checkout."""
     entries = git("ls-tree", "-r", "-z", build, "--", *sorted(set(paths)))
@@ -635,7 +674,7 @@ def fork_batch(root, status, record, destination):
         paths.append(close_game(*args))
 
     actual = review(root, status, source, launch, rows, manifest["config"]["stages"], on_game=collect)
-    totals = coverage(paths)
+    totals = coverage(paths, budget=manifest["config"]["stages"]["public50"])
     require(totals["counts"]["actions"] == short["summary"]["selected"]
             and totals["counts"]["connected"] == actual["connected"]
             and totals["counts"]["reissued"] == actual["reissued"], "object path count mismatch")
@@ -930,7 +969,7 @@ def public_batch(root, kind, status, record, destination):
     """Inspect every original action again, with the active verifier suite."""
     import sys
     sys.path[:0] = [str(ROOT), str(ROOT/"scripts"), str(ROOT/"python/src")]
-    from scripts.v22_receipts import inspect
+    from scripts.v22_receipts import batch_horizon, inspect
     from scripts import v22_reflection
 
     _, raw = evidence_file(root, "manifest.json")
@@ -1036,13 +1075,21 @@ def public_batch(root, kind, status, record, destination):
         require(v22_reflection.aggregate(reviewed) == summary["reflection"] == report["summary"]
                 and not report["missing"] and report["games"] == dict(zip(games, reviewed, strict=True)),
                 "Changed reflection coverage")
+        lengths = batch_horizon(games, budget, payments)
         charged = sum(r["charged"] for r in payments.values())
         require(charged == batch["charged_actions"] == summary["actual"] and total == batch["actions"]
                 and sum(r["win"] for r in payments.values()) == batch["wins"] == summary["wins"]
-                and (charged == 25*budget) is summary["full_horizon"], "changed batch charges")
+                and charged == lengths["charged"] and total == lengths["selected"], "changed batch charges")
+        versioned = b"lengths = batch_horizon(" in git("show", launch["commit"]+":scripts/v22_acceptance.py")
+        if versioned:
+            require(summary.get("lengths") == lengths and summary["full_horizon"] is lengths["full_horizon"],
+                    "changed per-game horizons")
+        else:
+            require("lengths" not in summary and (charged == 25*budget) is summary["full_horizon"],
+                    "changed original charge summary")
         counters = report["summary"]["counts"]
         issues = []
-        if any(r["selected"] != budget for r in payments.values()):
+        if not lengths["full_horizon"]:
             issues.append("short_horizon")
         if (any(r["unconfirmed"] or r["windows"] != (r["selected"]+4)//5 for r in payments.values())
                 or report["summary"]["statuses"].get("violated") or counters["missing_windows"]
@@ -1052,7 +1099,7 @@ def public_batch(root, kind, status, record, destination):
             issues.append("incomplete_review")
         return dict(issues=issues, payments=payments, by_action=action_coverage(ledgers, usages, histories),
                     windows=counters["windows"], selected=total, charged=charged,
-                    early_wins=[g for g, r in payments.items() if r["win"] and r["selected"] < budget])
+                    lengths=lengths, early_wins=lengths["early_wins"])
     return dict(issues=["missing_reflection"])
 
 
@@ -1138,7 +1185,8 @@ def verify(build, roots, document, destination):
     for row in items:
         row.update(evidence=[], observed=dict.fromkeys(FACETS, 0), bridges=[])
     source_bridges(items, commit)
-    report = dict(schema=22, plan=PLAN, contract=PIN, baseline=START, build=commit, items=items,
+    workplan = bind_workplan(items, (ROOT/"config/v22_workplan.json").read_bytes())
+    report = dict(schema=22, plan=PLAN, contract=PIN, baseline=START, build=commit, items=items, workplan=workplan,
                   stages=[], evidence=[], object_paths=[])
     seen = set()
     for path in roots:
@@ -1263,6 +1311,21 @@ def render(report):
         bridges = "、".join(p["name"] for p in r["bridges"]) or "待核"
         name = r["id"]+" "+r["name"].split("（")[-1].rstrip("）")
         out.append("| "+" | ".join([name, r["owner"], bridges, *counts, str(len(r.get("unsealed", ()))), str(len(r["previous"]))])+" |")
+    plan = report["workplan"]
+    out += ["", "## 两个里程碑的交接与验收", "",
+            f"补充计划 `{plan['source']}`，源码审查基线 `{plan['reviewed_build']}`。",
+            "下表的任务归属和范畴关联来自固定计划。每组及各能力的进一步验收条件保存在逐项明细中。"
+            "实际生产、反馈与再用须按同一构建逐笔核对。", "",
+            "| 里程碑 | 工作组 | 能力数 | 原编号 | 后继要求 |", "|---|---|---|---|---|"]
+    for phase, slots in plan["milestones"].items():
+        for slot in slots:
+            nums = "、".join(f"{i:02d}" for i in slot["tasks"])
+            out.append(f"| {phase} | {slot['name']} | {len(slot['tasks'])} | {nums} | {slot['handoff']} |")
+    out += ["", "### 二十组范畴能力", "",
+            "| 组别 | 审查时程度 | 关联能力 | 独立验收 |", "|---|---|---|---|"]
+    for category in plan["categories"]:
+        nums = "、".join(f"{i:02d}" for i in category["tasks"])
+        out.append(f"| {category['id']} {category['name']} | {category['level']} | {nums} | {category['check']} |")
     if "integration" in report:
         local = report["integration"]
         out += ["", "## 启动时未封存构建的专项日志", "",
