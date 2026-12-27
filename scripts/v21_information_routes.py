@@ -131,7 +131,7 @@ class InformationAudit:
         self.sources = None
 
     def scores(self, decision, event, arb, route):
-        from tests.bench.v14_computation_process import close, design_information, digest as version_digest, question_sources
+        from tests.bench.v14_computation_process import close, design_scores, digest as version_digest, question_sources
 
         direct = [p for p in arb["candidates"] if p["source"] == "circuit" and p["reason"] == "test_circuit_structure"]
         designs = decision.get("information_designs", [])
@@ -158,9 +158,10 @@ class InformationAudit:
                     and all(m["id"] == mid and close(w, m["weight"])
                             for (mid, w), m in zip(weighted, d["covered_members"], strict=True)),
                     "partial or changed model weight")
-            value = design_information(d, blob, self.cache, ledger=ledger)
-            require(close(value, p["information"]), "different posterior score")
             by_command[digest(d["action"])] = d
+        if direct:
+            for value, p in zip(design_scores(designs, blob, self.cache, ledger=ledger), direct, strict=True):
+                require(close(value, p["information"]), "different posterior score")
         order = route["order"] if route else None
         secondary = decision.get("circuit_relation_order")
         require(("circuit_relation_order" in decision) == bool(order and order["scored"]),

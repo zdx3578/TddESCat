@@ -343,7 +343,10 @@ def stage(root):
     files = snapshot(commit, named)
     require(files.keys() == named.keys() and all(not d or sha256(files[p]).hexdigest() == d
             for p, d in named.items()), "verifier differs from recorded build")
-    return dict(stage=status["stage"], build=commit, root=str(root), manifest=manifest_digest, status=status_digest), status
+    fields = ("profile", "suite", "games", "agent")
+    scope = digest([identity[k] for k in fields]) if all(k in identity for k in fields) else None
+    return dict(stage=status["stage"], build=commit, root=str(root), manifest=manifest_digest,
+                status=status_digest, scope=scope), status
 
 
 
@@ -645,6 +648,7 @@ def fork_batch(root, status, record, destination):
         sources[key] = sha256(data).hexdigest()
     closure = dict(source=str(source), destination=str(destination), public_build=evidence["build"],
                    verifier_build=manifest["verifier"]["commit"], schedule=actual["schedule"], files=sources,
+                   parent={key: evidence[key] for key in ("manifest", "status")},
                    **totals)
     (destination/"summary.json").write_text(json.dumps(closure, indent=2)+"\n")
     details = dict(public=evidence, schedule=actual["schedule"], pairs=actual["arms"]//2,
@@ -677,6 +681,7 @@ def transfer_batch(root, status, record):
                    unmatched=checked["unmatched"], forecast_change=checked["forecast_change"])
     record((62, 75, 76), ["independent"], **details)
     transfer_sources(sealed, details, record)
+    return {key: source[key] for key in ("manifest", "status")}
 
 
 def transfer_sources(sealed, details, record):
@@ -742,6 +747,184 @@ def launch_accounting(manifest):
     return b'summary["native_traffic"]' in source.get(files[0], b""), version, modes
 
 
+def command_chain(root, status, build):
+    """Read the command inventory from the measured build without running its code."""
+    summary = status["summary"]
+    if status["stage"] == "regression":
+        data = git("show", build+":scripts/v22_regression.py")
+        body = next(f for f in ast.walk(ast.parse(data))
+                    if isinstance(f, ast.FunctionDef) and f.name == "regression")
+        jl = {"julia-"+row.elts[0].value for node in ast.walk(body) if isinstance(node, ast.Assign)
+              and any(isinstance(t, ast.Name) and t.id == "suites" for t in node.targets) for row in node.value.elts}
+        required = {"transport"}
+        for node in ast.walk(body):
+            if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
+                f, args = node.func, node.args
+            elif isinstance(node, ast.Tuple) and node.elts and isinstance(node.elts[0], ast.Attribute):
+                f, *args = node.elts
+            else:
+                continue
+            if isinstance(f.value, ast.Name) and f.value.id == "self" and args and isinstance(args[0], ast.Constant):
+                if f.attr == "jl":
+                    jl.add("julia-"+args[0].value)
+                elif f.attr in ("run", "bench"):
+                    required.add(args[0].value)
+        require(jl == set(summary["julia"]) and {"gap", "syntax", "unittest", "compute"} <= required,
+                "altered regression suite")
+        required |= jl
+    else:
+        required = {"composition", "historical-dense", "historical-fresh", "historical-restricted",
+                    "member-projection", "v22_domain_prefix", "v22_role_equivalence"}
+        require(json.loads(evidence_file(root, "composition/summary.json")[1])["counts"] == summary["common"]
+                and json.loads(evidence_file(root, "member-projection.json")[1]) == summary["projection"],
+                "changed prefix or composition counts")
+    require({f.name.removesuffix(".command.json") for f in root.glob("*.command.json")} == required,
+            "missing or unexpected stage command")
+    seals = {}
+    for name in sorted(required):
+        seals[name], data = evidence_file(root, name+".command.json")
+        row = json.loads(data)
+        require(row["log"] == name+".log" and row["code"] == 0 and row["command"]
+                and status["started_ns"] <= row["start_ns"] < row["end_ns"] <= status["ended_ns"],
+                "failed or out-of-stage command "+name)
+        evidence_file(root, row["log"], row["log_sha256"])
+        if "result" in row:
+            evidence_file(root, row["result"], row["sha256"])
+        if name.startswith("julia-"):
+            require(row["passed"] == summary["julia"][name] > 0
+                    and any(part.endswith("tests/julia/"+name[6:]+".jl") for part in row["command"]),
+                    "wrong Julia test "+name)
+    return digest(seals)
+
+
+def stage_result(status):
+    """Link raw inputs independently of CLI order and machine-specific paths."""
+    kind = status["stage"]
+    summary = status["summary"]
+    verdict = dict(start=status["started_ns"], end=status["ended_ns"], issues=[])
+    if kind == "regression":
+        required = {"julia-v21_native_projection": 84, "julia-v21_service_projection": 33,
+                    "julia-v21_recursive_quotient": 60}
+        if not (summary.get("gap") and summary.get("compute") and summary.get("python", {}).get("required")
+                and all(summary.get("julia", {}).get(k, 0) >= n for k, n in required.items())):
+            verdict["issues"].append("missing_regressions")
+    elif kind == "replay":
+        same = summary.get("common", {})
+        if not (summary.get("archive") and same.get("commands") == 1250 and same.get("continuous") == 1235
+                and summary.get("services", {}).get("prefixes") == summary.get("prefix", {}).get("steps") == 1250):
+            verdict["issues"].append("incomplete_prefix")
+    elif kind == "methods":
+        if summary.get("committed_generations", 0) < 2 or summary.get("withdrawal_checks", 0) < 2:
+            verdict["issues"].append("generation_withdrawal")
+    return verdict
+
+
+def release(build, stages):
+    """Assess sealed experiment chains, never grant a new program control."""
+    chain = ("regression", "replay", "public50", "intervention", "public300", "transfer")
+    required = dict(m1=chain[:4], m2=chain + ("methods", "readers", "derived", "refine", "constructions"))
+    verdict = {}
+    for phase, names in required.items():
+        issues, links = [], {}
+        previous = None
+        reference = None
+        for kind in names:
+            rows = [s for s in stages if s["stage"] == kind and s["build"] == build]
+            if len(rows) != 1:
+                issues.append(kind + ("/ambiguous" if rows else "/missing"))
+                continue
+            row, = rows
+            links[kind] = {k: row[k] for k in ("manifest", "status")}
+            if not row.get("scope"):
+                issues.append(kind+"/missing_scope")
+            elif reference is None:
+                reference = row["scope"]
+            elif row["scope"] != reference:
+                issues.append(kind+"/different_scope")
+            if kind in chain:
+                if previous is not None and row["start"] <= previous["end"]:
+                    issues.append(kind+"/out_of_order")
+                previous = row
+            parent = {"intervention": "public50", "transfer": "public300"}.get(kind)
+            if parent and (parent not in links or links[parent] != row.get("parent")):
+                issues.append(kind+"/wrong_parent")
+            if kind in ("refine", "constructions"):
+                source = next((s for s in stages if s["stage"] == "derived" and s["build"] == build), None)
+                if not (source and source.get("derivation") and row.get("derivation") == source["derivation"]
+                        and row["start"] > source["end"]):
+                    issues.append(kind+"/wrong_derivation")
+            issues.extend(kind+"/"+reason for reason in row["issues"])
+        verdict[phase] = dict(eligible=not issues, issues=issues, seals=links, scope=reference)
+    return verdict
+
+
+def original_payments(root, row, launch, batch):
+    from scripts.v14_public_validation import read_diagnostic_report
+    from scripts.v21_capture_identity import original_case, require_original
+    from scripts.v22_window_archive import verify as verify_windows
+
+    game = row["game"]
+    case = root/"captures"/game
+    report = read_diagnostic_report(case)
+    original = original_case(case, game, launch, report=report)
+    env = report["environment_run"]
+    del report
+    require_original(original, game, launch["budget"], row)
+    verify_windows(root/"checks"/game, launch, row)
+    target = case/game/("transport-retry" if original["selected"] == "transport-retry" else "")/"public"
+    attempts = original["attempts"]
+    selected = attempts[-1]["charged_actions"]
+    earlier = sum(a["charged_actions"] for a in attempts[:-1])
+    saved = batch["games"][game]
+    require(target.resolve(strict=True) == Path(row["public"]).resolve(strict=True)
+            and saved["actions"] == selected == row["receipts"]["actions"]
+            and saved["diagnostic"]["earlier_charges"] == earlier
+            and saved["state"] == env["state"] and saved["win"] is env["scorecard_win"]
+            and saved["peak"] == env["peak_levels"] == row["receipts"]["peak"]
+            and saved["scorecard_sha256"] == env["scorecard_sha256"]
+            and saved["levels"] == env["levels"] and saved["target_levels"] == env["target"]
+            and saved["resets"] == env["resets"] == row["receipts"]["resets"]
+            and json.loads(evidence_file(root, f"checks/{game}/status.json")[1]) == row,
+            "changed selected attempt or earlier charges")
+    return dict(selected=selected, earlier=earlier, charged=selected+earlier, attempts=len(attempts),
+                unconfirmed=sum(a["unconfirmed"] for a in attempts), state=saved["state"], win=saved["win"],
+                peak=saved["peak"], prefix=row["receipts"]["last_prefix"],
+                windows=len(row["receipts"]["windows"]), original=digest(original))
+
+
+def action_coverage(ledgers, uses, histories=()):
+    """Actions and suppliers have different denominators. Expose both."""
+    from scripts.v22_receipts import ratios
+    counters = {a: Counter() for a in range(1, 8)}
+    for rows in ledgers:
+        for a, info in rows.items():
+            counters[int(a)].update(info["counts"])
+    for history in histories:
+        seen = set()
+        for row in history["chains"]:
+            identity = row["event"], row["law"], tuple(row["origin"])
+            if identity in seen:
+                continue
+            seen.add(identity)
+            if row["status"] == "later":
+                counters[row["action"][0]].update(later=1, later_hit=int(row["hit"] is True),
+                    later_missed=int(row["hit"] is False), later_unknown=int(row["hit"] is None),
+                    new_position=int("new_position" in row["strata"]), new_level=int("new_level" in row["strata"]))
+        require(len(seen) == history["unique"], "Incomplete repeated-observation records")
+    for use in uses:
+        count = counters[use["action"][0]]
+        subsequent = use["next_consumption"]
+        if subsequent is not None:
+            count.update(consumed=1, consumed_and_issued=int(bool(subsequent["served"])),
+                         consumed_not_issued=int(not subsequent["served"]))
+        else:
+            count.update(no_later_use=1)
+    return {a: dict(counts=dict(c), rates=ratios(c),
+                    opportunity="none" if not c["menus"] else "unreported" if c["unreported_offers"] else "observed",
+                    outcome="unissued" if not c["issued"] else "incomparable" if not c["continuous"] else "observed")
+            for a, c in counters.items()}
+
+
 def public_batch(root, kind, status, record, destination):
     """Inspect every original action again, with the active verifier suite."""
     import sys
@@ -765,13 +948,21 @@ def public_batch(root, kind, status, record, destination):
     require(end["ending"] == launch and checks == end["rows"] and [r["game"] for r in checks] == games,
             "different public collection")
     total = 0
-    reviewed = []
+    reviewed, ledgers, usages, histories = [], [], [], []
+    payments = {}
     version = launch.get("review_verification")
     has_traffic, expected_version, require_modes = launch_accounting(manifest)
     require(version == expected_version and (version is not None) == ("reflection" in summary),
             "Unbound independent review launch")
+    if version is not None:
+        batch = json.loads(evidence_file(root, "checks/batch/summary.json")[1])
+        require(batch["complete"] is True and batch["launch_identity"] == launch and
+                batch["commit"] == launch["commit"] and batch["budget"] == budget
+                and set(batch["games"]) == set(games), "unbound public batch")
     for row in checks:
         game = row["game"]
+        if version is not None:
+            payments[game] = original_payments(root, row, launch, batch)
         public = Path(row["public"]).resolve(strict=True)
         require(public.is_relative_to(root/"captures"/game), "foreign public ledger")
         out = destination/game
@@ -787,6 +978,9 @@ def public_batch(root, kind, status, record, destination):
                        commitments=actual["commitments"], steps=sha256((out/"steps.json").read_bytes()).hexdigest())
         total += actual["actions"]
         if version is not None:
+            ledgers.append(actual["by_action"])
+            usages.extend(uses)
+            histories.append(json.loads((out/"law_history.json").read_bytes()))
             result = v22_reflection.review(public, root/"checks"/game, launch, actual, out/"reflection.json")
             audit = json.loads(evidence_file(root, "checks/"+game+"/reflection.json")[1])
             require(result == row["reflection"] and audit == json.loads((out/"reflection.json").read_bytes()),
@@ -841,6 +1035,24 @@ def public_batch(root, kind, status, record, destination):
         require(v22_reflection.aggregate(reviewed) == summary["reflection"] == report["summary"]
                 and not report["missing"] and report["games"] == dict(zip(games, reviewed, strict=True)),
                 "Changed reflection coverage")
+        charged = sum(r["charged"] for r in payments.values())
+        require(charged == batch["charged_actions"] == summary["actual"] and total == batch["actions"]
+                and sum(r["win"] for r in payments.values()) == batch["wins"] == summary["wins"]
+                and (charged == 25*budget) is summary["full_horizon"], "changed batch charges")
+        counters = report["summary"]["counts"]
+        issues = []
+        if any(r["selected"] != budget for r in payments.values()):
+            issues.append("short_horizon")
+        if (any(r["unconfirmed"] or r["windows"] != (r["selected"]+4)//5 for r in payments.values())
+                or report["summary"]["statuses"].get("violated") or counters["missing_windows"]
+                or counters["terminal_pending"] or counters["actions"] != total
+                or counters["computed"] != counters["windows"]
+                or counters["windows"] != sum(r["windows"] for r in payments.values())):
+            issues.append("incomplete_review")
+        return dict(issues=issues, payments=payments, by_action=action_coverage(ledgers, usages, histories),
+                    windows=counters["windows"], selected=total, charged=charged,
+                    early_wins=[g for g, r in payments.items() if r["win"] and r["selected"] < budget])
+    return dict(issues=["missing_reflection"])
 
 
 def integration_notes(folder, build):
@@ -936,6 +1148,19 @@ def verify(build, roots, document, destination):
         index = len(report["stages"])
         report["stages"].append(evidence)
         kind = evidence["stage"]
+        evidence.update(stage_result(status))
+        if kind in ("regression", "replay") and not evidence["issues"] and evidence["scope"]:
+            evidence["commands"] = command_chain(root, status, evidence["build"])
+        if kind == "derived":
+            arms = json.loads(evidence_file(root, "outcomes.json")[1])["trials"]
+            evidence["derivation"] = dict(commit=evidence["build"], source=evidence["status"],
+                                          seal=status["summary"]["schedule"], arms=digest(arms))
+        elif kind == "refine":
+            evidence["derivation"] = json.loads(evidence_file(root, "source.json")[1])
+            require(evidence["derivation"] == status["summary"]["source"], "changed refinement parent")
+        elif kind == "constructions":
+            evidence["derivation"] = json.loads(evidence_file(root, "maps.json")[1])["source"]
+            require(evidence["derivation"]["source"] == status["summary"]["source"], "changed CAP parent")
 
         def record(tasks, facets, **details):
             add_evidence(report, index, tasks, facets, **details)
@@ -945,11 +1170,21 @@ def verify(build, roots, document, destination):
         elif kind in ("readers", "derived", "refine"):
             interventions(root, kind, status["summary"], record)
         elif kind == "transfer":
-            transfer_batch(root, status, record)
+            evidence["parent"] = transfer_batch(root, status, record)
         elif kind == "intervention":
-            report["object_paths"].append(fork_batch(root, status, record, destination/f"intervention-{index}"))
+            paths = fork_batch(root, status, record, destination/f"intervention-{index}")
+            report["object_paths"].append(paths)
+            evidence["parent"] = paths["parent"]
+            comparison = status["summary"]
+            evidence["by_action"] = comparison["by_action"]
+            evidence["trials"] = {key: comparison[key] for key in ("planned", "evaluations", "unique",
+                "excluded", "arms", "verified_prefix", "divergent_prefix", "selected_reproduced", "all")}
+            if not paths["complete_horizon"] or not comparison["exercised"]:
+                evidence["issues"].append("incomplete_intervention")
+            if not paths["counts"]["later_moved_primary_hit"] and not paths["counts"]["rebound_hit"]:
+                evidence["issues"].append("missing_object_rebinding")
         elif kind in ("public50", "public300"):
-            public_batch(root, kind, status, record, destination/f"public-{index}")
+            evidence.update(public_batch(root, kind, status, record, destination/f"public-{index}"))
         else:
             supplemental(root, kind, status["summary"], record)
     for row in items:
@@ -957,11 +1192,60 @@ def verify(build, roots, document, destination):
         row["previous"] = [key for key in row["evidence"]
                            if report["evidence"][key].get("public", {}).get(
                                "build", report["stages"][report["evidence"][key]["source"]]["build"]) != commit]
+    report["release"] = release(commit, report["stages"])
     report["summary"] = dict(owners=OWNERS, locators=Counter(row["locator"]["state"] for row in items),
                              bridges=sum(bool(row["bridges"]) for row in items),
                              observed={k: sum(bool(r["observed"][k]) for r in items) for k in FACETS},
                              previous=sum(bool(r["previous"]) for r in items))
     return report
+
+
+def action_tables(stages):
+    rows = []
+    for i, stage_row in enumerate(stages):
+        if not stage_row.get("by_action"):
+            continue
+        rows += ["", f"## 证据 {i} 的逐动作核对", ""]
+        if stage_row["stage"] == "intervention":
+            t = stage_row["trials"]
+            rows += [f"父批次清单 `{stage_row['parent']['manifest']}`，状态 `{stage_row['parent']['status']}`。",
+                     f"计划 {t['planned']} 条，排除 {t['excluded']} 条，实际评价 {t['evaluations']} 条，"
+                     f"按同一前缀、双路命令及目标去重 {t['unique']} 条。物理派发 {t['arms']} 臂，"
+                     f"已核前缀 {t['verified_prefix']}，分歧前缀 {t['divergent_prefix']}。",
+                     "置信区间按游戏整组重采样。差值为仅获选命中率减去仅备选命中率。", "",
+                     "| 动作 | 可比 | 不可比 | 仅获选 | 仅备选 | 均命中 | 差值 | 95% 区间 |",
+                     "|---|---:|---:|---:|---:|---:|---:|---|"]
+            for a in range(1, 8):
+                item = stage_row["by_action"][str(a)]
+                counts = Counter(item["counts"])
+                interval = item["interval95"]
+                delta = "无可比" if item["delta"] is None else f"{item['delta']:.4f}"
+                bounds = "不足" if interval is None else f"{interval[0]:.4f} 至 {interval[1]:.4f}"
+                rows.append(f"| ACTION{a} | {item['comparable']} | {counts['incomparable']} | "
+                            f"{counts['selected_only']} | {counts['alternative_only']} | {counts['both']} | "
+                            f"{delta} | {bounds} |")
+            continue
+        rows += [f"实选 {stage_row['selected']} 次，含早期尝试共支出 {stage_row['charged']} 次，"
+                 f"复核 {stage_row['windows']} 个五步或尾窗。提前获胜 {len(stage_row['early_wins'])} 款。",
+                 "菜单和签发按动作计，参数和提议按实例计，对象按供应者计。"
+                 "未报参数、没有机会和未签发分列。连续可比不含隔离边界。", "",
+                 "| 动作 | 菜单 | 未报 | 参数 | 提议 | 就绪 | 未选菜单 | 签发 | 冻结 | 连续 | 非空全对/非空 | 整组命中/可比 | 改选 | 后续使用/再发 |",
+                 "|---|" + "---:|"*13]
+        for a, data in sorted(stage_row["by_action"].items()):
+            c = Counter(data["counts"])
+            rows.append(f"| ACTION{a} | {c['menus']} | {c['unreported_offers']} | {c['legal']} | {c['offered']} | "
+                        f"{c['ready']} | {c['unselected']} | {c['issued']} | {c['sealed']} | {c['continuous']} | "
+                        f"{c['exact_nonempty']}/{c['nonempty']} | {c['object_hits']}/{c['object_compared']} | "
+                        f"{c['object_changed']} | {c['consumed']}/{c['consumed_and_issued']} |")
+        rows += ["", "重复观测按同款内事件、规律和绑定原点去重。再次观测不能自动获得因果或迁移资格。", "",
+                 "| 动作 | 静止 | 延迟 | 复原 | 空步误写 | 整组未知 | 再观测 | 命中 | 失败 | 未知 | 新位置 | 新关卡 |",
+                 "|---|" + "---:|"*11]
+        for a, data in sorted(stage_row["by_action"].items()):
+            c = Counter(data["counts"])
+            values = [c[k] for k in ("static", "delayed", "recovered", "false_empty", "object_unknown",
+                                     "later", "later_hit", "later_missed", "later_unknown", "new_position", "new_level")]
+            rows.append(f"| ACTION{a} | " + " | ".join(map(str, values)) + " |")
+    return rows
 
 
 def render(report):
@@ -1000,6 +1284,12 @@ def render(report):
                 f"共 {counts['refusal_steps']} 个动作发生过拒绝，涉及 {counts['retries']} 轮重选、"
                 f"{counts['refused']} 条拒绝，其中对象来源 {counts['object_refusals']} 条。",
                 f"逐款的成员、反例、决策、双侧回执、后续签发和拒绝顺序见 `{paths['destination']}`。"]
+    out += ["", "## 联合实验证据发布检查", "",
+            "只检查同一构建的证据链，不能由此授权控制或认定全部能力通过。历史证据独立保留。", ""]
+    for name, check in report["release"].items():
+        reason = "阶段原件齐备" if check["eligible"] else "未通过，" + "、".join(check["issues"])
+        out.append(f"- {name.upper()} {reason}")
+    out += action_tables(report["stages"])
     out += ["", "## 证据来源", ""]
     for i, evidence in enumerate(report["stages"]):
         out.append(f"- {i} `{evidence['build']}` `{evidence['root']}`")
@@ -1011,6 +1301,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--build", default="HEAD")
     parser.add_argument("--document", type=Path)
+    parser.add_argument("--require-release", choices=["m1", "m2"])
     parser.add_argument("--integration", type=Path, help="unsealed loopback diagnostic directory")
     parser.add_argument("--stage", action="append", type=Path, default=[])
     parser.add_argument("--output", type=Path, required=True)
@@ -1025,6 +1316,8 @@ def main():
     (args.output/"evidence.json").write_text(json.dumps(report, ensure_ascii=False, indent=2)+"\n")
     (args.output/"index.md").write_text(render(report))
     print(json.dumps(report["summary"], ensure_ascii=False))
+    if args.require_release and not report["release"][args.require_release]["eligible"]:
+        raise SystemExit("Incomplete " + args.require_release + " evidence chain. See index.md")
 
 
 if __name__ == "__main__":

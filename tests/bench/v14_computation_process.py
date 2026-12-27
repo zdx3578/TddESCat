@@ -749,6 +749,60 @@ def coordinate_fibres(shape, positions):
     return fibres
 
 
+def assignment_inputs(torch, model, artifact, rows):
+    # All inputs are concrete. Freeze the structural support once per
+    # assignment, independently of every numeric draw and later answer.
+    inputs = torch.tensor([[row[i] for i in model.active] for row in rows], dtype=torch.long)
+    possible = torch.tensor([admitted(artifact["structure"], row) for row in rows], dtype=torch.bool)
+    return inputs, possible
+
+
+def checked_mass(torch, net, inputs, possible):
+    lp = net(inputs).reshape(-1).double()
+    insist((lp[~possible] < math.log(1e-12)).all().item(),
+           "Impossible indicator assignment has non-negligible native mass")
+    insist(torch.isfinite(lp[possible]).all().item(),
+           "Structurally admissible assignment lacks a finite native log mass")
+    return lp.masked_fill(~possible, -math.inf)
+
+
+def assignment_plan(torch, model, artifact, evidence, targets, fixed, full):
+    """Index a finite domain shared across draws, before numeric work."""
+    dims = artifact["dimensions"]
+    domain = [range(d) if full or v is None else (v,) for d, v in zip(dims, fixed, strict=True)]
+    length = math.prod(map(len, domain))
+    if (model.compiled is None or length < 256 or length*len(dims) > 2097152
+            or not targets or len(set(targets)) != len(targets) or any(evidence[i] is not None for i in targets)):
+        return None
+    batches, bases = [], []
+    fibres = [[] for _ in range(math.prod(dims[i] for i in targets))]
+    index = 0
+    for block in itertools.batched(itertools.product(*domain), 16384):
+        batches.append(assignment_inputs(torch, model, artifact, block))
+        for row in block:
+            if not full or all(v is None or row[i] == v for i, v in enumerate(fixed)):
+                bases.append(index)
+                if all(v is None or row[i] == v for i, v in enumerate(evidence)):
+                    cell = 0
+                    for i in targets:
+                        cell = cell*dims[i]+row[i]
+                    fibres[cell].append(index)
+            index += 1
+    insist(index == length and len({len(f) for f in fibres}) == 1, "Incomplete assignment fibres")
+    position = torch.tensor(fibres, dtype=torch.long)
+    support = torch.cat([s for _, s in batches])[position].any(dim=1).tolist()
+    return batches, torch.tensor(bases, dtype=torch.long), position, support
+
+
+def assignment_sums(torch, net, plan, full):
+    batches, bases, position, _ = plan
+    masses = torch.cat([checked_mass(torch, net, x, mask) for x, mask in batches])
+    if full:
+        insist(close(masses.exp().sum().item(), 1.0), "Complete circuit assignments do not normalize")
+    cells = torch.logsumexp(masses[position], dim=1).tolist()
+    return cells, torch.logsumexp(masses[bases], dim=0).item()
+
+
 def enumerated(artifact, chain, evidence, targets, random_columns, *, verify_full_mass=False, quotient=None,
                alternative_quotients=(), coordinate_projections=(), query_fibres=(), event_cells=None,
                repeat_prediction=False, qualify_queries=False):
@@ -766,6 +820,9 @@ def enumerated(artifact, chain, evidence, targets, random_columns, *, verify_ful
     log_means, log_weights = [], []
     supported=[False]*math.prod(shape)
     params = dict(model.compiled.named_parameters()) if model.compiled is not None else {}
+    plan = assignment_plan(torch, model, artifact, evidence, targets, fixed, verify_full_mass) if len(draws) > 1 else None
+    if plan is not None:
+        supported = plan[-1]
     for draw in draws:
         with torch.no_grad():
             if draw is not None:
@@ -778,30 +835,33 @@ def enumerated(artifact, chain, evidence, targets, random_columns, *, verify_ful
                     dest[..., -1] = 0
                     at += size
                 insist(at == len(draw), "A shared parameter was counted twice")
-            cells, base, all_mass = [-math.inf]*len(supported), -math.inf, 0.0
-            domain = itertools.product(*(range(d) if verify_full_mass or v is None else (v,) for d, v in zip(dims, fixed, strict=True)))
-            for batch in itertools.batched(domain, 256):
-                mass = model.log_mass([list(row) for row in batch]).double().tolist()
-                for row, lp in zip(batch, mass, strict=True):
-                    if not admitted(artifact["structure"],row):
-                        # The stored point-mass indicator is exact. Native log
-                        # backends can give its zero the floating-point floor.
-                        insist(lp<math.log(1e-12),"Impossible indicator assignment has non-negligible native mass")
-                        continue
-                    insist(math.isfinite(lp),"Structurally admissible assignment lacks a finite native log mass")
-                    if verify_full_mass:
-                        all_mass+=math.exp(lp)
-                    if verify_full_mass and any(v is not None and row[i]!=v for i,v in enumerate(fixed)):
-                        continue
-                    base = log_sum((base,lp))
-                    if all(v is None or row[i] == v for i, v in enumerate(evidence)):
-                        index = 0
-                        for i in targets:
-                            index = index*dims[i] + row[i]
-                        supported[index]=True
-                        cells[index]=log_sum((cells[index],lp))
-            if verify_full_mass:
-                insist(close(all_mass,1.0),"Complete circuit assignments do not normalize")
+            if plan is not None:
+                cells, base = assignment_sums(torch, model.compiled, plan, verify_full_mass)
+            else:
+                cells, base, all_mass = [-math.inf]*len(supported), -math.inf, 0.0
+                domain = itertools.product(*(range(d) if verify_full_mass or v is None else (v,) for d, v in zip(dims, fixed, strict=True)))
+                for batch in itertools.batched(domain, 256):
+                    mass = model.log_mass([list(row) for row in batch]).double().tolist()
+                    for row, lp in zip(batch, mass, strict=True):
+                        if not admitted(artifact["structure"],row):
+                            # The stored point-mass indicator is exact. Native log
+                            # backends can give its zero the floating-point floor.
+                            insist(lp<math.log(1e-12),"Impossible indicator assignment has non-negligible native mass")
+                            continue
+                        insist(math.isfinite(lp),"Structurally admissible assignment lacks a finite native log mass")
+                        if verify_full_mass:
+                            all_mass+=math.exp(lp)
+                        if verify_full_mass and any(v is not None and row[i]!=v for i,v in enumerate(fixed)):
+                            continue
+                        base = log_sum((base,lp))
+                        if all(v is None or row[i] == v for i, v in enumerate(evidence)):
+                            index = 0
+                            for i in targets:
+                                index = index*dims[i] + row[i]
+                            supported[index]=True
+                            cells[index]=log_sum((cells[index],lp))
+                if verify_full_mass:
+                    insist(close(all_mass,1.0),"Complete circuit assignments do not normalize")
         total=log_sum(cells)
         if total==-math.inf or base==-math.inf:
             return None
@@ -3597,7 +3657,8 @@ def history_question_verifier(public, receipt):
     return answer
 
 
-def design_information(design, blob, cache, *, ledger=None):
+def design_models(design, blob, *, ledger=None):
+    """Bind each question to its own prefix, target, fit and posterior."""
     report=blob(design["model_ref"])
     job=report["job"]
     if ledger is not None:
@@ -3617,7 +3678,6 @@ def design_information(design, blob, cache, *, ledger=None):
     expected=digest(axes)
     insist(expected==design["comparison_domain"],"Comparison domain does not identify its frozen members")
     evidence=design["conditions"]+[None]*len(phase["receipt"])
-    weights,rows,parameter=[],[],[]
     for member in design["covered_members"]:
         stored=report["members"][member["id"]]
         value=blob(stored["artifact"])
@@ -3626,11 +3686,121 @@ def design_information(design, blob, cache, *, ledger=None):
                and stored["posterior"]==member["posterior_ref"],"Arbitration used an unqualified parameter estimate")
         posterior_identity(job,value["artifact"],post)
         key=(stored["artifact"],stored["posterior"],tuple(evidence),tuple(targets),tuple(design["random"]))
+        yield key,value["artifact"],post,member["weight"]
+
+
+def design_panel(artifact, chain, keys):
+    """Share full assignments across designs on one immutable posterior.
+
+    The target product is the first axis. Remaining missing evidence is
+    enumerated independently for every target value, never marginalized
+    through the solver's prediction API. No control or weights are shared.
+    """
+    import torch
+    from tddesc_compute.circuit_adapter import Mixture
+
+    torch.set_num_threads(1)
+    model = Mixture.restore(artifact)
+    dims = artifact["dimensions"]
+    assignments = [d for c in chain["chains"] for d in c["draws"]]
+    net = model.compiled.double()
+    params = dict(net.named_parameters())
+    draws = torch.tensor(assignments, dtype=torch.float64)
+    at = 0
+    bindings = []
+    for item in chain["layout"]:
+        dest = params[item["parameter"]]
+        insist(list(dest.shape) == item["shape"] and item["reference"] == dest.shape[-1]-1,
+               "HMC layout differs")
+        width = dest[..., :-1].numel()
+        sample = draws[:, at:at+width].reshape(len(assignments), *dest[..., :-1].shape)
+        bindings.append((dest, sample))
+        at += width
+    insist(at == draws.shape[1], "A shared parameter was counted twice")
+    # Keep the reduction order stable when a caller permutes candidates.
+    keys = sorted(keys, key=lambda k: k[2])
+    targets = keys[0][3]
+    outcomes = math.prod(dims[i] for i in targets)
+    hidden = tuple(i for i, v in enumerate(keys[0][2]) if v is None and i not in targets)
+    span = math.prod(dims[i] for i in hidden)
+    width = outcomes*span
+    # Bound both classifier inputs and the draw/target matrix. Very large
+    # single requests stay on the streaming scalar evaluator.
+    size = min(16384//width, 4194304//(outcomes*len(assignments)))
+    insist(size > 0, "unbounded design panel")
+    axes = (*targets, *hidden)
+    varying = list(itertools.product(*(range(dims[k]) for k in axes)))
+    with torch.no_grad():
+        for block in itertools.batched(keys, size):
+            rows = []
+            for key in block:
+                row = list(key[2])
+                for point in varying:
+                    for k, v in zip(axes, point, strict=True):
+                        row[k] = v
+                    rows.append(row.copy())
+            inputs, possible = assignment_inputs(torch, model, artifact, rows)
+            support = possible.reshape(len(block), outcomes, span).any(dim=2)
+            raw = torch.empty((len(assignments), len(block), outcomes), dtype=torch.float64)
+            for n in range(len(assignments)):
+                for dest, sample in bindings:
+                    dest[..., :-1].copy_(sample[n])
+                    dest[..., -1] = 0
+                lp = checked_mass(torch, net, inputs, possible)
+                cells = lp.view(len(block), outcomes, span)
+                raw[n] = cells.squeeze(2) if span == 1 else torch.logsumexp(cells, dim=2)
+            # No randomized evidence here, so the conditioning denominator
+            # equals total evidence mass within each individual draw.
+            total = torch.logsumexp(raw, dim=2, keepdim=True)
+            insist(torch.isfinite(total).all().item(), "Unsupported posterior design")
+            logs = raw-total
+            mean = torch.logsumexp(logs, dim=0)-math.log(len(assignments))
+            information = ((logs.exp()*(logs-mean)).masked_fill(~support, 0.)).sum(dim=2).mean(dim=0)
+            for k, probs, part, values, valid in zip(block, mean.exp().tolist(), information.tolist(),
+                                                      mean.tolist(), support.tolist(), strict=True):
+                yield k, (probs, part, 0., values, valid, None)
+
+
+def design_scores(designs, blob, cache, *, ledger=None):
+    """Validate every use. Only identical pure cell evaluations can coalesce."""
+    bound = [list(design_models(d, blob, ledger=ledger)) for d in designs]
+    groups = defaultdict(dict)
+    todo = {}
+    for terms in bound:
+        for key, artifact, post, _ in terms:
+            if key in cache or key in todo:
+                continue
+            todo[key] = artifact, post
+            a, p, evidence, targets, random = key
+            dims = artifact["dimensions"]
+            missing = tuple(i for i, v in enumerate(evidence) if v is None)
+            draws = sum(len(c["draws"]) for c in post["chains"])
+            if (not random and draws and len(dims) == len(evidence) and max(dims) > 1
+                    and len(set(targets)) == len(targets) and set(targets) <= set(missing)
+                    and math.prod(dims[i] for i in missing) <= 16384
+                    and draws*math.prod(dims[i] for i in targets) <= 4194304):
+                groups[a, p, targets, missing][key] = None
+    for group in groups.values():
+        keys = list(group)
+        artifact, post = todo[keys[0]]
+        cache.update(design_panel(artifact, post, keys))
+    for key, (artifact, post) in todo.items():
         if key not in cache:
-            cache[key]=enumerated(value["artifact"],post,evidence,targets,design["random"])
+            _, _, evidence, targets, random = key
+            cache[key] = enumerated(artifact, post, list(evidence), list(targets), list(random))
+    return [design_result(d, terms, cache) for d, terms in zip(designs, bound, strict=True)]
+
+
+def design_information(design, blob, cache, *, ledger=None):
+    return design_scores([design], blob, cache, ledger=ledger)[0]
+
+
+def design_result(design, terms, cache):
+    weights,rows,parameter=[],[],[]
+    for key,_,_,weight in terms:
         probability,part,_,_,_,projection=cache[key]
         insist(projection is None,"Projected posterior reused in an unprojected comparison")
-        weights.append(member["weight"])
+        weights.append(weight)
         rows.append(probability)
         parameter.append(part)
     insist(weights and close(sum(weights),1),"Comparable designs must cover all posterior weight")
@@ -3869,14 +4039,15 @@ def verified_information_order(decision,event,prediction,blob,cache,*,ledger=Non
                and comparison["merit"]=="information"
                and comparison["tie_break"]==tie_break,
                "The circuit comparison does not match the actual ready ranking domain")
-        for row,candidate in zip(rows,candidates,strict=True):
+        values=design_scores([row["design"] for row in rows],blob,cache,ledger=ledger)
+        for row,candidate,value in zip(rows,candidates,values,strict=True):
             count=(counts[tuple(action_key(row["action"]))] if compatible else
                    len({scientific_vote(p) for p in ready if p["action"]==row["action"]}))
             insist(candidate["source"]=="circuit" and all(row[k]==candidate[k] for k in ("action","question","information"))
                    and count==row["ready_questions"] and row["design"]["action"]==row["action"]
                    and row["design"]["comparison_domain"]==comparison["domain"]["target"]
                    and row["design"]["before_ref"]==event["before_ref"]
-                   and close(row["information"],design_information(row["design"],blob,cache,ledger=ledger)),
+                   and close(row["information"],value),
                    "Comparable action lost its frozen information or ready-question count")
         # All rows are in the chosen unit. Stable first ties inside an action
         # follow the order in which the dispatch received the proposals.
@@ -3892,11 +4063,12 @@ def verified_information_order(decision,event,prediction,blob,cache,*,ledger=Non
         rows=secondary["rows"]
         domains={d["comparison_domain"] for d in secondary["designs"]}
         insist(len(domains)==1 and rows,"Secondary ranking mixed comparison domains")
-        for row,design in zip(rows,secondary["designs"],strict=True):
+        values=design_scores(secondary["designs"],blob,cache,ledger=ledger)
+        for row,design,value in zip(rows,secondary["designs"],values,strict=True):
             if temporal_input_protocol(decision) and row["action"]["id"]==7:
                 insist(not row["unseen"],"Isolated action received history experiment priority")
             insist(row["action"]==design["action"] and design["before_ref"]==event["before_ref"]
-                   and close(row["information"],design_information(design,blob,cache,ledger=ledger)),
+                   and close(row["information"],value),
                    "Secondary ranking used a different frozen design")
         base=min(rows,key=lambda r:(r["priority"],r["rank"]))
         circuit=min(rows,key=lambda r:(r["priority"],-r["information"],r["rank"]))

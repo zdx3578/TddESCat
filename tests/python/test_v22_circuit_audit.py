@@ -6,6 +6,116 @@ import unittest
 
 
 class CircuitAudit(unittest.TestCase):
+    def test_all_draws_and_every_assignment_in_one_panel(self):
+        root = Path(__file__).resolve().parents[2]
+        body = """
+from pathlib import Path
+import math, random, sys, copy
+root = Path.cwd()
+sys.path[:0]=[str(root/"python/src"),str(root)]
+from tests.bench.v14_computation_process import enumerated, design_panel
+from tddesc_compute.circuit_adapter import Mixture
+random.seed(28)
+# Mix repeated variables in disjoint summands with deterministic indicators,
+# a singleton axis and non-monotone target order.
+def atom(i):
+    return dict(kind="category",variable=i)
+def point(i,v):
+    return dict(kind="indicator",variable=i,value=v)
+def seq(*terms):
+    return dict(kind="product",children=list(terms))
+def add(*terms):
+    return dict(kind="sum",children=list(terms))
+shared=dict(kind="shared",id="x",child=atom(0))
+dims=[3,2,1,3,2]
+roots=[None, add(seq(shared,atom(1),atom(2),point(3,1),atom(4)),
+                 seq(shared,atom(1),atom(2),point(3,2),point(4,0)))]
+for structure in roots:
+    m=Mixture(dims,2,structure)
+    art=m.artifact()
+    layout=[]
+    size=0
+    for name,t in m.compiled.named_parameters():
+        if t.requires_grad:
+            size+=t[..., :-1].numel()
+            layout.append(dict(parameter=name,reference=t.shape[-1]-1,shape=list(t.shape)))
+    fixtures=dict(layout=layout,chains=[dict(draws=[[random.uniform(-3,3) for _ in range(size)]
+                                                      for _ in range(n)]) for n in (3,4)])
+    for targets,missing in [((4,3),False),((3,),True),((3,2,4),True),((1,3),True)]:
+        evidence=[(i,None if missing else 0,None,None,None) for i in range(dims[0])]
+        keys=[("a","post",ev,targets,()) for ev in evidence]
+        panel=dict(design_panel(art,fixtures,keys))
+        assert set(panel)==set(keys)
+        for key in keys:
+            expected=enumerated(art,fixtures,list(key[2]),list(targets),[])
+            result=panel[key]
+            assert result[4:]==expected[4:]
+            for a,b in zip([*result[0],result[1],result[2],*result[3]],
+                           [*expected[0],expected[1],expected[2],*expected[3]],strict=True):
+                assert math.isclose(a,b,abs_tol=1e-12,rel_tol=1e-12),(a,b)
+        assert dict(design_panel(art,fixtures,list(reversed(keys))))==panel
+    for mutation in ("reference","dimension"):
+        invalid=copy.deepcopy(fixtures)
+        if mutation=="reference":
+            invalid["layout"][0]["reference"]+=1
+        else:
+            for c in invalid["chains"]:
+                for draw in c["draws"]: draw.append(0.)
+        try:
+            list(design_panel(art,invalid,keys))
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("accepted changed draw")
+# Exercise the complete normalization pass, including support masks,
+# randomized evidence, quotient and two projected subdomains.
+from unittest.mock import patch
+from tests.bench import v14_computation_process as audit
+def compare(a,b):
+    if isinstance(a,(list,tuple)):
+        assert type(a)==type(b) and len(a)==len(b)
+        for x,y in zip(a,b,strict=True):compare(x,y)
+    elif isinstance(a,dict):
+        assert set(a)==set(b)
+        for k,v in a.items():compare(v,b[k])
+    elif isinstance(a,float):
+        assert math.isclose(a,b,abs_tol=1e-12,rel_tol=1e-12),(a,b)
+    else:
+        assert a==b
+dims=[8,8,1,3,2]
+model=Mixture(dims,2,roots[-1])
+art=model.artifact()
+layout=[]
+size=0
+for name,t in model.compiled.named_parameters():
+    if t.requires_grad:
+        size+=t[..., :-1].numel()
+        layout.append(dict(parameter=name,reference=t.shape[-1]-1,shape=list(t.shape)))
+post=dict(layout=layout,chains=[dict(draws=[[random.uniform(-3,3) for _ in range(size)] for _ in range(4)])])
+for full in (False,True):
+    for evidence,randomized in [([None,None,None,None,None],[]),([4,2,0,None,None],[1]),([2,6,0,None,None],[])]:
+        args=art,post,evidence,[4,3],randomized
+        kw=dict(verify_full_mass=full,quotient=(0,(0,1)),coordinate_projections=((0,),(1,0)),
+                query_fibres=(((0,1,2),(3,4,5)),))
+        with patch.object(audit,"assignment_plan",return_value=None):
+            expected=enumerated(*args,**kw)
+        actual=enumerated(*args,**kw)
+        compare(actual,expected)
+# An impossible indicator cell still has a checked numeric value.
+import torch
+x,support=audit.assignment_inputs(torch,model,art,[[1,1,0,0,1]])
+assert not support.any()
+try:
+    audit.checked_mass(torch,lambda inputs: torch.zeros(1),x,support)
+except ValueError as e:
+    assert "Impossible" in str(e)
+else:
+    raise AssertionError("ignored non-negligible impossible mass")
+"""
+        check = subprocess.run([sys.executable, "-I", "-B", "-c", body], cwd=root, capture_output=True,
+                               text=True, timeout=150)
+        self.assertEqual(check.returncode, 0, check.stderr)
+
     def test_native_reader_without_compute_daemon_or_pythonpath(self):
         root = Path(__file__).resolve().parents[2]
         body = """
