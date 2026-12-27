@@ -141,13 +141,74 @@ order_material(v::OrderValue) = Dict("axis"=>String(v.axis),"domain"=>v.domain,"
 order_group(v::OrderValue) = (v.axis,v.domain)
 order_finite(v) = !isnothing(v.possible) && v.possible==v.known
 
+# A domain stamp must depend on the witnesses, even on two branches with
+# identical generation numbers. A treap ordered by id with deterministic
+# priorities gives the same root after checkpoint restore in any row order.
+# Updating an observation rehashes only the path to its leaf. Never use the
+# caller's lossy posting digest for this stamp.
+mutable struct OrderStamp
+    id::String
+    priority::String
+    leaf::String
+    root::String
+    left::Union{Nothing,OrderStamp}
+    right::Union{Nothing,OrderStamp}
+end
+
+# Domain trees update many short internal nodes. Use the host SHA-256
+# routine already used by RunStore for larger evidence buffers.
+order_stamp_hash(text)=native_content_hash(codeunits(text))
+order_root(t) = isnothing(t) ? "" : t.root
+order_precedes(a,b) = (a.priority,a.id)<(b.priority,b.id)
+function refresh_order_stamp!(t)
+    t.root=order_stamp_hash(string(order_root(t.left),"/",t.leaf,"/",order_root(t.right)))
+    return t
+end
+
+function join_order_stamps!(left,right)
+    isnothing(left) && return right
+    isnothing(right) && return left
+    if order_precedes(left,right)
+        left.right=join_order_stamps!(left.right,right)
+        return refresh_order_stamp!(left)
+    end
+    right.left=join_order_stamps!(left,right.left)
+    return refresh_order_stamp!(right)
+end
+
+function update_order_stamp!(t,id,leaf)
+    if isnothing(t)
+        isnothing(leaf) && error("Missing association stamp")
+        return refresh_order_stamp!(OrderStamp(id,order_stamp_hash(id),leaf,"",nothing,nothing))
+    elseif id==t.id
+        isnothing(leaf) && return join_order_stamps!(t.left,t.right)
+        t.leaf=leaf
+    elseif id<t.id
+        child=t.left=update_order_stamp!(t.left,id,leaf)
+        if !isnothing(child) && order_precedes(child,t)
+            t.left=child.right
+            child.right=refresh_order_stamp!(t)
+            return refresh_order_stamp!(child)
+        end
+    else
+        child=t.right=update_order_stamp!(t.right,id,leaf)
+        if !isnothing(child) && order_precedes(child,t)
+            t.right=child.left
+            child.left=refresh_order_stamp!(t)
+            return refresh_order_stamp!(child)
+        end
+    end
+    return refresh_order_stamp!(t)
+end
+
 mutable struct AssociationOrders
     records::Dict{String,NamedTuple}
     domains::Dict{Tuple{Symbol,String},Set{String}}
     postings::Dict{Tuple{Symbol,String,String},Set{String}}
     partial::Dict{Tuple{Symbol,String},Set{String}}
     generations::Dict{Tuple{Symbol,String},Int}
-    fingerprints::Dict{Tuple{Symbol,String},String}
+    stamps::Dict{Tuple{Symbol,String},OrderStamp}
+    definitions::Dict{Tuple{Symbol,String},Dict{DimensionDefinition,Set{String}}}
     readers::Dict{String,Set{String}}
     closed::Set{Tuple{Symbol,String}}
     digest::Function
@@ -155,21 +216,38 @@ mutable struct AssociationOrders
 end
 association_bucket(value) = content_hash(codeunits(value))
 order_epochs(index) = [(String(axis),domain,n) for ((axis,domain),n) in sort!(collect(index.generations);by=first)]
-AssociationOrders(;digest=association_bucket) = AssociationOrders(Dict(),Dict(),Dict(),Dict(),Dict(),Dict(),Dict(),Set(),digest,ReentrantLock())
+AssociationOrders(;digest=association_bucket) = AssociationOrders(Dict(),Dict(),Dict(),Dict(),Dict(),Dict(),Dict(),Dict(),Set(),digest,ReentrantLock())
+
+# Encoded JSON atoms are never the empty string.
+posting_atoms(value)=isempty(value.known) ? ("",) : value.known
+function drop_order_posting!(table,key,id)
+    bucket=get(table,key,nothing)
+    isnothing(bucket) && return # repeated atom or digest collision
+    delete!(bucket,id)
+    isempty(bucket) && delete!(table,key)
+end
 
 function withdraw_order_record!(index,id,existing)
     g = order_group(existing.value)
     for read in existing.reads
-        delete!(index.readers[read],id)
+        drop_order_posting!(index.readers,read,id)
     end
-    delete!(index.domains[g],id)
-    delete!(index.partial[g],id)
-    for x in existing.value.known
-        bucket = (g...,index.digest(x))
-        haskey(index.postings,bucket) && delete!(index.postings[bucket],id)
+    drop_order_posting!(index.domains,g,id)
+    if existing.indexed && order_finite(existing.value)
+        definitions=index.definitions[g]
+        drop_order_posting!(definitions,existing.value.definition,id)
+        isempty(definitions) && delete!(index.definitions,g)
+    else
+        drop_order_posting!(index.partial,g,id)
     end
+    if existing.indexed
+        for x in posting_atoms(existing.value)
+            drop_order_posting!(index.postings,(g...,index.digest(x)),id)
+        end
+    end
+    stamp=update_order_stamp!(index.stamps[g],id,nothing)
+    isnothing(stamp) ? delete!(index.stamps,g) : (index.stamps[g]=stamp)
     index.generations[g] = get(index.generations,g,0)+1
-    delete!(index.fingerprints,g)
     delete!(index.records,id)
 end
 
@@ -190,16 +268,19 @@ function revise_order!(index,id,value,bindings;reads=String[],indexed=true)
             push!(get!(Set{String},index.readers,read),id)
         end
         push!(get!(Set{String},index.domains,group),id)
-        partial = get!(Set{String},index.partial,group)
-        if !indexed || !order_finite(value) || value.definition!=get(ASSOCIATION_VIEWS,value.axis,nothing)
-            push!(partial,id)
+        if indexed && order_finite(value)
+            definitions=get!(Dict{DimensionDefinition,Set{String}},index.definitions,group)
+            push!(get!(Set{String},definitions,value.definition),id)
+        else
+            push!(get!(Set{String},index.partial,group),id)
         end
         if indexed
-            for x in value.known
+            for x in posting_atoms(value)
                 push!(get!(Set{String},index.postings,(group...,index.digest(x))),id)
             end
         end
-        delete!(index.fingerprints,group)
+        leaf=order_stamp_hash(canonical_bytes((id,row.material,row.bindings,row.reads,row.indexed)))
+        index.stamps[group]=update_order_stamp!(get(index.stamps,group,nothing),id,leaf)
         index.generations[group] = get(index.generations,group,0)+1
         return index
     end
@@ -217,17 +298,9 @@ function invalidate_order_read!(index,read)
     end
 end
 
-# Generation numbers are local to one history. After a checkpoint forks, two
-# different sets of witnesses may have the same generation. Cache a canonical
-# fingerprint per touched domain, shared with bounded scan continuations.
 function order_fingerprint(index,g)
-    return get!(index.fingerprints,g) do
-        rows = [begin
-            r = index.records[id]
-            (id,order_material(r.value),r.bindings,r.reads,r.indexed)
-        end for id in sort!(collect(get(index.domains,g,Set{String}())))]
-        semantic_hash([rows,g in index.closed])
-    end
+    root=order_root(get(index.stamps,g,nothing))
+    return content_hash(string(g in index.closed ? "closed/" : "open/",root))
 end
 
 orders_current(index,result) = lock(index.lock) do
@@ -244,7 +317,6 @@ function close_order_domain!(index,axis,domain)
         g = (axis,domain)
         if g ∉ index.closed
             push!(index.closed,g)
-            delete!(index.fingerprints,g)
             index.generations[g] = get(index.generations,g,0)+1
         end
     end
@@ -256,37 +328,39 @@ function posting_comparison(d)
 end
 
 function order_candidates(index,request,indexed)
-    value = request.value
-    g = order_group(value)
-    domain = get(index.domains,g,Set{String}())
-    if indexed && get(request,:direction,:above)==:above && !isempty(value.known) &&
-            posting_comparison(value.definition) && get(request,:use,:recall) in value.definition.uses &&
-            !isnothing(dimension_comparator(value.definition,get(request,:mode,:default)))
-        # Every known atom must be present in a fully enumerated superobject.
-        # A partial or missing index is always checked by the fallback scan.
-        lists = [get(index.postings,(g...,index.digest(x)),Set{String}()) for x in value.known]
-        sort!(lists;by=length)
+    value=request.value
+    g=order_group(value)
+    direction=get(request,:direction,:above)
+    supported=indexed && posting_comparison(value.definition) &&
+        get(request,:use,:recall) in value.definition.uses &&
+        !isnothing(dimension_comparator(value.definition,get(request,:mode,:default)))
+    posting(x)=get(index.postings,(g...,index.digest(x)),Set{String}())
+    if supported && direction==:above && !isempty(value.known)
+        # A finite superobject must include every witnessed atom.
+        lists=sort!(posting.(value.known);by=length)
         ids=copy(first(lists))
-        for posting in Iterators.drop(lists,1)
+        for list in Iterators.drop(lists,1)
             isempty(ids) && break
-            intersect!(ids,posting)
+            intersect!(ids,list)
         end
-        # An incompatible declaration is unknown, never a negative posting.
-        for id in get(index.partial,g,Set{String}())
-            row=index.records[id]
-            if !row.indexed || !order_finite(row.value) || row.value.definition!=value.definition
-                push!(ids,id)
-            end
+    elseif supported && direction==:below && !isnothing(value.possible)
+        # A nonempty finite subobject must have an atom within the upper
+        # bound. The empty object has its own posting. Recheck order and
+        # multiplicity in dimension_order, including with colliding digests.
+        ids=copy(posting(""))
+        for atom in value.possible
+            union!(ids,posting(atom))
         end
-        if value.definition!=get(ASSOCIATION_VIEWS,value.axis,nothing)
-            # A custom query may share a name with a built-in definition.
-            for id in domain
-                index.records[id].value.definition!=value.definition && push!(ids,id)
-            end
-        end
-        return sort!(collect(ids))
+    else
+        return sort!(collect(get(index.domains,g,Set{String}())))
     end
-    return sort!(collect(domain))
+    # Open bounds, absent indexes and incompatible declarations all need
+    # semantic checks. Never enumerate the query's own definition bucket.
+    union!(ids,get(index.partial,g,()))
+    for (definition,other) in get(index.definitions,g,())
+        definition==value.definition || union!(ids,other)
+    end
+    return sort!(collect(ids))
 end
 
 include("OrderRetrieval.jl")
@@ -347,9 +421,12 @@ function query_orders(index,requests;indexed=true,compressed=true,max_work=typem
         groups = [order_group(r.value) for r in requests]
         identity = [(String(g[1]),g[2],get(index.generations,g,0),order_material(r.value),
             string(get(r,:direction,:above)),string(get(r,:mode,:default)),string(get(r,:use,:recall))) for (g,r) in zip(groups,requests)]
-        readset = if !isnothing(cursor) || max_work<typemax(Int)
+        candidates=if !isnothing(cursor) || max_work<typemax(Int)
+            [order_candidates(index,r,indexed) for r in requests]
+        end
+        readset = if !isnothing(candidates)
             fingerprints = [order_fingerprint(index,g) for g in groups]
-            semantic_hash([identity,fingerprints,indexed,compressed,explain,[string.(r) for r in rules],[order_candidates(index,r,indexed) for r in requests]])
+            semantic_hash([identity,fingerprints,indexed,compressed,explain,[string.(r) for r in rules],candidates])
         end
         matches = [Dict{String,String}() for _ in requests]
         proofs = [Dict{String,Any}() for _ in requests]
@@ -375,7 +452,7 @@ function query_orders(index,requests;indexed=true,compressed=true,max_work=typem
         work = 0
         for i in i0:length(requests)
             r = requests[i]
-            ids = order_candidates(index,r,indexed)
+            ids = isnothing(candidates) ? order_candidates(index,r,indexed) : candidates[i]
             cache = Dict{String,NamedTuple}()
             page=(i==i0 ? j0 : 1):length(ids)
             offset=work
