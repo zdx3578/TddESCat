@@ -168,15 +168,20 @@ class CodexFeedbackTests(unittest.TestCase):
             two = self.publish_issue(ledger, "second", "second-defect", consumer="codex")
             worker = """
 import json, sys
+sys.path.insert(0, sys.argv[2])
 from tddesc_tools.codex_feedback import FeedbackLedger
 row = FeedbackLedger(sys.argv[1]).claim_next('codex')
 print(json.dumps(row), flush=True)
 sys.stdin.read()
 """
-            with subprocess.Popen([sys.executable, "-c", worker, temporary], stdin=subprocess.PIPE,
+            source = str(Path(__file__).resolve().parents[2]/"python/src")
+            with subprocess.Popen([sys.executable, "-B", "-c", worker, temporary, source], stdin=subprocess.PIPE,
                                   stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) as client:
                 try:
-                    started = json.loads(client.stdout.readline())
+                    line = client.stdout.readline()
+                    if not line:
+                        self.fail("Feedback worker exited without a claim. " + client.stderr.read())
+                    started = json.loads(line)
                 finally:
                     client.terminate()
                     client.communicate(timeout=30)

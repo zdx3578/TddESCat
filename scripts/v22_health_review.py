@@ -10,6 +10,30 @@ from scripts.v22_health_catalog import coverage, live_rates, verify_native
 from scripts.v22_live_health import LiveHealth, VERSION
 
 
+def verify_process_readings(detail, actual, commitment, counts):
+    """Close the offered tie against the candidate ledger and the forecast against the raw settlement."""
+    offered = detail.get("coverage")
+    admission = actual.get("projection", {}).get("alternatives", {}).get("coverage")
+    if admission is not None:
+        require((admission["status"] == "offered") == bool(offered), "unmatched coverage opportunity")
+    if offered:
+        require(admission and all(admission[k] == offered[k] for k in ("index", "sources"))
+                and offered["issued"] == (offered["alternative"] == detail["selected_action"])
+                and counts["coverage_dispatched"] == int(offered["issued"]), "changed coverage consumer")
+    process = detail.get("process") or {}
+    settlement = commitment.get("information")
+    require(bool(settlement) == ("hit" in process), "unmatched ordered process")
+    if settlement:
+        outcome = ("refuted" if not process["hit"] else "repeated"
+                   if process["mode"] == "candidate" and process["separate"] else "unchanged")
+        require(process["actual"] == settlement["actual"] and process["hit"] == settlement["matched"]
+                and settlement["outcome"] == outcome and counts["process_used"] == int(process["applied"])
+                and counts["process_hits"] == int(process["applied"] and process["hit"])
+                and counts["process_retested"] == int(process["separate"])
+                and counts["process_confirmed"] == int(process["separate"] and process["hit"]),
+                "changed ordered process result")
+
+
 class Review:
     def __init__(self, public, width):
         self.public, self.width = public, width
@@ -52,6 +76,7 @@ class Review:
         require(counts["final_single_exact"]+counts["final_multi_exact"] == prediction["exact_nonempty"]
                 and sum(actual["changes"]) == counts["phase_edits"] and counts["restored"] == actual["restored"],
                 "independent step mismatch")
+        verify_process_readings(detail, actual, check["adjacent_effect"], counts)
         ordered = check["adjacent_effect"]["ordered"]
         require((ordered["status"] == "scored") == bool(counts["ordered_known"])
                 and (not counts["ordered_known"] or

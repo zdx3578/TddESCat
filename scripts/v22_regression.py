@@ -3,6 +3,7 @@ from builtins import ExceptionGroup
 from concurrent.futures import ThreadPoolExecutor
 import json
 from pathlib import Path
+import os
 import re
 import subprocess
 import sys
@@ -36,7 +37,7 @@ if not names or len(names)!=len(set(names)):
     raise ValueError("Missing or repeated test")
 result=unittest.TextTestRunner(verbosity=2).run(program)
 skipped=dict((case.id(),reason) for case,reason in result.skipped)
-required=("test_v22_health.", "test_v22_live_health.", "test_v22_health_catalog.",
+required=("test_v22_health.", "test_v22_live_health.", "test_v22_health_catalog.", "test_v22_process_health.",
           "test_v22_scoped_programs.", "test_v21_review_delivery.","test_v21_review_cadence.","test_v22_reflection.","test_v21_operator_monitor.","test_v21_projection.","test_v21_control_sufficiency.","test_v21_quotient_live.",
           "test_v21_quotient_control.","test_v22_kernel.","test_v22_protocol.", "test_v22_role_prefix.","test_v22_operational.",
           "test_v22_current_probes.", "test_v22_capabilities.", "test_v22_reader_runtime.", "test_v22_object_history.", "test_v22_object_closure.", "test_v22_handoffs.", "test_v22_role_fit.",
@@ -100,7 +101,12 @@ class Checks:
     def jl(self, name, *args):
         source = self.base["julia"]/(name+".jl")
         argv = julia_command(ROOT, self.native, "-O0", str(source), *map(str, args))
-        self.run("julia-"+name, argv, env=julia_environment(self.native))
+        env = julia_environment(self.native)
+        if name == "v21_process_conditions":
+            env["TDDE_PROCESS_CASE"] = str(self.root/"process.json")
+        elif name == "v21_repeated_coverage":
+            env["TDDE_COVERAGE_CASE"] = str(self.root/"coverage.json")
+        self.run("julia-"+name, argv, env=env)
 
     def bench(self, name, *args):
         self.run(name, [*PY, self.base["bench"]/(name+".py"), *args],
@@ -177,7 +183,7 @@ class Checks:
             ("v22_joint_search",), ("v22_join_support",), ("v22_integer_expressions",),
             ("v22_support_image_inputs",), ("v22_unclaimed",), ("v22_anti_unify",), ("v21_process_terms",), ("v22_window_routing",), ("v14_window_diagnosis",), ("v22_producer_nodes",), ("v22_open_diagrams",), ("v21_open_programs",),
             ("v21_native_goal_fibers",), ("v21_capability_selection",), ("v13_exact",),
-            ("v21_repeated_coverage",), ("v21_scoped_claims",), ("v21_membership_learning",),
+            ("v21_process_conditions",), ("v21_repeated_coverage",), ("v21_scoped_claims",), ("v21_membership_learning",),
             ("v22_quotient_paths", self.gap, out/"quotient_paths.json"),
             ("v21_recovery_protocol",), ("v21_member_checkpoint",), ("v22_response_sources",), ("v22_scoped_programs", out/"programs.json"),
             ("v21_source_routes", out/"sources.json", out/"phases.json"),
@@ -195,6 +201,13 @@ class Checks:
             ("v22_commitment", out/"commitment.json", out/"unsent"),
         ]
         self.parallel([(self.jl, *args) for args in suites] + [(self.protocol,)])
+        self.run("process-receipts", [*PY, "-m", "unittest", "-v", "tests.python.test_v21_process_audit",
+                                      "tests.python.test_v21_repeated_coverage"],
+                 env=dict(os.environ, PYTHONPATH="python/src:scripts:.", TDDE_PROCESS_CASE=str(out/"process.json"),
+                          TDDE_COVERAGE_CASE=str(out/"coverage.json")))
+        process = (out/"process-receipts.log").read_text()
+        if "skipped" in process or not process.rstrip().endswith("OK"):
+            raise ValueError("Missing native process receipts")
         self.bench("v22_commitment_audit", out/"commitment.json", "--withdrawal", out/"unsent",
                    "--mixed", out/"commitment.json.mixed")
         self.bench("v22_round_audit", out)

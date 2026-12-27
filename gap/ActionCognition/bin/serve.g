@@ -307,6 +307,17 @@ ACRequest := function(stream,op,n,state,initial)
         fi;
         if parameters[1] in [-1,-2] then
             if parameters[2]<1 then Error("empty public ranking"); fi;
+            if parameters[1]=-2 and parameters[6]=2 then
+                if parameters[5]<0 or parameters[7]<>0 or not parameters[3] in [0..127] then
+                    Error("invalid process domain");
+                fi;
+                width:=0;
+                if parameters[3]<>0 then width:=7; fi;
+                revision:=ACRead(stream,width);
+                legs:=ACRead(stream,parameters[5]);
+                rows:=List([1..parameters[2]],i->ACRead(stream,width+2));
+                return ACObservedRestriction(parameters,rows,revision,legs);
+            fi;
             if parameters[1]=-2 and parameters[6]=1 then
                 if parameters[7]<1 then Error("empty public rank"); fi;
                 return ACRankedAlternatives(a,parameters,List([1..parameters[2]],

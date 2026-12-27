@@ -289,3 +289,42 @@ ACTestBindingPreimages:=function()
     Print("Projected member domains: ",count,"\n");
 end;
 ACTestBindingPreimages();
+
+# Same support under all seven history coordinates. Repetition is evidence
+# from distinct segments, never a new label or a separate control right.
+ACTestObservedRestriction := function()
+    local mask,rows,answer,i,a,b,k,count,h,expected,choice;
+    count:=0;
+    for mask in [0..127] do
+        h:=[-2,8,mask,9,0,2,0];
+        rows:=List([0..7],i->Concatenation([1,i+1],List([1..7],k->ACDecisionBit(k=i))));
+        answer:=ACObservedRestriction(h,rows,[0,0,0,0,0,0,0],[]);
+        expected:=[1];
+        for k in [1..7] do
+            if QuoInt(mask,2^(k-1)) mod 2=0 then Add(expected,k+1); fi;
+        od;
+        if answer<>Concatenation([4-ACDecisionBit(mask=127),1,0],expected) then
+            Error("lost or invented process occurrence");
+        fi;
+        count:=count+1;
+    od;
+    for a in [1,2] do
+        for b in [1,2] do
+            for k in [2,3] do
+                for i in Tuples([0,1,2],3) do
+                    choice:=0;
+                    if a=1 and b=2 and k=3 and 0 in i then choice:=1+Position(i,0); fi;
+                    if a<>1 then expected:=2;
+                    elif b=2 then expected:=4; else expected:=3; fi;
+                    answer:=ACObservedRestriction([-2,2,0,k,4,2,0],[[1,1],[a,b]],[],Concatenation([2],i));
+                    if answer<>[expected,ACDecisionBit(k<>b),choice,1,2] then Error("false repeat"); fi;
+                    count:=count+1;
+                od;
+            od;
+        od;
+    od;
+    if ACObservedRestriction([-2,1,1,1,0,2,0],[[1,1,1,0,0,0,0,0,0]],
+                [0,0,0,0,0,0,0],[])<>[1,0,0] then Error("wrong unseen cell"); fi;
+    Print("Observed process restrictions checked ",count+1,"\n");
+end;
+ACTestObservedRestriction();

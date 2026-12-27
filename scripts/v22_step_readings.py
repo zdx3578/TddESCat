@@ -294,6 +294,50 @@ def assess_plan(control, command, after, counts, signals):
                 covered=covered, outside=screen-failed)
 
 
+def process_result(ticket, command, event, phases, counts, signals, details):
+    """Compare a frozen question to all public changes, including the order of returns."""
+    proposal = ticket.get("coverage")
+    if proposal:
+        selected = proposal["alternative"] == command
+        require(proposal["issued"] is selected and 1 < proposal["index"] <= len(ticket["route"]["commands"]) and
+                ticket["route"]["commands"][proposal["index"]-1] == proposal["alternative"] and
+                set(proposal["sources"]) <= set(ticket["reads"]), "unbound coverage proposal")
+        counts.update(coverage_offered=1, coverage_dispatched=int(selected))
+        details["coverage"] = dict(index=proposal["index"], alternative=proposal["alternative"],
+                                   issued=selected, sources=proposal["sources"])
+    test = ticket.get("information")
+    order = ticket["generation"]["ordered"]
+    used = order["status"] == "process"
+    require(used == bool(test and test["applied"]), "unsigned process use")
+    if not test:
+        return
+    mode, support, expected = test["mode"], test["support"], test["expected"]
+    sources = test["sources"]
+    require(mode in ("unseen", "ambiguous", "candidate", "repeated")
+            and len(set(sources)) == len(sources) > 0 and event not in sources
+            and set(sources) <= set(ticket["reads"]) and len(set(support)) == len(support)
+            and set(support) <= set(sources) and bool(support) == (mode != "unseen")
+            and (expected is not None) == (mode in ("candidate", "repeated")), "invalid process evidence")
+    counts.update(process_questions=1, process_supported=int(expected is not None))
+    details["process"] = row = dict(mode=mode, mask=test["mask"], key=test["current"],
+                                    support=support, separate=test["separate"], applied=used)
+    if expected is None:
+        require(not used, "unresolved process applied")
+        return
+    actual = identity([sorted(phase) for phase in phases])
+    matched = actual == expected
+    row.update(actual=actual, expected=expected, hit=matched)
+    if test["separate"]:
+        counts.update(process_retested=1, process_confirmed=int(matched))
+        signals["process_retest"] = matched
+    if used:
+        require(mode == "repeated" and len(support) >= 2 and order["sources"] == support
+                and expected == identity([sorted(window) for window in order["windows"]]),
+                "different ordered program at commitment")
+        counts.update(process_used=1, process_hits=int(matched))
+        signals["process_reuse"] = matched
+
+
 def order_result(generation, phases, counts, signals, details):
     order = generation["ordered"]
     windows = order["windows"]
@@ -378,6 +422,7 @@ def read_step(event, decision, prior, data, previous, laws, step):
     elif not outputs["final"]:
         counts["abstained"] = 1
     order_result(ticket["generation"], phases, counts, signals, details)
+    process_result(ticket, cmd, event["event_id"], phases, counts, signals, details)
     details["prefix"] = assess_plan(ticket.get("control"), cmd, frames[-1], counts, signals)
     supported_previous = previous if event["before_ref"] in report.get("events", ()) else 0
     measured, checks, details["claims"] = assess_claims(report, proof, cmd, supported_previous, before,

@@ -128,21 +128,8 @@ function coverage_proposal(memory,frame,menu,route)
         all(s->iszero(first(s)),route.scores) || return nothing
     state=memory.generated
     state.ordered.previous==0 && !isempty(state.ordered.cases) || return nothing
-    test=A.process_query(state,frame,route.baseline,menu,memory.solve,action_equalizer(memory))
-    isnothing(test) && return nothing
-    q=test.query
-    q.mode==:repeated && q.separate && iszero(q.mask) || return nothing
-    allowed=sort!(unique!(collect(Int,menu)))
-    known=Set{A.Command}()
-    sources=String[]
-    for r in state.ordered.cases
-        r.command in commands && r.menu==allowed && r.prior==frame || continue
-        push!(known,r.command)
-        push!(sources,r.event)
-    end
-    index=findfirst(c->c ∉ known,commands)
-    isnothing(index) && return nothing
-    (;version=1,index,alternative=commands[index],query=q,sources=sort!(sources))
+    A.process_query(state,frame,route.baseline,menu,memory.solve,action_equalizer(memory);
+                    alternatives=commands)
 end
 
 include("ResponseAdmission.jl")

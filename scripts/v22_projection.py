@@ -4,7 +4,7 @@ import json
 
 import numpy as np
 
-from scripts.v22_operational import match, members, require, unique_site
+from scripts.v22_operational import action, match, members, require, unique_site
 
 
 def checks(frame, pattern, site):
@@ -151,7 +151,7 @@ def check_ranking(rows, menu):
 
 
 def check_restriction(decision, stage, report):
-    from scripts.v22_operational import action, digest
+    from scripts.v22_operational import digest
     rows = stage["ranking"]
     admission = decision.get("adjacent_admission")
     ticket = decision.get("adjacent_effect")
@@ -177,6 +177,56 @@ def check_restriction(decision, stage, report):
     return dict(considered=len(rows), initial=len(initial["indices"]), consumed=len(used["indices"]),
                 blocked=dict(Counter(map(str, initial["blocked"]))), restored=bool(retry),
                 supplements=len(late))
+
+
+def check_repeated_domain(ticket, rank, before, records, menu, frame):
+    """Also check omissions using only the pre-dispatch support, never the issued result."""
+    route, proof = ticket["route"], ticket.get("coverage")
+    commands = list(map(tuple, route["commands"]))
+
+    def blocked(reason):
+        require(proof is None, "coverage without an available repeat opportunity")
+        return dict(status=reason)
+
+    if len(commands) <= 1:
+        return blocked("single")
+    if rank[-1] != 0:
+        return blocked("visited")
+    if route["changed"] or route["target"] or any(s[0] for s in route["scores"]):
+        return blocked("controlled")
+    if not records or records[-1]["event"] == before:
+        return blocked("ongoing" if records else "empty")
+
+    # A withdrawal can split a segment. Rebuild the links over the very
+    # same ordered, pre-action population, including nonmatching commands.
+    selected = {c: [] for c in commands}
+    segment = 0
+    prior = None
+    allowed = sorted(set(menu))
+    for r in records:
+        if prior is None or prior != r["before"]:
+            segment += 1
+        prior = r["event"]
+        c = r["command"]
+        if c in selected and r["menu"] == allowed and np.array_equal(r["prior"], frame):
+            selected[c].append((segment, r))
+    base = selected[commands[0]]
+    if len({k for k, _ in base}) < 2:
+        return blocked("insufficient")
+    # Mask zero entails an identical entire ordered response. Equal net
+    # changes with different intermediate frames do not prove a repeat.
+    if any(not np.array_equal(r["frames"], base[0][1]["frames"]) for _, r in base[1:]):
+        return blocked("different_process")
+    first = next((i for i, c in enumerate(commands, 1) if not selected[c]), None)
+    if first is None:
+        return blocked("exhausted")
+    support = [r["event"] for _, r in base]
+    sources = sorted(r["event"] for rows in selected.values() for _, r in rows)
+    require(proof is not None, "missing repeated coverage")
+    require(proof["index"] == first and proof["alternative"] == list(commands[first-1])
+            and proof["sources"] == sources and proof["query"]["support"] == support,
+            "mismatched repeated coverage")
+    return dict(status="offered", index=first, sources=sources, support=support)
 
 
 def task_context(public, session=None):
@@ -275,6 +325,9 @@ class ProjectionLedger:
         key = event["event_id"]
         if continuous:
             self.input[key] = dict(event=key, prior=prior["frame"][-1], after=reply["frame"][-1], frames=reply["frame"])
+            if self.ranked and "action" in event:
+                self.input[key].update(before=event["before_ref"], command=action(event["action"]),
+                                       menu=sorted(set(prior["available_actions"])))
         stages = self.rows.get(event["command_ref"], ())
         if (self.tasks is not None and isolated is None) or review is not None:
             require(stages, "task dispatch without a public prefix")
@@ -329,6 +382,10 @@ class ProjectionLedger:
                 require(ids == report["events"] and locked == report["stamp"]["locked"],
                         "last projection differs from decision")
             records = [self.input[k] for k in ids]
+            if self.ranked and r is stages[-1]:
+                provenance["alternatives"]["coverage"] = check_repeated_domain(
+                    decision["adjacent_effect"], raw["ranking"][0][6:], event["before_ref"],
+                    records, menus, prior["frame"][-1])
             version = (sample or {}).get("version", 1)
             if r is stages[-1] and sample:
                 require(version == report.get("member_version", 1) and

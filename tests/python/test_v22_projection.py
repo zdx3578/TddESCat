@@ -21,6 +21,48 @@ def subject(events, locked=False):
     return dict(stamp=dict(locked=locked), events=list(events))
 
 
+class RepeatedAdmission(unittest.TestCase):
+    def test_all_sources_and_missing_opportunity(self):
+        from scripts.v22_projection import check_repeated_domain
+        a, b, c = ([i, -1, -1] for i in range(1, 4))
+        menu = [1, 2, 3]
+        frame = [[1, 0, 2]]
+        route = dict(commands=[a, b, c], changed=False, target=[], scores=[[0, 0, 0]]*3)
+        rows = [dict(command=tuple(cmd), event=name, before=parent, menu=menu, prior=frame,
+                     frames=[[[1, 7, 2]], frame])
+                for cmd, name, parent in ((a, "a1", "root"), (b, "b1", "a1"), (a, "a2", "restart"))]
+        proof = dict(index=3, alternative=c, sources=["a1", "a2", "b1"], query=dict(support=["a1", "a2"]))
+
+        def run(records=rows, coverage=proof, before="new", rank=(3, 0), control=route):
+            return check_repeated_domain(dict(route=control, coverage=coverage), rank, before, records, menu, frame)
+
+        self.assertEqual(run(), dict(status="offered", index=3, sources=proof["sources"], support=["a1", "a2"]))
+        with self.assertRaisesRegex(ValueError, "missing repeated coverage"):
+            run(coverage=None)
+        for change in (dict(query=dict(support=["a2", "a1"])), dict(alternative=b), dict(sources=["a1", "a2"])):
+            with self.assertRaisesRegex(ValueError, "mismatched repeated"):
+                run(coverage=dict(proof, **change))
+        for kwargs, reason in (
+                (dict(before="a2"), "ongoing"), (dict(rank=(3, 1)), "visited"),
+                (dict(control=dict(route, changed=True)), "controlled"),
+                (dict(control=dict(route, commands=[a])), "single"),
+                (dict(records=[]), "empty"),
+                (dict(records=[*rows[:2], dict(rows[2], before="b1")]), "insufficient"),
+                (dict(records=[*rows[:2], dict(rows[2], menu=[1, 2])]), "insufficient"),
+                (dict(records=[*rows[:2], dict(rows[2], prior=[[2, 0, 1]])]), "insufficient"),
+                (dict(records=[*rows[:2], dict(rows[2], frames=[[[1, 9, 2]], frame])]), "different_process"),
+                (dict(records=[*rows, dict(rows[1], event="c1", command=tuple(c))]), "exhausted")):
+            self.assertEqual(run(**kwargs, coverage=None), dict(status=reason))
+            with self.assertRaisesRegex(ValueError, "without an available"):
+                run(**kwargs)
+        # Withdrawing the intermediate proof makes command two the first
+        # unseen one without losing either independent source for one.
+        revised = dict(proof, index=2, alternative=b, sources=["a1", "a2"])
+        self.assertEqual(run(rows[::2], revised)["index"], 2)
+        with self.assertRaises(ValueError):
+            run(rows[::2])
+
+
 class ProjectionProof(unittest.TestCase):
     def test_held_out_forecast(self):
         initial = [[2, 0, 3]]

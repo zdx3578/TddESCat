@@ -1033,6 +1033,36 @@ ACPublicSupport := function(versions,width,groups,positive,claims,compose)
         [ACDecisionBit(winner<>0 and ACOrderWithin([1..width],Set(domains[winner]),0))]);
 end;
 
+# Restrict a labelled family to the observed cell before testing repeated
+# support. Segment membership proves independence, never separation.
+# Column counts are present only for a request for an untried alternative.
+ACObservedRestriction := function(header,rows,current,counts)
+    local mask,now,fields,selected,labels,segments,separate,mode,choice;
+    mask:=header[3]; now:=header[4];
+    if not mask in [0..127] or now<1 or IsEmpty(rows) or
+       ForAny(rows,r->r[1]<1 or r[2]<1 or r[2]>now) or
+       ForAny(counts,c->c<0) or (not IsEmpty(counts) and counts[1]<>Length(rows)) then
+        Error("invalid observed restriction");
+    fi;
+    fields:=Filtered([1..7],i->QuoInt(mask,2^(i-1)) mod 2=1);
+    selected:=[1..Length(rows)];
+    if not IsEmpty(fields) then
+        selected:=Filtered(selected,i->ForAll(fields,j->rows[i][j+2]=current[j]));
+    fi;
+    labels:=Set(selected,i->rows[i][1]);
+    segments:=Set(selected,i->rows[i][2]);
+    separate:=not IsEmpty(selected) and not now in segments;
+    if IsEmpty(labels) then mode:=1;
+    elif Length(labels)>1 then mode:=2;
+    elif Length(segments)>1 then mode:=4;
+    else mode:=3; fi;
+    choice:=0;
+    if mode=4 and separate and mask=0 and 0 in counts then
+        choice:=Position(counts,0);
+    fi;
+    return Concatenation([mode,ACDecisionBit(separate),choice],selected);
+end;
+
 # Restrict the already ordered population before any adjacent program is
 # expanded. A nonzero reason is the first missing signed guard. Index 1
 # remains the incumbent even when no alternative may take this route.

@@ -14,11 +14,29 @@ struct OrderedCase
     parity::Int
 end
 
+# The archived frames and menus above are immutable. An index entry owns
+# only row numbers. A reset changes the segment but retains same-level
+# observations. Rebuilding a level reconstructs the index from its rows.
+const OrderedCommands=Dict{Command,Vector{Int}}
+const OrderedQuestions=Dict{Tuple{Vector{Int},PublicImage},OrderedCommands}
+function index_ordered!(questions,row,i)
+    commands=get!(OrderedCommands,questions,(row.menu,row.prior))
+    push!(get!(Vector{Int},commands,row.command),i)
+end
+
 mutable struct OrderedBank
     cases::Vector{OrderedCase}
     previous::Int
     clock::Set{Address}
     projected::Vector{OrderedCase}
+    questions::OrderedQuestions
+end
+function OrderedBank(cases,previous,clock,projected)
+    questions=OrderedQuestions()
+    for (i,r) in pairs(cases)
+        index_ordered!(questions,r,i)
+    end
+    OrderedBank(cases,previous,clock,projected,questions)
 end
 OrderedBank()=OrderedBank(OrderedCase[],0,Set{Address}(),OrderedCase[])
 ordered_break!(bank::OrderedBank)=(bank.previous=0;nothing)
@@ -35,6 +53,7 @@ function ordered_learn!(bank::OrderedBank,frame,change;menu=Int[])
     push!(bank.cases,OrderedCase(change.event,change.command,frame,change.windows,
                                 change.endpoint,shape,colours,origin,bank.previous,
                                 sort!(unique!(collect(Int,menu))),bank.previous==0 ? 0 : 1-last(bank.cases).parity))
+    index_ordered!(bank.questions,last(bank.cases),length(bank.cases))
     bank.previous=first(change.command)
     nothing
 end
