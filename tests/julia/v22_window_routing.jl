@@ -159,4 +159,125 @@ end
         @test isnothing(T.active_window_construction_request(r,state,obs))
     end
 end
+
+@testset "跨窗实际取片后仍须独立来源，撤证前后两次核对" begin
+    raw(x)=T.parse_json(T.JSON.json(x))
+    domain=("game",1,(2,3))
+    obs=(game_id="game",levels_completed=1,frames=[zeros(Int,2,3)])
+    function state()
+        task=(;domain,base_question="q",front=(catalog="c",),accepted=String[])
+        bank=(;queue=["other","q"],tasks=Dict("q"=>task))
+        return (;constructions=bank,dependencies=T.DependencyIndex())
+    end
+    function witness(k,id,scope,event,i,outcome;proof=id*"-proof")
+        fact=(;id,scope,event,sequence=i,proof,question="q",purpose="prediction",reader="effect",
+            eligible=true,group="group"*string(i),outcome)
+        T.publish_scoped_facts!(k,[(;fact,reads=[event,proof])])
+    end
+    evidence(ref)=(;event=ref,check="ok",residuals=[(window="final",phase=1,old=1,new=2)],qualifications=[])
+    propose(k,refs,w="w5")=T.diagnosis_construction_requests((;knowledge=k),evidence.(refs),w;verify_sources=true)
+    choose(k,rows)=T.active_window_construction_request(rows,k,obs)
+    function take(k,request)
+        bank=k.constructions
+        feedback=Ref{Any}(nothing)
+        copybank=merge(bank,(queue=copy(bank.queue),))
+        selected=T.window_construction_slice(copybank,request,feedback;knowledge=k)
+        @test selected==feedback[].selected
+        return feedback[]
+    end
+    N.with_backend(N.contract()) do
+        k=state()
+        witness(k,"first","alpha","e1",1,:refuted)
+        witness(k,"second","beta","e2",2,:unread)
+        root=only(propose(k,["e1"]))
+        old=raw(root)
+        alternative=raw(only(propose(k,["e2"])))
+        @test root.source.revision.cause==:counterexample
+        @test alternative["source"]["revision"]["cause"]=="missing_independent_read"
+        @test choose(k,[old,alternative])===old
+        @test take(k,old).status=="construction_slice_reordered"
+        T.invalidate_dependents!(k.dependencies,["first-proof"])
+        @test isempty(propose(k,["e1"]))
+        @test choose(k,[old,alternative])===alternative
+        stale=take(k,old)
+        @test stale.status=="stale_construction_scope" && stale.selected=="other"
+        witness(k,"verified","beta","e4",4,:supported)
+        @test isnothing(choose(k,[alternative]))
+        @test take(k,alternative).status=="stale_construction_scope"
+
+        k=state()
+        witness(k,"first","alpha","e1",1,:refuted)
+        basis=T.residual_basis(old,Dict("e1"=>evidence("e1").residuals))
+        closed=(;id=root.id,window="w5",owner="construction",event="e6",proof="proof6",
+            status="construction_slice_reordered")
+        history=Dict(root.id=>basis)
+        resume(p,events;previous=Dict(),original=[old],feedback=[closed],bases=history,pending=())=
+            T.construction_attempts(p,original,previous,bases,feedback,pending,evidence.(events),
+                "w10","game";verify_sources=true)
+        @test_throws ErrorException T.construction_attempts([root],(),Dict(),Dict(),(),(),(),"w10","game")
+        legacy=deepcopy(old)
+        delete!(legacy["source"],"version")
+        @test_throws ErrorException resume([root],["e6","e7"];original=[legacy])
+        cold=resume([root],["e6","e7"])
+        @test isempty(cold.proposals) && length(cold.waiting)==1
+        @test isempty(resume([root],["e6","e7"];previous=raw(cold.waiting),
+            original=(),feedback=(),bases=Dict()).proposals)
+        witness(k,"later","alpha","e8",8,:refuted)
+        fresh=only(propose(k,["e8"],"w10"))
+        @test isempty(resume([fresh],["e8","e6"]).proposals)
+        again=resume([fresh],["e7","e8"];previous=raw(cold.waiting),original=(),feedback=(),bases=Dict())
+        retry=only(again.proposals)
+        @test retry.source.revision==old["source"]["revision"]
+        @test retry.continuation.status==closed.status && retry.continuation.support==["e1","e6","e8"]
+        @test retry.continuation.reason=="new_source" && retry.continuation.trigger==["e8"]
+        @test again.inherited[retry.id]==raw(basis)
+        work=(pending_requests=[retry],)
+        rows=[evidence("e7"),evidence("e8")]
+        schedule,proof=T.route_window_requests(work,rows,T.diagnosis_pressure(rows),
+            Dict("e1"=>"a","e6"=>"b","e8"=>"c"),"w10";previous=Dict(),inherited=again.inherited)
+        @test only(proof.evidence).groups==["a","c"]
+        @test sort(collect(keys(schedule.construction_evidence[retry.id])))==["e1","e8"]
+        reopened=raw(retry)
+        push!(k.constructions.tasks["q"].accepted,"earlier-answer")
+        @test choose(k,[reopened])===reopened
+        @test take(k,reopened).selected=="q"
+        witness(k,"unrelated","alpha","e9",9,:supported)
+        T.invalidate_dependents!(k.dependencies,["unrelated-proof"])
+        @test choose(k,[reopened])===reopened
+        # A newer revision of the same scope cannot borrow the old priority.
+        T.invalidate_dependents!(k.dependencies,["first-proof"])
+        @test isnothing(choose(k,[reopened]))
+        revised=only(propose(k,["e8"],"w10"))
+        @test revised.source.revision.since==8
+        replaced=resume([revised],["e8"];pending=[reopened],original=(),feedback=(),bases=Dict())
+        @test only(replaced.superseded)==(;prior=retry.id,replacement=revised.id)
+        @test isempty(replaced.inherited) && only(replaced.proposals)==revised
+        @test choose(k,[reopened,raw(revised)])["id"]==revised.id
+
+        k=state()
+        for ref in ["e1","e2","e8"]
+            T.write_construction_owner!(k,"link-"*ref,(;kind=:construction_source_use,task="q",event=ref);reads=[ref])
+        end
+        pair=only(propose(k,["e1","e2"]))
+        extra=only(propose(k,["e1","e2","e8"],"w10"))
+        result=resume([extra],["e6","e8"];original=[raw(pair)],feedback=[merge(closed,(id=pair.id,))],
+            bases=Dict(pair.id=>basis))
+        restored=raw(only(result.proposals))
+        @test restored["source"]["links"]==["link-e1","link-e2","link-e8"]
+        @test choose(k,[restored])===restored
+        T.invalidate_dependents!(k.dependencies,["link-e2"])
+        @test isnothing(choose(k,[restored]))
+        @test isempty(propose(k,["e1","e2"]))
+        @test take(k,restored).status=="stale_construction_scope"
+        retained=(;kind=:construction_residual,key="q",status=:blocked_read,language="root",receipts=[(event="e1",)])
+        T.write_construction_owner!(k,"origin",retained;reads=["e1"])
+        conflict=raw(only(propose(k,["e1"])))
+        @test choose(k,[conflict])===conflict
+        T.write_construction_owner!(k,"origin",merge(retained,(language="other",));reads=["e1"])
+        @test isnothing(choose(k,[conflict]))
+        accepted=raw(only(propose(k,["e1"])))
+        T.write_construction_owner!(k,"origin",merge(retained,(status=:adopted,));reads=["e1"])
+        @test isempty(propose(k,["e1"])) && isnothing(choose(k,[accepted]))
+    end
+end
 end

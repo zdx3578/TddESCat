@@ -163,7 +163,7 @@ def routes(public, windows):
     next_step = 1
     waiting = defaultdict(list)
     counts, changes = Counter(), []
-    pending, inactive, blocked = {}, set(), {}
+    pending, inactive, attempts = {}, set(), {}
     for window in windows:
         body = json.loads(public_blob(public, window["record"]))
         require(body["start_step"] == window["start"] == next_step and body["end_step"] == window["end"]
@@ -208,8 +208,13 @@ def routes(public, windows):
             counts["resumed"] += int(bool(item["waits"]) and item["effect"] == "command")
             if request["owner"] == "construction":
                 if response["status"] in {"no_construction_work", "stale_construction_scope", "public_scope_changed"}:
-                    blocked[key] = response
+                    attempts[key] = (response, row["sequence"])
                     counts["blocked_attempts"] += 1
+                elif request.get("source", {}).get("version") == 3 and response["status"] in {
+                        "ordinary_slice_already_due", "construction_slice_reordered"}:
+                    attempts[key] = (response, row["sequence"])
+                if request.get("source", {}).get("version") == 3:
+                    item["demand"] = dict(question=request["question"], source=request["source"])
                 if "continuation" in request:
                     item["continuation"] = request["continuation"]
                     counts["retried_slices"] += int(response["status"] in {
@@ -238,7 +243,7 @@ def routes(public, windows):
         for retired in body.get("construction_superseded", ()):
             prior = retired["prior"]
             require(prior in asked and asked[prior]["owner"] == "construction", "Unknown superseded construction")
-            blocked.pop(prior, None)
+            attempts.pop(prior, None)
             if prior not in consumed:
                 inactive.add(prior)
             counts["superseded"] += 1
@@ -252,10 +257,25 @@ def routes(public, windows):
             require(key not in inactive, "Superseded request returned")
             if "continuation" in request and key not in asked:
                 retry = request["continuation"]
-                earlier = blocked.pop(retry["parent"], None)
+                earlier, sequence = attempts.pop(retry["parent"], (None, None))
                 require(earlier is not None and all(earlier[f] == retry[f] for f in ("event", "proof", "status"))
                         and request["question"] == asked[retry["parent"]]["question"],
                         "Construction retry borrowed a different attempt")
+                if earlier["status"] in {"ordinary_slice_already_due", "construction_slice_reordered"}:
+                    parent = asked[retry["parent"]]
+                    proposal = next((r for r in body["proposals"] if r["id"] == retry["proposal"]), None)
+                    seen = parent.get("continuation", {}).get("support", parent["source"]["events"])
+                    triggers = retry["trigger"]
+                    require(request["source"].get("version") == 3 and retry["reason"] == "new_source"
+                            and proposal and proposal["owner"] == "construction"
+                            and all(parent[f] == proposal[f] == request[f] for f in ("question", "scope", "catalog"))
+                            and all(parent["source"].get(f) == proposal["source"].get(f) == request["source"].get(f)
+                                    for f in ("version", "kind", "id", "revision", "status", "language"))
+                            and triggers and triggers == sorted(set(triggers)) and set(triggers).isdisjoint(seen)
+                            and all(ref in items and items[ref]["check"] is not None and items[ref]["sequence"] > sequence
+                                    and ref in request["source"]["events"] and ref in proposal["source"]["events"]
+                                    for ref in triggers), "Completed slice reopened without a later observation")
+                    counts["reopened_after_slice"] += 1
                 counts["reopened"] += 1
             asked[key] = request
     counts["requests"] = len(asked)
