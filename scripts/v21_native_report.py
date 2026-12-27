@@ -303,7 +303,7 @@ def summarize(public, *, diagnostic=None):
             continue
         name = event["command_ref"] + ".json"
         decision = load(public / "decisions" / name, event["dispatch"]["decision_sha256"])
-        check = read_public_check(public, name)
+        check = read_public_check(public, name, revision_headers=True)
         actions[action["id"]] += 1
         menu = prior["available_actions"]
         require(action["id"] in menu, "Selected an unavailable command")

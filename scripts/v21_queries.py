@@ -818,7 +818,7 @@ def audit(public, *, prefix=None):
             name = event["command_ref"] + ".json"
             decision = load(public / "decisions" / name, event["dispatch"]["decision_sha256"])
             decision = expand_effect_question_lists(public, decision)
-            check = read_public_check(public, name)
+            check = read_public_check(public, name, revision_headers=True)
             if "query_batch" not in decision:
                 prediction = load(public / "predictions" / name, event["dispatch"]["prediction_sha256"])
                 raw = "verify_public_parameter_in_isolated_cognitive_scope" in prediction.get("assumptions", ())

@@ -246,7 +246,8 @@ def first_pair_review(public, action, declared, candidates, formulas, first_afte
     def components_at(ref):
         return components(receipt(ref)[1]["frame"][-1])
 
-    evidence_at = source_evidence_reader(lambda ref: read_public_check(public, receipt(ref)[0]["command_ref"] + ".json"))
+    evidence_at = source_evidence_reader(lambda ref: read_public_check(public, receipt(ref)[0]["command_ref"] + ".json",
+                                                                     revision_headers=True))
     evidence, event = action["evidence"], receipt(action["event"])[0]
     file = action["command"] + ".json"
     prediction = json.loads(verified_bytes(public, Path("predictions") / file, evidence["seal"]["prediction_sha256"]))

@@ -297,7 +297,7 @@ def audit_capture(public, game, *, expand_grid=False):
         key = legal_key(action, before["available_actions"])
         name = event["command_ref"] + ".json"
         decision, prediction = read_public_decision_and_prediction(public, name)
-        check = read_public_check(public, name)
+        check = read_public_check(public, name, revision_headers=True)
         evidence = ledger[ref]["evidence"]
         seal = evidence.get("check_sha256")
         require(ledger[ref]["command"] == event["command_ref"] and ledger[ref]["response"] == event["response_blob"]

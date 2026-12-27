@@ -153,8 +153,43 @@ def _copy_json_tree(value):
     return value
 
 
-def expand_revision_terms(check):
-    """Restore ordered port/term multiplicities before interpreting any lineage."""
+class VerifiedRevisionHeader(dict):
+    """Both meaning digests were verified. No editable meaning tree is attached."""
+
+
+def _ordered_meaning_digest(meaning, columns, encoded, canonical):
+    # Stream the exact canonical JSON of one meaning. Validate ordinals and
+    # first-use ordering before this pass. Bound the temporary join size.
+    proof = hashlib.sha256(b"{")
+    for i, name in enumerate(sorted(meaning)):
+        if i:
+            proof.update(b",")
+        proof.update(canonical(name))
+        proof.update(b":")
+        if name != "numeric":
+            proof.update(canonical(meaning[name]))
+            continue
+        proof.update(b"[")
+        for j, column in enumerate(columns):
+            if j:
+                proof.update(b",")
+            proof.update(b"[")
+            for start in range(0, len(column), 512):
+                if start:
+                    proof.update(b",")
+                proof.update(b",".join(encoded[k - 1] for k in column[start:start + 512]))
+            proof.update(b"]")
+        proof.update(b"]")
+    proof.update(b"}")
+    return proof.hexdigest()
+
+
+def expand_revision_terms(check, *, revision_headers=False):
+    """Validate every term and occurrence. Full readers also get independent editable trees.
+
+    Lineage-only consumers can omit the two verified meanings on rows with no
+    refuted query. Any actual refutation still carries both complete meanings.
+    """
     if "revision_terms" not in check:
         for row in check.get("revisions", ()):
             for field in ("parent_meaning", "replacement_meaning"):
@@ -173,33 +208,40 @@ def expand_revision_terms(check):
             or not 0 < 2 * len(table["terms"]) <= table["count"]):
         raise ValueError("Invalid numeric revision catalog")
     terms = table["terms"]
-    if (any(not isinstance(t, dict) or set(t) != {"code", "ports", "guard"} for t in terms)
-            or len(set(map(canonical, terms))) != len(terms)):
+    if any(not isinstance(t, dict) or set(t) != {"code", "ports", "guard"} for t in terms):
+        raise ValueError("Invalid or duplicate numeric revision term")
+    encoded = list(map(canonical, terms))
+    if len(set(encoded)) != len(terms):
         raise ValueError("Invalid or duplicate numeric revision term")
     used = total = 0
     revisions = []
     for row in check["revisions"]:
-        restored = dict(row)
+        omit = revision_headers and not row.get("refuted_queries")
+        restored = VerifiedRevisionHeader(row) if omit else dict(row)
         for side in ("parent", "replacement"):
             field = side + "_meaning"
             meaning = row[field]
             ref = meaning["numeric"]
             if not isinstance(ref, dict) or set(ref) != {"slots"} or not isinstance(ref["slots"], list):
                 raise ValueError("Missing numeric revision slots")
-            numeric = []
-            for slots in ref["slots"]:
+            columns = ref["slots"]
+            for slots in columns:
                 if not isinstance(slots, list):
                     raise ValueError("Expected an ordered revision column")
-                column = []
+                total += len(slots)
                 for slot in slots:
-                    if type(slot) is not int or not 1 <= slot <= min(used + 1, len(terms)):
+                    if type(slot) is not int or not 1 <= slot <= len(terms) or slot > used + 1:
                         raise ValueError("Invalid numeric revision ordinal")
-                    used = max(used, slot)
-                    total += 1
-                    column.append(_copy_json_tree(terms[slot - 1]))
-                numeric.append(column)
-            restored[field] = dict(meaning, numeric=numeric)
-            if hashlib.sha256(canonical(restored[field])).hexdigest() != row[side + "_semantics"]:
+                    if slot > used:
+                        used = slot
+            if omit:
+                digest = _ordered_meaning_digest(meaning, columns, encoded, canonical)
+                del restored[field]
+            else:
+                numeric = [[_copy_json_tree(terms[k - 1]) for k in slots] for slots in columns]
+                restored[field] = dict(meaning, numeric=numeric)
+                digest = hashlib.sha256(canonical(restored[field])).hexdigest()
+            if digest != row[side + "_semantics"]:
                 raise ValueError("Numeric revision meaning changed")
         revisions.append(restored)
     if used != len(terms) or total != table["count"]:
@@ -209,11 +251,11 @@ def expand_revision_terms(check):
     return result
 
 
-def expand_effect_verdicts(check, declarations, decision_sha256):
+def expand_effect_verdicts(check, declarations, decision_sha256, *, revision_headers=False):
     """Recover each ordered verdict only from its own sealed dispatch."""
     table = check.get("effect_query_checks")
     if not isinstance(table, dict):
-        return expand_revision_terms(check)
+        return expand_revision_terms(check, revision_headers=revision_headers)
     if (set(table) != {"format", "decision_sha256", "count", "query_sha256", "output_sha256", "templates", "slots"}
             or table["format"] != "sealed-effect-verdicts/v1" or type(table["count"]) is not int
             or not isinstance(decision_sha256, str) or not re.fullmatch("[0-9a-f]{64}", decision_sha256)
@@ -249,21 +291,22 @@ def expand_effect_verdicts(check, declarations, decision_sha256):
         restored.append(row)
     if used != len(templates) or order.hexdigest() != table["query_sha256"]:
         raise ValueError("Changed order or unused verdict templates")
-    return dict(expand_revision_terms(check), effect_query_checks=restored)
+    return dict(expand_revision_terms(check, revision_headers=revision_headers), effect_query_checks=restored)
 
 
-def read_public_check(public, filename, *, raw=None):
+def read_public_check(public, filename, *, raw=None, revision_headers=False):
     if raw is None:
         raw, _ = read_public_file(public, Path("checks") / filename)
     check = json.loads(raw)
     if not isinstance(check.get("effect_query_checks"), dict):
-        return expand_revision_terms(check)
+        return expand_revision_terms(check, revision_headers=revision_headers)
     encoded, _ = read_public_file(public, Path("decisions") / filename)
     digest = hashlib.sha256(encoded).hexdigest()
     decision = json.loads(encoded)
     if decision["command_id"] + ".json" != filename:
         raise ValueError("Wrong decision for stored verdicts")
-    return expand_effect_verdicts(check, effect_declaration_rows(public, decision, verdict_only=True), digest)
+    return expand_effect_verdicts(check, effect_declaration_rows(public, decision, verdict_only=True), digest,
+                                  revision_headers=revision_headers)
 
 
 def coverage_triples(declarations, check, decision_sha256=None):
