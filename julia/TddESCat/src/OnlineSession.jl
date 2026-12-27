@@ -2061,7 +2061,8 @@ function raw_cognitive_experiment(rec,entry,state,coordinates,ready_at;session_c
     phase_methods=get(session_contract,"effect_invention_version",0)===EFFECT_CONSTRUCTION_VERSION ?
         effect_menu(state.knowledge,entry,[(;action=a) for a in independent];frozen,experiment=false,
             release=get(session_contract,"effect_transport_version",0)===6,
-            admitted_only=get(session_contract,"phase_branch_version",0)===1) : nothing
+            admitted_only=get(session_contract,"phase_branch_version",0) in (1,2),
+            repair_probes=get(session_contract,"phase_branch_version",0)===2) : nothing
     action=argmin(a->(get(state.attempts,action_key(a),0),a==obs.action,action_key(a)),independent)
     item=(;action,chosen=nothing,reason="uncovered",forecasts=NamedTuple[],unvisited=true,experiment=nothing)
     offer=(;round=state.experiments.round,cursor=state.experiments.cursor,action,independent=true)

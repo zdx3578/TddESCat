@@ -708,7 +708,21 @@ function freeze_invented_response(input,records;verify=false,d=derive_effect_dec
     return freeze_effect_contract(input,relations;trace=(;parts))
 end
 
-function effect_menu(knowledge,prior,ranked;frozen=false,verify=false,experiment=true,release=false,admitted_only=false)
+function phase_offer_state(bank,command,selected,response,commands,experiment,admitted_only,repair_probes)
+    parts=response.trace.parts
+    definitions=String[p.definition for p in parts if !isnothing(p.admission) && !isempty(p.cells)]
+    eligible=experiment && command in commands && all(r->isempty(r.conflicts),response.relations) &&
+        !any(p->phase_bids(p,admitted_only) && release_open(p),parts)
+    repairs=repair_probes && eligible && isempty(definitions) ? phase_repair_witnesses(bank,selected,parts) : nothing
+    trial=!isnothing(repairs) && !isempty(repairs)
+    trial && append!(definitions,unique([w.definition for w in repairs]))
+    proposed=eligible && !isempty(definitions)
+    call=(;command,response,proposed)
+    (;call=trial ? (;call...,repairs) : call,definitions,trial,repairs,proposed)
+end
+
+function effect_menu(knowledge,prior,ranked;frozen=false,verify=false,experiment=true,release=false,admitted_only=false,repair_probes=false)
+    repair_probes && !admitted_only && error("A repair trial cannot publish a phase write")
     bank=knowledge.constructions
     index=knowledge.dependencies
     offers=NamedTuple[]
@@ -747,24 +761,26 @@ function effect_menu(knowledge,prior,ranked;frozen=false,verify=false,experiment
             input=freeze_effect_input(prior,action)
             history=release ? (;knowledge.trials,index.invalid) : nothing
             response=freeze_invented_response(input,relevant[command];verify,d,history,admitted_only)
-            definitions=[p.definition for p in response.trace.parts if !isnothing(p.admission) && !isempty(p.cells)]
-            proposed=experiment && !isempty(definitions) && all(r->isempty(r.conflicts),response.relations) &&
-                command in commands && !any(p->phase_bids(p,admitted_only) && release_open(p),response.trace.parts)
-            push!(calls,(;command,response,proposed))
+            state=phase_offer_state(bank,command,relevant[command],response,commands,experiment,admitted_only,repair_probes)
+            (;proposed,definitions,trial,repairs)=state
+            push!(calls,state.call)
             proposed || continue
             reads=String[]
             for r in relevant[command]
                 r.image.definition in definitions || continue
-                union!(reads,r.image.path.sources,[r.admission.before,r.admission.event])
+                union!(reads,r.image.path.sources)
+                trial || union!(reads,[r.admission.before,r.admission.event])
             end
             for part in response.trace.parts
                 phase_bids(part,admitted_only) && haskey(part,:release) && union!(reads,part.release.sources)
             end
             probe=(;before=input.scope.before,command,response.seal,definitions,reads=sort!(reads))
+            trial && (probe=(;probe...,repairs))
             push!(offers,(;action,probe))
         end
     end
-    return (;offers,menu=(;legal,commands,calls,excluded,experiment))
+    menu=(;legal,commands,calls,excluded,experiment)
+    return (;offers,menu=repair_probes ? (;menu...,repair_version=1) : menu)
 end
 
 function bind_effect_menu(menu,action;primary=false,served=false)
@@ -816,7 +832,7 @@ function settle_invented_response!(knowledge,decision,prior,entry,pattern,groups
     end
     audience=isnothing(call) ? () : contract.trace.parts
     generation=frozen ? nothing : advance_output_constructions!(knowledge,Val(:phase_writes),entry,pattern,parts,groups;
-        read_generation,parts=audience)
+        read_generation,parts=audience,repair_probes=get(decision.menu,:repair_version,0)===1)
     return (;seal,judgment,parts,generation)
 end
 
@@ -824,12 +840,15 @@ function check_effect_permissions(index,record,action,before;context=nothing)
     haskey(record,"effect_invention") || return
     decision=record["effect_invention"]
     decision.command==action_key(action) || error("Unbound invented effect")
+    branches=get(record,"phase_branch_version",0)
+    get(decision.menu,:repair_version,0)===(branches===2 ? 1 : 0) ||
+        error("Changed phase repair protocol")
     release=get(record,"effect_transport_version",0)===6
     if release && !isempty(decision.menu.calls)
         isnothing(context) && error("Missing release archive")
         context.knowledge.dependencies===index || error("Unbound release dependency graph")
         check_release_calls(context.knowledge,context.entry,decision.menu;
-            admitted_only=get(record,"phase_branch_version",0)===1)
+            admitted_only=branches in (1,2))
     end
     for call in decision.menu.calls
         contract=call.response

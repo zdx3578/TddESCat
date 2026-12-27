@@ -51,6 +51,104 @@ def fingerprint(stream, sink=None):
     return count, digest.hexdigest()
 
 
+class RevisionPage:
+    """Reopen one previously verified check when its window is actually written."""
+
+    def __init__(self, public, command, event, digest):
+        self.public, self.command, self.event, self.digest = public, command, event, digest
+
+    def chunks(self, depth):
+        from scripts.v14_public_prefix import read_public_file
+        raw = read_public_file(self.public, Path("checks")/(self.command+".json"))[0]
+        require(sha256(raw).hexdigest() == self.digest, "revision check changed before export")
+        check = json.loads(raw)
+        del raw
+        require(check.get("event_ref") == self.event, "foreign revision event")
+        # The audit checked every slot, ordinal and expanded semantic digest
+        # before creating this page. All occurrences retain their original
+        # order. Only the local, newly read JSON is modified.
+        rows = check["revisions"]
+        terms = check["revision_terms"]["terms"]
+        encoded = {}
+        total = 0
+        for row in rows:
+            for name in ("parent_meaning", "replacement_meaning"):
+                side = row[name]
+                slots = side["numeric"]["slots"]
+                total += sum(map(len, slots))
+                side["numeric"] = [_Column(ids, terms, encoded) for ids in slots]
+        require(total == check["revision_terms"]["count"], "wrong revision page size")
+        yield from _indented(rows, depth)
+
+
+class _Column:
+    def __init__(self, slots, terms, encoded):
+        self.slots, self.terms, self.encoded = slots, terms, encoded
+
+    def chunks(self, depth):
+        if not self.slots:
+            yield b"[]"
+            return
+        # Each syntax item has the same indentation at every occurrence
+        # in this column. Bound temporary expansion independently of its length.
+        prefix = b"\n" + b" " * (depth + 2)
+        if depth not in self.encoded:
+            self.encoded[depth] = [json.dumps(t, ensure_ascii=False, indent=2, allow_nan=False).encode().replace(
+                b"\n", prefix) for t in self.terms]
+        vocabulary = self.encoded[depth]
+        yield b"[" + prefix
+        separator = b"," + prefix
+        for start in range(0, len(self.slots), 512):
+            if start:
+                yield separator
+            part = self.slots[start:start+512]
+            require(all(type(i) is int and 1 <= i <= len(vocabulary) for i in part), "bad revision page ordinal")
+            yield separator.join(vocabulary[i-1] for i in part)
+        yield b"\n" + b" " * depth + b"]"
+
+
+def _indented(value, base):
+    """Preserve normal JSON escaping, key order and whitespace, including nested pages."""
+    pending = []
+
+    def page(obj):
+        if not isinstance(obj, (RevisionPage, _Column)):
+            raise TypeError(f"Unexpected window field: {type(obj).__name__}")
+        pending.append(obj)
+        return None
+
+    encoder = json.JSONEncoder(ensure_ascii=False, indent=2, default=page)
+    depth = base
+    buffer = []
+    for token in encoder.iterencode(value):
+        # Only default() can request a splice. A literal null, a string
+        # or a user-supplied dictionary cannot act as a placeholder.
+        if pending:
+            require(len(pending) == 1 and token == "null", "unexpected JSON encoder boundary")
+            if buffer:
+                yield "".join(buffer).encode()
+                buffer.clear()
+            yield from pending.pop().chunks(depth)
+            continue
+        if "\n" in token:
+            tail = token.rsplit("\n", 1)[1]
+            depth = base + len(tail) - len(tail.lstrip(" "))
+            if base:
+                token = token.replace("\n", "\n" + " " * base)
+        buffer.append(token)
+        if len(buffer) >= 8192:
+            yield "".join(buffer).encode()
+            buffer.clear()
+    require(not pending, "truncated JSON page")
+    if buffer:
+        yield "".join(buffer).encode()
+
+
+def archive_chunks(report):
+    yield from _indented(report, 0)
+    yield b"\n"
+
+
 def publish(path, chunks, writer):
     """Use the ordinary atomic diagnostic writer. Observe the exact input byte stream once."""
     require(path.name == ARCHIVE, "wrong archive name")

@@ -6,6 +6,7 @@ using Test,TddESCat
     groups=Dict{String,String}()
     entries=NamedTuple[]
     outputs=NamedTuple[]
+    questions=NamedTuple[]
     original=UInt8[3 1 0 4 1 0 5 1 0 0]
     shifted=UInt8[0 3 1 0 4 1 0 5 1 0]
     function step(n,cmd,frame)
@@ -19,7 +20,7 @@ using Test,TddESCat
     function issue(from,to)
         frame=last(from.observation.frames)
         actions=[(;action=Dict("id"=>a)) for a in 1:2]
-        menu=T.effect_menu(k,from,actions;verify=true,admitted_only=true)
+        menu=T.effect_menu(k,from,actions;verify=true,admitted_only=true,repair_probes=true)
         action=to.event["action"]
         if to.event["event_id"] in ("e6","e12")
             # An otherwise valid seal containing unadmitted contributions
@@ -27,6 +28,49 @@ using Test,TddESCat
             @test isnothing(T.check_release_calls(k,from,menu.menu;admitted_only=true))
             bypass=T.effect_menu(k,from,actions;verify=true,admitted_only=false)
             @test_throws ErrorException T.check_release_calls(k,from,bypass.menu;admitted_only=true)
+        end
+        if to.event["event_id"]=="e12"
+            # Withdraw only the sibling grant, leaving its receipt usable.
+            # The repaired program can now ask its own question. Its proposed
+            # experiment still supplies no committed cell or permission.
+            child=deepcopy(k)
+            T.revalidate_consumers!(child.dependencies;withdrawn=(survivor.admission.id,))
+            restored=T.unpack_cognition(T.parse_json(T.JSON.json(T.pack_cognition(child.constructions))))
+            @test restored.effect_failures==child.constructions.effect_failures
+            function replay(;experiment=true)
+                T.effect_menu(child,from,actions;verify=true,admitted_only=true,repair_probes=true,experiment)
+            end
+            proposed=replay()
+            call=only(c for c in proposed.menu.calls if c.command==(1,-1,-1))
+            @test call.proposed && all(isempty(r.writes) for r in call.response.relations)
+            w=only(call.repairs)
+            @test w.event=="e8" && w.before=="e7" && w.removed==3 && w.counterexample==(4,1,0)
+            @test w.parent==revoked && w.definition==only(call.response.trace.parts).definition
+            question=only(o.probe for o in proposed.offers if o.probe.command==call.command)
+            @test question.repairs==call.repairs && question.definitions==[w.definition]
+            push!(questions,(;revocation=survivor.admission.id,question,
+                decision=T.bind_effect_menu(proposed.menu,action;primary=true,served=true)))
+            @test w.event in question.reads && w.parent ∉ question.reads
+            @test isnothing(T.check_release_calls(child,from,proposed.menu;admitted_only=true))
+            @test isempty(replay(experiment=false).offers)
+            @test_throws ErrorException T.effect_menu(child,from,actions;repair_probes=true)
+            for (primary,served,role) in ((true,true,"primary_validation"),(false,true,"shared_validation"),
+                    (false,false,"same_command"))
+                bound=T.bind_effect_menu(proposed.menu,action;primary,served)
+                trial=Dict("effect_invention"=>bound,"before_ref"=>from.event["event_id"],"action"=>action)
+                @test only(T.scoped_applications(trial)).role==role
+                @test T.scoped_applications(trial)==T.scoped_applications(T.parse_json(T.JSON.json(trial)))
+            end
+            forged=deepcopy(proposed.menu)
+            empty!(only(c for c in forged.calls if c.command==call.command).repairs)
+            @test_throws ErrorException T.check_release_calls(child,from,forged;admitted_only=true)
+            empty!(child.constructions.effect_failures)
+            @test !any(c->c.command==call.command && c.proposed,replay().menu.calls)
+            @test_throws ErrorException T.check_release_calls(child,from,proposed.menu;admitted_only=true)
+            child=merge(child,(;constructions=restored))
+            @test any(c->c.command==call.command && c.proposed,replay().menu.calls)
+            T.revalidate_consumers!(child.dependencies;withdrawn=(w.event,))
+            @test !any(c->c.command==call.command && c.proposed,replay().menu.calls)
         end
         decision=T.bind_effect_menu(menu.menu,action)
         p=T.receipt_pattern(from,to)
@@ -124,20 +168,20 @@ using Test,TddESCat
     @test all(p->!isnothing(p.admission) && !isempty(p.cells),ordered.trace.parts)
     @test Set(first(only(p.cells)) for p in ordered.trace.parts)==Set([2,5])
     menu=outputs[end].decision.menu
-    @test isnothing(T.check_release_calls(k,prior,menu))
+    @test isnothing(T.check_release_calls(k,prior,menu;admitted_only=true))
     stale=deepcopy(k)
     sid=T.effect_instance_key(survivor.image)
     stale.constructions.effect_images[sid]=merge(survivor,(;admission=nothing))
-    @test_throws ErrorException T.check_release_calls(stale,prior,menu)
+    @test_throws ErrorException T.check_release_calls(stale,prior,menu;admitted_only=true)
     # A holdout supporting only the new branch cannot revoke the older
     # one. No controller can use the stale ticket even after restoration.
-    ticket=Dict("effect_invention"=>outputs[end].decision)
-    @test isnothing(T.check_effect_permissions(k.dependencies,ticket,Dict("id"=>1),"e13"))
+    ticket=Dict("effect_invention"=>outputs[end].decision,"phase_branch_version"=>2,"effect_transport_version"=>6)
+    @test isnothing(T.check_effect_permissions(k.dependencies,ticket,Dict("id"=>1),"e13";context=(;knowledge=k,entry=prior)))
     reduced=deepcopy(k)
     T.revalidate_consumers!(reduced.dependencies;withdrawn=("e12",))
     @test !T.effect_method_current(reduced.dependencies,replacement)
     @test T.effect_method_current(reduced.dependencies,survivor)
-    @test_throws ErrorException T.check_effect_permissions(reduced.dependencies,ticket,Dict("id"=>1),"e13")
+    @test_throws ErrorException T.check_effect_permissions(reduced.dependencies,ticket,Dict("id"=>1),"e13";context=(;knowledge=reduced,entry=prior))
     kept=T.effect_menu(reduced,prior,[(;action=Dict("id"=>1))];verify=true)
     body=only(c.response.trace.parts for c in kept.menu.calls if c.command==cmd)
     @test only(body).definition==survivor.image.definition
@@ -158,6 +202,6 @@ using Test,TddESCat
     @test T.effect_program_id(merge(p,(;guards,)))==T.effect_program_id(p)
     @test T.effect_program_id(p)!=T.effect_program_id(replacement.image.program)
     if !isempty(ARGS)
-        T.atomic_json(only(ARGS),(;entries,outputs))
+        T.atomic_json(only(ARGS),(;entries,outputs,phase_branch_version=2,experiment=only(questions)))
     end
 end

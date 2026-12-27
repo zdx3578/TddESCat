@@ -170,10 +170,13 @@ def final_programs(decision):
                     or not (participation == "same_command" or
                             participation in ("primary_experiment", "shared_experiment") and call["proposed"] is True)):
                 raise ValueError("Wrong phase binding or proposed command")
+            tested = {r["definition"] for r in call.get("repairs", ())}
             for slot, p in enumerate(response["trace"]["parts"], 1):
                 if not p["cells"] or p.get("release", {}).get("fit", {}).get("status") == "blocked":
                     continue
                 role = participation if p["admission"] is not None else "same_command"
+                if p["admission"] is None and p["definition"] in tested and participation != "same_command":
+                    role = "primary_validation" if participation == "primary_experiment" else "shared_validation"
                 question = digest(["phase", cmd[0], p["phase"], p["old"]])
                 proof = [response["seal"], p["admission"], p["phase"], p["old"], p["value"], p["cells"]]
                 add("phase", role, question, p["definition"], proof, slot)

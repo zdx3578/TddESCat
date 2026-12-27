@@ -9,6 +9,54 @@ sys.path[:0] = [str(Path(__file__).resolve().parents[2])]
 from scripts.v21_effect_invention import InventionAudit, canonical, digest, emitted_rows, require
 
 
+def check_question(sample, audit, lineage, command, context):
+    """Independently withdraw the surviving e6 grant for this fork only."""
+    survivor, = (d for d, grant in audit.admitted.items() if grant["event"] == "e6"
+                 and tuple(audit.live[d]["binding"]["command"]) == command)
+    require(audit.admitted[survivor]["id"] == sample["revocation"], "Wrong suspended grant")
+    source = deepcopy(audit)
+    del source.admitted[survivor]
+    del source.live[survivor]
+    for case in ("intact", "parent", "position", "proposal", "permission", "version", "grant", "reads", "missing"):
+        row = deepcopy(sample)
+        decision = row["decision"]
+        menu = decision["menu"]
+        call, = (c for c in menu["calls"] if tuple(c["command"]) == command)
+        if case == "grant":
+            menu["excluded"].clear()
+        candidate = dict(reason="test_generated_phase_relation", control=case == "permission",
+                         question="probe", effect_probe=row["question"])
+        arbitration = dict(candidates=[candidate], served=["probe"], choice=candidate)
+        if case == "version":
+            menu.pop("repair_version")
+        elif case in ("parent", "position"):
+            for token in (call, row["question"]):
+                witness, = token["repairs"]
+                if case == "parent":
+                    witness["parent"] = survivor
+                else:
+                    witness["counterexample"][1] += 1
+        elif case == "proposal":
+            call["proposed"] = False
+        elif case == "reads":
+            row["question"]["reads"].remove("e8")
+        elif case == "missing":
+            arbitration["candidates"].clear()
+        try:
+            require(menu["excluded"] == [dict(definition=survivor, reason="withdrawn")], "Lost revoked definition")
+            menu["excluded"].clear()
+            response = source.prepare(decision, command, context, False, arbitration,
+                                      admitted_only=True, repair_probes=True, lineage=lineage)
+        except ValueError:
+            if case == "intact":
+                raise
+            continue
+        require(case == "intact" and all(not r["writes"] for r in response["relations"])
+                and all(p["admission"] is None for p in response["trace"]["parts"]),
+                "Illicit phase probe: " + case)
+    return 8
+
+
 def verify(data):
     from scripts.v21_scoped_claims import receipt_root
     from scripts.v22_phase_lineage import PhaseLineage, replay_uses
@@ -17,13 +65,17 @@ def verify(data):
     records = []
     trace = data["entries"]
     activities = {}
+    probes = 0
     for prior, current, out in zip(trace[:-1], trace[1:], data["outputs"], strict=True):
         frame = prior["observation"]["frame"][-1]
         event, frames = current["event"], current["observation"]["frame"]
         require(event["before_ref"] == prior["event"]["event_id"], "Crossed a phase predecessor")
         command = (event["action"]["id"], -1, -1)
         context = prior["event"], prior["observation"]
-        selected = audit.prepare(out["decision"], command, context, False, admitted_only=True)
+        selected = audit.prepare(out["decision"], command, context, False, admitted_only=True,
+                                 repair_probes=data.get("phase_branch_version") == 2, lineage=repairs)
+        if event["event_id"] == "e12" and data.get("phase_branch_version") == 2:
+            probes = check_question(data["experiment"], audit, repairs, command, context)
         judged = audit.judge(selected, event, frame, frames, "continuous")
         row = out["result"]
         require(canonical(judged) == canonical({k: row[k] for k in judged}), "Different phase receipts")
@@ -56,7 +108,7 @@ def verify(data):
             and report["independent_events"] == report["reissued_events"] == report["unique_phase_writes"] == 1
             and report["repair_outcomes"] == {"used": 1}, "Broken paid repair chain")
     return dict(events=len(data["outputs"]), versions=audit.counts["versions"], retained=survivor,
-                revised=replacement, final=d, phase_lineage=report, lineage_controls=lineage_controls(records))
+                revised=replacement, final=d, probe_controls=probes, phase_lineage=report, lineage_controls=lineage_controls(records))
 
 
 def lineage_controls(records):

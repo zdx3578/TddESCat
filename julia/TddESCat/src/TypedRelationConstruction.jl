@@ -403,8 +403,10 @@ mutable struct RelationConstructionBank
     # Keyed by the complete command, phase, old and proposed values.
     effect_images::Dict{Tuple,NamedTuple}
     effect_seeds::Dict{Tuple,NamedTuple}
+    # Full binding, surface and failed receipt. No lookup scans other commands.
+    effect_failures::Dict{Tuple,Vector{NamedTuple}}
 end
-RelationConstructionBank()=RelationConstructionBank(Dict(),String[],Dict(),Dict(),Dict(),Dict(),Dict(),Dict(),Dict(),Dict())
+RelationConstructionBank()=RelationConstructionBank(Dict(),String[],Dict(),Dict(),Dict(),Dict(),Dict(),Dict(),Dict(),Dict(),Dict())
 
 
 """Freeze just the operators and definitions actually read by the given typed expressions."""
@@ -469,6 +471,10 @@ function construction_release(bank)
         effects=sort!([(;id=r.image.definition,r.admission) for r in values(bank.effect_images)];by=r->r.id)
         queued=sort!([r.definition for r in values(bank.effect_seeds)])
         release=merge(release,(;effects,queued))
+    end
+    if !isempty(bank.effect_failures)
+        failures=sort!([semantic_hash((k,v)) for (k,v) in bank.effect_failures])
+        release=merge(release,(;failures))
     end
     return isempty(bank.joint_problems) ? release :
         merge(release,(;joint_problems=sort!(collect(keys(bank.joint_problems)))))

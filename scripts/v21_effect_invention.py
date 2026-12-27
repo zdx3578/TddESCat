@@ -270,7 +270,8 @@ def verify_service(decision, prediction, contract, check):
     reading = check["effect_invention"]
     candidate = next(c for c in decision["effect_invention"]["menu"]["calls"] if c["proposed"]
                      and c["command"] == probe["command"])
-    require(candidate["response"]["seal"] == probe["seal"] == reading["seal"]
+    require(candidate.get("repairs") == probe.get("repairs")
+            and candidate["response"]["seal"] == probe["seal"] == reading["seal"]
             and contract["source"] == "effect_discrimination" and not contract["queries"]
             and contract["reason"] == "test_generated_phase_relation"
             and set(probe["reads"]) <= set(prediction["event_reads"])
@@ -309,8 +310,12 @@ class InventionAudit:
         older = self.domain_trials[trial_domain(previous[1])] > len(self.history)
         return temporal.History(self.history, previous, interrupted=older)
 
-    def prepare(self, decision, command, previous, frozen, arbitration=None, *, release=False, admitted_only=False):
+    def prepare(self, decision, command, previous, frozen, arbitration=None, *, release=False, admitted_only=False,
+                repair_probes=False, lineage=None):
         menu = decision["menu"]
+        version = menu.get("repair_version", 0)
+        require(type(version) is int and version == int(repair_probes) and
+                (not repair_probes or admitted_only and not frozen), "Changed phase repair protocol")
         legal = sorted(set(previous[1]["available_actions"]) & set(range(1, 7)))
         commands = list(map(tuple, menu["commands"]))
         require(menu["legal"] == legal and commands == sorted(set(commands)) and
@@ -343,19 +348,26 @@ class InventionAudit:
             for key, images in sorted(relevant.items()):
                 response = interpret(images, self.admitted, key, previous, history, admitted_only=admitted_only)
                 defs = [p["definition"] for p in response["trace"]["parts"] if p["admission"] and p["cells"]]
-                proposed = bool(experiment and defs and key in commands
-                                and all(not r["conflicts"] for r in response["relations"])
+                eligible = bool(experiment and key in commands and all(not r["conflicts"] for r in response["relations"])
                                 and not any(temporal.unresolved(p) for p in response["trace"]["parts"]
                                             if p["admission"] or not admitted_only))
-                calls.append(dict(command=list(key), response=response, proposed=proposed))
+                trial = {}
+                if repair_probes and eligible and not defs and lineage is not None:
+                    repairs = lineage.repair_witnesses(response["trace"]["parts"])
+                    if repairs:
+                        trial["repairs"] = repairs
+                        defs = sorted({r["definition"] for r in repairs})
+                proposed = bool(eligible and defs)
+                calls.append(dict(command=list(key), response=response, proposed=proposed, **trial))
                 if proposed:
                     refs = {s for d in defs for s in images[d]["path"]["sources"]}
-                    refs |= {self.admitted[d][s] for d in defs for s in ("before", "event")}
+                    if not trial:
+                        refs |= {self.admitted[d][s] for d in defs for s in ("before", "event")}
                     refs.update(source for part in response["trace"]["parts"] if "release" in part
                                 if part["admission"] or not admitted_only
                                 for source in part["release"]["sources"])
                     offers.append(dict(before=previous[0]["event_id"], command=list(key), seal=response["seal"],
-                                       definitions=defs, reads=sorted(refs)))
+                                       definitions=defs, reads=sorted(refs), **trial))
                 if key == command:
                     selected = response
         require(canonical(calls) == canonical(menu["calls"]) and menu["excluded"] == excluded,
@@ -636,11 +648,12 @@ class InventionAudit:
         if read_version:
             self.reader.verify(generation["read_generation"], [r[1] for r in rows], self.groups, routes)
 
-    def verify(self, session, decision, check, event, previous, response, *, confirmed_groups=None):
+    def verify(self, session, decision, check, event, previous, response, *, confirmed_groups=None, lineage=None):
         key = "effect_invention"
         version = session.get(key + "_version", 0)
         branches = session.get("phase_branch_version", 0)
-        require(type(branches) is int and branches in (0, 1) and (not branches or version == 1)
+        require(type(branches) is int and branches in (0, 1, 2) and (not branches or version == 1)
+                and (branches != 2 or not session["frozen"] and session.get("effect_transport_version") == 6)
                 and type(decision.get("phase_branch_version", 0)) is int
                 and decision.get("phase_branch_version", 0) == branches, "Changed phase branch version")
         transport_version = session.get("effect_transport_version", 0)
@@ -668,7 +681,8 @@ class InventionAudit:
         a, prior, frozen = event["action"], previous[1], session["frozen"]
         command = (a["id"], a.get("x", -1), a.get("y", -1))
         selected = self.prepare(decision[key], command, previous, frozen, decision.get("task_arbitration"),
-                                release=transport_version == 6, admitted_only=bool(branches))
+                                release=transport_version == 6, admitted_only=bool(branches),
+                                repair_probes=branches == 2, lineage=lineage)
         frame, frames = prior["frame"][-1], response["frame"]
         boundary = receipt_boundary(event, prior, response)
         observed = self.judge(selected, event, frame, frames, boundary)

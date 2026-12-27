@@ -13421,7 +13421,7 @@ def check_click_withdrawal(execution, session):
 
 
 def audit_game(public, game, *, window_snapshot=None, measure_costs=False, replay_groups=None, window_summary=False,
-               control_links=None, program_links=None):
+               control_links=None, program_links=None, archive_windows=False):
     from tests.bench.v14_computation_process import (
         circuit_question_verifier, frontier_information_observation, history_question_verifier, response_context,
     )
@@ -14161,7 +14161,7 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
             revision_source = check_digest if "revision_terms" in check else None
             del raw_check
             check = expand_effect_verdicts(check, decision.get("effect_declarations", ()), decision_digest,
-                                           revision_headers=window_rows is None or window_summary)
+                                           revision_headers=window_rows is None or window_summary or archive_windows)
             if (type(decision.get("control_components_version", 0)) is not int
                     or decision.get("control_components_version", 0) != (0 if closure_session["frozen"] else components_version)):
                 raise ValueError("Control component contract changed across dispatch")
@@ -14408,7 +14408,7 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
                 verified_operational = decision.get("operational_domain")
             action_effect_tasks.verify(closure_session, decision, check, event, previous, response)
             effect_invention.verify(closure_session, decision, check, event, previous, response,
-                                    confirmed_groups=control_groups)
+                                    confirmed_groups=control_groups, lineage=scoped_audit.phase_lineage)
             member_observer.verify(event, decision.get("member_observer"), control_groups.get(event["before_ref"]),
                                    previous[0])
             response_operator.verify(closure_session, decision, check, event, prior, response, groups=control_groups)
@@ -15023,6 +15023,9 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
                     scoped_controls, scoped_control, role_bindings, goal_recheck,
                     None if preceding_pending is None else sorted(preceding_pending), construction_coverage,
                     summary=window_summary)
+                if archive_windows and revision_source is not None:
+                    from scripts.v22_window_archive import RevisionPage
+                    window_rows[ref]["revisions"] = RevisionPage(public, command, ref, revision_source)
                 if closure_session.get("self_diagnosis_version") == 3:
                     window_rows[ref]["role_withdrawals"] = role_control_withdrawals
                     window_rows[ref]["verified_grants"] = (ranked_control or {}).get("available", [])
@@ -15746,7 +15749,11 @@ def main():
             parser.error("Window output must be outside the original public evidence directory")
         if args.seal_windows and (args.v19_summary or args.output is None or args.output.name != "windows.json.gz"):
             parser.error("--seal-windows requires a full windows.json.gz report")
-        result = public_action_window_report(args.public, audit_game,
+        window_audit = audit_game
+        if args.seal_windows and args.audit_dir is None:
+            from functools import partial
+            window_audit = partial(audit_game, archive_windows=True)
+        result = public_action_window_report(args.public, window_audit,
                                              summary=args.v19_summary and args.audit_dir is None)
         output = result
         if args.v19_summary:
@@ -15759,8 +15766,8 @@ def main():
                 sys.stdout.write(block.decode("utf-8"))
         else:
             if args.seal_windows:
-                from scripts.v22_window_archive import publish
-                publish(args.output, diagnostic_chunks(output), publish_diagnostic)
+                from scripts.v22_window_archive import archive_chunks, publish
+                publish(args.output, archive_chunks(output), publish_diagnostic)
             else:
                 publish_diagnostic(args.output, diagnostic_chunks(output))
             print(public_window_summary(result))

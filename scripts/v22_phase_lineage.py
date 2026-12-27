@@ -89,6 +89,18 @@ class PhaseLineage:
                         link = seen[key]
                     link["witnesses"].append(dict(removed=removed, counterexample=witness[a], earlier=witness[b]))
 
+    def repair_witnesses(self, parts):
+        rows = []
+        for part in parts:
+            if part["admission"] is not None or not part["cells"]:
+                continue
+            for link in self.replacements.get(part["definition"], ()):
+                for w in link["witnesses"]:
+                    rows.append(dict(definition=part["definition"], parent=link["parent"]["definition"],
+                                     before=link["failure"]["before"], event=link["failure"]["event"], **w))
+        return sorted(rows, key=lambda r: (r["definition"], r["parent"], r["removed"],
+                                           r["counterexample"], r["earlier"]))
+
     def record(self, event, ticket, result, uses, group, prior, response):
         if not continuous_history(event, prior, response):
             self.reset()

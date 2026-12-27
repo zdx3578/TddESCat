@@ -46,7 +46,7 @@ def review(public, image):
                 check["effect_invention"] = row["judgment"]
             else:
                 decision = json.loads((public / "decisions" / ref).read_bytes())
-            audit.verify(session, decision, check, event, previous, response)
+            audit.verify(session, decision, check, event, previous, response, lineage=lineage)
             if session.get("phase_branch_version") and not session["frozen"]:
                 ticket, result = decision["effect_invention"], check["effect_invention"]
                 uses = replay_uses(event, ticket, result)
