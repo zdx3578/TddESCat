@@ -432,6 +432,7 @@ PYTHON_PROBES = {
     "test_v22_motion_votes.": (76,), "test_v22_policy_question.": (76,),
     "test_v22_circuit_audit.": (52, 76), "test_v22_notebook.": (75,),
     "test_v22_transfer_sequences.": (62, 63),
+    "test_v19_action_category.": (25, 75, 76),
     "test_v22_relation_review.": (33, 36, 37, 59, 64, 76),
     "test_v21_order_replay.": (33,), "test_v21_origin_derivations.": (43, 60),
     "test_v22_origin_routes.": (60, 63), "test_v22_fibre_synthesis.": (71, 72),
@@ -1069,6 +1070,12 @@ def original_payments(root, row, launch, batch):
     require_original(original, game, launch["budget"], row)
     verify_windows(root/"checks"/game, launch, row)
     target = case/game/("transport-retry" if original["selected"] == "transport-retry" else "")/"public"
+    if launch.get("category_progress_version") == 1:
+        from tests.bench.v22_action_category_progress import measured_run
+        measured = measured_run(target, root/"checks"/game, game)
+        require(measured == row["category_measurements"] and measured["actions"] == row["receipts"]["actions"]
+                and measured["events"] == measured["actions"] + row["receipts"]["resets"],
+                "changed category measurements or selected prefix")
     attempts = original["attempts"]
     selected = attempts[-1]["charged_actions"]
     earlier = sum(a["charged_actions"] for a in attempts[:-1])
@@ -1156,6 +1163,10 @@ def public_batch(root, kind, status, record, destination):
         "show", launch["commit"]+":scripts/v22_health_review.py")
     relation_observed = observed and b"self.relations = RelationReview(" in git(
         "show", launch["commit"]+":scripts/v22_health_review.py")
+    timed_categories = observed and b'launch["category_progress_version"] = 1' in git(
+        "show", launch["commit"]+":scripts/v22_acceptance.py")
+    require(launch.get("category_progress_version") == (1 if timed_categories else None),
+            "missing or unbound category progress contract")
     require(observed == ("step_health" in summary) and launch.get("step_health_version") ==
             (v22_health_review.VERSION if observed else None), "unbound step health")
     require(version == expected_version and (version is not None) == ("reflection" in summary),

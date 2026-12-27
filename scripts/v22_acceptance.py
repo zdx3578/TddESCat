@@ -154,6 +154,7 @@ class Context:
             if self.stage in PUBLIC:
                 launch["review_verification"] = v22_reflection.VERSION
                 launch["step_health_version"] = v22_health_review.VERSION
+                launch["category_progress_version"] = 1
                 launch["step_health_contract"] = load_catalog()["digest"]
             data["launch"] = launch
         return data
@@ -174,6 +175,11 @@ def run_game(work):
             detail = inspect(Path(row["public"]), report/game/"receipts", require_projections=True, require_native=True,
                              health_review=health)
             require(detail["game"] == game and detail["protocol"] == protocol, "Wrong receipt attribution")
+            if seal.get("category_progress_version") and row["status"] == "audited":
+                measured = row["category_measurements"]
+                require(measured["actions"] == detail["actions"]
+                        and measured["events"] == detail["actions"] + detail["resets"],
+                        "Category progress did not cover this attempt")
             row["receipts"] = detail
             row["health"] = health.finish(detail)
             save(report/game/"health.json", row["health"])

@@ -51,6 +51,9 @@ def arguments(stage, game, capture, reports, *, bundle=None, public=None, limit=
     if stage in ("windows", "action-categories") and public is not None:
         if stage == "windows" and windows.report_name(seal) == windows.ARCHIVE:
             return [*common, "--public", str(public), "--seal-windows", "--output", str(reports/windows.ARCHIVE)]
+        if stage == "action-categories" and (seal or {}).get("category_progress_version") == 1:
+            return [*common, "--public", str(public), "--audit-progress", str(reports/"action-categories.progress.jsonl"),
+                    "--output", dest]
         return [*common, "--public", str(public), "--output", dest]
     raise ValueError("Invalid stage or missing selected attempt")
 
@@ -91,6 +94,9 @@ def collect_one(game, directory, report, bundle, *, execute=invoke, seal=None, a
         row["stages"][stage] = code
         if stage == "windows" and code == 0 and windows.report_name(seal) == windows.ARCHIVE:
             row["window_archive"] = windows.verify(out, seal)
+        if stage == "action-categories" and code == 0 and (seal or {}).get("category_progress_version") == 1:
+            from tests.bench.v22_action_category_progress import measured_run
+            row["category_measurements"] = measured_run(public, out, game)
         save(receipt, row)
 
     try:

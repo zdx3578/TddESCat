@@ -145,6 +145,8 @@ def recorded_case(folder, seal, status, *, arm=None, after=0, before=None):
     for stage in ("windows", "action-categories"):
         name = windows.report_name(seal) if stage == "windows" else stage+".json"
         extra = ["--seal-windows"] if name == windows.ARCHIVE else []
+        if stage == "action-categories" and seal.get("category_progress_version") == 1:
+            extra = ["--audit-progress", str(prior/"checks"/game/"action-categories.progress.jsonl")]
         options[stage] = ["--public", status["public"], *extra, "--output", str(prior/"checks"/game/name)]
     require(status["budget"] == seal["budget"] and status["commit"] == seal["commit"]
             and status["status"] == "audited" and set(status["stages"]) == set(options)
@@ -162,6 +164,11 @@ def recorded_case(folder, seal, status, *, arm=None, after=0, before=None):
                 and previous < record["start_ns"] < record["end_ns"]
                 and (before is None or record["end_ns"] < before), "changed command or chronology: "+stage)
         previous = record["end_ns"]
+    if seal.get("category_progress_version") == 1:
+        from tests.bench.v22_action_category_progress import measured_run
+        measured = measured_run(public, folder/"checks"/game, game,
+                                recorded=(status["public"], prior/"checks"/game))
+        require(measured == status["category_measurements"], "changed category audit in transferred source")
     return public, previous
 
 

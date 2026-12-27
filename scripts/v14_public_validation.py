@@ -4,7 +4,7 @@ import argparse
 from collections import Counter, defaultdict
 import errno
 from fractions import Fraction
-from functools import lru_cache
+from functools import lru_cache, partial
 import gzip
 import hashlib
 from itertools import chain, islice
@@ -16,6 +16,7 @@ import subprocess
 import statistics
 import sys
 from tempfile import NamedTemporaryFile
+from time import monotonic_ns
 import tomllib
 
 if __name__ == "__main__":
@@ -13424,8 +13425,100 @@ def check_click_withdrawal(execution, session):
             raise ValueError("Changed or unbounded click-domain intervention")
 
 
+class CategoryProgress:
+    """Optional, write-only measurements separate from the deterministic category report."""
+    def __init__(self, stream, public):
+        self.stream = stream
+        self.start = monotonic_ns()
+        self.current = None
+        self.context = dict(version=1, public=str(public.resolve()), game=None, through=None,
+                            events=None, actions=None, checked_events=0, checked_actions=0)
+        self.record("snapshot")
+
+    def record(self, stage, **values):
+        import os
+        from resource import getrusage, RUSAGE_SELF
+        from tddesc_tools.native_usage import peak_rss_kib
+
+        now = monotonic_ns()
+        try:
+            rss = int(Path("/proc/self/statm").read_text().split()[1]) * os.sysconf("SC_PAGE_SIZE")
+        except (OSError, ValueError, IndexError, AttributeError):
+            rss = None
+        row = dict(self.context, stage=stage, event=self.current, elapsed_ns=now-self.start,
+                   rss_bytes=rss, peak_rss_kib=peak_rss_kib(getrusage(RUSAGE_SELF).ru_maxrss), **values)
+        if self.current is not None:
+            row["event_elapsed_ns"] = now-self.event_start
+        print(json.dumps(row, separators=(",", ":")), file=self.stream, flush=True)
+        self.stage = stage
+
+    def scope(self, game, head, events, actions):
+        self.context.update(game=game, through=head, events=events, actions=actions)
+        self.record("prefix")
+
+    def begin(self, ref):
+        self.current, self.event_start = ref, monotonic_ns()
+        self.record("reading")
+
+    def verified(self, event, hashes, decision_sha256, check_sha256, prior_lookup):
+        self.context["checked_events"] += 1
+        self.context["checked_actions"] += int(bool(event["action"]["id"]))
+        self.record("event_checked", command=event["command_ref"], action=event["action"],
+                    before=event["before_ref"], sequence=event["sequence"], source=hashes,
+                    decision_sha256=decision_sha256, check_sha256=check_sha256, prior_lookup=prior_lookup)
+        self.current = None
+
+    def failed(self, exc):
+        trace = exc.__traceback__
+        while trace.tb_next:
+            trace = trace.tb_next
+        code = trace.tb_frame.f_code
+        self.record("failed", during=self.stage, error=type(exc).__name__, detail=str(exc)[:512],
+                    source_file=Path(code.co_filename).name, line=trace.tb_lineno, function=code.co_name)
+
+
+def category_offers(offers):
+    """After full ranking verification, project each offer for coverage and preservation.
+
+    The public decision and its digest retain the original comparison trees. The
+    window checks need the target subject only for public goals. Never coalesce
+    repeated actions, infer readiness, or drop a competing or unready offer.
+    """
+    fields = ("action", "ready", "question", "source", "control", "control_use")
+    projected = []
+    for offer in offers:
+        row = {key: offer[key] for key in fields if key in offer}
+        if offer.get("source") == "public_goal" and "subject" in offer:
+            row["subject"] = offer["subject"]
+        projected.append(row)
+    return projected
+
+
+def empty_policy_source(event, decision, digest):
+    # The next goal recheck also consumes a policy with no goal plan.
+    # Keep the full lookup for every non-null policy, even an empty one.
+    if decision.get("policy") is None:
+        return event["event_id"], event["command_ref"], digest
+    return None
+
+
+def prior_policy_input(public, previous, no_policy, receipt, decision_at):
+    """Reuse only the absence of a policy on this exact, reverified predecessor."""
+    if not previous["action"]["id"]:
+        return {}
+    if no_policy is None:
+        return decision_at(previous["event_id"])
+    event, command, digest = no_policy
+    if ((event, command) != (previous["event_id"], previous["command_ref"])
+            or receipt(event)[0] != previous
+            or read_public_file(public, Path("decisions") / (command + ".json"), digest=True)[0] != digest):
+        raise ValueError("Prior goal source changed during category audit")
+    return {}
+
+
 def audit_game(public, game, *, window_snapshot=None, measure_costs=False, replay_groups=None, window_summary=False,
-               control_links=None, program_links=None, archive_windows=False, generation_links=None):
+               control_links=None, program_links=None, archive_windows=False, generation_links=None,
+               category_only=False, category_progress=None):
     from tests.bench.v14_computation_process import (
         circuit_question_verifier, frontier_information_observation, history_question_verifier, response_context,
     )
@@ -13437,6 +13530,10 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
 
     from scripts.v18_capability_evidence import CapabilityEvidence, DistinctionUses
 
+    if ((category_progress is not None and not category_only)
+            or (category_only and (window_snapshot is None or not window_summary or archive_windows))):
+        raise ValueError("Only a category summary can use the compact prior goal")
+    no_policy = None
     window_rows = None
     if window_snapshot is None:
         paths = sorted((public / "events").glob("*.json"), key=lambda p: int(p.stem.rsplit("-c",1)[-1]))
@@ -13445,6 +13542,9 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
         known = (*window_snapshot["confirmed_actions"], *window_snapshot["confirmed_resets"])
         selected = sorted((r for r in known if r["sequence"] <= audit_head["sequence"]), key=lambda r: r["sequence"])
         paths = [public / "events" / (r["event"]+".json") for r in selected]
+        if category_progress is not None:
+            actions = sum(r["sequence"] <= audit_head["sequence"] for r in window_snapshot["confirmed_actions"])
+            category_progress.scope(game, audit_head, len(paths), actions)
         window_rows = {}
     if not paths:
         raise ValueError("Missing official public receipts")
@@ -13946,7 +14046,7 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
         proof=read_output_proof(ref,digest,origin)
         verified_typed_source(public,proof,[s["event"] for s in proof["samples"]],ref,
                               output_proofs=read_output_proof,joint_certificate=joint_certificate)
-    @lru_cache(maxsize=32)
+    @lru_cache(maxsize=2 if category_only else 32)
     def decision_at(ref):
         command=receipt(ref)[0]["command_ref"]
         return json.loads(read_public_file(public, Path("decisions") / (command + ".json"))[0])
@@ -13981,6 +14081,9 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
     bind_public_goals = (public_goal_binding_version == 1 and public_goal_plan_version == 3
                          and effect_preparations is not None and effect_preparations.enabled)
     for path in paths:
+        if category_progress is not None:
+            prior_lookup = None
+            category_progress.begin(path.stem)
         raw = path.read_bytes()
         event = json.loads(raw)
         response = public_response(public,event)
@@ -14071,6 +14174,10 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
             attempted.add(binding_key)
             decision_bytes = (public / "decisions" / (command + ".json")).read_bytes()
             decision, prediction = read_public_decision_and_prediction(public, command + ".json", decision_bytes=decision_bytes)
+            decision_digest = hashlib.sha256(decision_bytes).hexdigest()
+            del decision_bytes
+            if category_only and public_goal_plan_version:
+                next_no_policy = empty_policy_source(event, decision, decision_digest)
             from scripts.v21_dispatch_contract import raw_measurement
             scoped_dispatch = checked_dispatch_uses(closure_session, decision, event, frozen_construction_proof)
             raw_dispatch = raw_measurement(closure_session, decision, prediction)
@@ -14152,7 +14259,6 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
                 raise ValueError("Invalid spatial replication protocol")
             verify_endpoint_reuses = receipt_endpoint_reuse_at_dispatch(decision, closure_session)
             raw_check = read_public_file(public, Path("checks") / (command + ".json"))[0]
-            decision_digest = hashlib.sha256(decision_bytes).hexdigest()
             check_digest = hashlib.sha256(raw_check).hexdigest()
             if "paid_check_version" in closure_session or "paid_check_version" in decision:
                 checked_payment_seal(public, closure_session, decision, event, decision_digest,
@@ -14520,7 +14626,11 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
                 from scripts.v14_control_qualification import checked_goal_recheck
 
                 prior_event = previous[0]
-                prior_decision = decision_at(event["before_ref"]) if prior_event["action"]["id"] else {}
+                prior_decision = prior_policy_input(public, prior_event, no_policy, receipt, decision_at)
+                if category_progress is not None and prior_event["action"]["id"]:
+                    prior_lookup = "verified_absence" if no_policy is not None else "full_decision"
+                if category_only:
+                    no_policy = next_no_policy
                 prior_check = (effect_check_at(event["before_ref"])
                                if (prior_decision.get("policy") or {}).get("goal_plan") else {})
                 goal_recheck=checked_goal_recheck(decision,prediction,event,prior_event,prior_decision,prior_check)
@@ -14899,9 +15009,8 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
             if discovery_step is not None:
                 discovery_steps.append(discovery_step)
             if action_object_version:
-                decision_sha=hashlib.sha256(decision_bytes).hexdigest()
                 action_object_counts.update(checked_action_object_unit(check,decision,previous,event,response,
-                    decision_sha,verified_questions,action_object_units,
+                    decision_digest,verified_questions,action_object_units,
                     role_bindings=role_bindings if action_object_version>=2 else None,
                     interpretation_reads=action_object_version>=3,scoped_interpretations=action_object_version>=4,
                     dynamic_interpretations=action_object_version>=5,history_distinction=history_distinction,
@@ -14988,7 +15097,7 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
             used_versions.update((q["version"],q["semantics"],q["port"]) for q in facts if q["adopted"] and q["status"]=="supported")
             retired_controls=tuple(r["question"] for r in ranked_control["retired"]) if ranked_control is not None else ()
             preceding_pending = check_ledger(decision,check,event,prior,response,preceding_pending,
-                                             decision_sha256=hashlib.sha256(decision_bytes).hexdigest(),
+                                             decision_sha256=decision_digest,
                                              interface_recoveries=interface_recoveries,recovered_refutations=recovered_refutations,
                                              prior_sequence=previous[0]["sequence"],retired_controls=retired_controls,
                                              require_literals=literal_distinction_version==1 and not closure_session["frozen"],
@@ -15027,6 +15136,9 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
                     scoped_controls, scoped_control, role_bindings, goal_recheck,
                     None if preceding_pending is None else sorted(preceding_pending), construction_coverage,
                     summary=window_summary)
+                if category_only:
+                    ranked = window_rows[ref]["arbitration"]
+                    ranked["candidates"] = category_offers(ranked["candidates"])
                 if archive_windows and revision_source is not None:
                     from scripts.v22_window_archive import RevisionPage
                     window_rows[ref]["revisions"] = RevisionPage(public, command, ref, revision_source)
@@ -15095,6 +15207,8 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
             first_read = (dict(decision=decision, check=check, uses=scoped_dispatch, verified=verified_questions)
                           if action["id"] and handoffs.pending else {})
             handoffs.observe(event, previous[1] if previous else None, response, receipt, **first_read)
+            if category_only:
+                del first_read
         if not action["id"] and effect_control_evidence is not None:
             effect_control_evidence.sessions[ref] = effect_control_evidence.session_start
         if effect_choices:
@@ -15110,7 +15224,15 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
         if accounting is not None:
             confirmed_sequences[ref] = event["sequence"]
         expected_sources[ref] = response["levels_completed"]
+        if category_progress is not None:
+            category_progress.verified(event, receipt_hashes[-1], decision_digest if action["id"] else None,
+                                       check_digest if action["id"] else None, prior_lookup)
+        if category_only and action["id"]:
+            # The next seal check can now read its source without also retaining this full record.
+            del decision, prediction, check
         previous = event, response
+    if category_progress is not None:
+        category_progress.record("cross_event_checks")
     final = previous[1]
     if window_snapshot is None and closure_tracked:
         checked_payment_index(public, closure_session, paid_commands)
@@ -15649,6 +15771,8 @@ def main():
     categories = sub.add_parser("action-categories", help="Report the action categories and coverage of an independently audited prefix")
     categories.add_argument("--public", type=Path, required=True)
     categories.add_argument("--output", type=Path, required=True)
+    categories.add_argument("--audit-progress", type=Path,
+                            help="Write per-receipt audit progress to a new external JSONL file")
     windows = sub.add_parser("windows", help="Independently audit groups of five confirmed ordinary actions")
     windows.add_argument("--public", required=True, type=Path)
     windows.add_argument("--output", type=Path, help="Stream the report atomically as JSON, or gzip with a .gz suffix")
@@ -15741,13 +15865,31 @@ def main():
             write_json(target, report)
         return 0 if summary["origin"]["status"] == "verified_bounded_launch" else 1
     if args.operation == "action-categories":
+        from contextlib import nullcontext
         from scripts.v19_action_category import public_action_categories
         from scripts.v14_public_windows import public_action_window_report
 
         if args.output.resolve().is_relative_to(args.public.resolve()):
             parser.error("Write the category report outside the original public evidence directory")
-        report = public_action_window_report(args.public, audit_game, summary=True)
-        write_json(args.output, public_action_categories(args.public.resolve(), report))
+        target = args.audit_progress
+        if target is not None:
+            if target.resolve().is_relative_to(args.public.resolve()) or target.resolve() == args.output.resolve():
+                parser.error("Choose an independent progress file outside the original public evidence directory")
+            target.parent.mkdir(parents=True, exist_ok=True)
+        with target.open("x", encoding="utf-8") if target is not None else nullcontext() as stream:
+            progress = CategoryProgress(stream, args.public) if stream is not None else None
+            try:
+                audit = partial(audit_game, category_only=True, category_progress=progress)
+                report = public_action_window_report(args.public, audit, summary=True)
+                if progress is not None:
+                    progress.record("categories", audit_status=report["audit_status"])
+                write_json(args.output, public_action_categories(args.public.resolve(), report))
+                if progress is not None:
+                    progress.record("report_written", report_sha256=sha256_file(args.output))
+            except Exception as exc:
+                if progress is not None:
+                    progress.failed(exc)
+                raise
         return 0
     if args.operation == "windows":
         from scripts.v14_public_windows import public_action_window_report, public_window_summary
@@ -15759,7 +15901,6 @@ def main():
             parser.error("--seal-windows requires a full windows.json.gz report")
         window_audit = audit_game
         if args.seal_windows and args.audit_dir is None:
-            from functools import partial
             window_audit = partial(audit_game, archive_windows=True)
         result = public_action_window_report(args.public, window_audit,
                                              summary=args.v19_summary and args.audit_dir is None)
