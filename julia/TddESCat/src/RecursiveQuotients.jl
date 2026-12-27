@@ -68,30 +68,112 @@ function quotient_step!(steps,parent,child)
     end
 end
 
-# Within one axis, recurse towards coarser forms while keeping the same
-# joint purpose. Equal finite partitions share proofs, not their algorithms.
-function quotient_descend!(solutions,selection,alternatives,answers,seen,checks,steps=QuotientSteps())
-    identity=Tuple(axis.program for axis in selection)
-    identity in seen && return
-    push!(seen,identity)
-    expanded=false
-    for (position,axis) in pairs(selection)
-        children=get(alternatives,axis.program[1],QuotientAxis[])
-        for child in children
-            child.column===axis.column && continue
-            quotient_step!(steps,axis.column,child.column).strict || continue
-            candidate=copy(selection)
-            candidate[position]=child
-            key=Tuple(item.column for item in candidate)
-            sufficient=get!(checks,key) do
-                quotient_conflict(key,answers)==(0,0)
+# Send each observed column once. A family records its original program
+# and possible replacements. A minimum still has all aliases factored.
+# The native answer contains products of terminal choices only.
+function quotient_roots(search)
+    active=BitSet()
+    for seed in search.solutions, alias in seed.aliases
+        union!(active,alias)
+    end
+    active
+end
+
+function quotient_frontier!(learning,axes,alternatives,answers,search,active=quotient_roots(search))
+    isempty(active) && return [axes[key] for key in materialize_minima(search)]
+    roots=Vector{Vector{QuotientAxis}}()
+    columns=Vector{Int}[]
+    ids=Dict{Vector{Int},Int}()
+    for index in active
+        axis=axes[index]
+        options=QuotientAxis[axis]
+        append!(options,get(alternatives,axis.program[1],QuotientAxis[]))
+        push!(roots,options)
+        for child in options
+            get!(ids,child.column) do
+                length(child.column)==length(answers) || error("Unaligned quotient observations")
+                push!(columns,child.column)
+                length(columns)
             end
-            sufficient || continue
-            expanded=true
-            quotient_descend!(solutions,candidate,alternatives,answers,seen,checks,steps)
         end
     end
-    expanded || push!(solutions,selection)
+    function sendrow(request,row)
+        println(request,length(row))
+        println(request,join(row,' '))
+    end
+    request=IOBuffer()
+    println(request,length(answers))
+    println(request,-1)
+    println(request,length(columns)," ",length(roots)," ",length(search.solutions))
+    println(request,join(answers,' '))
+    for col in columns
+        println(request,join(col,' '))
+    end
+    for family in roots
+        sendrow(request,[ids[a.column] for a in family])
+    end
+    for seed in search.solutions
+        sendrow(request,[ids[axes[first(alias)].column] for alias in seed.aliases])
+    end
+    data=action_exchange(learning.worker,request,"partitions")
+    length(data)>=6 || error("Incomplete native quotient frontier")
+    checks,split,coarse,branching,tested,blocks=data[1:6]
+    0<=split<=checks<=length(columns)^2 && 0<=coarse<=sum(length,roots)-length(roots) &&
+        0<=branching<=length(axes) && tested>=0 && 0<=blocks<=length(data)-6 ||
+        error("Invalid native quotient counts")
+    count_quotient!(learning,:projection_checks,checks)
+    count_quotient!(learning,:nonfunctional_projections,split)
+    count_quotient!(learning,:coarsenings,coarse)
+    count_quotient!(learning,:branching_axes,branching)
+    count_quotient!(learning,:relaxation_checks,tested)
+    count_quotient!(learning,:terminal_products,blocks)
+    # Only decode here. Check the returned membership against the source
+    # family and its original rows before applying a CAP action diagram.
+    cursor=7
+    steps=QuotientSteps()
+    order=Tuple{Vector{Int},Vector{Int}}[]
+    solutions=Vector{QuotientAxis}[]
+    minima=Set(Tuple(ids[axes[first(alias)].column] for alias in seed.aliases) for seed in search.solutions)
+    for _ in 1:blocks
+        width=data[cursor]
+        cursor+=1
+        0<=width<=length(axes) || error("Invalid quotient width")
+        product=Vector{NTuple{3,Int}}[]
+        base=Int[]
+        for _ in 1:width
+            count=data[cursor]
+            cursor+=1
+            1<=count<=(length(data)+1-cursor)÷3 || error("Invalid quotient alternatives")
+            options=NTuple{3,Int}[]
+            origin=target=0
+            for _ in 1:count
+                i,j,rank=data[cursor],data[cursor+1],data[cursor+2]
+                cursor+=3
+                1<=i<=length(roots) && 1<=j<=length(roots[i]) && 1<=rank<=length(roots[i]) ||
+                    error("Unknown quotient program")
+                a,b=first(roots[i]).column,roots[i][j].column
+                if isempty(options)
+                    origin,target=ids[a],ids[b]
+                end
+                ids[a]==origin && ids[b]==target || error("Unequal quotient alternatives")
+                j==1 || quotient_step!(steps,a,b).strict || error("Nonquotient replacement")
+                push!(options,(i,j,rank))
+            end
+            allunique(options) || error("Repeated quotient program")
+            push!(base,origin)
+            push!(product,options)
+        end
+        Tuple(base) in minima || error("Unknown quotient ancestor")
+        # Present results in original root and depth-first order. Ordering
+        # cannot admit an extra program or hide a conflicting prediction.
+        for recipe in Iterators.product(product...)
+            choices=sort!(collect(NTuple{3,Int},recipe);by=first)
+            push!(order,([a[1] for a in choices],[a[3] for a in choices]))
+            push!(solutions,QuotientAxis[roots[i][j] for (i,j,_) in choices])
+        end
+    end
+    cursor==length(data)+1 && allunique(order) || error("Broken quotient frontier")
+    solutions[sortperm(order;by=item->(length(item[1]),item))]
 end
 
 function fit_quotient!(learning,samples,reference,rules)
@@ -144,35 +226,30 @@ function fit_quotient!(learning,samples,reference,rules)
     purposes=[answers,quotient_codes(length.(outputs)),
         quotient_codes([sort!(unique!([edit[4] for edit in output])) for output in outputs]),
         quotient_codes([isempty(output) for output in outputs])]
-    # Both caches are local to this exact observation set. Two different
-    # parents reaching the same candidate need independent order checks.
-    steps=QuotientSteps()
-    alternatives=Dict{Symbol,Vector{QuotientAxis}}()
-    for axis in primary
-        children=coarsen_quotient_axis(axis,inputs,purposes)
-        filter!(child->quotient_step!(steps,axis.column,child.column).strict,children)
-        isempty(children) && continue
-        alternatives[axis.program[1]]=children
-        count_quotient!(learning,:coarsenings,length(children))
-        length(unique([child.column for child in children]))>1 && count_quotient!(learning,:branching_axes)
-    end
     columns=[axis.column for axis in axes]
     search=partition_search(worker,columns,answers;scope=(objectid(samples),reference))
     for k in (:columns,:unique_columns,:queued,:pruned,:nodes,:asks,:constructed,:tested,:transmitted,:delta)
         count_quotient!(learning,Symbol("search_",k),getproperty(search,k))
     end
-    minima=materialize_minima(search)
-    count_quotient!(learning,:minimal_readings,length(minima))
-    length(minima)>1 && count_quotient!(learning,:antichains)
-    solutions=Vector{QuotientAxis}[]
-    seen=Set{Any}()
-    checks=Dict{Tuple,Bool}()
-    for key in minima
-        quotient_descend!(solutions,axes[key],alternatives,answers,seen,checks,steps)
+    nmin=sum((prod(length,s.aliases;init=1) for s in search.solutions);init=0)
+    count_quotient!(learning,:minimal_readings,nmin)
+    nmin>1 && count_quotient!(learning,:antichains)
+    # Constructors are lazy in the native minimum. Preserve all aliases
+    # of each selected partition, even if one has no descendants.
+    active=quotient_roots(search)
+    alternatives=Dict{Symbol,Vector{QuotientAxis}}()
+    for index in active
+        index<=length(primary) || continue
+        axis=primary[index]
+        children=coarsen_quotient_axis(axis,inputs,purposes)
+        isempty(children) || (alternatives[axis.program[1]]=children)
     end
-    count_quotient!(learning,:projection_checks,length(steps))
-    count_quotient!(learning,:nonfunctional_projections,count(e->e.witness!=(0,0),values(steps)))
-    count_quotient!(learning,:relaxation_checks,length(checks))
+    solutions=if isempty(alternatives)
+        # Without any replacement the GAP minima are already terminal.
+        [axes[key] for key in materialize_minima(search)]
+    else
+        quotient_frontier!(learning,axes,alternatives,answers,search,active)
+    end
     dependencies=sort!(unique!(vcat([sample.before for sample in samples],[sample.event for sample in samples])))
     kinds=[input.command[1] for input in inputs]
     proofs=Dict{Vector{Int},QuotientProof}()

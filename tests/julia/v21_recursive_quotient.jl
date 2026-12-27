@@ -1,4 +1,4 @@
-using Test
+using Test, Random
 include(joinpath(@__DIR__,"../../julia/TddESCat/src/AdjacentEffects.jl"))
 const Effects=AdjacentEffects
 include(joinpath(@__DIR__,"../bench/v22_test_kernel.jl"))
@@ -9,6 +9,33 @@ include(joinpath(@__DIR__,"../bench/v22_test_kernel.jl"))
     children=Effects.coarsen_quotient_axis(axis,inputs,Vector{Int}[])
     @test any(item->item.column==[1,1,2,2],children)
     @test any(item->item.column==[1,2,2,1],children)
+end
+
+# Independent per-program traversal of the original observations.
+# Within one axis, recurse towards coarser forms while keeping the same
+# joint purpose. Equal finite partitions share proofs, not their algorithms.
+function reference_descend!(solutions,selection,alternatives,answers,seen,checks,steps=Effects.QuotientSteps())
+    identity=Tuple(axis.program for axis in selection)
+    identity in seen && return
+    push!(seen,identity)
+    expanded=false
+    for (position,axis) in pairs(selection)
+        children=get(alternatives,axis.program[1],Effects.QuotientAxis[])
+        for child in children
+            child.column===axis.column && continue
+            Effects.quotient_step!(steps,axis.column,child.column).strict || continue
+            candidate=copy(selection)
+            candidate[position]=child
+            key=Tuple(item.column for item in candidate)
+            sufficient=get!(checks,key) do
+                Effects.quotient_conflict(key,answers)==(0,0)
+            end
+            sufficient || continue
+            expanded=true
+            reference_descend!(solutions,candidate,alternatives,answers,seen,checks,steps)
+        end
+    end
+    expanded || push!(solutions,selection)
 end
 
 function crossed_click_samples(E)
@@ -59,22 +86,76 @@ end
         answers=[1,1,1,1,2,2]
         found=Vector{Effects.QuotientAxis}[]
         checks=Dict{Tuple,Bool}()
-        Effects.quotient_descend!(found,[root],Dict(:click=>order),answers,Set{Any}(),checks,steps)
+        reference_descend!(found,[root],Dict(:click=>order),answers,Set{Any}(),checks,steps)
         @test Set(only(row).program[2] for row in found)==Set([:column,:row,:side])
         @test length(checks)==2
         @test steps[(root.column,y.column)].strict && !steps[(x.column,y.column)].strict
         # A real common coarsening still suppresses finer leaves.
         empty!(found)
-        Effects.quotient_descend!(found,[root],Dict(:click=>[order;top]),answers,Set{Any}(),checks,steps)
+        reference_descend!(found,[root],Dict(:click=>[order;top]),answers,Set{Any}(),checks,steps)
         @test only(only(found)).program==top.program
         # A genuine quotient must still answer the task.
         empty!(found)
-        Effects.quotient_descend!(found,[x],Dict(:click=>[top]),x.column,Set{Any}(),Dict{Tuple,Bool}(),steps)
+        reference_descend!(found,[x],Dict(:click=>[top]),x.column,Set{Any}(),Dict{Tuple,Bool}(),steps)
         @test only(only(found)).program==x.program
     end
 end
 
 with_test_kernel(only(ARGS)) do worker
+    @testset "原生逐层投影与逐项展开得到同一批有序程序" begin
+        E=Effects
+        learning=E.QuotientLearning(worker)
+        axis(name,id,values)=E.QuotientAxis((name,:read,id),Any[values...],E.quotient_codes(values))
+        partitions=[Int[1]]
+        for n in 1:5
+            for parent in partitions, child in partitions
+                # One seed, deliberately admitting constant readings as
+                # well. Every replacement suffices for this purpose.
+                a,b=axis(:root,0,parent),axis(:root,1,child)
+                alt=Dict(:root=>[b])
+                source=(;solutions=[(;aliases=[[1]])])
+                result=E.quotient_frontier!(learning,[a],alt,ones(Int,n),source)
+                refines=all(parent[i]!=parent[j] || child[i]==child[j] for i in 1:n for j in 1:i)
+                merges=any(parent[i]!=parent[j] && child[i]==child[j] for i in 1:n for j in 1:i)
+                @test only(only(result))===(refines && merges ? b : a)
+            end
+            partitions=[[p;v] for p in partitions for v in 1:maximum(p)+1]
+        end
+
+        # The same observed partition can have families with entirely
+        # different admissible descendants. Compare exact program order,
+        # including repeats of a column, against direct exhaustive traversal.
+        function compare(axes,alt,y)
+            search=E.partition_search(worker,[a.column for a in axes],y)
+            expected=Vector{E.QuotientAxis}[]
+            seen=Set{Any}()
+            for key in E.materialize_minima(search)
+                reference_descend!(expected,axes[key],alt,y,seen,Dict{Tuple,Bool}())
+            end
+            actual=E.quotient_frontier!(learning,axes,alt,y,search)
+            @test actual==expected
+        end
+        rng=MersenneTwister(1227)
+        for _ in 1:160
+            n=rand(rng,4:11)
+            samples=[rand(rng,1:rand(rng,2:6),n) for _ in 1:3]
+            y=E.quotient_codes(rand(rng,1:2,n))
+            axes=[axis(Symbol("root",i),0,samples[j]) for (i,j) in enumerate((1,2,1,3,2))]
+            alternatives=Dict{Symbol,Vector{E.QuotientAxis}}()
+            for a in axes
+                field=first(a.program)
+                options=E.QuotientAxis[]
+                for j in 1:rand(rng,0:4)
+                    col=rand(rng,1:rand(rng,1:4),maximum(a.column))[a.column]
+                    push!(options,axis(field,j,col))
+                end
+                push!(options,axis(field,5,rand(rng,samples)))
+                alternatives[field]=options
+            end
+            compare(axes,alternatives,y)
+            compare(reverse(axes),Dict(k=>reverse(v) for (k,v) in alternatives),y)
+        end
+    end
     @testset "横纵读数并列保留、分别换位并在答案相反时拒绝签发" begin
         E=Effects
         samples=crossed_click_samples(E)

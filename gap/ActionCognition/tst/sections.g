@@ -96,6 +96,27 @@ ACTestFinalEnvelope:=function()
 end;
 ACTestFinalEnvelope();
 
+# Equal root images need not have equal program families. A coarsening
+# available to the second family must not delete the first or the third.
+ACTestQuotientOrder := function()
+    local cols,y,reply,outputs;
+    cols:=[[1..6],[1,1,2,2,3,4],[1,2,1,2,3,3],[1,1,1,1,2,2]];
+    y:=cols[4];
+    reply:=ACQuotientFrontier(cols,y,[[1,2,3,2],[1,4],[1]],[[1]]);
+    outputs:=reply{[7..Length(reply)]};
+    if reply[2]<>2 or reply{[3,4,6]}<>[4,1,4] or outputs<>
+        [1,2,1,2,1,1,4,3, 1,1,1,3,2, 1,1,2,2,1, 1,1,3,1,1] then
+        Error("lost an incomparable quotient family ",reply);
+    fi;
+    reply:=ACQuotientFrontier(cols,y,[[1,2,3,4]],[[1]]);
+    if reply[6]<>1 or reply{[7..Length(reply)]}<>[1,1,1,4,1] then
+        Error("failed to reach the common strict quotient ",reply);
+    fi;
+    Print("incomparable quotients and independent families checked\n");
+end;
+
+ACTestQuotientOrder();
+
 ACTestPublicDomain:=function()
     local input, shape, raw, ring;
     if ACPublicDomain([5,2,1,7],[1,4,1,0,0,0,0],[],[],[],[])<>[-5,-2,-1,-7] then
