@@ -692,6 +692,79 @@ ACUnsatisfied := function(facts,guard)
     return 0;
 end;
 
+# Every row carries the command, the conflict count and four lists of edit
+# identifiers (forecast, confirmed, controllable, tested). Equal edit ids
+# share storage only. Unobserved alternatives supply no negative evidence.
+ACAdjacentDecision := function(rows,images,observed,previous,anchor,empty,enabled,held)
+    local owners,claim,n,domain,r,i,k,c,targets,scores,chosen,reversed,base,known,sites,
+          opposed,prior,goal,winner,best,score,mode,restores,d,retained,reason;
+    # Multiple readings can witness the same target. Keep their original
+    # incidence for the test, but a target itself may be counted only once.
+    n:=Length(rows);
+    if n=0 or not empty in [0,1] or not enabled in [0,1] or not anchor[1] in [0..7]
+       or Length(Set(images))<>Length(images) then Error("invalid adjacent decision"); fi;
+    domain:=[1..Length(images)];
+    owners:=[];
+    claim:=function(id,command)
+        if not IsBound(owners[id]) then owners[id]:=command;
+        elif owners[id]<>command then owners[id]:=fail; fi;
+    end;
+    for r in rows do
+        if not r[1][1] in [1..7] or r[2]<0 or not IsSubset(domain,r[3])
+           or not IsSubset(r[3],r[4]) or not IsSubset(r[3],r[5]) or not IsSubset(r[5],r[6])
+           or ForAny(r{[4,5]},x->Length(Set(x))<>Length(x)) then Error("unbound effect"); fi;
+        for k in r[3] do claim(k,r[1]); od;
+    od;
+    for r in observed do
+        if not r[1] in domain or not r[2] in [1..7] then Error("unbound observation"); fi;
+        claim(r[1],r{[2..4]});
+    od;
+    targets:=List(rows,r->Filtered(r[4],k->owners[k]=r[1]));
+    scores:=List([1..n],i->[Length(targets[i]),Length(rows[i][4]),-rows[i][2]]);
+    chosen:=1;
+    if Maximum(scores)[1]>0 then chosen:=Position(scores,Maximum(scores)); fi;
+    base:=Concatenation([chosen,0,0],Concatenation(scores));
+    if not IsEmpty(targets[chosen]) or n=1 or anchor[1]=0 then
+        return Concatenation(base,targets[chosen]);
+    fi;
+    # The reverse target is a whole concrete transition, not a colour.
+    reversed:=Set(List(previous,x->x{[1,2,4,3]}));
+    known:=Set(List(rows[1][3],k->images[k]{[1,2,4]}));
+    sites:=Set(List(known,x->x{[1,2]}));
+    held:=Set(held);
+    opposed:=function(k)
+        local edit,site;
+        edit:=images[k]; site:=edit{[1,2]};
+        if empty=1 or enabled=1 or site in held then return true; fi;
+        if not site in sites then return false; fi;
+        if Length(known)=Length(sites) then return not edit{[1,2,4]} in known; fi;
+        return ForAny(known,x->x{[1,2]}=site and x[3]<>edit[4]);
+    end;
+    best:=fail; prior:=fail; winner:=0; retained:=[];
+    for i in [1..n] do
+        r:=rows[i]; c:=r[1];
+        goal:=Filtered(r[5],k->owners[k]=c);
+        if IsEmpty(goal) then continue; fi;
+        restores:=Filtered(goal,k->images[k] in reversed);
+        if not IsEmpty(restores) then goal:=restores; fi;
+        d:=0;
+        if anchor[1]=6 and ForAny(r[6],k->k in goal) then
+            d:=AbsInt(c[2]-anchor[2])+AbsInt(c[3]-anchor[3]);
+        fi;
+        score:=[ACDecisionBit(not IsEmpty(restores)),ACDecisionBit(i<>1 and ForAll(goal,opposed)),
+                ACDecisionBit(d>0),-d,ACDecisionBit(i=1)];
+        if best=fail or best<score then
+            best:=score; winner:=i; retained:=goal;
+        fi;
+        # Re-evaluate without the distinction using the same observations.
+        mode:=score{[1,2,5]};
+        if prior=fail or prior<mode then prior:=mode; reason:=i; fi;
+    od;
+    if winner<=1 then return base; fi;
+    base[1]:=winner; base[2]:=1+best[2]; base[3]:=reason;
+    return Concatenation(base,retained);
+end;
+
 # The caller sends the entire menu, raw cursor presence and installed
 # capabilities. GAP decides when to open each task. A confirmation can
 # protect a click without suppressing discovery of competing objects.

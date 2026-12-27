@@ -261,6 +261,24 @@ ACRequest := function(stream,op,n,state,initial)
     elif op="public_domain" then
         parameters:=ACRead(stream,initial);
         a:=ACRead(stream,n);
+        if parameters[1]=-6 then
+            if Minimum(parameters{[2..5]})<0 then Error("invalid adjacent shape"); fi;
+            m:=ACRead(stream,1)[1];
+            if m<1 or Length(Set(a))<>n then Error("invalid effect menu"); fi;
+            revision:=ACRead(stream,3);
+            legs:=List([1..parameters[2]],i->ACRead(stream,4));
+            answers:=List([1..parameters[3]],i->ACRead(stream,4));
+            rows:=[];
+            for i in [1..m] do
+                width:=ACRead(stream,8);
+                if Minimum(width{[5..8]})<0 then Error("negative effect count"); fi;
+                Add(rows,[width{[1..3]},width[4],ACRead(stream,width[5]),
+                          ACRead(stream,width[6]),ACRead(stream,width[7]),ACRead(stream,width[8])]);
+            od;
+            if Set(a)<>Set(List(rows,r->r[1][1])) then Error("unbound effect menu"); fi;
+            return ACAdjacentDecision(rows,legs,answers,List([1..parameters[4]],i->ACRead(stream,4)),
+                revision,parameters[6],parameters[7],List([1..parameters[5]],i->ACRead(stream,2)));
+        fi;
         if parameters[1]=-5 then
             if parameters{[2..7]}<>[16,0,0,0,0,0] then Error("invalid public task header"); fi;
             return ACPublicTasks(a,ACRead(stream,16));

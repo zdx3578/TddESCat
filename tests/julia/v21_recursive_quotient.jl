@@ -101,7 +101,15 @@ end
     end
 end
 
+include(joinpath(@__DIR__,"../bench/v22_adjacent_reference.jl"))
 with_test_kernel(only(ARGS)) do worker
+    @testset "按命令重建独占目标、全部对照与撤去区分的改选" begin
+        test_adjacent_decision(worker)
+        Base.ScopedValues.with(Effects.ACTIVE_QUOTIENT=>worker) do
+            unbound=Effects.Memory(;quotient=nothing)
+            @test_throws "Missing worker for live adjacent control" Effects.choose(unbound,UInt8[1 2],[(1,-1,-1)])
+        end
+    end
     @testset "同一点击上的商读数逐层反查，复用几何不复用资格" begin
         E=Effects
         one(offset,chain...)=(;program=(:relative_cell,:click,offset,chain...))
@@ -420,8 +428,8 @@ with_test_kernel(only(ARGS)) do worker
         edits=[(3,0,4,1),(1,0,4,1)]
         forecasts=[(expects_empty=false,edits=[(0,edit...,)],quotient=(eligible=[edit],
             distinctions=[(;target=edit)],enabled=false,held=[])) for edit in edits]
-        owners=Dict((0,edit...)=>Set([command]) for (command,edit) in zip(commands,edits))
-        result=Effects.quotient_control(memory,forecasts,commands,1,owners)
+        choices=[merge(f,(;command,conflicts=0,proven=0,confirmed=[])) for (f,command) in zip(forecasts,commands)]
+        result=Effects.adjacent_decision(worker,memory.previous,choices,[]).promotion
         @test result.index==2 && result.without_distinction==first(commands)
         @test result.targets==[(0,1,0,4,1)]
     end
@@ -570,16 +578,19 @@ end
     @test group.invented==group.extra==group.eligible
     @test Effects.member_value(port.sites,2,Dict((0,0)=>4)) == -1
     @test Effects.member_value(port.sites,2,Dict((0,0)=>4,(1,0)=>4)) == 4
-    baseline=(expects_empty=false,edits=[(0,1,0,2,5)],)
-    option=(quotient=(eligible=group.extra,),)
-    choices=[(1,-1,-1),(2,-1,-1)]
-    owners=Dict((0,edit...)=>Set([last(choices)]) for edit in group.extra)
-    evidence=(previous=(endpoint=[(0,0,4,2)],),)
-    result=Effects.quotient_control(evidence,[baseline,option],choices,1,owners)
-    @test result.reason==:quotient_experiment
-    @test result.targets==[(0,0,0,2,4)]
-    opposed=(expects_empty=true,edits=NTuple{5,Int}[],)
-    @test Effects.quotient_control(evidence,[opposed,option],choices,1,owners).reason==:quotient_contrast
+    with_test_kernel(only(ARGS)) do worker
+        context=(conflicts=0,proven=0,confirmed=[],expects_empty=false)
+        baseline=(;context...,command=(1,-1,-1),edits=[(0,1,0,2,5)])
+        option=(;context...,command=(2,-1,-1),edits=[(0,e...) for e in group.extra],
+            quotient=(eligible=group.extra,distinctions=[]))
+        previous=(endpoint=[(0,0,4,2)],command=(2,-1,-1))
+        decision(base)=Effects.adjacent_decision(worker,previous,[base,option],[]).promotion
+        result=decision(baseline)
+        @test result.reason==:quotient_experiment
+        @test result.targets==[(0,0,0,2,4)]
+        opposed=(;baseline...,expects_empty=true,edits=NTuple{5,Int}[])
+        @test decision(opposed).reason==:quotient_contrast
+    end
 end
 
 @testset "click transports only a witnessed whole-member binding" begin

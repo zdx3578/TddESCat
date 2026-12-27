@@ -547,25 +547,34 @@ function choose(memory,frame,commands;menu=nothing,equalize=local_equalizer)
     # or another real command produced it on the identical public screen.
     # Unknown alternatives are not negative causal evidence.
     alternatives=get(memory.alternatives,String(copy(vec(frame))),nothing)
-    owners=Dict{NTuple{5,Int},Set{Command}}()
+    observations=Tuple{Command,Edit}[]
     evidence=String[]
-    for prediction in forecasts, edit in prediction.edits
-        first(edit)==0 && push!(get!(Set{Command},owners,edit),prediction.command)
-    end
     if !isnothing(alternatives)
         for (command,changes) in alternatives, change in changes
             push!(evidence,change.before,change.event)
-            for edit in change.endpoint
-                push!(get!(Set{Command},owners,(0,edit...)),command)
-            end
+            append!(observations,((command,edit) for edit in change.endpoint))
         end
     end
-    targets=[[edit for edit in prediction.confirmed if length(owners[edit])==1] for prediction in forecasts]
-    scores=[(length(targets[index]),prediction.proven,-prediction.conflicts)
-        for (index,prediction) in enumerate(forecasts)]
-    chosen=maximum(first,scores)>0 ? argmax(scores) : 1
-    promotion=isnothing(memory.quotient) || maximum(first,scores)>0 ? nothing :
-        quotient_control(memory,forecasts,commands,chosen,owners)
+    if isnothing(memory.quotient)
+        isnothing(ACTIVE_QUOTIENT[]) || error("Missing worker for live adjacent control")
+        # Standalone non-native effect experiments have no quotient worker.
+        owners=Dict{NTuple{5,Int},Set{Command}}()
+        for prediction in forecasts, edit in prediction.edits
+            first(edit)==0 && push!(get!(Set{Command},owners,edit),prediction.command)
+        end
+        for (command,edit) in observations
+            push!(get!(Set{Command},owners,(0,edit...)),command)
+        end
+        targets=[[edit for edit in prediction.confirmed if length(owners[edit])==1] for prediction in forecasts]
+        scores=[(length(targets[index]),prediction.proven,-prediction.conflicts)
+            for (index,prediction) in enumerate(forecasts)]
+        chosen=maximum(first,scores)>0 ? argmax(scores) : 1
+        target=targets[chosen]
+        promotion=nothing
+    else
+        (;chosen,scores,target,promotion)=adjacent_decision(memory.quotient.worker,memory.previous,
+            forecasts,observations)
+    end
     prepared=nothing
     rejection=nothing
     if !isnothing(promotion)
@@ -583,9 +592,9 @@ function choose(memory,frame,commands;menu=nothing,equalize=local_equalizer)
     end
     isnothing(promotion) || (chosen=promotion.index)
     selected=forecasts[chosen]
-    target=isnothing(promotion) ? targets[chosen] : promotion.targets
+    isnothing(promotion) || (target=promotion.targets)
     route=(;baseline=first(commands),proposal=commands[chosen],changed=chosen!=1,
-        scores,commands,target,excluded=selected.proven-length(targets[chosen]),
+        scores,commands,target,excluded=selected.proven-scores[chosen][1],
         reads=sort!(unique!([evidence;reduce(vcat,[row.reads for row in forecasts])])))
     if !isnothing(promotion)
         route=merge(route,(;quotient=promotion.reason,without_distinction=promotion.without_distinction))

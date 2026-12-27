@@ -326,6 +326,7 @@ BRIDGES = (
     ((12, 14, 17, 19, 25), "Programs", "ACBoundRole", "OperationalRoles", 'return action_exchange(worker,request,"fit_role"'),
     ((12, 21), "Programs", "ACInterpret", "RoleReaders", 'request,"interpret"'),
     ((25, 31), "Decision", "ACPublicDomain", "MechanismPrediction", 'input,"public_domain"'),
+    ((26, 31, 32), "Decision", "ACAdjacentDecision", "QuotientControl", 'reply=action_exchange(worker,request,"public_domain")'),
     ((25, 31), "Decision", "ACOfferOrder", "RoleProposals", 'raw,"trial_order"'),
     ((31, 32), "Decision", "ACLeadCommands", "NativeAgenda", 'input,"leaders"'),
     ((29, 32), "Decision", "ACServicePlan", "NativeAgenda", 'input,"service_plan"'),
