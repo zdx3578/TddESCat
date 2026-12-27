@@ -2,6 +2,62 @@ module V22RevisionConditions
 using Test,TddESCat
 const T=TddESCat
 
+@testset "跨列扩展表达式顺序，旧结果不改号" begin
+    work=T.RevisionReadings()
+    prior=Any[]
+    for t in 1:48
+        frontier=T.ScalarFrontier()
+        push!(frontier.order,"e")
+        for k in unique(vcat(17t,mod.(collect(3t:3t+39).*29,197),2*t+1))
+            p=T.ScalarProgram(big((isodd(k) ? -1 : 1)*mod(k,35)),k%3==1 ? ("left","right") : ())
+            g=(("z",mod(k,9)),("a",k))
+            frontier.claims[p,g]=(;answers=Dict("e"=>k%17==0 ? :outside : :positive))
+        end
+        current=T.revision_reading!(work,frontier)
+        expected=T.numeric_meaning(frontier)
+        @test current==expected
+        @test issorted(work.expressions[work.order];by=x->(length(x.code),x.code,x.ports,x.guard))
+        @test work.rank[work.order]==collect(eachindex(work.expressions))
+        push!(prior,(frontier,current,expected))
+    end
+    for (f,old,expected) in reverse(prior)
+        @test T.revision_reading!(work,f)===old
+        @test old==expected
+    end
+end
+
+@testset "共享历史只复用逐行判定，覆盖义务、撤证和重绑逐次重查" begin
+    work=T.RevisionReadings()
+    f=T.ScalarFrontier()
+    append!(f.order,["a","b","c"])
+    states=(:positive,:outside,:unresolved,:counterexample)
+    for a in states, b in states, c in states
+        h=T.NumericHistory(Dict("a"=>a,"b"=>b,"c"=>c),false)
+        peer=copy(h)
+        original=length(work.histories)
+        ok=:positive in (a,b,c) && !(:counterexample in (a,b,c))
+        @test T.valid_numeric_claim(f,(;answers=h),work.histories)==ok
+        @test T.valid_numeric_claim(f,(;answers=peer),work.histories)==ok
+        @test !T.valid_numeric_claim(f,(;answers=peer,cover_only=true),work.histories)
+        @test T.valid_numeric_claim(f,(;answers=peer,cover_only=true,numeric_cover=("e",)),work.histories)==ok
+        @test length(work.histories)==original+1
+        push!(f.order,"d")
+        @test !T.valid_numeric_claim(f,(;answers=h),work.histories)
+        pop!(f.order)
+        peer["a"]=ok ? :counterexample : :positive
+        @test T.valid_numeric_claim(f,(;answers=peer),work.histories)==
+            (any(==(:positive),values(peer)) && !any(==(:counterexample),values(peer)))
+        @test T.valid_numeric_claim(f,(;answers=h),work.histories)==ok
+        delete!(h,"c")
+        @test !T.valid_numeric_claim(f,(;answers=h),work.histories)
+        @test length(work.histories)==original+1
+    end
+    d=Dict("a"=>:positive,"b"=>:outside,"c"=>:positive)
+    @test T.valid_numeric_claim(f,(;answers=d),work.histories)
+    d["c"]=:counterexample
+    @test !T.valid_numeric_claim(f,(;answers=d),work.histories)
+end
+
 @testset "修订中的公共条件只复用规范字节" begin
     syntax=T.RevisionSyntax()
     cache=Dict{String,T.RevisionConditionBytes}()
@@ -176,5 +232,20 @@ end
     peer=deepcopy(task)
     @test T.take_output_seed!(task,batch)==T.take_output_seed!(peer,batch)==image
     @test length(batch)==2
+end
+
+@testset "复用缓冲区后只核对当前修订的精确原文" begin
+    work=T.RevisionReadings()
+    for n in (0,1,17,16383,16384,16385,65001,9,90000,0,42)
+        raw=repeat("x",n)*"\n\t\\\"\x7f折"
+        item=Any[Dict("source"=>raw,"answer"=>n),Any["",n,nothing,true],raw]
+        @test T.revision_digest!(T.revision_json,work,item)==T.content_hash(T.JSON.json(item))
+        @test String(copy(work.scratch))==T.JSON.json(item)
+        @test T.revision_digest!(T.canonical_write,work,item)==T.semantic_hash(item)
+        @test String(copy(work.scratch))==T.canonical_bytes(item)
+        terms=Any[T.JSON.JSONText(T.JSON.json(item)),true,[],n]
+        @test T.revision_digest!(T.revision_json,work,terms)==T.content_hash(T.JSON.json(terms))
+        @test String(copy(work.scratch))==T.JSON.json(terms)
+    end
 end
 end
