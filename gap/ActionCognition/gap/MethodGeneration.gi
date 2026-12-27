@@ -284,13 +284,147 @@ end;
 BindGlobal("ACPublishedGain",Immutable(ACReleaseGain(StringFile(
     Filename(DirectoriesPackageLibrary("ActionCognition","gap"),"gain.proof")))));
 
-ACGainSelect := function(group,columns,aliases,answer)
-    local p,result,best,winners;
+# Evaluate a signed sum of equality histograms on the complete finite
+# basis of two-row observations. Each mask identifies the axes read by
+# one term. Find the least conjunction whose fibre carries its nonzero
+# coefficient. Return fail for a genuinely non-conjunctive expression.
+ACPairFibre := function(width,masks,signs)
+    local size,domain,bit,values,coefficients,live,positive,negative,
+          equal,different,read,i,j,code,predicted,truth,proof,g;
+    if not IsPosInt(width) or width>10 or IsEmpty(masks) or
+       Length(masks)<>Length(signs) or not ForAll(signs,IsInt) or
+       not ForAll(masks,x->IsInt(x) and x>=0 and x<2^width) then
+        Error("invalid signed projection");
+    fi;
+    size:=2^width; domain:=[1..width];
+    bit:=function(m,k) return QuoInt(m,2^(k-1)) mod 2; end;
+    read:=List(masks,m->Filtered(domain,i->bit(m,i)=1));
+    values:=[];
+    for i in [0..size-1] do
+        g:=0;
+        for j in [1..Length(read)] do
+            if ForAll(read[j],k->bit(i,k)=1) then g:=g+signs[j]; fi;
+        od;
+        Add(values,g);
+    od;
+    coefficients:=Difference(Set(values),[0]);
+    if Length(coefficients)<>1 then return fail; fi;
+    live:=Positions(values,coefficients[1])-1;
+    positive:=Filtered(domain,k->ForAll(live,x->bit(x,k)=1));
+    negative:=Filtered(domain,k->ForAll(live,x->bit(x,k)=0));
+    predicted:=[];
+    for i in [0..size-1] do
+        equal:=ForAll(positive,k->bit(i,k)=1);
+        different:=ForAll(negative,k->bit(i,k)=0);
+        if equal and different then Add(predicted,2); else Add(predicted,1); fi;
+    od;
+    truth:=List(values,function(x) if x=0 then return 1; else return 2; fi; end);
+    if truth<>predicted then return fail; fi;
+    # Audit both restriction and restoration, including the zero cells.
+    code:=ACGainImage(values);
+    proof:=MapOfFinSets(FinSet1(size),code.projection,FinSet1(Length(code.values)));
+    if PreCompose(proof,MapOfFinSets(Range(proof),List(code.values,v->truth[Position(values,v)]),FinSet1(2)))<>
+       MapOfFinSets(Source(proof),predicted,FinSet1(2)) then Error("inexact pair factor"); fi;
+    return Immutable(rec(equal:=positive,different:=negative,weight:=coefficients[1],
+                         values:=values,projection:=code.projection));
+end;
+
+# Derive the pure subproblem from a fully instantiated parent. A term
+# reading the candidate axis has a nonzero binder. Keep the exact sign
+# and index of each original occurrence, after the term pullback.
+ACGainPairPlan := function(parent)
+    local p,terms,plan,common,anchor;
+    p:=ACGenerateGain(parent,[1],[[1]],[1],[1]);
+    terms:=p.terms;
+    if not IsEmpty(p.termProjection) then terms:=terms{p.termProjection}; fi;
+    if not ForAll(terms,t->(QuoInt(t[1],2) mod 2=1)=(t[2]<>0)) then return fail; fi;
+    plan:=ACPairFibre(3,List(terms,First),p.signs);
+    if plan=fail then return fail; fi;
+    common:=[1,3];
+    anchor:=Intersection(plan.equal,common);
+    if Length(anchor)<>1 or Length(Intersection(plan.different,common))<>1 or
+       not (2 in plan.equal or 2 in plan.different) then return fail; fi;
+    return Immutable(rec(byGroup:=anchor[1]=1,same:=2 in plan.equal,
+        weight:=plan.weight,proof:=plan,masks:=List(terms,First),signs:=p.signs));
+end;
+
+# A comparison with one previous row costs one test, then at most one
+# for each reading. Bound the speculative work by the measured parent
+# node count. A refused plan always runs the untouched parent.
+ACGainPairScan := function(plan,p)
+    local key,other,groups,n,i,cost,k,j,left,right,x,total,score,
+          gains,col,width,limit;
+    if plan.byGroup then key:=p.group; other:=p.answer;
+    else key:=p.answer; other:=p.group; fi;
+    n:=Length(key); groups:=[]; cost:=0; left:=[]; right:=[];
+    width:=Length(p.readings);
+    limit:=QuoInt(n*(Length(p.terms)-1),width+1);
+    for i in [1..n] do
+        k:=key[i];
+        if not IsBound(groups[k]) then groups[k]:=[i]; continue; fi;
+        if cost+Length(groups[k])>limit then
+            return rec(gains:=fail,work:=[2,i,cost,Length(left)]);
+        fi;
+        cost:=cost+Length(groups[k]);
+        for j in groups[k] do
+            if other[i]<>other[j] then Add(left,i); Add(right,j); fi;
+        od;
+        Add(groups[k],i);
+    od;
+    total:=Length(left);
+    gains:=[];
+    for col in p.readings do
+        score:=0;
+        for x in [1..total] do
+            if col[left[x]]=col[right[x]] then score:=score+1; fi;
+        od;
+        if not plan.same then score:=total-score; fi;
+        Add(gains,plan.weight*score);
+    od;
+    if not IsEmpty(p.readProjection) then gains:=gains{p.readProjection}; fi;
+    return rec(gains:=gains,work:=[1,n,cost,total]);
+end;
+
+ACPairProof := function(code)
+    local plan;
+    plan:=ACGainPairPlan(code);
+    if plan=fail then return fail; fi;
+    return Concatenation([Length(code)],Flat(code),[Length(plan.signs)],plan.signs,
+        plan.masks,plan.proof.values,plan.proof.projection);
+end;
+
+# Publication is bound to the actual parent, its inferred action and
+# separated cost reviews. A withdrawn proof cannot select a child path.
+ACReleasePairs := function(payload,parent)
+    local rows,checks;
+    rows:=List(SplitString(payload,"","\n"),s->List(SplitString(s,""," "),Int));
+    if rows=[[0]] then return fail; fi;
+    if Length(rows)<>4 or rows[1]<>ACPairProof(parent) then Error("unbound pair derivation"); fi;
+    checks:=rows{[2..4]};
+    if not ForAll(checks,r->Length(r)=7 and ForAll(r,IsPosInt) and r[2]>r[3]
+        and r[4]>r[5] and r[6]<=r[1] and r[7]<2^256) or Length(Set(checks,Last))<>3 then
+        Error("unverified pair derivation");
+    fi;
+    return ACGainPairPlan(parent);
+end;
+
+BindGlobal("ACPublishedPairs",ACReleasePairs(StringFile(Filename(DirectoriesPackageLibrary("ActionCognition","gap"),"pairs.proof")),ACPublishedGain));
+
+ACGainSelect := function(group,columns,aliases,answer,options...)
+    local p,result,best,winners,work,head;
     p:=ACInstantiateGain(ACPublishedGain,group,columns,aliases,answer);
-    result:=ACRunGain(p);
+    work:=[0,0,0,0];
+    if ACPublishedPairs=fail then result:=ACRunGain(p);
+    else
+        result:=ACGainPairScan(ACPublishedPairs,p);
+        work:=result.work;
+        if result.gains=fail then result:=ACRunGain(p); fi;
+    fi;
     best:=Maximum(result.gains);
     winners:=Positions(result.gains,best);
-    return Concatenation([Length(p.readings),Length(p.terms),best],winners);
+    head:=[Length(p.readings),Length(p.terms),best];
+    if options=[true] then Append(head,work); fi;
+    return Concatenation(head,winners);
 end;
 
 # Infer the smallest sufficient reader of a finite sequence. The inputs

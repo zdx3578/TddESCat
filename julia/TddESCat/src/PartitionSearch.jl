@@ -178,24 +178,32 @@ function separating_reads(learning,groups,columns,answers)
     worker=learning.worker
     request=IOBuffer()
     println(request,n)
-    println(request,length(origins))
+    println(request,-length(origins)) # include actual visits and any abandoned scan
     println(request,join(quotient_codes(groups),' '))
     println(request,join(quotient_codes(answers),' '))
     println(request,length(index))
     println(request,join(Iterators.flatten(representatives),' '))
     println(request,join(origins,' '))
     result=action_exchange(worker,request,"gain_select")
-    length(result)>=4 || error("missing separating definitions")
-    width,nodes,best=result[1:3]
-    winners=result[4:end]
+    length(result)>=8 || error("missing separating definitions")
+    width,nodes,best,mode,scanned,examined,pairs=result[1:7]
+    winners=result[8:end]
     width==length(index) && nodes==2width+2 && 0<best<=n*(n-1)÷2 &&
         issorted(winners) && allunique(winners) && 1<=first(winners)<=last(winners)<=length(origins) ||
         error("invalid gain image or work")
+    0<=pairs<=examined<=scanned*(scanned-1)÷2 && 0<=scanned<=n &&
+        ((mode==0 && scanned==0) || (mode==1 && scanned==n) || (mode==2 && scanned>0)) ||
+        error("invalid pair work")
     selected=BitSet(origins[winners])
     findall(in(selected),origins)==winners || error("dropped tied read definition")
     count_quotient!(learning,:gain_requests)
-    count_quotient!(learning,:gain_histograms,nodes)
-    count_quotient!(learning,:gain_row_visits,n*nodes)
+    count_quotient!(learning,:gain_histograms,mode==1 ? 0 : nodes)
+    count_quotient!(learning,:gain_row_visits,mode==1 ? 0 : n*nodes)
+    count_quotient!(learning,:gain_pair_rows,scanned)
+    count_quotient!(learning,:gain_pair_tests,examined)
+    count_quotient!(learning,:gain_pair_comparisons,mode==1 ? pairs*width : 0)
+    count_quotient!(learning,:gain_pair_uses,Int(mode==1))
+    count_quotient!(learning,:gain_pair_fallbacks,Int(mode==2))
     count_quotient!(learning,:gain_ties,length(winners))
     winners
 end
