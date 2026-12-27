@@ -832,7 +832,103 @@ def checked_effect_query_table(row, checked, *, action=None, reference_version=0
     return expected
 
 
-def checked_request_routing(body, groups, *, previous=None):
+def checked_construction_attempts(body, original, due, retired, previous, bases):
+    """Recover blocked questions from their prior publication and sealed replies."""
+    def problem(row):
+        source = row["source"]
+        return digest([row["question"], source["kind"], source.get("id")])
+
+    waiting, inherited, superseded = previous.copy(), {}, []
+    expected = {k: r for k, r in original.items() if k not in due and r["owner"] == "construction"}
+    live = {problem(r) for r in expected.values()}
+    if len(expected) != len(live):
+        raise ValueError("Multiple attempts for one live construction")
+    for key, receipt in due.items():
+        if receipt["owner"] != "construction" or receipt["status"] not in {
+                "public_scope_changed", "no_construction_work", "stale_construction_scope"}:
+            continue
+        request = original[key]
+        q = problem(request)
+        if q in waiting or key not in bases or receipt["window"] != request["window"]:
+            raise ValueError("Detached blocked construction")
+        waiting[q] = dict(request=request, basis=bases[key], event=receipt["event"],
+                          proof=receipt["proof"], status=receipt["status"])
+    proposals = {}
+    for raw in body["proposals"]:
+        if raw["owner"] != "construction":
+            continue
+        q, source = problem(raw), raw["source"]
+        identity = ({k: source[k] for k in ("kind", "id", "revision")}
+                    if source["kind"] == "scoped_use_revision" else source)
+        if (q in proposals or "continuation" in raw or raw["window"] != body["id"]
+                or not source["events"] or raw["id"] != digest([raw["question"], raw["catalog"], raw["scope"], identity])):
+            raise ValueError("Unbound construction proposal")
+        proposals[q] = raw
+        if q in live:
+            key, current = next((key, r) for key, r in expected.items() if problem(r) == q)
+            if any(current[k] != raw[k] for k in ("catalog", "scope")):
+                superseded.append(dict(prior=key, replacement=raw["id"]))
+                del expected[key]
+                live.remove(q)
+        if q not in live and q not in waiting and raw["id"] not in retired:
+            expected[raw["id"]] = raw
+    rows = body["interventions"] if body["phase"] == "settled" else []
+    for question, failure in sorted(list(waiting.items())):
+        if question in live:
+            raise ValueError("Concurrent blocked and active construction")
+        old, trigger = failure["request"], failure["event"]
+        candidate = proposals.get(question)
+        if candidate and any(candidate[k] != old[k] for k in ("catalog", "scope")):
+            superseded.append(dict(prior=old["id"], replacement=candidate["id"]))
+            if candidate["id"] not in retired:
+                expected[candidate["id"]] = candidate
+            del waiting[question]
+            continue
+        earlier = old.get("continuation", {})
+        used = set(earlier.get("support", old["source"]["events"]))
+        changed = set()
+        if candidate and candidate["source"]["kind"] == old["source"]["kind"]:
+            changed.update(candidate["source"]["events"])
+        start = next((index + 1 for index, row in enumerate(rows) if row["event"] == trigger), 0)
+        later = [r for r in rows[start:] if r["event"] not in used and r["check"] is not None]
+        new = sorted(changed.intersection(r["event"] for r in later))
+        if new:
+            reason, evidence, raw_id = "new_source", new, candidate["id"]
+        elif failure["status"] == "public_scope_changed":
+            def matches(row):
+                public = row["public_observation"]
+                after = public["after"]
+                return (after["state"] == "NOT_FINISHED" and
+                        [body["game"], after["levels_completed"], public["phases"][-1]["shape"]] == old["scope"])
+
+            returned = next((r["event"] for r in later if matches(r)), None)
+            if returned is None:
+                continue
+            reason, evidence, raw_id = "scope_returned", [returned], None
+        else:
+            continue
+        root = earlier.get("root", old["id"])
+        support = sorted(used.union(evidence, [trigger]))
+        key = digest(["construction-attempt", root, support])
+        if key in retired or key in expected:
+            raise ValueError("Repeated construction attempt")
+        continuation = dict(root=root, parent=old["id"], event=trigger, proof=failure["proof"],
+                            status=failure["status"], reason=reason, trigger=evidence, support=support, proposal=raw_id)
+        source = dict(kind=old["source"]["kind"], events=sorted(set(old["source"]["events"]).union(new)))
+        if "id" in old["source"]:
+            source["id"] = old["source"]["id"]
+        expected[key] = dict(id=key, window=body["id"], owner="construction", question=old["question"],
+                             catalog=old["catalog"], scope=old["scope"], source=source, continuation=continuation)
+        inherited[key] = failure["basis"]
+        del waiting[question]
+    actual = [r for r in body["pending_requests"] if r["owner"] == "construction"]
+    if (len(actual) != len(expected) or expected != {r["id"]: r for r in actual}
+            or body.get("construction_superseded") != sorted(superseded, key=lambda r: r["prior"])):
+        raise ValueError("Construction attempt differs from its problem, trigger or previous receipt")
+    return waiting, inherited
+
+
+def checked_request_routing(body, groups, *, previous=None, inherited=None):
     """Rebuild the ordering from residuals and the independent confirmation ledger."""
     if (body.get("discovery") or {}).get("version") not in (4, 5):
         if "request_routing" in body:
@@ -860,6 +956,11 @@ def checked_request_routing(body, groups, *, previous=None):
             refs = set(row["source"]["events"]).intersection(residuals)
             basis = {e: None if residuals[e] is None else [list(t) for t in sorted(set(map(scope, residuals[e])))]
                      for e in refs}
+            if inherited and row["id"] in inherited:
+                old = inherited[row["id"]]
+                if not set(old) <= set(row["source"]["events"]):
+                    raise ValueError("Detached earlier residuals")
+                basis = {**old, **basis}
         elif carry:
             basis = previous.get(row["id"])
             if basis is None or not set(basis) <= set(row["source"]["events"]):
@@ -914,10 +1015,11 @@ def compare_runtime_diagnosis(public, snapshot, report):
 
     records = diagnosis_records(public,snapshot)
     carry = session.get("window_carry_version", 0)
-    if type(carry) is not int or carry not in (0, 1) or carry and (
+    if type(carry) is not int or carry not in (0, 1, 2) or carry and (
             session.get("recursive_discovery_version") != 7 or version != 3
             or session.get("request_order_version") != 1 or session.get("frozen")):
         raise ValueError("Invalid construction evidence version")
+    waiting = {}
     bases = {} if carry else None
     requests = {}
     unpublished = {}
@@ -1159,16 +1261,28 @@ def compare_runtime_diagnosis(public, snapshot, report):
                 for offer in body["proposals"]:
                     if offer["owner"]=="history":
                         check_history_sources(public,offer,body)
-                consumed.update(checked_diagnosis_consumptions(body, requests, unpublished, order, cutoff))
+                prior_requests = requests.copy()
+                due = checked_diagnosis_consumptions(body, requests, unpublished, order, cutoff)
+                consumed.update(due)
+                inherited = {}
+                if carry == 2:
+                    waiting, inherited = checked_construction_attempts(
+                        body, prior_requests, due, consumed, waiting, bases)
+                    consumed.update(r["prior"] for r in body["construction_superseded"])
+                elif "construction_superseded" in body or any("continuation" in r
+                        for r in body["pending_requests"] if r["owner"] == "construction"):
+                    raise ValueError("Unversioned construction attempts")
                 if version>=3:
                     comparison["preservation"] = checked_preservation_proposals(actions,body,adjudicated,requests,discovery_groups)
                     if "discovery" in body:
                         from scripts.v19_discovery import discovery_window_report
                         comparison["discovery"] = discovery_window_report(
                             body, checked_answers=answers if reference_version else None)
-                bases = checked_request_routing(body, discovery_groups, previous=bases)
+                bases = checked_request_routing(body, discovery_groups, previous=bases, inherited=inherited)
                 if carry:
                     manifest = json.loads(public_blob(public, published["manifest"]))
+                    if carry == 2 and manifest["self_diagnosis"].get("construction_waiting") != waiting:
+                        raise ValueError("Blocked construction changed across publication")
                     if manifest["self_diagnosis"].get("construction_evidence") != bases:
                         raise ValueError("Construction evidence changed across publication")
                 if session.get("request_order_version") == 1 and "request_routing" in body:

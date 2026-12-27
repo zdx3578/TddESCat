@@ -467,6 +467,103 @@ function diagnosed_history_traces(store,old)
     return known
 end
 
+# The same construction queue slot can answer different revision questions.
+# Only the queue check is shared across such questions.
+function construction_problem(row)
+    source=response_field(row,:source)
+    return response_digest([response_field(row,:question),response_field(source,:kind),response_field(source,:id)])
+end
+
+# A physical attempt is retired once. Its problem can outlive a failed
+# attempt. Carry only the last blocked request, its receipt and the original
+# residuals. Parent ids lead to earlier immutable windows.
+function construction_attempts(proposals,original,previous,bases,consumed,pending,interventions,window,game)
+    waiting=Dict{String,Any}(previous)
+    inherited=Dict{String,Any}()
+    blocked=("public_scope_changed","no_construction_work","stale_construction_scope")
+    for result in consumed
+        response_field(result,:owner)=="construction" && response_field(result,:status) in blocked || continue
+        id=response_field(result,:id)
+        prior=only(r for r in original if r["id"]==id)
+        q=construction_problem(prior)
+        prior["owner"]=="construction" && response_field(result,:window)==prior["window"] &&
+            !haskey(waiting,q) || error("Detached blocked construction attempt")
+        waiting[q]=(;request=prior,basis=bases[id],event=response_field(result,:event),proof=response_field(result,:proof),
+            status=response_field(result,:status))
+    end
+    offered=Dict(construction_problem(r)=>r for r in proposals if r.owner=="construction")
+    superseded=NamedTuple[]
+    live=Set{String}()
+    for r in pending
+        r["owner"]=="construction" || continue
+        problem=construction_problem(r)
+        fresh=get(offered,problem,nothing)
+        if !isnothing(fresh) && (fresh.catalog!=r["catalog"] || response_digest(fresh.scope)!=response_digest(r["scope"]))
+            push!(superseded,(;prior=r["id"],replacement=fresh.id))
+        else
+            push!(live,problem)
+        end
+    end
+    out=NamedTuple[r for r in proposals if r.owner!="construction"]
+    for (problem,request) in offered
+        problem ∉ live && !haskey(waiting,problem) && push!(out,request)
+    end
+    for q in sort!(collect(keys(waiting)))
+        q ∉ live || error("Duplicate outstanding construction problem")
+        stopped=waiting[q]
+        old=response_field(stopped,:request)
+        candidate=get(offered,q,nothing)
+        if !isnothing(candidate) && (candidate.catalog!=old["catalog"] ||
+                response_digest(candidate.scope)!=response_digest(old["scope"]))
+            push!(superseded,(;prior=old["id"],replacement=candidate.id))
+            push!(out,candidate)
+            delete!(waiting,q)
+            continue
+        end
+        # No clock, restart, retry counter or unrelated observation can
+        # qualify. The blocking receipt itself is never a fresh observation.
+        event=response_field(stopped,:event)
+        pos=findfirst(r->r.event==event,interventions)
+        later=Iterators.drop(interventions,something(pos,0))
+        seen=Set(request_sources(old))
+        relevant=isnothing(candidate) || candidate.source.kind!=old["source"]["kind"] ? Set{String}() : Set(request_sources(candidate))
+        fresh=String[]
+        returned=nothing
+        for row in later
+            row.event in seen && continue
+            isnothing(row.check) && continue
+            row.event in relevant && push!(fresh,row.event)
+            if isnothing(returned) && response_field(stopped,:status)=="public_scope_changed"
+                obs=row.public_observation
+                if obs.after["state"]=="NOT_FINISHED" &&
+                        old["scope"]==Any[game,obs.after["levels_completed"],last(obs.phases).shape]
+                    returned=row.event
+                end
+            end
+        end
+        # The action still has to pass the ordinary native demand gate with
+        # the live catalog, queue, task and current public domain.
+        selected,_=window_demand([(true,!isempty(fresh)),(true,!isnothing(returned))])
+        iszero(selected) && continue
+        trigger=selected==1 ? sort!(unique!(fresh)) : String[returned]
+        reason=selected==1 ? "new_source" : "scope_returned"
+        root=get(get(old,"continuation",Dict()),"root",old["id"])
+        support=sort!(unique!([collect(seen);event;trigger]))
+        id=response_digest(["construction-attempt",root,support])
+        events=sort!(unique!(String[old["source"]["events"]...;fresh...]))
+        source=(;kind=old["source"]["kind"],events)
+        haskey(old["source"],"id") && (source=merge(source,(id=old["source"]["id"],)))
+        inherited[id]=response_field(stopped,:basis)
+        continuation=(;root,parent=old["id"],event,proof=response_field(stopped,:proof),
+            status=response_field(stopped,:status),reason,trigger,support,
+            proposal=selected==1 ? candidate.id : nothing)
+        push!(out,(;id,window,owner="construction",question=old["question"],catalog=old["catalog"],
+            scope=old["scope"],source,continuation))
+        delete!(waiting,q)
+    end
+    return (;proposals=out,waiting,inherited,superseded=sort!(superseded;by=r->r.prior))
+end
+
 function schedule_window_diagnoses(store,old,proposed,enabled)
     previous=isnothing(old) ? () : old["pending_requests"]
     retired=Set{String}(isnothing(old) ? () : old["retired_requests"])
@@ -697,7 +794,7 @@ function residual_basis(request,by_event)
         sort!(unique([(q.window,q.phase,q.old,q.new) for q in by_event[ref]])) for ref in refs)
 end
 
-function route_window_requests(schedule,interventions,pressure,groups,window;previous=nothing)
+function route_window_requests(schedule,interventions,pressure,groups,window;previous=nothing,inherited=Dict())
     requests=Any[schedule.pending_requests...]
     ids()=String[response_field(r,:id) for r in requests]
     original=ids()
@@ -714,6 +811,11 @@ function route_window_requests(schedule,interventions,pressure,groups,window;pre
         fresh=response_field(request,:window)==window
         if fresh
             basis=residual_basis(request,by_event)
+            if haskey(inherited,id)
+                prior=inherited[id]
+                issubset(keys(prior),response_field(source,:events)) || error("Detached earlier residuals")
+                basis=merge(prior,basis)
+            end
         else
             carry || continue
             haskey(previous,id) || error("Missing earlier construction evidence")
@@ -732,7 +834,7 @@ function route_window_requests(schedule,interventions,pressure,groups,window;pre
         # A saved JSON scope is an array, a fresh scope is a tuple.
         scope=response_digest(response_field(request,:scope))
         haskey(ranked,id) && error("Duplicate window request")
-        due=fresh ? pressure.cognitive.residual_reads>0 : !isempty(domains)
+        due=fresh && !haskey(inherited,id) ? pressure.cognitive.residual_reads>0 : !isempty(domains)
         ranked[id]=(;kind,scope,domains,groups=witnesses,missing=!isempty(missing),pressure=due,
             ready=due && !isempty(witnesses) && isempty(missing))
         push!(positions,pos)
@@ -868,18 +970,42 @@ Base.@nospecializeinfer function next_window_diagnosis(store,event,phase,progres
         append!(proposed,diagnosis_history_requests(store,get(run.state,:relations,nothing),interventions,identity))
         append!(proposed,exact_join_window_proposals(identity))
     end
-    schedule=schedule_window_diagnoses(store,old,proposed,enabled)
+    retry=get(run,:window_carry_version,0)==2
+    waiting=retry && !isnothing(old) ? old["construction_waiting"] : Dict{String,Any}()
+    inherited=Dict{String,Any}()
+    superseded=NamedTuple[]
+    scheduling=proposed
+    if retry
+        pending=isnothing(old) ? () : old["pending_requests"]
+        consumed=isnothing(old) ? () : get(old,"last_consumptions",())
+        original=if any(r->response_field(r,:owner)=="construction",consumed)
+            parse_json(String(read_blob(store,old["record"])))["pending_requests"]
+        else
+            ()
+        end
+        bases=isnothing(old) ? Dict() : old["construction_evidence"]
+        attempts=construction_attempts(proposed,original,waiting,bases,consumed,pending,
+            phase=="settled" ? interventions : (),identity,game)
+        scheduling=attempts.proposals
+        (;waiting,inherited,superseded)=attempts
+    end
+    if !isempty(superseded)
+        retired=sort!(unique!([old["retired_requests"];[r.prior for r in superseded]]))
+        old=merge(old,Dict("retired_requests"=>retired))
+    end
+    schedule=schedule_window_diagnoses(store,old,scheduling,enabled)
+    retry && (schedule=merge(schedule,(;construction_waiting=waiting)))
     removed=NamedTuple[]
     if version>=3 && phase=="settled"
         schedule,removed=prune_preservation_requests(schedule,interventions)
     end
     routing=nothing
-    prior_basis=if get(run,:window_carry_version,0)==1
+    prior_basis=if get(run,:window_carry_version,0)>=1
         isnothing(old) ? Dict{String,Any}() : old["construction_evidence"]
     end
     if !isnothing(discovery)
         schedule,routing=route_window_requests(schedule,interventions,pressure,run.state.confirmations.seen,identity;
-            previous=prior_basis)
+            previous=prior_basis,inherited)
     elseif !isnothing(prior_basis)
         schedule=merge(schedule,(construction_evidence=prior_basis,))
     end
@@ -891,6 +1017,7 @@ Base.@nospecializeinfer function next_window_diagnosis(store,event,phase,progres
         previous_consumptions=isnothing(old) ? () : get(old,"last_consumptions",()),
         previous_record=isnothing(old) ? nothing : old["record"], revision,
         frozen=!enabled,collection_ns=Int(time_ns()-start_ns))
+    retry && (record=merge(record,(;construction_superseded=superseded)))
     version>=3 && (record=merge(record,(;preservation_problems=problems,preservation_retirements=removed)))
     isnothing(discovery) || (record=merge(record,(;discovery,request_routing=routing)))
     serialized=JSON.json(Vector{UInt8},record)
@@ -915,14 +1042,27 @@ function active_window_construction_request(requests,knowledge,observation)
     key=response_digest(domain)
     available=Set(knowledge.constructions.queue)
     rows=NTuple{6,Bool}[]
-    for request in tasks
+    owners=Int[]
+    checked=Set{Tuple{String,String,String,Bool}}()
+    for (i,request) in pairs(tasks)
+        # Equal eligibility columns use the first ranked witness. Neither
+        # its proof nor its later consumption belongs to the other requests.
+        scope=response_digest(request["scope"])
+        retry=haskey(request,"continuation")
+        slot=(request["question"],request["catalog"],scope,retry)
+        slot in checked && continue
+        push!(checked,slot)
         task=get(knowledge.constructions.tasks,request["question"],nothing)
-        push!(rows,(request["owner"]=="construction",response_digest(request["scope"])==key,
-            !isnothing(task),!isnothing(task) && task.front.catalog==request["catalog"],
+        current=!retry || (!isnothing(task) && isempty(task.accepted) &&
+            !isnothing(current_output_task(knowledge,task;restart=true)))
+        push!(rows,(current,scope==key,!isnothing(task),!isnothing(task) && task.front.catalog==request["catalog"],
             !isnothing(task) && task.domain==domain,request["question"] in available))
+        push!(owners,i)
     end
+    count_work!("window_construction_requests",length(tasks))
+    count_work!("window_construction_checks",length(rows))
     index,_=window_demand(rows)
-    return index==0 ? nothing : tasks[index]
+    return index==0 ? nothing : tasks[owners[index]]
 end
 
 function active_window_history_request(requests,relations,observation,context;routing_version=1)
