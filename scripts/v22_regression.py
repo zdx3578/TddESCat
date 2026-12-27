@@ -149,6 +149,7 @@ class Checks:
             raise ValueError("Incomplete circuit worker tests")
         direct = (out/"gap.log").read_text().splitlines()
         if not {"finite actions checked 4369", "finite startup requirements checked 16",
+                "rooted sections checked 27 mixed 6 withdrawals 81",
                 "generated gain definitions checked 21388"}.issubset(direct):
             raise ValueError("Missing direct finite-action or generator checks")
         suites = [

@@ -580,3 +580,83 @@ ACRolePushout := function(pieces)
     if Length(Set(AsList(names)))<>Length(AsList(names)) then Error("duplicate variable"); fi;
     return Concatenation([Length(AsList(names))],AsList(names),AsList(types),vertices,sources,targets);
 end;
+
+# A finite family of local constraints over a fixed, ordered domain.
+# Facts are [position, allowed values, supporting roots]. An absent
+# position is unknown, including after the loss of its last supplier.
+# Join the facts before asking for an answer, never join scalar verdicts.
+ACLocalSections := function(size,facts)
+    local rows,gaps,values,common,core,j,k,r,position,allowed,roots,previous,
+          reduced,indices,intersect,code;
+    if not IsInt(size) or size<0 then Error("invalid section domain"); fi;
+    rows:=[];
+    for r in SortedList(facts) do
+        position:=r[1]; allowed:=r[2]; roots:=r[3];
+        if not IsInt(position) or position<1 or position>size or not IsSet(allowed)
+            or IsEmpty(allowed) or not IsSet(roots) or IsEmpty(roots)
+        then Error("unbound local section"); fi;
+        if not IsEmpty(rows) and Last(rows)[1]=position and Last(rows)[2]=allowed then
+            Last(rows)[3]:=Union(Last(rows)[3],roots);
+        else
+            Add(rows,[position,allowed,roots]);
+        fi;
+    od;
+    previous:=0; gaps:=[]; values:=[]; common:=fail; core:=[];
+    for j in [1..Length(rows)] do
+        r:=rows[j]; position:=r[1];
+        if position>previous+1 then Add(gaps,[previous+1,position-1]); fi;
+        previous:=position;
+        UniteSet(values,r[2]);
+        if common=fail then
+            common:=r[2]; Add(core,j);
+        elif not IsEmpty(common) then
+            reduced:=Intersection(common,r[2]);
+            if reduced<>common then Add(core,j); common:=reduced; fi;
+        fi;
+    od;
+    if previous<size then Add(gaps,[previous+1,size]); fi;
+    if common=fail then
+        core:=[]; common:=[]; code:=0;
+    elif IsEmpty(common) then
+        # A pair is insufficient for general relations. Retain an
+        # inclusion-minimal empty intersection, earliest witnesses first.
+        for k in Reversed(core) do
+            indices:=Filtered(core,j->j<>k);
+            intersect:=Intersection(List(indices,j->rows[j][2]));
+            if IsEmpty(intersect) then core:=indices; fi;
+        od;
+        if IsEmpty(gaps) then code:=-1; else code:=-2; fi;
+    else
+        core:=[];
+        if IsEmpty(gaps) and Length(common)=1 then code:=common[1]; else code:=0; fi;
+    fi;
+    return rec(size:=size,rows:=rows,gaps:=gaps,values:=values,common:=common,
+               conflict:=core,code:=code);
+end;
+
+ACJoinSections := function(left,right)
+    if left.size<>right.size then Error("different section domains"); fi;
+    return ACLocalSections(left.size,Concatenation(left.rows,right.rows));
+end;
+
+ACWithdrawSections := function(section,removed)
+    local facts,r,roots;
+    facts:=[];
+    for r in section.rows do
+        roots:=Difference(r[3],removed);
+        if not IsEmpty(roots) then Add(facts,[r[1],r[2],roots]); fi;
+    od;
+    return ACLocalSections(section.size,facts);
+end;
+
+# Independent alternatives occupy disjoint intervals. A contradiction
+# between explanations must remain visible alongside any missing input.
+ACSectionAlternatives := function(parts)
+    local offset,facts,s,r;
+    offset:=0; facts:=[];
+    for s in parts do
+        for r in s.rows do Add(facts,[offset+r[1],r[2],r[3]]); od;
+        offset:=offset+s.size;
+    od;
+    return ACLocalSections(offset,facts);
+end;

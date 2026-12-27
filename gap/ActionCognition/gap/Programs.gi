@@ -426,7 +426,8 @@ ACScopeTrain := function(state,generation,wanted,shape,frames,origins,questions,
         table:=[];
         for i in [1..n] do
             j:=labels[i];
-            if not IsBound(table[j]) then table[j]:=[tuples[i],answers[i]]; fi;
+            if not IsBound(table[j]) then table[j]:=[tuples[i],answers[i],[]]; fi;
+            Add(table[j][3],i);
         od;
         Add(bank.actions,rec(key:=key,table:=table,slot:=slot));
     od;
@@ -444,26 +445,39 @@ ACScopeTrain := function(state,generation,wanted,shape,frames,origins,questions,
     return wire;
 end;
 
-# Test the observed image, never a Cartesian product of aliases. For
-# each observed row ask whether each coordinate has a possible supplier.
-# If fewer rows are present than possible tuples, a binding is unknown.
+# Mixed-radix ranks make unknown ranges reconstructible without visiting
+# the unobserved Cartesian product. The axes are the sorted alias labels.
 ACScopeLookup := function(action,choices)
-    local cells,count,hits,answers,r,k;
-    cells:=choices{action.key};
-    count:=Product(cells,Length); hits:=0; answers:=[];
+    local cells,facts,r,k,pos,j;
+    cells:=choices{action.key}; facts:=[];
     for r in action.table do
-        if ForAll([1..Length(cells)],k->r[1][k] in cells[k]) then
-            hits:=hits+1; AddSet(answers,r[2]);
-        fi;
+        pos:=0;
+        for k in [1..Length(cells)] do
+            j:=PositionSorted(cells[k],r[1][k]);
+            if j>Length(cells[k]) or cells[k][j]<>r[1][k] then pos:=fail; break; fi;
+            pos:=pos*Length(cells[k])+j-1;
+        od;
+        if pos<>fail then Add(facts,[pos+1,[r[2]],r[3]]); fi;
     od;
-    if hits<count then return 0; fi;
-    if Length(answers)<>1 then return -1; fi;
-    return answers[1];
+    return ACLocalSections(Product(cells,Length),facts);
+end;
+
+ACScopeCertificate := function(wire,section,includeRows)
+    local r;
+    Add(wire,section.size); Add(wire,Length(section.values)); Append(wire,section.values);
+    Add(wire,Length(section.gaps)); Append(wire,Flat(section.gaps));
+    Add(wire,Length(section.conflict)); Append(wire,section.conflict);
+    if includeRows then
+        Add(wire,Length(section.rows));
+        for r in section.rows do
+            Append(wire,[r[1],r[2][1],Length(r[3])]); Append(wire,r[3]);
+        od;
+    fi;
 end;
 
 ACScopeApply := function(state,generation,revision,frames,origins,questions)
     local bank,plan,data,words,needed,k,d,v,i,choices,features,rows,wire,
-          reads,values,alias,common,positions,id;
+          reads,values,alias,common,positions,id,sections,part,joined;
     if not IsBound(state.scope) or revision<>state.revision or generation<>state.scope.generation
     then Error("stale scope"); fi;
     bank:=state.scope;
@@ -500,7 +514,14 @@ ACScopeApply := function(state,generation,revision,frames,origins,questions)
     od;
     wire:=[revision,Length(bank.actions),Length(words.values),Length(plan.code)*Length(words.values),
            reads,Length(rows)];
-    Append(wire,common); Append(wire,Flat(rows));
+    Append(wire,common);
+    for sections in rows do Append(wire,List(sections,s->s.code)); od;
+    Add(wire,1);
+    for sections in rows do
+        for part in sections do ACScopeCertificate(wire,part,true); od;
+        joined:=ACSectionAlternatives(sections);
+        Add(wire,joined.code); ACScopeCertificate(wire,joined,false);
+    od;
     return wire;
 end;
 
