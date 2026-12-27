@@ -812,6 +812,51 @@ ACFrameSections := function(h,w,frame,probe)
     return rec(count:=Length(sections),outlines:=outlines,visible:=List(ordered,i->sections[i].site));
 end;
 
+# Each row retains its own public source index, including commands with
+# identical evidence. Resolve exploration, contention and follow-up in the
+# same transaction as the stable order. Insertions retain earlier verdicts.
+ACPublicRanking := function(menu,header,rows)
+    local compose,clicked,lastClick,order,i,r,priority,reason,chosen,result;
+    if Length(header)<>7 or not header[1] in [-1,-2] or header[2]<>Length(rows)
+       or not ForAll(header{[3..5]},b->b in [0,1]) or header[5]>header[4]
+       or header{[6,7]}<>[0,0] or IsEmpty(rows) or IsEmpty(menu)
+       or Length(Set(menu))<>Length(menu) or not ForAll(menu,id->id in [1..7])
+       or Set(menu)<>Set(List(rows,r->r[1])) then Error("invalid public ranking"); fi;
+    compose:=header[3]=1; clicked:=header[4]=1; lastClick:=header[5]=1;
+    order:=[];
+    for i in [1..Length(rows)] do
+        r:=rows[i]; reason:=0;
+        if r[2]<0 then Error("negative trial count"); fi;
+        if header[1]=-2 then
+            if Length(r)<>3 or not r[3] in [0..5] or header{[3..5]}<>[0,0,0] then
+                Error("invalid public rank insertion");
+            fi;
+            priority:=r[3];
+        else
+            if Length(r)<>7 or not ForAll(r{[3..7]},b->b in [0,1]) or
+               (r[3]=1 and r[5]=1) or ((r[3]=0 or compose) and r[6]=1) or
+               (r[3]=0 and r[7]=1) then Error("invalid public decision evidence"); fi;
+            chosen:=r[3]=1;
+            if chosen then
+                priority:=1;
+                if not compose and r[6]=1 then priority:=0; reason:=2;
+                elif not compose and r[7]=1 and not clicked then priority:=0; reason:=3; fi;
+            else
+                if r[4]=1 then priority:=4; else priority:=3; fi;
+                if r[5]=1 then
+                    reason:=1;
+                    if r[2]=0 then priority:=2; fi;
+                fi;
+                if r[1]=6 and lastClick then priority:=priority+1; fi;
+            fi;
+        fi;
+        Add(order,[priority,r[2],i,reason]);
+    od;
+    Sort(order); result:=[];
+    for r in order do Append(result,[r[3],r[1],r[4]]); od;
+    return result;
+end;
+
 ACPublicDomain := function(menu,parameters,frame,required,programs,objects)
     local h,w,limit,probe,size,sections,visible,protected,introduced,prior,
           priority,eligible,spare,p,selected,dropped,commands,a,answer,row;

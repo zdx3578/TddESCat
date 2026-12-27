@@ -26,6 +26,43 @@ include(joinpath(@__DIR__,"../bench/v22_response_fixture.jl"))
 end
 
 N.with_backend(N.contract()) do
+    @testset "GAP 从逐命令证据计算优先级、诊断和稳定补入次序" begin
+        op=A.action_number("public_domain")
+        kernel=N.CHANNEL[].kernel
+        for history in (Int[],[6],[6,2],[3,6]), composing in (true,false)
+            rows=NamedTuple[]
+            for id in 1:7, visits in (0,1,3), rejected in (false,true),
+                    choice in (:absent,:experiment,:ordinary,:selection,:follow,:both)
+                composing && choice in (:follow,:both) && continue
+                family=choice in (:selection,:both) ? :selection : :motion
+                chosen=choice in (:absent,:experiment) ? nothing : (fragments=[(;family)],)
+                follow=choice in (:follow,:both) ? (read="condition",) : nothing
+                experiment=choice==:experiment ? (witness=true,) : nothing
+                action=Dict("id"=>id)
+                id==6 && (action["x"]=mod(length(rows),8);action["y"]=div(length(rows),8))
+                push!(rows,(;action,rejected,chosen,follow,experiment,reason="evidence",rank=(0,visits),
+                    occurrence=length(rows)+1))
+            end
+            reference=Base.ScopedValues.with(N.CHANNEL=>nothing) do
+                T.rank_public!(copy(rows),history,composing)
+            end
+            calls=kernel.traffic[op][1]
+            native=T.rank_public!(copy(rows),history,composing)
+            @test kernel.traffic[op][1]==calls+1
+            @test native==reference
+            @test issorted(getproperty.(native,:rank))
+            @test sort!(getproperty.(native,:occurrence))==collect(eachindex(rows))
+            # Evaluate an extra command, then insert it among earlier
+            # verdicts. No authority may pass between tied source rows.
+            row=only(T.rank_public!([rows[end]],history,composing))
+            @test row==only(filter(r->r.occurrence==length(rows),reference))
+            amended=[reverse(native);row]
+            @test T.rank_public!(copy(amended))==sort(amended;by=r->r.rank,alg=Base.Sort.MergeSort)
+            @test kernel.traffic[op][1]==calls+3
+        end
+        @test isempty(T.rank_public!(NamedTuple[],Int[],false))
+    end
+
     @testset "unranked public frames, overlap, overflow and permission" begin
         frames=Matrix{UInt8}[zeros(UInt8,1,1), UInt8[1 0 1; 0 1 0],
             UInt8[0 1 2 0 1 3; 1 1 0 0 0 1; 1 1 1 0 1 0],

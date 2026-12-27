@@ -1509,6 +1509,85 @@ function mechanism_names!(table::MechanismIdentityTable,knowledge,model;mode=:re
     end
 end
 
+const PUBLIC_RANK_REASONS=("discriminates_competing_predictions",
+    "establishes_observed_condition","tests_changed_role_selection")
+
+# The standalone replay path is an independent check of the policy. A live
+# solver cannot use it to fill a missing or failed native decision.
+function replay_public_rank(row,composing,clicked,last_click)
+    chosen=!isnothing(row.chosen)
+    priority=chosen ? 1 : row.rejected ? 4 : 3
+    trials=last(row.rank)
+    reason=row.reason
+    if !isnothing(row.experiment)
+        trials==0 && (priority=2)
+        reason=PUBLIC_RANK_REASONS[1]
+    end
+    if chosen && !composing
+        if !isnothing(row.follow)
+            priority=0
+            reason=PUBLIC_RANK_REASONS[2]
+        elseif !clicked && any(f->f.family==:selection,row.chosen.fragments)
+            priority=0
+            reason=PUBLIC_RANK_REASONS[3]
+        end
+    elseif !chosen && row.action["id"]==6 && last_click
+        priority+=1
+    end
+    merge(row,(;reason,rank=(priority,trials)))
+end
+
+# Send every occurrence, not one representative per tied score. The
+# initial ranking receives evidence only. A later supplement is judged
+# on the same prefix first, then inserted without reevaluating old rows.
+function rank_public!(rows,history=nothing,composing=false)
+    isempty(rows) && return rows
+    insert=isnothing(history)
+    clicked=!insert && 6 in history
+    last_click=!insert && !isempty(history) && last(history)==6
+    worker=NativeActionCategory.CHANNEL[]
+    if isnothing(worker)
+        isnothing(LIVE_AUTHORITY[]) || LIVE_AUTHORITY[].frozen || error("Live public ranking without GAP")
+        insert || map!(row->replay_public_rank(row,composing,clicked,last_click),rows,rows)
+        return sort!(rows;by=row->row.rank,alg=Base.Sort.MergeSort)
+    end
+    menu=unique([r.action["id"] for r in rows])
+    request=IOBuffer()
+    println(request,length(menu))
+    println(request,insert ? -2 : -1,' ',length(rows),' ',Int(composing),' ',Int(clicked),' ',Int(last_click)," 0 0")
+    println(request,join(menu,' '))
+    for row in rows
+        print(request,row.action["id"],' ',last(row.rank),' ')
+        if insert
+            println(request,first(row.rank))
+        else
+            chosen=!isnothing(row.chosen)
+            selection=chosen && any(f->f.family==:selection,row.chosen.fragments)
+            println(request,Int(chosen),' ',Int(row.rejected),' ',Int(!isnothing(row.experiment)),
+                ' ',Int(!isnothing(row.follow)),' ',Int(selection))
+        end
+    end
+    reply=NativeActionCategory.exchange(worker,request,"public_domain")
+    length(reply)==3length(rows) || error("Incomplete public competition")
+    order=reply[1:3:end]
+    isperm(order) || error("Lost public candidate")
+    for i in eachindex(order)
+        index=order[i]
+        priority=reply[3i-1]
+        code=reply[3i]
+        0<=priority<=5 && 0<=code<=length(PUBLIC_RANK_REASONS) || error("Invalid public rank")
+        row=rows[index]
+        if insert
+            priority==first(row.rank) && code==0 || error("Frozen public rank changed")
+        else
+            reason=iszero(code) ? row.reason : PUBLIC_RANK_REASONS[code]
+            rows[index]=merge(row,(;reason,rank=(priority,last(row.rank))))
+        end
+    end
+    rows[:]=rows[order]
+    rows
+end
+
 function ranked_public_actions(knowledge, observation, history, attempts, max_action_coordinates;
         composing=false, required_action=nothing,sequence_by_event=nothing, programs_pending=false, program_cursor=nothing,meters=(),
         program_continuations=(),include_program_starts=isnothing(program_cursor),
@@ -1591,7 +1670,7 @@ function ranked_public_actions(knowledge, observation, history, attempts, max_ac
     end
     prior_feedback=scalar_work_version==2 ? EffectFeedbackDomain(knowledge.query_feedback) : knowledge.query_feedback
     feedback_digests=meter_activation>=2 ? covered_feedback_digests(knowledge.query_feedback,effect_definition_memo()) : nothing
-    function evaluate_action(action,numeric_cache=nothing,shared_work=nothing,required=false,
+    function project_action(action,numeric_cache=nothing,shared_work=nothing,required=false,
                              guard_components=frame_regions,identity_table=nothing)
         action["id"] in observation.available_actions || error("Unavailable public action")
         supports = []
@@ -1778,7 +1857,6 @@ function ranked_public_actions(knowledge, observation, history, attempts, max_ac
             agreed || (chosen = nothing)
         end
         follow = nothing
-        priority = agreed ? 1 : rejected ? 4 : 3
         trial_count = get(attempts,key,0)
         experiment = nothing
         if isnothing(chosen) && length(supports) > 1
@@ -1786,21 +1864,10 @@ function ranked_public_actions(knowledge, observation, history, attempts, max_ac
             if split.separated > 0
                 experiment = Dict("mechanism_versions"=>[version(choice.model) for choice in supports],
                     "witnesses"=>split.witnesses,"complete"=>split.complete,"work"=>split.work)
-                trial_count == 0 && (priority = 2)
-                reason = "discriminates_competing_predictions"
             end
         end
         if !isnothing(chosen) && !composing
             follow = enabled_condition(knowledge,chosen,values,history;meters,numeric_cache)
-            if !isnothing(follow)
-                priority = 0
-                reason = "establishes_observed_condition"
-            elseif any(part->part.family == :selection,chosen.fragments) && 6 ∉ history
-                priority = 0
-                reason = "tests_changed_role_selection"
-            end
-        elseif isnothing(chosen) && action["id"] == 6 && !isempty(history) && last(history) == 6
-            priority += 1
         end
         separation = ranking_disagreement(forecasts;work=shared_work,action,activation,attempts=ledger)
         effect_rechecks=isempty(pending_choices) ? () :
@@ -1810,7 +1877,7 @@ function ranked_public_actions(knowledge, observation, history, attempts, max_ac
             separation,unvisited=trial_count==0,projection,projection_contract,
             projection_probe,projection_conflicts,relation_reads,output_observations,review_successors,successor_review,
             role_comparisons=role_index.comparisons[first_comparison:end],
-            rank=(priority,trial_count),effect_rechecks)
+            rank=(0,trial_count),effect_rechecks)
         return compare_residual_omissions && !isnothing(output_domain) ?
             freeze_residual_omissions(item,knowledge,observation,values.groups) : item
     end
@@ -1832,16 +1899,18 @@ function ranked_public_actions(knowledge, observation, history, attempts, max_ac
         end
         return work
     end
+    evaluate_action(action)=only(rank_public!([project_action(action)],history,composing))
     function supplement(action)
         started=time_ns()
         additional=proposal_work()
-        item=evaluate_action(action,IdDict{ScalarFrontier,Dict{Any,NamedTuple}}(),additional,true)
+        projected=project_action(action,IdDict{ScalarFrontier,Dict{Any,NamedTuple}}(),additional,true)
+        item=only(rank_public!([projected],history,composing))
         snapshot=scalar_work_snapshot(additional)
         return (;item,record=(;elapsed_ns=Int(time_ns()-started),work=snapshot))
     end
     work=proposal_work()
     judged = try
-        [evaluate_action(action,numeric_cache,work,false,partition,identities) for action in values.actions]
+        [project_action(action,numeric_cache,work,false,partition,identities) for action in values.actions]
     finally
         partition isa GuardPartition && close(partition)
     end
@@ -1853,7 +1922,7 @@ function ranked_public_actions(knowledge, observation, history, attempts, max_ac
             haskey(versions,id) && (goal_versions[model]=versions[id])
         end
     end
-    sort!(judged;by=row->row.rank,alg=Base.Sort.MergeSort)
+    rank_public!(judged,history,composing)
     decision=(;ranked=judged,values.click_count,values.click_domain,values.groups,values.enclosure,evaluate_action,supplement,
         public_observation=observation,public_history=history,state_history,effect_choice_context)
     return isnothing(work) ? decision : merge(decision,(;scalar_work=scalar_work_snapshot(work)))
@@ -1876,7 +1945,7 @@ function selected_scalar_supplement!(decision,action)
     else
         decision.ranked[slot]=extra.item
     end
-    sort!(decision.ranked;by=row->row.rank,alg=Base.Sort.MergeSort)
+    rank_public!(decision.ranked)
     return extra.record
 end
 
