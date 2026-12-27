@@ -307,3 +307,41 @@ ACTestGainDemandRows := function()
     Print("deferred gain groups checked 20480, restoration, split and edits checked\n");
 end;
 ACTestGainDemandRows();
+
+ACTestGainExtension := function()
+    local m,values,p,common,x,enabled,out,w,activation;
+    # Test every possible support of an integer pair predicate. With two
+    # visible coordinates and an unobserved column this producer can carry
+    # scores only for a single "equal key, unequal value" projection.
+    for m in [0..255] do
+        values:=List([0..7],i->(-1)^i*(QuoInt(m,2^i) mod 2));
+        common:=[];
+        for x in [0,1,4,5] do
+            if values[x+1]<>0 or values[x+3]<>0 then Add(common,x); fi;
+        od;
+        p:=ACGainExtension(values);
+        enabled:=common=[1] or common=[4];
+        if (p<>fail)<>enabled or (enabled and
+            (IsMutable(p) or (p.key=1)<>(common=[1]) or p.key+p.value<>3)) then
+            Error("unjustified extension guard");
+        fi;
+    od;
+    activation:=StringFile(Filename(DirectoriesPackageLibrary("ActionCognition","gap"),"extension.proof"));
+    if ACPublishedExtension=fail or ACPublishedExtension.key<>1 or
+       ACReleaseExtension("0\n",ACGainDifferences,ACPublishedPairs,ACPairReceipts)<>fail or
+       ACReleaseExtension(activation,fail,ACPublishedPairs,ACPairReceipts)<>fail or
+       ACReleaseExtension(activation,ACGainDifferences,fail,ACPairReceipts)<>fail or
+       ACReleaseExtension(activation,ACGainDifferences,ACPublishedPairs,"0\n")<>fail then
+        Error("unbound extension method");
+    fi;
+    w:=[];
+    out:=ACGainWindow(w,4,[1,1,0,2,12],[0,0],[1,1,2,2],[1,2,1,1],
+        [1,2,1,2,1,1,2,2],[1,2,1]);
+    if out<>[1,0,2,0,12,0,4,0,0,1,1,1] then Error("missing extension program"); fi;
+    out:=ACGainWindow(w,6,[1,2,4,2,15],[1,2],[2,2],[1,2],[3,3,1,1],[1,2,1]);
+    if out[2]<>4 or out[8]<>4 or out[10]<>1 or Length(w[1].columns[1].keys)<>6 then
+        Error("lost a previously unpaid suffix");
+    fi;
+    Print("finite extension predicates checked 256 plus withdrawal and late settlement\n");
+end;
+ACTestGainExtension();

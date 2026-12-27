@@ -9,9 +9,10 @@ include(abspath(ARGS[1],"tests/bench/v22_test_kernel.jl"))
 # Replay either the prior incremental program or its deferred projection.
 # Both use the ordinary host, wire, server and original source labels.
 const deferred=Ref(true)
+const transport=Ref(false)
 function E.gain_revision!(learning::E.QuotientLearning,scope,samples,groups,answers,columns,origins)
     invoke(E.gain_revision!,Tuple{Any,Any,Any,Any,Any,Any,Any},
-        learning,scope,samples,groups,answers,columns,origins;defer=deferred[])
+        learning,scope,samples,groups,answers,columns,origins;defer=deferred[],transport=transport[])
 end
 
 function questions(file)
@@ -39,7 +40,8 @@ end
 
 function measure(worker,queries,mode)
     incremental=mode!="full"
-    deferred[]=mode=="deferred"
+    deferred[]=mode in ("deferred","extension")
+    transport[]=mode=="extension"
     empty!(worker.gain_windows)
     start=(worker.sent,worker.received,worker.traffic[E.action_number("gain_select")][4])
     counters=E.QuotientLearning(worker)
@@ -50,7 +52,8 @@ function measure(worker,queries,mode)
         @assert winners==q.expected
     end
     delta=get(counters.counts,:gain_revision_requests,0)
-    @assert counters.counts[:gain_requests]==length(queries)
+    carried=get(counters.counts,:gain_revision_carried,0)
+    @assert counters.counts[:gain_requests]+carried==length(queries)
     @assert incremental ? delta>0 : delta==0
     traffic=worker.traffic[E.action_number("gain_select")]
     work=counters.counts
@@ -60,17 +63,55 @@ function measure(worker,queries,mode)
         get(work,:gain_revision_full,0),get(work,:gain_revision_prefixes,0),work[:gain_ties],
         get(work,:gain_row_visits,0),get(work,:gain_pair_tests,0),get(work,:gain_pair_comparisons,0),
         get(work,:gain_revision_deferred,0),get(work,:gain_revision_restored,0),
-        get(work,:gain_revision_unmaterialized,0),get(work,:gain_revision_positions,0)),' '))
+        get(work,:gain_revision_unmaterialized,0),get(work,:gain_revision_positions,0),carried,
+        get(work,:gain_extension_visits,0),get(work,:gain_extension_suffix,0)),' '))
 end
 
-rows=questions(ARGS[3])
+# Emit the realised slot, paid source revision and exact answer outside
+# the timed trials. Track payments via the live transport counter.
+function audit_revisions(worker,queries,mode,file)
+    deferred[]=true
+    transport[]=mode=="extension"
+    empty!(worker.gain_windows)
+    counters=E.QuotientLearning(worker)
+    slot=E.action_number("gain_select")
+    ispath(file) && error("Existing revision audit")
+    open(file,"w") do io
+        for (i,q) in pairs(queries)
+            before=worker.traffic[slot][1]
+            winners=E.separating_reads(counters,q.groups,q.columns,q.answers;scope=q.scope,samples=q.samples)
+            @assert winners==q.expected
+            state=worker.gain_windows[q.scope]
+            paid=worker.traffic[slot][1]-before
+            println(io,join((i,paid,state.slot,state.revision,length(state.events),state.extension,
+                             state.best,winners...),' '))
+        end
+    end
+end
+
 rounds=parse(Int,ARGS[4])
-@assert rounds>0 && !isempty(rows)
-with_test_kernel(ARGS[2]) do worker
+@assert rounds>0
+function compare_gain(worker,queries,path)
+    rows=questions(queries)
+    @assert !isempty(rows)
     for r in 0:rounds
-        pair=length(ARGS)>4 && ARGS[5]=="--deferred" ? ("revision","deferred") : ("full","deferred")
+        pair=length(ARGS)>4 && ARGS[5]=="--extension" ? ("deferred","extension") :
+             length(ARGS)>4 && ARGS[5]=="--deferred" ? ("revision","deferred") : ("full","deferred")
         for mode in (iseven(r) ? pair : reverse(pair))
             measure(worker,rows,mode)
         end
+    end
+    if !isnothing(path)
+        audit_revisions(worker,rows,"deferred",path*".deferred")
+        audit_revisions(worker,rows,"extension",path*".extension")
+    end
+end
+with_test_kernel(ARGS[2]) do worker
+    if length(ARGS)==6 && ARGS[5]=="--extension"
+        for batch in readlines(ARGS[3])
+            compare_gain(worker,joinpath(ARGS[6],batch*".rows"),joinpath(ARGS[6],batch))
+        end
+    else
+        compare_gain(worker,ARGS[3],nothing)
     end
 end

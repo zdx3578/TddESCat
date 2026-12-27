@@ -16,6 +16,11 @@ const trace_revision=Ref{Any}(nothing)
 length(ARGS)>3 && ispath(ARGS[4]) && error("revision series already exists")
 const series=length(ARGS)>3 ? open(ARGS[4],"w") : nothing
 const traces=Dict{Tuple,Int}()
+function capture_question(request)
+    (;groups,answers,columns,origins)=request
+    [string(length(groups)),string(length(origins)),join(groups,' '),join(answers,' '),string(length(columns)),
+        join(Iterators.flatten(columns),' '),join(origins,' ')]
+end
 function E.gain_revision!(learning::E.QuotientLearning,scope,samples,groups,answers,columns,origins)
     trace_revision[]=(;groups,answers,columns,origins)
     try
@@ -25,8 +30,18 @@ function E.gain_revision!(learning::E.QuotientLearning,scope,samples,groups,answ
                 ' ',join(groups,' '),' ',join(answers,' '),' ',join(origins,' '),
                 ' ',join(Iterators.flatten(columns),' '),' ',join((s.event for s in samples),' '))
         end
-        invoke(E.gain_revision!,Tuple{Any,Any,Any,Any,Any,Any,Any},
+        paid=E.action_number("gain_select")
+        before=learning.worker.traffic[paid][1]
+        result=invoke(E.gain_revision!,Tuple{Any,Any,Any,Any,Any,Any,Any},
             learning,scope,samples,groups,answers,columns,origins)
+        if !isnothing(result) && learning.worker.traffic[paid][1]==before
+            state=learning.worker.gain_windows[scope]
+            logical=capture_gain_transport(trace_revision[],state.best,result)
+            println(stream,trace_game[],'\t',trace_step[],'\t',join(capture_question(trace_revision[]),'\t'),
+                '\t',join(logical,' '))
+            uses[5]=get(uses,5,0)+1
+        end
+        result
     finally
         trace_revision[]=nothing
     end
@@ -41,11 +56,8 @@ function E.action_exchange(w::E.ActionKernel,request::IOBuffer,tag::String)
         reply=answer
         answer==[0] && return answer
         if count==0 && parse(Int,fields[3])<0
-            (;groups,answers,columns,origins)=trace_revision[]
-            width=length(columns)
             flags=parse(Int,last(split(fields[4])))
-            fields=[fields[1],string(length(origins)),join(groups,' '),join(answers,' '),string(width),
-                join(Iterators.flatten(columns),' '),join(origins,' ')]
+            fields=capture_question(trace_revision[])
             reply=capture_gain_revision(trace_revision[],flags,answer)
             uses[4]=get(uses,4,0)+1
         elseif count==0

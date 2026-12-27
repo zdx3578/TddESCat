@@ -622,32 +622,51 @@ ACGainSelect := function(group,columns,aliases,answer,options...)
     return Concatenation(head,winners);
 end;
 
-# A column read can affect the score only where the two possible values
-# of its equality bit have different coefficients. Project the support
-# of this difference onto the two common equality bits. This is a proof
-# on the complete finite basis, including situations absent at runtime.
-ACGainColumnDemand := function(values)
-    local support,k,projection,hit,projectionMap,cover,truth;
-    if Length(values)<>8 or not ForAll(values,IsInt) then return fail; fi;
-    support:=[]; projection:=[];
-    for k in [0..7] do
-        if values[k+1]<>values[k+1-2*(QuoInt(k,2) mod 2)] then
-            Add(support,k+1);
-            Add(projection,1+k mod 2+2*QuoInt(k,4));
-        fi;
-    od;
+# Derive the set of common observations for which a pair can require
+# work. Verify the projection against the complete finite basis, including
+# situations absent from the data used to propose a rewrite.
+ACGainSupport := function(support)
+    local projection,projectionMap,cover;
     if IsEmpty(support) then return fail; fi;
+    projection:=List(support,i->1+(i-1) mod 2+2*QuoInt(i-1,4));
     projectionMap:=MapOfFinSets(FinSet1(Length(support)),projection,FinSet1(4));
     cover:=ImageEmbedding(projectionMap);
     if PreCompose(CoastrictionToImage(projectionMap),cover)<>projectionMap then
-        Error("changed column demand");
+        Error("changed common observation");
     fi;
-    hit:=Set(AsList(cover));
-    truth:=List([1..4],j->j in hit);
-    # The compact producer stores one pending answer per group. If
-    # cross-group or equal-answer pairs can contribute it is inapplicable.
-    if truth[1] or truth[3] or truth[4] then return fail; fi;
-    return Immutable(rec(support:=support,projection:=projection,active:=hit));
+    return Immutable(rec(support:=support,projection:=projection,active:=Set(AsList(cover))));
+end;
+
+# A column matters if its two possible equality bits can give different
+# coefficients. The compact state can keep one pending answer per group.
+ACGainColumnDemand := function(values)
+    local demand;
+    if Length(values)<>8 or not ForAll(values,IsInt) then return fail; fi;
+    demand:=ACGainSupport(Filtered([1..8],i->values[i]<>values[i-2*(QuoInt(i-1,2) mod 2)]));
+    if demand=fail or demand.active<>[2] then return fail; fi;
+    return demand;
+end;
+
+# To transport all previous scores the *whole* contribution must vanish.
+# A contribution constant in the column is insufficient. Infer an ordered
+# key and value for a functional-dependency check on the visible inputs.
+# The host only knows how to evaluate this closed instruction.
+ACGainExtension := function(values)
+    local image,readers,key,other,mask;
+    if Length(values)<>8 or not ForAll(values,IsInt) then return fail; fi;
+    image:=ACGainSupport(Filtered([1..8],i->values[i]<>0));
+    if image=fail then return fail; fi;
+    readers:=[[false,true,false,true],[false,false,true,true]];
+    for key in [1,2] do
+        other:=3-key;
+        mask:=Filtered([1..4],i->readers[key][i] and not readers[other][i]);
+        if mask=image.active then
+            return Immutable(rec(key:=key,value:=other,image:=image,
+                wire:=Concatenation([key,other,Length(image.support)],image.support,
+                                    image.projection,[Length(mask)],mask)));
+        fi;
+    od;
+    return fail;
 end;
 
 # Differentiate the released pair-count graph with respect to one
@@ -697,6 +716,27 @@ ACGainChange := function(counts,keys,group,answer,positions,sign,weights)
 end;
 
 BindGlobal("ACGainDifferences",ACGainDifferencePlan(ACPublishedGain,ACPublishedPairs));
+
+# A numeric continuation is available only under the exact live parent.
+# The receipt binds its complete signed expression, cost panels and
+# projected instruction. Removing that certificate leaves revision
+# processing intact but disables all host continuations.
+ACReleaseExtension := function(payload,parent,pairs,receipts)
+    local costs,program;
+    if pairs=fail or parent=fail then return fail; fi;
+    costs:=ACCostGates(receipts,ACPairProof(parent.parent),3);
+    if costs=fail then return fail; fi;
+    program:=ACGainExtension(pairs.proof.values);
+    if program=fail then return fail; fi;
+    if ACCostGates(payload,Concatenation(ACPairProof(parent.parent),Flat(costs),program.wire),3)=fail then
+        return fail;
+    fi;
+    return program;
+end;
+
+BindGlobal("ACPublishedExtension",ACReleaseExtension(StringFile(Filename(
+    DirectoriesPackageLibrary("ActionCognition","gap"),"extension.proof")),
+    ACGainDifferences,ACPublishedPairs,ACPairReceipts));
 
 # A pending bucket holds original positions, not a guessed value for a
 # column. Once its projected answer splits, replay its retained prefix
@@ -821,6 +861,9 @@ ACGainWindow := function(windows,n,header,links,tail,answers,values,aliases)
     added:=n*(1+width)-keep*(1+reuse); removed:=(size-keep)*(1+reuse);
     head:=[revision,keep,width,reuse,added,removed];
     if requested then Append(head,[skipped,restored,omitted]); fi;
+    if Length(header)>=5 and header[5]>=8 then
+        if ACPublishedExtension=fail then Add(head,0); else Add(head,ACPublishedExtension.key); fi;
+    fi;
     return Concatenation(head,[best],winners);
 end;
 
