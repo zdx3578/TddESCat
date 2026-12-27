@@ -102,6 +102,79 @@ end
 end
 
 with_test_kernel(only(ARGS)) do worker
+    @testset "并列反例轴保留独立来源并递归投影到共同用途" begin
+        E=Effects
+        samples=E.QuotientSample[]
+        for (i,row) in enumerate(((0,8,2),(1,9,3),(2,8,4),(1,7,3)))
+            frame=UInt8[9 row[1] row[2] row[3]]
+            input=E.QuotientInput((2,-1,-1),(1,-1,-1),(0,0),0,1,frame)
+            push!(samples,E.QuotientSample(input,[(0,0,9,isodd(i) ? 1 : 2)],"b$i","e$i"))
+        end
+        inputs=[s.input for s in samples]
+        origins=E.primitive_quotient_axes(inputs)
+        @test E.invent_quotient_axes!(origins,inputs,[1,2,1,2])==3
+        added=filter(E.is_invented_read,origins)
+        @test getproperty.(added,:program)==[(:public_cell,:at,i) for i in 2:4]
+        @test added[1].column==added[3].column!=added[2].column
+        @test !E.quotient_step!(E.QuotientSteps(),added[1].column,added[2].column).strict
+        learning=E.QuotientLearning(worker)
+        rules=E.QuotientRule[]
+        E.fit_quotient!(learning,samples,:screen,rules)
+        @test length(rules)==3 && learning.counts[:invented_reads]==3
+        @test learning.counts[:projection_checks]>0 && learning.counts[:invented_coarsenings]==3
+        @test learning.counts[:proof_diagrams]==1 && learning.counts[:search_unique_columns]==2
+        for (i,rule) in enumerate(rules)
+            axis=only(rule.axes)
+            @test axis.program[1:3]==added[i].program
+            @test axis.column==[1,2,1,2]
+            @test E.quotient_step!(E.QuotientSteps(),added[i].column,axis.column).strict
+            @test [E.quotient_read(x,axis.program) for x in inputs]==axis.values
+            @test E.bind_quotient(rule,first(inputs)).support==2
+            unknown=deepcopy(first(inputs))
+            unknown.frame[i+1]=42
+            @test isnothing(E.bind_quotient(rule,unknown))
+            @test count(r->!isnothing(E.bind_quotient(r,unknown)),rules)==2
+        end
+        @test length(Set(E.bind_quotient(r,first(inputs)).identity for r in rules))==3
+        # A later collision at another site must still open a second round.
+        xs=[E.QuotientInput((2,-1,-1),(1,-1,-1),(0,0),0,1,UInt8[a a b])
+            for (a,b) in ((0,0),(1,0),(0,1),(1,1))]
+        roots=E.primitive_quotient_axes(xs)
+        @test E.invent_quotient_axes!(roots,xs,[1,2,2,1],learning)==3
+        @test [a.program[3] for a in roots if E.is_invented_read(a)]==[1,2,3]
+    end
+    @testset "相对格点商重绑时以原始颜色反求整组动作" begin
+        E=Effects
+        learning=E.QuotientLearning(worker)
+        records=E.QuotientSample[]
+        for (i,c) in enumerate((4,5,6,5))
+            input=E.QuotientInput((6,0,0),(1,-1,-1),(0,0),0,1,UInt8[0 c])
+            push!(records,E.QuotientSample(input,[(0,0,-1,isodd(i) ? 1 : 256)],"b$i","e$i"))
+        end
+        rules=E.QuotientRule[]
+        E.fit_quotient!(learning,records,:port,rules)
+        rule=only(rules)
+        axis=only(rule.axes)
+        @test axis.program[1:3]==(:relative_cell,:click,(1,0))
+        @test axis.column==[1,2,1,2] && learning.counts[:projection_checks]>0
+        input=first(records).input
+        scope=(E.quotient_scope(input),:point,-1,-1)
+        learning.members.rules[scope]=rules
+        learning.members.samples[scope]=records
+        memory=(quotient=learning,previous=(endpoint=E.Edit[],windows=[1],command=input.previous))
+        frame=UInt8[0 4 0 6 0 5 0 8 0]
+        @test isempty(E.quotient_click_candidates(memory,frame,Dict()))
+        binding=E.bind_quotient(rule,input)
+        learning.trials[(scope,0,binding.identity)]=(1,0)
+        candidates=E.quotient_click_candidates(memory,frame,Dict())
+        @test [c.command for c in candidates]==[(6,0,0),(6,2,0)]
+        @test [c.witness.reading for c in candidates]==[4,6]
+        @test [c.witness.source for c in candidates]==["e1","e3"]
+        @test all(c->c.witness.alternate==5 && c.witness.support==2,candidates)
+        @test only(E.quotient_click_candidates(memory,frame,Dict((6,0,0)=>1))).witness.reading==6
+        learning.trials[(scope,0,binding.identity)]=(1,1)
+        @test isempty(E.quotient_click_candidates(memory,frame,Dict()))
+    end
     @testset "原生逐层投影与逐项展开得到同一批有序程序" begin
         E=Effects
         learning=E.QuotientLearning(worker)
@@ -112,7 +185,7 @@ with_test_kernel(only(ARGS)) do worker
                 # One seed, deliberately admitting constant readings as
                 # well. Every replacement suffices for this purpose.
                 a,b=axis(:root,0,parent),axis(:root,1,child)
-                alt=Dict(:root=>[b])
+                alt=Dict(1=>[b])
                 source=(;solutions=[(;aliases=[[1]])])
                 result=E.quotient_frontier!(learning,[a],alt,ones(Int,n),source)
                 refines=all(parent[i]!=parent[j] || child[i]==child[j] for i in 1:n for j in 1:i)
@@ -132,7 +205,8 @@ with_test_kernel(only(ARGS)) do worker
             for key in E.materialize_minima(search)
                 reference_descend!(expected,axes[key],alt,y,seen,Dict{Tuple,Bool}())
             end
-            actual=E.quotient_frontier!(learning,axes,alt,y,search)
+            families=Dict(i=>alt[a.program[1]] for (i,a) in pairs(axes))
+            actual=E.quotient_frontier!(learning,axes,families,y,search)
             @test actual==expected
         end
         rng=MersenneTwister(1227)
@@ -192,6 +266,62 @@ with_test_kernel(only(ARGS)) do worker
         @test minimal([[1,1,2,2],[1,2,2,1]],[1,2,3,4])==[[1,2]]
         @test minimal([[1,1,2,2],[2,2,1,1]],[1,1,2,2])==[[1],[2]]
         @test minimal([[1,1,2,2],[2,2,1,1]],[1,1,2,1])==Vector{Int}[]
+    end
+    @testset "按反例更新极小区别，与独立逐对枚举一致" begin
+        # The reference uses raw unordered pairs and deletion tests. It never
+        # calls the native partition graph, candidate gain or quotient search.
+        function direct(columns,answers)
+            mask(j)=1 << (j-1)
+            edges=Set{Int}()
+            for i in eachindex(answers), k in 1:i-1
+                answers[i]==answers[k] && continue
+                push!(edges,sum((mask(j) for j in eachindex(columns) if columns[j][i]!=columns[j][k]);init=0))
+            end
+            0 in edges && return Vector{Int}[]
+            small=Int[]
+            for e in sort!(collect(edges);by=x->(count_ones(x),x))
+                any(d->e&d==d,small) || push!(small,e)
+            end
+            seen=Set{Int}()
+            result=Vector{Int}[]
+            function visit(selected)
+                in!(selected,seen) && return
+                i=findfirst(d->d&selected==0,small)
+                if isnothing(i)
+                    key=findall(j->mask(j)&selected!=0,eachindex(columns))
+                    all(j->any(d->d&selected==mask(j),small),key) && push!(result,key)
+                else
+                    bits=small[i]
+                    while bits!=0
+                        visit(selected|(bits & -bits))
+                        bits &= bits-1
+                    end
+                end
+            end
+            visit(0)
+            sort!(result;by=k->(length(k),k))
+        end
+        function check(cols,y,scope)
+            actual=Effects.partition_search(worker,cols,y;scope)
+            @test Effects.materialize_minima(actual)==direct(cols,y)
+            actual
+        end
+        # A real prefix with a wide antichain. Each line is the observed
+        # image of a read, starting with the target. No screen coordinates.
+        rows=[parse.(Int,split(s)) for s in readlines(joinpath(@__DIR__,"../fixtures/v22_joint_distinctions.txt"))]
+        wide=check(rows[2:end],rows[1],nothing)
+        @test length(wide.solutions)==937
+        @test sum(length(r.witnesses) for r in wide.solutions)==sum(length(r.aliases) for r in wide.solutions)
+        @test wide.queued < 2^length(rows[2:end])
+        rng=MersenneTwister(130)
+        for k in 1:80
+            cols=[rand(rng,1:rand(rng,2:4),9) for _ in 1:rand(rng,2:8)]
+            push!(cols,copy(first(cols)))
+            y=rand(rng,1:3,9)
+            for n in (7,8,9,7)
+                check([c[1:n] for c in cols],Effects.quotient_codes(y[1:n]),(UInt(k),:evidence))
+            end
+        end
     end
     @testset "incremental search, split aliases, remerge and withdrawal" begin
         scope=(UInt(1),:screen)

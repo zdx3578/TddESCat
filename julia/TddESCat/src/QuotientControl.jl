@@ -94,7 +94,7 @@ function quotient_click_candidates(memory,frame,attempts;permitted=nothing)
             binding.support>=2 || continue
             witness=click_distinction(rule,binding,records,prior,value)
             isnothing(witness) && continue
-            push!(profiles,(;rule,prior,values,witness,value))
+            push!(profiles,(;rule,prior,values,witness,value,binding))
         end
     end
     isempty(profiles) && return result
@@ -106,7 +106,10 @@ function quotient_click_candidates(memory,frame,attempts;permitted=nothing)
         (;rule,prior,values,witness,value)=profile
         required=[((0,0),prior)]
         for (axis,v) in zip(rule.axes,values)
-            !isnothing(v) && axis.program[1:2]==(:relative_cell,:click) && push!(required,(axis.program[3],v))
+            # Only a literal colour can index the raw posting. Mapped
+            # axes are tested on the actual site after this restriction.
+            length(axis.program)==3 && !isnothing(v) && axis.program[1:2]==(:relative_cell,:click) &&
+                push!(required,(axis.program[3],v))
         end
         offset,reading=argmin(pair->length(get(postings,pair[2],())),required)
         for site in get(postings,reading,())
@@ -116,6 +119,10 @@ function quotient_click_candidates(memory,frame,attempts;permitted=nothing)
                 !haskey(attempts,command) && (isnothing(permitted) || command in permitted) || continue
             input=QuotientInput(command,basis.previous,basis.center,basis.count,basis.windows,frame)
             all(quotient_read(input,axis.program)==v for (axis,v) in zip(rule.axes,values)) || continue
+            if any(axis->length(axis.program)>3 && axis.program[1:2]==(:relative_cell,:click),rule.axes)
+                witness=click_distinction(rule,profile.binding,records,prior,value;input)
+                isnothing(witness) && continue
+            end
             push!(result,(;command,prior,value,witness,reads=rule.dependencies))
         end
     end

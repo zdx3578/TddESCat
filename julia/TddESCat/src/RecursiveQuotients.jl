@@ -87,7 +87,7 @@ function quotient_frontier!(learning,axes,alternatives,answers,search,active=quo
     for index in active
         axis=axes[index]
         options=QuotientAxis[axis]
-        append!(options,get(alternatives,axis.program[1],QuotientAxis[]))
+        haskey(alternatives,index) && append!(options,alternatives[index])
         push!(roots,options)
         for child in options
             get!(ids,child.column) do
@@ -237,12 +237,14 @@ function fit_quotient!(learning,samples,reference,rules)
     # Constructors are lazy in the native minimum. Preserve all aliases
     # of each selected partition, even if one has no descendants.
     active=quotient_roots(search)
-    alternatives=Dict{Symbol,Vector{QuotientAxis}}()
+    alternatives=Dict{Int,Vector{QuotientAxis}}()
+    images=Dict{Vector{Int},Vector{Vector{Int}}}()
     for index in active
-        index<=length(primary) || continue
-        axis=primary[index]
-        children=coarsen_quotient_axis(axis,inputs,purposes)
-        isempty(children) || (alternatives[axis.program[1]]=children)
+        axis=axes[index]
+        children=coarsen_quotient_axis(axis,inputs,purposes,images)
+        isempty(children) && continue
+        alternatives[index]=children
+        is_invented_read(axis) && count_quotient!(learning,:invented_coarsenings,length(children))
     end
     solutions=if isempty(alternatives)
         # Without any replacement the GAP minima are already terminal.
