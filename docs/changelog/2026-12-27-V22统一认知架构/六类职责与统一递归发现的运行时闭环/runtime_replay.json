@@ -1,0 +1,358 @@
+{
+  "source_sha256": "941255ff3b2dfdd4d47f378ede8c497a5846fead406bc8b29e03d1094e975ad9",
+  "totals": {
+    "games": 25,
+    "actions": 1250,
+    "prefix_checks": 1036,
+    "selected": 15,
+    "selected_goal": 15,
+    "baseline_goal": 1,
+    "selected_only": 14,
+    "selected_prediction_exact": 15,
+    "selected_only_with_inexact_prediction": 0,
+    "withdrawn": 2,
+    "withdrawn_proposal_goal": 0
+  },
+  "details": [
+    {
+      "game": "r11l-aa269680",
+      "step": 15,
+      "comparison": "pairs",
+      "issued": [
+        6,
+        20,
+        52
+      ],
+      "alternative": [
+        6,
+        23,
+        56
+      ],
+      "target_count": 9,
+      "issued_hits": 9,
+      "alternative_hits": 0,
+      "prediction_missing": 0,
+      "prediction_extra": 0
+    },
+    {
+      "game": "r11l-aa269680",
+      "step": 17,
+      "comparison": "pairs",
+      "issued": [
+        6,
+        20,
+        52
+      ],
+      "alternative": [
+        6,
+        0,
+        43
+      ],
+      "target_count": 9,
+      "issued_hits": 9,
+      "alternative_hits": 0,
+      "prediction_missing": 0,
+      "prediction_extra": 0
+    },
+    {
+      "game": "sk48-41055498",
+      "step": 28,
+      "comparison": "pairs",
+      "issued": [
+        1,
+        -1,
+        -1
+      ],
+      "alternative": [
+        4,
+        -1,
+        -1
+      ],
+      "target_count": 4,
+      "issued_hits": 4,
+      "alternative_hits": 0,
+      "prediction_missing": 0,
+      "prediction_extra": 0
+    },
+    {
+      "game": "sk48-41055498",
+      "step": 29,
+      "comparison": "pairs",
+      "issued": [
+        2,
+        -1,
+        -1
+      ],
+      "alternative": [
+        4,
+        -1,
+        -1
+      ],
+      "target_count": 2,
+      "issued_hits": 2,
+      "alternative_hits": 0,
+      "prediction_missing": 0,
+      "prediction_extra": 0
+    },
+    {
+      "game": "tn36-ab4f63cc",
+      "step": 9,
+      "comparison": "pairs",
+      "issued": [
+        6,
+        41,
+        44
+      ],
+      "alternative": [
+        6,
+        26,
+        46
+      ],
+      "target_count": 1,
+      "issued_hits": 1,
+      "alternative_hits": 0,
+      "prediction_missing": 0,
+      "prediction_extra": 0
+    },
+    {
+      "game": "tn36-ab4f63cc",
+      "step": 10,
+      "comparison": "pairs",
+      "issued": [
+        6,
+        26,
+        44
+      ],
+      "alternative": [
+        6,
+        26,
+        45
+      ],
+      "target_count": 1,
+      "issued_hits": 1,
+      "alternative_hits": 1,
+      "prediction_missing": 0,
+      "prediction_extra": 0
+    },
+    {
+      "game": "tr87-cd924810",
+      "step": 26,
+      "comparison": "pairs",
+      "issued": [
+        2,
+        -1,
+        -1
+      ],
+      "alternative": [
+        3,
+        -1,
+        -1
+      ],
+      "target_count": 6,
+      "issued_hits": 6,
+      "alternative_hits": 0,
+      "prediction_missing": 0,
+      "prediction_extra": 0
+    },
+    {
+      "game": "tr87-cd924810",
+      "step": 28,
+      "comparison": "pairs",
+      "issued": [
+        2,
+        -1,
+        -1
+      ],
+      "alternative": [
+        3,
+        -1,
+        -1
+      ],
+      "target_count": 6,
+      "issued_hits": 6,
+      "alternative_hits": 0,
+      "prediction_missing": 0,
+      "prediction_extra": 0
+    },
+    {
+      "game": "tr87-cd924810",
+      "step": 40,
+      "comparison": "pairs",
+      "issued": [
+        3,
+        -1,
+        -1
+      ],
+      "alternative": [
+        4,
+        -1,
+        -1
+      ],
+      "target_count": 14,
+      "issued_hits": 14,
+      "alternative_hits": 0,
+      "prediction_missing": 0,
+      "prediction_extra": 0
+    },
+    {
+      "game": "tr87-cd924810",
+      "step": 41,
+      "comparison": "pairs",
+      "issued": [
+        4,
+        -1,
+        -1
+      ],
+      "alternative": [
+        1,
+        -1,
+        -1
+      ],
+      "target_count": 13,
+      "issued_hits": 13,
+      "alternative_hits": 0,
+      "prediction_missing": 0,
+      "prediction_extra": 0
+    },
+    {
+      "game": "tr87-cd924810",
+      "step": 42,
+      "comparison": "pairs",
+      "issued": [
+        3,
+        -1,
+        -1
+      ],
+      "alternative": [
+        4,
+        -1,
+        -1
+      ],
+      "target_count": 14,
+      "issued_hits": 14,
+      "alternative_hits": 0,
+      "prediction_missing": 0,
+      "prediction_extra": 0
+    },
+    {
+      "game": "tr87-cd924810",
+      "step": 43,
+      "comparison": "pairs",
+      "issued": [
+        4,
+        -1,
+        -1
+      ],
+      "alternative": [
+        1,
+        -1,
+        -1
+      ],
+      "target_count": 13,
+      "issued_hits": 13,
+      "alternative_hits": 0,
+      "prediction_missing": 0,
+      "prediction_extra": 0
+    },
+    {
+      "game": "tr87-cd924810",
+      "step": 45,
+      "comparison": "pairs",
+      "issued": [
+        4,
+        -1,
+        -1
+      ],
+      "alternative": [
+        1,
+        -1,
+        -1
+      ],
+      "target_count": 13,
+      "issued_hits": 13,
+      "alternative_hits": 0,
+      "prediction_missing": 0,
+      "prediction_extra": 0
+    },
+    {
+      "game": "tr87-cd924810",
+      "step": 47,
+      "comparison": "pairs",
+      "issued": [
+        4,
+        -1,
+        -1
+      ],
+      "alternative": [
+        1,
+        -1,
+        -1
+      ],
+      "target_count": 13,
+      "issued_hits": 13,
+      "alternative_hits": 0,
+      "prediction_missing": 0,
+      "prediction_extra": 0
+    },
+    {
+      "game": "tr87-cd924810",
+      "step": 49,
+      "comparison": "pairs",
+      "issued": [
+        4,
+        -1,
+        -1
+      ],
+      "alternative": [
+        1,
+        -1,
+        -1
+      ],
+      "target_count": 13,
+      "issued_hits": 13,
+      "alternative_hits": 0,
+      "prediction_missing": 0,
+      "prediction_extra": 0
+    },
+    {
+      "game": "r11l-aa269680",
+      "step": 22,
+      "comparison": "cases",
+      "issued": [
+        6,
+        22,
+        55
+      ],
+      "alternative": [
+        6,
+        24,
+        56
+      ],
+      "target_count": 1,
+      "issued_hits": 0,
+      "alternative_hits": 0,
+      "prediction_missing": 0,
+      "prediction_extra": 0
+    },
+    {
+      "game": "r11l-aa269680",
+      "step": 27,
+      "comparison": "cases",
+      "issued": [
+        6,
+        24,
+        57
+      ],
+      "alternative": [
+        6,
+        24,
+        56
+      ],
+      "target_count": 1,
+      "issued_hits": 0,
+      "alternative_hits": 0,
+      "prediction_missing": 0,
+      "prediction_extra": 0
+    }
+  ]
+}

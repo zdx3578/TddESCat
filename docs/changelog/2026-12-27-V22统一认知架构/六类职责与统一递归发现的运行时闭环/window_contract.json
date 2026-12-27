@@ -1,0 +1,16 @@
+{
+  "first_window": [
+    "later_id",
+    "earlier_id"
+  ],
+  "resort_without_recheck": [
+    "earlier_id",
+    "later_id"
+  ],
+  "rechecked_window": [
+    "later_id",
+    "earlier_id"
+  ],
+  "comparison_cases": 64,
+  "restart_paths": 4
+}
