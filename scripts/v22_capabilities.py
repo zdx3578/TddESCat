@@ -697,8 +697,15 @@ def transfer_sources(sealed, details, record):
         record((34,), ["dispatch"], compared=used, **details)
 
 
-# Direct, single-purpose calls only. Generic authority transactions and
-# overloaded operations do not identify their sub-mode in the traffic log.
+# The common authority operation never identifies its own purpose. Only
+# the split, conserved mode counts from a versioned source may do so.
+AUTHORITY_TASKS = {
+    1: (3,), 2: (2,), 3: (4,), 4: (2,), 5: (3,), 6: (6,), 7: (4, 23, 32), 8: (18, 23), 9: (4,),
+    10: (4, 42, 58), 11: (4, 24), 12: (4, 42), 13: (4, 27), 14: (4, 24), 15: (24, 27),
+    16: (24, 27), 17: (24, 29), 18: (4, 29), 19: (6, 29), 20: (4, 29), 21: (4, 29),
+    22: (29, 31), 23: (29, 32), 24: (24, 27), 25: (29, 32), 26: (28, 29), 27: (31, 32),
+    28: (28, 39), 29: (43, 61), 30: (61,), 31: (65, 70, 73),
+}
 TRAFFIC_TASKS = {
     "window_review": (67, 68,), "construction_slice": (67, 68,),
     "role_pushout": (36,),
@@ -723,14 +730,16 @@ TRAFFIC_TASKS = {
 def launch_accounting(manifest):
     """Only a pre-instrumentation build may lack the new fields in its saved report."""
     verifier = manifest["verifier"]
-    files = ("scripts/v22_receipts.py", "scripts/v22_acceptance.py", "scripts/v22_reflection.py")
+    files = ("scripts/v22_receipts.py", "scripts/v22_acceptance.py", "scripts/v22_reflection.py",
+             "julia/TddESCat/src/ActionTransport.jl")
     source = snapshot(verifier["commit"], files)
     version = None
     if b'launch["review_verification"]' in source.get(files[1], b""):
         marker = re.search(rb"^VERSION = ([0-9]+)$", source[files[2]], re.MULTILINE)
         require(marker is not None, "Missing review contract in launch sources")
         version = int(marker[1])
-    return b'summary["native_traffic"]' in source.get(files[0], b""), version
+    modes = b'"action_cap_authority session="' in source.get(files[3], b"")
+    return b'summary["native_traffic"]' in source.get(files[0], b""), version, modes
 
 
 def public_batch(root, kind, status, record, destination):
@@ -758,7 +767,7 @@ def public_batch(root, kind, status, record, destination):
     total = 0
     reviewed = []
     version = launch.get("review_verification")
-    has_traffic, expected_version = launch_accounting(manifest)
+    has_traffic, expected_version, require_modes = launch_accounting(manifest)
     require(version == expected_version and (version is not None) == ("reflection" in summary),
             "Unbound independent review launch")
     for row in checks:
@@ -766,7 +775,7 @@ def public_batch(root, kind, status, record, destination):
         public = Path(row["public"]).resolve(strict=True)
         require(public.is_relative_to(root/"captures"/game), "foreign public ledger")
         out = destination/game
-        actual = inspect(public, out, require_projections=True, require_native=True)
+        actual = inspect(public, out, require_projections=True, require_native=True, require_modes=require_modes)
         saved = json.loads((out/"summary.json").read_bytes())
         if not has_traffic:
             saved.pop("native_traffic", None)
@@ -797,6 +806,10 @@ def public_batch(root, kind, status, record, destination):
                     record((67,), ["production", "dispatch"], resumed=control["resumed"], **details)
         if "native_traffic" in actual:
             traffic = actual["native_traffic"]
+            for mode, metrics in sorted(traffic.get("authority_modes", {}).items()):
+                require(require_modes and int(mode) in AUTHORITY_TASKS, "Unbound authority accounting")
+                record(AUTHORITY_TASKS[int(mode)], ["kernel"], operation="authority", mode=int(mode), measures=metrics,
+                       log=traffic["log_sha256"], uncovered=traffic["uncovered"], **details)
             for op, metrics in sorted(traffic["operations"].items()):
                 if op in TRAFFIC_TASKS:
                     record(TRAFFIC_TASKS[op], ["kernel"], operation=op, measures=metrics,
