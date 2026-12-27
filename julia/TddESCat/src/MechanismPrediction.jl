@@ -1391,6 +1391,67 @@ function disputed_control_channels(supports,forecasts)
     return disputed
 end
 
+# Marshal equality classes only inside the union of offered channels.
+# Preserve every offer and every forecast occurrence on this domain,
+# including known negatives and unresolved total observations.
+function public_support!(supports,forecasts,version,composing,id)
+    isempty(supports) && return (;chosen=nothing,sections=Dict{String,Int}())
+    worker=NativeActionCategory.CHANNEL[]
+    if isnothing(worker)
+        isnothing(LIVE_AUTHORITY[]) || LIVE_AUTHORITY[].frozen || error("Live public support without GAP")
+        sort!(supports;by=choice->(-length(choice.expected),version(choice.model)))
+        disputed=disputed_control_channels(supports,forecasts)
+        eligible=isempty(disputed) ? supports : filter(s->isdisjoint(keys(s.expected),disputed),supports)
+        chosen=!isempty(eligible) && (!composing || isempty(disputed)) ? first(eligible) : nothing
+        return (;chosen,sections=nothing)
+    end
+    channels=Dict{String,Int}()
+    labels=Dict{Any,Int}()
+    code(value)=get!(labels,value,length(labels)+1)
+    positive=NTuple{3,Int}[]
+    for (i,offer) in pairs(supports), (channel,value) in offer.expected
+        j=get!(channels,channel,length(channels)+1)
+        push!(positive,(i,j,code(value)))
+    end
+    claims=NTuple{5,Int}[]
+    for (i,group) in pairs(forecasts), claim in comparison_bodies(group.claims)
+        j=get(channels,claim.channel,0)
+        iszero(j) && continue
+        known=!isnothing(claim.holds)
+        value=known && !isnothing(claim.value) ? code(claim.value) : 0
+        push!(claims,(i,j,value,known ? Int(claim.holds) : -1,Int(!known && claim.semantics==:total)))
+    end
+    request=IOBuffer()
+    println(request,1)
+    println(request,"-3 ",length(supports),' ',length(channels),' ',length(forecasts),' ',
+        length(positive),' ',length(claims),' ',Int(composing))
+    println(request,id)
+    for offer in supports
+        # A singleton cannot have a competing version. Avoid demanding
+        # an otherwise unused model digest in a cold projection.
+        bytes=length(supports)>1 ? codeunits(version(offer.model)) : (0,)
+        println(request,length(bytes))
+        println(request,join(bytes,' '))
+    end
+    for row in positive
+        println(request,join(row,' '))
+    end
+    for row in claims
+        println(request,join(row,' '))
+    end
+    result=NativeActionCategory.exchange(worker,request,"public_domain")
+    n=length(supports)
+    length(result)==1+n+length(channels) || error("Incomplete public support")
+    winner=first(result)
+    order=result[2:n+1]
+    isperm(order) && 0<=winner<=n || error("Invalid public source order")
+    sections=Dict(name=>result[1+n+j] for (name,j) in channels)
+    all(c->-2<=c<=length(labels),values(sections)) || error("Invalid public section")
+    chosen=iszero(winner) ? nothing : supports[winner]
+    supports[:]=supports[order]
+    (;chosen,sections)
+end
+
 # An open relation's rank factorization is a prediction witness, not a
 # typed construction question. Only the latter owns an observation port.
 function output_task_certificate(relation)
@@ -1814,12 +1875,10 @@ function ranked_public_actions(knowledge, observation, history, attempts, max_ac
             end
             push!(reasons,"shared_resource_binding_unproved")
         end
-        sort!(supports;by=choice->(-length(choice.expected),version(choice.model)))
-        disputed = disputed_control_channels(supports,forecasts)
-        eligible = isempty(disputed) ? supports : filter(s->isdisjoint(keys(s.expected),disputed),supports)
-        agreed = !isempty(eligible) && (!composing || isempty(disputed))
-        reason = proposal_reason(supports,reasons,agreed)
-        chosen = agreed ? first(eligible) : nothing
+        ruling=public_support!(supports,forecasts,version,composing,action["id"])
+        chosen=ruling.chosen
+        agreed=!isnothing(chosen)
+        reason=proposal_reason(supports,reasons,agreed)
         projection = nothing
         projection_contract = nothing
         projection_probe = nothing

@@ -51,6 +51,18 @@ function recorded_consensus(public)
         end
         actual = T.disputed_control_channels(predictions,forecasts)
         @assert actual == wanted == T.disputed_control_channels(reverse(predictions),reverse(forecasts))
+        if !isnothing(T.NativeActionCategory.CHANNEL[])
+            offers=[(;item...,model=string(i)) for (i,item) in enumerate(predictions)]
+            for compose in (false,true)
+                rows=reverse(offers)
+                decision=T.public_support!(rows,reverse(forecasts),identity,compose,action["id"])
+                @assert Set(k for (k,v) in decision.sections if v<=0)==wanted
+                eligible=compose && !isempty(wanted) ? NamedTuple[] :
+                    filter(s->isdisjoint(keys(s.expected),wanted),offers)
+                sort!(eligible;by=s->s.model)
+                @assert isequal(decision.chosen,isempty(eligible) ? nothing : first(eligible))
+            end
+        end
         checked += length(predictions)
         disputed += length(actual)
         output = T.observed_effects(before,after;meters=context)
@@ -64,6 +76,13 @@ function recorded_consensus(public)
 end
 
 isempty(ARGS) && error("Provide original public receipt directories")
-reports = recorded_consensus.(ARGS)
+reports = if first(ARGS)=="--native"
+    popfirst!(ARGS)
+    T.NativeActionCategory.with_backend(T.NativeActionCategory.contract()) do
+        recorded_consensus.(ARGS)
+    end
+else
+    recorded_consensus.(ARGS)
+end
 foreach(println,reports)
 any(r -> r.disputed>0,reports) || error("The input did not exercise competing control outcomes")

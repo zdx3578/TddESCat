@@ -26,6 +26,54 @@ include(joinpath(@__DIR__,"../bench/v22_response_fixture.jl"))
 end
 
 N.with_backend(N.contract()) do
+    @testset "同一通道的冲突与总预测缺口并存，删源后重新选择" begin
+        offer(id,pairs...)= (model=id,expected=Dict{String,Int}(pairs...))
+        choices=[offer("late","y"=>3),offer("wide","x"=>1,"y"=>3),
+            offer("early","y"=>3),offer("narrow","x"=>1)]
+        positive=(channel="x",value=1,holds=true,semantics=:sufficient)
+        negative=merge(positive,(;value=2))
+        unknown=merge(positive,(;value=nothing,holds=nothing,semantics=:total))
+        skip=merge(unknown,(;semantics=:sufficient))
+        rejects=merge(positive,(;holds=false))
+        other=merge(negative,(;holds=false))
+        empty=merge(positive,(;value=nothing))
+        signed=(positive,negative,unknown,skip,rejects,other,empty)
+        function solve(claims,compose=false,rows=choices)
+            forecasts=[(claims=(q,),) for q in claims]
+            localcopy=copy(rows)
+            reference=Base.ScopedValues.with(N.CHANNEL=>nothing) do
+                T.public_support!(localcopy,forecasts,identity,compose,6)
+            end
+            original=copy(rows)
+            decision=T.public_support!(original,forecasts,identity,compose,6)
+            @test decision.chosen==reference.chosen && original==localcopy
+            disputes=T.disputed_control_channels(rows,forecasts)
+            @test Set(k for (k,c) in decision.sections if c<=0)==disputes
+            decision
+        end
+        for a in signed, b in signed, c in signed, compose in (true,false)
+            answer=solve((a,b,c),compose)
+            conflict=any(q->q in (negative,rejects,empty),(a,b,c))
+            gap=unknown in (a,b,c)
+            expected=conflict ? (gap ? -2 : -1) : gap ? 0 : 1
+            @test sign(answer.sections["x"])==sign(expected)
+            expected<0 && @test answer.sections["x"]==expected
+        end
+        for perm in ((unknown,negative,positive),(negative,positive,unknown),(positive,unknown,negative))
+            disputed=solve(perm)
+            @test disputed.sections["x"]==-2 && disputed.chosen.model=="early"
+            @test isnothing(solve(perm,true).chosen)
+        end
+        @test solve((negative,positive)).sections["x"]==-1
+        @test solve((unknown,positive)).sections["x"]==0
+        @test solve((positive,)).chosen.model=="wide"
+        @test solve((skip,other)).chosen.model=="wide"
+        @test solve((positive,),false,[choices;offer("different","x"=>4)]).chosen.model=="early"
+        @test solve((positive,),true,[choices;offer("different","x"=>4)]).chosen===nothing
+        @test solve((positive,),false,[offer("single","y"=>3)]).chosen.model=="single"
+        @test isnothing(solve((positive,),false,empty!(copy(choices))).chosen)
+    end
+
     @testset "GAP 从逐命令证据计算优先级、诊断和稳定补入次序" begin
         op=A.action_number("public_domain")
         kernel=N.CHANNEL[].kernel

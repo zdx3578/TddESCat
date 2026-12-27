@@ -135,6 +135,13 @@ ACTestPublicDomain:=function()
     if ACPublicDomain([6],[1,4,0,0,0,0,0],input,[],[],[])<>[1,0,0,0,1,0,0,0,0,1,0] then
         Error("unlicensed optional position");
     fi;
+    if ACPublicSupport([[2],[1],[3]],2,3,
+        [[1,1,1],[1,2,3],[2,2,3],[3,1,1]],
+        [[1,1,2,1,0],[2,1,0,-1,1],[3,2,0,-1,0]],0)<>[2,1,2,3,-2,3] then
+        Error("unresolved total hid a public counterexample");
+    fi;
+    if ACPublicSupport([[1],[2]],1,1,[[1,1,1],[2,1,1]],
+        [[1,1,0,-1,1]],1)<>[0,1,2,0] then Error("public coverage gap"); fi;
     if ACPublicRanking([6,2],[-1,5,0,0,0,0,0],[
         [6,0,0,1,1,0,0],[2,1,1,0,0,1,1],[2,1,1,0,0,0,1],
         [6,0,1,0,0,0,0],[6,1,0,1,0,0,0]])<>

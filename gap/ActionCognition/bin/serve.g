@@ -232,6 +232,15 @@ ACRequest := function(stream,op,n,state,initial)
     elif op="public_domain" then
         parameters:=ACRead(stream,initial);
         a:=ACRead(stream,n);
+        if parameters[1]=-3 then
+            if n<>1 or not a[1] in [1..7] or parameters[2]<1 or Minimum(parameters{[3..6]})<0 then
+                Error("invalid public effect header");
+            fi;
+            rows:=List([1..parameters[2]],i->ACRead(stream,ACRead(stream,1)[1]));
+            legs:=List([1..parameters[5]],i->ACRead(stream,3));
+            return ACPublicSupport(rows,parameters[3],parameters[4],legs,
+                List([1..parameters[6]],i->ACRead(stream,5)),parameters[7]);
+        fi;
         if parameters[1] in [-1,-2] then
             if parameters[2]<1 then Error("empty public ranking"); fi;
             if parameters[1]=-1 then width:=7; else width:=3; fi;

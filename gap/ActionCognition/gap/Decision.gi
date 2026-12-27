@@ -812,6 +812,59 @@ ACFrameSections := function(h,w,frame,probe)
     return rec(count:=Length(sections),outlines:=outlines,visible:=List(ordered,i->sections[i].site));
 end;
 
+# Projection of the public action's competing effects. A position is one
+# required observation. Its source remains the original offer/forecast,
+# irrespective of other sources reporting the same value. An abstaining
+# sufficient claim imposes no condition. A missing total claim leaves a
+# gap, which can coexist with a contradiction in the same section.
+ACPublicSupport := function(versions,width,groups,positive,claims,compose)
+    local n,domains,observed,facts,sizes,r,i,j,x,allowed,sections,order,winner;
+    n:=Length(versions);
+    if n<1 or width<0 or groups<0 or not compose in [0,1] or
+       not ForAll(versions,v->not IsEmpty(v) and Minimum(v)>=0 and Maximum(v)<256) then
+        Error("invalid public support domain");
+    fi;
+    domains:=List(versions,v->[]);
+    observed:=List([1..width],c->[]);
+    facts:=List([1..width],c->[]); sizes:=List([1..width],c->0);
+    for r in positive do
+        i:=r[1]; j:=r[2]; x:=r[3];
+        if not i in [1..n] or not j in [1..width] or x<1 or j in domains[i] then
+            Error("invalid public effect support");
+        fi;
+        Add(domains[i],j); AddSet(observed[j],x);
+        sizes[j]:=sizes[j]+1;
+        Add(facts[j],[sizes[j],[x],[i]]);
+    od;
+    if ForAny(observed,IsEmpty) then Error("channel without public support"); fi;
+    for r in claims do
+        i:=r[1]; j:=r[2]; x:=r[3];
+        if not i in [1..groups] or not j in [1..width] or x<0 or
+           not r[4] in [-1,0,1] or not r[5] in [0,1] then Error("invalid public claim"); fi;
+        if r[4]=-1 and r[5]=0 then continue; fi;
+        sizes[j]:=sizes[j]+1;
+        if r[4]=-1 then continue; fi;
+        # Code zero is outside every observed value fibre. It witnesses
+        # an empty admissible set even when there is only one prior value.
+        if x=0 or r[4]=1 then allowed:=[x];
+        else
+            allowed:=Difference(observed[j],[x]);
+            if IsEmpty(allowed) then allowed:=[0]; fi;
+        fi;
+        Add(facts[j],[sizes[j],allowed,[n+i]]);
+    od;
+    sections:=List([1..width],j->ACLocalSections(sizes[j],facts[j]).code);
+    order:=[1..n];
+    SortBy(order,i->[-Length(domains[i]),versions[i],i]);
+    winner:=0;
+    if compose=0 or ForAll(sections,x->x>0) then
+        for i in order do
+            if ForAll(domains[i],j->sections[j]>0) then winner:=i; break; fi;
+        od;
+    fi;
+    return Concatenation([winner],order,sections);
+end;
+
 # Each row retains its own public source index, including commands with
 # identical evidence. Resolve exploration, contention and follow-up in the
 # same transaction as the stable order. Insertions retain earlier verdicts.
