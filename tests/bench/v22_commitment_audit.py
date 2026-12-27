@@ -24,7 +24,8 @@ def verify(data):
     results = audit_commitment(report, data["arb"], ticket, data["contracts"], verified, data["verdict"],
                                event, frame, data["confirmed"], True, roots)
     history = {r["event"]: (r["command"], image(r["prior"]), image(r["after"])) for r in data["history"]}
-    ordered = {key: (a, b, [f]) for key, (a, b, f) in history.items()}
+    ordered = {r["event"]: (r["command"], image(r["prior"]), [image(f) for f in r.get("frames", [r["after"]])])
+               for r in data["history"]}
     check_generation(ticket, image(frame), cmd, history=history, order_history=ordered)
     prior = dict(frame=[frame], game_id="public", guid="admission", levels_completed=0, state="NOT_FINISHED")
     response = dict(prior, frame=[data["confirmed"]])
@@ -59,10 +60,54 @@ def verify_rejection(archive):
     return len(variants)
 
 
+def verify_mixed(original):
+    from scripts.v22_receipts import make_pairs, prediction, edits
+    from scripts.v22_commitment import failure_rows
+    verified = verify(deepcopy(original))
+    require(len(verified) == 1 and verified[0]["hit"], "unconfirmed joint obligation")
+    ticket = original["adjacent"]
+    claim, = ticket["operational"]["claims"]
+    changed, steady = claim["targets"]
+    require(changed[2] != changed[3] and steady[2] == steady[3], "missing role distinction")
+    require(ticket["generation"]["operational"]["extra"] == [changed], "held site written")
+    decision = dict(action=original["arb"]["choice"]["action"], before_ref="u",
+                    task_arbitration=original["arb"], operational_domain=original["report"], adjacent_effect=ticket)
+    prior = dict(frame=[original["frame"]], available_actions=original["report"]["stamp"]["menu"])
+    pairs = make_pairs(decision, prior, 3, "prefix")
+    require(pairs and all(item["goals"] == [changed] and steady[:3] in item["holds"] for item in pairs),
+            "lost hold or credited identity as change")
+    diff, counts = prediction(ticket, edits(image(original["frame"]), image(original["confirmed"])))
+    require(counts["added_correct"] == len(diff["added_correct"]) == 1 and counts["hits"] == counts["actual"] == 1,
+            "credited identity in prediction")
+    require(not list(failure_rows([claim], [changed], [])), "spurious omission")
+    for why, endpoint, blocked in (("protected", [changed], [steady[:2]]),
+                                   ("overwritten", [changed, steady[:3]+[4]], [])):
+        failure, = failure_rows([claim], endpoint, blocked)
+        missing, = failure["missing"]
+        require(missing["target"] == steady and missing["reason"] == why, "failed hold not retracted")
+    for field in ("confirmed", "claim", "write", "source"):
+        bad = deepcopy(original)
+        if field == "confirmed":
+            bad["confirmed"][steady[1]][steady[0]] = 4
+        elif field == "claim":
+            bad["adjacent"]["operational"]["claims"][0]["targets"].pop()
+        elif field == "write":
+            bad["adjacent"]["forecast"]["edits"].append([0]+steady[:3]+[4])
+        else:
+            bad["history"][0]["frames"][0][2][2] = 1
+        try:
+            verify(bad)
+        except ValueError:
+            continue
+        raise AssertionError("accepted mixed obligation corruption "+field)
+    return dict(changes=1, required_holds=1, pairs=len(pairs), rejected=4)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("file", type=Path)
     parser.add_argument("--withdrawal", type=Path)
+    parser.add_argument("--mixed", type=Path)
     args = parser.parse_args()
     original = json.loads(args.file.read_bytes())
     results = verify(deepcopy(original))
@@ -112,7 +157,8 @@ def main():
             continue
         raise AssertionError("accepted changed field "+path)
     withdrawals = verify_rejection(args.withdrawal) if args.withdrawal else None
-    print(json.dumps(dict(results=results, rejected=len(corrupt), invalid_replacements=withdrawals)))
+    mixed = verify_mixed(json.loads(args.mixed.read_bytes())) if args.mixed else None
+    print(json.dumps(dict(results=results, rejected=len(corrupt), invalid_replacements=withdrawals, mixed=mixed)))
 
 
 if __name__ == "__main__":

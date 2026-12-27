@@ -232,9 +232,99 @@ function exercise(worker)
     @test length(repaired.plan.offers)==length(prefix.plan.offers)
 end
 
+function mixed_obligation(worker)
+    k=T.OnlineKnowledge()
+    m=A.Memory(solve=N.solve)
+    initial=fill(UInt8(9),6,7)
+    initial[2:3,3].=1
+    mid=copy(initial);mid[2:3,3].=3
+    after=copy(initial);after[2,3]=0
+    start=observation("s",nothing,initial,Dict("id"=>0),1)
+    change=observation("a","s",after,Dict("id"=>6,"x"=>3,"y"=>1),2)
+    pushfirst!(change.observation.frames,mid)
+    record!(k,start,change)
+    root=observation("t",nothing,initial,Dict("id"=>0),3)
+    held=observation("b","t",initial,Dict("id"=>6,"x"=>4,"y"=>1),4)
+    record!(k,root,held)
+    frame=circshift(initial,(1,1))
+    entry=observation("u",nothing,frame,Dict("id"=>0),5)
+    obs=entry.observation
+    prefix=T.prepare_response_prefix!(m,k,entry,Dict();locked=false)
+    visible=T.public_action_candidates(obs,1;role_points=prefix.points)
+    ranked=[(;action,rank=(0,),reason="uncovered",follow=nothing,experiment=nothing,chosen=nothing)
+            for action in visible.actions]
+    admission=T.admit_response_roles(prefix,m,k,entry,(;ranked,visible.click_domain),1)
+    report=T.freeze_response_domain(admission,ranked)
+    goals=[(3,2,1,0),(3,3,1,1)]
+    @test only(admission.allowed).offer.targets==goals
+    @test only(only(report.programs).membership).sources==[(purpose="participation",rows=[1])]
+    proposal=T.adjacent_selection(m,k,entry,ranked;locked=false,prefix)
+    service=T.ServiceRound()
+    choose=(item,options)->decide(service,item,options)
+    function resolve(corrupt)
+        function predict(ar,live,local_offer)
+            trial=T.preview_operational(m,k,entry,ar,live,local_offer,nothing)
+            (!corrupt || isempty(trial.claims)) && return trial
+            p=trial.adjacent.forecast
+            edits=sort!(vcat(p.edits,[(0,3,3,1,4)]))
+            forecast=merge(p,(;edits,predicted=count(e->first(e)==0,edits)))
+            failures=T.obligation_failures(worker,trial.claims,forecast,trial.blocked)
+            merge(trial,(;failures,adjacent=merge(trial.adjacent,(;forecast))))
+        end
+        T.resolve_response_round(choose,predict,first(ranked),proposal,admission.allowed,()->error("illegal base retry"))
+    end
+    complete=resolve(false)
+    @test isempty(complete.attempts) && only(complete.claims).targets==goals
+    @test complete.preview.generation.operational.extra==goals[1:1]
+    @test all(e->e[4]!=e[5],complete.preview.forecast.edits)
+    @test isempty(T.obligation_failures(worker,complete.claims,complete.preview.forecast,Set()))
+    @test only(only(T.obligation_failures(worker,complete.claims,
+        complete.preview.forecast,Set([(3,3)]))).missing).reason===:protected
+    revoked=resolve(true)
+    @test isempty(revoked.claims) && revoked.ar.choice.source===:base
+    miss=only(only(only(revoked.attempts).failures).missing)
+    @test miss.reason===:overwritten && miss.target==last(goals) && miss.observed==(3,3,1,4)
+    adjacent=T.freeze_response_commitment(m,k,prefix,complete,complete.preview)
+    actual=complete.ar
+    command=actual.choice.action
+    contracts=T.freeze_question_contracts(actual,(;action=command),"u",(),nothing)
+    ar=merge(actual,(;contracts))
+    check(x)=T.check_operational_permissions(k.dependencies,obs,"u",command,
+        Dict("adjacent_effect"=>x),ar;context=(;knowledge=k,entry))
+    @test isnothing(check(adjacent))
+    bad=merge(adjacent.forecast,(edits=vcat(adjacent.forecast.edits,[(0,3,3,1,4)]),))
+    @test_throws ErrorException check(merge(adjacent,(forecast=bad,)))
+    final=circshift(after,(1,1))
+    result=observation("v","u",final,command,6)
+    function grade(image)
+        real=observation("v","u",image,command,6)
+        T.adjacent_settlement(adjacent,entry,real,T.observed_effects(entry,real).pattern,
+            T.receipt_query_boundary(obs,real.observation))
+    end
+    verdict=grade(final)
+    @test only(verdict.operational).hit
+    violated=copy(final);violated[4,4]=4
+    @test !only(grade(violated).operational).hit
+    @test !only(grade(frame).operational).hit
+    settled=T.settle_service!(service,ar,result.event;observations=(;verdict.operational))
+    @test only(settled.questions).reason===:operational_supported
+    if !isempty(ARGS)
+        history=[(;before=s.event["event_id"],event=r.event["event_id"],command=T.action_key(r.observation.action),
+            prior=collect.(eachrow(last(s.observation.frames))),after=collect.(eachrow(last(r.observation.frames))),
+            frames=[collect.(eachrow(f)) for f in r.observation.frames]) for (s,r) in ((start,change),(root,held))]
+        candidates=[(;el.action) for el in ranked]
+        arb=(;actual.choice,actual.candidates,actual.served,actual.source_replay)
+        T.atomic_json(first(ARGS)*".mixed",(;report,candidates,history,frame=collect.(eachrow(frame)),
+            confirmed=collect.(eachrow(final)),arb,adjacent,contracts,verdict,settled))
+    end
+end
+
 N.with_backend(N.contract()) do
     @testset "完整组合、后置撤回、独立同令、签发及回执恢复" begin
         exercise(N.CHANNEL[].kernel)
+    end
+    @testset "局部变化和必要保持共享同一成员承诺" begin
+        mixed_obligation(N.CHANNEL[].kernel)
     end
 end
 end

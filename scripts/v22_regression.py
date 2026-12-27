@@ -191,7 +191,8 @@ class Checks:
             ("v22_commitment", out/"commitment.json", out/"unsent"),
         ]
         self.parallel([(self.jl, *args) for args in suites] + [(self.protocol,)])
-        self.bench("v22_commitment_audit", out/"commitment.json", "--withdrawal", out/"unsent")
+        self.bench("v22_commitment_audit", out/"commitment.json", "--withdrawal", out/"unsent",
+                   "--mixed", out/"commitment.json.mixed")
         self.bench("v22_round_audit", out)
         for sample in ("admission", "transfer", "reader_runtime"):
             if json.loads((out/(sample+".json")).read_bytes()) != json.loads(

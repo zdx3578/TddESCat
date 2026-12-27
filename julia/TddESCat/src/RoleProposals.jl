@@ -146,7 +146,7 @@ function role_offer!(plan,pending,cache,index,role,origin,basis,command,word,pre
         return
     end
     predicted=role_result(role,origin,command,word,previous)
-    if isnothing(predicted) || !isempty(predicted.held) || isempty(predicted.targets)
+    if isnothing(predicted) || isempty(predicted.targets)
         count_offer!(plan,:unresolved)
         return
     end
@@ -164,14 +164,15 @@ function role_offer!(plan,pending,cache,index,role,origin,basis,command,word,pre
     bindings=unique(role.examples[i].origin for i in positive)
     # Even many hits in one stream are only local evidence. The distinction
     # is used to order experiments, never to grant lasting causal credit.
+    targets=role_goals(role,origin,predicted)
     inverses=0
     if previous>0
         last_record=last(index.records)
-        inverses=count(predicted.targets) do (sx,sy,old,value)
-            get(last_record.net,(sx,sy),1)==2+256value+old
+        inverses=count(targets) do (sx,sy,old,value)
+            last_record.prior[sy+1,sx+1]==value && get(last_record.net,(sx,sy),1)==(old==value ? 1 : 2+256value+old)
         end
     end
-    push!(pending,(;role,origin,basis,command,word,predicted.group,predicted.targets,positive,negative,
+    push!(pending,(;role,origin,basis,command,word,predicted.group,targets,positive,negative,
         tries=get(attempts,command,0),contexts=length(contexts),bindings=length(bindings),inverses))
 end
 
@@ -255,7 +256,7 @@ function propose_roles(worker,index,frame,menu,attempts;previous=0,bind=rebind_r
         count_offer!(plan,:bound_examples,length(examples))
         prior=last.(job.pattern)
         if !any(x->x.command[1] in menu && x.answer==prior,examples) ||
-                !any(x->x.command[1] in menu && all(x.answer .!= prior),examples)
+                !any(x->x.command[1] in menu && x.answer!=prior,examples)
             count_offer!(plan,:no_contrast)
             continue
         end

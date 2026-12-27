@@ -233,6 +233,14 @@ function role_result(role,origin,command,word,previous;generated=relative_read(r
     (;targets,held,answer,group=c,support)
 end
 
+# A goal is a total postcondition over the bound members. Identity has
+# meaning here but never becomes a write to the image.
+function role_goals(role,origin,result)
+    isempty(result.held) && return result.targets
+    Edit[(origin[1]+x,origin[2]+y,prior,result.answer[j])
+        for (j,(x,y,prior)) in pairs(role.pattern)]
+end
+
 function apply_role(worker,role,frame,origin,command;previous=0)
     role_matches(frame,role.pattern,origin) || return nothing
     a,x,y=command
@@ -324,7 +332,7 @@ function role_preimages(worker,role,previous,menu)
         6 in menu || return result
         seen=Set{Address}()
         for (i,e) in pairs(role.examples)
-            all(e.answer .!= prior) || continue
+            e.answer!=prior || continue
             point=role_query(e)[3:4]
             point in seen && continue
             push!(seen,point)
@@ -344,7 +352,7 @@ function role_preimages(worker,role,previous,menu)
     ordinary=Set{Command}()
     for (i,row) in pairs(role.examples)
         a=row.command[1]
-        a in menu && all(row.answer .!= prior) || continue
+        a in menu && row.answer!=prior || continue
         if a==6
             push!(words,role.offsets[i])
         else

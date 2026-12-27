@@ -15,8 +15,8 @@ function operational_claim(response,contract,frame,menu,previous)
         row.supplier==service_question_key(:operational,(row.question,offer.command)) ||
         error("Changed response program")
     current=A.role_result(role,offer.origin,offer.command,offer.word,previous)
-    !isnothing(current) && isempty(current.held) && current.group==offer.group &&
-        current.targets==offer.targets && semantic_hash(current.targets)==row.target ||
+    !isnothing(current) && !isempty(current.targets) && current.group==offer.group &&
+        A.role_goals(role,offer.origin,current)==offer.targets && semantic_hash(offer.targets)==row.target ||
         error("Unlicensed response target")
     worker=A.ACTIVE_QUOTIENT[]
     isnothing(worker) && error("Missing native witness review")
@@ -27,7 +27,7 @@ function operational_claim(response,contract,frame,menu,previous)
         (opponent[1]!=6 || checkbounds(Bool,frame,opponent[3]+1,opponent[2]+1)) ||
         error("Rival not legal on this prefix")
     (;kind=:operational,row.supplier,row.question,row.target,row.slot,subject,row.experiment,
-       row.command,opponent,targets=copy(current.targets),positive,negative=copy(offer.negative))
+       row.command,opponent,targets=copy(offer.targets),positive,negative=copy(offer.negative))
 end
 
 function response_claims(memory,entry,ar,contracts,proposal)
@@ -88,13 +88,20 @@ function compose_operational(memory,frame,command,generated,claims)
         allowed=true
         for e in c.targets
             site=e[1:2]
+            if e[3]==e[4]
+                if site in occupied
+                    push!(blocked,site)
+                    allowed=false
+                end
+                continue
+            end
             if site in held || (e ∉ original && (site in removed || site in occupied ||
                     prediction.expects_empty || !isnothing(generated.trace.programs.exterior)))
                 push!(blocked,site)
                 allowed=false
             end
         end
-        allowed && union!(extra,(e for e in c.targets if e ∉ original))
+        allowed && union!(extra,(e for e in c.targets if e[3]!=e[4] && e ∉ original))
     end
     overlay=(version=1,extra=sort!(collect(extra)),blocked=sort!(unique!(blocked)))
     trace=merge(generated.trace,(operational=overlay,))
@@ -355,6 +362,8 @@ function check_operational_permissions(index,obs,before,action,record,ar;context
         error("Unconsumed operational evidence")
     end
     endpoint=Set(Base.tail(e) for e in ticket.forecast.edits if e[1]==0)
+    assigned=Set(e[1:2] for e in endpoint)
+    length(assigned)==length(endpoint) && all(e->e[3]!=e[4],endpoint) || error("Nonfunctional final response")
     blocked=response_blocked(ticket,frame,proof.claims)
     count(c->c.kind===:adjacent,proof.claims)==Int(ticket.adopted && !isempty(ticket.route.target)) ||
         error("Missing adjacent authorization")
@@ -362,7 +371,9 @@ function check_operational_permissions(index,obs,before,action,record,ar;context
     for claim in proof.claims
         claim.supplier ∉ failures && claim.command==key && !isempty(claim.targets) &&
             semantic_hash(claim.targets)==claim.target &&
-            all(e->e in endpoint && e[1:2] ∉ blocked && frame[e[2]+1,e[1]+1]==e[3],claim.targets) ||
+            any(e->e[3]!=e[4],claim.targets) && allunique(e->e[1:2],claim.targets) &&
+            all(e->e[1:2] ∉ blocked && frame[e[2]+1,e[1]+1]==e[3] &&
+                (e[3]==e[4] ? claim.kind===:operational && e[1:2] ∉ assigned : e in endpoint),claim.targets) ||
             error("Invalidated final target")
         if claim.kind===:operational
             c=pop!(paid,claim.question,nothing)

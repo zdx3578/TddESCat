@@ -60,6 +60,20 @@ class ObjectClosure(unittest.TestCase):
         full[1]["counts"]["actions"] += 1
         self.assertFalse(coverage(full)["complete_horizon"])
 
+    def test_member_holds_are_compared_separately(self):
+        ledger, report, links, events = ledger_case()
+        ledger.uses[0]["goals"][1][3] = 1
+        case, = report["cases"]
+        plan = case["plan"]
+        plan["holds"] = [plan["goals"].pop()[:3]]
+        case["effects"]["selected"].update(changes=[True], holds=[True])
+        self.assertEqual(close_game("g", ledger, report, links, events)["counts"]["rebound_hit"], 1)
+        for bad in ([], [[2, 0, 1]], [[2, 1, 2]]):
+            changed = deepcopy(report)
+            changed["cases"][0]["plan"]["holds"] = bad
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                close_game("g", ledger, changed, links, events)
+
     def test_shifted_offer_and_later_revision_are_not_a_second_dispatch(self):
         ledger, report, links, events = ledger_case()
         ledger.uses[1]["origin"] = [2, 0]

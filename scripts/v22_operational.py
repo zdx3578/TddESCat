@@ -232,8 +232,7 @@ def check_offer(offer, p, proof, frame, menu, last, attempts):
             positive.append(i)
         same = ((x-site[0], y-site[1]) == (cmd[1]-origin[0], cmd[2]-origin[1])
                 if "generated" in axes else inputs[i]["offsets"] == f["offsets"])
-        if a == cmd[0] and same and all(
-                p != q for p, q in zip(ref, (r["after"][v+site[1], u+site[0]] for u, v, _ in pattern))):
+        if a == cmd[0] and same and values[i] != ref:
             inverse = True
         if values[i] != ref:
             continue
@@ -247,7 +246,7 @@ def check_offer(offer, p, proof, frame, menu, last, attempts):
     bindings = {rows[i][1] for i in positive}
     targets = [(x+origin[0], y+origin[1], old, new)
                for (x, y, old), new in zip(pattern, values[positive[0]])]
-    require(all(old != new for x, y, old, new in targets) and digest(targets) == offer["target"], "target")
+    require(any(old != new for x, y, old, new in targets) and digest(targets) == offer["target"], "target")
     restores = bool(last) and all(last["prior"][y, x] == new and last["after"][y, x] == old
                                   for x, y, old, new in targets)
     tries = attempts.get(cmd, 0)

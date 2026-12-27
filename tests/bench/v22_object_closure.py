@@ -61,6 +61,14 @@ def direct_index(payments, steps):
     return by_source
 
 
+def same_postcondition(payment, plan):
+    changes = sorted(t for t in payment["goals"] if t[2] != t[3])
+    holds = {tuple(t[:3]) for t in payment["goals"] if t[2] == t[3]}
+    reserved = set(map(tuple, plan["holds"]))
+    return (bool(changes) and changes == plan["goals"] and holds <= reserved
+            and not {tuple(t[:2]) for t in changes}.intersection(t[:2] for t in reserved))
+
+
 def later_comparison(other, row, chain, cases, excluded, arms, events):
     """Bind the early ablation of the later command to its own physical arm."""
     opponent = row.get("comparisons", {}).get("early")
@@ -76,7 +84,7 @@ def later_comparison(other, row, chain, cases, excluded, arms, events):
     require(plan and plan["prefix"] == row["prefix"] and plan["step"] == row["step"]
             and plan["command"] == row["command"] and plan["decision_sha256"] == row["decision"]
             and plan["selected"] == row["action"] != opponent == plan["alternative"]
-            and other["supplier"] in plan["suppliers"] and sorted(other["goals"]) == plan["goals"]
+            and other["supplier"] in plan["suppliers"] and same_postcondition(other, plan)
             and "early" in plan["reasons"] and key in other["pairs"], "later contrast changed supplier or target")
     data = dict(alternative=opponent, id=key, goals=plan["goals"], holds=plan["holds"])
     if not case:
@@ -178,7 +186,7 @@ def success(use, chain, steps, by_event, deletions, cases, arms, events):
             and plan["step"] == use["step"] and plan["decision_sha256"] == row["decision"]
             and plan["selected"] == row["action"] != plan["alternative"] == row["comparisons"]["early"]
             and "early" in plan["reasons"] and plan["id"] in use["pairs"]
-            and use["supplier"] in plan["suppliers"] and sorted(use["goals"]) == plan["goals"],
+            and use["supplier"] in plan["suppliers"] and same_postcondition(use, plan),
             "unbound full-domain intervention")
     evidence = arm["evidence"]
     require(set(evidence) == {"selected", "alternative"}

@@ -45,7 +45,9 @@ def original_domain(ticket, final):
     if not claims:
         return final
     extra = set(map(tuple, overlay["extra"]))
-    wanted = {tuple(t) for c in claims for t in c["targets"]}
+    wanted = {tuple(t) for c in claims for t in c["targets"] if t[2] != t[3]}
+    fixed = {tuple(t[:2]) for c in claims for t in c["targets"] if t[2] == t[3]}
+    require(fixed.isdisjoint(e[:2] for e in final), "lost operational hold")
     held = {tuple(p[1:3]) for b in gen["programs"]["bindings"] if b["status"] == "issued"
             for p in b.get("held", ())}
     held.update(map(tuple, (ticket["forecast"].get("quotient") or {}).get("held", ())))
@@ -60,8 +62,11 @@ def original_domain(ticket, final):
 def check_claim(c, cmd, report, available, verified, frame, served, decision):
     key = c["supplier"]
     require(c["question"] in served and c["command"] == cmd and c["targets"]
-            and digest(c["targets"]) == c["target"] and all(frame[y][x] == old and old != new
-            and 0 <= x < len(frame[0]) and 0 <= y < len(frame) for x, y, old, new in c["targets"]),
+            and digest(c["targets"]) == c["target"]
+            and any(t[2] != t[3] for t in c["targets"])
+            and len({tuple(t[:2]) for t in c["targets"]}) == len(c["targets"])
+            and all(0 <= x < len(frame[0]) and 0 <= y < len(frame) and frame[y][x] == old
+                    and (old != new or c["kind"] == "operational") for x, y, old, new in c["targets"]),
             "unserved or stale target")
     if c["kind"] == "adjacent":
         require(decision["source"] == "base" and decision["question"] == c["question"]
@@ -84,8 +89,12 @@ def failure_rows(claims, endpoint, blocked):
         missing = []
         for target in c["targets"]:
             observed = writes.get(tuple(target[:2]))
-            reason = ("protected" if target[:2] in blocked else "omitted" if observed is None
-                      else "overwritten" if observed != target else None)
+            if target[:2] in blocked:
+                reason = "protected"
+            elif target[2] == target[3]:
+                reason = "overwritten" if observed is not None else None
+            else:
+                reason = "omitted" if observed is None else "overwritten" if observed != target else None
             if reason:
                 missing.append(dict(target=target, observed=observed, reason=reason))
         if missing:

@@ -105,8 +105,13 @@ def make_pairs(decision, prior, position, prefix):
             options["adjacent"] = ticket["route"]["baseline"]
             family = digest([c["kind"], sorted(ticket["route"].keys())])
             basis = "adjacent"
-        holds = held_targets(ticket, frame)
-        targets = sorted(c["targets"])
+        # A local identity is an explicit postcondition, never a predicted write.
+        targets = sorted(t for t in c["targets"] if t[2] != t[3])
+        frozen = {tuple(t[:3]) for t in c["targets"] if t[2] == t[3]}
+        frozen.update(map(tuple, held_targets(ticket, frame)))
+        holds = list(map(list, sorted(frozen)))
+        require(targets and not {tuple(t[:2]) for t in targets}.intersection(t[:2] for t in frozen),
+                "incompatible action goals")
         for reason, alt in options.items():
             if alt is None or command == alt:
                 continue
