@@ -349,3 +349,47 @@ end
         end
     end
 end
+
+@testset "成批修订只跳过已入列的单原子，答案、证书和历史次序分别保留" begin
+    T=TddESCat
+    function line(i,t)
+        value=mod(i+t,3)
+        fields=Dict{String,Int}("a"=>mod(i,2),"b"=>mod(i+div(t,2),4),"value"=>value,
+            "role-members"=>value,"new-$t"=>mod(i,3))
+        mod(i+t,5)==0 && delete!(fields,"a")
+        slots=Dict(k=>0 for k in T.COMPONENT_COUNT_FEATURES)
+        slots[first(T.COMPONENT_COUNT_FEATURES)]=value
+        (;features=fields,slots)
+    end
+    for enabled in (true,false), calibrated in (false,true)
+        Base.ScopedValues.with(T.NUMERIC_GUARD_COVER=>enabled,T.NUMERIC_RELEVANCE=>enabled,
+            T.NUMERIC_ROLE_DEMAND=>true) do
+            source=T.ScalarFrontier()
+            for code in 0:5
+                T.remember_term!(source,T.ScalarProgram(code);immediate=true)
+            end
+            left=T.refit_numeric_frontier(source)
+            right=T.refit_numeric_frontier(source)
+            run=T.RefitSingletons(right)
+            for t in 0:3, i in 1:7
+                event="e$i"
+                state=line(i,t)
+                x=state.features["value"]
+                y=t==2 && i==1 ? nothing : isodd(i) ? x : x+1
+                options=(;guard_input=(instance="shared",meters=()),capacity=calibrated ? 9 : nothing)
+                T.observe_numeric!(left,event,x,y,state;options...)
+                T.observe_numeric!(right,event,x,y,state;options...,refit=run)
+                T.advance_numeric!(left,2)
+                T.advance_numeric!(right,2)
+                @test left.work==right.work && left.claims==right.claims
+                @test left.rows==right.rows && left.order==right.order && left.literals==right.literals
+                @test left.terms==right.terms && left.grammar_revision==right.grammar_revision
+                @test all(left.claims[k].answers!==right.claims[k].answers for k in keys(left.claims))
+            end
+            @test run.requested>run.scheduled>0
+            @test isempty(source.order)
+            @test_throws ErrorException T.seed_singletons!(left,first(left.terms),
+                left.claims[(first(left.terms),())],nothing,T.RefitSeedBatch(run))
+        end
+    end
+end

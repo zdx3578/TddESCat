@@ -371,6 +371,104 @@ function seed_singletons!(f,term,claim,source,seeds)
     return
 end
 
+# A refit owns one detached frontier. During this call the vocabulary
+# only appends, and every observed row is written to every live claim.
+# A bit records *only* an already issued, complete ordinary singleton.
+# It is not an answer, a vote or a cover. The next observation recomputes
+# both sides of each contrast, including changes to previously known rows.
+mutable struct RefitSingletons
+    owner::ScalarFrontier
+    issued::Dict{ScalarProgram,BitSet}
+    requested::Int
+    scheduled::Int
+end
+RefitSingletons(f::ScalarFrontier)=RefitSingletons(f,Dict(),0,0)
+
+struct RefitAtomRow
+    witnesses::Vector{Int}
+    excludes::BitSet
+end
+
+struct RefitSeedPlan
+    producer::ScalarProgram
+    order::Vector{Int}
+    mask::BitSet
+end
+
+# Row projections are never carried across observations. A new term can
+# share this slice's ordered plan, even if no other term needs a new claim.
+mutable struct RefitSeedBatch
+    run::RefitSingletons
+    rows::Dict{String,RefitAtomRow}
+    plans::Dict{Vector{Symbol},RefitSeedPlan}
+    same_cardinality::Union{Nothing,Bool}
+end
+RefitSeedBatch(run::RefitSingletons)=RefitSeedBatch(run,Dict(),Dict(),nothing)
+
+function refit_atom_row(f,event,batch)
+    get!(batch.rows,event) do
+        features=f.rows[event].state.features
+        witnesses=Int[]
+        excludes=BitSet()
+        for (i,(k,v)) in pairs(f.literals)
+            value=get(features,k,nothing)
+            isnothing(value) && continue
+            if value!=v
+                push!(excludes,i)
+            elseif !member_alias(f,k,v,batch)
+                push!(witnesses,i)
+            end
+        end
+        sort!(witnesses;by=i->first(f.literals[i]))
+        RefitAtomRow(witnesses,excludes)
+    end
+end
+
+function refit_plan(f,term,answers,batch)
+    allowed=nothing
+    for e in f.order
+        answers[e]==:counterexample || continue
+        other=refit_atom_row(f,e,batch).excludes
+        allowed=isnothing(allowed) ? copy(other) : intersect!(allowed,other)
+        isempty(allowed) && return RefitSeedPlan(term,Int[],BitSet())
+    end
+    order=Int[]
+    mask=BitSet()
+    for e in f.order
+        answers[e]==:positive || continue
+        for i in refit_atom_row(f,e,batch).witnesses
+            !isnothing(allowed) && i ∉ allowed && continue
+            in!(i,mask) || push!(order,i)
+        end
+        !isnothing(allowed) && length(mask)==length(allowed) && break
+    end
+    RefitSeedPlan(term,order,mask)
+end
+
+function seed_singletons!(f,term,claim,source,batch::RefitSeedBatch)
+    run=batch.run
+    f===run.owner && isnothing(source) || error("Unowned numeric refit")
+    answers=claim.answers
+    if length(answers)!=length(f.order) || !all(e->haskey(answers,e),f.order)
+        return seed_singletons!(f,term,claim,source,nothing)
+    end
+    key=Symbol[answers[e] for e in f.order]
+    plan=get!(() -> refit_plan(f,term,answers,batch),batch.plans,key)
+    isempty(plan.order) && return
+    issued=get!(BitSet,run.issued,term)
+    run.requested+=length(plan.order)
+    issubset(plan.mask,issued) && return
+    for i in plan.order
+        i in issued && continue
+        guard=(f.literals[i],)
+        initial_answers=term==plan.producer ? nothing : f.claims[(plan.producer,guard)].answers
+        schedule_numeric!(f,term,guard;immediate=true,initial_answers)
+        push!(issued,i)
+        run.scheduled+=1
+    end
+    return
+end
+
 # An unconditional counterexample may define a narrower scope of the same
 # expression. Each positive row can seed its own sufficient condition.
 function seed_numeric_guards!(f,term;source=nothing,batch=nothing,seeds=nothing)
@@ -381,7 +479,8 @@ function seed_numeric_guards!(f,term;source=nothing,batch=nothing,seeds=nothing)
 end
 
 """Append one real, domain-aligned measurement. Missing readings remain explicit."""
-function observe_numeric!(f,event,x,y,state;capacity=nothing,reads=String[event],phase=:final,guard_input=nothing)
+function observe_numeric!(f,event,x,y,state;capacity=nothing,reads=String[event],phase=:final,
+                          guard_input=nothing,refit=nothing)
     row = (;before=x,after=y,state,capacity,phase,reads=unique!(collect(String,reads)))
     isnothing(guard_input) || (row=merge(row,(;guard_input)))
     old = get(f.rows,event,nothing)
@@ -453,7 +552,7 @@ function observe_numeric!(f,event,x,y,state;capacity=nothing,reads=String[event]
         end
     end
     batch=NUMERIC_GUARD_COVER[] ? numeric_partition_batch() : nothing
-    seeds=length(f.terms)>1 ? NumericSeedBatch() : nothing
+    seeds=length(f.terms)<=1 ? nothing : isnothing(refit) ? NumericSeedBatch() : RefitSeedBatch(refit)
     for term in f.terms
         seed_numeric_guards!(f,term;batch,seeds)
     end
