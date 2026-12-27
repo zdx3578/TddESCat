@@ -249,8 +249,11 @@ GuardSearch(atoms,support,excluded,unresolved,complete,feasible,visited) =
 struct CompetingGuards <: MotionPredicate
     alternatives::Vector{Vector{MotionPredicate}}
 end
+# A heterogeneous abstract predicate vector has many possible return types.
+# Serialize its actual inhabitants without asking inference for every alternative.
+predicate_records(terms) = Any[predicate_record(p) for p in terms]
 predicate_record(p::CompetingGuards) = Dict("kind"=>"competing_guards",
-    "alternatives"=>[predicate_record.(terms) for terms in p.alternatives])
+    "alternatives"=>[predicate_records(terms) for terms in p.alternatives])
 guard_leaves(p::MotionPredicate) = (p,)
 guard_leaves(p::CompetingGuards) = (a for terms in p.alternatives for term in terms for a in guard_leaves(term))
 guard_alternatives(terms) = length(terms)==1 && only(terms) isa CompetingGuards ?

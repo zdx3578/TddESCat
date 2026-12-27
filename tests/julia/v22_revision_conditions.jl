@@ -55,6 +55,52 @@ end
     end
 end
 
+@testset "只共享完全相同的数值表达式集合" begin
+    function observed(order,excluded,origin="event")
+        frontier=T.ScalarFrontier()
+        push!(frontier.order,origin)
+        for k in order
+            program=T.ScalarProgram(big(mod(k,7)^4),isodd(k) ? ("offset",) : ())
+            guard=(("feature",k),)
+            status=k in excluded ? :counterexample : :positive
+            frontier.claims[program,guard]=(;answers=Dict(origin=>status))
+        end
+        frontier
+    end
+    work=T.RevisionReadings()
+    syntax=T.RevisionSyntax()
+    first=observed(1:25,Int[])
+    other=observed(25:-1:1,[6,7])
+    rebound=observed([26;collect(25:-1:1)],[26],"new")
+    a=T.revision_reading!(work,first)
+    b=T.revision_reading!(work,other)
+    c=T.revision_reading!(work,rebound)
+    @test a==T.numeric_meaning(first)==T.numeric_meaning(rebound)
+    @test b==T.numeric_meaning(other) && b!=a
+    @test a===c
+    @test work.columns==3 && length(work.groups)==2
+    @test work.claims==73 && length(work.expressions)==25
+    @test isempty(syntax.terms)
+    # The first changed reading determines the public numbering.
+    meaning=(numeric=[b,c,a],effect="one",feasible=true,conditions=[])
+    result=T.revision_evidence!(syntax,meaning,nothing,work)
+    @test length(work.projections)==2
+    @test syntax.terms[1:length(b)]==b
+    @test result.digest==T.semantic_hash(T.JSON.parse(T.JSON.json(meaning)))
+    @test result.meaning.numeric[2].slots!==result.meaning.numeric[3].slots
+    @test result.meaning.numeric[2].slots==result.meaning.numeric[3].slots
+    @test collect.(result.meaning.numeric)==[b,c,a]
+    empty!(first.claims)
+    @test isempty(T.revision_reading!(work,first))
+    @test T.revision_reading!(work,rebound)===c
+    @test T.revision_reading!(T.RevisionReadings(),rebound)!==c
+    guard=T.CompetingGuards([T.MotionPredicate[T.RecentAction(1)],
+        T.MotionPredicate[T.RecentAction(2),T.RecentAction(3)]])
+    reference=Dict("kind"=>"competing_guards","alternatives"=>[T.predicate_record.(v) for v in guard.alternatives])
+    @test T.JSON.json(T.predicate_record(guard))==T.JSON.json(reference)
+    @test T.predicate_meaning(guard).alternatives==[T.predicate_meaning.(v) for v in guard.alternatives]
+end
+
 @testset "修改目录或待用预测必须逐项重新核验" begin
     @test !T.same_prediction_input(Any[true],Any[1])
     @test !T.same_prediction_input(Dict{String,Any}("a"=>1),Dict{String,Any}("b"=>1))

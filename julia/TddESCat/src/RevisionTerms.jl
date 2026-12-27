@@ -30,9 +30,51 @@ function canonical_write(io,column::RevisionColumn)
     print(io,']')
 end
 
-function revision_columns!(syntax,meaning)
+# Local to one call of mechanism_revisions!. Compare the complete set of
+# qualified (program, guard) pairs *after* checking every frontier separately.
+# Numbering for this grouping is private. Public slots still follow the first
+# actual appearance in a changed meaning, even if earlier pairs were unchanged.
+mutable struct RevisionReadings
+    indices::Dict{Tuple,Int}
+    expressions::Vector{ScalarEffectExpression}
+    groups::Dict{Vector{Int},Vector{ScalarEffectExpression}}
+    projections::IdDict{Vector{ScalarEffectExpression},Vector{Int}}
+    columns::Int
+    claims::Int
+end
+RevisionReadings()=RevisionReadings(Dict(),ScalarEffectExpression[],Dict(),IdDict(),0,0)
+
+function revision_reading!(work,frontier)
+    ids=Int[]
+    for (key,_) in numeric_claims(frontier)
+        slot=get(work.indices,key,0)
+        if slot==0
+            term,guard=key
+            expr=(code=string(term.code),ports=term.ports,guard)
+            expr isa ScalarEffectExpression || return numeric_meaning(frontier)
+            push!(work.expressions,expr)
+            slot=length(work.expressions)
+            work.indices[key]=slot
+        end
+        push!(ids,slot)
+    end
+    work.columns+=1
+    work.claims+=length(ids)
+    sort!(ids)
+    return get!(work.groups,ids) do
+        sort!(work.expressions[ids];by=x->(length(x.code),x.code,x.ports,x.guard))
+    end
+end
+
+revision_readings!(work,model)=[revision_reading!(work,m.numeric) for m in model.rule.effects if !isnothing(m.numeric)]
+
+function revision_columns!(syntax,meaning,work=nothing)
     numeric=RevisionColumn[]
     for group in meaning.numeric
+        if !isnothing(work) && haskey(work.projections,group)
+            push!(numeric,RevisionColumn(syntax,copy(work.projections[group])))
+            continue
+        end
         slots=Vector{Int}(undef,length(group))
         for (i,term) in enumerate(group)
             term isa ScalarEffectExpression || return meaning
@@ -42,6 +84,7 @@ function revision_columns!(syntax,meaning)
                 length(syntax.terms)
             end
         end
+        isnothing(work) || (work.projections[group]=slots)
         push!(numeric,RevisionColumn(syntax,slots))
     end
     return merge(meaning,(;numeric))
@@ -55,8 +98,8 @@ struct RevisionConditionBytes
 end
 canonical_write(io,conditions::RevisionConditionBytes)=write(io,conditions.canonical)
 
-function revision_evidence!(syntax,meaning,conditions=nothing)
-    projected=revision_columns!(syntax,meaning)
+function revision_evidence!(syntax,meaning,conditions=nothing,work=nothing)
+    projected=revision_columns!(syntax,meaning,work)
     # Keep the same JSON lowering as mechanism_digest, including symbols.
     if isnothing(conditions)
         normalized=JSON.parse(JSON.json(merge(meaning,(numeric=nothing,))))

@@ -486,7 +486,7 @@ active_id(model::ActiveMechanism)=mechanism_version(model,nothing)
 # A revision needs the ordered numeric alternatives both for its identity and
 # for its semantic evidence. Ordinary version checks still stream one effect.
 function mechanism_version(model::ActiveMechanism,numeric)
-    fields = Any[model.rule.id,predicate_record.(model.condition.atoms),model.condition.feasible,model.condition.complete]
+    fields = Any[model.rule.id,predicate_records(model.condition.atoms),model.condition.feasible,model.condition.complete]
     isempty(model.condition.origins) || push!(fields,contrast_revisions(model.condition))
     isempty(model.meter_scopes) || push!(fields,sort!(collect(model.meter_scopes);by=repr))
     index=0
@@ -504,12 +504,13 @@ end
 
 predicate_meaning(p::EffectPortPredicate) = (;kind="effect_port",p.port,predicate=predicate_meaning(p.predicate))
 predicate_meaning(p::CompetingGuards) = (;kind="competing_guards",
-    alternatives=[predicate_meaning.(branch) for branch in p.alternatives])
+    alternatives=[predicate_meanings(branch) for branch in p.alternatives])
 predicate_meaning(p::MotionPredicate) = predicate_record(p)
+predicate_meanings(atoms) = Any[predicate_meaning(p) for p in atoms]
 
 function mechanism_meaning(model,numeric=mechanism_numeric(model))
     return (;effect=mechanism_key(model.rule),numeric,
-        conditions=predicate_meaning.(model.condition.atoms),
+        conditions=predicate_meanings(model.condition.atoms),
         feasible=model.condition.feasible,measurement_scopes=sort!(collect(model.meter_scopes);by=repr))
 end
 mechanism_digest(model) = semantic_hash(JSON.parse(JSON.json(mechanism_meaning(model))))

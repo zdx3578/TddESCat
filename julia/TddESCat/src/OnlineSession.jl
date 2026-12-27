@@ -470,17 +470,18 @@ function mechanism_revisions!(syntax,pairs_to_check,checks,event_id,new_scene)
     revisions=Any[]
     readers=Dict{String,Vector{Vector{Any}}}()
     conditions=Dict{String,RevisionConditionBytes}()
+    readings=RevisionReadings()
     for (prior,model) in pairs_to_check
         (isnothing(prior) || prior===model) && continue
-        prior_numeric=mechanism_numeric(prior)
-        next_numeric=mechanism_numeric(model)
+        prior_numeric=revision_readings!(readings,prior)
+        next_numeric=revision_readings!(readings,model)
         parent=mechanism_version(prior,prior_numeric)
         replacement=mechanism_version(model,next_numeric)
         parent==replacement && continue
         rejected=Any[]
         push!(get!(Vector{Vector{Any}},readers,parent),rejected)
-        prior_evidence=revision_evidence!(syntax,mechanism_meaning(prior,prior_numeric),conditions)
-        next_evidence=revision_evidence!(syntax,mechanism_meaning(model,next_numeric),conditions)
+        prior_evidence=revision_evidence!(syntax,mechanism_meaning(prior,prior_numeric),conditions,readings)
+        next_evidence=revision_evidence!(syntax,mechanism_meaning(model,next_numeric),conditions,readings)
         push!(revisions,Dict("withdrawn"=>parent,"replacement"=>replacement,
             "parent_meaning"=>prior_evidence.meaning,"replacement_meaning"=>next_evidence.meaning,
             "parent_semantics"=>prior_evidence.digest,"replacement_semantics"=>next_evidence.digest,
@@ -489,6 +490,10 @@ function mechanism_revisions!(syntax,pairs_to_check,checks,event_id,new_scene)
             "event_ref"=>event_id,"counterexamples"=>model.counterexamples,
             "outstanding"=>[model.condition.unresolved; model.condition.excluded; model.unknown]))
     end
+    count_work!("revision_numeric_columns",readings.columns)
+    count_work!("revision_numeric_sorts",length(readings.groups))
+    count_work!("revision_numeric_claims",readings.claims)
+    count_work!("revision_numeric_expressions",length(readings.expressions))
     isempty(readers) && return revisions
     count_work!("revision_condition_encodings",length(conditions))
     count_work!("revision_condition_reuses",2length(revisions)-length(conditions))
