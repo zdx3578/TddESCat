@@ -40,6 +40,47 @@ const T=TddESCat
     @test T.JSON.json((;epoch.nodes,epoch.types,again.root))==old
     @test T.evaluate_joint_trial(expired,t).verdict==T.proven
     @test T.evaluate_joint_trial(explicit,t)===label
+
+    # The evaluator originally predicted success for this exact rule. A direct
+    # refutation must still override it after restart, without leaking to aliases.
+    owner=(;observations=[t],rule=explicit,alternate=ongoing)
+    wire=T.parse_json(T.JSON.json(T.pack_cognition(owner)))
+    restored=T.unpack_cognition(deepcopy(wire))
+    trial=only(restored.observations)
+    @test length(trial.assessments)==1 && isempty(trial.role_trials) && isempty(trial.cache_inputs)
+    @test T.evaluate_joint_trial(restored.rule,trial).verdict==T.disproven
+    @test isempty(trial.assessments[restored.rule].ports)
+    @test T.evaluate_joint_trial(restored.alternate,trial).verdict==T.proven
+    @test length(trial.cache_inputs)==1
+    @test haskey(epoch.objects,explicit)
+    for damage in ("event","duplicate","missing","tag")
+        edited=deepcopy(wire)
+        node=only(n for n in edited["nodes"] if n[1]=="trial_labels")
+        damage=="tag" && (node[1]="struct")
+        damage=="event" && (node[4]="other")
+        damage=="duplicate" && push!(node[5],first(node[5]))
+        damage=="missing" && empty!(node[5])
+        @test_throws ErrorException T.unpack_cognition(edited)
+    end
+    T.record_trial_assessment!(t,ongoing,T.JointTrialAssessment(T.proven,NamedTuple[],nothing))
+    packet=T.pack_cognition(owner;epoch)
+    graph=T.parse_json(T.JSON.json((;schema_version=1,epoch.nodes,epoch.types,packet.root)))
+    opened=T.CognitiveEpoch()
+    copy=T.unpack_cognition(graph;epoch=opened)
+    current=only(copy.observations)
+    @test length(current.assessments)==2
+    @test T.evaluate_joint_trial(copy.alternate,current).verdict==T.proven
+    @test T.evaluate_joint_trial(copy.rule,current).verdict==T.disproven
+    @test isempty(current.cache_inputs)
+    @test T.retire_trial_memos!([current],IdDict())==(;examined=0,retired=0)
+    @test T.pack_cognition(copy;epoch=opened).incremental.changed_slots==0
+    T.record_trial_assessment!(current,copy.rule,T.JointTrialAssessment(T.proven,NamedTuple[],nothing))
+    @test T.pack_cognition(copy;epoch=opened).incremental.changed_slots>0
+    delete!(current.assessments,copy.rule)
+    delete!(current.assessments,copy.alternate)
+    @test T.pack_cognition(copy;epoch=opened).incremental.changed_slots>0
+    @test opened.nodes[opened.objects[current]][1]=="struct"
+    @test T.evaluate_joint_trial(copy.rule,current).verdict==T.proven
 end
 
 function compare!(epoch,owners)

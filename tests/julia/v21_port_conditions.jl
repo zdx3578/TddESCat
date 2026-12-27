@@ -143,6 +143,17 @@ end
     partial=trial("joint-only",false,true)
     partial.assessments[rule]=T.JointTrialAssessment(T.disproven,labels[3].roles,nothing)
     mixed=fit([trials;partial])
+    # The directly observed failure belongs only to the whole relation.
+    restored_trial=T.unpack_cognition(T.parse_json(T.JSON.json(
+        T.pack_cognition((;rule,trials=[trials;partial])))))
+    held=last(restored_trial.trials)
+    @test only(keys(held.assessments))===restored_trial.rule
+    @test all(t->isempty(t.assessments),restored_trial.trials[1:end-1])
+    @test isempty(T.evaluate_joint_trial(restored_trial.rule,held).ports)
+    refitted=T.fit_joint_condition(restored_trial.rule,restored_trial.trials,
+        (;allow_full_frame=false,context_radii=(),history_lengths=()))
+    @test T.port_versions(refitted)==T.port_versions(mixed)
+    @test all(s->s.unknown==["joint-only"] && "joint-only" ∉ s.refuted,values(refitted.port_conditions))
     @test all(s->s.unknown==["joint-only"] && "joint-only" ∉ s.refuted,values(mixed.port_conditions))
     @test all(s->all(o->"joint-only" in o.missing,s.guard.origins),values(mixed.port_conditions))
     state=T.OnlineKnowledge()

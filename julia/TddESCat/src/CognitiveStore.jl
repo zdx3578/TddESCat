@@ -613,6 +613,43 @@ Base.@nospecializeinfer function cognitive_record_fields(pack,@nospecialize(x))
     fields
 end
 
+# IdDict is normally derived state. Direct joint observations are different:
+# they survive a restart and refer to one precise rule version, never its id.
+function public_trial_node(trial::PublicTrial,type_index,pack)
+    fields=cognitive_record_fields(pack,trial)
+    pairs=Any[]
+    for (rule,answer) in trial.assessments
+        haskey(trial.cache_inputs,rule) && continue
+        isnothing(answer) && continue
+        isempty(answer.ports) && rule.action_id==trial.action["id"] ||
+            error("Unbound direct trial assessment")
+        push!(pairs,Any[pack(rule),pack(answer)])
+    end
+    isempty(pairs) && return Any["struct",type_index,fields]
+    # Preserve aliasing and the order of the actual graph slots on reopen.
+    sort!(pairs;by=p->p[1][2])
+    Any["trial_labels",type_index,fields,trial.sample.event_id,pairs]
+end
+
+function restore_public_trial(entry,types,unpack)
+    length(entry)==5 && types[entry[2]]===PublicTrial && length(entry[3])==fieldcount(PublicTrial) &&
+        entry[5] isa AbstractVector && !isempty(entry[5]) || error("Invalid trial observation record")
+    trial=PublicTrial((unpack(v) for v in entry[3])...)
+    trial.sample.event_id==entry[4] && isempty(trial.assessments) && isempty(trial.role_trials) &&
+        isempty(trial.cache_inputs) || error("Trial observation source changed")
+    previous=0
+    for pair in entry[5]
+        pair isa AbstractVector && length(pair)==2 || error("Invalid joint observation")
+        rule,answer=unpack(pair[1]),unpack(pair[2])
+        rule isa JointMechanism && answer isa JointTrialAssessment && isempty(answer.ports) &&
+            rule.action_id==trial.action["id"] && !haskey(trial.assessments,rule) &&
+            pair[1][2]>previous || error("Invalid direct trial assessment")
+        previous=pair[1][2]
+        record_trial_assessment!(trial,rule,answer)
+    end
+    trial
+end
+
 Base.@nospecializeinfer function pack_cognition(@nospecialize(value);store=nothing,epoch=nothing,stable_owners=nothing,
                                              dispatch_forecasts=nothing,
                                              full_walk=false,canonical_claim_index=nothing)
@@ -734,7 +771,9 @@ Base.@nospecializeinfer function pack_cognition(@nospecialize(value);store=nothi
             empty!(epoch.edges[slot])
             push!(enclosing,slot)
         end
-        kind = if x isa AssociationOrders
+        kind = if x isa PublicTrial
+            public_trial_node(x,typeid(PublicTrial),pack)
+        elseif x isa AssociationOrders
             Any["knowledge_orders",order_checkpoint(x)]
         elseif x isa AssociationIndex
             # Derive process-local hash buckets and synchronization state again.
@@ -802,8 +841,8 @@ Base.@nospecializeinfer function pack_cognition(@nospecialize(value);store=nothi
             end
             Any["array",typeid(element),size(x),data,x isa BitArray]
         elseif x isa AbstractDict
-            # Trial IdDicts are ephemeral memo tables. Their keys are native
-            # object identities and are repopulated by the ordinary evaluator.
+            # Trial caches are recomputed. Direct observations are recorded
+            # by their owning trial with references to the exact rules.
             columns=x isa DigestPairTable && !isnothing(epoch) && !isnothing(store) ?
                 digest_pair_columns(x,store,epoch,slot) : nothing
             claims=x isa ScalarClaimTable && !isnothing(epoch) ? packed_scalar_claims(x,pack) : nothing
@@ -946,7 +985,9 @@ function unpack_cognition(wire;store=nothing,epoch=nothing)
         enclosing[] = id
         entry = nodes[id]
         kind = entry[1]
-        result = if kind == "knowledge_orders"
+        result = if kind == "trial_labels"
+            restore_public_trial(entry,types,unpack)
+        elseif kind == "knowledge_orders"
             restore_orders(entry[2])
         elseif kind == "associations"
             depth=length(entry)>=6 ? Int(entry[6]) : 2
@@ -1010,6 +1051,7 @@ function unpack_cognition(wire;store=nothing,epoch=nothing)
             types[entry[2]]([unpack(v) for v in entry[3]])
         elseif kind == "struct"
             T = types[entry[2]]
+            T===PublicTrial && length(entry)!=3 && error("Invalid trial observation tag")
             T <: AbstractString && error("Strings require their closed value encoding")
             fields=entry[3]
             if T in (ActiveMechanism,JointTrialAssessment,MotionBinding,MotionExample,GuardSearch) && length(fields)==fieldcount(T)-1
