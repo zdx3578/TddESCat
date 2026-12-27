@@ -39,6 +39,104 @@ def withdrawal(row, paid):
     return dict(**reference(row), retries=list(groups.values()), issued=issued)
 
 
+def member_image(positions, origin):
+    return frozenset((x+origin[0], y+origin[1], v) for x, y, v in positions)
+
+
+def direct_index(payments, steps):
+    """Index actual payments, including readers after the first consumed proposal."""
+    by_source = defaultdict(list)
+    seen = set()
+    for paid in payments:
+        identity = paid["event"], paid["supplier"]
+        require(identity not in seen, "duplicate paid object")
+        seen.add(identity)
+        goals = frozenset(tuple(t[:3]) for t in paid["goals"])
+        members = paid["members"]
+        require(len(goals) == len(members) == len(paid["goals"]) and
+                goals == member_image(members, paid["origin"]), "partial later payment")
+        for ref, binding in paid["source_atoms"]:
+            require(ref in steps and steps[ref]["step"] < paid["step"], "noncausal payment dependency")
+            by_source[ref, member_image(members, binding)].append((paid, binding))
+    return by_source
+
+
+def later_comparison(other, row, chain, cases, excluded, arms, events):
+    """Bind the early ablation of the later command to its own physical arm."""
+    opponent = row.get("comparisons", {}).get("early")
+    ids = [test["id"] for test in chain.get("early", ())]
+    require(len(ids) <= 1, "multiple early alternatives for a later issue")
+    if not ids:
+        require(not other["primary"] or opponent is None or opponent == row["action"],
+                "missing early ablation of a later issue")
+        return dict(alternative=opponent, status="unchanged" if opponent == row["action"] else "not_paired")
+    key, = ids
+    case = cases.get(key)
+    plan = case["plan"] if case else excluded.get(key)
+    require(plan and plan["prefix"] == row["prefix"] and plan["step"] == row["step"]
+            and plan["command"] == row["command"] and plan["decision_sha256"] == row["decision"]
+            and plan["selected"] == row["action"] != opponent == plan["alternative"]
+            and other["supplier"] in plan["suppliers"] and sorted(other["goals"]) == plan["goals"]
+            and "early" in plan["reasons"] and key in other["pairs"], "later contrast changed supplier or target")
+    data = dict(alternative=opponent, id=key, goals=plan["goals"], holds=plan["holds"])
+    if not case:
+        require(plan["excluded"] and chain["early"][0]["verdict"] == "excluded", "unexplained exclusion")
+        return dict(data, status="excluded")
+    witness = chain["early"][0]
+    pair = arms[witness["arm"]]
+    proof = pair["evidence"]
+    selected = proof["selected"]
+    same = selected.get("receipt") == digest(events[other["event"]]["response"])
+    require(witness["arm"] == pair["index"] and case["verdict"] == witness["verdict"]
+            and pair["selected_reproduced"] == witness["reproduced"] == same,
+            "later branch not bound to receipt")
+    aligned = all(r["status"] == "aligned" for r in proof.values())
+    require(set(proof) == {"selected", "alternative"} and
+            aligned == (case["verdict"] != "incomparable"), "unbound later branch")
+    if aligned:
+        for side in ("selected", "alternative"):
+            effect = case["effects"][side]
+            require(len(effect["changes"]) == len(plan["goals"]) and len(effect["holds"]) == len(plan["holds"])
+                    and effect["hit"] is (all(effect["changes"]) and all(effect["holds"])),
+                    "partial later branch outcome")
+        a, b = (case["effects"][k]["hit"] for k in ("selected", "alternative"))
+        require(case["verdict"] == (("both" if b else "selected_only") if a else
+                                    ("alternative_only" if b else "neither")), "incorrect later paired result")
+    return dict(data, status=case["verdict"], reproduced=same, arm=pair["index"],
+                responses={k: v["sha256"] for k, v in proof.items()}, effects=case.get("effects"))
+
+
+def subsequent(use, index, steps, chains, cases, excluded, arms, events):
+    """Never combine a shifted proposal with a different supplier's hit."""
+    target = frozenset(tuple(t[:3]) for t in use["goals"])
+    result = dict(issued=None, moved=None, moved_primary_hit=None)
+    choices = index.get((use["event"], target), ())
+    for other, binding in choices:
+        moved = other["origin"] != binding
+        eligible = dict(issued=True, moved=moved,
+                        moved_primary_hit=moved and other["primary"] and other["hit"] is True)
+        for name, allowed in eligible.items():
+            if not allowed:
+                continue
+            row = steps[other["event"]]
+            current = result[name]
+            if current is not None and (row["step"], other["supplier"]) >= (current["step"], current["supplier"]):
+                continue
+            require(use["step"] < row["step"] and row["step"] >= use["next_consumption"]["step"],
+                    "issue precedes consumption")
+            result[name] = dict(**reference(row), source=[use["event"], binding], supplier=other["supplier"],
+                                origin=other["origin"], moved=moved, program=other["program"], primary=other["primary"],
+                                goals=other["goals"], hit=other["hit"])
+    later = result["moved_primary_hit"]
+    if later:
+        other = next(paid for paid, binding in choices if paid["event"] == later["event"] and
+                     paid["supplier"] == later["supplier"] and binding == later["source"][1])
+        event = other["event"]
+        later["comparison"] = later_comparison(other, steps[event], chains[event, other["supplier"]],
+                                                cases, excluded, arms, events)
+    return result
+
+
 def next_uses(use, by_event, steps):
     """Follow the exact source preimage. A different offer may have shifted without winning."""
     nxt = use["next_consumption"]
@@ -125,6 +223,9 @@ def close_game(game, ledger, report, linked, timeline):
         row = rows[u["event"]]
         require(u["step"] == row["step"] and u["action"] == row["action"], "foreign paid claim")
         uses[u["event"]].append(u)
+    direct = direct_index(ledger.uses, rows)
+    excluded = {p["id"]: p for p in report.get("excluded", ())}
+    chains = {(c["event"], c["supplier"]): c for c in linked["chains"]}
     rejected, completed = [], []
     for row in ledger.rows:
         rejected_row = withdrawal(row, {u["supplier"] for u in uses[row["event"]]})
@@ -134,11 +235,21 @@ def close_game(game, ledger, report, linked, timeline):
         require(all(u[k] == chain[k] for k in ("step", "event", "supplier", "action", "law", "origin")),
                 "reordered supplier link")
         if chain["connected"]:
-            completed.append(success(u, chain, rows, uses, ledger.deletions, cases, report["arms"], events))
+            verified = success(u, chain, rows, uses, ledger.deletions, cases, report["arms"], events)
+            verified["subsequent"] = subsequent(u, direct, rows, chains, cases, excluded, report["arms"], events)
+            completed.append(verified)
     reissued = sum(bool(c["next"]["issued"]) for c in completed)
     require((len(completed), reissued) == (linked["verified"], linked["reissued"]),
             "inconsistent object chain totals")
+    hits = [c["subsequent"]["moved_primary_hit"] for c in completed if c["subsequent"]["moved_primary_hit"]]
+    discriminated = [h for h in hits if h["comparison"].get("reproduced") and
+                     h["comparison"]["status"] == "selected_only"]
     counts = dict(actions=len(rows), connected=len(completed), reissued=reissued,
+                  later_issued=sum(c["subsequent"]["issued"] is not None for c in completed),
+                  later_moved=sum(c["subsequent"]["moved"] is not None for c in completed),
+                  later_moved_primary_hit=len(hits), later_selected_only=len(discriminated),
+                  later_unique_events=len({h["event"] for h in hits}),
+                  later_unique_pairs=len({h["comparison"]["id"] for h in discriminated}),
                   translated=sum(c["basis"] == "translated" for c in completed),
                   reissued_elsewhere=sum(any(i["moved"] for i in c["next"]["issued"]) for c in completed),
                   reissued_hit=sum(any(i["hit"] is True for i in c["next"]["issued"]) for c in completed),

@@ -993,6 +993,10 @@ def render(report):
                 f"早期改令、仅获选命中且复用证据再次入选 {counts['connected']} 次。"
                 f"其中再次签发 {counts['reissued']} 次，再次命中 {counts['reissued_hit']} 次。"
                 f"首次为重绑或后续改变绑定位置且再次作为主供应者命中 {counts['rebound_hit']} 次。",
+                f"沿原始成员来源继续追踪，后续实签 {counts['later_issued']} 条，其中换位实签 {counts['later_moved']} 条，"
+                f"同一次换位主签并整组命中 {counts['later_moved_primary_hit']} 条，首次满足时仅获选命令命中且复现 {counts['later_selected_only']} 条。",
+                f"每款内按后续实发事件去重为 {counts['later_unique_events']} 次，按仅获选命中且复现的对照去重为 "
+                f"{counts['later_unique_pairs']} 对。多条早期链可以指向同一事件。",
                 f"共 {counts['refusal_steps']} 个动作发生过拒绝，涉及 {counts['retries']} 轮重选、"
                 f"{counts['refused']} 条拒绝，其中对象来源 {counts['object_refusals']} 条。",
                 f"逐款的成员、反例、决策、双侧回执、后续签发和拒绝顺序见 `{paths['destination']}`。"]
