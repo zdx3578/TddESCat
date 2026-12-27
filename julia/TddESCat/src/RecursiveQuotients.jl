@@ -377,30 +377,76 @@ end
 quotient_identity(scope,rule,values,answer) =
     (scope,rule.reference,Tuple(axis.program for axis in rule.axes),Tuple(values),answer)
 
-function bind_quotient(rule,input)
-    values=Any[]
-    indices=collect(eachindex(rule.proof.classes))
-    for axis in rule.axes
-        value=quotient_read(input,axis.program)
-        isnothing(value) && return nothing
-        push!(values,value)
-        filter!(index->axis.values[index]==value,indices)
-        length(indices)>=2 || return nothing
+# Binding is local to one pre-action input. A program appearing in many
+# products reads the frame and projects on its source rows just once.
+# Equal observed columns do not license reuse of a different reader.
+struct QuotientBindingScan
+    input::QuotientInput
+    reads::IdDict{Vector{Any},Tuple{Tuple,Any,BitVector}}
+    rows::BitVector
+    values::Vector{Any}
+end
+QuotientBindingScan(input)=QuotientBindingScan(input,IdDict(),BitVector(),Any[])
+
+function quotient_matching_rows(scan,axis)
+    cached=get(scan.reads,axis.values,nothing)
+    !isnothing(cached) && cached[1]===axis.program && return cached
+    value=quotient_read(scan.input,axis.program)
+    rows=BitVector(undef,isnothing(value) ? 0 : length(axis.values))
+    # values is heterogeneous. Split both operands here so the common
+    # integer and offset comparisons inline instead of boxing each result.
+    for index in eachindex(rows)
+        observed=axis.values[index]
+        rows[index]=if observed isa Int && value isa Int
+            observed==value
+        elseif observed isa QuotientPoint && value isa QuotientPoint
+            observed==value
+        else
+            observed==value
+        end
     end
-    length(indices)>=2 || return nothing
-    index=first(indices)
+    scan.reads[axis.values]=(axis.program,value,rows)
+end
+
+bind_quotient(rule,input::QuotientInput)=bind_quotient(rule,QuotientBindingScan(input))
+function bind_quotient(rule,scan::QuotientBindingScan)
+    input=scan.input
+    n=length(rule.proof.classes)
+    indices=resize!(scan.rows,n)
+    values=empty!(scan.values)
+    for axis in rule.axes
+        _,value,rows=quotient_matching_rows(scan,axis)
+        isnothing(value) && return nothing
+        length(rows)==n || error("Unaligned quotient binding rows")
+        if isempty(values)
+            copyto!(indices,rows)
+        else
+            indices .&= rows
+        end
+        count(indices)>=2 || return nothing
+        push!(values,value)
+    end
+    isempty(values) && fill!(indices,true)
+    support=count(indices)
+    support>=2 || return nothing
+    index=findfirst(indices)
     index in rule.unresolved && return nothing
-    # A quotient may predict a different binding of an observed command.
-    # A never observed command cannot borrow another action's authority.
-    any(position->rule.kinds[position]==input.command[1],indices) || return nothing
+    # Authorization and output are per rule, even when the row set agrees.
+    position=index
+    while rule.kinds[position]!=input.command[1]
+        position=findnext(indices,position+1)
+        isnothing(position) && return nothing
+    end
     group=rule.proof.classes[index]
     answer=rule.answers[rule.proof.table[group]]
     identity=quotient_identity(quotient_scope(input),rule,values,answer)
-    (;identity,answer,support=length(indices),representative=index)
+    (;identity,answer,support,representative=index)
 end
 
-function instantiate_quotient(rule,input)
-    binding=bind_quotient(rule,input)
+instantiate_quotient(rule,input::QuotientInput)=instantiate_quotient(rule,QuotientBindingScan(input))
+function instantiate_quotient(rule,scan::QuotientBindingScan)
+    input=scan.input
+    binding=bind_quotient(rule,scan)
     isnothing(binding) && return nothing
     answer=binding.answer
     col,row=quotient_origin(input,rule.reference)
@@ -438,10 +484,11 @@ function quotient_forecast(memory,frame,command)
         candidates=NamedTuple[]
         reads=String[previous.before,previous.event]
         rules=get(learning.rules,quotient_scope(input),nothing)
-        if !isnothing(rules)
+        if !isnothing(rules) && !isempty(rules)
+            scan=QuotientBindingScan(input)
             read_quotient_sources!(reads,rules)
             for rule in rules
-                candidate=instantiate_quotient(rule,input)
+                candidate=instantiate_quotient(rule,scan)
                 isnothing(candidate) || push!(candidates,candidate)
             end
         end
