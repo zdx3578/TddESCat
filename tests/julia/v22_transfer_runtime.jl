@@ -115,6 +115,11 @@ function exercise()
         @test isempty(issue(k,b,[2,4];locked=true).transport.trials)
         alternative=issue(k,b,[2,4];id=2)
         @test !alternative.transport.probe.issued && isempty(alternative.transport.extra)
+        for issued in (test,alternative)
+            quotient=issued.forecast.quotient
+            @test !quotient.enabled && iszero(quotient.candidate_count)
+            @test isempty(quotient.applied) && isempty(quotient.extra)
+        end
         @test isempty(issue(k,b,[7]).transport.trials)
         if !isempty(ARGS)
             dest=only(ARGS)
