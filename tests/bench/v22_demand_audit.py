@@ -143,6 +143,56 @@ def staged(directory, mode):
     return base
 
 
+def check_revisions(ask, mode):
+    """Recompute every prefix by unordered pairs, never by the native counters."""
+    # (kept source prefix, old column positions, complete grouped table).
+    # The final two rows test relabelling, disappearance and restoration
+    # of a middle receipt. Reusing an identity projection is explicit.
+    trial = [
+        (0, [0, 0], [1, 1, 1], [1, 2, 1], [[1, 2, 1], [1, 2, 3]], [1, 2, 1]),
+        (3, [1, 2, 0], [1, 1, 1, 2], [1, 2, 1, 1],
+         [[1, 2, 1, 2], [1, 2, 3, 1], [1, 2, 1, 3]], [1, 2, 3]),
+        (4, [1, 2, 3], [1, 1, 1, 2], [1, 2, 1, 1],
+         [[1, 2, 1, 2], [1, 2, 3, 1], [1, 2, 1, 3]], [1, 2, 3]),
+        (3, [3, 1], [1, 1, 1, 2], [1, 2, 1, 3], [[1, 2, 1, 3], [1, 2, 1, 2]], [2, 1, 2]),
+        (1, [1, 0], [1, 1, 2], [1, 1, 2], [[1, 1, 2], [1, 2, 3]], [1, 1, 2]),
+        (1, [1, 2], [1, 1, 1, 2], [1, 2, 1, 3], [[1, 2, 1, 3], [1, 2, 1, 2]], [2, 1, 2]),
+    ]
+    old_n = 0
+    previous = None
+    totals = Counter()
+    for rev, (keep, links, group, target, cols, aliases) in enumerate(trial, 1):
+        n, width, count = len(group), len(cols), len(aliases)
+        body = [[count], group, target, [width], sum(cols, []), aliases]
+        answer, _ = expected(n, body)
+        flags = int(links == list(range(1, width + 1))) + 2 * int(aliases == previous and keep > 0)
+        packet = [[0], [-count], [1, rev, keep, width, flags]]
+        if not flags & 1:
+            packet.append(links)
+        suffix = group[keep:] + target[keep:]
+        for col, link in zip(cols, links, strict=True):
+            suffix.extend(col[keep:] if link else col)
+        if not flags & 2:
+            suffix.extend(aliases)
+        result = ask(44, n, "gain_select", [*packet, suffix])
+        # Only the pair graph is a dependency of a difference. Removing
+        # its independent demand scheduler must not withdraw that graph.
+        if mode == "ancestor":
+            require(result == [0], "used a child of an absent pair graph")
+            full = ask(44, n, "gain_select", [[0], *body])
+            require(full[:3]+full[12:] == answer, "failed parent restoration")
+            totals["parent"] += 1
+            break
+        reused = sum(bool(index) for index in links)
+        added = n*(1+width) - keep*(1+reused)
+        removed = (old_n-keep)*(1+reused) if keep else 0
+        require(result == [rev, keep, width, reused, added, removed, *answer[2:]],
+                "wrong gain, lost tie or stale revision")
+        totals.update(queries=1, added=added, removed=removed, folded=keep*(1+reused))
+        previous, old_n = aliases, n
+    return dict(totals)
+
+
 def run(args):
     require(subprocess.check_output(["git", "-C", args.parent, "rev-parse", "HEAD"], text=True).strip() == PARENT
             and not subprocess.check_output(["git", "-C", args.parent, "status", "--porcelain"]),
@@ -153,6 +203,7 @@ def run(args):
     with TemporaryDirectory() as directory, ExitStack() as stack:
         roots = (args.parent, staged(directory, args.mode))
         engines = [stack.enter_context(kernel(args.settings, root=root))[0] for root in roots]
+        output["revisions"] = check_revisions(engines[1], args.mode)
         for phase, batch in zip(STAGES, groups, strict=True):
             report = measured(engines, batch, args.mode)
             output["phases"][phase] = report

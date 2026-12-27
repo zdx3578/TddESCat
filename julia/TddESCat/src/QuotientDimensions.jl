@@ -184,7 +184,8 @@ end
 # Synthesize one additional necessary read from a concrete collision. Only
 # differing addresses on the two BEFORE screens may become candidates.
 # Rank by separated contradictory pairs in the current equal-input classes.
-function invent_quotient_axes!(axes,inputs,answers,learning=nothing)
+function invent_quotient_axes!(axes,inputs,answers,learning=nothing;samples=nothing,reference=:absolute)
+    round=0
     invented=0
     while true
         columns=[axis.column for axis in axes]
@@ -197,7 +198,9 @@ function invent_quotient_axes!(axes,inputs,answers,learning=nothing)
         before,other=inputs[left].frame,inputs[right].frame
         sites=[i for i in eachindex(before) if before[i]!=other[i]]
         columns=([input.frame[address] for input in inputs] for address in sites)
-        winners=separating_reads(learning,groups,columns,answers)
+        round+=1
+        scope=isnothing(samples) ? nothing : (objectid(samples),reference,:absolute,round)
+        winners=separating_reads(learning,groups,columns,answers;scope,samples)
         isempty(winners) && return invented
         # All sites in this collision differ on the witness. Once added
         # they cannot recur on a later, still-indistinguishable pair.

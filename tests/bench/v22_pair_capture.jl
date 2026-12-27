@@ -9,6 +9,28 @@ ispath(ARGS[3]) && error("capture already exists")
 const stream=open(ARGS[3],"w")
 const action_records=Ref(0)
 const uses=Dict{Int,Int}()
+# Record the host-side numerical question independently of the compressed
+# wire body. The alias list and source references are sealed before GAP.
+const trace_revision=Ref{Any}(nothing)
+length(ARGS)>3 && ispath(ARGS[4]) && error("revision series already exists")
+const series=length(ARGS)>3 ? open(ARGS[4],"w") : nothing
+const traces=Dict{Tuple,Int}()
+function E.gain_revision!(learning::E.QuotientLearning,scope,samples,groups,answers,columns,origins)
+    trace_revision[]=(;groups,answers,columns,origins)
+    try
+        if !isnothing(series)
+            id=get!(traces,scope,length(traces)+1)
+            println(series,id,',',join(scope[2:end],','),' ',length(groups),' ',length(origins),' ',length(columns),
+                ' ',join(groups,' '),' ',join(answers,' '),' ',join(origins,' '),
+                ' ',join(Iterators.flatten(columns),' '),' ',join((s.event for s in samples),' '))
+        end
+        invoke(E.gain_revision!,Tuple{Any,Any,Any,Any,Any,Any,Any},
+            learning,scope,samples,groups,answers,columns,origins)
+    finally
+        trace_revision[]=nothing
+    end
+end
+
 function E.action_exchange(w::E.ActionKernel,request::IOBuffer,tag::String)
     raw=tag=="gain_select" ? String(copy(request.data[1:position(request)])) : nothing
     answer=E.action_exchange(w,request,tag,Int)
@@ -16,7 +38,16 @@ function E.action_exchange(w::E.ActionKernel,request::IOBuffer,tag::String)
         fields=String.(split(strip(raw),'\n'))
         count=parse(Int,fields[2])
         reply=answer
-        if count==0
+        answer==[0] && return answer
+        if count==0 && parse(Int,fields[3])<0
+            (;groups,answers,columns,origins)=trace_revision[]
+            width=length(columns)
+            @assert answer[3]==width
+            fields=[fields[1],string(length(origins)),join(groups,' '),join(answers,' '),string(width),
+                join(Iterators.flatten(columns),' '),join(origins,' ')]
+            reply=vcat(width,2width+2,answer[7:end])
+            uses[4]=get(uses,4,0)+1
+        elseif count==0
             deleteat!(fields,2)
             uses[answer[4]]=get(uses,answer[4],0)+1
             reply=vcat(answer[1:3],answer[13:end])
@@ -32,7 +63,8 @@ end
 function program(axis)
     name,op,arg=axis.program
     op==:class && (arg=sort!(collect(arg);by=first))
-    (name,op,arg)
+    chain=Tuple(sort!(collect(extra);by=first) for extra in axis.program[4:end])
+    (name,op,arg,chain...)
 end
 ruleid(rule)=(rule.reference,program.(rule.axes))
 token(x)=bytes2hex(sha256(repr(x)))
@@ -83,5 +115,6 @@ function run(worker)
 end
 with_test_kernel(run,ARGS[2])
 close(stream)
+isnothing(series) || close(series)
 @assert action_records[]==1250
 println(stderr,"Pair work modes ",sort!(collect(uses)))

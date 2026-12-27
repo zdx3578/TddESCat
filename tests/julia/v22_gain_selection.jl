@@ -45,4 +45,68 @@ with_test_kernel(only(ARGS)) do worker
         @test_throws ArgumentError Effects.separating_reads(learning,[1],[[1]],Int[])
         println(learning.counts)
     end
+    @testset "反例增益按真实来源增删、拆分别名和重绑" begin
+        k=Effects.QuotientLearning(worker)
+        scope=(UInt(914),:screen,:absolute,1)
+        function rank(rows;zone=scope)
+            g=[r.g for r in rows];a=[r.a for r in rows]
+            columns=[[r.v[i] for r in rows] for i in eachindex(first(rows).v)]
+            reference=[sum(g[j]==g[i] && a[i]!=a[j] && col[i]!=col[j] for i in eachindex(a) for j in 1:i-1) for col in columns]
+            expected=findall(==(maximum(reference)),reference)
+            @test Effects.separating_reads(k,g,columns,a;scope=zone,samples=rows)==expected
+            @test Effects.separating_reads(nothing,g,columns,a)==expected
+        end
+        row(i,g,a,v)=(;before="b$i",event="e$i",g,a,v)
+        data=[row(1,1,2,(1,3,7)),row(2,1,4,(2,4,8)),row(3,1,2,(1,3,6))]
+        rank(data)
+        rank(data)
+        @test k.counts[:gain_revision_reused_columns]==2
+        push!(data,row(4,1,4,(2,3,9)))
+        rank(data)
+        @test k.counts[:gain_revision_reused_columns]==4 # two previous columns, one new
+        push!(data,row(5,2,2,(1,3,7)))
+        rank(data)
+        rank(data[1:end-1])
+        @test k.counts[:gain_revision_removed]==4
+        rank(data)
+        rank(data[[1,2,4,5]])
+        rank(data)
+        corrected=copy(data);corrected[3]=row(3,1,4,(1,3,6))
+        rank(corrected)
+        rank(data)
+        reordered=[merge(x,(;v=(x.v[3],x.v[1],x.v[2],x.v[2]))) for x in data]
+        rank(reordered)
+        rank([merge(x,(;v=(x.v...,i))) for (i,x) in enumerate(reordered)])
+        rank(data)
+        # Same observation, another witness. Rebuild the affected suffix.
+        rev=k.counts[:gain_revision_removed]
+        replaced=copy(data); replaced[3]=merge(replaced[3],(;before="s"))
+        rank(replaced)
+        @test k.counts[:gain_revision_removed]>rev
+        rank(data;zone=(UInt(914),:click,:absolute,1))
+        @test_throws ArgumentError Effects.separating_reads(k,[1,1,1],[[1,2,2],[1,2,3]],[2,3,4];
+            scope,samples=[data[1],data[1],data[2]])
+        # The active process can discard every index while retaining its
+        # evidence. A full overwrite must not inherit an old column.
+        empty!(worker.gain_windows)
+        rank(data)
+        rng=MersenneTwister(44147)
+        for j in 6:41
+            push!(data,row(j,rand(rng,1:4),rand(rng,2:5),Tuple(rand(rng,1:6,3))))
+            rank(data)
+            x=rand(rng,3:length(data))
+            rank(data[setdiff(eachindex(data),x:x)])
+            rank(data)
+        end
+        @test k.counts[:gain_revision_prefixes]>100
+        @test k.counts[:gain_revision_full]>k.counts[:gain_revision_added]
+        @test k.counts[:gain_revision_removed]>0
+        # A tall sparse domain bypasses resident counters, not the query.
+        prior=k.counts[:gain_revision_requests]
+        rank([row(i,1,i,(i,i%2,i%3)) for i in 1:160])
+        @test k.counts[:gain_revision_requests]==prior
+        rank(data)
+        @test k.counts[:gain_revision_requests]==prior+1
+        println(k.counts)
+    end
 end
