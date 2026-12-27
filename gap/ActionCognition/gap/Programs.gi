@@ -200,7 +200,7 @@ end;
 # A decision is local to this evidence cut. Keep every successful recipe
 # even if several share a factor. Only the selected program is executed
 # on future inputs. No target label or dispatch right crosses that call.
-ACReaderPolicy := function(shapes,examples,answers)
+ACReaderSelection := function(shapes,examples,answers)
     local graph,policies,r,code,row,words;
     graph:=ACReaderGraph(shapes,examples,answers);
     policies:=[];
@@ -212,14 +212,18 @@ ACReaderPolicy := function(shapes,examples,answers)
     od;
     Sort(policies);
     row:=[Length(graph.roots),Length(graph.proofs),Length(policies)];
-    if IsEmpty(policies) then return row; fi;
+    if IsEmpty(policies) then return rec(wire:=row,words:=fail); fi;
     for r in policies do
         Append(row,r{[1,2]});
         Append(row,Flat(r[3]));
     od;
     words:=graph.values[1+policies[1][4]];
     for r in words do Add(row,Length(r)); Append(row,r); od;
-    return row;
+    return rec(wire:=row,words:=words);
+end;
+
+ACReaderPolicy := function(shapes,examples,answers)
+    return ACReaderSelection(shapes,examples,answers).wire;
 end;
 
 ACSynthesize := function(shapes,examples,answers)
@@ -711,4 +715,112 @@ ACAntiUnify := function(nodes,roots)
     left:=roots[1]; right:=roots[2];
     if not walk(left,right) then return [-1]; fi;
     return Concatenation([count],args,result);
+end;
+
+# Each reading has a stable constructor number. Keep the sparse indices
+# so that a missing optional constructor cannot change another's meaning.
+# 1 command, 2 radius, 3 generated, 4 offsets, 5 preceding, 6 binding.
+ACRoleJoint := function(columns,key,n)
+    local joint,k;
+    joint:=List([1..n],i->1);
+    for k in key do joint:=ACSplitColumn(ACClassRows(joint),columns[k]); od;
+    return joint;
+end;
+
+# Coalesce before search and recover all names only at sufficient minima.
+# Each alias has its own future binding even when its observed image agrees.
+ACRoleBasis := function(columns,names,answers)
+    local distinct,aliases,j,i,search,minimal,keys,alternatives,rank,k,groups,wire,witness;
+    distinct:=[]; aliases:=[];
+    for j in names do
+        if Maximum(columns[j])=1 then continue; fi;
+        i:=Position(distinct,columns[j]);
+        if i=fail then
+            Add(distinct,columns[j]); Add(aliases,[j]);
+        else Add(aliases[i],j); fi;
+    od;
+    search:=ACMinima(distinct,answers,[[]]);
+    keys:=[];
+    for minimal in search.seeds do
+        groups:=Maximum(ACRoleJoint(distinct,minimal,Length(answers)));
+        if IsEmpty(minimal) then alternatives:=[[]];
+        else alternatives:=Cartesian(aliases{minimal}); fi;
+        for k in alternatives do
+            k:=Set(k);
+            rank:=[Position([false,true],6 in k),Length(k),Position([false,true],5 in k),groups,k];
+            Add(keys,rank);
+        od;
+    od;
+    if IsEmpty(keys) then Error("no consistent role on observed image"); fi;
+    Sort(keys);
+    wire:=[Length(keys)];
+    for rank in keys do
+        k:=rank[5]; Add(wire,Length(k)); Append(wire,k);
+    od;
+    k:=keys[1][5];
+    for i in k do
+        witness:=ACCollision(ACRoleJoint(columns,Difference(k,[i]),Length(answers)),answers);
+        if IsEmpty(witness) then Error("missing role deletion witness"); fi;
+        Append(wire,witness);
+    od;
+    return wire;
+end;
+
+# Relative questions are unique. The evidence rows retain their own
+# predecessor, binding and response. No event number or future site enters
+# the search. Widen the vocabulary only at an actual collision.
+ACFitRole := function(sites,questions,rows,invent)
+    local n,m,refs,labels,click,words,columns,names,distances,word,full,
+          obstruction,readout,points,policy,groups,failed,i,group,purpose,wire;
+    n:=Length(rows); m:=Length(questions);
+    refs:=List(rows,First); labels:=List(rows,Last);
+    if n<1 or not invent in [0,1] or Set(refs)<>[1..m] or Length(Set(questions))<>m
+       or not ForAll(rows,r->Length(r)=4 and r[2] in [0..7] and r[3] in [1..n])
+       or Set(labels)<>[1..Maximum(labels)] then Error("unbound role example"); fi;
+    words:=ACRoleWords([sites],questions);
+    columns:=[ACPartitionKey(List(questions,q->q[2]){refs})]; names:=[1];
+    click:=ForAny(questions,q->q[2]=6);
+    if click then
+        distances:=[];
+        for word in words do
+            if IsEmpty(word) then Add(distances,-1);
+            else Add(distances,Sum(word[1],AbsInt)); fi;
+        od;
+        Add(names,2); columns[2]:=ACPartitionKey(distances{refs});
+    fi;
+    full:=ACRoleJoint(columns,names,n);
+    obstruction:=ACCollision(full,labels);
+    readout:=[];
+    if click and not IsEmpty(obstruction) then
+        if invent=1 and ForAll(questions,q->q[2]=6) and IsEmpty(ACCollision(refs,labels)) then
+            points:=List(questions,q->[1,q[3],q[4]]);
+            policy:=ACReaderSelection([sites],points{refs},labels);
+            readout:=policy.wire;
+            if policy.words<>fail then
+                Add(names,3); columns[3]:=ACPartitionKey(policy.words);
+                full:=ACSplitColumn(ACClassRows(full),columns[3]);
+            fi;
+        fi;
+        Add(names,4); columns[4]:=ACPartitionKey(words{refs});
+        full:=ACSplitColumn(ACClassRows(full),columns[4]);
+    fi;
+    if not IsEmpty(ACCollision(full,labels)) then
+        for i in [5,6] do
+            Add(names,i); columns[i]:=ACPartitionKey(List(rows,r->r[i-3]));
+            full:=ACSplitColumn(ACClassRows(full),columns[i]);
+        od;
+    fi;
+    failed:=[]; groups:=ACClassRows(full);
+    for group in groups do
+        if ForAny(group,j->labels[j]<>labels[group[1]]) then Append(failed,group); fi;
+    od;
+    if Length(failed)=n then return [0]; fi;
+    purpose:=ShallowCopy(labels);
+    for i in failed do purpose[i]:=0; od;
+    if not IsEmpty(failed) then Sort(failed); purpose:=ACPartitionKey(purpose); fi;
+    if IsEmpty(obstruction) then obstruction:=[0,0]; fi;
+    wire:=Concatenation([1],obstruction,[Length(failed)],failed,[Length(readout)],readout,
+                        ACRoleWordsWire(words));
+    Append(wire,ACRoleBasis(columns,names,purpose));
+    return wire;
 end;

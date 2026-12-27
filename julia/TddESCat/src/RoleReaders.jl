@@ -18,19 +18,9 @@ function reader_values(fields,at,points)
     values
 end
 
-function grow_role_reader(worker,pattern,questions,labels)
-    all(q->q[2]==6,questions) || return nothing
+function checked_role_reader(fields,questions,labels)
+    all(q->q[2]==6,questions) || error("Non-pointer reader")
     points=Address[q[3:4] for q in questions]
-    # Even the full pointed relation cannot distinguish two equal inputs.
-    quotient_conflict([quotient_codes(points)],labels)==(0,0) || return nothing
-    request=IOBuffer()
-    println(request,findfirst(==("reader_policy"),ACTION_OPERATIONS),' ',length(points))
-    send_role_group(request,role_geometry(pattern))
-    for point in points
-        println(request,join(point,' '))
-    end
-    println(request,join(labels,' '))
-    fields=action_exchange(worker,request,"reader_policy")
     definitions,partitions,solutions=fields[1:3]
     1<=partitions<=definitions && 0<=solutions<=definitions || error("Invalid reader count")
     if solutions==0

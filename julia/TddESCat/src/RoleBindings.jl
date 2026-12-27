@@ -117,8 +117,7 @@ end
 # Queries have explicit geometry IDs and commands *already expressed*
 # in the geometry's frame. Negative relative coordinates are legitimate.
 function role_offsets(worker,geometry,queries)
-    result=OffsetWord[]
-    isempty(queries) && return result
+    isempty(queries) && return OffsetWord[]
     all(q->1<=q[1]<=length(geometry) && (q[2]==6 || 1<=q[2]<=5 && q[3:4]==(-1,-1)),queries) ||
         throw(ArgumentError("not an ordinary command"))
     if all(q->q[2]!=6,queries)
@@ -132,7 +131,13 @@ function role_offsets(worker,geometry,queries)
     end
     println(request,join(Iterators.flatten(queries),' '))
     reply=action_exchange(worker,request,"offsets")
-    at=1
+    result,at=checked_role_words(reply,1,geometry,queries)
+    at==length(reply)+1 || error("trailing member reading")
+    result
+end
+
+function checked_role_words(reply,at,geometry,queries)
+    result=OffsetWord[]
     for (i,a,x,y) in queries
         at<=length(reply) || error("missing member readout")
         n=reply[at]
@@ -142,8 +147,7 @@ function role_offsets(worker,geometry,queries)
             error("lost tied nearest relation")
         push!(result,word)
     end
-    at==length(reply)+1 || error("trailing member reading")
-    result
+    result,at
 end
 
 function inverse_offsets(worker,sites,words)

@@ -117,84 +117,90 @@ function role_key(axes,command,origin,word,previous,generated=nothing)
     Tuple(name===:generated ? generated : role_feature(name,command,origin,word,previous) for name in axes)
 end
 
-function role_column(name,examples,offsets)
-    quotient_codes([role_feature(name,item.command,item.origin,word,item.previous)
-        for (item,word) in zip(examples,offsets)])
+const ROLE_AXES=(:command,:radius,:generated,:offsets,:preceding,:binding)
+
+# Send each distinct pre-action point once. Rows preserve the original
+# evidence order and bind only to the supplied relative questions.
+function role_request(worker,pattern,examples,questions,labels,invent)
+    unique_questions=unique(questions)
+    all(q->q[2] in 1:6,unique_questions) || throw(ArgumentError("not an ordinary command"))
+    codes=quotient_codes(questions)
+    origins=quotient_codes([e.origin for e in examples])
+    request=IOBuffer()
+    println(request,findfirst(==("fit_role"),ACTION_OPERATIONS),' ',length(examples))
+    println(request,length(unique_questions),' ',Int(invent))
+    send_role_group(request,role_geometry(pattern))
+    println(request,join(Iterators.flatten(q[2:4] for q in unique_questions),' '))
+    println(request,join(Iterators.flatten((codes[i],e.previous,origins[i],labels[i])
+        for (i,e) in pairs(examples)),' '))
+    fields=action_exchange(worker,request,"fit_role")
+    fields==[0] && return nothing
+    length(fields)>=6 && fields[1]==1 || error("missing role response")
+    obstruction=(fields[2],fields[3])
+    n=length(labels)
+    obstruction==(0,0) || (1<=obstruction[1]<obstruction[2]<=n &&
+        labels[obstruction[1]]!=labels[obstruction[2]]) || error("invalid role obstruction")
+    count=fields[4]
+    0<=count<n && 5+count<=length(fields) || error("bad unresolved scope")
+    failed=BitSet(fields[5:4+count])
+    length(failed)==count && all(i->i in 1:n,failed) || error("unaligned unresolved scope")
+    at=5+count
+    size=fields[at]
+    size>=0 && at+size<length(fields) || error("incomplete role policy")
+    size==0 || (invent && obstruction!=(0,0)) || error("unsolicited generated role reader")
+    reader=size==0 ? nothing : checked_role_reader(fields[at+1:at+size],questions,labels)
+    words,at=checked_role_words(fields,at+size+1,[role_geometry(pattern)],unique_questions)
+    offsets=words[codes]
+    nkeys=fields[at]
+    at+=1
+    1<=nkeys<=64 || error("invalid role basis")
+    alternatives=Vector{Symbol}[]
+    for _ in 1:nkeys
+        width=fields[at]
+        at+=1
+        0<=width<=length(ROLE_AXES) && at+width<=length(fields)+1 || error("invalid role arity")
+        key=fields[at:at+width-1]
+        issorted(key) && allunique(key) && all(i->i in eachindex(ROLE_AXES),key) &&
+            (!(3 in key) || !isnothing(reader)) || error("foreign reader in role")
+        push!(alternatives,Symbol[ROLE_AXES[i] for i in key])
+        at+=width
+    end
+    axes=first(alternatives)
+    allunique(alternatives) && at+2length(axes)==length(fields)+1 || error("unbound role proof")
+    deletions=Tuple{Int,Int}[(fields[i],fields[i+1]) for i in at:2:length(fields)]
+    (;obstruction,failed,reader,offsets,alternatives,axes,deletions)
 end
 
 function fit_role(worker,pattern,origins,examples,cutoff;invent=true)
     isempty(examples) && return nothing
-    all(x->1<=x.id<=cutoff && x.origin in origins && length(x.answer)==length(pattern),examples) ||
-        throw(ArgumentError("post-cutoff or unbound role example"))
+    all(x->1<=x.id<=cutoff && x.origin in origins && length(x.answer)==length(pattern) &&
+        0<=x.previous<=7,examples) || throw(ArgumentError("post-cutoff or unbound role example"))
     allunique((x.id,x.origin) for x in examples) || throw(ArgumentError("duplicate role evidence"))
-    # Multiple events with the same relative question need one native read.
-    questions=role_query.(examples)
-    codes=quotient_codes(questions)
-    words=role_offsets(worker,[role_geometry(pattern)],unique(questions))
-    offsets=words[codes]
     labels=quotient_codes([x.answer for x in examples])
-    names=Symbol[:command]
-    click=any(x->x.command[1]==6,examples)
-    click && push!(names,:radius)
-    columns=[role_column(name,examples,offsets) for name in names]
-    obstruction=quotient_conflict(columns,labels)
-    reader=nothing
-    if obstruction!=(0,0) && click
-        if invent
-            reader=grow_role_reader(worker,pattern,questions,labels)
-            if !isnothing(reader)
-                push!(names,:generated)
-                push!(columns,quotient_codes([reader.observed[q[3:4]] for q in questions]))
-            end
-        end
-        push!(names,:offsets)
-        push!(columns,role_column(:offsets,examples,offsets))
-    end
-    # Read a predecessor or preserve the local binding only on a true
-    # counterexample to the relative command. Both are knowable at issue.
-    if quotient_conflict(columns,labels)!=(0,0)
-        for name in (:preceding,:binding)
-            push!(names,name)
-            push!(columns,role_column(name,examples,offsets))
-        end
-    end
-    full=joint_column(columns,length(labels))
-    conflicts=BitSet()
-    seen=Dict{Int,Int}()
-    for (k,c) in pairs(full)
-        get!(seen,c,labels[k])!=labels[k] && push!(conflicts,c)
-    end
-    failed=BitSet(i for (i,c) in pairs(full) if c in conflicts)
-    length(failed)==length(examples) && return nothing
-    # Unresolved cells have their own result, never a successful hold.
+    plan=role_request(worker,pattern,examples,role_query.(examples),labels,invent)
+    isnothing(plan) && return nothing
+    (;obstruction,failed,reader,offsets,alternatives,axes,deletions)=plan
+    # Rebind only the selected observed image. No local search or ranking.
     purpose=isempty(failed) ? labels :
         quotient_codes([i in failed ? 0 : labels[i] for i in eachindex(labels)])
-    search=partition_search(worker,columns,purpose)
-    keys=materialize_minima(search)
-    isempty(keys) && error("missing sufficient local program")
-    # Preserve incomparable definitions. Prefer ones not tied to one
-    # location, then fewer fields, then coarser observed images.
-    sort!(keys;by=k->(:binding in names[k],length(k),:preceding in names[k],
-        maximum(joint_column(columns[k],length(labels))),k))
-    key=first(keys)
-    axes=names[key]
-    selected=columns[key]
-    proof=quotient_factor!(worker,selected,purpose)
+    keys=Tuple[role_key(axes,e.command,e.origin,offsets[i],e.previous,
+        relative_read(reader,e.command,e.origin)) for (i,e) in pairs(examples)]
+    for (j,(a,b)) in pairs(deletions)
+        1<=a<b<=length(keys) && purpose[a]!=purpose[b] &&
+            all(k->(keys[a][k]!=keys[b][k])==(k==j),eachindex(axes)) || error("invalid role deletion")
+    end
+    proof=quotient_factor!(worker,[quotient_codes(keys)],purpose)
     proof.witness==(0,0) || error("inconsistent local effect")
-    deletions=Tuple{Int,Int}[quotient_conflict(columns[setdiff(key,[j])],purpose) for j in key]
-    all(!=((0,0)),deletions) || error("unnecessary role read")
     support=[Int[] for _ in proof.table]
     classes=Dict{Tuple,Int}()
     blocked=BitSet()
-    for (i,example) in pairs(examples)
+    for (i,value) in pairs(keys)
         c=proof.classes[i]
-        value=role_key(axes,example.command,example.origin,offsets[i],example.previous,
-            relative_read(reader,example.command,example.origin))
         get!(classes,value,c)==c || error("nonfunctional local key")
         push!(support[c],i)
         i in failed && push!(blocked,c)
     end
-    ObservedRole(pattern,origins,examples,offsets,[names[k] for k in keys],axes,reader,proof,labels,
+    ObservedRole(pattern,origins,examples,offsets,alternatives,axes,reader,proof,labels,
         classes,support,blocked,obstruction,deletions,cutoff,length(failed))
 end
 

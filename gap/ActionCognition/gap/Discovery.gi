@@ -444,8 +444,8 @@ ACOffsets := function(sites,point)
     return nearest;
 end;
 
-ACRoleReadings := function(geometry,events)
-    local event,sites,answer,offsets,kind,point;
+ACRoleWords := function(geometry,events)
+    local event,sites,answer,kind,point;
     for sites in geometry do
         if IsEmpty(sites) or Length(Set(sites))<>Length(sites) then Error("nonbijective geometry"); fi;
     od;
@@ -454,12 +454,19 @@ ACRoleReadings := function(geometry,events)
         if event[1]<1 or event[1]>Length(geometry) then Error("unknown binding"); fi;
         kind:=event[2]; point:=event{[3,4]};
         if kind=6 then
-            offsets:=ACOffsets(geometry[event[1]],point);
-            Add(answer,Length(offsets)); Append(answer,Flat(offsets));
-        elif kind in [1..5] and point=[-1,-1] then Add(answer,0);
+            Add(answer,ACOffsets(geometry[event[1]],point));
+        elif kind in [1..5] and point=[-1,-1] then Add(answer,[]);
         else Error("unbound public command"); fi;
     od;
     return answer;
+end;
+
+ACRoleWordsWire := function(words)
+    return Concatenation(List(words,w->Concatenation([Length(w)],Flat(w))));
+end;
+
+ACRoleReadings := function(geometry,events)
+    return ACRoleWordsWire(ACRoleWords(geometry,events));
 end;
 
 # An inverse point must equal a member plus EACH required offset.
