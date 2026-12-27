@@ -37,7 +37,7 @@ if not names or len(names)!=len(set(names)):
     raise ValueError("Missing or repeated test")
 result=unittest.TextTestRunner(verbosity=2).run(program)
 skipped=dict((case.id(),reason) for case,reason in result.skipped)
-required=("test_v22_health.", "test_v22_live_health.", "test_v22_health_catalog.", "test_v22_process_health.",
+required=("test_v22_health.", "test_v22_live_health.", "test_v22_health_catalog.", "test_v22_process_health.", "test_v22_phase_consumption.",
           "test_v22_scoped_programs.", "test_v21_review_delivery.","test_v21_review_cadence.","test_v22_reflection.","test_v21_operator_monitor.","test_v21_projection.","test_v21_control_sufficiency.","test_v21_quotient_live.",
           "test_v21_quotient_control.","test_v22_kernel.","test_v22_protocol.", "test_v22_role_prefix.","test_v22_operational.",
           "test_v22_current_probes.", "test_v22_capabilities.", "test_v22_reader_runtime.", "test_v22_object_history.", "test_v22_object_closure.", "test_v22_handoffs.", "test_v22_role_fit.",
