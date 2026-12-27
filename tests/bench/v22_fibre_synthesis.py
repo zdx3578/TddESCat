@@ -87,15 +87,10 @@ def profiles(evidence):
     return groups
 
 
-def check_wires(wires):
+def check_wires(wires, *, historical=False):
     # Interpret the generated words independently of the search. A
     # single input fixes the action of each port; continuation must
     # implement intersection on every state, including unseen ones.
-    parent = numbers(ROOT / PACKAGE / "gap/goal.proof")[0]
-    size, start, classes = parent[:3]
-    read, symbols = parent[3 : 3 + size], parent[3 + size : 6 + size]
-    end = 6 + size + classes * size
-    require(read[start - 1] == 3 and set(symbols) == set(range(1, classes + 1)), "not a conjunction")
     for wire, (width, ports) in zip(wires, [(3, [3, 2]), (2, [2])], strict=True):
         require(all(type(x) is int and x >= 0 for x in wire) and wire[:2] == [len(ports), width], "bad output family")
         ranks = wire[2 : 2 + width]
@@ -103,12 +98,14 @@ def check_wires(wires):
         i = 2 + width
         for block in (paths, cuts):
             for _ in ports:
+                require(i < len(wire), "truncated port")
                 n = wire[i]
                 block.append(wire[i + 1 : i + n + 1])
                 i += 1 + n
-        require(
-            wire[i:] == channel((width, ports)) + (parent[: end + size] if width == 3 else []), "changed finite parent"
-        )
+        section = channel((width, ports))
+        require(wire[i : i + len(section)] == section, "changed finite reader")
+        parent = wire[i + len(section) :]
+        require((width == 3 and len(parent) >= 3) or (width == 2 and not parent), "wrong finite family")
         require(
             sorted(paths) == [[i] for i in range(1, len(ports) + 1)]
             and cuts == [[j for j, r in enumerate(ranks, 1) if r <= k] for k in range(1, len(ports) + 1)],
@@ -123,11 +120,22 @@ def check_wires(wires):
             "changed port or omission",
         )
         if width == 3:
+            size, start, classes = parent[:3]
+            end = 6 + size + classes * size
+            require(1 <= start <= size and 1 <= classes <= 3 and len(parent) == end + size, "wrong parent width")
+            if not historical:
+                require(parent == numbers(ROOT / PACKAGE / "gap/goal.proof")[0][: end + size], "stale finite parent")
+            read, symbols = parent[3 : 3 + size], parent[3 + size : 6 + size]
+            require(
+                set(read) == {1, 2, 3} and read[start - 1] == 3 and set(symbols) == set(range(1, classes + 1)),
+                "not a conjunction",
+            )
             require(ranks[read[start - 1] - 1] == 1, "missing initial support")
             for state, value in enumerate(read):
                 successors = [parent[6 + size + (symbol - 1) * size + state] for symbol in symbols]
                 require(
-                    [read[j - 1] for j in successors] == [min(value, a) for a in range(1, 4)]
+                    all(1 <= j <= size for j in successors)
+                    and [read[j - 1] for j in successors] == [min(value, a) for a in range(1, 4)]
                     and [ranks[read[j - 1] - 1] for j in successors] == [max(ranks[value - 1], r) for r in ranks]
                     and parent[end + state] == int(all(j == state + 1 for j in successors)),
                     "ordered dependence",
@@ -138,7 +146,7 @@ def origins(cases):
     return [digest([(key, source) for k, _, source, key in cases if k == kind]) for kind in KIND]
 
 
-def freeze(training, observations):
+def freeze(training, observations, *, archived_graph=None):
     keys = set()
     expected = []
     for k, data, src, key in training:
@@ -153,8 +161,23 @@ def freeze(training, observations):
         "insufficient parent demand",
     )
     files = [ROOT / PACKAGE / f for f in SOURCES] + [GAP, HERE]
+    if archived_graph is None:
+        graph = {str(f.relative_to(ROOT)): sha256(f.read_bytes()).hexdigest() for f in files}
+    else:
+        # The archived parent is bound by the original digest at all
+        # three phases. Historical replay never passes it to the service.
+        graph = archived_graph
+        require(
+            isinstance(graph, dict)
+            and graph.keys() == {str(f.relative_to(ROOT)) for f in files}
+            and all(
+                isinstance(v, str) and len(v) == 64 and all(ch in "0123456789abcdef" for ch in v)
+                for v in graph.values()
+            ),
+            "invalid historical graph",
+        )
     return dict(
-        graph={str(f.relative_to(ROOT)): sha256(f.read_bytes()).hexdigest() for f in files},
+        graph=graph,
         origins=origins(training),
         profiles=stats,
         control=False,
@@ -387,15 +410,21 @@ def witness(case, flags):
     return [[op, used, len(data[1]) if used and kind == "join" else steps], result]
 
 
-def verify(audit, corpus=None, directory=None):
+def verify(audit, corpus=None, directory=None, *, historical=False):
     stages, population = inputs(HISTORY, LIVE) if corpus is None else corpus
-    seal = freeze(stages[0], audit["observations"])
+    seal = freeze(stages[0], audit["observations"], archived_graph=audit["seal"]["graph"] if historical else None)
     seal["wires"] = audit["records"][0]["plans"]
-    check_wires(seal["wires"])
+    check_wires(seal["wires"], historical=historical)
+    versions = audit["versions"]
     require(
         digest(audit["seal"]) == digest(seal)
         and audit["population"] == population
-        and audit["versions"] == tomllib.loads((ROOT / "config/action-category.toml.example").read_text())["versions"],
+        and set(versions) == {"gap", "cap", "finsets_for_cap"}
+        and all(isinstance(v, str) and v for v in versions.values())
+        and (
+            historical
+            or versions == tomllib.loads((ROOT / "config/action-category.toml.example").read_text())["versions"]
+        ),
         "foreign question or parent",
     )
     records = audit["records"]
@@ -450,9 +479,9 @@ def verify(audit, corpus=None, directory=None):
             )
     admit = gate(records[:2])
     require(
-        audit["withdrawal"] == retirement(seal, stages[0])
-        and audit["trial"] == admit
-        and audit["retained"] == gate(records),
+        digest(audit["withdrawal"]) == digest(retirement(seal, stages[0]))
+        and digest(audit["trial"]) == digest(admit)
+        and digest(audit["retained"]) == digest(gate(records)),
         "incorrect trial scope or eligibility",
     )
     full = [c for group in stages for c in ordered(group)] + CONTRAST
@@ -513,8 +542,14 @@ if __name__ == "__main__":
     parser.add_argument("path", type=Path)
     parser.add_argument("--settings", type=Path)
     parser.add_argument("--raw", type=Path)
+    parser.add_argument(
+        "--current", action="store_true", help="also require current sources to match the archived build"
+    )
     args = parser.parse_args()
     if args.settings:
         run(args.settings, args.path)
     else:
-        print(verify(json.loads(gzip.decompress(args.path.read_bytes())), directory=args.raw))
+        summary = verify(
+            json.loads(gzip.decompress(args.path.read_bytes())), directory=args.raw, historical=not args.current
+        )
+        print("current" if args.current else "historical", summary)
