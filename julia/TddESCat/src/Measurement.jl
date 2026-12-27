@@ -222,6 +222,10 @@ function numeric_cover_domain(f,batch)
     return ok
 end
 
+# Keep the captured guard local to this comparison. Reusing the loop
+# variable while applying the frozen partition would box each alternative.
+numeric_mask_order(literals,guard)=length(guard)==1 ? guard : Tuple(x for x in literals if x in guard)
+
 function seed_numeric_covers!(f,term,answers;source=nothing,batch=nothing)
     length(answers)==length(f.order) && all(e->answers[e] in (:positive,:counterexample),f.order) &&
         numeric_cover_domain(f,batch) || return
@@ -240,7 +244,7 @@ function seed_numeric_covers!(f,term,answers;source=nothing,batch=nothing)
                 all(in(f.literals),guard) || continue
                 # The mask lane enumerates in vocabulary order. Check it
                 # once per proof, not again for every expression sharing it.
-                mask_order=length(guard)==1 ? guard : Tuple(x for x in f.literals if x in guard)
+                mask_order=numeric_mask_order(f.literals,guard)
                 push!(alternatives,(;proof,guard,mask_order))
             end
             partition=freeze_numeric_partition(negatives,alternatives)
@@ -306,8 +310,30 @@ mutable struct NumericSeedBatch
     reuses::Int
     projected::Int
     same_cardinality::Union{Nothing,Bool}
+    vocabulary::Union{Nothing,Set{NumericAtom}}
+    eligible::Dict{String,Vector{NumericAtom}}
 end
-NumericSeedBatch()=NumericSeedBatch(Dict(),0,0,nothing)
+NumericSeedBatch()=NumericSeedBatch(Dict(),0,0,nothing,nothing,Dict())
+
+# The batch lives only while the observation prefix and language are
+# fixed. Terms can disagree about positives and negatives, while sharing
+# the same ordered projection of each paid feature row.
+function eligible_numeric_atoms(f,event,seeds)
+    if !isnothing(seeds)
+        row=get(seeds.eligible,event,nothing)
+        isnothing(row) || return row
+        isnothing(seeds.vocabulary) && (seeds.vocabulary=Set(f.literals))
+    end
+    domain=isnothing(seeds) ? f.literals : seeds.vocabulary
+    atoms=NumericAtom[]
+    for (k,v) in f.rows[event].state.features
+        atom=(k,v)
+        atom in domain && !member_alias(f,k,v,seeds) && push!(atoms,atom)
+    end
+    sort!(atoms;by=first)
+    isnothing(seeds) || (seeds.eligible[event]=atoms)
+    return atoms
+end
 
 function seed_singletons!(f,term,claim,source,seeds)
     keyset=if !isnothing(seeds) && length(claim.answers)==length(f.order) && all(e->haskey(claim.answers,e),f.order)
@@ -327,20 +353,21 @@ function seed_singletons!(f,term,claim,source,seeds)
         end
     end
     planned=isnothing(keyset) ? nothing : NumericSeed[]
-    positives = [f.rows[e] for e in f.order if get(claim.answers,e,nothing)==:positive]
-    negatives = [f.rows[e] for e in f.order if get(claim.answers,e,nothing)==:counterexample]
-    for row in positives
-        for literal in sort!(collect(row.state.features);by=first)
-            atom = (first(literal),last(literal))
-            atom in f.literals || continue
-            member_alias(f,atom...,seeds) && continue
-            all(r->get(r.state.features,atom[1],nothing) !== nothing &&
-                r.state.features[atom[1]] != atom[2],negatives) || continue
+    negatives = [f.rows[e].state.features for e in f.order if get(claim.answers,e,nothing)==:counterexample]
+    seen=Set{NumericAtom}()
+    for event in f.order
+        get(claim.answers,event,nothing)==:positive || continue
+        for atom in eligible_numeric_atoms(f,event,seeds)
+            # The first witness fixes scheduling order. Repeated literals
+            # see exactly the same negatives within this expression.
+            in!(atom,seen) && continue
+            all(features->get(features,atom[1],nothing) !== nothing &&
+                features[atom[1]] != atom[2],negatives) || continue
             key=schedule_numeric!(f,term,(atom,);immediate=true,source)
             isnothing(planned) || push!(planned,(atom,f.claims[key].answers))
         end
     end
-    isnothing(planned) || (seeds.patterns[keyset]=unique!(first,planned))
+    isnothing(planned) || (seeds.patterns[keyset]=planned)
     return
 end
 
