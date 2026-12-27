@@ -91,6 +91,72 @@ function scalar_guard(guard,state)
     return uncertain ? unknown_truth : proven
 end
 
+# Keep one mutable answer per hypothesis. Only an exact copy (or two
+# references to the same private checkpoint image) may share storage.
+# Entries contain immutable event strings and verdict symbols. Readers
+# iterate in the original dictionary order, including after a split.
+mutable struct NumericHistory <: AbstractDict{String,Symbol}
+    entries::Dict{String,Symbol}
+    shared::Bool
+end
+NumericHistory()=NumericHistory(Dict{String,Symbol}(),false)
+const ScalarAnswerMap=Union{Dict{String,Symbol},NumericHistory}
+Base.length(h::NumericHistory)=length(h.entries)
+Base.iterate(h::NumericHistory)=iterate(h.entries)
+Base.iterate(h::NumericHistory,i)=iterate(h.entries,i)
+Base.getindex(h::NumericHistory,k)=h.entries[k]
+Base.haskey(h::NumericHistory,k)=haskey(h.entries,k)
+Base.get(h::NumericHistory,k,v)=get(h.entries,k,v)
+Base.get(f::Union{Function,Type},h::NumericHistory,k)=get(f,h.entries,k)
+function Base.copy(h::NumericHistory)
+    h.shared=true
+    NumericHistory(h.entries,true)
+end
+function writable_history!(h)
+    if h.shared
+        h.entries=copy(h.entries)
+        h.shared=false
+    end
+    h.entries
+end
+function Base.setindex!(h::NumericHistory,v,k)
+    writable_history!(h)[k]=v
+    h
+end
+function Base.delete!(h::NumericHistory,k)
+    haskey(h,k) && delete!(writable_history!(h),k)
+    h
+end
+function Base.empty!(h::NumericHistory)
+    empty!(writable_history!(h))
+    h
+end
+
+# A single observation extends an entire family of identical histories.
+# The guard and verdict are always decided separately. Share only the
+# new column for an identical old image and verdict, within this event.
+struct NumericExtensions
+    event::String
+    branches::IdDict{Dict{String,Symbol},Dict{Symbol,Dict{String,Symbol}}}
+end
+NumericExtensions(event)=NumericExtensions(event,IdDict())
+function record_numeric_verdict!(extensions,h,event,answer)
+    if h isa NumericHistory && h.shared && !isnothing(extensions)
+        event==extensions.event || error("Unrelated numeric observation")
+        get(h,event,nothing)===answer && return
+        original=h.entries
+        branch=get!(Dict{Symbol,Dict{String,Symbol}},extensions.branches,original)
+        h.entries=get!(branch,answer) do
+            result=copy(original)
+            result[event]=answer
+            result
+        end
+    else
+        h[event]=answer
+    end
+    nothing
+end
+
 mutable struct ScalarFrontier
     next_code::BigInt
     observations::Dict{String,Tuple{Int,Int}}
@@ -137,7 +203,7 @@ end
 function schedule_numeric!(frontier,term,guard;immediate=false,source=nothing,cover_only=false,initial_answers=nothing)
     key = (term,guard)
     if !haskey(frontier.claims,key)
-        answers=isnothing(initial_answers) ? Dict{String,Symbol}() : copy(initial_answers)
+        answers=isnothing(initial_answers) ? NumericHistory() : copy(initial_answers)
         frontier.claims[key] = (;answers)
         # A cover seed is assessed now. It must not displace scheduled work.
         if cover_only
@@ -304,7 +370,7 @@ end
 # numeric_verdict is exactly the unconditional answer, and otherwise it is
 # outside or unresolved for every term. Share the discovery and assessment,
 # never the mutable dictionaries or the terms' future counterexamples.
-const NumericSeed = Tuple{NumericAtom,Dict{String,Symbol}}
+const NumericSeed = Tuple{NumericAtom,ScalarAnswerMap}
 mutable struct NumericSeedBatch
     patterns::Dict{Vector{Pair{String,Symbol}},Vector{NumericSeed}}
     reuses::Int
@@ -527,13 +593,15 @@ function observe_numeric!(f,event,x,y,state;capacity=nothing,reads=String[event]
     # A row did not change between the guards of the same program.
     # Keep a separate answer cell (including :outside) for each formula.
     results=Dict{ScalarProgram,Symbol}()
+    extensions=length(f.claims)>=32 ? NumericExtensions(event) : nothing
     for ((term,guard),claim) in f.claims
         if hasproperty(claim,:contrast_only) && (!isnothing(old) || (!isnothing(x) && x!=claim.contrast_only))
             f.claims[(term,guard)]=Base.structdiff(claim,(contrast_only=nothing,))
         end
         g=scalar_guard(guard,row.state)
-        claim.answers[event]=g==disproven ? :outside : g==unknown_truth ? :unresolved :
+        answer=g==disproven ? :outside : g==unknown_truth ? :unresolved :
             get!(() -> numeric_verdict(term,(),row),results,term)
+        record_numeric_verdict!(extensions,claim.answers,event,answer)
     end
     if !isnothing(x) && !isnothing(y)
         for term in inverted_programs(x,y,capacity)
