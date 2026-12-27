@@ -152,6 +152,7 @@ class Checks:
                 "generated gain definitions checked 21388"}.issubset(direct):
             raise ValueError("Missing direct finite-action or generator checks")
         suites = [
+            ("v22_order_retrieval",), ("v21_order_invalidation",), ("v21_order_domains",),
             ("stitch_rounds", out/"stitch-restart"), ("v22_plan_replay",), ("finite_policy",),
             ("v21_planning_mechanisms",), ("v21_planning_partitions",),
             ("v21_response_clocks",), ("v21_stroke_clocks",), ("v21_role_interfaces",),

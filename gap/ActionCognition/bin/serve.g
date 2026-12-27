@@ -433,6 +433,22 @@ ACRequest := function(stream,op,n,state)
             Add(rows,Concatenation(a{[1..3]},ACRead(stream,a[4])));
         od;
         return ACAntiUnify(rows,parameters);
+    elif op=66 then
+        parameters:=ACRead(stream,2); rows:=[];
+        for i in [1..n+1] do
+            a:=ACRead(stream,3);
+            if a[1]<0 or a[2]<-2 or not a[3] in [0..2] then Error("invalid order bounds"); fi;
+            m:=ACRead(stream,a[1]);
+            if a[2]=-2 then legs:=m;
+            elif a[2]=-1 then legs:=fail;
+            else legs:=ACRead(stream,a[2]); fi;
+            Add(rows,[m,legs,a[3]]);
+        od;
+        return ACOrderBounds(parameters[1],parameters[2],rows);
+    elif op=67 then
+        parameters:=ACRead(stream,n+1);
+        if Minimum(parameters)<0 then Error("invalid order lengths"); fi;
+        return ACOrderCovers(parameters[1],List([2..n+1],i->ACRead(stream,parameters[i])));
     fi;
     Error("unknown action operation");
 end;
@@ -440,7 +456,7 @@ end;
 ACServe := function()
     local stream, request, session, seq, ops, op, answer, n, state;
     stream:=InputTextUser(); state:=rec(partitions:=[],readers:=fail,generation:=0);
-    ops:=["matches","cover","binding","visible","preimage","projection","factor","finite","minima","partitions","incidence","rebuild","offsets","inverse","rebind","restrict","trial_order","obligations","synthesize","interpret","derive","consume","retire","constructions","squares","glue","scope_train","scope_apply","leaders","service_plan","service_order","service_front","deadline","round","duties","comparison","preserve_scope","preserve","tied_probes","transfer","gain_program","modify_generator","authority","gain_select","reader_policy","information_orders","role_review","history_paths","history_feedback","projection_review","role_witnesses","revision_roots","revision_trial","concepts","rational_rank","joint_search","join_support","integer_expressions","wire_schedule","producer_nodes","window_order","window_demand","unclaimed","observation_agenda","anti_unify"];
+    ops:=["matches","cover","binding","visible","preimage","projection","factor","finite","minima","partitions","incidence","rebuild","offsets","inverse","rebind","restrict","trial_order","obligations","synthesize","interpret","derive","consume","retire","constructions","squares","glue","scope_train","scope_apply","leaders","service_plan","service_order","service_front","deadline","round","duties","comparison","preserve_scope","preserve","tied_probes","transfer","gain_program","modify_generator","authority","gain_select","reader_policy","information_orders","role_review","history_paths","history_feedback","projection_review","role_witnesses","revision_roots","revision_trial","concepts","rational_rank","joint_search","join_support","integer_expressions","wire_schedule","producer_nodes","window_order","window_demand","unclaimed","observation_agenda","anti_unify","order_bounds","order_covers"];
     request:=ACRead(stream,5);
     session:=request[2];
     if request<>[22,session,0,0,0] or session<=0 then Error("invalid action handshake"); fi;

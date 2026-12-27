@@ -92,6 +92,9 @@ def inventory(data, build):
 
 # Links to a relevant *partial* test, not an assertion of the full contract.
 SPECIALIST = {
+    "julia-v22_order_retrieval": (33,),
+    "julia-v21_order_invalidation": (33,),
+    "julia-v21_order_domains": (33,),
     "compute": (52,),
     "julia-v13_exact": (44, 47, 50),
     "julia-stitch_rounds": (57,),
@@ -192,6 +195,8 @@ SPECIALIST = {
 
 # Static links remain source locators. They convey no runtime evidence.
 BRIDGES = (
+    ((33,), "Discovery", "ACOrderBounds", "OrderRetrieval", 'buf,"order_bounds"'),
+    ((33,), "Discovery", "ACOrderCovers", "OrderRetrieval", 'buf,"order_covers"'),
     ((56,), "Programs", "ACAntiUnify", "ConceptTerms", 'buf,"anti_unify"'),
     ((16,), "Discovery", "ACUnclaimed", "UnclaimedObservations", 'input,"unclaimed"'),
     ((16,), "Discovery", "ACObservationAgenda", "UnclaimedObservations", 'input,"observation_agenda"'),
@@ -652,6 +657,7 @@ def transfer_sources(sealed, details, record):
 # Direct, single-purpose calls only. Generic authority transactions and
 # overloaded operations do not identify their sub-mode in the traffic log.
 TRAFFIC_TASKS = {
+    "order_bounds": (33,),
     "matches": (7,), "preimage": (28, 39), "projection": (59, 69), "minima": (17,),
     "incidence": (9, 20), "offsets": (12,), "inverse": (12, 14, 25), "rebind": (14, 22),
     "trial_order": (25, 31), "obligations": (21, 23), "interpret": (12, 21),
