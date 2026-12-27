@@ -121,7 +121,9 @@ class ReviewTests(unittest.TestCase):
             rows = [json.loads(line) for line in (root/"grade"/state["introspection_log"]).read_text().splitlines()]
             self.assertGreaterEqual(sum(r["kind"]=="worker_start" for r in rows), 2)
             self.assertTrue(any(r["kind"]=="checked" and r["repeat"] for r in rows))
-            delivery = audit_delivery(rows, True)
+            delivery = audit_delivery(rows, True, outcomes=True)
+            self.assertEqual(delivery['advanced_rechecks'], 0)
+            self.assertFalse(delivery['followups'])
             self.assertEqual(delivery["attempts"], review.attempts)
             self.assertGreaterEqual(delivery["dispositions"]["duplicate"], 1)
             self.assertEqual(review.workers, {})

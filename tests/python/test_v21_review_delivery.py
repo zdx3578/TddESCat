@@ -73,6 +73,68 @@ class ReviewDelivery(TestCase):
         self.finish(self.rotate(self.settle))
         return self.close()
 
+    def followups(self, rows):
+        rows[0].update(review_outcomes_version=1)
+        return audit_delivery(rows, True, outcomes=True)
+
+    def test_completed_duplicate_is_not_new_evidence(self):
+        rows = self.late()
+        report = self.followups(rows)
+        self.assertEqual(report["advanced_rechecks"], 1)
+        self.assertEqual(report["outcome_counts"], {"rechecked": 1})
+        item, = report["followups"]
+        self.assertEqual((item["manifest"], item["attempt"], item["disposition"]), ("m1", 4, "duplicate"))
+        self.assertRaises(ValueError, audit_delivery, rows, True)
+        next(x for x in rows if x["kind"] == "computation_window")["route_reason"] = "already_next"
+        self.assertRaises(ValueError, self.followups, rows)
+
+    def test_waiting_is_not_rechecked_and_unmoved_is_not_promoted(self):
+        self.finish(self.start(self.settle))
+        self.finish(self.start(self.dispatch))
+        self.finish(self.start(self.key))
+        rows = self.close()
+        item, = self.followups(rows)["followups"]
+        self.assertEqual((item["status"], item["reason"], item["attempt"]),
+                         ("closed_before_rotation", "already_next", None))
+
+    def test_unchanged_focus_not_promoted(self):
+        self.finish(self.start(self.dispatch))
+        self.finish(self.start(self.settle))
+        self.finish(self.start(self.key))
+        self.review.submit(self.key, dict(self.window, manifest="m2"))
+        self.finish(self.start(self.key))
+        report = self.followups(self.close())
+        stale, newer = report["followups"]
+        self.assertEqual(stale["status"], "window_superseded")
+        self.assertEqual((newer["reason"], newer["status"]), ("unchanged_focus", "not_requested"))
+        self.assertEqual(report["advanced_rechecks"], 0)
+
+    def test_rotation_lost_without_worker_never_counts_as_execution(self):
+        self.finish(self.start(self.dispatch))
+        self.finish(self.start(self.key))
+        self.finish(self.start(self.settle))
+        self.review.log("review_rotation", obligation=self.settle, generation=self.review.generation[self.settle])
+        report = self.followups(self.close())
+        self.assertEqual(report["outcome_counts"], {"queued_without_completion": 1})
+        self.assertEqual(report["advanced_rechecks"], 0)
+
+    def test_worker_loss_has_to_retain_recheck_credit_until_real_completion(self):
+        self.finish(self.start(self.dispatch))
+        self.finish(self.start(self.key))
+        self.finish(self.start(self.settle))
+        child = self.rotate(self.settle)
+        self.review.log("worker_gap", pid=child.pid, current=self.review.workers[child]["active"])
+        self.finish(self.start(self.settle, repeat=True))
+        rows = self.close()
+        report = self.followups(rows)
+        self.assertEqual(report["advanced_rechecks"], 1)
+        self.assertEqual(report["followups"][0]["attempt"], 5)
+        partial = [x for x in rows if x.get("attempt") != 5]
+        partial[-1]["physical_attempts"] = 4
+        summary = self.followups(partial)
+        self.assertEqual(summary["advanced_rechecks"], 0)
+        self.assertEqual(summary["followups"][0]["status"], "worker_gap")
+
     def test_delayed_effective_input_wakes_once(self):
         rows = self.late()
         report = audit_delivery(rows, True)
