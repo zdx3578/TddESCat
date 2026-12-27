@@ -1,0 +1,9 @@
+{
+  "holdout": [
+    650000,
+    900000
+  ],
+  "queries": 512,
+  "repeats": 5,
+  "source": "gates.jsonl"
+}

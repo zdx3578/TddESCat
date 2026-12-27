@@ -1,0 +1,18 @@
+{
+  "sizes": [
+    65536,
+    262144
+  ],
+  "holdout": [
+    262150,
+    270000
+  ],
+  "variants": [
+    "frequency",
+    "raw_gradient",
+    "multidimensional",
+    "permuted"
+  ],
+  "batch": 4096,
+  "warmup": 2
+}

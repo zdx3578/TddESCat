@@ -1,0 +1,26 @@
+{
+  "holdout": [
+    400000,
+    650000
+  ],
+  "classes": 16,
+  "updates": 600,
+  "rate": 0.025,
+  "minibatch": 512,
+  "variants": [
+    "chain",
+    "learned",
+    "randomized"
+  ],
+  "smoothing": [
+    0.5,
+    1,
+    2,
+    4,
+    8,
+    16,
+    32,
+    64,
+    128
+  ]
+}
