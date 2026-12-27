@@ -408,3 +408,90 @@ end;
 
 BindGlobal("ACPublishedGoalFold",ACReleaseGoalFold(StringFile(
     Filename(DirectoriesPackageLibrary("ActionCognition","gap"),"goal.proof"))));
+
+# Generate a classifier for a family of finite point pullbacks. Probe the
+# coproduct of all points, not just labels present on a training task.
+# Its action is determined on every input by restriction along the reader.
+# The column image merges only points that feed exactly the same ports.
+ACGenerateSections := function(width,wanted)
+    local domain,basis,paths,k,i,image,projection,port,truth,induced;
+    if not IsPosInt(width) or IsEmpty(wanted) or not ForAll(wanted,x->x in [1..width]) then
+        Error("invalid finite observation");
+    fi;
+    domain:=[1..width];
+    basis:=ACConstructLabelFibres(domain,domain,width,wanted);
+    paths:=List(domain,x->[]);
+    for k in [1..Length(basis)] do
+        for i in basis[k] do Add(paths[i],k); od;
+    od;
+    image:=ACGainImage(paths);
+    projection:=MapOfFinSets(FinSet1(width),image.projection,FinSet1(Length(image.values)));
+    for k in [1..Length(basis)] do
+        port:=k;
+        truth:=MapOfFinSets(Source(projection),
+            List(domain,i->Position([false,true],i in basis[port])),FinSet1(2));
+        induced:=MapOfFinSets(Range(projection),
+            List(image.values,word->Position([false,true],port in word)),FinSet1(2));
+        if PreCompose(projection,induced)<>truth then Error("non-natural finite section"); fi;
+    od;
+    return Immutable(rec(width:=width,ports:=wanted,classes:=image.projection,paths:=image.values));
+end;
+
+# A classifier holds no command, binding, answer or claim. Even two
+# indistinguishable points keep both source occurrences, in input order.
+ACRunSections := function(method,active,labels)
+    local result,i,port;
+    if Length(active)<>Length(labels) then Error("wrong finite carrier"); fi;
+    result:=List(method.ports,x->[]);
+    for i in [1..Length(active)] do
+        for port in method.paths[method.classes[labels[i]]] do Add(result[port],active[i]); od;
+    od;
+    return result;
+end;
+
+ACSectionWire := function(method)
+    local result,word;
+    result:=Concatenation([method.width,Length(method.ports)],method.ports,method.classes,[Length(method.paths)]);
+    for word in method.paths do Add(result,Length(word)); Append(result,word); od;
+    return result;
+end;
+
+# The compact file contains no game or answers. Rebuild every method
+# from CAP, check the complete wire and require lower costs for each
+# independent family and phase. A retired release uses the original CAP
+# implementation, including for inputs not covered by a generated method.
+ACReleaseSections := function(payload)
+    local rows,n,programs,i,wire,program,measures;
+    rows:=List(SplitString(payload,"","\n"),s->List(SplitString(s,""," "),Int));
+    if rows=[[0]] then return []; fi;
+    if IsEmpty(rows) or Length(rows[1])<>1 or not IsPosInt(rows[1][1]) then
+        Error("invalid section release");
+    fi;
+    n:=rows[1][1];
+    if Length(rows)<>n+7 then Error("missing section evaluation"); fi;
+    programs:=[];
+    for i in [2..n+1] do
+        wire:=rows[i];
+        if Length(wire)<4 or not IsPosInt(wire[2]) or wire[2]+2>=Length(wire) or
+            not IsPosInt(wire[1]) or wire[1]>Length(wire) then Error("missing section diagram"); fi;
+        program:=ACGenerateSections(wire[1],wire{[3..2+wire[2]]});
+        if ACSectionWire(program)<>wire or program in programs then Error("stale section program"); fi;
+        Add(programs,program);
+    od;
+    measures:=rows{[n+2..n+7]};
+    if not ForAll(measures,r->Length(r)=7 and ForAll(r,IsPosInt) and r[3]>r[4] and
+        r[5]>r[6] and r[7]<2^256) or Length(Set(measures,Last))<>6 then
+        Error("unverified section costs");
+    fi;
+    return Immutable(programs);
+end;
+
+BindGlobal("ACPublishedSections",ACReleaseSections(StringFile(Filename(DirectoriesPackageLibrary("ActionCognition","gap"),"sections.proof"))));
+
+InstallGlobalFunction(ACLabelFibres,function(active,labels,width,wanted)
+    local method;
+    for method in ACPublishedSections do
+        if method.width=width and method.ports=wanted then return ACRunSections(method,active,labels); fi;
+    od;
+    return ACConstructLabelFibres(active,labels,width,wanted);
+end);

@@ -98,10 +98,71 @@ def replay(lines, output):
     return totals
 
 
+def replay_live(batch, games, output):
+    """Re-read sealed dispatches. Keep their original source independently of pure table identity."""
+    from hashlib import sha256
+    from scripts.v14_public_prefix import ordered_event_paths, read_public_check, read_public_decision_and_prediction
+    from scripts.v21_queries import continuous
+    from scripts.v22_operational import OperationalAudit
+
+    totals = Counter()
+    for game in games:
+        state = json.loads((batch/"checks"/game/"status.json").read_bytes())
+        require(state["game"] == game and state["status"] == "audited" and not state["receipts"]["partial"]
+                and state["receipts"]["actions"] == state["budget"], "unsealed source game")
+        public = batch/"captures"/game/game/"public"
+        audit, previous, prior = OperationalAudit(), None, None
+        step = 0
+        for path in ordered_event_paths(public):
+            event = json.loads(path.read_bytes())
+            encoded = (public/"blobs"/event["response_blob"]).read_bytes()
+            require(event["event_id"] == path.stem and sha256(encoded).hexdigest() == event["response_blob"]
+                    and event["before_ref"] == previous, "changed public response or order")
+            current = json.loads(encoded)
+            if event["action"]["id"] == 0:
+                audit.reset(prior, current)
+            else:
+                step += 1
+                filename = event["command_ref"]+".json"
+                raw = (public/"decisions"/filename).read_bytes()
+                require(sha256(raw).hexdigest() == event["dispatch"]["decision_sha256"], "changed dispatch")
+                decision, _ = read_public_decision_and_prediction(public, filename, decision_bytes=raw)
+                check = read_public_check(public, filename)
+                work = {}
+
+                def collect(rows, joint, counts):
+                    require(not work, "repeated joint dispatch")
+                    work.update(matrices(rows, joint, counts))
+
+                aligned = continuous(event, prior, current)
+                with patch("scripts.v22_operational.verify_joint_images", collect):
+                    audit.verify(decision, prior, event, current, aligned, check)
+                report = decision.get("operational_domain") or {}
+                require(bool(work) == ("joint" in report), "unseen live preimage")
+                for index, (columns, uses) in enumerate(work.items(), 1):
+                    row = dict(game=game, number=step, call=index, report=digest(report), columns=columns,
+                               access=[2]*len(columns[0]), uses=uses, event=path.stem,
+                               commit=state["commit"], parent=previous, decision=sha256(raw).hexdigest(),
+                               receipt=event["response_blob"], prefix=state["receipts"]["last_prefix"])
+                    output.write(json.dumps(row, separators=(",", ":"))+"\n")
+                    totals.update(calls=1, uses=len(uses), columns=len(columns), commands=len(columns[0]))
+                totals.update(steps=1, eligible=int(aligned))
+            audit.blobs[path.stem] = event["response_blob"]
+            prior, previous = current, path.stem
+        require(step == state["budget"], "missing public actions")
+        totals.update(games=1)
+    return totals
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("trace", type=Path)
     parser.add_argument("output", type=Path)
+    parser.add_argument("--live", nargs="+", help="Read these audited games from the specified batch")
     args = parser.parse_args()
-    with gzip.open(args.trace, "rb") as stream, gzip.open(args.output, "xt") as log:
-        print(json.dumps(replay(stream, log)))
+    with gzip.open(args.output, "xt") as log:
+        if args.live:
+            print(json.dumps(replay_live(args.trace, args.live, log)))
+        else:
+            with gzip.open(args.trace, "rb") as stream:
+                print(json.dumps(replay(stream, log)))

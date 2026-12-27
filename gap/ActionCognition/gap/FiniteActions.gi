@@ -246,7 +246,8 @@ end;
 # Pull back each requested observation along the generated finite
 # reader. Inclusion into the caller's ordered domain restores every
 # original command, including two commands with equal observations.
-ACLabelFibres := function(active,labels,width,wanted)
+DeclareGlobalFunction("ACLabelFibres");
+ACConstructLabelFibres := function(active,labels,width,wanted)
     local target,reader,point,out,selector,arrow,label;
     if IsEmpty(active) then return List(wanted,x->[]); fi;
     target:=FinSet1(width);
@@ -517,7 +518,7 @@ end;
 # map of the right support. At most one pair per left key. Concrete
 # preimages (including repeated keys) stay in the resumable row cursor.
 ACJoinSupport := function(n,right)
-    local carrier,images,r,k,label,query,truth,keep,locations,p,q;
+    local carrier,images,r,k,label,query,keep,locations,p,q;
     if n<1 or IsEmpty(right) or Length(Set(right))<>Length(right) or
        Minimum(right)<1 or Maximum(right)>n+Length(right) then Error("invalid join support"); fi;
     carrier:=FinSet1(n+Length(right));
@@ -529,9 +530,8 @@ ACJoinSupport := function(n,right)
     label:=MapOfFinSets(carrier,images,FinSet1(2));
     query:=MapOfFinSets(FinSet1(n),[1..n],carrier);
     r:=MapOfFinSets(FinSet1(Length(right)),right,carrier);
-    truth:=MapOfFinSets(FinSet1(1),[2],FinSet1(2));
-    keep:=[PreCompose(query,label),truth];
-    p:=ProjectionInFactorOfFiberProduct(keep,1);
+    keep:=ACLabelFibres([1..n],AsList(PreCompose(query,label)),2,[2])[1];
+    p:=MapOfFinSets(FinSet1(Length(keep)),keep,Source(query));
     q:=MapOfFinSets(Source(p),locations{AsList(p)},Source(r));
     if PreCompose(p,query)<>PreCompose(q,r) then Error("invalid join pullback"); fi;
     return Concatenation(AsList(p),AsList(q));
