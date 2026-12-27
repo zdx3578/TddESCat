@@ -1,4 +1,4 @@
-"""只读历史。重算原动作结果，再测 V22 对象通路的几项必要条件。"""
+"""只读历史。重算局部 decision.edits 结果，不评价最终 decision.composed，再测 V22 对象通路的几项必要条件。"""
 from __future__ import annotations
 
 import argparse
