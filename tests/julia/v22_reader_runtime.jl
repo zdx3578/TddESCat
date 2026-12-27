@@ -25,6 +25,7 @@ N.with_backend(N.contract()) do
             role_points=prefix.points)
         assigned=T.admit_response_roles(prefix,m,k,shifted,decision,1)
         report=T.freeze_response_domain(assigned,decision.ranked)
+        @test hasproperty(prefix.plan.projection,:translations) && report.translation_review===1
         # The two changed members agree on one positive command and
         # reject the same hold. Keep both members when sharing the column.
         @test report.joint.order==[1] && isempty(report.joint.rejected)

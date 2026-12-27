@@ -22,6 +22,12 @@ class LivePolicy(unittest.TestCase):
     def test_generated_reading_still_requires_the_joint_preimage(self):
         sample = json.loads((Path(__file__).parents[1]/"fixtures/v22_reader_runtime.json").read_bytes())
         report = sample["report"]
+        self.assertEqual(report["translation_review"], 1)
+        for value in (0, 2, True, None):
+            changed = deepcopy(sample)
+            changed["report"]["translation_review"] = value
+            with self.assertRaisesRegex(ValueError, "translated scope"):
+                audit_domain(**changed, before="u", menu=[1, 2, 5, 6, 7])
         proof, = report["joint"]["proofs"]
         self.assertEqual(proof, dict(anchor=1, selected=[1], unknown=[], core=[]))
         self.assertEqual([report["counts"]["joint_"+k] for k in
