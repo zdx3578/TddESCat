@@ -770,10 +770,41 @@ def evidence_batch(rows):
                               rates=metrics, status="awaiting_batch", net_gain=None))
 
 
+def verify_source_tree(files, launch):
+    """Rebuild the learning and GAP hashes from the named Git tree, never running that revision."""
+    import ast
+    digest = sha256()
+    package = "gap/ActionCognition/"
+    members = {}
+    for name in sorted(files):
+        value = sha256(files[name]).digest()
+        digest.update(name.encode()+b"\0"+value)
+        if name.startswith(package) and not name.startswith(package+"tst/"):
+            relative = Path(name.removeprefix(package))
+            if relative.suffix in (".g", ".gd", ".gi", ".proof", ".tsv"):
+                members[relative] = value.hex()
+    require(digest.hexdigest() == launch["launch_build"]["source_sha256"], "75 changed learning source")
+    content = "".join(f"{p}={members[p]}\n" for p in sorted(members))
+    require(Path("bin/serve.g") in members and
+            sha256(content.encode()).hexdigest() == launch["native_action_category"]["program"],
+            "75 different GAP package")
+    # The catalogue is fixed by the measured revision. A consistently omitted file is still a gap.
+    source = ast.parse(files["scripts/v21_capture_identity.py"])
+    function, = (f for f in source.body if isinstance(f, ast.FunctionDef) and f.name == "verifier_identity")
+    scripts = {item.value for item in ast.walk(function) if isinstance(item, ast.Constant)
+               and isinstance(item.value, str) and "/" not in item.value and Path(item.value).suffix in (".py", ".jl")}
+    benchmarks = {Path(p).name for p in files if p.count("/") == 2 and Path(p).suffix in (".py", ".jl")
+                  and (p.startswith("tests/bench/v22_") or p == "tests/bench/v21_probe_projection.py")}
+    verifier = launch["verifier"]
+    require(scripts == verifier["scripts"].keys() and benchmarks == verifier["benchmarks"].keys(),
+            "75 changed verifier file inventory")
+
+
 def verified_build(manifest, launch):
     """Hash verifier and profile bytes from the recorded Git revision, even on a new checkout."""
     import tomllib
     from scripts.v22_capabilities import git, snapshot
+    from tddesc_tools.run import SOURCE_ROOTS
     from tests.bench.check_public25 import source_manifest
     commit = launch["commit"]
     verifier = launch["verifier"]
@@ -792,12 +823,44 @@ def verified_build(manifest, launch):
     profile = "config/v22_public25.toml"
     sources.update({profile: launch["profile"], "config/v21_common_public25.toml": launch["agent"],
                     "config/acceptance/arc_public25.toml": launch["suite"]})
-    files = snapshot(commit, sources)
-    require(files.keys() == sources.keys() and all(sha256(blob).hexdigest() == sources[p] for p, blob in files.items())
-            and tomllib.loads(files[profile].decode()) == manifest["config"], "75 unverifiable verifier or configuration")
+    files = snapshot(commit, SOURCE_ROOTS)
+    verify_source_tree(files, launch)
+    config = tomllib.loads(files[profile].decode())
+    suite = tomllib.loads(files["config/acceptance/arc_public25.toml"].decode())
+    require(sources.keys() <= files.keys() and all(sha256(files[p]).hexdigest() == h for p, h in sources.items())
+            and config == manifest["config"] and suite["game_ids"] == launch["games"]
+            and launch["budget_source"] == profile+"#stages."+manifest["stage"],
+            "75 unverifiable verifier or configuration")
+    pin = json.loads(files["config/official-public25-sources.json"])
+    require(all(launch["official"].get(k) == pin[k] for k in ("catalog_sha256", "games")),
+            "75 official game list differs from recorded build")
     bundle = Path(launch["bundle"])
     require(source_manifest(bundle/"offline_public_games_manifest.json", bundle/"environment_files",
                             launch["games"]) == launch["official"], "75 changed official bundle")
+
+
+def retry_receipts(public, game, record):
+    """A discarded attempt can establish deliveries and charges only, never a selected policy result."""
+    refs, prior = [], None
+    authority = AuthorityAudit(public)
+    for path in ordered_event_paths(public):
+        event = read(public, path.relative_to(public))
+        check_event_names(event)
+        cmd = read(public, "commands/"+event["command_ref"]+".json")
+        check_receipt_command(cmd, event, game)
+        response = confirmed_public_response(public, event, cmd)
+        decision = check_dispatch_seal(public, event, cmd, prior) if event["action"]["id"] else None
+        authority.check(event, decision, prior[1] if prior else None)
+        refs.append(dict(event=event["event_id"], command=event["command_ref"]))
+        prior = event, response
+    digest, pending = raw_journal(public, refs, partial=True)
+    authority_index(public, refs, pending if refs else [])
+    sent = Counter(t["kind"] for t in pending if t["stage"] == "sent_unconfirmed")
+    require(digest == record["command_chain"] and sum(sent.values()) == record["unconfirmed"]
+            and authority.ordinary+sent["action"] == record["charged_actions"]
+            and len(refs)-authority.ordinary+sent["reset"] == record["resets"],
+            "75 retry lost previous charges")
+    return authority.ordinary
 
 
 def verify_attempt(root, row, launch, *, report=None):
@@ -834,7 +897,6 @@ def verify_attempt(root, row, launch, *, report=None):
                 "75 supervisor, official source or native session mismatch")
         pin = attempt_identity(public, supervisor, game)
         proof = None
-        traced_actions = 0
         if record["selected"]:
             require(Path(row["public"]) == public and selected["attempt"] == pin
                     and selected["journal"] == record["command_chain"]
@@ -846,28 +908,41 @@ def verify_attempt(root, row, launch, *, report=None):
             proof = identity(rebuilt)
             traced_actions = rebuilt["actions"]
         else:
-            # Every cancelled attempt is charged and inspected separately, including a trailing timeout.
-            refs, prior = [], None
-            for path in ordered_event_paths(public):
-                event = read(public, path.relative_to(public))
-                check_event_names(event)
-                cmd = read(public, "commands/"+event["command_ref"]+".json")
-                check_receipt_command(cmd, event, game)
-                response = confirmed_public_response(public, event, cmd)
-                if event["action"]["id"]:
-                    check_dispatch_seal(public, event, cmd, prior)
-                    traced_actions += 1
-                refs.append(dict(event=event["event_id"], command=event["command_ref"]))
-                prior = event, response
-            digest, pending = raw_journal(public, refs, partial=True)
-            require(digest == record["command_chain"] and
-                    sum(t["stage"] == "sent_unconfirmed" for t in pending) == record["unconfirmed"],
-                    "75 retry lost previous charges")
+            traced_actions = retry_receipts(public, game, record)
         require(traced_actions <= record["charged_actions"], "75 uncharged receipt")
         attempts.append(dict(**record, traced_actions=traced_actions, pin=pin, service=[service["pid"], service["start_ticks"]],
                              verifier=identity(launch["verifier"]), proof=proof,
                              complete=bool(record["selected"] and proof and not record["unconfirmed"])))
     return attempts
+
+
+def verify_batch_charges(batch, seal, rows):
+    """Reconcile all attempts, including discarded charges, to the independently closed census."""
+    require(batch["complete"] is True and batch["launch_identity"] == seal
+            and batch["collection_sealed"] is True and batch["verification"] == seal["verifier"]
+            and batch["collection_rows"] == indexed(rows, "game", "collection game")
+            and batch["original_publications"] == {
+                row["game"]: dict(original=row["original"], stages=row["stages"]) for row in rows}
+            and batch["commit"] == seal["commit"] and batch["budget"] == seal["budget"]
+            and set(batch["games"]) == set(seal["games"]) and batch["verified"] == len(rows),
+            "75 incomplete or displaced batch")
+    actions = earlier = resets = 0
+    for row in rows:
+        game, receipts, original = row["game"], row["receipts"], row["original"]
+        saved = batch["games"][game]
+        selected = original["attempts"][-1]
+        discarded = sum(a["charged_actions"] for a in original["attempts"][:-1])
+        require(saved["actions"] == receipts["actions"] == selected["charged_actions"]
+                and saved["resets"] == receipts["resets"] == selected["resets"]
+                and saved["diagnostic"]["attempt"] == selected["attempt"] == original["selected"]
+                and saved["diagnostic"]["earlier_charges"] == discarded
+                and (saved["win"] is True or saved["actions"]+discarded == seal["budget"]),
+                "75 inconsistent closed charges "+game)
+        actions += saved["actions"]
+        resets += saved["resets"]
+        earlier += discarded
+    require(batch["actions"] == actions and batch["resets"] == resets and batch["earlier_charges"] == earlier
+            and batch["charged_actions"] == actions+earlier, "75 incomplete batch ledger")
 
 
 def verify_collection(root, rows, *, launch=None):
@@ -881,7 +956,8 @@ def verify_collection(root, rows, *, launch=None):
             and len(set(seal["games"])) == len(seal["games"]) == 25, "75 invalid opening seal")
     verified_build(manifest, seal)
     start = read(root, "checks/manifest.json")
-    require(type(start.pop("workers")) is int and start == seal, "75 different verification configuration")
+    workers = start.pop("workers")
+    require(type(workers) is int and workers > 0 and start == seal, "75 different verification configuration")
     # Normalize in-memory Counters and integer map keys exactly as persisted by the collector.
     persisted = json.loads(json.dumps(rows, allow_nan=False))
     require([row["game"] for row in persisted] == seal["games"]
@@ -889,6 +965,7 @@ def verify_collection(root, rows, *, launch=None):
             and read(root, "captures/collection-end.json") == dict(ending=seal, rows=persisted),
             "75 open batch or changed closing seal")
     require(evidence_batch(persisted), "75 missing independent game readings")
+    verify_batch_charges(read(root, "checks/batch/summary.json"), seal, persisted)
     attempts = []
     for row in persisted:
         game = row["game"]
