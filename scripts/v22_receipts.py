@@ -7,7 +7,7 @@ from scripts.v22_commitment import comparison_ticket
 from scripts.v22_operational import digest, legal, require
 from scripts.v22_timing import timing
 from scripts.v22_projection import ProjectionLedger
-from scripts.v22_object_history import classify_law, deletion_evidence, history_report, link_uses, refusal_rows
+from scripts.v22_object_history import classify_law, deletion_evidence, history_report, link_uses, refusal_rows, sufficient_readings
 from tests.bench.v21_common_online import audit, binding, classify, edits, image
 
 METRICS = {
@@ -94,7 +94,10 @@ def make_pairs(decision, prior, position, prefix):
             offer = decision["operational_domain"]["offers"][c["slot"]-1]
             p = decision["operational_domain"]["programs"][offer["program"]-1]
             identity = [c["kind"], p["axes"], p["pattern"], offer["group"]]
-            if "generated" in p["axes"]:
+            axes = sufficient_readings(p, "axes")
+            if len(axes) > 1:
+                identity.append(["axis_agreement", p["axis_agreement"], axes[1:]])
+            if any("generated" in key for key in axes):
                 policies = p["reader"]["policies"]
                 identity.append([item["code"] for item in policies] if p["reader"].get("agreement") == 1
                                 else policies[0]["code"])
@@ -267,7 +270,9 @@ class Receipts:
                        basis=offered["basis"], question=c["question"], goals=targets, experiment=c["experiment"],
                        positive=c["positive"], negative=c["negative"], opponent=c["opponent"],
                        primary=c["supplier"] == primary, changed=changed, hit=hit, next_consumption=None)
-            if "generated" in p["axes"]:
+            if "axis_agreement" in p:
+                use["axis_agreement"] = p["axis_agreement"]
+            if any("generated" in key for key in sufficient_readings(use)):
                 if p["reader"].get("agreement") == 1:
                     use["reader_codes"] = [item["code"] for item in p["reader"]["policies"]]
                 else:
