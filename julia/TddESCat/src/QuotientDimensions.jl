@@ -93,11 +93,23 @@ function quotient_codes(values)
     [get!(ids,value,length(ids)+1) for value in values]
 end
 
+# CAP factors are numerical and may be reused. Both lists of concrete
+# programs are local to the same root, including all finite aliases.
+struct QuotientProjection
+    from::Vector{Tuple}
+    to::Vector{Tuple}
+    parent::Vector{Int}
+    child::Vector{Int}
+    table::Vector{Int}
+end
+
 struct QuotientAxis
     program::Tuple
     values::Vector{Any}
     column::Vector{Int}
+    steps::Vector{QuotientProjection}
 end
+QuotientAxis(program,values,column)=QuotientAxis(program,values,column,QuotientProjection[])
 
 function quotient_axis(inputs,program)
     values=Any[quotient_read(input,program) for input in inputs]

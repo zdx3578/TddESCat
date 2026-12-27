@@ -81,12 +81,82 @@ end
 
 const QuotientOption=Tuple{Int,Int,QuotientAxis}
 
-function quotient_products!(emit,learning,axes,alternatives,answers,search,active)
+# Version 2 of the family reply gives direct numerical edges in parent-first
+# order. A column may be shared across families, the set of executable
+# readers at either end belongs to exactly one family.
+function quotient_paths!(learning,roots,columns,ids,data)
+    length(data)>=7 || error("Missing quotient parent relation")
+    count=data[7]
+    0<=count<=(length(data)-7)÷3 || error("Incomplete quotient parent relation")
+    parents=Dict{Tuple{Int,Int},Vector{Int}}()
+    names=Dict{Tuple{Int,Int},Vector{Tuple}}()
+    for (i,row) in pairs(roots),axis in row
+        push!(get!(Vector{Tuple},names,(i,ids[axis.column])),axis.program)
+    end
+    for offset in 8:3:7+3count
+        i,p,q=data[offset],data[offset+1],data[offset+2]
+        haskey(names,(i,p)) && haskey(names,(i,q)) && p!=q ||
+            error("Edge from a different quotient family")
+        root=ids[roots[i][1].column]
+        q!=root && (p==root || haskey(parents,(i,p))) || error("Disconnected quotient path")
+        existing=get!(Vector{Int},parents,(i,q))
+        p in existing && error("Repeated parent edge")
+        push!(existing,p)
+    end
+    count_quotient!(learning,:family_edges,count)
+    proofs=Dict{Tuple{Int,Int},Vector{Int}}()
+    cache=Dict{Tuple{Int,Int},Vector{QuotientProjection}}()
+    function path(i,q)
+        key=(i,q)
+        haskey(cache,key) && return cache[key]
+        root=ids[roots[i][1].column]
+        steps=QuotientProjection[]
+        seen=Set{Int}()
+        function traverse(child)
+            (child==root || in!(child,seen)) && return
+            haskey(parents,(i,child)) || error("Missing quotient predecessor")
+            for parent in parents[(i,child)]
+                traverse(parent)
+                table=get!(proofs,(parent,child)) do
+                    p=columns[parent]
+                    target=columns[child]
+                    factor=quotient_factor!(learning.worker,[p],target)
+                    factor.witness==(0,0) && maximum(target)<maximum(p) &&
+                        factor.classes==p && factor.table[p]==target || error("Uncertified quotient map")
+                    count_quotient!(learning,:edge_diagrams)
+                    factor.table
+                end
+                push!(steps,QuotientProjection(names[(i,parent)],names[(i,child)],
+                    columns[parent],columns[child],table))
+            end
+        end
+        traverse(q)
+        if !isempty(steps)
+            depth=Dict(root=>0)
+            for step in steps
+                from,to=ids[step.parent],ids[step.child]
+                depth[to]=max(get(depth,to,0),depth[from]+1)
+            end
+            learning.counts[:maximum_quotient_depth]=max(get(learning.counts,:maximum_quotient_depth,0),depth[q])
+            count_quotient!(learning,:verified_family_edges,length(steps))
+        end
+        cache[key]=steps
+    end
+    function attach(option)
+        i,rank,axis=option
+        steps=path(i,ids[axis.column])
+        isempty(steps) && return option
+        (i,rank,QuotientAxis(axis.program,axis.values,axis.column,steps))
+    end
+    8+3count,attach
+end
+
+function quotient_products!(emit,learning,axes,alternatives,answers,search,active;fit=false)
     if isempty(alternatives) || isempty(active)
         # A seed already describes a product of independently rebindable
         # programs. Pass that product on without enumerating tuples.
         for seed in search.solutions
-            emit([QuotientOption[(i,1,axes[i]) for i in alias] for alias in seed.aliases])
+            emit([QuotientOption[(i,1,axes[i]) for i in alias] for alias in seed.aliases],identity)
         end
         return
     end
@@ -112,7 +182,7 @@ function quotient_products!(emit,learning,axes,alternatives,answers,search,activ
     end
     request=IOBuffer()
     println(request,length(answers))
-    println(request,-1)
+    println(request,fit ? -2 : -1)
     println(request,length(columns)," ",length(roots)," ",length(search.solutions))
     println(request,join(answers,' '))
     for col in columns
@@ -138,7 +208,7 @@ function quotient_products!(emit,learning,axes,alternatives,answers,search,activ
     count_quotient!(learning,:terminal_products,blocks)
     # Only decode here. Check the returned membership against the source
     # family and its original rows before applying a CAP action diagram.
-    cursor=7
+    cursor,attach=fit ? quotient_paths!(learning,roots,columns,ids,data) : (7,identity)
     steps=QuotientSteps()
     minima=Set(Tuple(ids[axes[first(alias)].column] for alias in seed.aliases) for seed in search.solutions)
     for _ in 1:blocks
@@ -163,7 +233,7 @@ function quotient_products!(emit,learning,axes,alternatives,answers,search,activ
                     origin,target=ids[a],ids[b]
                 end
                 ids[a]==origin && ids[b]==target || error("Unequal quotient alternatives")
-                j==1 || quotient_step!(steps,a,b).strict || error("Nonquotient replacement")
+                j==1 || fit || quotient_step!(steps,a,b).strict || error("Nonquotient replacement")
                 push!(options,(i,j,rank))
             end
             allunique(options) || error("Repeated quotient program")
@@ -171,7 +241,7 @@ function quotient_products!(emit,learning,axes,alternatives,answers,search,activ
             push!(product,QuotientOption[(i,rank,roots[i][j]) for (i,j,rank) in options])
         end
         Tuple(base) in minima || error("Unknown quotient ancestor")
-        emit(product)
+        emit(product,attach)
     end
     cursor==length(data)+1 || error("Broken quotient frontier")
     nothing
@@ -186,7 +256,7 @@ function quotient_frontier!(learning,axes,alternatives,answers,search,active=quo
     solutions=Vector{QuotientAxis}[]
     diagrams=QuotientProof[]
     proofs=Dict{Vector{Int},QuotientProof}()
-    quotient_products!(learning,axes,alternatives,answers,search,active) do product
+    quotient_products!(learning,axes,alternatives,answers,search,active;fit) do product,attach
         if fit
             n=length(answers)
             joint=joint_column((first(options)[3].column for options in product),n)
@@ -203,6 +273,12 @@ function quotient_frontier!(learning,axes,alternatives,answers,search,active=quo
             end
             proof.witness==(0,0) || error("invalid sufficient reading")
             count_quotient!(learning,:shared_programs,size-1)
+            # Do not construct authority or projections for unsupported products.
+            if attach!==identity
+                for options in product
+                    map!(attach,options,options)
+                end
+            end
         end
         for recipe in Iterators.product(product...)
             choices=sort!(collect(QuotientOption,recipe);by=first)

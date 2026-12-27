@@ -112,6 +112,13 @@ ACTestQuotientOrder := function()
     if reply[6]<>1 or reply{[7..Length(reply)]}<>[1,1,1,4,1] then
         Error("failed to reach the common strict quotient ",reply);
     fi;
+    # Both intermediate partitions are immediate parents of the same
+    # result, only the second family has a direct root-to-terminal edge.
+    reply:=ACQuotientFrontier(cols,y,[[1,2,3,4,2],[1,4],[1]],[[1]],2);
+    if reply[7]<>5 or Set(List([0..4],i->reply{[8+i*3..10+i*3]}))<>
+        [[1,1,2],[1,1,3],[1,2,4],[1,3,4],[2,1,4]] then
+        Error("unwitnessed shortcut or lost cover ",reply);
+    fi;
     Print("incomparable quotients and independent families checked\n");
 end;
 

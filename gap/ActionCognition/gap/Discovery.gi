@@ -174,10 +174,12 @@ end;
 # names an observed partition, not a licence to substitute that reading.
 # Minima use partition ids. Never multiply the program aliases to decide
 # whether a joint reading is sufficient.
-ACQuotientFrontier := function(columns,answers,families,minima)
+ACQuotientFrontier := function(columns,answers,families,minima,options...)
     local n,graph,checked,split,steps,proper,admitted,branching,
           origins,rank,r,root,row,k,ordered,visit,by_image,allowed,tries,
-          sufficient,blocks,solve,seed,result,piece,choices,tests;
+          sufficient,blocks,solve,seed,result,piece,choices,tests,links,linked,trace,audit;
+    audit:=options=[2];
+    if not IsEmpty(options) and not audit then Error("unknown quotient protocol"); fi;
     n:=Length(answers);
     if n<1 or IsEmpty(columns) or not ForAll(columns,c->Length(c)=n and
         Minimum(c)>=1 and Maximum(c)<=n) or Length(Set(columns))<>Length(columns)
@@ -280,6 +282,38 @@ ACQuotientFrontier := function(columns,answers,families,minima)
     end;
     for seed in minima do solve(seed); od;
     result:=[checked,split,admitted,branching,tests,Length(blocks)];
+    # Recover the Hasse predecessors for every terminal requested by a
+    # particular program family. Equal columns still have separate program
+    # aliases. Along a sufficient terminal product replacing one coordinate
+    # by an ancestor preserves sufficiency, so no other family can donate
+    # a missing link. Return the observed column IDs, never invented ranks.
+    if audit then
+        links:=[]; linked:=List(families,x->[]);
+        trace:=function(group,q)
+            local candidates,source,p;
+            source:=families[group][1];
+            if q=source or IsBound(linked[group][q]) then return; fi;
+            linked[group][q]:=true;
+            candidates:=Filtered(allowed[group],v->proper(v,q));
+            if IsEmpty(candidates) then
+                Add(links,[group,source,q]);
+                return;
+            fi;
+            for p in candidates do
+                if not ForAny(candidates,v->proper(p,v)) then
+                    trace(group,p);
+                    Add(links,[group,p,q]);
+                fi;
+            od;
+        end;
+        for piece in blocks do
+            for choices in piece do
+                for row in choices do trace(row[1],families[row[1]][row[2]]); od;
+            od;
+        od;
+        Add(result,Length(links));
+        for row in links do Append(result,row); od;
+    fi;
     for piece in blocks do
         Add(result,Length(piece));
         for choices in piece do
