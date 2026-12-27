@@ -413,3 +413,81 @@ function position_experiments!(offers,bank,obs,decision,agenda,context,before;
     end
     return offers
 end
+
+# Disposable view over the effective suffix of the response index. Never
+# bridge a reset, a missing receipt or a source withdrawn during revision.
+# The only owner of observations is the existing public journal.
+function position_backoff!(load,cache,entry,admission,records)
+    obs=entry.observation
+    before=entry.event["event_id"]
+    isnothing(admission) && return nothing
+    stamp=admission.report.stamp
+    stamp.before==before && stamp.menu==obs.available_actions && stamp.frame==frame_key(last(obs.frames)) ||
+        error("Position request crossed a decision")
+    (stamp.locked || obs.state!="NOT_FINISHED" || 6 ∉ obs.available_actions ||
+        any(a->a.row.command[1]==6,admission.allowed)) && return nothing
+    events=admission.report.events
+    length(records)==length(events) && all(i->records[i].change.event==events[i],eachindex(records)) ||
+        error("Position sources differ from the admitted prefix")
+    start=length(records)+1
+    next=before
+    clicks=0
+    while start>1
+        change=records[start-1].change
+        change.event==next || break
+        start-=1
+        clicks+=change.command[1]==6
+        next=change.before
+    end
+    # A disagreement needs two known answers even before scope checking.
+    if clicks<2
+        cache[]=nothing
+        return nothing
+    end
+    state=cache[]
+    if isnothing(state) || state.bank.game!=obs.game_id || state.root!=next ||
+            length(state.events)>length(records)-start+1 ||
+            any(i->state.events[i]!=events[start+i-1],eachindex(state.events))
+        config=TOML.parsefile(normpath(joinpath(@__DIR__,"../../../config/v21_role_vectors.toml")))
+        state=(;bank=PositionBank(obs.game_id,next,config["functions"]),root=next,events=String[])
+    end
+    # Failed verification cannot leave a partially advanced cursor.
+    cache[]=nothing
+    bank=state.bank
+    firstrow=start+length(state.events)
+    if firstrow<=length(records)
+        prior=load(bank.before)
+        for i in firstrow:length(records)
+            r=records[i]
+            c=r.change
+            item=i==length(records) ? entry : load(c.event)
+            prior.event["event_id"]==c.before==bank.before && item.event["event_id"]==c.event &&
+                item.event["before_ref"]==c.before && item.event["completion"]=="confirmed" &&
+                prior.event["completion"]=="confirmed" && action_key(item.observation.action)==c.command &&
+                last(prior.observation.frames)==r.prior && prior.observation.available_actions==r.menu &&
+                receipt_query_boundary(prior.observation,item.observation).history==:continuous &&
+                AdjacentEffects.edits(r.prior,last(item.observation.frames))==c.endpoint ||
+                error("Unbound public position evidence")
+            update_positions!(bank,prior.observation,item)
+            push!(state.events,c.event)
+            prior=item
+        end
+    end
+    bank.before==before || error("Position reader missed a confirmed edge")
+    cache[]=state
+    return bank
+end
+
+function recover_positions!(cache,store,entry,admission,memory)
+    isnothing(memory.quotient) && return nothing
+    position_backoff!(cache,entry,admission,memory.quotient.responses.records) do ref
+        experiment_entry(store,experiment_event(store,ref))
+    end
+end
+
+# This record shows the role and candidates actually examined. A strict
+# comparison opens a question only. The ordinary action ledger records
+# whether a question reached arbitration and obtained a real reply.
+function position_readout(bank,trace)
+    (;version=1,before=bank.before,prefix=bank.prefix,reviews=trace)
+end

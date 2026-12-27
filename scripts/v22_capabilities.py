@@ -158,6 +158,7 @@ SPECIALIST = {
     "julia-v18_partition_rewrite": (38,),
     "julia-v21_role_vectors": (40,),
     "julia-v21_role_functions": (41,),
+    "julia-v22_position_recovery": (41,),
     "julia-v21_goal_probability": (54,),
     "julia-v22_literal_batch": (50, 51),
     "transport": (1, 3, 6, 14, 25),
@@ -1039,6 +1040,14 @@ def public_batch(root, kind, status, record, destination):
         details = dict(game=game, root=str(public), evidence=str(out), prefix=actual["last_prefix"],
                        commitments=actual["commitments"], steps=sha256((out/"steps.json").read_bytes()).hexdigest())
         total += actual["actions"]
+        for step in steps:
+            probe = step.get("position_recovery")
+            if probe is not None and probe["scopes"]:
+                facets = ["production", "independent"]
+                if probe["feedback"] is not None:
+                    facets.append("dispatch")
+                record((41,), facets, **details, event=step["event"], before=step["before"],
+                       decision=step["decision"], position=probe)
         if version is not None:
             links = json.loads(evidence_file(out, "handoffs.json")[1])
             handoffs[game] = handoff_index(links, game)

@@ -160,7 +160,7 @@ class Checks:
             ("stitch_rounds", out/"stitch-restart"), ("v22_plan_replay",), ("finite_policy",),
             ("v21_planning_mechanisms",), ("v21_planning_partitions",),
             ("v21_response_clocks",), ("v21_stroke_clocks",), ("v21_role_interfaces",),
-            ("v18_partition_rewrite",), ("v21_role_vectors",), ("v21_role_functions",),
+            ("v18_partition_rewrite",), ("v21_role_vectors",), ("v21_role_functions",), ("v22_position_recovery", out/"position_recovery.json"),
             ("v21_goal_probability",), ("v22_literal_batch",),
             ("v22_lineage",), ("v22_history_paths",), ("v22_history_feedback",), ("v19_history",), ("v19_conditional_history",),
             ("v22_role_review",), ("v22_role_service",),
@@ -195,7 +195,8 @@ class Checks:
                    "--mixed", out/"commitment.json.mixed")
         self.bench("v22_round_audit", out)
         for sample, source in (("admission", "admission.json"), ("admission_phases", "admission.json.phases"),
-                               ("transfer", "transfer.json"), ("reader_runtime", "reader_runtime.json")):
+                               ("transfer", "transfer.json"), ("reader_runtime", "reader_runtime.json"),
+                               ("position_recovery", "position_recovery.json")):
             if json.loads((out/source).read_bytes()) != json.loads(
                     (ROOT/"tests/fixtures"/("v22_"+sample+".json")).read_bytes()):
                 raise ValueError("Stale "+sample+" fixture")
