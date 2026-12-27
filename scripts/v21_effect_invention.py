@@ -288,7 +288,8 @@ def trial_domain(observation):
 
 
 class InventionAudit:
-    def __init__(self):
+    def __init__(self, *, compare_reads=False):
+        self.compare_reads = compare_reads
         self.counts = Counter()
         # Only a count survives breaks. Never carry values or bindings
         # from older interrupted runs into the current contiguous suffix.
@@ -672,7 +673,7 @@ class InventionAudit:
                 "Changed read generator protocol")
         if read_version and self.reader is None:
             from scripts.v21_read_generation import ReadGenerationAudit
-            self.reader = ReadGenerationAudit()
+            self.reader = ReadGenerationAudit(compare_uses=self.compare_reads)
         require((self.reader is not None) == bool(read_version), "Replaced generation ledger")
         require(type(version) is int and version in (0, 1) and (key in decision) == (key in check) == bool(version),
                 "Wrong phase invention protocol")

@@ -8,7 +8,7 @@ from scripts.check_v13_process import check_command_binding, public_response
 from scripts.v21_effect_invention import InventionAudit, require
 
 
-def review(public, image):
+def review(public, image, *, compare_reads=False):
     game = json.loads((public / "arc-source.json").read_bytes())["game_id"]
     if image is not None:
         require(image["game"] == game, "Wrong effect invention source")
@@ -19,7 +19,7 @@ def review(public, image):
                        read_generation_version=image.get("read_generation_version", 0))
     else:
         session = json.loads((public / "learning/session.json").read_bytes())
-    audit = InventionAudit()
+    audit = InventionAudit(compare_reads=compare_reads)
     from scripts.v22_phase_lineage import PhaseLineage, replay_uses
     lineage = PhaseLineage()
     previous = None
@@ -55,6 +55,8 @@ def review(public, image):
         previous = event, response
     require(image is None or next(rows, None) is None, "Unknown receipt")
     report = dict(game=game, **audit.report())
+    if compare_reads and audit.reader is not None:
+        report["read_generation_comparisons"] = audit.reader.comparisons()
     if session.get("phase_branch_version") and not session["frozen"]:
         report["phase_lineage"] = dict(**lineage.report(), fixed_replay=image is not None)
     return report
@@ -63,8 +65,9 @@ def review(public, image):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--replay", type=Path)
+    parser.add_argument("--compare-reads", action="store_true")
     parser.add_argument("public", nargs="+", type=Path)
     args = parser.parse_args()
     images = json.loads(args.replay.read_bytes()) if args.replay else [None] * len(args.public)
     for source, sequence in zip(args.public, images, strict=True):
-        print(json.dumps(review(source, sequence), sort_keys=True), flush=True)
+        print(json.dumps(review(source, sequence, compare_reads=args.compare_reads), sort_keys=True), flush=True)

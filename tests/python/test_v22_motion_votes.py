@@ -61,6 +61,83 @@ class MotionVotes(TestCase):
         self.declared["n"]["joint_prediction"] = {"rows": []}
         self.assertEqual(self.votes(), {})
 
+    def partial(self):
+        # The first component moves. There are two identical other members
+        # before dispatch, one of which disappears. No new target identifies it.
+        base = dict(self.frame, frame=[[[1, 1, 0, 2, 0, 2], [0] * 6]])
+        result = dict(self.frame, frame=[[[0, 0, 0, 2, 0, 2], [1, 1, 0, 0, 0, 0]],
+                                         [[0, 0, 0, 0, 0, 2], [1, 1, 0, 0, 0, 0]]])
+        evidence = dict(action=self.event["action"], before_ref="b", event_ref="r", complete=False,
+                        alternatives=["intermediate_frames_require_separate_interpretation"],
+                        public_delta=dict(response_trace=[dict(changed_pixels=n, response_frame=i)
+                                                         for i, n in enumerate((4, 1))]),
+                        effects=[dict(family="translation", before=[[0, 0, 1], [1, 0, 1]],
+                                      after=[[0, 1, 1], [1, 1, 1]], values=[0, 1],
+                                      changed=[[0, 0], [0, 1], [1, 0], [1, 1]],
+                                      context=dict(unmatched_before=1, stationary=0))])
+        for i, row in enumerate(self.rows):
+            name = "translation-3-0" if i else "translation-0-0"
+            ref = row["query_ref"]
+            declaration = self.declared[ref]
+            declaration.update(channel=name, port=i+1, operand=[[3, 0, 2]] if i else evidence["effects"][0]["before"])
+            self.frozen["claim-"+ref] = deepcopy(declaration)
+            value = None if i else [0, 1]
+            row.update(channel=name, joint_status="refuted", observable=not i, actual=value, raw_value=value,
+                       observation_reason="local_receipt_incomplete" if i else "observed",
+                       raw_effect=None if i else False, status="unknown", agreement="unknown")
+        return dict(effect_query_checks=self.rows, evidence=evidence), base, result
+
+    def partial_votes(self, scenario):
+        check, base, result = scenario
+        return local_motion_votes(set(self.declared), self.declared, check, self.prediction, self.event, base, result)
+
+    def test_joint_counterexample_with_no_second_image(self):
+        scenario = self.partial()
+        self.assertEqual(self.partial_votes(scenario), {"n": "unknown", "p": "unknown"})
+        self.rows.reverse()
+        self.assertEqual(self.partial_votes(scenario), {"p": "unknown", "n": "unknown"})
+        # Repeated qualifications of the same port never create a new missing member.
+        self.declared["p"]["port"] = self.frozen["claim-p"]["port"] = 1
+        with self.assertRaises(ValueError):
+            self.partial_votes(scenario)
+
+    def test_wrong_partial_motion_is_not_a_pending_answer(self):
+        scenario = self.partial()
+        for i, changes in ((0, dict(actual=[1, 0])), (0, dict(status="supported", agreement="supported")),
+                           (0, dict(raw_effect=True)), (1, dict(status="refuted")),
+                           (1, dict(raw_value=[0, 1])), (1, dict(observable=True)),
+                           (1, dict(applicability="inapplicable")), (1, dict(event="foreign"))):
+            check, before, result = deepcopy(scenario)
+            check["effect_query_checks"][i].update(changes)
+            with self.subTest(change=changes), self.assertRaises(ValueError):
+                self.partial_votes((check, before, result))
+        for field in ("event_ref", "before_ref", "action", "complete"):
+            check, before, result = deepcopy(scenario)
+            check["evidence"][field] = "changed"
+            with self.subTest(field=field), self.assertRaises(ValueError):
+                self.partial_votes((check, before, result))
+        for key in ("port", "context", "definition_version", "semantic_digest"):
+            old = self.declared["p"][key]
+            self.declared["p"][key] = "other"
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                self.partial_votes(scenario)
+            self.declared["p"][key] = old
+        for case in ("wrong_motion", "wrong_trace", "new_arrival", "lost_sibling", "duplicate"):
+            check, before, result = deepcopy(scenario)
+            if case == "wrong_motion":
+                check["evidence"]["effects"][0]["values"] = [0, 2]
+            if case == "wrong_trace":
+                check["evidence"]["public_delta"]["response_trace"][0]["changed_pixels"] = 1
+            if case == "new_arrival":
+                result["frame"][-1][1][3] = 2
+                check["evidence"]["public_delta"]["response_trace"][1]["changed_pixels"] = 2
+            if case == "lost_sibling":
+                check["effect_query_checks"].pop()
+            if case == "duplicate":
+                check["effect_query_checks"].append(check["effect_query_checks"][1])
+            with self.subTest(case=case), self.assertRaises(ValueError):
+                self.partial_votes((check, before, result))
+
     def test_damaged_evidence(self):
         for change in (dict(status="supported"), dict(event="other"), dict(raw_effect=False),
                        dict(actual=[0, 1]), dict(applicability="applicable")):

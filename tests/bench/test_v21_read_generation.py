@@ -9,11 +9,13 @@ from scripts.v21_effect_invention import InventionAudit, validate_route
 from scripts.v21_read_generation import ReadGenerationAudit, source_scope, read_cases, unedited
 
 
-def verify_cycles(records):
-    audit = ReadGenerationAudit()
+def verify_cycles(records, *, comparisons=None):
+    audit = ReadGenerationAudit(compare_uses=comparisons is not None)
     for row in records:
         audit.verify(row["packet"], row["source"], row["groups"], row["routes"],
                      invalid=set(row["invalid"]), ports=row["ports"])
+    if comparisons is not None:
+        comparisons.update(audit.comparisons())
     return audit.report()
 
 
@@ -56,8 +58,19 @@ class ReadGenerationTests(unittest.TestCase):
 
 if __name__ == "__main__":
     emitted = json.loads(Path(sys.argv[1]).read_bytes())
-    report = verify_cycles(emitted)
+    costs = {}
+    report = verify_cycles(emitted, comparisons=costs)
+    assert report == verify_cycles(emitted)
     assert len(report["grants"]) == 2
+    parent, child = costs["publications"]
+    assert child["prior"] == parent["definition"] and child["parent"] == parent["child"]
+    used = {row["order"]: row for row in costs["applications"]}
+    assert sorted(used) == [9, 10, 11, 12, 13, 14, 16, 18, 20]
+    assert used[13]["before"] == parent["child"] and used[13]["after"] == child["child"]
+    assert all(used[i]["grant"] == parent["definition"] for i in (9, 12, 14, 16))
+    assert all(used[i]["grant"] == child["definition"] for i in (13, 18, 20))
+    assert costs["charged"] == costs["compared"] == 9 and costs["outcomes"] == {"reduced": 9}
+    assert [costs["matched_costs"][arm]["states"] for arm in ("parent", "child")] == [39, 24]
     for change in ("epoch", "proof", "sources", "counters", "program", "order", "scope"):
         wrong = deepcopy(emitted)
         altered = wrong[12]["packet"]
