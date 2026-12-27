@@ -6,7 +6,7 @@ import json
 
 import numpy as np
 
-from scripts.v22_reader_check import generated_word, reader_policy
+from scripts.v22_reader_check import generated_sections, generated_word, reader_policy
 
 
 def require(ok, message):
@@ -126,6 +126,9 @@ def check_program(p, history, patterns, by_event):
                 for f, point in zip(inputs, points, strict=True):
                     f["generated"] = generated_word(reader, pattern, point)
         names.append("offsets")
+    if reader is not None and "agreement" in p.get("reader", {}):
+        require(type(p["reader"]["agreement"]) is int, "invalid reader agreement")
+        reader["agreement"] = 1
     require(reader == p.get("reader") and (reader is not None) == ("reader" in p),
             "unverified reader frontier")
     if conflict(inputs, outputs, names) != [0, 0]:
@@ -172,6 +175,11 @@ def check_offer(offer, p, proof, frame, menu, last, attempts):
     f = features(pattern, origin, cmd, prev, p.get("reader"))
     group = classes.get(projection(f, axes))
     require(group and group not in blocked and offer["group"] == group, "unseen response")
+    if p.get("reader", {}).get("agreement") == 1:
+        points = [(r["command"][1]-o[0], r["command"][2]-o[1]) for r, o in rows]
+        current = generated_sections(p["reader"], pattern, points, values, (cmd[1]-origin[0], cmd[2]-origin[1]))
+        require(current["answer"] is not None and current["answer"] == values[cls.index(group)],
+                "incomplete or contradictory reader family")
     positive, negative = [], []
     ref = tuple(c for _, _, c in pattern)
     inverse = False

@@ -239,11 +239,15 @@ function apply_role(worker,role,frame,origin,command;previous=0)
     (1<=a<=5 && x==y==-1 || a==6 && checkbounds(Bool,frame,y+1,x+1)) || return nothing
     query=a==6 ? (1,a,x-origin[1],y-origin[2]) : (1,a,-1,-1)
     word=only(role_offsets(worker,[role_geometry(role.pattern)],[query]))
-    if :generated in role.axes
+    if !isnothing(role.reader)
         a==6 || return nothing
         point=query[3:4]
-        value=read_role_points(worker,role.pattern,role.reader,[point])[point]
-        return role_result(role,origin,command,word,previous;generated=value)
+        verdict=read_role_points(worker,role.pattern,role.reader,[point])[point]
+        verdict.code>0 || return nothing
+        result=role_result(role,origin,command,word,previous;generated=verdict.word)
+        isnothing(result) && return nothing
+        role.labels[first(result.support)]==verdict.code || return nothing
+        return result
     end
     role_result(role,origin,command,word,previous)
 end
@@ -295,18 +299,22 @@ function role_preimages(worker,role,previous,menu)
         # larger predicted fibre has no support for changing the command.
         result=Tuple{Command,OffsetWord}[]
         6 in menu || return result
-        points=Address[]
         seen=Set{Address}()
         for (i,e) in pairs(role.examples)
             all(e.answer .!= prior) || continue
             point=role_query(e)[3:4]
             point in seen && continue
             push!(seen,point)
-            push!(points,point)
             push!(result,((6,point...),role.offsets[i]))
         end
-        readings=read_role_points(worker,role.pattern,role.reader,points)
-        all(p->readings[p]==role.reader.observed[p],points) || error("Reader no longer binds")
+        # The opponent is itself a prediction. Check it on the same
+        # evidence cut, even when only changed actions enter the inverse.
+        readings=read_role_points(worker,role.pattern,role.reader,collect(keys(role.reader.observed)))
+        for (i,(x,y,label)) in pairs(role.reader.training)
+            response=readings[(x,y)]
+            response.code==label && response.word==role.reader.observed[(x,y)] &&
+                all(k->insorted(i,response.pools[k]),response.refs) || error("Reader no longer binds")
+        end
         return result
     end
     words=OffsetWord[]

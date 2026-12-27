@@ -72,6 +72,17 @@ N.with_backend(N.contract()) do
         pop!(both.offer.negative)
         shortened=merge(both,(;row=merge(both.row,(;negative=1))))
         @test_throws ErrorException commit(shortened)
+        # The first policy has a plausible answer off the observed row.
+        # A second explanation has no support there. No mandatory click.
+        role=contract.offer.role
+        disputed=(-1,-3)
+        family=A.read_role_points(A.ACTIVE_QUOTIENT[],role.pattern,role.reader,[(1,0),(-1,0),disputed])
+        @test family[(1,0)].code!=family[(-1,0)].code
+        @test family[disputed].refs[1]!=0 && !isempty(family[disputed].missing)
+        @test isempty(family[disputed].word) && family[disputed].code==0
+        @test family[disputed].unshared>family[disputed].shared
+        higher=circshift(initial,(2,1))
+        @test isnothing(A.apply_role(A.ACTIVE_QUOTIENT[],role,higher,(3,3),(6,2,0)))
         # Withdrawing a future binding must fail before issuing a command.
         e=contract.offer
         delete!(e.role.reader.observed,(e.command[2]-e.origin[1],e.command[3]-e.origin[2]))

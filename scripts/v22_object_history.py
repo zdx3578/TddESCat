@@ -112,9 +112,17 @@ def classify_law(use, previous):
     from scripts.v22_operational import features
     # Output values are part of the learned claim. The actual reply is not.
     generated = "generated" in use["readings"]
-    require(generated == ("reader_code" in use), "missing or extraneous reader code")
-    reader = {"policies": [{"code": use["reader_code"]}]} if generated else None
+    codes = use.get("reader_codes")
+    if "reader_codes" in use:
+        require(isinstance(codes, list) and codes and "reader_code" not in use
+                and len({digest(row) for row in codes}) == len(codes), "invalid reader family")
+    require(generated == ("reader_code" in use or "reader_codes" in use), "missing or extraneous reader code")
+    reader = {"policies": [{"code": use["reader_code"]}]} if "reader_code" in use else None
     f = features(use["members"], tuple(use["origin"]), use["action"], previous, reader)
+    if codes:
+        from scripts.v22_reader_check import policy_word
+        point = tuple(x-u for x, u in zip(use["action"][1:], use["origin"], strict=True))
+        f["generated"] = tuple(policy_word(code, use["members"], point) for code in codes)
     key = projection(f, use["readings"])
     u, v = use["origin"]
     outcome = sorted((x-u, y-v, c, value) for x, y, c, value in use["goals"])
@@ -122,7 +130,7 @@ def classify_law(use, previous):
             "contract changed its fixed target")
     identity = [use["members"], use["readings"], key, outcome]
     if generated:
-        identity.append(use["reader_code"])
+        identity.append(codes or use["reader_code"])
     return digest(identity)
 
 

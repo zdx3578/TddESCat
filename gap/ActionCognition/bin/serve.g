@@ -110,7 +110,7 @@ ACRequest := function(stream,op,n,state)
         return ACObligations(rows,List([1..n],i->ACReadGroup(stream,5)));
     elif op=19 or op=20 then
         parameters:=ACRead(stream,2);
-        if parameters[1]<1 or parameters[2]<0 or (op=19)<>(parameters[2]=0) then
+        if parameters[1]<1 or (op=19)<>(parameters[2]=0) then
             Error("invalid role program header");
         fi;
         legs:=List([1..parameters[1]],i->ACReadGroup(stream,2));
@@ -118,6 +118,10 @@ ACRequest := function(stream,op,n,state)
         if op=19 then
             answers:=ACRead(stream,n);
             return ACSynthesize(legs,rows,answers);
+        fi;
+        if parameters[2]<0 then
+            answers:=ACReadGroup(stream,4);
+            return ACInterpretSections(List([1..-parameters[2]],i->ACReadGroup(stream,3)),legs,answers,rows);
         fi;
         return ACProgramWire(List([1..parameters[2]],i->ACRead(stream,3)),legs,rows);
     elif op=21 then
