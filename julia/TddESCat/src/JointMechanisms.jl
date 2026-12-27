@@ -529,6 +529,7 @@ function refine_measurement_scope(rule,trials;work=1,language=nothing,frame_comp
         readings=copy(model.readings)
         capacity=isnothing(model.measurement) ? nothing : meter_length(model.measurement.face.box)
         changed=expanded
+        refit=length(pending)>1 ? RefitSingletons(f) : nothing
         for trial in pending
             row=numeric_training_row(model,trial;language=f.role_language,
                 scope_witness=startswith(rule.id,"domain-refinement-") && trial.sample.event_id==rule.training_event)
@@ -544,7 +545,7 @@ function refine_measurement_scope(rule,trials;work=1,language=nothing,frame_comp
                 old=get(model.numeric.rows,event,nothing)
                 isnothing(old) || union!(reads,old.reads)
             end
-            observe_numeric!(f,event,row.before,row.after,row.state;capacity,reads,
+            observe_numeric!(f,event,row.before,row.after,row.state;capacity,reads,refit,
                 guard_input=get(row,:guard_input,nothing))
             idx=findfirst(r->r.event==event,readings)
             if !isnothing(row.before) && !isnothing(row.after)
@@ -554,6 +555,10 @@ function refine_measurement_scope(rule,trials;work=1,language=nothing,frame_comp
                 deleteat!(readings,idx)
             end
             advance_numeric!(f,work)
+        end
+        if !isnothing(refit) && refit.requested>0
+            count_work!("numeric_refit_singletons_requested",refit.requested)
+            count_work!("numeric_refit_singletons_scheduled",refit.scheduled)
         end
         changed || return model
         return EffectModel(model.family,model.template,model.position,model.values,model.visibility,
