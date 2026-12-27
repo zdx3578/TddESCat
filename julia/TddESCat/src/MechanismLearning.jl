@@ -48,16 +48,40 @@ mutable struct TrialFrameReader
     measured::IdDict{Matrix{UInt8},NamedTuple{(:groups,:enclosure),Tuple{Vector{MotionShape},Vector{Any}}}}
     keys::GuardKeys
     requests::Int
+    clicks::IdDict{MotionShape,Dict{Pixel,String}}
+    click_requests::Int
 end
 
 function trial_component_reader(seed_frame=nothing,seed_regions=nothing)
-    reader=TrialFrameReader(IdDict(),IdDict(),GuardKeys(),0)
+    reader=TrialFrameReader(IdDict(),IdDict(),GuardKeys(),0,IdDict(),0)
     if !isnothing(seed_regions)
         reader.parts[seed_frame]=(;seed_regions.groups,seed_regions.owner)
     end
     return reader
 end
 (reader::TrialFrameReader)(frame)=get!(() -> color_components(frame),reader.parts,frame)
+
+# Scope tests need only the visible support and point in this frozen
+# batch. No click verdict, association or prediction is shared across rules.
+function trial_click_profile(reader::TrialFrameReader,support,point)
+    reader.click_requests+=1
+    profiles=get!(Dict{Pixel,String},reader.clicks,support)
+    return get!(() -> click_profile(support,point),profiles,point)
+end
+
+function trial_click_matches(reader,scope,trial,groups=nothing)
+    isnothing(scope) && return false
+    if reader isa TrialFrameReader
+        id,x,y=action_key(trial.action)
+        id==6 || return false
+        regions=reader(trial.sample.before)
+        checkbounds(Bool,regions.owner,y+1,x+1) || return false
+        support=regions.groups[regions.owner[y+1,x+1]]
+        return trial_click_profile(reader,support,(x,y)) == trial_click_profile(reader,scope.support,scope.point)
+    end
+    binding=transition_binding(trial.action,isnothing(groups) ? public_components(trial.sample.before) : groups)
+    return !isnothing(binding) && binding.profile==click_profile(scope.support,scope.point)
+end
 
 function trial_measurements(frame,reader)
     if reader isa TrialFrameReader
@@ -72,6 +96,11 @@ function trial_measurements(frame,reader)
 end
 
 function report_trial_work!(reader)
+    if reader.click_requests>0
+        computed=sum(length,values(reader.clicks);init=0)
+        count_work!("historical_click_profiles",computed)
+        count_work!("historical_click_profiles_skipped",reader.click_requests-computed)
+    end
     count_work!("guard_key_serializations",length(reader.keys.encoded))
     count_work!("guard_key_serializations_skipped",reader.keys.requests-length(reader.keys.encoded))
     count_work!("historical_frame_measurements",length(reader.measured))
@@ -296,7 +325,7 @@ function fit_joint_condition(rule, trials, limits;frontier=nothing,knowledge=not
                              association_scope=isnothing(knowledge) ? nothing : knowledge.trial_scope,
                              frame_components=trial_component_reader())
     rule = refine_measurement_scope(rule,trials;work=something(get(limits,:guard_work,nothing),1),
-        language=isnothing(knowledge) ? nothing : knowledge.role_language)
+        language=isnothing(knowledge) ? nothing : knowledge.role_language,frame_components)
     chosen = JointTrialAssessment[]
     rows = MotionExample[]
     actions = PublicActionKey[]
@@ -552,7 +581,7 @@ function archive_trial!(knowledge, trial, limits;deferred_open_rules=(),frame_co
         known=Set(r.id for r in knowledge.rules)
         work=JointMechanism[]
         witnesses=Dict{Tuple,Vector{MeterBinding}}()
-        for rule in knowledge.rules, candidate in revised_count_scopes(rule,trial,meters,pre,post;known,witnesses)
+        for rule in knowledge.rules, candidate in revised_count_scopes(rule,trial,meters,pre,post;known,witnesses,frame_components)
             candidate.id in known && continue
             push!(known,candidate.id);push!(work,candidate)
         end
@@ -975,7 +1004,7 @@ function add_condition_support!(knowledge,key,model,ref,limits,frame_components)
     end
     condition = GuardSearch(guard.atoms,union(guard.support,[ref]),guard.excluded,filter(!=(ref),guard.unresolved),
         guard.complete,guard.feasible,guard.visited,guard.frontier,local_support,guard.origins)
-    rule = refine_measurement_scope(model.rule,knowledge.trials)
+    rule = refine_measurement_scope(model.rule,knowledge.trials;frame_components)
     knowledge.observed_conditions[key] = ActiveMechanism(rule,condition,model.counterexamples,
         model.unknown,model.meter_scopes,model.port_conditions)
 end

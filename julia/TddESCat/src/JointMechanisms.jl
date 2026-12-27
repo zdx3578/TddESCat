@@ -272,15 +272,13 @@ function numeric_calibration_reads(model)
 end
 
 """Propose the observable discrete count under a newly witnessed display boundary."""
-function revised_count_scopes(rule,trial,meters,pre,post;known=(),witnesses=Dict())
+function revised_count_scopes(rule,trial,meters,pre,post;known=(),witnesses=Dict(),frame_components=nothing)
     rule.action_id==trial.action["id"] && !isempty(meters) || return JointMechanism[]
     output=trial.effects
     isnothing(output) && return JointMechanism[]
     any(k->haskey(output.public_delta,k),("object_boundary","levels_completed")) && return JointMechanism[]
     if rule.action_id==6
-        binding=transition_binding(trial.action,pre)
-        (isnothing(rule.click) || isnothing(binding) || binding.profile!=click_profile(rule.click.support,rule.click.point)) &&
-            return JointMechanism[]
+        trial_click_matches(frame_components,rule.click,trial,pre) || return JointMechanism[]
     end
     sample=trial.sample
     worlds=JointMechanism[]
@@ -494,7 +492,7 @@ function backfill_numeric_guard!(f,event,before_id,row,capacity)
     return true
 end
 
-function refine_measurement_scope(rule,trials;work=1,language=nothing)
+function refine_measurement_scope(rule,trials;work=1,language=nothing,frame_components=nothing)
     any(e->!isnothing(e.numeric),rule.effects) || return rule
     source = findfirst(t->t.sample.event_id==rule.training_event,trials)
     isnothing(source) && return rule
@@ -507,9 +505,7 @@ function refine_measurement_scope(rule,trials;work=1,language=nothing)
         pending=filter(trials) do trial
             trial.action["id"]==action["id"] || return false
             if rule.action_id==6 && trial.action!=action
-                isnothing(rule.click) && return false
-                binding=transition_binding(trial.action,public_components(trial.sample.before))
-                (isnothing(binding) || binding.profile!=click_profile(rule.click.support,rule.click.point)) && return false
+                trial_click_matches(frame_components,rule.click,trial) || return false
             end
             event=trial.sample.event_id
             prior=get(model.numeric.rows,event,nothing)

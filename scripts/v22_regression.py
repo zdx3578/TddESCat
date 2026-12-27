@@ -168,7 +168,7 @@ class Checks:
             ("v22_gain_selection", self.gap),
             ("v22_revision_conditions",), ("v22_reader_runtime", out/"reader_runtime.json"),
             ("v21_control_service",), ("v21_slot_routes",), ("v21_native_control",), ("v22_grounded",),
-            ("v22_confirmation",), ("v22_payments",), ("v22_policy",), ("v22_relation_numeric_inputs",),
+            ("v22_confirmation",), ("v22_payments",), ("v22_policy",), ("v22_relation_numeric_inputs",), ("v177_training_components",),
             ("v22_guard_offsets",), ("v22_grounding",), ("v22_concepts",),
             ("v22_joint_search",), ("v22_join_support",), ("v22_integer_expressions",),
             ("v22_support_image_inputs",), ("v22_unclaimed",), ("v22_anti_unify",), ("v21_process_terms",), ("v22_window_routing",), ("v14_window_diagnosis",), ("v22_producer_nodes",), ("v22_open_diagrams",), ("v21_open_programs",),

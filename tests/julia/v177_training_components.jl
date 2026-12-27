@@ -135,3 +135,30 @@ const TC = TddESCat
         @test archive(foreign_receipt(seed.trial.sample.before_id),other_observation) == from_scratch
     end
 end
+
+@testset "Frozen clicks share only physical profiles across scope tests" begin
+    frame=zeros(UInt8,8,12)
+    frame[2:4,2:4].=3
+    frame[2:4,7:9].=3
+    frame[6:8,7:9].=5
+    scope=TC.ClickBinding(TC.point_component(TC.public_components(frame),(2,2)),(2,2),false)
+    reader=TC.trial_component_reader()
+    trial(a,p)=(sample=(before=a,),action=Dict("id"=>6,"x"=>p[1],"y"=>p[2]))
+    for p in ((2,2),(7,2),(6,2),(7,6),(0,0),(-1,0),(12,1))
+        row=trial(frame,p)
+        expected=TC.trial_click_matches(nothing,scope,row)
+        @test expected==(p in ((2,2),(7,2)))
+        @test TC.trial_click_matches(reader,scope,row)==expected
+        @test TC.trial_click_matches(reader,scope,row)==expected
+    end
+    @test reader.click_requests==20
+    @test sum(length,values(reader.clicks))==6
+    @test !TC.trial_click_matches(reader,nothing,trial(frame,(7,2)))
+    @test TC.trial_click_matches(reader,scope,trial(copy(frame),(7,2)))
+    @test sum(length,values(reader.clicks))==7
+    changed=copy(frame)
+    changed[3,8]=4
+    @test !TC.trial_click_matches(reader,scope,trial(changed,(7,2)))
+    @test TC.trial_click_matches(reader,scope,trial(frame,(7,2)))
+    @test isempty(TC.trial_component_reader().clicks)
+end
