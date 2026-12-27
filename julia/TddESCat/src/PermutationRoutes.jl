@@ -163,15 +163,10 @@ function decide_experiment_round(available,independent,context;early=true,prefer
                 isnothing(response_field(history,:controlled_requirement,nothing))
         end
         waiting_candidate=nothing
-        reason=if !isempty(history_continuations)
-            :continuing_history
-        elseif committed_control
-            :committed_control
-        elseif isempty(history_starts)
-            :no_history_start
-        elseif !all(observational_start(p) for p in available if p.question in history_starts)
-            :incompatible_history_start
-        else
+        reason=window_history_gate(isempty(history_continuations),!committed_control,!isempty(history_starts)) do
+            all(observational_start(p) for p in available if p.question in history_starts)
+        end
+        if isnothing(reason)
             ordinary=select_action_group(available,round_ready,round_ready,service_index,comparison_inputs;grouped)
             deferred=nothing
             if get(window_history,:routing_version,1)>=2 && ordinary.choice.question in history_starts
@@ -188,21 +183,17 @@ function decide_experiment_round(available,independent,context;early=true,prefer
             end
             choice=ordinary.choice
             waiting_candidate=choice.action
-            if record && choice.source==:intervention && choice.action!=ranked_group.choice.action
-                visit=(;choice.action,confirmed=action_key(choice.action) in visited)
+            considered=choice.source==:intervention && choice.action!=ranked_group.choice.action
+            confirmed=considered && action_key(choice.action) in visited
+            if record && considered
+                visit=(;choice.action,confirmed)
             end
-            if choice.source!=:intervention
-                :ordinary_not_intervention
-            elseif choice.action==ranked_group.choice.action
-                :same_action
-            elseif action_key(choice.action) in visited
-                :previously_confirmed
-            else
+            reason=window_review(choice.source==:intervention,ranked_group.choice.action,choice.action,confirmed)
+            if isnothing(reason)
                 history_review=(;request,original=ranked_group.choice,selected=choice)
                 isnothing(deferred) || (history_review=merge(history_review,(;deferred)))
                 priority=isnothing(deferred) ? Set{String}() : ordinary_ready
                 ranked_group=ordinary
-                nothing
             end
         end
         isnothing(reason) || (history_wait=(;id=request["id"],window=request["window"],

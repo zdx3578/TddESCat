@@ -92,6 +92,9 @@ def inventory(data, build):
 
 # Links to a relevant *partial* test, not an assertion of the full contract.
 SPECIALIST = {
+    "julia-v22_window_focus": (67, 68,),
+    "julia-v14_program_control": (67, 68,),
+    "julia-v21_permutation_plans": (67, 68,),
     "julia-v22_rigid_ports": (10,),
     "julia-v21_response_composites": (10,),
     "julia-v21_rigid_supports": (10,),
@@ -203,6 +206,8 @@ SPECIALIST = {
 
 # Static links remain source locators. They convey no runtime evidence.
 BRIDGES = (
+    ((67, 68,), "Decision", "ACWindowReview", "WindowRouting", 'input,"window_review"'),
+    ((67, 68,), "Decision", "ACConstructionSlice", "WindowRouting", 'input,"construction_slice"'),
     ((10,), "FiniteActions", "VisibleDiagram", "ResponseComposites", 'AdjacentEffects.registered_section(left,right,diagram)'),
     ((36,), "FiniteActions", "ACRolePushout", "RolePushout", 'buf,"role_pushout"'),
     ((11,), "Discovery", "ACMeasureIntervals", "PhaseOccupation", 'buf,"measure_intervals"'),
@@ -670,6 +675,7 @@ def transfer_sources(sealed, details, record):
 # Direct, single-purpose calls only. Generic authority transactions and
 # overloaded operations do not identify their sub-mode in the traffic log.
 TRAFFIC_TASKS = {
+    "window_review": (67, 68,), "construction_slice": (67, 68,),
     "role_pushout": (36,),
     "measure_intervals": (11,), "occupied_gap": (11,), "numeric_roles": (11,),
     "order_bounds": (33,),
