@@ -20,6 +20,38 @@ function select(m,k,entry,offers;locked)
     prefix=T.prepare_response_prefix!(m,k,entry,Dict();locked,require_sources=false)
     T.adjacent_selection(m,k,entry,offers;locked,prefix)
 end
+function check_restriction()
+    take(rows;locked=false,force=false)=T.ranked_alternatives(T.ranking_input(rows);locked,force_baseline=force)
+    a=offer(1)
+    trial=Any[a,offer(6),merge(offer(2),(follow=1,)),merge(offer(4),(experiment=true,)),
+        offer(3;chosen=1),offer(7),offer(6;rank=(3,)),offer(4;rank=(3,1)),offer(2)]
+    result=take(trial)
+    @test result.indices==[1,2,9]
+    @test result.blocked==[0,0,-6,-7,-8,5,4,4,0]
+    @test [r[4:6] for r in T.ranking_input(trial)[3:5]]==[[1,0,0],[0,1,0],[0,0,1]]
+    for (locked,force) in ((true,false),(false,true),(true,true))
+        s=take(trial;locked,force)
+        @test s.indices==[1] && all(==(locked ? -1 : -2),s.blocked)
+    end
+    for i in (3,4,5,6)
+        s=take([trial[i],a,trial[i]])
+        @test s.indices==[1] && s.blocked==[result.blocked[i],3,3]
+    end
+    @test take(fill(a,512)).indices==collect(1:512)
+    for mask in 0:127
+        enabled(k)=!iszero(mask & (1<<k))
+        command=enabled(2) ? 7 : 1
+        r=merge(offer(command;rank=enabled(3) ? (3,) : (3,0)),
+            (follow=enabled(4) ? 1 : nothing,experiment=enabled(5) ? 1 : nothing,chosen=enabled(6) ? 1 : nothing))
+        s=take([a,r];locked=enabled(0),force=enabled(1))
+        @test s.indices==(mask==0 ? [1,2] : [1])
+    end
+end
+
+@testset "排名准入先核验所有原始命令和阻塞来源" begin
+    N.with_backend(check_restriction,N.contract())
+end
+
 function test_coverage()
     m=A.Memory(;solve=N.solve)
     k=T.OnlineKnowledge()

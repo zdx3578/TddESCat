@@ -127,16 +127,67 @@ TASK_FACTS = ("composing", "visual", "continuation", "program", "policy", "confi
 TASK_CURSORS = {"continuation", "program", "policy"}
 
 
-def task_context(public):
+def restriction(rows, locked, forced):
+    # Rebuild against the pre-arbitration occurrence order. Index 1
+    # survives even if it is locked, isolated or already committed.
+    codes = []
+    for r in rows:
+        tests = ((locked, -1), (forced, -2), (codes and codes[0] != 0, 3),
+                 (r[6:] != rows[0][6:], 4), (r[0] == 7, 5),
+                 (r[3], -6), (r[4], -7), (r[5], -8))
+        codes.append(next((code for reject, code in tests if reject), 0))
+    return dict(indices=[1]+[i for i, c in enumerate(codes[1:], 2) if not c], blocked=codes)
+
+
+def check_ranking(rows, menu):
+    require(type(rows) is list and rows, "missing pre-action ranking")
+    for r in rows:
+        require(type(r) is list and len(r) >= 7 and all(type(x) is int for x in r)
+                and r[0] in menu and all(x in (0, 1) for x in r[3:6])
+                and ((0 <= r[1] < 64 and 0 <= r[2] < 64) if r[0] == 6 else r[1:3] == [-1, -1])
+                and (not r[3] or r[5]) and not (r[4] and r[5]), "invalid ranked occurrence")
+    require(len({tuple(r[:3]) for r in rows}) == len(rows), "repeated public command")
+    require([r[6:] for r in rows] == sorted(r[6:] for r in rows), "changed public order")
+
+
+def check_restriction(decision, stage, report):
+    from scripts.v22_operational import action, digest
+    rows = stage["ranking"]
+    admission = decision.get("adjacent_admission")
+    ticket = decision.get("adjacent_effect")
+    require(type(ticket) is dict and type(admission) is dict, "missing public admission")
+    late = {tuple(c) for c in report["supplements"]}
+    final = [(action(c["action"]), c["rank"]) for c in decision["candidates"]]
+    original = [(tuple(r[:3]), r[6:]) for r in rows]
+    require({cmd for cmd, _ in final} - {cmd for cmd, _ in original} == late and
+            [(cmd, rank) for cmd, rank in final if cmd not in late] == original,
+            "ranking does not match the original population")
+    locked = stage["locked"]
+    forced = stage["tasks"]["facts"]["confirmation"]
+    initial = restriction(rows, locked, forced)
+    attempts = (ticket.get("operational") or {}).get("attempts", [])
+    fallback = [a for a in attempts if any(f["kind"] == "adjacent" for f in a["failures"])]
+    require(len(fallback) <= 1 and not (fallback and (locked or forced)), "unjustified adjacent retry")
+    retry = restriction(rows, False, True) if fallback else None
+    require(digest(admission) == digest(dict(version=1, initial=initial, retry=retry)),
+            "changed adjacent admission")
+    used = retry or initial
+    require(ticket["route"]["commands"] == [rows[i-1][:3] for i in used["indices"]],
+            "wrong public alternatives consumed")
+    return dict(considered=len(rows), initial=len(initial["indices"]), consumed=len(used["indices"]),
+                blocked=dict(Counter(map(str, initial["blocked"]))), restored=bool(retry),
+                supplements=len(late))
+
+
+def task_context(public, session=None):
     import tomllib
 
     folder = public/"learning"
-    session_file = folder/"session.json"
-    if not session_file.is_file():
-        return None
-    session = json.loads(session_file.read_text())
+    if session is None:
+        session_file = folder/"session.json"
+        session = json.loads(session_file.read_bytes()) if session_file.is_file() else {}
     version = session.get("controller_tasks_version", 0)
-    require(type(version) is int and version in (0, 1), "unsupported task admission protocol")
+    require(type(version) is int and version in (0, 1, 2), "unsupported task admission protocol")
     if not version:
         return None
     require(session.get("frozen") is False, "frozen controller issued live tasks")
@@ -207,7 +258,10 @@ class ProjectionLedger:
         self.rows = {}
         self.generation = None
         self.public = public
-        self.tasks = task_context(public)
+        session_file = public/"learning/session.json"
+        session = json.loads(session_file.read_bytes()) if session_file.is_file() else {}
+        self.tasks = task_context(public, session)
+        self.ranked = session.get("controller_tasks_version") == 2
         self.required = required or self.tasks is not None
         with (public/"learning/execution.jsonl").open() as f:
             for r in map(json.loads, f):
@@ -215,7 +269,7 @@ class ProjectionLedger:
                     self.rows.setdefault(r["command"], []).append(r)
                     self.required |= "member_projection" in r
 
-    def check(self, event, prior, report, reply, continuous, *, review=None, isolated=None, candidates=()):
+    def check(self, event, prior, report, reply, continuous, *, review=None, isolated=None, candidates=(), decision=None):
         if not self.required:
             return dict(status="unmeasured")
         key = event["event_id"]
@@ -243,6 +297,9 @@ class ProjectionLedger:
                 require(r["before"] == event["before_ref"] and type(raw.get("locked")) is bool,
                         "task dispatched on the wrong prefix")
                 check_tasks(raw.get("tasks"), menus, context, raw["locked"])
+            if self.ranked or "ranking" in raw:
+                require(self.ranked, "downgraded public ranking")
+                check_ranking(raw.get("ranking"), menus)
         if isolated is not None:
             from scripts.v21_dispatch_contract import check_isolated_probe
             check_isolated_probe(isolated, event["before_ref"])
@@ -251,6 +308,11 @@ class ProjectionLedger:
             return dict(status="isolated", abandoned=len(stages))
         initial = (stages[-1].get("member_projection") or {}).get("tasks") if stages else None
         final = check_review(initial, review, menus, self.tasks)
+        if self.ranked:
+            require(report and decision, "missing public admission record")
+            provenance["alternatives"] = check_restriction(decision, stages[-1]["member_projection"], report)
+        elif decision:
+            require("adjacent_admission" not in decision, "unbound public admission")
         if not report:
             return dict(status="isolated", tasks=initial, review=final, **provenance) if initial else dict(status="isolated")
         require(stages, "missing projection")

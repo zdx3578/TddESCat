@@ -960,6 +960,32 @@ ACPublicSupport := function(versions,width,groups,positive,claims,compose)
         [ACDecisionBit(winner<>0 and ACOrderWithin([1..width],Set(domains[winner]),0))]);
 end;
 
+# Restrict the already ordered population before any adjacent program is
+# expanded. A nonzero reason is the first missing signed guard. Index 1
+# remains the incumbent even when no alternative may take this route.
+ACRankedAlternatives := function(menu,header,rows)
+    local width,codes,i,r,span,guard,retained;
+    width:=header[7];
+    if header[1]<>-2 or header[2]<>Length(rows) or IsEmpty(rows) or width<1 or
+       not IsSubset([0,1],header{[3,4]}) or header{[5,6]}<>[0,1] or
+       Length(Set(menu))<>Length(menu) or not IsSubset([1..7],menu) or
+       Set(menu)<>Set(List(rows,r->r[1])) then Error("unbound public alternatives"); fi;
+    codes:=[];
+    for i in [1..Length(rows)] do
+        r:=rows[i];
+        if Length(r)<>width+5 or not IsSubset([0,1],r{[2..4]}) or
+           not r[5] in [1..width] or ForAny(r{[6+r[5]..5+width]},v->v<>0) then
+            Error("invalid ranked alternative");
+        fi;
+        span:=[5..5+width];
+        guard:=[header[3],header[4],ACDecisionBit(i=1 or codes[1]=0),
+                ACDecisionBit(r{span}=rows[1]{span}),ACDecisionBit(r[1]<>7),r[2],r[3],r[4]];
+        Add(codes,ACUnsatisfied(guard,[-1,-2,3,4,5,-6,-7,-8]));
+    od;
+    retained:=Filtered([1..Length(rows)],i->i=1 or codes[i]=0);
+    return Concatenation([Length(retained)],retained,codes);
+end;
+
 # Each row retains its own public source index, including commands with
 # identical evidence. Resolve exploration, contention and follow-up in the
 # same transaction as the stable order. Insertions retain earlier verdicts.

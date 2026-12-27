@@ -289,6 +289,11 @@ ACRequest := function(stream,op,n,state,initial)
         fi;
         if parameters[1] in [-1,-2] then
             if parameters[2]<1 then Error("empty public ranking"); fi;
+            if parameters[1]=-2 and parameters[6]=1 then
+                if parameters[7]<1 then Error("empty public rank"); fi;
+                return ACRankedAlternatives(a,parameters,List([1..parameters[2]],
+                    i->ACRead(stream,5+parameters[7])));
+            fi;
             if parameters[1]=-1 then width:=7; else width:=3; fi;
             return ACPublicRanking(a,parameters,List([1..parameters[2]],i->ACRead(stream,width)));
         fi;

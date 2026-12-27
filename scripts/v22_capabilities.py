@@ -331,6 +331,7 @@ BRIDGES = (
     ((29, 32), "Decision", "ACServicePlan", "NativeAgenda", 'input,"service_plan"'),
     ((31, 32), "Decision", "ACServiceOrder", "NativeAgenda", 'input,"service_order"'),
     ((5, 30, 32), "Decision", "ACDuties", "NativeAgenda", 'input,"duties"'),
+    ((25, 31, 32), "Decision", "ACRankedAlternatives", "AdjacentIntake", 'raw=NativeActionCategory.exchange(worker,request,"public_domain")'),
     ((26, 32), "Decision", "ACPreservation", "NativeTies", 'input,"preserve"'),
     ((25, 31, 32), "Decision", "ACTiedProbes", "NativeTies", 'input,"tied_probes"'),
     ((31, 32, 53, 55), "Decision", "ACInformationOrders", "InformationRoutes", 'input,"information_orders"'),

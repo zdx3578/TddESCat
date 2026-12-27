@@ -397,7 +397,7 @@ class Receipts:
             row["projection"] = self.projections.check(event, prior, report, data, valid_history,
                                                        review=decision.get("controller_review"),
                                                        isolated=decision.get("isolated_probe"),
-                                                       candidates=arb.get("candidates", ()))
+                                                       candidates=arb.get("candidates", ()), decision=decision)
             task = row["projection"].get("tasks")
             if task is not None and recovered is not None:
                 require(task["blocked"]["positions"] == 0, "position consumer without permission")

@@ -148,13 +148,51 @@ end
 include("ResponseAdmission.jl")
 include("OperationalCommitment.jl")
 
-function adjacent_selection(memory,knowledge,entry,ranked;locked,prefix,force_baseline=false)
+# Freeze the complete ordered input to this decision before any later
+# arbitration supplement can change the ranking. One row per occurrence.
+function ranking_input(ranked)
+    [Int[action_key(r.action)...,!isnothing(r.follow),!isnothing(r.experiment),
+         !isnothing(r.chosen),r.rank...] for r in ranked]
+end
+
+# The historical rank may have different arities. Never tie (1,) with
+# (1,0) by padding away a distinction.
+function ranked_alternatives(rows;locked,force_baseline)
+    worker=NativeActionCategory.CHANNEL[]
+    isnothing(worker) && error("Public alternative admission requires GAP")
+    n=length(rows)
+    n>0 && minimum(length,rows)>=7 || error("Empty public rank")
+    width=maximum(length,rows)-6
+    menu=unique(first.(rows))
+    request=IOBuffer()
+    println(request,length(menu))
+    println(request,"-2 ",n,' ',Int(locked),' ',Int(force_baseline)," 0 1 ",width)
+    println(request,join(menu,' '))
+    for r in rows
+        print(request,r[1],' ',r[4],' ',r[5],' ',r[6],' ',length(r)-6)
+        for k in 7:6+width
+            print(request,' ',k<=length(r) ? r[k] : 0)
+        end
+        println(request)
+    end
+    raw=NativeActionCategory.exchange(worker,request,"public_domain")
+    !isempty(raw) && 1<=first(raw)<=n && length(raw)==1+first(raw)+n ||
+        error("Truncated public alternative selection")
+    indices=raw[2:1+first(raw)]
+    blocked=raw[2+first(raw):end]
+    first(indices)==1 && issorted(indices) && allunique(indices) && last(indices)<=n &&
+        all(x->x in (0,-1,-2,3,4,5,-6,-7,-8),blocked) || error("Unknown ranked alternative")
+    (;indices,blocked)
+end
+
+function adjacent_selection(memory,knowledge,entry,ranked;locked,prefix,force_baseline=false,
+                            ranking=ranking_input(ranked))
     before=entry.event["event_id"]
     verify_response_prefix(prefix,memory,knowledge,entry,locked)
     baseline=first(ranked)
-    uncommitted(row)=row.rank==baseline.rank && isnothing(row.follow) && isnothing(row.experiment) &&
-        isnothing(row.chosen) && 1<=row.action["id"]<=6
-    choices=locked || force_baseline || !uncommitted(baseline) ? [baseline] : filter(uncommitted,ranked)
+    length(ranking)==length(ranked) || error("Changed public candidate population")
+    restriction=ranked_alternatives(ranking;locked,force_baseline)
+    choices=ranked[restriction.indices]
     frame=last(entry.observation.frames)
     decision=AdjacentEffects.choose(memory,frame,action_key.(getproperty.(choices,:action));
         menu=entry.observation.available_actions,equalize=action_equalizer(memory))
@@ -163,7 +201,7 @@ function adjacent_selection(memory,knowledge,entry,ranked;locked,prefix,force_ba
     V22Transfer.prepare!(memory,knowledge,entry)
     probe=V22Transfer.propose(frame,decision.route,coverage)
     index=!isnothing(probe) ? probe.index : isnothing(coverage) ? decision.index : coverage.index
-    result=(;item=choices[index],decision.route,coverage,probe)
+    result=(;item=choices[index],decision.route,coverage,probe,restriction)
     haskey(decision,:prepared) ? merge(result,(;prepared=(;before,decision.prepared...))) : result
 end
 
