@@ -39,10 +39,23 @@ mutable struct RevisionReadings
     expressions::Vector{ScalarEffectExpression}
     groups::Dict{Vector{Int},Vector{ScalarEffectExpression}}
     projections::IdDict{Vector{ScalarEffectExpression},Vector{Int}}
+    # These buffers belong to freshly sorted, read-only groups in this
+    # receipt only. Row evidence and condition order remain model-local.
+    version_text::IdDict{Vector{ScalarEffectExpression},JSON.JSONText}
+    semantic_text::IdDict{Vector{ScalarEffectExpression},String}
     columns::Int
     claims::Int
 end
-RevisionReadings()=RevisionReadings(Dict(),ScalarEffectExpression[],Dict(),IdDict(),0,0)
+RevisionReadings()=RevisionReadings(Dict(),ScalarEffectExpression[],Dict(),IdDict(),IdDict(),IdDict(),0,0)
+
+# A version uses field order. A meaning uses the canonical key order.
+# Neither representation is accepted from the caller as raw text.
+function revision_version_column!(work,terms)
+    terms isa Vector{ScalarEffectExpression} || return terms
+    get!(work.version_text,terms) do
+        JSON.JSONText(JSON.json(terms))
+    end
+end
 
 function revision_reading!(work,frontier)
     ids=Int[]
@@ -110,8 +123,18 @@ function revision_evidence!(syntax,meaning,conditions=nothing,work=nothing)
             RevisionConditionBytes(canonical_bytes(JSON.parse(key)))
         end
     end
-    normalized["numeric"]=projected.numeric isa Vector{RevisionColumn} ?
-        projected.numeric : JSON.parse(JSON.json(meaning.numeric))
+    normalized["numeric"]=if !(projected.numeric isa Vector{RevisionColumn})
+        JSON.parse(JSON.json(meaning.numeric))
+    elseif isnothing(work)
+        projected.numeric
+    else
+        map(meaning.numeric,projected.numeric) do group,column
+            text=get!(work.semantic_text,group) do
+                canonical_bytes(column)
+            end
+            RevisionConditionBytes(text)
+        end
+    end
     return (;meaning=projected,digest=semantic_hash(normalized))
 end
 

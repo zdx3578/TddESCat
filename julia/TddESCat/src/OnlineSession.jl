@@ -475,8 +475,8 @@ function mechanism_revisions!(syntax,pairs_to_check,checks,event_id,new_scene)
         (isnothing(prior) || prior===model) && continue
         prior_numeric=revision_readings!(readings,prior)
         next_numeric=revision_readings!(readings,model)
-        parent=mechanism_version(prior,prior_numeric)
-        replacement=mechanism_version(model,next_numeric)
+        parent=mechanism_version(prior,prior_numeric,readings)
+        replacement=mechanism_version(model,next_numeric,readings)
         parent==replacement && continue
         rejected=Any[]
         push!(get!(Vector{Vector{Any}},readers,parent),rejected)
@@ -492,6 +492,8 @@ function mechanism_revisions!(syntax,pairs_to_check,checks,event_id,new_scene)
     end
     count_work!("revision_numeric_columns",readings.columns)
     count_work!("revision_numeric_sorts",length(readings.groups))
+    count_work!("revision_version_columns",length(readings.version_text))
+    count_work!("revision_semantic_columns",length(readings.semantic_text))
     count_work!("revision_numeric_claims",readings.claims)
     count_work!("revision_numeric_expressions",length(readings.expressions))
     isempty(readers) && return revisions
