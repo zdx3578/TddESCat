@@ -23,6 +23,8 @@ mutable struct ActionKernel
     cache_hits::Int
     failures::Int
     search_windows::Dict{Tuple{UInt,Symbol},NamedTuple}
+    gain_windows::Dict{Tuple{UInt,Symbol,Symbol,Int},NamedTuple}
+    gain_active::Bool
     # Completed protocol exchanges, without any bindings or model identity.
     traffic::Vector{NTuple{4,Int}}
     authority_traffic::Dict{Int,NTuple{4,Int}}
@@ -117,7 +119,7 @@ function with_action_kernel(f,gap,roots,versions)
         ready=split(readline(process))
         expected=["ready",string(ACTION_PROTOCOL),string(session),"0",versions...,join(ACTION_OPERATIONS,',')]
         ready==expected || error("Native CAP identity mismatch: expected $expected, loaded $ready")
-        kernel=ActionKernel(process,copy(versions),session,0,0,0,Dict(),0,0,0,0,Dict(),
+        kernel=ActionKernel(process,copy(versions),session,0,0,0,Dict(),0,0,0,0,Dict(),Dict(),true,
                             fill((0,0,0,0),length(ACTION_OPERATIONS)),Dict(),ReentrantLock())
         result=f(kernel)
         lock(kernel.guard) do

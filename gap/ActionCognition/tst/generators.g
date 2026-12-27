@@ -213,3 +213,59 @@ ACTestSectionsOnPoints := function()
     Print("point pullbacks checked ",projections," including withdrawals\n");
 end;
 ACTestSectionsOnPoints();
+
+# Compare the signed update of every node with direct enumeration of
+# unordered pairs, including rollback, alias splitting and reordering.
+ACTestGainWindow := function()
+    local bitrows,g,c,a,columns,windows,rev,n,keep,v,aliases,order,out,
+          expected,direct,trials,answer;
+    if ACGainDifferences=fail or ACGainDifferencePlan(ACPublishedGain,fail)<>fail then
+        Error("unrelated gain plan");
+    fi;
+    direct:=function(group,answer,col)
+        local count,i,j;
+        count:=0;
+        for i in [1..Length(answer)] do
+            for j in [1..i-1] do
+                if group[i]=group[j] and col[i]<>col[j] and answer[i]<>answer[j] then
+                    count:=count+1;
+                fi;
+            od;
+        od;
+        return count;
+    end;
+    trials:=0;
+    bitrows:=Tuples([1,2],4);
+    for g in bitrows do for c in bitrows do for a in bitrows do
+        windows:=[]; rev:=0; keep:=0;
+        columns:=[c,[1,1,2,1]];
+        for n in [2,3,4,2,4] do
+            rev:=rev+1;
+            keep:=Minimum(n,keep);
+            if rev=1 then order:=[0,0];
+            else order:=[2,1]; columns:=Reversed(columns); fi;
+            aliases:=[2,1,2];
+            v:=Concatenation(List(columns,row->row{[keep+1..n]}));
+            out:=ACGainWindow(windows,n,[1,rev,keep,2],order,
+                g{[keep+1..n]},a{[keep+1..n]},v,aliases);
+            answer:=a{[1..n]};
+            expected:=List(columns{aliases},col->direct(g,answer,col));
+            if out{[7..Length(out)]}<>Concatenation([Maximum(expected)],Positions(expected,Maximum(expected))) or
+               List(windows[1].columns,r->windows[1].base+r.weight){aliases}<>expected then
+                Error("incremental pair mismatch");
+            fi;
+            keep:=n; trials:=trials+1;
+        od;
+    od; od; od;
+    # Duplicate definitions split, one column stays unchanged. Removal of
+    # an interior source replays only the suffix with new labels.
+    windows:=[];
+    out:=ACGainWindow(windows,2,[1,1,0,1],[0],[1,1],[1,2],[1,2],[1,1]);
+    if out<>[1,0,1,0,4,0,1,1,2] then Error("lost aliases"); fi;
+    out:=ACGainWindow(windows,3,[1,2,2,2],[1,0],[1],[2],[1,1,2,2],[2,1,2]);
+    if out<>[2,2,2,1,5,0,2,1,3] then Error("bad alias split"); fi;
+    out:=ACGainWindow(windows,2,[1,3,1,2],[1,2],[1],[2],[1,2],[1,2]);
+    if out<>[3,1,2,2,3,6,1,2] then Error("residual included a missing source"); fi;
+    Print("incremental gain revisions checked ",trials," plus 3 split and withdrawal cases\n");
+end;
+ACTestGainWindow();

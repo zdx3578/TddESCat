@@ -145,11 +145,119 @@ function differing_input_pair(inputs,group,answers)
     best
 end
 
+# Keep only the common witnessed prefix. A column is reusable on that
+# prefix iff every canonical class agrees. Match it once, so the second
+# copy of a newly split alias is computed from its original observations.
+function gain_prefix(previous,events,groups,answers,columns)
+    links=zeros(Int,length(columns))
+    isnothing(previous) && return 0,links
+    keep=0
+    for j in 1:min(length(events),length(previous.events))
+        events[j]==previous.events[j] && groups[j]==previous.groups[j] &&
+            answers[j]==previous.answers[j] || break
+        keep=j
+    end
+    keep==0 && return 0,links
+    prior=previous.columns
+    if length(prior)==length(columns) &&
+            all(view(a,1:keep)==view(b,1:keep) for (a,b) in zip(prior,columns))
+        return keep,collect(eachindex(columns))
+    end
+    by_prefix=Dict{Vector{Int},Int}()
+    for j in eachindex(prior)
+        get!(by_prefix,prior[j][1:keep],j)
+    end
+    for (j,column) in pairs(columns)
+        links[j]=pop!(by_prefix,column[1:keep],0)
+    end
+    keep,links
+end
+
+# A slot belongs to one native connection, never a saved grant. Eviction
+# only changes the next request into a complete reconstruction.
+function gain_revision!(learning,scope,samples,groups,answers,columns,origins)
+    worker=learning.worker
+    events=Tuple{String,String}[(s.before,s.event) for s in samples]
+    n=length(groups)
+    n==length(events) && allunique(last(e) for e in events) ||
+        throw(ArgumentError("Missing or repeated gain source"))
+    width=length(columns)
+    lock(worker.guard) do
+        worker.gain_active || return nothing
+        windows=worker.gain_windows
+        previous=get(windows,scope,nothing)
+        if isnothing(previous) && length(windows)>=128
+            empty!(windows)
+        end
+        slot=isnothing(previous) ? length(windows)+1 : previous.slot
+        revision=isnothing(previous) ? 1 : previous.revision+1
+        keep,links=gain_prefix(previous,events,groups,answers,columns)
+        reuse=count(!iszero,links)
+        old=keep==0 ? 0 : length(previous.events)
+        request=IOBuffer()
+        println(request,n)
+        println(request,0)
+        println(request,-length(origins))
+        identity=keep>0 && all(i->links[i]==i,eachindex(links))
+        alias=keep>0 && origins==previous.origins
+        flags=Int(identity)+2Int(alias)
+        println(request,slot," ",revision," ",keep," ",width," ",flags)
+        identity || println(request,join(links,' '))
+        # Fixed widths make the edited part one line, even for pure
+        # withdrawal. Omit both identity projections when valid.
+        for col in (groups,answers), j in keep+1:n
+            print(request,' ',col[j])
+        end
+        for (column,link) in zip(columns,links), j in (link==0 ? 1 : keep+1):n
+            print(request,' ',column[j])
+        end
+        if !alias
+            for item in origins
+                print(request,' ',item)
+            end
+        end
+        println(request)
+        size=action_payload_bytes("gain_select",request)
+        fields=action_exchange(worker,request,"gain_select")
+        if fields==[0]
+            empty!(windows)
+            worker.gain_active=false
+            count_quotient!(learning,:gain_revision_unavailable)
+            return nothing
+        end
+        added=n*(width+1)-keep*(reuse+1)
+        removed=(old-keep)*(reuse+1)
+        length(fields)>=8 && fields[1:6]==[revision,keep,width,reuse,added,removed] &&
+            0<fields[7]<=n*(n-1)÷2 || error("Invalid gain revision")
+        winners=fields[8:end]
+        issorted(winners) && allunique(winners) &&
+            1<=first(winners)<=last(winners)<=length(origins) || error("Invalid gain definitions")
+        chosen=BitSet(origins[winners])
+        winnerset=BitSet(winners)
+        all((id in chosen)==(j in winnerset) for (j,id) in pairs(origins)) ||
+            error("Dropped equivalent gain definition")
+        windows[scope]=(;slot,revision,groups,answers,columns,events,origins)
+        count_quotient!(learning,:gain_revision_aliases,alias ? length(origins) : 0)
+        count_quotient!(learning,:gain_requests)
+        count_quotient!(learning,:gain_revision_requests)
+        count_quotient!(learning,:gain_revision_prefixes,Int(keep>0))
+        count_quotient!(learning,:gain_revision_cold,Int(keep==0))
+        count_quotient!(learning,:gain_revision_reused_columns,reuse)
+        count_quotient!(learning,:gain_revision_added,added)
+        count_quotient!(learning,:gain_revision_removed,removed)
+        count_quotient!(learning,:gain_revision_full,n*(width+1))
+        count_quotient!(learning,:gain_revision_payload,size)
+        count_quotient!(learning,:gain_row_visits,2*(added+removed))
+        count_quotient!(learning,:gain_ties,length(winners))
+        winners
+    end
+end
+
 # Candidates are produced only for a concrete conflicting pair. Build
 # each observed column once, before sending numeric evidence. If the
 # entire domain induces a single partition, every definition is tied
 # by construction and no ranking is needed.
-function separating_reads(learning,groups,columns,answers)
+function separating_reads(learning,groups,columns,answers;scope=nothing,samples=nothing)
     n=length(groups)
     n==length(answers)>0 || throw(ArgumentError("unaligned read target"))
     index=Dict{Vector{Int},Int}()
@@ -176,6 +284,16 @@ function separating_reads(learning,groups,columns,answers)
         return findall(==(maximum(scores)),scores[origins])
     end
     worker=learning.worker
+    # Bound resident state only. Larger questions still run the entire
+    # stateless method, with every original definition and source.
+    # GAP lists for (group, key, answer) are sparse. A single high
+    # canonical label can still reserve n positions per populated node.
+    if !isnothing(scope) && !isnothing(samples) && n<=512 && length(origins)<=8192 &&
+            n*(1+length(index))<=8192 && n*n*(1+length(index))<=65536
+        result=gain_revision!(learning,scope,samples,quotient_codes(groups),quotient_codes(answers),
+            representatives,origins)
+        isnothing(result) || return result
+    end
     request=IOBuffer()
     println(request,n)
     println(request,0) # return both schedule and execution costs

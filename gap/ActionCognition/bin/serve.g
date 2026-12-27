@@ -490,6 +490,36 @@ ACRequest := function(stream,op,n,state,initial)
             # Retain the old short and pair ledgers. Extended requests
             # also count column reuse and physically built term nodes.
             m:=ACRead(stream,1)[1];
+            if m<0 then
+                # An extended negative definition count denotes a new
+                # source revision of a pure gain table.
+                parameters:=ACRead(stream,5);
+                width:=parameters[4];
+                if width<1 or parameters[3]<0 or parameters[3]>n or not parameters[5] in [0..3] then
+                    Error("bad gain prefix");
+                fi;
+                # A missing identity link or alias table denotes exact
+                # reuse at one checked revision, never an inferred order.
+                if parameters[5] mod 2=1 then legs:=[1..width]; else legs:=ACRead(stream,width); fi;
+                i:=n-parameters[3];
+                revision:=n*width-parameters[3]*Number(legs,x->x<>0);
+                if parameters[5]<2 then
+                    rows:=ACRead(stream,i*2+revision-m);
+                    answers:=rows{[i*2+revision+1..Length(rows)]};
+                else
+                    rows:=ACRead(stream,i*2+revision);
+                    if parameters[3]=0 or not IsBound(state.gains[parameters[1]]) then
+                        Error("absent alias predecessor");
+                    fi;
+                    answers:=state.gains[parameters[1]].aliases;
+                    if Length(answers)<>-m then Error("different alias width"); fi;
+                fi;
+                # Withdrawal of the parent deactivates all of its
+                # derivatives. A cold request can retry the full method.
+                if ACGainDifferences=fail then return [0]; fi;
+                return ACGainWindow(state.gains,n,parameters,legs,rows{[1..i]},rows{[i+1..2*i]},
+                    rows{[2*i+1..2*i+revision]},answers);
+            fi;
             if m<1 then Error("missing ordered definitions"); fi;
             revision:=2;
         else revision:=m<0; fi;
@@ -689,7 +719,7 @@ end;
 
 ACServe := function()
     local stream, request, session, seq, ops, op, answer, n, state, shape, version, shapes;
-    stream:=rec(source:=InputTextUser(),buffer:="",offset:=0); state:=rec(partitions:=[],readers:=fail,generation:=0);
+    stream:=rec(source:=InputTextUser(),buffer:="",offset:=0); state:=rec(partitions:=[],gains:=[],readers:=fail,generation:=0);
 # BEGIN generated from gap/ActionCognition/protocol.tsv
     version:=22;
     ops:=["matches","cover","binding","visible","preimage","projection","factor","finite","minima","partitions","incidence","rebuild","offsets","inverse","rebind","restrict","trial_order","obligations","synthesize","interpret","derive","consume","retire","constructions","squares","glue","scope_train","scope_apply","leaders","service_plan","service_order","service_front","deadline","round","duties","comparison","preserve_scope","preserve","tied_probes","transfer","gain_program","modify_generator","authority","gain_select","reader_policy","information_orders","role_review","history_paths","history_feedback","projection_review","role_witnesses","revision_roots","revision_trial","concepts","rational_rank","joint_search","join_support","integer_expressions","wire_schedule","producer_nodes","window_order","window_demand","unclaimed","observation_agenda","anti_unify","order_bounds","order_covers","measure_intervals","occupied_gap","numeric_roles","role_pushout","window_review","construction_slice","fit_role","public_domain"];

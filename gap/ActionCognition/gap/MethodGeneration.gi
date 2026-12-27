@@ -622,6 +622,115 @@ ACGainSelect := function(group,columns,aliases,answer,options...)
     return Concatenation(head,winners);
 end;
 
+# Differentiate the released pair-count graph with respect to one
+# inserted/removed row. Equal terms on the common projections are paid
+# once. Each executable definition still gets its own position on return.
+ACGainDifferencePlan := function(code,pairs)
+    local weights;
+    if pairs=fail or ACGainPairPlan(code)<>pairs or not pairs.byGroup
+       or pairs.same or not ForAll(pairs.masks,m->m mod 2=1) then return fail; fi;
+    weights:=ACGainResidual(pairs);
+    if weights[1]<>-weights[2] or weights[3]<>-weights[4] then return fail; fi;
+    return Immutable(rec(parent:=code,common:=weights{[1,2]},column:=weights{[3,4]}));
+end;
+
+# The two multiplicities used at a node are its whole fibre and its
+# subfibre having the current answer. An insertion sees its predecessors.
+# A deletion sees only the remaining partners, excluding the removed row.
+ACGainChange := function(counts,keys,group,answer,lo,hi,sign,weights)
+    local change,i,g,a,bucket,cells,k,node,t,u;
+    change:=0;
+    for i in [lo..hi] do
+        g:=group[i]; a:=answer[i];
+        if keys=fail then
+            bucket:=counts; k:=g;
+        else
+            if not IsBound(counts[g]) then counts[g]:=[]; fi;
+            bucket:=counts[g]; k:=keys[i];
+        fi;
+        if not IsBound(bucket[k]) then bucket[k]:=[0,[]]; fi;
+        node:=bucket[k]; cells:=node[2]; t:=node[1]; u:=0;
+        if IsBound(cells[a]) then u:=cells[a]; fi;
+        if sign=1 then
+            change:=change+weights[1]*t+weights[2]*u;
+        else
+            if u<1 then Error("missing gain source"); fi;
+            change:=change-weights[1]*(t-1)-weights[2]*(u-1);
+        fi;
+        node[1]:=t+sign;
+        if u+sign=0 then Unbind(cells[a]); else cells[a]:=u+sign; fi;
+        if node[1]=0 then
+            Unbind(bucket[k]);
+            if keys<>fail and IsEmpty(bucket) then Unbind(counts[g]); fi;
+        fi;
+    od;
+    return change;
+end;
+
+BindGlobal("ACGainDifferences",ACGainDifferencePlan(ACPublishedGain,ACPublishedPairs));
+
+# The caller supplies canonical labels only for the edited suffix, plus
+# full values for genuinely new columns. One old column may be carried
+# once. A split alias must enter as a new column with a full prefix.
+ACGainWindow := function(windows,n,header,links,tail,answers,values,aliases)
+    local plan,slot,revision,keep,width,old,size,used,reuse,group,goal,
+          base,bins,columns,j,first,last,offset,cell,gains,best,
+          winners,added,removed;
+    plan:=ACGainDifferences;
+    slot:=header[1]; revision:=header[2]; keep:=header[3]; width:=header[4];
+    if plan=fail or slot<1 or slot>512 or revision<1 or keep<0 or keep>n or
+       width<1 or Length(links)<>width or Length(tail)<>n-keep or
+       Length(answers)<>n-keep or Set(aliases)<>[1..width] then
+        Error("invalid gain revision");
+    fi;
+    used:=Filtered(links,k->k<>0); reuse:=Length(used); size:=0;
+    if keep>0 then
+        if not IsBound(windows[slot]) then Error("missing gain predecessor"); fi;
+        old:=windows[slot]; size:=Length(old.group);
+        if old.revision+1<>revision or size<keep or Length(Set(used))<>reuse or
+           not ForAll(used,k->k>0 and k<=Length(old.columns)) then
+            Error("crossed gain predecessor");
+        fi;
+    elif reuse>0 then Error("absent gain prefix"); fi;
+    if Length(values)<>n*width-keep*reuse or
+       not ForAll([tail,answers,values],row->ForAll(row,k->k>=1 and k<=n)) then
+        Error("invalid gain suffix");
+    fi;
+    if keep=0 then
+        group:=tail; goal:=answers; base:=0; bins:=[];
+    else
+        bins:=old.bins; base:=old.base;
+        if size>keep then
+            base:=base+ACGainChange(bins,fail,old.group,old.goal,keep+1,size,-1,plan.common);
+            group:=old.group{[1..keep]}; goal:=old.goal{[1..keep]};
+        else group:=old.group; goal:=old.goal; fi;
+        Append(group,tail); Append(goal,answers);
+    fi;
+    base:=base+ACGainChange(bins,fail,group,goal,keep+1,n,1,plan.common);
+    columns:=[]; gains:=[]; offset:=0;
+    for j in links do
+        if j=0 then
+            cell:=rec(keys:=[],bins:=[],weight:=0); first:=1;
+        else
+            cell:=old.columns[j]; first:=keep+1;
+            if size>keep then
+                cell.weight:=cell.weight+ACGainChange(cell.bins,cell.keys,
+                    old.group,old.goal,first,size,-1,plan.column);
+                cell.keys:=cell.keys{[1..keep]};
+            fi;
+        fi;
+        last:=offset+n-first+1;
+        Append(cell.keys,values{[offset+1..last]}); offset:=last;
+        cell.weight:=cell.weight+ACGainChange(cell.bins,cell.keys,group,goal,first,n,1,plan.column);
+        Add(columns,cell); Add(gains,base+cell.weight);
+    od;
+    windows[slot]:=rec(group:=group,goal:=goal,bins:=bins,base:=base,columns:=columns,aliases:=aliases,revision:=revision);
+    best:=Maximum(gains);
+    winners:=Positions(gains{aliases},best);
+    added:=n*(1+width)-keep*(1+reuse); removed:=(size-keep)*(1+reuse);
+    return Concatenation([revision,keep,width,reuse,added,removed,best],winners);
+end;
+
 # Infer the smallest sufficient reader of a finite sequence. The inputs
 # describe a pure computation, not syntax positions. A proposed merger
 # must survive every later symbol, including symbols absent in this batch.
