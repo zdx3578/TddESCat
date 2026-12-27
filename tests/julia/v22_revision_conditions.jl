@@ -281,4 +281,31 @@ end
     @test work.seen_rows==15 && work.separate_rows==2
     @test isempty(T.RevisionReadings().rows)
 end
+
+@testset "排序按前缀复用关系读者，不合并不同端口或见证" begin
+    first_read=T.RelationPredicate(["id"],["p"],Dict{String,Any}(),Dict{String,Any}(),"proof",
+        Dict{String,Any}[],String[])
+    second_read=T.EffectPortPredicate(2,first_read)
+    left=T.CompetingGuards([T.MotionPredicate[first_read,T.RecentAction(4)],
+        T.MotionPredicate[second_read,first_read]])
+    right=T.CompetingGuards([T.MotionPredicate[left,T.RecentAction(3)],T.MotionPredicate[first_read]])
+    terms=T.MotionPredicate[right,second_read]
+    cache=T.relation_leaf_cache()
+    @test isempty(cache)
+    expected=T.MotionPredicate[a for term in terms for a in T.guard_leaves(term)
+        if T.inner_predicate(a) isa T.RelationPredicate]
+    got=T.ranking_relation_leaves!(cache,terms)
+    @test got==expected==T.MotionPredicate[first_read,second_read,first_read,first_read,second_read]
+    @test T.ranking_relation_leaves!(cache,terms)===got
+    @test T.ranking_relation_leaves!(cache,copy(terms))!==got
+    @test length(cache)==2
+    plain=T.MotionPredicate[T.RecentAction(1)]
+    absent=T.ranking_relation_leaves!(cache,plain)
+    @test isempty(absent)
+    @test T.ranking_relation_leaves!(cache,plain)===absent
+    pop!(left.alternatives[2])
+    revised=T.ranking_relation_leaves!(T.relation_leaf_cache(),terms)
+    @test revised==T.MotionPredicate[first_read,second_read,first_read,second_read]
+    @test length(got)==5
+end
 end

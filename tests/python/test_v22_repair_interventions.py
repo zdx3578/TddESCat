@@ -60,6 +60,91 @@ class PhaseRepairPairs(TestCase):
         with self.assertRaises(ValueError):
             score(frame, self.frames[1], self.program)
 
+    def test_admitted_requires_a_strictly_earlier_receipt_and_full_emission(self):
+        grant = dict(id="grant", definition="repair", event="e1")
+        link = dict(child=dict(event="e0", definition="repair"),
+                    validation=dict(event="e1", use="consumer", grant=grant))
+        plan = lambda: list(schedule(self.history, self.rows, [link, deepcopy(link)], admitted=True))
+        call = self.rows[1]["decision"]["menu"]["calls"][0]
+        response = call["response"]
+        response["trace"]["parts"][0]["admission"] = "grant"
+        response["relations"] = [dict(phase=self.program["phase"], writes=[[0, 0, 4, 5], [2, 0, 4, 5]])]
+        self.assertEqual(plan()[0]["programs"][0]["qualification"]["use"], "consumer")
+        self.assertEqual(len(plan()[0]["programs"]), 1)
+        grant["id"] = "other"
+        with self.assertRaises(ValueError):
+            plan()
+        grant["id"] = "grant"
+        response["relations"][0]["writes"].pop()
+        self.assertFalse(plan())
+        response["relations"][0]["writes"].append([2, 0, 4, 6])
+        self.assertFalse(plan())
+        response["relations"][0]["writes"][-1][-1] = 5
+        link["validation"]["event"] = grant["event"] = "e2"
+        self.assertFalse(plan())
+        link["validation"]["event"] = grant["event"] = "e1"
+        response["trace"]["parts"][0]["admission"] = None
+        self.assertFalse(plan())
+
+    def test_admitted_cannot_cross_reset_or_rotate_its_source(self):
+        grant = dict(id="grant", definition="repair", event="e1")
+        link = dict(child=dict(event="e0", definition="repair"),
+                    validation=dict(event="e1", use="consumer", grant=grant))
+        response = self.rows[1]["decision"]["menu"]["calls"][0]["response"]
+        response["trace"]["parts"][0]["admission"] = "grant"
+        response["relations"] = [dict(phase=self.program["phase"], writes=[[0, 0, 4, 5], [2, 0, 4, 5]])]
+        plan = lambda: list(schedule(self.history, self.rows, [link], admitted=True))
+        self.assertEqual(len(plan()), 1)
+        grant["definition"] = "foreign"
+        with self.assertRaises(ValueError):
+            plan()
+        grant["definition"] = "repair"
+        self.history.insert(2, dict(event="other", action=(0, -1, -1)))
+        response["scope"]["before"] = "other"
+        self.assertFalse(plan())
+
+    def test_phase_only_writes_may_already_be_predicted(self):
+        from tests.bench.v22_repair_interventions import reissued_overlap
+        before = self.history[0]
+        item = dict(self.history[1], decision="decision", response=self.frames[1])
+        decision = dict(effect_invention=dict(command=[3, -1, -1], participation="same_command"),
+                        adjacent_effect=dict(before="e0", forecast=dict(command=[3, -1, -1],
+                                                                          edits=[[0, 0, 0, 4, 5]])))
+        use = dict(event="e1", before="e0", independent=True, use="first", phase=0,
+                   unique_phase_writes=[[0, 0, 4, 5], [2, 0, 4, 5]])
+        record = ("repair", use)
+        check = lambda: reissued_overlap(before, item, decision, [record, record])
+        got = check()
+        self.assertEqual(len(got["intermediate"]), 2)
+        self.assertEqual(got["already_predicted"], [])
+        item["response"] = dict(frame=[self.frames[1]["frame"][0]])
+        got = check()
+        self.assertEqual(got["already_predicted"], [(0, 0, 4, 5)])
+        self.assertEqual(got["outside_adjacent"], [(2, 0, 4, 5)])
+        self.assertEqual(len(got["consumers"]), 1)
+        use["unique_phase_writes"][1][-1] = 1
+        with self.assertRaises(ValueError):
+            check()
+        use["unique_phase_writes"][1][-1] = 5
+        decision["adjacent_effect"]["before"] = "later"
+        with self.assertRaises(ValueError):
+            check()
+
+    def test_live_use_requires_a_matching_decision_file(self):
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from tests.bench.v22_repair_interventions import live_rows, file_digest
+        with TemporaryDirectory() as root:
+            path = Path(root) / "decisions"
+            path.mkdir()
+            f = path / "c.json"
+            f.write_text('{"effect_invention":{"command":[3,-1,-1]}}')
+            history = [self.history[0], dict(self.history[1], command="c", decision=file_digest(f))]
+            self.assertEqual(len(list(live_rows(Path(root), history))), 1)
+            f.write_text('{}')
+            with self.assertRaises(ValueError):
+                list(live_rows(Path(root), history))
+
     def test_recompute_whole_group(self):
         item, = self.planned()
         pair = dict(issued=self.frames[0], probe=self.frames[1])

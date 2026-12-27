@@ -102,6 +102,55 @@ end
 end
 
 with_test_kernel(only(ARGS)) do worker
+    @testset "同一点击上的商读数逐层反查，复用几何不复用资格" begin
+        E=Effects
+        one(offset,chain...)=(;program=(:relative_cell,:click,offset,chain...))
+        profile(prior,axes,values)=(;prior,rule=(;axes),values)
+        a=Dict(4=>9,5=>7,6=>9,8=>10)
+        b=Dict(9=>8,7=>8,10=>6)
+        c=Dict(4=>3,8=>3,6=>2)
+        p=profile(0,[one((1,0),a,b)],(8,))
+        p2=profile(0,[one((1,0),copy(a),copy(b))],(8,))
+        q=profile(0,[one((1,0),a,b),one((1,0),c)],(8,3))
+        r=profile(0,[one((1,0),a,b),one((1,0))],(8,8))
+        t=profile(0,[one((-1,0),a,b),one((1,0))],(8,8))
+        u=profile(0,[one((0,0),a)],(9,))
+        frame=UInt8[0 4 0 6 0 5 0 8 0;0 4 0 1 0 7 0 0 0]
+        profiles=[p,p2,q,r,t,u]
+        function check(screen,obligations,attempts=Dict(),permitted=nothing)
+            result=E.quotient_click_images(worker,screen,obligations,attempts,permitted)
+            for (i,record) in pairs(obligations)
+                expected=E.Address[]
+                for cell in CartesianIndices(screen)
+                    screen[cell]==record.prior || continue
+                    point=(cell[2]-1,cell[1]-1)
+                    command=(6,point...)
+                    (haskey(attempts,command) || !isnothing(permitted) && command ∉ permitted) && continue
+                    v=E.QuotientInput(command,(1,-1,-1),(0,0),0,1,screen)
+                    all(E.quotient_read(v,j.program)==x for (j,x) in zip(record.rule.axes,record.values)) || continue
+                    push!(expected,point)
+                end
+                @test result.matches[result.binding[i]].origins==expected
+            end
+            result
+        end
+        result=check(frame,profiles)
+        @test result.binding==[1,1,2,3,4,5] && length(result.matches)==5
+        @test result.columns==3
+        @test result.matches[1].origins==[(0,0),(0,1),(2,0),(4,0)]
+        @test result.matches[2].origins==[(0,0),(0,1)]
+        @test isempty(result.matches[3].origins) && isempty(result.matches[5].origins)
+        @test result.matches[4].origins==[(6,0)]
+        @test sum(m.seeds for m in result.matches)<length(frame)*length(result.matches)
+        check(frame,profiles,Dict((6,0,0)=>0,(1,-1,-1)=>2,(6,99,99)=>1))
+        check(frame,profiles,Dict((6,0,1)=>1),[(6,4,0),(6,4,0),(6,0,1),(6,8,0)])
+        check(frame,profiles,Dict(),[])
+        rng=MersenneTwister(163)
+        for n in 1:40
+            screen=rand(rng,UInt8[0,0,1,4,5,6,7,8],mod1(n,5),mod1(n,9))
+            check(screen,profiles,Dict((6,0,0)=>1))
+        end
+    end
     @testset "并列反例轴保留独立来源并递归投影到共同用途" begin
         E=Effects
         samples=E.QuotientSample[]
@@ -338,6 +387,44 @@ with_test_kernel(only(ARGS)) do worker
         refused=E.quotient_forecast(memory,input.frame,disputed)
         @test length(refused.confirmed)==1 && refused.conflict && !refused.admitted && isempty(refused.edits)
     end
+    @testset "a competing response and the smallest positive intervention" begin
+        anchor=(6,0,0)
+        screen=UInt8[0 4 4 4]
+        inputs=[Effects.QuotientInput((6,column,0),anchor,(0,0),1,1,screen) for column in (0,1,2)]
+        axis=Effects.quotient_axis(inputs,(:relative_cell,:click,(0,0)))
+        proof=(classes=[1,2,2],table=[1,2],witness=(0,0))
+        answers=[[(0,0,-1,256)],[(0,0,-1,1)]]
+        rule=Effects.QuotientRule(:port,[axis],proof,answers,BitSet(),String[],[6,6,6])
+        records=[(event=string(position),input=inputs[position]) for position in 1:3]
+        binding=Effects.bind_quotient(rule,last(inputs))
+        witness=Effects.click_distinction(rule,binding,records,4,1)
+        @test witness.obstruction=="1" && witness.source=="2"
+        @test witness.reading==4 && witness.alternate==0 && witness.support==2
+        push!(rule.unresolved,1)
+        @test isnothing(Effects.click_distinction(rule,binding,records,4,1))
+        empty!(rule.unresolved)
+        scope=(Effects.quotient_scope(last(inputs)),:point,-1,-1)
+        trials=Dict{Any,Tuple{Int,Int}}()
+        members=(rules=Dict(scope=>[rule]),samples=Dict(scope=>records))
+        memory=(quotient=(;worker,trials,members),previous=(endpoint=[(0,0,1,0)],windows=[1],command=anchor))
+        @test isempty(Effects.quotient_click_candidates(memory,screen,Dict()))
+        trials[(scope,4,binding.identity)]=(1,0)
+        @test first(Effects.quotient_click_candidates(memory,screen,Dict())).command==(6,1,0)
+        @test first(Effects.quotient_click_candidates(memory,screen,Dict((6,1,0)=>1))).command==(6,2,0)
+        allowed=Effects.quotient_click_candidates(memory,screen,Dict();permitted=[(6,3,0)])
+        @test only(allowed).command==(6,3,0) && only(allowed).witness==witness
+        @test isempty(Effects.quotient_click_candidates(memory,screen,Dict();permitted=[]))
+        trials[(scope,4,binding.identity)]=(1,1)
+        @test isempty(Effects.quotient_click_candidates(memory,screen,Dict()))
+        commands=[(6,3,0),(6,1,0)]
+        edits=[(3,0,4,1),(1,0,4,1)]
+        forecasts=[(expects_empty=false,edits=[(0,edit...,)],quotient=(eligible=[edit],
+            distinctions=[(;target=edit)],enabled=false,held=[])) for edit in edits]
+        owners=Dict((0,edit...)=>Set([command]) for (command,edit) in zip(commands,edits))
+        result=Effects.quotient_control(memory,forecasts,commands,1,owners)
+        @test result.index==2 && result.without_distinction==first(commands)
+        @test result.targets==[(0,1,0,4,1)]
+    end
     @testset "native minimal distinctions" begin
         minimal(c,y)=Effects.materialize_minima(Effects.partition_search(worker,c,y))
         @test minimal([[1,1,2,2],[1,2,2,1]],[1,2,3,4])==[[1,2]]
@@ -493,45 +580,6 @@ end
     @test result.targets==[(0,0,0,2,4)]
     opposed=(expects_empty=true,edits=NTuple{5,Int}[],)
     @test Effects.quotient_control(evidence,[opposed,option],choices,1,owners).reason==:quotient_contrast
-end
-
-@testset "a competing response and the smallest positive intervention" begin
-    anchor=(6,0,0)
-    screen=UInt8[0 4 4 4]
-    inputs=[Effects.QuotientInput((6,column,0),anchor,(0,0),1,1,screen) for column in (0,1,2)]
-    axis=Effects.quotient_axis(inputs,(:relative_cell,:click,(0,0)))
-    proof=(classes=[1,2,2],table=[1,2],witness=(0,0))
-    answers=[[(0,0,-1,256)],[(0,0,-1,1)]]
-    rule=Effects.QuotientRule(:port,[axis],proof,answers,BitSet(),String[],[6,6,6])
-    records=[(event=string(position),input=inputs[position]) for position in 1:3]
-    binding=Effects.bind_quotient(rule,last(inputs))
-    witness=Effects.click_distinction(rule,binding,records,4,1)
-    @test witness.obstruction=="1" && witness.source=="2"
-    @test witness.reading==4 && witness.alternate==0 && witness.support==2
-    push!(rule.unresolved,1)
-    @test isnothing(Effects.click_distinction(rule,binding,records,4,1))
-    empty!(rule.unresolved)
-    scope=(Effects.quotient_scope(last(inputs)),:point,-1,-1)
-    trials=Dict{Any,Tuple{Int,Int}}()
-    members=(rules=Dict(scope=>[rule]),samples=Dict(scope=>records))
-    memory=(quotient=(;trials,members),previous=(endpoint=[(0,0,1,0)],windows=[1],command=anchor))
-    @test isempty(Effects.quotient_click_candidates(memory,screen,Dict()))
-    trials[(scope,4,binding.identity)]=(1,0)
-    @test first(Effects.quotient_click_candidates(memory,screen,Dict())).command==(6,1,0)
-    @test first(Effects.quotient_click_candidates(memory,screen,Dict((6,1,0)=>1))).command==(6,2,0)
-    allowed=Effects.quotient_click_candidates(memory,screen,Dict();permitted=[(6,3,0)])
-    @test only(allowed).command==(6,3,0) && only(allowed).witness==witness
-    @test isempty(Effects.quotient_click_candidates(memory,screen,Dict();permitted=[]))
-    trials[(scope,4,binding.identity)]=(1,1)
-    @test isempty(Effects.quotient_click_candidates(memory,screen,Dict()))
-    commands=[(6,3,0),(6,1,0)]
-    edits=[(3,0,4,1),(1,0,4,1)]
-    forecasts=[(expects_empty=false,edits=[(0,edit...,)],quotient=(eligible=[edit],
-        distinctions=[(;target=edit)],enabled=false,held=[])) for edit in edits]
-    owners=Dict((0,edit...)=>Set([command]) for (command,edit) in zip(commands,edits))
-    result=Effects.quotient_control(memory,forecasts,commands,1,owners)
-    @test result.index==2 && result.without_distinction==first(commands)
-    @test result.targets==[(0,1,0,4,1)]
 end
 
 @testset "click transports only a witnessed whole-member binding" begin

@@ -674,13 +674,60 @@ ACInverseOffsets := function(sites,words)
     return answer;
 end;
 
+# Pull the required image back through a chain of observed partial maps.
+# Each vertex gets one intersection. Keep alternatives as a colour set
+# instead of expanding the product of choices at different vertices.
+ACBindingPreimages := function(columns,patterns)
+    local i,prev,rows,cache,reduce;
+    cache:=[];
+    for i in [1..Length(columns)] do
+        prev:=columns[i][1]; rows:=columns[i][2];
+        if prev<0 or prev>=i or IsEmpty(rows) or
+           not ForAll(rows,r->r[1]>=0 and (prev<>0 or r[1]<=255) and r[2]>0) or
+           Length(Set(rows,r->r[1]))<>Length(rows) then Error("invalid binding map"); fi;
+        Add(cache,NewDictionary(0,true));
+    od;
+    reduce:=function(pattern)
+        local result,sites,r,k,target,col,key,allowed,found,idx;
+        result:=[]; sites:=[];
+        for r in pattern do
+            k:=r[4]; target:=r[3];
+            if k<0 or k>Length(columns) or target<0 or (k=0 and target>255) then
+                Error("invalid image obligation");
+            fi;
+            key:=r{[1,2]}; allowed:=[target];
+            if k<>0 then
+                found:=LookupDictionary(cache[k],target);
+                if found=fail then
+                    col:=k;
+                    while col<>0 and not IsEmpty(allowed) do
+                        allowed:=Set(Filtered(columns[col][2],a->a[2] in allowed),a->a[1]);
+                        col:=columns[col][1];
+                    od;
+                    AddDictionary(cache[k],target,allowed);
+                else
+                    allowed:=found;
+                fi;
+            fi;
+            idx:=Position(sites,key);
+            if idx=fail then
+                Add(sites,key); Add(result,[key[1],key[2],allowed]);
+            else
+                result[idx][3]:=Intersection(result[idx][3],allowed);
+            fi;
+        od;
+        return result;
+    end;
+    return List(patterns,reduce);
+end;
+
 # All directed differences relative to the SAME vertex are required.
 # Translation preserves each edge in both directions. A rare visible
 # member is the posting list for this join, not a privileged identity.
-ACRebind := function(height,width,screen,patterns,fixed)
+ACRebind := function(height,width,screen,patterns,fixed,domain...)
     local visible,x,y,i,pattern,order,root,answers,matches,
           checked,point,offset,possible,match,restricted,idx,phase,
-          lo,hi,step,anchor,queries;
+          lo,hi,step,anchor,queries,weight,valid,pigment;
     if height<1 or width<1 or Length(screen)<>height*width or
        Minimum(screen)<0 or Maximum(screen)>255 then Error("bad rebinding image"); fi;
     visible:=List([1..256],i->[]);
@@ -689,15 +736,30 @@ ACRebind := function(height,width,screen,patterns,fixed)
     od;
     answers:=[];
     restricted:=fixed<>fail;
+    if not IsEmpty(domain) and (restricted or Length(domain)<>1 or
+        Length(domain[1])<>width*height) then Error("invalid origin domain"); fi;
+    valid:=c->IsInt(c) and c>=0 and c<=255;
+    weight:=function(c)
+        if IsInt(c) then return Length(visible[c+1]); fi;
+        return Sum(c,j->Length(visible[j+1]));
+    end;
     for idx in [1..Length(patterns)] do
         pattern:=patterns[idx];
-        if IsEmpty(pattern) or not ForAll(pattern,r->r[3]>=0 and r[3]<=255)
+        if IsEmpty(pattern) or not ForAll(pattern,r->valid(r[3]) or
+            (IsList(r[3]) and IsSet(r[3]) and ForAll(r[3],valid)))
             or Length(Set(pattern,r->r{[1,2]}))<>Length(pattern) or
             pattern[1]{[1,2]}<>[0,0] then Error("nonbijective role pattern"); fi;
         order:=[1..Length(pattern)]+0;
-        SortBy(order,i->[Length(visible[pattern[i][3]+1]),i]);
+        SortBy(order,i->[weight(pattern[i][3]),i]);
         root:=pattern[order[1]]; anchor:=root{[1,2]};
-        possible:=visible[root[3]+1]; matches:=[]; checked:=0;
+        if IsInt(root[3]) then
+            possible:=visible[root[3]+1];
+        else
+            possible:=[];
+            for pigment in root[3] do Append(possible,visible[pigment+1]); od;
+            if Length(root[3])>1 then Sort(possible); fi;
+        fi;
+        matches:=[]; checked:=0;
         lo:=[-Minimum(List(pattern,p->p[1])),-Minimum(List(pattern,p->p[2]))];
         hi:=[width-1-Maximum(List(pattern,p->p[1])),height-1-Maximum(List(pattern,p->p[2]))];
         match:=function(origin,first)
@@ -705,10 +767,13 @@ ACRebind := function(height,width,screen,patterns,fixed)
             if origin[1]<lo[1] or origin[1]>hi[1] or origin[2]<lo[2] or origin[2]>hi[2] then
                 return false;
             fi;
+            if not IsEmpty(domain) and not domain[1][1+origin[1]+origin[2]*width] then return false; fi;
             for j in [first..Length(order)] do
                 site:=pattern[order[j]]; x:=origin[1]+site[1]; y:=origin[2]+site[2];
                 checked:=checked+1;
-                if screen[1+x+y*width]<>site[3] then return false; fi;
+                if IsInt(site[3]) then
+                    if screen[1+x+y*width]<>site[3] then return false; fi;
+                elif not screen[1+x+y*width] in site[3] then return false; fi;
             od;
             return true;
         end;

@@ -61,6 +61,79 @@ function verify_quotient_goal(prepared,targets)
     !isempty(targets) && all(in(edits),targets)
 end
 
+# A definition names one finite map and its immediate input. A request
+# never enumerates the colour product, or interprets a quotient as a pixel.
+# Profiles share only the geometric query. Trial and witness checks stay
+# with their supplier, including when two maps induce identical partitions.
+function quotient_click_images(worker::ActionKernel,frame,profiles,attempts,permitted)
+    height,width=size(frame)
+    height>0 && width>0 && !isempty(profiles) || throw(ArgumentError("missing click image"))
+    columns=Tuple{Int,Vector{Tuple{Int,Int}}}[]
+    ids=Dict{eltype(columns),Int}()
+    patterns=Vector{NTuple{4,Int}}[]
+    index=Dict{eltype(patterns),Int}()
+    binding=Int[]
+    for p in profiles
+        pattern=NTuple{4,Int}[(0,0,p.prior,0)]
+        for (axis,value) in zip(p.rule.axes,p.values)
+            program=axis.program
+            program[1:2]==(:relative_cell,:click) || continue
+            column=0
+            for k in 4:length(program)
+                rows=sort!(Tuple{Int,Int}[(a,b) for (a,b) in program[k]])
+                node=(column,rows)
+                column=get!(ids,node) do
+                    push!(columns,node)
+                    length(columns)
+                end
+            end
+            push!(pattern,(program[3]...,value,column))
+        end
+        unique!(pattern)
+        push!(binding,get!(index,pattern) do
+            push!(patterns,pattern)
+            length(patterns)
+        end)
+    end
+    included=!isnothing(permitted)
+    domain=Int[]
+    for cmd in (included ? permitted : keys(attempts))
+        cmd[1]==6 || continue
+        x,y=cmd[2],cmd[3]
+        checkbounds(Bool,frame,y+1,x+1) && !(included && haskey(attempts,cmd)) || continue
+        push!(domain,1+x+y*width)
+    end
+    sort!(unique!(domain))
+    request=IOBuffer()
+    println(request,length(patterns))
+    println(request,-height,' ',width)
+    println(request,join((Int(v) for v in transpose(frame)),' '))
+    println(request,length(columns),' ',Int(included),' ',length(domain))
+    isempty(domain) || println(request,join(domain,' '))
+    for (parent,rows) in columns
+        println(request,parent)
+        send_role_group(request,rows)
+    end
+    for pattern in patterns
+        send_role_group(request,pattern)
+    end
+    reply=action_exchange(worker,request,"rebind")
+    at=1
+    matches=NamedTuple[]
+    for pattern in patterns
+        at+3<=length(reply) || error("truncated projected binding")
+        anchor,seeds,checked,n=reply[at:at+3]
+        arity=length(unique(r[1:2] for r in pattern))
+        1<=anchor<=arity && 0<=n<=seeds<=length(frame) && 0<=checked<=seeds*(arity-1) ||
+            error("invalid projected binding")
+        origins=read_points(reply,at+4,n)
+        at+=4+2n
+        push!(matches,(;origins,anchor,seeds,checked))
+    end
+    at==length(reply)+1 || error("trailing projected bindings")
+    (;matches,binding,columns=length(columns))
+end
+
 # Invert observed click reads by intersecting their visible postings.
 # A previous movement may supply the context. The nominal command here
 # determines the scope only; it is never sent or used as an observation.
@@ -87,6 +160,7 @@ function quotient_click_candidates(memory,frame,attempts;permitted=nothing)
             value=only(answer)[4]
             (index in rule.unresolved || value==prior || !(0<=value<256)) && continue
             values=Tuple(axis.values[index] for axis in rule.axes)
+            any(isnothing,values) && continue
             identity=quotient_identity(scope[1],rule,values,answer)
             successes,failures=get(learning.trials,(scope,prior,identity),(0,0))
             successes>0 && failures==0 || continue
@@ -98,25 +172,14 @@ function quotient_click_candidates(memory,frame,attempts;permitted=nothing)
         end
     end
     isempty(profiles) && return result
-    postings=Dict{Int,Vector{Address}}()
-    for i in CartesianIndices(frame)
-        push!(get!(Vector{Address},postings,Int(frame[i])),(i[2]-1,i[1]-1))
-    end
-    for profile in profiles
+    images=quotient_click_images(learning.worker,frame,profiles,attempts,permitted)
+    for (profile,slot) in zip(profiles,images.binding)
         (;rule,prior,values,witness,value)=profile
-        required=[((0,0),prior)]
-        for (axis,v) in zip(rule.axes,values)
-            # Only a literal colour can index the raw posting. Mapped
-            # axes are tested on the actual site after this restriction.
-            length(axis.program)==3 && !isnothing(v) && axis.program[1:2]==(:relative_cell,:click) &&
-                push!(required,(axis.program[3],v))
-        end
-        offset,reading=argmin(pair->length(get(postings,pair[2],())),required)
-        for site in get(postings,reading,())
-            x,y=site .- offset
+        for (x,y) in images.matches[slot].origins
             command=(6,x,y)
             checkbounds(Bool,frame,y+1,x+1) && frame[y+1,x+1]==prior &&
-                !haskey(attempts,command) && (isnothing(permitted) || command in permitted) || continue
+                !haskey(attempts,command) && (isnothing(permitted) || command in permitted) ||
+                error("projected binding escaped the permitted image")
             input=QuotientInput(command,basis.previous,basis.center,basis.count,basis.windows,frame)
             all(quotient_read(input,axis.program)==v for (axis,v) in zip(rule.axes,values)) || continue
             if any(axis->length(axis.program)>3 && axis.program[1:2]==(:relative_cell,:click),rule.axes)
