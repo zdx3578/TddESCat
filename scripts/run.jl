@@ -283,7 +283,7 @@ function capture_ready(config,public_dir,collect_only,native)
                 "effect_transport_version"=>(frozen ? 0 : TddESCat.EFFECT_TRANSPORT_VERSION),
                 "response_operator_version"=>TddESCat.RESPONSE_OPERATOR_VERSION,
                 "common_action_version"=>(frozen ? 0 : TddESCat.COMMON_ACTION_VERSION),
-                "window_carry_version"=>(frozen ? 0 : 1),
+                "window_carry_version"=>(frozen ? 0 : 2),
                 "native_action_category"=>native,
                 "transport_library"=>TddESCat.V22Transfer.contract(config,frozen),
                 "timing_effect_version"=>TddESCat.TIMING_EFFECT_VERSION,

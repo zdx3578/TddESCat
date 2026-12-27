@@ -52,6 +52,62 @@ class ContextTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "Changed construction evidence"):
                     committed_action_verdicts(public, "last")
 
+    def test_reconstruct_construction_reentry_from_original_and_receipt(self):
+        from tests.bench.v14_computation_process import digest
+        from scripts.v14_public_diagnosis_audit import checked_construction_attempts as verify
+        raw = dict(id="root", window="w5", owner="construction", question="q", catalog="c",
+                   scope=["game", 1, [2, 3]], source=dict(kind="repeated_unexplained_read", events=["a", "b"]))
+        receipt = dict(id="root", window="w5", owner="construction", event="e6",
+                       status="public_scope_changed", proof="proof6")
+        basis = {"root": {"a": [["final", -1, 1, 2]]}}
+        events = [dict(event=f"e{i}", check="ok", public_observation=dict(
+            after=dict(state="NOT_FINISHED", levels_completed=level), phases=[dict(shape=[2, 3])]))
+            for i, level in [(6, 2), (7, 2), (8, 1)]]
+        cold = dict(id="w10", game="game", phase="settled", proposals=[], interventions=events[:2],
+                    pending_requests=[], construction_superseded=[])
+        waiting, inherited = verify(cold, {"root": raw}, {"root": receipt}, {"root"}, {}, basis)
+        self.assertEqual(inherited, {})
+        self.assertEqual(waiting[digest(["q", raw["source"]["kind"], None])]["proof"], "proof6")
+        self.assertEqual(verify(cold, {}, {}, {"root"}, waiting, {}), (waiting, {}))
+        support = ["a", "b", "e6", "e8"]
+        key = digest(["construction-attempt", "root", support])
+        continuation = dict(parent="root", root="root", event="e6", status=receipt["status"], proof="proof6",
+                            support=support, trigger=["e8"], reason="scope_returned", proposal=None)
+        retry = dict(raw, id=key, window="w10", continuation=continuation)
+        active = dict(cold, interventions=events, pending_requests=[retry])
+        self.assertEqual(verify(active, {}, {}, {"root"}, waiting, {}), ({}, {key: basis["root"]}))
+        for patch in (dict(proof="wrong"), dict(parent="bad"), dict(event="e7"), dict(trigger=["e6"]),
+                      dict(support=support[:-1]), dict(status="no_construction_work")):
+            altered = dict(retry, continuation=dict(continuation, **patch))
+            with self.assertRaises(ValueError):
+                verify(dict(active, pending_requests=[altered]), {}, {}, {"root"}, waiting, {})
+        for invalid in (dict(interventions=events[:2]), dict(pending_requests=[]),
+                        dict(pending_requests=[retry, retry]), dict(phase="cognitive_timeout")):
+            with self.assertRaises(ValueError):
+                verify(dict(active, **invalid), {}, {}, {"root"}, waiting, {})
+        with self.assertRaises(ValueError):
+            verify(active, {}, {}, {key}, waiting, {})
+        offer = dict(raw, window="w10", source=dict(kind=raw["source"]["kind"], events=["a", "e6", "e7"]))
+        offer["id"] = digest([offer["question"], offer["catalog"], offer["scope"], offer["source"]])
+        self.assertEqual(verify(dict(cold, proposals=[offer], pending_requests=[offer]), {}, {}, set(), {}, {}),
+                         ({}, {}))
+        recent = ["a", "b", "e6", "e7"]
+        second = digest(["construction-attempt", "root", recent])
+        reply = dict(retry, id=second, source=dict(raw["source"], events=["a", "b", "e7"]),
+                     continuation=dict(continuation, support=recent, trigger=["e7"],
+                                       reason="new_source", proposal=offer["id"]))
+        newest = dict(active, proposals=[offer], pending_requests=[reply])
+        self.assertEqual(verify(newest, {}, {}, set(), waiting, {}), ({}, {second: basis["root"]}))
+        with self.assertRaises(ValueError):
+            verify(dict(newest, proposals=[dict(offer, id="wrong")]), {}, {}, set(), waiting, {})
+        wrong = dict(offer, catalog="replaced")
+        wrong["id"] = digest([wrong["question"], wrong["catalog"], wrong["scope"], wrong["source"]])
+        changed = dict(cold, proposals=[wrong], pending_requests=[wrong],
+                       construction_superseded=[dict(prior="root", replacement=wrong["id"])])
+        self.assertEqual(verify(changed, {}, {}, set(), waiting, {}), ({}, {}))
+        with self.assertRaises(ValueError):
+            verify(dict(changed, construction_superseded=[]), {}, {}, set(), waiting, {})
+
     def test_revision_protection_is_limited_to_current_service(self):
         from scripts.v19_context import revision_continuations
 

@@ -247,6 +247,11 @@ def request_comparisons(decision, check, observation):
                 and all(request[k] == reply[k] for k in ("id", "window")), "Detached request response")
         witnesses = request["source"] if owner == "history" else [request["source"]]
         sources = sorted({r for witness in witnesses for r in witness["events"]})
+        if owner == "construction" and "continuation" in request:
+            extra = request["continuation"]
+            require(set(sources) <= set(extra["support"]) and extra["event"] in extra["support"]
+                    and extra["support"] == sorted(set(extra["support"])), "Invalid construction dependency set")
+            sources = extra["support"]
         require(sources and event not in sources, "Request used its own receipt")
         return dict(version=1, owner=owner, before=before, event=event, id=request["id"], window=request["window"],
                     status=reply["status"], sources=sources, before_outside=before not in sources)

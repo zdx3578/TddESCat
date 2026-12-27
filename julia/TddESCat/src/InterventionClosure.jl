@@ -771,6 +771,8 @@ end
 # Reopen the comparison that motivated each addressed request. A new
 # event can still share its before-frame with the discovery evidence.
 function request_sources(request)
+    continuation=response_field(request,:continuation)
+    isnothing(continuation) || return response_field(continuation,:support)
     source=response_field(request,:source)
     rows=response_field(request,:owner)=="history" ? source : (source,)
     return sort!(unique!(String[e for row in rows for e in response_field(row,:events)]))
