@@ -95,18 +95,26 @@ function unclaimed_observations(before,after,event,pattern,claims,residual,alter
     end
     forecast=!isnothing(operator) && operator.status=="forecast"
     writes=Set{Pixel}()
+    images=NTuple{9,Int}[]
+    pixels=Pixel[]
+    catalog=Set{NTuple{9,Int}}()
+    function collect_image(origin,p,old,attr,phase)
+        r=(origin,at(left,p),at(right,p),old,attr,phase,Int(forecast),Int(p in covered),Int(p in writes))
+        r in catalog && return
+        push!(catalog,r)
+        push!(images,r)
+        push!(pixels,p)
+    end
     if forecast
         for part in operator.parts, (x,y,old,new) in part.writes
             p=(Int(x),Int(y))
             push!(writes,p)
-            old!=new && at(right,p)==old && request("held",p,-1,Int(new),"promised_change_absent")
+            old!=new && collect_image(1,p,Int(old),Int(new),-1)
         end
     end
     for p in sort(residual)
-        p in covered && continue
         at(left,p)==at(right,p) && continue
-        forecast && p in writes && continue
-        request("change",p,-1,at(right,p),"no_final_reader")
+        collect_image(2,p,0,0,-1)
     end
     # The existing indexed reader explains a single phase. It does not
     # answer whether that same point also regains its *before* value.
@@ -117,15 +125,13 @@ function unclaimed_observations(before,after,event,pattern,claims,residual,alter
             p=(Int(w.edits[j]),Int(w.edits[j+1]))
             isnothing(first_change) && (first_change=p)
             !forecast && i==length(pattern.windows) && break
-            original=at(left,p)
-            next=Int(w.edits[j+3])
-            if i<length(pattern.windows) && next!=original && at(right,p)==original
-                request("reversal",p,i-1,next,"no_joint_window")
-            end
-            if forecast && p ∉ writes && p ∉ covered && at(right,p)!=original
-                request("hold_breach",p,-1,at(right,p),"implicit_hold_failed")
-            end
+            collect_image(3,p,0,Int(w.edits[j+3]),i<length(pattern.windows) ? i-1 : -1)
         end
+    end
+    count_work!("unclaimed_input_classes",length(images))
+    for (i,mode,phase,attr) in unclaimed_dimensions(images)
+        kind,cause=UNCLAIMED_DIMENSIONS[mode]
+        request(kind,pixels[i],phase,attr,cause)
     end
     for name in sort!(unique(alternatives))
         name in ("competing_support_correspondences","ambiguous_selection_binding") || continue
@@ -230,8 +236,7 @@ function pending_observations(index,obs,before;rebind=false)
     space="observation/"*response_digest(domain)
     # A new request may share the paid command with an already learned
     # forecast. Rank independently so neither purpose displaces the other.
-    selected=Dict{Tuple{PublicActionKey,Bool},NamedTuple}()
-    order(p)=(p.mode!="repeat",length(p.facts),p.first_sequence,p.scope)
+    proposals=NamedTuple[]
     for id in obs.available_actions
         1<=id<=6 || continue
         for key in get(index.watches,(:interest,space,1,id),())
@@ -241,13 +246,11 @@ function pending_observations(index,obs,before;rebind=false)
             isempty(live) && continue
             proposal=observation_reader(live,last(obs.frames),before,origin.action)
             isnothing(proposal) && continue
-            command=(action_key(origin.action),proposal.mode!="repeat")
-            prior=get(selected,command,nothing)
-            (isnothing(prior) || order(proposal)<order(prior)) && (selected[command]=proposal)
+            push!(proposals,proposal)
         end
     end
-    return map(sort!(collect(keys(selected)))) do k
-        p=selected[k]
+    return map(observation_agenda(proposals)) do k
+        p=proposals[k]
         rebind && p.mode=="repeat" && p.spec.kind=="role_destination" ?
             merge(p,(role_rebinding=role_rebinding(index,space,p),)) : p
     end
@@ -361,4 +364,75 @@ function check_observation_record!(index,before,event,decision,recorded,expected
         counts[key]=get(counts,key,0)+1
     end
     sort!(collect(retained))==data["fresh"] || error("Restored observation census differs")
+end
+
+const UNCLAIMED_DIMENSIONS=(("held","promised_change_absent"),("change","no_final_reader"),
+                             ("reversal","no_joint_window"),("hold_breach","implicit_hold_failed"))
+
+function unclaimed_dimensions(images)
+    isempty(images) && return NTuple{4,Int}[]
+    worker=NativeActionCategory.CHANNEL[]
+    if isnothing(worker)
+        isnothing(LIVE_AUTHORITY[]) || error("Missing observation solver")
+        rows=NTuple{4,Int}[]
+        seen=Set{NTuple{4,Int}}()
+        for (i,(origin,ink,last,old,value,t,forecast,claimed,written)) in pairs(images)
+            row=if origin==1
+                forecast==1 && last==old!=value || continue
+                (1,-1,value)
+            elseif origin==3 && t>=0 && value!=ink==last
+                (3,t,value)
+            else
+                ink!=last && claimed==written==0 && (origin==2 || forecast==1) || continue
+                (origin==2 ? 2 : 4,-1,last)
+            end
+            key=(ink,row...)
+            key in seen && continue
+            push!(seen,key)
+            push!(rows,(i,row...))
+        end
+        return rows
+    end
+    input=IOBuffer()
+    println(input,"63 ",length(images))
+    for row in images
+        println(input,join(row,' '))
+    end
+    raw=NativeActionCategory.exchange(worker,input,"unclaimed")
+    length(raw)%4==0 || error("Truncated observation reply")
+    rows=NTuple{4,Int}[(raw[i],raw[i+1],raw[i+2],raw[i+3]) for i in 1:4:length(raw)]
+    all(((i,m,t,v),)->1<=i<=length(images) && 1<=m<=4 && (m==3 ? t==images[i][6] : t==-1) &&
+        v==images[i][m in (1,3) ? 5 : 3],rows) && all(i->rows[i-1][1]<rows[i][1],2:length(rows)) ||
+        error("Unbound omission returned by native solver")
+    return rows
+end
+
+function observation_agenda(proposals)
+    isempty(proposals) && return Int[]
+    worker=NativeActionCategory.CHANNEL[]
+    if isnothing(worker)
+        isnothing(LIVE_AUTHORITY[]) || error("Missing observation agenda")
+        selected=Dict{Tuple{PublicActionKey,Bool},Int}()
+        order(p)=(length(p.facts),p.first_sequence,p.scope)
+        for (i,p) in pairs(proposals)
+            key=(action_key(p.action),p.mode!="repeat")
+            prior=get(selected,key,0)
+            (iszero(prior) || order(p)<order(proposals[prior])) && (selected[key]=i)
+        end
+        return [selected[k] for k in sort!(collect(keys(selected)))]
+    end
+    # Command and scope ordinals preserve the previous total tie-breaker.
+    commands=sort!(unique!(PublicActionKey[action_key(p.action) for p in proposals]))
+    scopes=sort!(unique!(String[p.scope for p in proposals]))
+    input=IOBuffer()
+    println(input,"64 ",length(proposals))
+    for p in proposals
+        println(input,searchsortedfirst(commands,action_key(p.action)),' ',Int(p.mode!="repeat"),' ',
+                length(p.facts),' ',p.first_sequence,' ',searchsortedfirst(scopes,p.scope))
+    end
+    order=NativeActionCategory.exchange(worker,input,"observation_agenda")
+    all(i->i in eachindex(proposals),order) || error("Foreign observation selection")
+    key(p)=(action_key(p.action),p.mode!="repeat")
+    key.(proposals[order])==sort!(unique!(key.(proposals))) || error("Dropped observation purpose")
+    return order
 end

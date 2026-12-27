@@ -158,6 +158,7 @@ SPECIALIST = {
     "julia-v22_joint_search": (17, 46),
     "julia-v22_join_support": (44,),
     "julia-v22_producer_nodes": (64,),
+    "julia-v22_unclaimed": (16,),
     "julia-v22_window_routing": (67, 68),
     "julia-v14_window_diagnosis": (67, 68),
     "julia-v22_support_image_inputs": (59,),
@@ -184,6 +185,8 @@ SPECIALIST = {
 
 # Static links remain source locators. They convey no runtime evidence.
 BRIDGES = (
+    ((16,), "Discovery", "ACUnclaimed", "UnclaimedObservations", 'input,"unclaimed"'),
+    ((16,), "Discovery", "ACObservationAgenda", "UnclaimedObservations", 'input,"observation_agenda"'),
     ((67, 68), "Decision", "ACWindowOrder", "WindowRouting", 'input,"window_order"'),
     ((67, 68), "Decision", "ACWindowDemand", "WindowRouting", 'input,"window_demand"'),
     ((64,), "Programs", "ACProducerNodes", "ReuseAnalysis", 'buf,"producer_nodes"'),
@@ -653,6 +656,7 @@ TRAFFIC_TASKS = {
     "role_witnesses": (18, 26, 32), "revision_roots": (60, 70, 73), "revision_trial": (70, 73, 74),
     "concepts": (45,), "rational_rank": (45,), "joint_search": (17, 46), "join_support": (44,),
     "integer_expressions": (49,), "wire_schedule": (37,), "producer_nodes": (64,), "window_demand": (67, 68), "window_order": (67, 68),
+    "unclaimed": (16,), "observation_agenda": (16,),
 }
 
 
