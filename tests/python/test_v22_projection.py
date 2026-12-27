@@ -107,3 +107,92 @@ class ProjectionProof(unittest.TestCase):
             self.assertEqual([q["status"] for q in answer["previous_trials"]], ["not_forecast", "reused"])
             with self.assertRaises(ValueError):
                 ledger.check(event, obs, subject("ab"), result, True)
+
+
+class TaskEvidence(unittest.TestCase):
+    @staticmethod
+    def proof():
+        return dict(version=1, menu=[7, 6],
+                    facts=dict(composing=False, visual=True, continuation=False, program=False, policy=False,
+                               confirmation=True, common=True, primitive=True, operator=True, monitor=True,
+                               slot=True, information=True, circuit=True, goal_batch=True, recursive=True, family=True),
+                    blocked=dict(unlocked=0, objects=0, primitive=-17, common=0, slots=0, pulse=0, monitor=0,
+                                 positions=-6, information=0, circuit=0, producer=0, discovery=0, families=0))
+
+    def test_cursors_and_signed_rejections(self):
+        from scripts.v22_projection import check_review, check_tasks
+
+        proof = self.proof()
+        context = dict(composing=False, visual=True, circuit=True)
+        menu = proof["menu"]
+        check_tasks(proof, menu, context, False)
+        check_review(proof, dict(locked=False, changed=None), menu, context)
+        for name in proof["blocked"]:
+            changed = deepcopy(proof)
+            changed["blocked"][name] += 1
+            with self.subTest(name=name), self.assertRaises(ValueError):
+                check_tasks(changed, menu, context, False)
+        for key, value in (("version", True), ("menu", [6, 7]),
+                           ("facts", dict(proof["facts"], circuit=False)),
+                           ("facts", dict(proof["facts"], primitive=1)),
+                           ("blocked", dict(proof["blocked"], positions=False))):
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                check_tasks(dict(proof, **{key: value}), menu, context, False)
+        busy = deepcopy(proof)
+        busy["facts"]["continuation"] = True
+        busy["blocked"].update(unlocked=-3, positions=-3)
+        check_review(proof, dict(locked=True, changed=busy), menu, context)
+        check_review(busy, dict(locked=False, changed=proof), menu, context)
+        for bad in (None, dict(locked=True, changed=None), dict(locked=True, changed=proof),
+                    dict(locked=False, changed=busy), dict(locked=False, changed=proof)):
+            with self.assertRaises(ValueError):
+                check_review(proof, bad, menu, context)
+        busy["facts"]["confirmation"] = False
+        with self.assertRaises(ValueError):
+            check_review(proof, dict(locked=True, changed=busy), menu, context)
+
+    def test_reconstruct_every_attempt(self):
+        import json
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from scripts.v22_projection import ProjectionLedger
+
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            learn = root/"learning"
+            learn.mkdir()
+            (root/"agent.toml").write_text("[planning]\nautonomous=true\n")
+            session = dict(controller_tasks_version=1, frozen=False, common_action_version=56,
+                           primitive_probe_version=1, response_operator_version=50, operator_monitor_version=1,
+                           slot_probe_version=3, information_route_version=1, goal_batch_version=1,
+                           recursive_discovery_version=7, family_audit_version=1)
+            (learn/"backends.json").write_text('{"circuit_query":{}}')
+            proof = self.proof()
+            obs = dict(frame=[[[0]]], available_actions=proof["menu"])
+            event = dict(command_ref="c", event_id="b", before_ref="a")
+            value = dict(locked=False, events=[], sample=None, tasks=proof)
+            last = dict(command="c", stage="spatial", generation="B", sequence=1, before="a",
+                        member_projection=value)
+
+            def check(first):
+                (learn/"session.json").write_text(json.dumps(session))
+                (learn/"execution.jsonl").write_text(json.dumps(first)+"\n"+json.dumps(last)+"\n")
+                return ProjectionLedger(root, False).check(event, obs, subject(""), obs, True,
+                                                           review=dict(locked=False, changed=None))
+
+            first = dict(last, generation="A")
+            row = check(first)
+            self.assertEqual(row["tasks"], proof)
+            self.assertEqual(row["previous_trials"][0]["tasks"], proof)
+            with self.assertRaises(ValueError):
+                check(dict(first, member_projection=dict(value, tasks=None)))
+            with self.assertRaises(ValueError):
+                check(dict(first, member_projection=dict(value, locked=True)))
+            for key in ("controller_tasks_version", "common_action_version", "goal_batch_version"):
+                old, session[key] = session[key], 0
+                with self.subTest(key=key), self.assertRaises(ValueError):
+                    check(first)
+                session[key] = old
+            (learn/"backends.json").write_text("{}")
+            with self.assertRaises(ValueError):
+                check(first)

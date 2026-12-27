@@ -390,7 +390,11 @@ class Receipts:
                                      position_chosen=int(recovered["chosen"]), position_issued=int(feedback is not None),
                                      position_read_again=len(recovered["reused"]))
         if self.projections is not None:
-            row["projection"] = self.projections.check(event, prior, report, data, valid_history)
+            row["projection"] = self.projections.check(event, prior, report, data, valid_history,
+                                                       review=decision.get("controller_review"))
+            task = row["projection"].get("tasks")
+            if task is not None and recovered is not None:
+                require(task["blocked"]["positions"] == 0, "position consumer without permission")
         primary = proof.get("primary")
         paid = {c["supplier"] for c in claims}
         require(len(paid) == len(claims) and

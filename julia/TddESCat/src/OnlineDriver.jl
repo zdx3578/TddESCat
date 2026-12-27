@@ -86,6 +86,45 @@ using ..TddESCat: ENDPOINT_HISTORY_VERSION, PREFIX_HISTORY_VERSION, register_cli
     typed_prediction_training_reader, unknown_truth, visual_exhaustion_proven, wait_worker,
     write_public_decision, freeze_relation_reads!
 
+# The wire contains available facts, never a pre-selected list of tasks.
+# These two orders are part of the public_domain protocol.
+const CONTROLLER_INPUTS=(:composing,:visual,:continuation,:program,:policy,:confirmation,
+    :common,:primitive,:operator,:monitor,:slot,:information,:circuit,:goal_batch,:recursive,:family)
+const CONTROLLER_TASKS=(:unlocked,:objects,:primitive,:common,:slots,:pulse,:monitor,
+    :positions,:information,:circuit,:producer,:discovery,:families)
+
+function public_tasks(menu,facts)
+    keys(facts)==CONTROLLER_INPUTS && all(x->x isa Bool,facts) || error("Unbound public services")
+    worker=NativeActionCategory.CHANNEL[]
+    isnothing(worker) && error("Live controller without GAP")
+    request=IOBuffer()
+    println(request,length(menu))
+    println(request,"-5 ",length(facts)," 0 0 0 0 0")
+    println(request,join(menu,' '))
+    println(request,join(Int.(Tuple(facts)),' '))
+    codes=NativeActionCategory.exchange(worker,request,"public_domain")
+    length(codes)==length(CONTROLLER_TASKS) && all(x->-18<=x<=18,codes) ||
+        error("Incomplete controller response")
+    blocked=NamedTuple{CONTROLLER_TASKS}(Tuple(codes))
+    allow=map(iszero,blocked)
+    (;allow,proof=(;version=1,menu=collect(menu),facts,blocked))
+end
+
+cursor_inputs(continuation,program,policy)=(;continuation=!isnothing(continuation),
+    program=!isnothing(program),policy=!isnothing(policy))
+
+function controller_inputs(composing,visual,cursors,confirmation,session,backends,recursive)
+    (;composing,visual=!isnothing(visual),cursors...,confirmation=!isnothing(confirmation),
+        common=get(session,"common_action_version",0)==COMMON_ACTION_VERSION,
+        primitive=get(session,"primitive_probe_version",0)===1,
+        operator=get(session,"response_operator_version",0)===RESPONSE_OPERATOR_VERSION,
+        monitor=get(session,"operator_monitor_version",0)===OPERATOR_MONITOR_VERSION,
+        slot=get(session,"slot_probe_version",0)===SLOT_PROBE_VERSION,
+        information=get(session,"information_route_version",0)==1,
+        circuit=haskey(backends,"circuit_query"),goal_batch=get(session,"goal_batch_version",0)==1,
+        recursive=recursive>=1,family=get(session,"family_audit_version",0)==1)
+end
+
 # The action ticket's world projection is consumed by check_projection!
 # after dispatch. Operator rates belong exclusively to the frozen judgment.
 function regulate_dispatch!(lookup,record,monitor,epoch)
@@ -484,7 +523,11 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
         end
         isnothing(confirmation) && !isnothing(goal) && goal_truth(goal,last(obs.frames)) == proven && break
         programs_pending = !isempty(knowledge.programs)
-        object_probes = !isnothing(visual) && !composing && 6 in obs.available_actions
+        prefix_cursors=cursor_inputs(continuation,program_cursor,relation_policy_cursor)
+        task_inputs=frozen ? nothing : controller_inputs(composing,visual,prefix_cursors,confirmation,session_contract,
+            backends,recursive_discovery_version)
+        services=frozen ? nothing : public_tasks(obs.available_actions,task_inputs)
+        object_probes=frozen ? (!isnothing(visual) && !composing && 6 in obs.available_actions) : services.allow.objects
         knowledge.receipt.event != rec.before_ref &&
             error("Decision would consume a different grounded receipt")
         execution_stage!("ranking")
@@ -498,10 +541,9 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
         # A confirmation is a required legal candidate, not necessarily a
         # paid continuation. Keep its click protected and let the service
         # round test readiness before assigning any experiment priority.
-        role_locked=composing || !isnothing(continuation) ||
-            !isnothing(program_cursor) || !isnothing(relation_policy_cursor)
+        role_locked=!frozen && !services.allow.unlocked
         role_prefix=frozen ? nothing : prepare_response_prefix!(adjacent_memory,knowledge,entry,attempts;
-            locked=role_locked,require_sources=get(session_contract,"common_action_version",0)==COMMON_ACTION_VERSION)
+            locked=role_locked,require_sources=services.allow.common)
         role_points=frozen ? Tuple{Int,Int}[] : role_prefix.points
         competition = (worker=get(backends,"factor_kernel",nothing),memo=factor_role_memo,
             backend=role_backend,snapshot=rec.before_ref)
@@ -519,7 +561,7 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
             confirmation_groups=typed_control_sources ? confirmations.seen : nothing,prediction_training,receipt_successors)
         projected_effect_evidence=qualify_projected_effects ? effect_evidence : (;effect_evidence.review_successors)
         projected_guard_source=qualify_projected_effects ? guard_source : nothing
-        producer_audit=!frozen && get(session_contract,"goal_batch_version",0)==1 ? GoalProducerAudit() : nothing
+        producer_audit=!frozen && services.allow.producer ? GoalProducerAudit() : nothing
         goal_versions=programs_pending && !isnothing(producer_audit) ? producer_audit.ranked : nothing
         decision = ranked_public_actions(knowledge,obs,history,attempts,coordinates;role_points,effect_evidence...,scalar_work_version,meter_activation,goal_versions,
             guard_source,state_history=live_history,composing,programs_pending,program_cursor,meters,object_probes,regions=knowledge.receipt,competition,
@@ -534,10 +576,10 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
         decision = merge(decision,(;condition_view,control_routing,program_binding_history,projected_effect_evidence,projected_prefix_version,
                                     future_distinction_version,recursive_discovery_version=frozen ? 0 : recursive_discovery_version))
         query_obligations=NamedTuple[]
-        if recursive_discovery_version>=1 && !frozen
+        if !frozen && services.allow.discovery
             decision=merge(decision,(discovery_obligations=NamedTuple[],role_binding_version=role_version,
                 scene_queries=query_obligations,lift_reviews=NamedTuple[],lift_comparisons=NamedTuple[]))
-            if get(session_contract,"family_audit_version",0)==1
+            if services.allow.families
                 decision=merge(decision,(family_searches=String[],family_proofs=Dict{String,NamedTuple}(),
                     family_before=rec.before_ref,contact_boundary_version=spatial_start_version==4 ? 1 : 0))
             end
@@ -548,7 +590,7 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
         isempty(decision.ranked) && break
         # Record retries even if a final permission check later vetoes this slot.
         projection=frozen ? nothing : (;locked=role_locked,events=[r.event for r in role_prefix.histories],
-            sample=role_prefix.plan.projection)
+            sample=role_prefix.plan.projection,tasks=services.proof)
         execution_stage!("spatial";projection)
         spatial_started = time_ns()
         role_admission=frozen ? nothing :
@@ -837,11 +879,7 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
                 explore=!frozen,goal_learning=relation_goals,confirmed_count=count,
                 agenda=relation_tasks ? relations : nothing,groups=decision.groups,
                 meters,condition_view,empty_followups)
-        elseif !frozen && !composing && !isnothing(visual) && 6 ∉ obs.available_actions &&
-                any(id->1<=id<=5,obs.available_actions) &&
-                get(session_contract,"primitive_probe_version",0)===1 &&
-                get(session_contract,"response_operator_version",0)===RESPONSE_OPERATOR_VERSION &&
-                get(session_contract,"operator_monitor_version",0)===OPERATOR_MONITOR_VERSION
+        elseif !frozen && services.allow.primitive
             measured=primitive_experiments(intervention_memory,operator_monitor,obs,decision.ranked,
                 attempts,count,knowledge.trials,rec.before_ref,operator_index;
                 timing=get(session_contract,"timing_probe_version",0)===1)
@@ -853,30 +891,32 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
         # paid branches, deadlines and committed control. Mere presence
         # must not suppress learning or recording the competing proposal.
         arbitration_phase!("common")
-        common_offer=if !frozen && relation_tasks &&
-                get(session_contract,"common_action_version",0)==COMMON_ACTION_VERSION
-            native=!isnothing(NativeActionCategory.CHANNEL[])
+        task_review=nothing
+        common_offer=if !frozen && services.allow.common
+            # A revalidated or withdrawn continuation can change this lock
+            # while the original object and position prefix remains frozen.
+            current_cursors=cursor_inputs(continuation,program_cursor,relation_policy_cursor)
+            current_services=current_cursors==prefix_cursors ? services :
+                public_tasks(obs.available_actions,merge(task_inputs,current_cursors))
+            task_review=(;locked=!current_services.allow.unlocked,
+                changed=current_cursors==prefix_cursors ? nothing : current_services.proof)
             CommonControl.attach!(interventions,common_control,adjacent_memory.history,obs,
                 click_scene,rec.before_ref,get(backends,"factor_kernel",nothing),knowledge.dependencies.invalid;
-                binding_mode=native ? :repeated : :exact,
-                binding_proof=native ? NativeActionCategory.binding_proof : nothing,
+                binding_mode=:repeated,binding_proof=NativeActionCategory.binding_proof,
                 schedule=intervention_memory.primitive_schedule,ordinal=count,
-                locked=composing || !isnothing(continuation) || !isnothing(program_cursor) ||
-                    !isnothing(relation_policy_cursor))
+                locked=task_review.locked)
         end
         arbitration_phase!("operator_probes")
-        if object_probes && !frozen && relation_tasks &&
-                get(session_contract,"slot_probe_version",0)===SLOT_PROBE_VERSION
+        if !frozen && services.allow.slots
             bind_slot_probes!(interventions,relations.outcomes,obs,knowledge.trials,rec.before_ref,
                 operator_index,slot_probe_cache,ref->experiment_entry(rec.store,experiment_event(rec.store,ref));
                 composition=get(session_contract,"permutation_plan_version",0)===PERMUTATION_PLAN_VERSION,scene=click_scene)
         end
-        if object_probes && !frozen && relation_tasks &&
-                get(session_contract,"response_operator_version",0)===RESPONSE_OPERATOR_VERSION
+        if !frozen && services.allow.pulse
             bind_pulse_probes!(interventions,obs,knowledge.trials,rec.before_ref,operator_index)
             bind_guide_probes!(interventions,relations.outcomes,obs,operator_index,guide_cache,rec.store;
                 trials=knowledge.trials,before=rec.before_ref)
-            get(session_contract,"operator_monitor_version",0)===OPERATOR_MONITOR_VERSION &&
+            services.allow.monitor &&
                 bind_operator_probes!(interventions,operator_monitor,rec.before_ref;
                     trials=knowledge.trials,frame=last(obs.frames),index=operator_index,
                     delays=(ranked=decision.ranked,schedule=intervention_memory.primitive_schedule,
@@ -895,9 +935,9 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
         interpretation_index=action_object_contract_version>=3 ? knowledge.dependencies : nothing
         phase_reader = phase_version>=2 ? phase_response_reader(relations,obs,context;
             interpretation_index,dynamic_interpretations=action_object_contract_version>=5) : nothing
-        information_routing=relation_tasks && get(session_contract,"information_route_version",0)==1
+        information_routing=!frozen && services.allow.information
         arbitration_phase!("circuit")
-        circuit_designs = relation_tasks && haskey(backends,"circuit_query") ?
+        circuit_designs = !frozen && services.allow.circuit ?
             evaluate_circuit_designs(responses,relations,context,decision,backends["circuit_query"];
                 before_ref=rec.before_ref,public_output_contract,information_routing) : Dict()
         circuit_scores = circuit_design_scores(circuit_designs)
@@ -910,8 +950,7 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
         relation_comparison = isempty(relation_scores) ? nothing : Ref{Any}(nothing)
         information_order=information_routing ? Ref{Any}(nothing) : nothing
         arbitration_phase!("relation")
-        position_bank = relation_tasks && !frozen && !role_locked && isnothing(confirmation) &&
-            get(session_contract,"common_action_version",0)==COMMON_ACTION_VERSION && 6 in obs.available_actions ?
+        position_bank = !frozen && services.allow.positions ?
             recover_positions!(position_cache,rec.store,entry,role_admission,adjacent_memory) : nothing
         position_trace=isnothing(position_bank) ? nothing : NamedTuple[]
         relation_offers = if relation_tasks
@@ -1543,6 +1582,7 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
             "coordinate_domain"=>Dict("visible_candidates"=>decision.click_count,
                 "protocol_points"=>6 in obs.available_actions ? 4096 : 0,
                 "attempted"=>sum(key[1] == 6 for key in keys(attempts);init=0)))
+        isnothing(task_review) || (decision_record["controller_review"]=task_review)
         if !isnothing(role_admission)
             decision_record["operational_domain"]=freeze_response_domain(role_admission,decision.ranked)
             isnothing(position_bank) || (decision_record["position_recovery"]=position_readout(position_bank,position_trace))

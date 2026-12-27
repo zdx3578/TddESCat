@@ -26,6 +26,43 @@ include(joinpath(@__DIR__,"../bench/v22_response_fixture.jl"))
 end
 
 N.with_backend(N.contract()) do
+    @testset "公开菜单与游标决定任务入口" begin
+        D=T.OnlineDriver
+        config=Dict("common_action_version"=>T.COMMON_ACTION_VERSION,"slot_probe_version"=>T.SLOT_PROBE_VERSION,
+            "response_operator_version"=>T.RESPONSE_OPERATOR_VERSION,"primitive_probe_version"=>1,
+            "operator_monitor_version"=>T.OPERATOR_MONITOR_VERSION,"information_route_version"=>1,
+            "goal_batch_version"=>1,"family_audit_version"=>1)
+        services=D.controller_inputs(false,1,D.cursor_inputs(nothing,nothing,nothing),nothing,
+            config,Dict("circuit_query"=>1),1)
+        @test keys(services)==D.CONTROLLER_INPUTS
+        menus=([1,2],[6],[7],[6,7,5],[5,2,4,1,3,7],[7,2,6,5,4,1,3])
+        for mask in 0:63, menu in menus, ready in (true,false)
+            bits=ntuple(i->!iszero(mask & (1<<(i-1))),6)
+            inputs=NamedTuple{D.CONTROLLER_INPUTS}((bits...,ntuple(i->ready,10)...))
+            entry=D.public_tasks(menu,inputs)
+            gate=entry.allow
+            click=bits[2] && !bits[1] && 6 in menu
+            open=!(bits[1] || any(bits[3:5]))
+            plain=bits[2] && !bits[1] && !(6 in menu) && any(<=(5),menu) && ready
+            @test gate==(;unlocked=open,objects=click,primitive=plain,common=ready,
+                slots=click && ready,pulse=click && ready,monitor=click && ready,
+                positions=open && !bits[6] && ready && 6 in menu,
+                information=ready,circuit=ready,producer=ready,discovery=ready,families=ready)
+            @test entry.proof.menu==collect(menu) && entry.proof.facts==inputs
+        end
+        for k in 7:16
+            tasks=D.public_tasks([6],merge(services,NamedTuple{(D.CONTROLLER_INPUTS[k],)}((false,))))
+            @test k in values(tasks.proof.blocked) || k==8
+        end
+        waiting=merge(services,(;continuation=true))
+        @test D.public_tasks([6],waiting).proof.blocked.positions== -3
+        @test D.public_tasks([6],services).allow.positions
+        @test D.public_tasks([1],merge(services,(;primitive=false))).proof.blocked.primitive==8
+        @test D.public_tasks([7],services).proof.blocked.primitive==18
+        @test D.public_tasks([6],merge(services,(;confirmation=true))).proof.blocked.positions== -6
+        @test_throws ErrorException Base.ScopedValues.with(()->D.public_tasks([1],services),N.CHANNEL=>nothing)
+    end
+
     @testset "原始模型目录、已撤条件和共用资源先于证明扩展" begin
         # Same condition, two owners, a stale observed occurrence and
         # two incompatible redeclarations of an observation key.
