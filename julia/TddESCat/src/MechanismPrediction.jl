@@ -1227,6 +1227,75 @@ function public_click_domain(frame,limit,components,mandatory,object_points)
     (;selected,prior,protected,visible,introduced,dropped,excess=max(0,length(protected)-limit))
 end
 
+# Transport the unranked image and each source separately. In particular
+# the mandatory set cannot be inferred from the result of a budget cut.
+function native_public_candidates(worker,frame,groups,menu,limit,probe,required,program_points,objects)
+    h,w=size(frame)
+    click=6 in menu
+    programs=click && !isnothing(program_points) ? program_points(groups) : Pixel[]
+    limit>=0 && allunique(menu) && all(id->id in 1:7,menu) ||
+        throw(ArgumentError("invalid public menu or click capacity"))
+    legal(p)=length(p)==2 && all(coord,p) && checkbounds(Bool,frame,p[2]+1,p[1]+1)
+    all(source->all(legal,source),(required,programs,objects)) ||
+        throw(ArgumentError("out-of-domain click"))
+    input=IOBuffer()
+    println(input,length(menu))
+    println(input,h,' ',w,' ',limit,' ',Int(probe),' ',length(required),' ',length(programs),' ',length(objects))
+    println(input,join(menu,' '))
+    if click
+        for y in axes(frame,1), x in axes(frame,2)
+            print(input,Int(frame[y,x]),' ')
+        end
+        println(input)
+        for source in (required,programs,objects)
+            isempty(source) || println(input,join((y*w+x for (x,y) in source),' '))
+        end
+    end
+    fields=NativeActionCategory.exchange(worker,input,"public_domain")
+    actions=Dict{String,Int}[]
+    if !click
+        fields==[-id for id in menu] || error("Changed non-coordinate action domain")
+        for code in fields
+            push!(actions,Dict("id"=>-code))
+        end
+        return (;frame,groups,enclosure=enclosure_pairs(groups),actions,click_count=0,click_domain=nothing)
+    end
+    count,excess=fields[1:2]
+    count==length(groups) && excess>=0 || error("Changed public partition")
+    cursor=3
+    function readrow()
+        n=fields[cursor]
+        0<=n<=length(fields)-cursor || error("Broken public candidate row")
+        cursor+=n+1
+        @view fields[cursor-n:cursor-1]
+    end
+    point(p)=0<=p<h*w ? (p%w,p÷w) : error("Native click outside public frame")
+    pairs=readrow()
+    iseven(length(pairs)) && all(i->1<=i<=count,pairs) || error("Invalid enclosure reference")
+    enclosure=Any[(signal=groups[pairs[i]],target=groups[pairs[i+1]]) for i in 1:2:length(pairs)]
+    selected=Pixel[]
+    ids=Int[]
+    for code in readrow()
+        if code<0
+            -code!=6 || error("Missing native click position")
+            push!(ids,-code)
+            push!(actions,Dict("id"=>-code))
+        else
+            x,y=point(code)
+            push!(selected,(x,y))
+            push!(actions,Dict("id"=>6,"x"=>x,"y"=>y))
+        end
+    end
+    visible,protected,introduced,prior,dropped=ntuple(_->map(point,readrow()),5)
+    cursor==length(fields)+1 && ids==filter(!=(6),collect(menu)) && allunique(selected) &&
+        allunique(visible) && length(visible)==count && issubset(required,protected) &&
+        issubset(programs,protected) && issubset(protected,selected) &&
+        excess==max(0,length(protected)-limit) && length(selected)<=limit+excess &&
+        isdisjoint(selected,dropped) || error("Inconsistent native public domain")
+    domain=(;selected,prior,protected,visible,introduced,dropped,excess)
+    (;frame,groups,enclosure,actions,click_count=length(selected),click_domain=domain)
+end
+
 function public_action_candidates(observation, max_action_coordinates;object_probes=false,regions=nothing,
                                   role_points=Pixel[],required_points=Pixel[],program_points=nothing,
                                   partition=isnothing(regions) ? nothing : last(regions.frames),
@@ -1234,12 +1303,19 @@ function public_action_candidates(observation, max_action_coordinates;object_pro
     frame = last(observation.frames)
     groups = isnothing(partition) ? public_components(frame) :
         sort(guard_partition(frame,partition).groups;by=public_component_order)
+    6 in menu || (isempty(role_points) && isempty(required_points)) ||
+        throw(ArgumentError("missing click permission"))
+    if !isempty(menu)
+        worker=NativeActionCategory.CHANNEL[]
+        isnothing(worker) || return native_public_candidates(worker,frame,groups,menu,max_action_coordinates,
+            object_probes,required_points,program_points,role_points)
+        isnothing(LIVE_AUTHORITY[]) || LIVE_AUTHORITY[].frozen || error("Live public menu without GAP")
+    end
+    # Standalone reference and frozen replay cannot use a live service.
     enclosure = enclosure_pairs(groups)
     actions = Dict{String,Int}[]
     click_count = 0
     domain=nothing
-    6 in menu || (isempty(role_points) && isempty(required_points)) ||
-        throw(ArgumentError("missing click permission"))
     for id in menu
         if id != 6
             push!(actions,Dict("id"=>id))
@@ -1469,6 +1545,7 @@ function ranked_public_actions(knowledge, observation, history, attempts, max_ac
     end
     if !isnothing(required_action) && required_action ∉ values.actions
         required_action["id"] in observation.available_actions || error("Unavailable experiment action")
+        isnothing(NativeActionCategory.CHANNEL[]) || error("Mandatory command missing from GAP domain")
         push!(values.actions,required_action)
     end
     models_by_action = Dict{Int,Vector{ActiveMechanism}}()

@@ -42,13 +42,24 @@ function drive()
         end
         started=time_ns()
         prefix=T.prepare_response_prefix!(m,k,current,attempts;locked=false)
+        worker=N.CHANNEL[]
+        op=A.action_number("public_domain")
+        before=worker.kernel.traffic[op]
         visible=T.public_action_candidates(current.observation,512;role_points=prefix.points)
+        traffic=worker.kernel.traffic[op].-before
+        first(traffic)==1 || error("unconsumed public menu")
         candidates=[(;action) for action in visible.actions]
         decision=(;ranked=candidates,visible.click_domain)
         accepted=T.admit_response_roles(prefix,m,k,current,decision,512)
         report=T.freeze_response_domain(accepted,candidates)
         elapsed=time_ns()-started
-        println(JSON.json((;number,report,candidates,elapsed,prefix.plan.projection)))
+        # The isolated reference cannot contribute a position to the native call.
+        # Compare full order, enclosure links, excess and every optional omission.
+        reference=Base.ScopedValues.with(N.CHANNEL=>nothing) do
+            T.public_action_candidates(current.observation,512;role_points=prefix.points)
+        end
+        visible==reference || error("public menu disagreement at prefix $number")
+        println(JSON.json((;number,report,candidates,elapsed,prefix.plan.projection,traffic)))
         flush(stdout)
         # The withheld decision, boundary and reply become available here.
         values=parse.(Int,split(readline()))

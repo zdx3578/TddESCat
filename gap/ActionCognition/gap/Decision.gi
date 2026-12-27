@@ -720,3 +720,134 @@ ACConstructionSlice := function(n,request)
     if request[1]=1 then return [1,2]; fi;
     return [request[1],3];
 end;
+
+# An ordered image with a section at the first occurrence. The original
+# source lists remain intact, including overlap between mandatory and
+# optional readers. Integer sites are row-major public offsets starting at 0.
+ACFirstSites := function(size, sites)
+    local seen, result, p;
+    seen:=BlistList([1..size],[]);
+    result:=[];
+    for p in sites do
+        if not seen[p+1] then
+            seen[p+1]:=true;
+            Add(result,p);
+        fi;
+    od;
+    return result;
+end;
+
+# Reconstruct each connected colour class from the original public image.
+# Neither a component priority nor a probe supplied by the host is needed.
+ACFrameSections := function(h,w,frame,probe)
+    local size, owner, sections, start, id, colour, frontier, at, p, x, y, q,
+          left, top, right, bottom, shape, point, middle, band, r, sizeX, sizeY,
+          outlines, enclosed, hinted, i, j, targets, ordered, site, offsets;
+    size:=h*w;
+    if Length(frame)<>size or Minimum(frame)<0 or Maximum(frame)>255 then
+        Error("invalid public image");
+    fi;
+    owner:=ListWithIdenticalEntries(size,0);
+    sections:=[];
+    for start in [0..size-1] do
+        if owner[start+1]<>0 then continue; fi;
+        id:=Length(sections)+1;
+        colour:=frame[start+1];
+        frontier:=[start]; at:=1; owner[start+1]:=id;
+        left:=w; top:=h; right:=0; bottom:=0; shape:=[];
+        while at<=Length(frontier) do
+            p:=frontier[at]; at:=at+1;
+            x:=p mod w; y:=QuoInt(p,w);
+            left:=Minimum(left,x); top:=Minimum(top,y);
+            right:=Maximum(right,x); bottom:=Maximum(bottom,y);
+            Add(shape,[x,y]);
+            for q in [p-1,p+1,p-w,p+w] do
+                if q>=0 and q<size and owner[q+1]=0 and frame[q+1]=colour and
+                    (q mod w=x or QuoInt(q,w)=y) then
+                    owner[q+1]:=id; Add(frontier,q);
+                fi;
+            od;
+        od;
+        Sort(shape);
+        if probe=1 then
+            point:=Minimum(List(shape,a->[(2*a[1]-left-right)^2+(2*a[2]-top-bottom)^2,a[1],a[2]]));
+            site:=point[2]+point[3]*w;
+        else
+            site:=shape[1][1]+shape[1][2]*w;
+        fi;
+        middle:=QuoInt(left+right,2);
+        sizeX:=right-left+1; sizeY:=bottom-top+1;
+        band:=0;
+        if Minimum(sizeX,sizeY)>2 then
+            while top+band<=bottom and owner[1+(top+band)*w+middle]=id do band:=band+1; od;
+            if 2*band>=Minimum(sizeX,sizeY) or Length(shape)<>sizeX*sizeY-(sizeX-2*band)*(sizeY-2*band)
+               or ForAny(shape,a->Minimum(a[1]-left,right-a[1],a[2]-top,bottom-a[2])>=band) then
+                band:=0;
+            fi;
+        fi;
+        offsets:=List(shape,a->(a[1]-left)*h+a[2]-top);
+        Add(sections,rec(key:=[Length(shape),left,top,id], offsets:=offsets, site:=site,
+            left:=left,top:=top,right:=right,bottom:=bottom,band:=band));
+    od;
+    SortBy(sections,a->a.key);
+    outlines:=[];
+    enclosed:=BlistList([1..Length(sections)],[]);
+    targets:=[];
+    for i in [1..Length(sections)] do
+        r:=sections[i]; band:=r.band;
+        if band=0 then continue; fi;
+        for j in [1..Length(sections)] do
+            q:=sections[j];
+            if r.left+band<=q.left and q.right<=r.right-band and
+               r.top+band<=q.top and q.bottom<=r.bottom-band then
+                Append(outlines,[i,j]);
+                enclosed[j]:=true;
+                Add(targets,q.offsets);
+            fi;
+        od;
+    od;
+    hinted:=Set(targets);
+    ordered:=[1..Length(sections)];
+    SortBy(ordered,i->[ACDecisionBit(enclosed[i]),ACDecisionBit(not sections[i].offsets in hinted),i]);
+    return rec(count:=Length(sections),outlines:=outlines,visible:=List(ordered,i->sections[i].site));
+end;
+
+ACPublicDomain := function(menu,parameters,frame,required,programs,objects)
+    local h,w,limit,probe,size,sections,visible,protected,introduced,prior,
+          priority,eligible,spare,p,selected,dropped,commands,a,answer,row;
+    h:=parameters[1]; w:=parameters[2]; limit:=parameters[3]; probe:=parameters[4];
+    size:=h*w;
+    if Minimum(h,w)<1 or limit<0 or not probe in [0,1] or Length(Set(menu))<>Length(menu)
+       or ForAny(menu,x->not x in [1..7]) or ForAny([required,programs,objects],r->ForAny(r,x->x<0 or x>=size)) then
+        Error("invalid public domain");
+    fi;
+    if not 6 in menu then
+        if not IsEmpty(frame) or not IsEmpty(required) or not IsEmpty(programs) or not IsEmpty(objects) then
+            Error("unlicensed point sources");
+        fi;
+        return List(menu,x->-x);
+    fi;
+    sections:=ACFrameSections(h,w,frame,probe);
+    visible:=sections.visible;
+    protected:=ACFirstSites(size,Concatenation(required,programs));
+    introduced:=ACFirstSites(size,objects);
+    prior:=ACFirstSites(size,Concatenation(visible{[1..Minimum(limit,Length(visible))]},protected));
+    priority:=ACFirstSites(size,Concatenation(introduced,visible));
+    eligible:=BlistList([1..size],List(protected,x->x+1));
+    spare:=Maximum(0,limit-Length(protected));
+    for p in priority do
+        if spare=0 then break; fi;
+        if not eligible[p+1] then eligible[p+1]:=true; spare:=spare-1; fi;
+    od;
+    selected:=Filtered(ACFirstSites(size,Concatenation(visible,protected,introduced)),p->eligible[p+1]);
+    dropped:=Filtered(priority,p->not eligible[p+1]);
+    commands:=[];
+    for a in menu do
+        if a=6 then Append(commands,selected); else Add(commands,-a); fi;
+    od;
+    answer:=[sections.count,Maximum(0,Length(protected)-limit)];
+    for row in [sections.outlines,commands,visible,protected,introduced,prior,dropped] do
+        Add(answer,Length(row)); Append(answer,row);
+    od;
+    return answer;
+end;
