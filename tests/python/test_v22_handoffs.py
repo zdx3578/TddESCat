@@ -33,6 +33,57 @@ def fixture():
 
 
 class ResponseHandoff(unittest.TestCase):
+    def test_linked_correction_needs_its_own_reproduced_comparison(self):
+        from scripts.v22_capabilities import index_followups
+        from tests.bench.v22_object_closure import followup_paths, issued_reference
+
+        report = handoffs("game", fixture())
+        original, later = report["paths"]
+        original["changed"] = later["changed"] = True
+
+        def trial(row, verdict, key):
+            return dict(issued=issued_reference(row, row), alternative=[2, -1, -1], id=key,
+                        status=verdict, reproduced=True, arm=0, responses={"selected": "one", "alternative": "two"},
+                        goals=[g for g in row["goals"] if g[2] != g[3]],
+                        holds=[g[:3] for g in row["goals"] if g[2] == g[3]])
+
+        original["control"] = trial(original, "alternative_only", "old")
+        initial = followup_paths(report)
+        self.assertEqual(initial["counts"]["corrected_hit"], 1)
+        self.assertEqual(initial["counts"]["compared"], 0)
+        self.assertIsNone(initial["paths"][0]["comparison"])
+        later["control"] = trial(later, "selected_only", "new")
+        items = []
+        index = index_followups(report, "game", lambda tasks, facets, **r: items.append((tasks, facets, r)))
+        self.assertEqual(index["followups"]["counts"]["unique_corrected_selected_pairs"], 1)
+        self.assertEqual(len(items), 1)
+        tasks, facets, link = items[0]
+        self.assertEqual(tasks, [20, 23, 27, 32, 78])
+        self.assertEqual(facets, [])
+        self.assertEqual(link["followup"]["comparison"]["id"], "new")
+        self.assertEqual(link["followup"]["correction"], [[3, 0, 1, 3]])
+        for field in ("supplier", "program", "question", "decision", "prefix", "event", "command", "before"):
+            for ref in (original["reuse"], later["control"]["issued"]):
+                previous = ref[field]
+                ref[field] = "foreign"
+                with self.assertRaises(ValueError):
+                    followup_paths(report)
+                ref[field] = previous
+        for key, value in (("reproduced", False), ("status", "incomparable"), ("status", "excluded")):
+            bad = deepcopy(report)
+            bad["paths"][1]["control"][key] = value
+            self.assertEqual(followup_paths(bad)["counts"]["corrected_selected_only"], 0)
+        for key, value in (("difference", []), ("origin", [9, 0]), ("moved", False),
+                           ("hit", False), ("source", ["5", [2, 0]])):
+            bad = deepcopy(report)
+            bad["paths"][0]["reuse"][key] = value
+            with self.assertRaises(ValueError):
+                followup_paths(bad)
+        bad = deepcopy(report)
+        bad["paths"][1]["control"] = original["control"]
+        with self.assertRaises(ValueError):
+            followup_paths(bad)
+
     def test_exact_counterexample_and_later_rebinding(self):
         sample = fixture()
         result = handoffs("game", sample)
@@ -154,6 +205,8 @@ class ResponseHandoff(unittest.TestCase):
         linked = dict(game="game", chains=ledger.uses)
         paired = verified_handoffs("game", ledger, report, linked, timeline)
         self.assertEqual(paired["paths"][0]["control"]["status"], "alternative_only")
+        from tests.bench.v22_object_closure import followup_paths
+        self.assertEqual(followup_paths(paired)["counts"]["compared"], 0)
         baseline = handoff_index(handoffs("game", ledger), "game")
         self.assertEqual(handoff_index(paired, "game")["commitment"], baseline["commitment"])
         self.assertNotEqual(handoff_index(paired, "game")["file"], baseline["file"])
