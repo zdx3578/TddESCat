@@ -175,6 +175,32 @@ with_test_kernel(only(ARGS)) do worker
         learning.trials[(scope,0,binding.identity)]=(1,1)
         @test isempty(E.quotient_click_candidates(memory,frame,Dict()))
     end
+    @testset "在展开别名乘积前共享支持检查和作用证明" begin
+        E=Effects
+        function block(nx,ny,n)
+            x=repeat([1,1,2,2],n)
+            y=repeat([1,2,1,2],n)
+            answers=repeat([1,2,2,1],n)
+            axes=[E.QuotientAxis((:public_cell,:at,i),Any[col...],col)
+                for i in 1:nx+ny for col in (i<=nx ? x : y,)]
+            solver=E.QuotientLearning(worker)
+            search=E.partition_search(worker,[axis.column for axis in axes],answers)
+            @test search.unique_columns==2 && length(search.solutions)==1
+            products=E.quotient_frontier!(solver,axes,Dict(),answers,search;fit=true)
+            @test solver.counts[:joint_blocks]==1
+            products,solver.counts
+        end
+        # All 1,000,000 programs here have only singleton observed classes.
+        empty,counts=block(1000,1000,1)
+        @test isempty(empty) && counts[:unsupported_programs]==1_000_000
+        @test !haskey(counts,:proof_diagrams)
+        supported,counts=block(3,4,2)
+        @test length(supported)==12 && counts[:shared_programs]==11
+        @test counts[:proof_diagrams]==1
+        @test all(p->last(p)===last(first(supported)),supported)
+        @test [Tuple(a.program[3] for a in axes) for (axes,_) in supported]==[(i,j) for i in 1:3 for j in 4:7]
+    end
+
     @testset "原生逐层投影与逐项展开得到同一批有序程序" begin
         E=Effects
         learning=E.QuotientLearning(worker)

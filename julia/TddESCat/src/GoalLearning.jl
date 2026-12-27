@@ -510,7 +510,7 @@ function bind_effect_command!(decision,action)
     item=decision.evaluate_action(action)
     item.action==action || error("Experimental preparation changed the public command")
     push!(decision.ranked,item)
-    sort!(decision.ranked;by=it->it.rank,alg=Base.Sort.MergeSort)
+    rank_public!(decision.ranked)
     return item
 end
 

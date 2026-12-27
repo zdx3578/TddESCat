@@ -26,6 +26,91 @@ include(joinpath(@__DIR__,"../bench/v22_response_fixture.jl"))
 end
 
 N.with_backend(N.contract()) do
+    @testset "同一通道的冲突与总预测缺口并存，删源后重新选择" begin
+        offer(id,pairs...)= (model=id,expected=Dict{String,Int}(pairs...))
+        choices=[offer("late","y"=>3),offer("wide","x"=>1,"y"=>3),
+            offer("early","y"=>3),offer("narrow","x"=>1)]
+        positive=(channel="x",value=1,holds=true,semantics=:sufficient)
+        negative=merge(positive,(;value=2))
+        unknown=merge(positive,(;value=nothing,holds=nothing,semantics=:total))
+        skip=merge(unknown,(;semantics=:sufficient))
+        rejects=merge(positive,(;holds=false))
+        other=merge(negative,(;holds=false))
+        empty=merge(positive,(;value=nothing))
+        signed=(positive,negative,unknown,skip,rejects,other,empty)
+        function solve(claims,compose=false,rows=choices)
+            forecasts=[(claims=(q,),) for q in claims]
+            localcopy=copy(rows)
+            reference=Base.ScopedValues.with(N.CHANNEL=>nothing) do
+                T.public_support!(localcopy,forecasts,identity,compose,6)
+            end
+            original=copy(rows)
+            decision=T.public_support!(original,forecasts,identity,compose,6)
+            @test decision.chosen==reference.chosen && original==localcopy
+            disputes=T.disputed_control_channels(rows,forecasts)
+            @test Set(k for (k,c) in decision.sections if c<=0)==disputes
+            decision
+        end
+        for a in signed, b in signed, c in signed, compose in (true,false)
+            answer=solve((a,b,c),compose)
+            conflict=any(q->q in (negative,rejects,empty),(a,b,c))
+            gap=unknown in (a,b,c)
+            expected=conflict ? (gap ? -2 : -1) : gap ? 0 : 1
+            @test sign(answer.sections["x"])==sign(expected)
+            expected<0 && @test answer.sections["x"]==expected
+        end
+        for perm in ((unknown,negative,positive),(negative,positive,unknown),(positive,unknown,negative))
+            disputed=solve(perm)
+            @test disputed.sections["x"]==-2 && disputed.chosen.model=="early"
+            @test isnothing(solve(perm,true).chosen)
+        end
+        @test solve((negative,positive)).sections["x"]==-1
+        @test solve((unknown,positive)).sections["x"]==0
+        @test solve((positive,)).chosen.model=="wide"
+        @test solve((skip,other)).chosen.model=="wide"
+        @test solve((positive,),false,[choices;offer("different","x"=>4)]).chosen.model=="early"
+        @test solve((positive,),true,[choices;offer("different","x"=>4)]).chosen===nothing
+        @test solve((positive,),false,[offer("single","y"=>3)]).chosen.model=="single"
+        @test isnothing(solve((positive,),false,empty!(copy(choices))).chosen)
+    end
+
+    @testset "GAP 从逐命令证据计算优先级、诊断和稳定补入次序" begin
+        op=A.action_number("public_domain")
+        kernel=N.CHANNEL[].kernel
+        for history in (Int[],[6],[6,2],[3,6]), composing in (true,false)
+            rows=NamedTuple[]
+            for id in 1:7, visits in (0,1,3), rejected in (false,true),
+                    choice in (:absent,:experiment,:ordinary,:selection,:follow,:both)
+                composing && choice in (:follow,:both) && continue
+                family=choice in (:selection,:both) ? :selection : :motion
+                chosen=choice in (:absent,:experiment) ? nothing : (fragments=[(;family)],)
+                follow=choice in (:follow,:both) ? (read="condition",) : nothing
+                experiment=choice==:experiment ? (witness=true,) : nothing
+                action=Dict("id"=>id)
+                id==6 && (action["x"]=mod(length(rows),8);action["y"]=div(length(rows),8))
+                push!(rows,(;action,rejected,chosen,follow,experiment,reason="evidence",rank=(0,visits),
+                    occurrence=length(rows)+1))
+            end
+            reference=Base.ScopedValues.with(N.CHANNEL=>nothing) do
+                T.rank_public!(copy(rows),history,composing)
+            end
+            calls=kernel.traffic[op][1]
+            native=T.rank_public!(copy(rows),history,composing)
+            @test kernel.traffic[op][1]==calls+1
+            @test native==reference
+            @test issorted(getproperty.(native,:rank))
+            @test sort!(getproperty.(native,:occurrence))==collect(eachindex(rows))
+            # Evaluate an extra command, then insert it among earlier
+            # verdicts. No authority may pass between tied source rows.
+            row=only(T.rank_public!([rows[end]],history,composing))
+            @test row==only(filter(r->r.occurrence==length(rows),reference))
+            amended=[reverse(native);row]
+            @test T.rank_public!(copy(amended))==sort(amended;by=r->r.rank,alg=Base.Sort.MergeSort)
+            @test kernel.traffic[op][1]==calls+3
+        end
+        @test isempty(T.rank_public!(NamedTuple[],Int[],false))
+    end
+
     @testset "unranked public frames, overlap, overflow and permission" begin
         frames=Matrix{UInt8}[zeros(UInt8,1,1), UInt8[1 0 1; 0 1 0],
             UInt8[0 1 2 0 1 3; 1 1 0 0 0 1; 1 1 1 0 1 0],

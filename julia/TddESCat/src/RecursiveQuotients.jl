@@ -79,8 +79,17 @@ function quotient_roots(search)
     active
 end
 
-function quotient_frontier!(learning,axes,alternatives,answers,search,active=quotient_roots(search))
-    isempty(active) && return [axes[key] for key in materialize_minima(search)]
+const QuotientOption=Tuple{Int,Int,QuotientAxis}
+
+function quotient_products!(emit,learning,axes,alternatives,answers,search,active)
+    if isempty(alternatives) || isempty(active)
+        # A seed already describes a product of independently rebindable
+        # programs. Pass that product on without enumerating tuples.
+        for seed in search.solutions
+            emit([QuotientOption[(i,1,axes[i]) for i in alias] for alias in seed.aliases])
+        end
+        return
+    end
     roots=Vector{Vector{QuotientAxis}}()
     columns=Vector{Int}[]
     ids=Dict{Vector{Int},Int}()
@@ -131,14 +140,12 @@ function quotient_frontier!(learning,axes,alternatives,answers,search,active=quo
     # family and its original rows before applying a CAP action diagram.
     cursor=7
     steps=QuotientSteps()
-    order=Tuple{Vector{Int},Vector{Int}}[]
-    solutions=Vector{QuotientAxis}[]
     minima=Set(Tuple(ids[axes[first(alias)].column] for alias in seed.aliases) for seed in search.solutions)
     for _ in 1:blocks
         width=data[cursor]
         cursor+=1
         0<=width<=length(axes) || error("Invalid quotient width")
-        product=Vector{NTuple{3,Int}}[]
+        product=Vector{QuotientOption}[]
         base=Int[]
         for _ in 1:width
             count=data[cursor]
@@ -161,19 +168,52 @@ function quotient_frontier!(learning,axes,alternatives,answers,search,active=quo
             end
             allunique(options) || error("Repeated quotient program")
             push!(base,origin)
-            push!(product,options)
+            push!(product,QuotientOption[(i,rank,roots[i][j]) for (i,j,rank) in options])
         end
         Tuple(base) in minima || error("Unknown quotient ancestor")
-        # Present results in original root and depth-first order. Ordering
-        # cannot admit an extra program or hide a conflicting prediction.
+        emit(product)
+    end
+    cursor==length(data)+1 || error("Broken quotient frontier")
+    nothing
+end
+
+# Every choice along a coordinate of a block has the same observed
+# partition. Establish the joint image once, before the alias product.
+# Even with a shared diagram, keep all program definitions, order,
+# evidence and trial identities distinct.
+function quotient_frontier!(learning,axes,alternatives,answers,search,active=quotient_roots(search);fit=false)
+    order=Tuple{Vector{Int},Vector{Int}}[]
+    solutions=Vector{QuotientAxis}[]
+    diagrams=QuotientProof[]
+    proofs=Dict{Vector{Int},QuotientProof}()
+    quotient_products!(learning,axes,alternatives,answers,search,active) do product
+        if fit
+            n=length(answers)
+            joint=joint_column((first(options)[3].column for options in product),n)
+            count_quotient!(learning,:joint_blocks)
+            size=prod(length,product;init=1)
+            if maximum(joint)==n
+                # No support can reach two observations for any alias.
+                count_quotient!(learning,:unsupported_programs,size)
+                return
+            end
+            proof=get!(proofs,joint) do
+                count_quotient!(learning,:proof_diagrams)
+                quotient_factor!(learning.worker,[joint],answers)
+            end
+            proof.witness==(0,0) || error("invalid sufficient reading")
+            count_quotient!(learning,:shared_programs,size-1)
+        end
         for recipe in Iterators.product(product...)
-            choices=sort!(collect(NTuple{3,Int},recipe);by=first)
-            push!(order,([a[1] for a in choices],[a[3] for a in choices]))
-            push!(solutions,QuotientAxis[roots[i][j] for (i,j,_) in choices])
+            choices=sort!(collect(QuotientOption,recipe);by=first)
+            push!(order,([a[1] for a in choices],[a[2] for a in choices]))
+            push!(solutions,QuotientAxis[a[3] for a in choices])
+            fit && push!(diagrams,proof)
         end
     end
-    cursor==length(data)+1 && allunique(order) || error("Broken quotient frontier")
-    solutions[sortperm(order;by=item->(length(item[1]),item))]
+    allunique(order) || error("Repeated quotient program")
+    permutation=sortperm(order;by=item->(length(item[1]),item))
+    fit ? zip(solutions[permutation],diagrams[permutation]) : solutions[permutation]
 end
 
 function fit_quotient!(learning,samples,reference,rules)
@@ -246,26 +286,10 @@ function fit_quotient!(learning,samples,reference,rules)
         alternatives[index]=children
         is_invented_read(axis) && count_quotient!(learning,:invented_coarsenings,length(children))
     end
-    solutions=if isempty(alternatives)
-        # Without any replacement the GAP minima are already terminal.
-        [axes[key] for key in materialize_minima(search)]
-    else
-        quotient_frontier!(learning,axes,alternatives,answers,search,active)
-    end
+    solutions=quotient_frontier!(learning,axes,alternatives,answers,search,active;fit=true)
     dependencies=sort!(unique!(vcat([sample.before for sample in samples],[sample.event for sample in samples])))
     kinds=[input.command[1] for input in inputs]
-    proofs=Dict{Vector{Int},QuotientProof}()
-    for selection in solutions
-        # Canonicalize the joint reading *before* constructing an expensive
-        # diagram for another program with the same finite kernel.
-        selected=Vector{Int}[axis.column for axis in selection]
-        joint=joint_column(selected,length(inputs))
-        maximum(joint)==length(inputs) && continue
-        proof=get!(proofs,joint) do
-            count_quotient!(learning,:proof_diagrams)
-            quotient_factor!(worker,[joint],answers)
-        end
-        proof.witness==(0,0) || error("invalid sufficient reading")
+    for (selection,proof) in solutions
         push!(rules,QuotientRule(reference,selection,proof,representatives,unresolved,dependencies,kinds))
         count_quotient!(learning,:operator_fits)
         any(is_invented_read,selection) && count_quotient!(learning,:invented_fits)

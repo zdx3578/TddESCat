@@ -3754,7 +3754,7 @@ function circuit_information_proposals(decision,scores,scope;designs=Dict())
     isnothing(scope) && return NamedTuple[]
     ready=filter(r->haskey(scores,action_key(r.action)),decision.ranked)
     isempty(ready) && return NamedTuple[]
-    baseline=first(sort!(collect(ready);by=r->r.rank,alg=Base.Sort.MergeSort)).action
+    baseline=first(rank_public!(collect(ready))).action
     offers=NamedTuple[]
     for row in ready
         key=action_key(row.action)
