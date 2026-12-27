@@ -15,8 +15,8 @@ function replay_effect_invention(public,limit;verify=true,learn=false,release=fa
         isnothing(pending[]) && before.event["event_id"]==q.before || error("Changed effect predecessor")
         ranked=NamedTuple[(;action=Dict("id"=>i)) for i in before.observation.available_actions if 1<=i<=5]
         q.action["id"]==6 && push!(ranked,(;q.action))
-        result=@timed T.effect_menu(knowledge,before,ranked;verify,release)
-        release && T.check_release_calls(knowledge,before,result.value.menu)
+        result=@timed T.effect_menu(knowledge,before,ranked;verify,release,admitted_only=true)
+        release && T.check_release_calls(knowledge,before,result.value.menu;admitted_only=true)
         decision=T.bind_effect_menu(result.value.menu,q.action)
         pending[]=(;decision,eval_ns=round(Int,1e9*result.time),eval_bytes=result.bytes)
     end
@@ -55,7 +55,8 @@ function replay_effect_invention(public,limit;verify=true,learn=false,release=fa
         before=entry
     end
     isnothing(pending[]) || error("Pending effect action")
-    return learn ? (;game,rows,read_generation_version=1) : (;game,rows)
+    base=(;game,rows,phase_branch_version=1)
+    return learn ? (;base...,read_generation_version=1) : base
 end
 
 function export_effect_invention(args)

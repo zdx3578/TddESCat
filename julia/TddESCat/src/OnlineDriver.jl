@@ -1094,7 +1094,8 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
         end
         arbitration_phase!("effect_invention")
         phase_methods=get(session_contract,"effect_invention_version",0)===EFFECT_CONSTRUCTION_VERSION ?
-            effect_menu(knowledge,entry,decision.ranked;frozen,release=get(session_contract,"effect_transport_version",0)===6) : nothing
+            effect_menu(knowledge,entry,decision.ranked;frozen,release=get(session_contract,"effect_transport_version",0)===6,
+                admitted_only=get(session_contract,"phase_branch_version",0)===1) : nothing
         effect_offers=isnothing(phase_methods) ? () : phase_methods.offers
         # Only recompute the service domain and the winner's commitment.
         # Neither selection nor a rejected preview consumes the service.

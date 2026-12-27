@@ -1830,6 +1830,8 @@ function verify_cognitive_decision(store,ticket;verify_storage=false)
                 error("Join routing changed after dispatch")
             get(record,"component_key_version",0)===get(ticket.decision_record,"component_key_version",0) ||
                 error("Component inclusion changed after dispatch")
+            get(record,"phase_branch_version",0)===get(ticket.decision_record,"phase_branch_version",0) ||
+                error("Phase branches changed after dispatch")
             get(record,"effect_transport_version",0)===get(ticket.decision_record,"effect_transport_version",0) ||
                 error("Effect transport changed after dispatch")
             get(record,"read_generation_version",0)===get(ticket.decision_record,"read_generation_version",0) ||
@@ -1994,6 +1996,10 @@ function cognitive_run_protocol(session,frozen)
     pair_method=join_pair_protocol(session)
     pair_method==2 || (fields=merge(fields,(join_pair_version=pair_method,)))
     component_key_protocol(session,frozen) && (fields=merge(fields,(component_key_version=COMPONENT_KEY_VERSION,)))
+    branches=get(session,"phase_branch_version",0)
+    branches===0 || (branches===1 && get(session,"effect_invention_version",0)===EFFECT_CONSTRUCTION_VERSION) ||
+        error("Unknown phase branch protocol")
+    branches===0 || (fields=merge(fields,(phase_branch_version=branches,)))
     transport=get(session,"effect_transport_version",0)
     transport===0 || (supported_effect_transport(transport) && !frozen &&
         confirmation===CONFIRMATION_SOURCE_VERSION && get(session,"effect_invention_version",0)===EFFECT_CONSTRUCTION_VERSION) ||
@@ -2110,6 +2116,8 @@ function checked_recovery_protocol(session,run,frozen)
         error("Changed binary join checkpoint")
     get(run,:component_key_version,0)===get(expected,:component_key_version,0) ||
         error("Changed component inclusion checkpoint")
+    get(run,:phase_branch_version,0)===get(expected,:phase_branch_version,0) ||
+        error("Changed phase branch checkpoint")
     get(run,:effect_transport_version,0)===get(expected,:effect_transport_version,0) ||
         error("Changed effect transport checkpoint")
     get(run,:read_generation_version,0)===get(expected,:read_generation_version,0)===
@@ -2256,6 +2264,8 @@ function recover_session_watermarks!(store,sources,config,session,frozen)
                 error("Missing binary join ticket")
             get(record,"component_key_version",0)===get(protocol,:component_key_version,0) ||
                 error("Missing component inclusion ticket")
+            get(record,"phase_branch_version",0)===get(protocol,:phase_branch_version,0) ||
+                error("Missing phase branch ticket")
             get(record,"effect_transport_version",0)===get(protocol,:effect_transport_version,0) ||
                 error("Missing effect transport ticket")
             get(record,"read_generation_version",0)===get(protocol,:read_generation_version,0) ||
