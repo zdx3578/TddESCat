@@ -22,6 +22,57 @@ class LazyDeclarations:
 
 
 class WindowStorageTests(unittest.TestCase):
+    def test_signed_pages_roundtrip(self):
+        from hashlib import sha256
+        from scripts.v14_public_prefix import expand_revision_terms
+        from scripts.v22_window_archive import RevisionPage, archive_chunks
+
+        def digest(value):
+            return sha256(json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode()).hexdigest()
+
+        with TemporaryDirectory() as folder:
+            public = Path(folder)
+            (public/"checks").mkdir()
+            terms = [dict(code=str(i), ports=["换\\行\n", 'a"中'], guard=[[str(i), i]]) for i in range(5)]
+            cols = [[], [1, 2, 3, 4, 5] * 205, [4, 3, 1]]
+            value = dict(effect="a\n b", numeric=[[terms[i-1] for i in col] for col in cols], conditions=[])
+            packed = dict(value, numeric=dict(slots=cols))
+            row = dict(event_ref="e", parent_meaning=packed, replacement_meaning=packed,
+                       parent_semantics=digest(value), replacement_semantics=digest(value))
+            count = sum(map(len, cols)) * 2
+            check = dict(revisions=[row], event_ref="e", revision_terms=dict(
+                format="mechanism-numeric-terms/v1", terms=terms, count=count))
+            raw = json.dumps(check, ensure_ascii=False).encode()
+            file = public/"checks/c.json"
+            file.write_bytes(raw)
+            rows = expand_revision_terms(json.loads(raw))["revisions"]
+            page = RevisionPage(public, "c", "e", sha256(raw).hexdigest())
+            for wrap in (lambda x: x, lambda x: [None, x, "null", {}, None, x],
+                         lambda x: dict(windows=[dict(actions=[dict(audit=dict(
+                             title="\n  null", revisions=x, meta=None))])], marker="null")):
+                self.assertEqual(b"".join(archive_chunks(wrap(page))), b"".join(diagnostic_chunks(wrap(rows))))
+            with self.assertRaises(ValueError):
+                list(archive_chunks(RevisionPage(public, "c", "foreign", page.digest)))
+            with self.assertRaises(TypeError):
+                list(archive_chunks(dict(fake=object())))
+            for invalid in (0, -1, True, 6):
+                cols[1][-1] = invalid
+                bad = json.dumps(check, ensure_ascii=False).encode()
+                file.write_bytes(bad)
+                with self.assertRaisesRegex(ValueError, "bad revision page ordinal"):
+                    list(archive_chunks(RevisionPage(public, "c", "e", sha256(bad).hexdigest())))
+            check["revision_terms"]["count"] -= 1
+            bad = json.dumps(check, ensure_ascii=False).encode()
+            file.write_bytes(bad)
+            with self.assertRaisesRegex(ValueError, "wrong revision page size"):
+                list(archive_chunks(RevisionPage(public, "c", "e", sha256(bad).hexdigest())))
+            file.write_bytes(raw + b" ")
+            target = public/"changed.json.gz"
+            with self.assertRaises(ValueError):
+                publish_diagnostic(target, archive_chunks(dict(paths=[page])))
+            self.assertFalse(target.exists())
+            self.assertFalse(list(public.glob(".diagnostic-*")))
+
     def test_query_occurrences_and_proof_only_readers(self):
         facts = [dict(ref="r", status="refuted"), dict(ref="s", status="supported"), dict(ref="u")]
         fields = dict(before_ref="previous", question_contracts=[dict(question="preserve")],
