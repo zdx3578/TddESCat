@@ -63,3 +63,23 @@ class LocalGuards(TestCase):
         frame[2][2], frame[2][4] = 0, 2
         with self.assertRaises(ValueError):
             self.check(self.after)
+
+    def test_skipped_occurrence_can_close_or_expand_the_question(self):
+        cert = self.after
+        self.events["befored"] = dict(before_ref=None, action=dict(id=0))
+        self.events["d"] = dict(before_ref="befored", action=dict(id=2), completion="confirmed")
+        cert["comparison"].append(dict(cert["comparison"][2], event_ref="d", before_ref="befored"))
+        cert["recalled_events"].append("d")
+        cert["role_recall"]["prior_events"].append("d")
+        for view in cert["incidence_views"]:
+            view["operands"].append(dict(view["operands"][2], event="d", before="befored"))
+        self.observations["befored"] = self.observations["beforec"]
+        self.assertEqual(check_guard_phases(cert, self.events, self.observations.__getitem__)["inspected"], 2)
+        self.events["d"]["action"] = dict(id=1)
+        with self.assertRaisesRegex(ValueError, "exact guard binding"):
+            check_guard_phases(cert, self.events, self.observations.__getitem__)
+        self.observations["befored"] = self.observations["beforea"]
+        for view in cert["incidence_views"]:
+            view["operands"][-1]["support"] = [[2, 2, 9]]
+        with self.assertRaisesRegex(ValueError, "omitted guard binding"):
+            check_guard_phases(cert, self.events, self.observations.__getitem__)

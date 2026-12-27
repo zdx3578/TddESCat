@@ -37,6 +37,7 @@ if not names or len(names)!=len(set(names)):
 result=unittest.TextTestRunner(verbosity=2).run(program)
 skipped=dict((case.id(),reason) for case,reason in result.skipped)
 required=("test_v22_health.", "test_v22_live_health.", "test_v22_health_catalog.",
+          "test_v22_role_health.", "test_v22_guard_recovery.",
           "test_v22_scoped_programs.", "test_v21_review_delivery.","test_v21_review_cadence.","test_v22_reflection.","test_v21_operator_monitor.","test_v21_projection.","test_v21_control_sufficiency.","test_v21_quotient_live.",
           "test_v21_quotient_control.","test_v22_kernel.","test_v22_protocol.", "test_v22_role_prefix.","test_v22_operational.",
           "test_v22_current_probes.", "test_v22_capabilities.", "test_v22_reader_runtime.", "test_v22_object_history.", "test_v22_object_closure.", "test_v22_handoffs.", "test_v22_role_fit.",
@@ -162,7 +163,8 @@ class Checks:
             ("stitch_rounds", out/"stitch-restart"), ("v22_plan_replay",), ("finite_policy",),
             ("v21_planning_mechanisms",), ("v21_planning_partitions",),
             ("v21_response_clocks",), ("v21_stroke_clocks",), ("v21_role_interfaces",),
-            ("v18_partition_rewrite",), ("v21_role_vectors", out/"guard_recovery.json"), ("v21_role_functions",), ("v22_position_recovery", out/"position_recovery.json"),
+            ("v18_partition_rewrite",), ("v21_role_vectors", out/"guard_recovery.json"), ("v21_role_functions",),
+            ("v22_position_recovery", out/"position_recovery.json", out/"position_reuse.json"),
             ("v21_goal_probability",), ("v22_literal_batch",),
             ("v22_lineage",), ("v22_history_paths",), ("v22_history_feedback",), ("v19_history",), ("v19_conditional_history",),
             ("v22_role_review",), ("v22_role_service",),
@@ -203,7 +205,8 @@ class Checks:
         for sample, source in (("scoped_programs", "programs.json"), ("admission", "admission.json"), ("admission_phases", "admission.json.phases"),
                                ("admission_translated", "admission.json.translated"),
                                ("transfer", "transfer.json"), ("reader_runtime", "reader_runtime.json"),
-                               ("guard_recovery", "guard_recovery.json"), ("position_recovery", "position_recovery.json")):
+                               ("guard_recovery", "guard_recovery.json"), ("position_recovery", "position_recovery.json"),
+                               ("position_reuse", "position_reuse.json")):
             if json.loads((out/source).read_bytes()) != json.loads(
                     (ROOT/"tests/fixtures"/("v22_"+sample+".json")).read_bytes()):
                 raise ValueError("Stale "+sample+" fixture")

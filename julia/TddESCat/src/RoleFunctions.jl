@@ -414,6 +414,40 @@ function position_experiments!(offers,bank,obs,decision,agenda,context,before;
     return offers
 end
 
+# A cache hit must be a hit on the actual response, not just its event
+# label. A phase, menu or endpoint can be replaced in place. Keep a local
+# digest instead of duplicating all prior frames and ordered edits.
+function position_source(row)
+    c=row.change
+    io=IOBuffer()
+    write(io,size(row.prior)...,row.prior,length(row.menu),row.menu,length(c.endpoint),c.endpoint)
+    for window in c.windows
+        write(io,length(window),window)
+    end
+    dependencies=hasproperty(row,:dependencies) ? copy(row.dependencies) : String[]
+    (;c.before,c.event,c.command,c.extent,dependencies,image=content_hash(take!(io)))
+end
+
+function position_chain_matches(row,item)
+    c=row.change
+    frames=item.observation.frames
+    size(row.prior)==c.extent && length(frames)==length(c.windows)>0 || return false
+    prior=row.prior
+    for (frame,window) in zip(frames,c.windows)
+        AdjacentEffects.edits(prior,frame)==window || return false
+        prior=frame
+    end
+    net=length(frames)==1 ? only(c.windows) : AdjacentEffects.edits(row.prior,last(frames))
+    return net==c.endpoint
+end
+
+function position_tip(item)
+    e,obs=item.event,item.observation
+    return (e["event_id"],e["before_ref"],e["completion"],get(e,"response_blob",nothing),
+        obs.game_id,obs.guid,obs.levels_completed,obs.state,obs.full_reset,
+        action_key(obs.action),copy(obs.available_actions),[(size(f),frame_key(f)) for f in obs.frames])
+end
+
 # Disposable view over the effective suffix of the response index. Never
 # bridge a reset, a missing receipt or a source withdrawn during revision.
 # The only owner of observations is the existing public journal.
@@ -422,11 +456,16 @@ function position_backoff!(load,cache,entry,admission,records)
     before=entry.event["event_id"]
     isnothing(admission) && return nothing
     stamp=admission.report.stamp
-    stamp.before==before && stamp.menu==obs.available_actions && stamp.frame==frame_key(last(obs.frames)) ||
+    if stamp.before!=before || stamp.menu!=obs.available_actions || stamp.frame!=frame_key(last(obs.frames))
+        cache[]=nothing
         error("Position request crossed a decision")
+    end
     (stamp.locked || obs.state!="NOT_FINISHED" || 6 ∉ obs.available_actions ||
         any(a->a.row.command[1]==6,admission.allowed)) && return nothing
     events=admission.report.events
+    state=cache[]
+    # Failed verification cannot leave a partially advanced cursor.
+    cache[]=nothing
     length(records)==length(events) && all(i->records[i].change.event==events[i],eachindex(records)) ||
         error("Position sources differ from the admitted prefix")
     start=length(records)+1
@@ -440,23 +479,23 @@ function position_backoff!(load,cache,entry,admission,records)
         next=change.before
     end
     # A disagreement needs two known answers even before scope checking.
-    if clicks<2
-        cache[]=nothing
-        return nothing
-    end
-    state=cache[]
-    if isnothing(state) || state.bank.game!=obs.game_id || state.root!=next ||
-            length(state.events)>length(records)-start+1 ||
-            any(i->state.events[i]!=events[start+i-1],eachindex(state.events))
+    clicks>=2 || return nothing
+    lastchange=last(records).change
+    entry.event["completion"]=="confirmed" && entry.event["before_ref"]==lastchange.before &&
+        action_key(obs.action)==lastchange.command || error("Unconfirmed position cursor")
+    domain=(obs.game_id,obs.guid,obs.levels_completed,size(last(obs.frames)))
+    if isnothing(state) || state.domain!=domain || state.root!=next ||
+            length(state.sources)>length(records)-start+1 ||
+            any(i->state.sources[i]!=position_source(records[start+i-1]),eachindex(state.sources))
         config=role_configuration()
-        state=(;bank=PositionBank(obs.game_id,next,config["functions"]),root=next,events=String[])
+        state=(;bank=PositionBank(obs.game_id,next,config["functions"]),root=next,domain,
+            sources=NamedTuple[],tip=nothing)
     end
-    # Failed verification cannot leave a partially advanced cursor.
-    cache[]=nothing
     bank=state.bank
-    firstrow=start+length(state.events)
+    firstrow=start+length(state.sources)
     if firstrow<=length(records)
         prior=load(bank.before)
+        isnothing(state.tip) || state.tip==position_tip(prior) || error("Changed position prefix")
         for i in firstrow:length(records)
             r=records[i]
             c=r.change
@@ -466,12 +505,15 @@ function position_backoff!(load,cache,entry,admission,records)
                 prior.event["completion"]=="confirmed" && action_key(item.observation.action)==c.command &&
                 last(prior.observation.frames)==r.prior && prior.observation.available_actions==r.menu &&
                 receipt_query_boundary(prior.observation,item.observation).history==:continuous &&
-                AdjacentEffects.edits(r.prior,last(item.observation.frames))==c.endpoint ||
+                position_chain_matches(r,item) ||
                 error("Unbound public position evidence")
             update_positions!(bank,prior.observation,item)
-            push!(state.events,c.event)
+            push!(state.sources,position_source(r))
             prior=item
         end
+        state=merge(state,(;tip=position_tip(entry)))
+    else
+        state.tip==position_tip(entry) || error("Changed position prefix")
     end
     bank.before==before || error("Position reader missed a confirmed edge")
     cache[]=state

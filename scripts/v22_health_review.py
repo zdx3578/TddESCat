@@ -5,7 +5,7 @@ from pathlib import Path
 
 from scripts.v14_public_prefix import read_public_file
 from scripts.v21_scoped_claims import program_receipts
-from scripts.v22_health import require
+from scripts.v22_health import identity, require
 from scripts.v22_health_catalog import coverage, live_rates, verify_native
 from scripts.v22_live_health import LiveHealth, VERSION
 
@@ -35,6 +35,10 @@ class Review:
         require((actual["event"], actual["step"], actual["decision"], actual["boundary"]) ==
                 (measured["event"], measured["step"], detail["decision"], measured["boundary"]),
                 "different receipt or action")
+        position = detail["role_recovery"]["position"]
+        witness = {key: value for key, value in position.items() if key != "state"}
+        require(identity(witness) == identity(actual.get("position_recovery", {})),
+                "different position request, source or feedback")
         prefix = detail.get("prefix") or detail.get("promotion_prefix")
         if prefix:
             plan = check["adjacent_effect"]["control"]

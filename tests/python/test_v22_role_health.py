@@ -1,0 +1,250 @@
+"""Fallback opportunities, actual consumers and subsequent signed responses."""
+from collections import Counter
+from copy import deepcopy
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from types import SimpleNamespace
+from unittest import TestCase
+
+from scripts.v22_health import identity
+from scripts.v22_health_review import Review
+from scripts.v22_receipts import position_feedback, position_recovery
+from scripts.v22_role_health import RoleHealth
+
+
+FIXTURES = Path(__file__).parents[1]/"fixtures"
+
+
+class RoleTests(TestCase):
+    def setUp(self):
+        self.public = Path(self.enterContext(TemporaryDirectory()))
+        self.roles = RoleHealth(self.public)
+        self.case = json.loads((FIXTURES/"v22_position_recovery.json").read_bytes())
+
+    def post(self, key, before, action, prior, data, decision=None, status="continuous"):
+        event = dict(event_id=key, before_ref=before, completion="confirmed", action=action)
+        counts, signals = Counter(), {}
+        detail = self.roles.consume(event, decision or {}, prior, data, status, counts, signals)
+        return detail, counts, signals
+
+    def positions(self):
+        self.roles.clear()
+        rows = self.case["sources"]
+        first = rows["2"]["prior"]
+        self.post("1", "0", dict(id=6, x=1, y=1), first, first)
+        for key in sorted(rows, key=int):
+            row = rows[key]
+            following = rows.get(str(int(key)+1), self.case)["prior"]
+            self.post(key, row["before"], row["action"], row["prior"], following)
+        decision = deepcopy(self.case["decision"])
+        action = decision["task_arbitration"]["candidates"][0]["action"]
+        return dict(key="next", before=self.case["before"], action=action, prior=self.case["prior"],
+                    data=deepcopy(self.case["prior"]), decision=decision)
+
+    def test_rebuilt_opportunity_is_not_a_control_grant(self):
+        for reason in ("changed", "held", "superseded", "not_selected", "level_boundary"):
+            packet = self.positions()
+            if reason == "changed":
+                packet["data"]["frame"][-1][3][4] = 0
+            elif reason == "superseded":
+                packet["action"] = dict(packet["action"], x=0)
+            elif reason == "not_selected":
+                packet["decision"]["task_arbitration"]["choice"] = dict(reason="other")
+            elif reason == "level_boundary":
+                packet["status"] = reason
+            detail, counts, signals = self.post(**packet)
+            result = detail["position"]
+            self.assertEqual(result["state"], reason)
+            self.assertFalse(result["control"])
+            self.assertEqual(counts["role_position_opportunity"], 1)
+            self.assertEqual(counts["role_position_consumed"], 1)
+            self.assertEqual(counts["role_position_issued"], int(reason not in ("superseded", "not_selected")))
+            self.assertEqual(counts["role_position_answered"], int(reason in ("changed", "held")))
+            self.assertEqual("role_position_reviewed" in signals, reason != "level_boundary")
+            if reason in ("changed", "held"):
+                self.assertEqual(result["feedback"]["changed"], reason == "changed")
+
+    def test_earlier_gate_wins_even_with_unselected_confirmation(self):
+        for cause in ("exact_binding", "confirmation", "locked"):
+            packet = self.positions()
+            decision = packet["decision"]
+            domain = decision["operational_domain"]
+            if cause == "exact_binding":
+                domain["offers"].append(dict(command=[6, 0, 0], admitted=True))
+            elif cause == "locked":
+                domain["stamp"]["locked"] = True
+            else:
+                decision["task_arbitration"]["candidates"].append(dict(source="repeat_confirmation"))
+            with self.assertRaises(ValueError):
+                self.post(**packet)
+            del decision["position_recovery"]
+            decision["task_arbitration"] = dict(choice=dict(reason="other"),
+                candidates=[dict(source="repeat_confirmation")] if cause == "confirmation" else [])
+            result, counts, signals = self.post(**packet)
+            self.assertEqual(result["position"]["state"], cause)
+            self.assertFalse(counts["role_position_opportunity"] or signals)
+
+    def test_position_cache_shares_images_without_sharing_credit(self):
+        packet = self.positions()
+        args = dict(self.case, sources=self.roles.sources)
+        self.assertEqual(position_recovery(**args, project=self.roles.project), position_recovery(**self.case))
+        self.assertEqual(position_recovery(**args, project=self.roles.project), position_recovery(**self.case))
+        self.assertGreater(self.roles.project.cache_info().hits, 0)
+        other = dict(self.roles.sources)
+        other["2"] = dict(other["2"], action=dict(id=6, x=9, y=7))
+        with self.assertRaises(ValueError):
+            position_recovery(**dict(args, sources=other), project=self.roles.project)
+        self.roles.clear()
+        self.assertEqual(self.roles.project.cache_info().currsize, 0)
+        with self.assertRaises(ValueError):
+            self.post(**packet)
+
+    def test_next_location_consumes_only_a_previously_selected_answer(self):
+        follow = json.loads((FIXTURES/"v22_position_reuse.json").read_bytes())
+        for selected in (True, False):
+            packet = self.positions()
+            packet.update(key=follow["before"], data=follow["prior"])
+            if not selected:
+                # Same issued coordinates and same observed image, another supplier.
+                packet["decision"]["task_arbitration"]["choice"] = dict(reason="other")
+            before = self.post(**packet)[0]["position"]
+            self.assertFalse(before["reused"])
+            self.assertNotEqual(packet["action"], follow["action"])
+            target = deepcopy(follow["prior"])
+            target["frame"][-1][3][4] = 0
+            detail, counts, _ = self.post(key="15", data=target, **follow)
+            after = detail["position"]
+            self.assertEqual(after["state"], "changed")
+            self.assertEqual(counts["role_position_reused"], int(selected))
+            self.assertEqual(len(after["reused"]), int(selected))
+            if selected:
+                use, = after["reused"]
+                self.assertEqual((use["event"], use["question"], use["changed"]),
+                                 (follow["before"], before["selected"]["question"], False))
+                self.assertNotEqual(use["question"], after["selected"]["question"])
+                self.assertNotEqual(use["root"], before["prefix"])
+                self.assertEqual(use["root"], after["prefix"])
+
+    def test_review_verifies_the_same_question_even_at_a_boundary(self):
+        packet = self.positions()
+        detail, counts, _ = self.post(**packet, status="level_boundary")
+        shared = dict(step=1, event="next", boundary="level_boundary")
+        measured = dict(shared, counts=counts,
+                        details=dict(role_recovery=detail, decision="sealed", capacity=dict(before_action=None)))
+        (self.public/"learning").mkdir()
+        (self.public/"learning/session.json").write_text(json.dumps(dict(frozen=True, scoped_use_version=5)))
+        review = Review(self.public, 5)
+        review.observer = SimpleNamespace(consume=lambda *_: measured)
+        independent = position_recovery(**self.case)
+        independent["feedback"] = position_feedback(independent, packet["prior"], 6, packet["action"], None)
+        actual = dict(shared, decision="sealed", position_recovery=independent)
+        ledger = SimpleNamespace(rows=[actual])
+        review.check(None, None, None, None, None, ledger)
+        for field, alteration in dict(prefix="other", questions=[], chosen=False, feedback=None,
+                                       reused=[{}], control=0).items():
+            actual["position_recovery"] = dict(independent, **{field: alteration})
+            with self.subTest(field=field), self.assertRaisesRegex(ValueError, "different position"):
+                review.check(None, None, None, None, None, ledger)
+        del actual["position_recovery"]
+        with self.assertRaisesRegex(ValueError, "different position"):
+            review.check(None, None, None, None, None, ledger)
+
+    def test_boundary_preserves_the_observed_port_without_previous_samples(self):
+        packet = self.positions()
+        self.roles.clear()
+        prior = dict(packet["prior"], action_input=dict(id=5))
+        self.post("new", "boundary", dict(id=6, x=1, y=2), prior, packet["data"])
+        self.assertEqual(list(self.roles.sources), ["new"])
+        self.assertEqual(self.roles.sources["new"]["previous"], 5)
+
+    def guard(self, *, changed_shape=False):
+        raw = json.loads((FIXTURES/"v22_guard_recovery.json").read_bytes())
+        cert = raw["pair"][1]["certificate"]
+        # Bind the three public shape witnesses to consecutive events.
+        views = [dict(frame=[raw["frames"]["before"+letter]], available_actions=[1, 2], game_id="scene",
+                      guid="s", levels_completed=0, state="NOT_FINISHED") for letter in "abc"]
+        target = deepcopy(views[-1])
+        if changed_shape:
+            target["frame"][-1][2][4] = 9
+        for i, key in enumerate("abc"):
+            before = "0ab"[i]
+            for j, row in enumerate(cert["comparison"]):
+                if row["event_ref"] == key:
+                    row["before_ref"] = before
+                    for view in cert["incidence_views"]:
+                        view["operands"][j]["before"] = before
+            self.post(key, before, dict(id=1), views[i], views[i+1] if i < 2 else target)
+        ref = identity(cert)
+        path = self.public/"publication/constructed"/(ref+".json")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(dict(certificate_sha256=ref, certificate=cert)))
+        definitions = [row["entry"]["stable_id"] for row in cert["candidates"]]
+        reading = dict(certificate_sha256=ref, truth="proven", definition_ids=definitions)
+        call = dict(certificate=ref, definition=definitions[0], support=[[3, 2, 9]], truth="proven")
+        action = dict(id=1)
+        claim = dict(action=action, before_ref="c", query_ref="test", relation_reads=[call])
+        decision = dict(candidates=[dict(action=action, relation_reads=[reading])], effect_declarations=[claim])
+        return dict(key="next", before="c", action=action, prior=target, data=deepcopy(target), decision=decision)
+
+    def test_guard_recheck_and_same_receipt_deduplication(self):
+        packet = self.guard()
+        packet["data"]["frame"][-1][2][3] = 0
+        detail, counts, signals = self.post(**packet)
+        self.assertEqual((counts["role_vector_consumed"], counts["role_vector_issued"],
+                          counts["role_vector_observed"]), (1, 1, 1))
+        proof, = detail["vector"]["proofs"]
+        self.assertEqual(len(proof["consumers"]), 2)
+        self.assertEqual(proof["consumers"][-1]["response"]["changed"], 1)
+        self.assertIsNone(proof["prior_event"])
+        self.assertTrue(signals["role_vector_bound"])
+        self.assertFalse(detail["vector"]["control"])
+        with self.assertRaises(ValueError):
+            self.post(**packet)
+
+    def test_guard_rank_is_not_an_issued_query(self):
+        packet = self.guard()
+        del packet["decision"]["effect_declarations"]
+        detail, counts, signals = self.post(**packet)
+        self.assertEqual(detail["vector"]["state"], "ranking_only")
+        self.assertFalse(counts["role_vector_issued"] or counts["role_vector_observed"] or signals)
+        detail, counts, _ = self.post(**dict(packet, before="next", key="reused"))
+        self.assertEqual(detail["vector"]["proofs"][0]["prior_event"], "next")
+        self.assertEqual(counts["role_vector_reused"], 1)
+
+    def test_partial_or_unknown_member_receipts_do_not_confirm_rebinding(self):
+        packet = self.guard(changed_shape=True)
+        detail, counts, signals = self.post(**packet)
+        self.assertEqual(detail["vector"]["state"], "partial_binding")
+        self.assertFalse(counts["role_vector_observed"])
+        self.assertFalse(signals["role_vector_bound"])
+        self.roles.clear()
+        packet = self.guard()
+        reading = packet["decision"]["effect_declarations"][0]["relation_reads"][0]
+        reading.update(truth="unknown_truth", support=None)
+        detail, counts, signals = self.post(**packet)
+        self.assertEqual(detail["vector"]["state"], "unbound")
+        self.assertFalse(counts["role_vector_observed"] or signals)
+
+    def test_absent_or_changed_guard_certificate_is_never_credited(self):
+        packet = self.guard()
+        path, = (self.public/"publication/constructed").glob("*.json")
+        body = json.loads(path.read_bytes())
+        body["certificate"]["role_recall"]["control"] = True
+        path.write_text(json.dumps(body))
+        with self.assertRaisesRegex(ValueError, "changed role certificate"):
+            self.post(**packet)
+        path.unlink()
+        with self.assertRaises(FileNotFoundError):
+            self.post(**packet)
+
+    def test_guard_loses_eligibility_after_reset_or_mismatched_proof(self):
+        packet = self.guard()
+        claim = packet["decision"]["effect_declarations"][0]
+        claim["relation_reads"][0]["support"][0][2] = 8
+        with self.assertRaises(ValueError):
+            self.post(**packet)
+        claim["relation_reads"][0]["support"][0][2] = 9
+        self.roles.clear()
+        with self.assertRaises(ValueError):
+            self.post(**packet)

@@ -9,7 +9,7 @@ include(joinpath(@__DIR__,"../bench/v22_response_fixture.jl"))
         id=string(length(events)+1)
         f=zeros(UInt8,8,10)
         visible && (f[4,5]=4)
-        prior=isempty(events) ? nothing : last(events)
+        local prior=isempty(events) ? nothing : last(events)
         obs=observation(id,isnothing(prior) ? nothing : prior.event["event_id"],f,Dict("id"=>6,"x"=>x,"y"=>y),
                         length(events)+1;menu=[1,6])
         if !isnothing(prior)
@@ -49,16 +49,34 @@ include(joinpath(@__DIR__,"../bench/v22_response_fixture.jl"))
     @test T.position_backoff!(load,cache,current,binding,records)===bank
     @test opened==[prior.event["event_id"]]
     obs=current.observation
-    trace=NamedTuple[]
-    decision=T.ranked_public_actions(T.OnlineKnowledge(),obs,[6],Dict{T.PublicActionKey,Int}(),24)
-    offers=T.relation_experiments(T.RelationAgenda(),obs,decision,nothing,T.relation_context(obs);
-        position_bank=bank,before_ref=bank.before,position_method=:direct,position_trace=trace)
-    report=T.position_readout(bank,trace)
+    function assess(obs,bank,binding)
+        trace=NamedTuple[]
+        decision=T.ranked_public_actions(T.OnlineKnowledge(),obs,[6],Dict{T.PublicActionKey,Int}(),24)
+        offers=T.relation_experiments(T.RelationAgenda(),obs,decision,nothing,T.relation_context(obs);
+            position_bank=bank,before_ref=bank.before,position_method=:direct,position_trace=trace)
+        choice=T.task_arbitration(first(decision.ranked),nothing,nothing,offers,nothing;
+            program=false,continuing_contact=false,conditional=false,object_probes=true)
+        questions=filter(c->c.reason=="test_position_disagreement",choice.candidates)
+        arb=(;candidates=[(;q.question,q.subject,q.source,q.action,q.control,q.reason) for q in questions],
+             choice=(;choice.choice.reason,choice.choice.question))
+        record=(;position_recovery=T.position_readout(bank,trace),task_arbitration=arb,
+            operational_domain=(;binding.report.stamp,binding.report.events,offers=()))
+        return record,choice.choice.action
+    end
+    decision_record,issued=assess(obs,bank,binding)
+    report=decision_record.position_recovery
+    questions=decision_record.task_arbitration.candidates
     @test any(r->r.action==Dict("id"=>6,"x"=>9,"y"=>0),report.reviews)
-    choice=T.task_arbitration(first(decision.ranked),nothing,nothing,offers,nothing;
-        program=false,continuing_contact=false,conditional=false,object_probes=true)
-    questions=filter(c->c.reason=="test_position_disagreement",choice.candidates)
     @test !isempty(questions) && all(!c.control for c in questions)
+    @test issued==only(questions).action
+    history,edges=copy(events),copy(records)
+    reply=add!(history,edges,issued["x"],issued["y"],true)
+    bound=admission(reply,edges)
+    later=T.position_backoff!(load,Ref{Any}(nothing),reply,bound,edges)
+    revision,action=assess(reply.observation,later,bound)
+    follow=only(revision.position_recovery.reviews)
+    @test later.prefix in follow.training.known && reply.event["event_id"] in follow.reads
+    @test later.prefix ∉ only(report.reviews).training.known
     if !isempty(ARGS)
         function wire(entry)
             o=entry.observation
@@ -67,16 +85,63 @@ include(joinpath(@__DIR__,"../bench/v22_response_fixture.jl"))
         sources=Dict(events[i].event["event_id"]=>(;before=events[i-1].event["event_id"],
             prior=wire(events[i-1]),previous=events[i-1].observation.action["id"],
             action=events[i].observation.action,after=last(wire(events[i]).frame)) for i in 2:length(events))
-        arb=(;candidates=[(;q.question,q.subject,q.source,q.action,q.control,q.reason) for q in questions],
-             choice=(;choice.choice.reason,choice.choice.question))
-        decision_record=(;position_recovery=report,task_arbitration=arb,
-            operational_domain=(;binding.report.stamp,binding.report.events,offers=()))
-        T.atomic_json(only(ARGS),(;decision=decision_record,before=bank.before,prior=wire(current),
+        T.atomic_json(first(ARGS),(;decision=decision_record,before=bank.before,prior=wire(current),
             previous=obs.action["id"],sources))
+        length(ARGS)>1 && T.atomic_json(ARGS[2],(;decision=revision,before=later.before,action,prior=wire(reply)))
     end
     fresh=T.position_backoff!(load,Ref{Any}(nothing),current,binding,records)
     @test report==T.position_readout(fresh,T.position_reviews(fresh,obs,fresh.before;method=:direct))
+    empty!(opened)
+    @test T.position_backoff!(load,cache,current,binding,records)===bank
+    @test isempty(opened)
+    # A real intermediate phase can return to the original endpoint.
+    phased=deepcopy(current)
+    frames=phased.observation.frames
+    insert!(frames,1,copy(last(frames)))
+    frames[1][1,1]=5
+    paired=copy(records)
+    edge=last(paired)
+    c=edge.change
+    paired[end]=merge(edge,(;change=A.concrete(c.event,c.before,c.command,edge.prior,frames)))
+    cursor=Ref{Any}(nothing)
+    phased_bank=T.position_backoff!(load,cursor,phased,binding,paired)
+    @test phased_bank.prefix==bank.prefix
+    frames[1][1,1]=6
+    @test_throws ErrorException T.position_backoff!(load,cursor,phased,binding,paired)
+    @test isnothing(cursor[])
+    @test_throws ErrorException T.position_backoff!(load,Ref{Any}(nothing),phased,binding,paired)
+    # Event IDs alone cannot authorize reuse after an in-place correction.
+    for fault in (:command,:menu,:prior,:extent,:window,:net,:unconfirmed,:predecessor)
+        revised=deepcopy(records)
+        tip=deepcopy(current)
+        warm=Ref{Any}(nothing)
+        T.position_backoff!(load,warm,tip,binding,revised)
+        r=first(revised)
+        c=r.change
+        if fault in (:command,:extent)
+            change=A.Change(c.event,c.before,fault==:command ? (6,9,7) : c.command,
+                fault==:extent ? (7,10) : c.extent,c.windows,c.endpoint)
+            revised[1]=merge(r,(;change))
+        elseif fault==:menu
+            reverse!(r.menu)
+        elseif fault==:prior
+            r.prior[1,1]=8
+        elseif fault==:window
+            push!(first(c.windows),(0,0,0,8))
+        elseif fault==:net
+            push!(c.endpoint,(0,0,0,8))
+        elseif fault==:unconfirmed
+            tip.event["completion"]="unresolved"
+        else
+            tip.event["before_ref"]="wrong"
+        end
+        for cursor in (warm,Ref{Any}(nothing))
+            @test_throws ErrorException T.position_backoff!(load,cursor,tip,binding,revised)
+            @test isnothing(cursor[])
+        end
+    end
     @test_throws ErrorException T.position_backoff!(load,cache,prior,binding,records)
+    @test isnothing(cache[])
     @test_throws ErrorException T.position_backoff!(load,cache,current,binding,records[2:end])
     # Remove a middle edge from the effective response index. Keep
     # only the continuous suffix, not earlier positive or negative votes.

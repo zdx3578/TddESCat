@@ -192,7 +192,22 @@ def window_edges(prior, current):
     return truth, counts, len(touched)-len(truth)
 
 
-def position_recovery(decision, before, prior, previous, sources):
+def position_inputs(game, level, frames, previous, command, after):
+    """Pure image work. Callers must establish source identity and admissibility separately."""
+    from scripts.v14_public_validation import semantic_digest
+    from tests.bench.v14_computation_process import frame_identity
+    from tests.bench.v21_position_prefix import domains
+
+    readings = []
+    if command[0] == 6:
+        obs = dict(game_id=game, levels_completed=level, frame=frames)
+        for scope, (x, y), cells in domains(obs, previous):
+            changed = any(after[j][i] != scope["pigment"] for i, j in cells)
+            readings.append((semantic_digest(scope), (command[1]-x, command[2]-y), changed))
+    return [frame_identity(f) for f in frames], readings
+
+
+def position_recovery(decision, before, prior, previous, sources, *, project=position_inputs):
     """Rebuild the effective suffix and the numerical question before looking at its reply."""
     trace = decision.get("position_recovery")
     arbitration = decision["task_arbitration"]
@@ -201,7 +216,6 @@ def position_recovery(decision, before, prior, previous, sources):
         require(not offers, "position proposal without evidence")
         return None
     from scripts.v14_public_validation import semantic_digest
-    from tests.bench.v14_computation_process import frame_identity
     from tests.bench.v21_position_prefix import check_field, domains, eligible
 
     report = decision["operational_domain"]
@@ -225,17 +239,15 @@ def position_recovery(decision, before, prior, previous, sources):
         obs, action = item["prior"], item["action"]
         require(obs["game_id"] == prior["game_id"] and obs["levels_completed"] == prior["levels_completed"],
                 "position source from another task")
+        frames, readings = project(obs["game_id"], obs["levels_completed"], obs["frame"],
+                                   item["previous"], tuple(binding(action)), item["after"])
         prefix = semantic_digest(dict(prefix=prefix, game=obs["game_id"].split("-")[0],
                                       levels_completed=obs["levels_completed"], state=obs["state"],
-                                      frames=[frame_identity(f) for f in obs["frame"]],
-                                      available_actions=obs["available_actions"], action=action))
-        if action["id"] != 6:
-            continue
-        for scope, (x, y), cells in domains(obs, item["previous"]):
-            changed = any(item["after"][j][i] != scope["pigment"] for i, j in cells)
-            table = tables[semantic_digest(scope)]
+                                      frames=frames, available_actions=obs["available_actions"], action=action))
+        for scope, point, changed in readings:
+            table = tables[scope]
             require(prefix not in table, "repeated position source")
-            table[prefix] = ((action["x"]-x, action["y"]-y), changed, item["before"], ref)
+            table[prefix] = (point, changed, item["before"], ref)
     require(prefix == trace["prefix"], "changed position prefix")
     rows = {semantic_digest(r["scope"]): r for r in trace["reviews"]}
     require(len(rows) == len(trace["reviews"]), "duplicate position prediction")
