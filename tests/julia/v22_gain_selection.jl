@@ -22,10 +22,19 @@ with_test_kernel(only(ARGS)) do worker
             @test Effects.separating_reads(learning,group,cols,answer)==top
             @test Effects.separating_reads(nothing,group,cols,answer)==top
         end
-        @test learning.counts[:gain_requests]>0
+        @test Effects.separating_reads(learning,fill(1,12),[1:12,mod.(1:12,2),12:-1:1],1:12)==[1,3]
+        @test learning.counts[:gain_requests]==learning.counts[:gain_schedule_requests]>0
+        @test learning.counts[:gain_restricted_uses]>0
+        @test learning.counts[:gain_restricted_histograms]>0
+        @test learning.counts[:gain_reused_columns]>0
+        @test learning.counts[:gain_guard_visits]>0
+        @test learning.counts[:gain_nodes_built]<learning.counts[:gain_nodes_planned]
+        @test learning.counts[:gain_nodes_built]+learning.counts[:gain_restricted_histograms]==
+            learning.counts[:gain_histograms]
         @test learning.counts[:gain_pair_uses]>0
         @test learning.counts[:gain_pair_fallbacks]>0
-        @test learning.counts[:gain_pair_uses]+learning.counts[:gain_pair_fallbacks]==learning.counts[:gain_requests]
+        @test learning.counts[:gain_pair_uses]+learning.counts[:gain_pair_fallbacks]+
+            learning.counts[:gain_restricted_uses]==learning.counts[:gain_requests]
         @test learning.counts[:gain_pair_rows]>learning.counts[:gain_requests]
         @test learning.counts[:gain_pair_tests]>=learning.counts[:gain_pair_uses]
         @test learning.counts[:gain_pair_comparisons]>0

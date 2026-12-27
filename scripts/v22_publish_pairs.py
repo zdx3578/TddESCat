@@ -38,9 +38,16 @@ def verify(groups, record, mode="trial"):
     require(mode in ("trial", "installed", "withdrawn") and record["mode"] == mode
             and record["parent"] == PARENT and record["questions"] == QUESTIONS
             and set(record["phases"]) == set(phases), "unbound gain stages")
+    return cost_receipts(groups[:3], record, phases, 10, check_work, 4, [PARENT, QUESTIONS])
+
+
+def cost_receipts(groups, record, phases, rounds, evaluate, width, identity):
+    """Check every original consumer against a literal answer and work model."""
+    mode = record["mode"]
+    require(set(record["phases"]) == set(phases), "incomplete cost phases")
     receipts = []
     seen, inputs = set(), set()
-    for phase, batch in zip(phases, groups[:3], strict=True):
+    for phase, batch in zip(phases, groups, strict=True):
         data = record["phases"][phase]
         require(batch and len(batch) == len(data["cases"]), "omitted consumer")
         games = {row[0] for row in batch}
@@ -53,22 +60,22 @@ def verify(groups, record, mode="trial"):
         for (game, step, n, body, reply), case in zip(batch, data["cases"], strict=True):
             require(case[:4] == [game, step, digest(body), digest(reply)] and len(case) == 5
                     and reply == expected(n, body)[0], "unverified answer")
-            require(len(case[4]) == 4 and all(type(x) is int for x in case[4]), "invalid work record")
-            counts.update(check_work(n, body, reply[:3]+case[4]+reply[3:], mode))
+            require(len(case[4]) == width and all(type(x) is int for x in case[4]), "invalid work record")
+            counts.update(evaluate(n, body, reply[:3]+case[4]+reply[3:], mode))
             counts["mutations"] += 2 + (n if n > 1 else 0)
         require(dict(counts) == data["work"], "unverified visits or withdrawals")
         samples = data["samples"]
-        require(len(samples) == 2 and all(len(t) == 10 and all(type(x) is int and x > 0 for x in t)
+        require(len(samples) == 2 and all(len(t) == rounds and all(type(x) is int and x > 0 for x in t)
                                          for t in samples), "missing full service comparison")
         times = list(map(median, samples))
         require(times == data["median_ns"], "different service times")
-        if mode == "withdrawn":
+        if mode in ("withdrawn", "ancestor"):
             require(not counts["uses"] and counts["parent"] == counts["actual"], "revoked work")
         else:
             require(counts["uses"] > 0 and counts["parent"] > counts["actual"]
                     and int(times[0]) > int(times[1]), "insufficient savings in "+phase)
         receipts.append([len(batch), counts["parent"], counts["actual"], *map(int, times),
-                         counts["uses"], int(digest([phase, mode, PARENT, QUESTIONS, data]), 16)])
+                         counts["uses"], int(digest([phase, mode, *identity, data]), 16)])
     return receipts
 
 
