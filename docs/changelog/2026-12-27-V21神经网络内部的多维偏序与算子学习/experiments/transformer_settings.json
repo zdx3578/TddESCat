@@ -1,0 +1,56 @@
+{
+  "sha256": "86c4e6aa9db7c042ec79f339dcb96d42b0075e16b8fc2e86bf0ca57e2dc565ed",
+  "vocabulary": 128,
+  "train_targets": [
+    32768,
+    131072,
+    262144
+  ],
+  "validation": [
+    900000,
+    950000
+  ],
+  "test": [
+    270000,
+    400000
+  ],
+  "seeds": [
+    202,
+    919,
+    1709
+  ],
+  "variants": [
+    "dense",
+    "narrow",
+    "random",
+    "permuted",
+    "gradient"
+  ],
+  "context": 32,
+  "heads": 2,
+  "width": 32,
+  "initial_units": 32,
+  "new_units": 16,
+  "after_epochs": [
+    1,
+    2
+  ],
+  "epochs": 5,
+  "blocks_per_batch": 32,
+  "evaluation_batch": 64,
+  "proposal_blocks": 256,
+  "audit_blocks": 64,
+  "shrinkage": 0.02,
+  "learning_rate": 0.004,
+  "first_moment": 0.9,
+  "second_moment": 0.99,
+  "adam_epsilon": 1e-08,
+  "norm_epsilon": 1e-05,
+  "test_repeats": 3,
+  "refined_variants": [
+    "nonlinear",
+    "nonlinear_permuted"
+  ],
+  "signal_axes": 8,
+  "axes_per_moment": 4
+}

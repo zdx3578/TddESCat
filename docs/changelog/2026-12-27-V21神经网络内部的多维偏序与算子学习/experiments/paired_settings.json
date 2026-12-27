@@ -1,0 +1,34 @@
+{
+  "measurements": {
+    "shakespeare": [
+      400000,
+      450000
+    ],
+    "book": [
+      450000,
+      500000
+    ],
+    "source": [
+      546578,
+      596805
+    ],
+    "zh": [
+      1500000,
+      1550000
+    ]
+  },
+  "reference_windows": 262144,
+  "check_windows": 131072,
+  "check_epochs": 4,
+  "methods": [
+    "raw",
+    "quick"
+  ],
+  "reference_epochs": 10,
+  "replicate": [
+    202,
+    919,
+    1709
+  ],
+  "initial": "frontier_settings.json"
+}

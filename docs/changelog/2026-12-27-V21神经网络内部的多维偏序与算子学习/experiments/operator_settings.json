@@ -1,0 +1,12 @@
+{
+  "history": 6,
+  "leaves": 32,
+  "minimum": 16,
+  "ridge": 16,
+  "methods": [
+    "literal",
+    "individual",
+    "checked",
+    "shuffled"
+  ]
+}

@@ -1,0 +1,84 @@
+{
+  "alphabet": 256,
+  "width": 24,
+  "history": 6,
+  "bank_size": 512,
+  "leaves": 256,
+  "trees": 4,
+  "epochs": 10,
+  "batch": 4096,
+  "warmup": 2,
+  "learning_rate": 0.02,
+  "ridge": 16,
+  "minimum": 16,
+  "evaluation_repeats": 3,
+  "shakespeare": {
+    "filename": "input.txt",
+    "sha256": "86c4e6aa9db7c042ec79f339dcb96d42b0075e16b8fc2e86bf0ca57e2dc565ed"
+  },
+  "intervals": {
+    "shakespeare": {
+      "validation": [
+        900000,
+        950000
+      ],
+      "test": [
+        1000000,
+        1115394
+      ]
+    },
+    "book": {
+      "validation": [
+        400000,
+        450000
+      ],
+      "test": [
+        500000,
+        650000
+      ]
+    },
+    "source": {
+      "validation": [
+        596805,
+        657004
+      ],
+      "test": [
+        657004,
+        775748
+      ]
+    },
+    "zh": {
+      "validation": [
+        1000000,
+        1050000
+      ],
+      "test": [
+        1300000,
+        1450000
+      ]
+    }
+  },
+  "datasets": [
+    "shakespeare",
+    "book",
+    "source",
+    "zh"
+  ],
+  "sizes": [
+    65536,
+    131072,
+    262144
+  ],
+  "seeds": [
+    202,
+    919,
+    1709
+  ],
+  "methods": [
+    "quick",
+    "checked",
+    "checked_permuted"
+  ],
+  "traces": true,
+  "native": true
+}
