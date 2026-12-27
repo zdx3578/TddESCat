@@ -101,6 +101,50 @@ end
     end
 end
 
+@testset "共享投影只限当次输入，反证与动作许可仍逐条检查" begin
+    E=Effects
+    input=E.QuotientInput((2,-1,-1),(1,-1,-1),(0,0),0,1,UInt8[3 4])
+    scan=E.QuotientBindingScan(input)
+    for n in (65,300,3,64,5)
+        # The exact same historical values can have different answers on
+        # a new frame. Reusing a projected support must never hide a split.
+        values=Any[fill(3,n-2);4;4]
+        column=Int[fill(1,n-2);2;2]
+        makeaxis(i)=E.QuotientAxis((:public_cell,:at,i),values,column)
+        a,b=makeaxis(1),makeaxis(2)
+        proof=(classes=column,table=[1,2],witness=(0,0))
+        answers=[[(0,0,3,1)],[(0,0,3,2)]]
+        rule(axis)=E.QuotientRule(:port,[axis],proof,answers,BitSet(),String[],fill(2,n))
+        x,y=rule(a),rule(b)
+        first_binding=E.bind_quotient(x,scan)
+        other=E.bind_quotient(y,scan)
+        @test other.support==2 && other.representative==n-1 && other.answer==answers[2]
+        @test E.bind_quotient(x,scan)==first_binding
+        if n==3
+            @test isnothing(first_binding)
+        else
+            @test first_binding.support==n-2 && first_binding.answer==answers[1]
+            @test first_binding.identity[4]==(3,) && other.identity[4]==(4,)
+        end
+        denied=rule(b)
+        fill!(denied.kinds,1)
+        @test isnothing(E.bind_quotient(denied,scan))
+        denied.kinds[end]=2
+        @test E.bind_quotient(denied,scan)==other
+        push!(denied.unresolved,n-1)
+        @test isnothing(E.bind_quotient(denied,scan))
+        @test E.bind_quotient(y,scan)==other
+        @test isnothing(E.bind_quotient(rule(makeaxis(3)),scan))
+        joint=E.QuotientRule(:port,[a,b],proof,answers,BitSet(),String[],y.kinds)
+        @test isnothing(E.bind_quotient(joint,scan))
+        root=E.QuotientRule(:port,E.QuotientAxis[],
+            (classes=ones(Int,n),table=[1],witness=(0,0)),answers,BitSet(),String[],y.kinds)
+        @test E.bind_quotient(root,scan).support==n
+        input2=E.QuotientInput(input.command,input.previous,(0,0),0,1,UInt8[4 3])
+        @test E.bind_quotient(x,input2).answer==answers[2]
+    end
+end
+
 with_test_kernel(only(ARGS)) do worker
     @testset "同一点击上的商读数逐层反查，复用几何不复用资格" begin
         E=Effects

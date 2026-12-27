@@ -109,6 +109,7 @@ end
 
 function member_predictions(learning,input,reads)
     projections=NamedTuple[]
+    scan=nothing
     for (binding_scope,sites) in member_readings(learning,input)
         observed=binding_scope[4]
         scope=binding_scope[2]===:point ? (binding_scope[1],:point,-1,-1) : binding_scope
@@ -117,8 +118,9 @@ function member_predictions(learning,input,reads)
         if !isnothing(rules) && !isempty(rules)
             relative=member_binding(scope,sites,input.command)
             read_quotient_sources!(reads,rules)
+            isnothing(scan) && (scan=QuotientBindingScan(input))
             for (ordinal,rule) in pairs(rules)
-                binding=bind_quotient(rule,input)
+                binding=bind_quotient(rule,scan)
                 isnothing(binding) && continue
                 value=only(binding.answer)[4]
                 value>=0 || continue

@@ -173,9 +173,50 @@ function gain_prefix(previous,events,groups,answers,columns)
     keep,links
 end
 
+# Interpret only the operand order returned by the released GAP graph.
+# A zero slot is vacant and -1 marks an ambiguous value. No row is
+# forgotten on withdrawal: a changed prefix drops its summary entirely.
+function gain_extension!(learning,seen,keys,values,keep)
+    n=length(keys)
+    length(seen)==keep || error("Wrong gain prefix summary")
+    resize!(seen,n)
+    same=true
+    for i in keep+1:n
+        seen[i]=0
+    end
+    for i in keep+1:n
+        k=keys[i]
+        v=values[i]
+        1<=k<=n && v>0 || throw(ArgumentError("Unknown gain input"))
+        if seen[k]==0
+            seen[k]=v
+        elseif seen[k]!=v
+            same=false
+            seen[k]=-1
+        end
+    end
+    count_quotient!(learning,:gain_extension_visits,n-keep)
+    same
+end
+
+# A successful transport changes no slot on either side. If a later
+# observation breaks the guard, the entire unpaid suffix, with all its
+# original column values, arrives at the last paid native revision.
+function gain_transport(learning,previous,keep,links,groups,origins)
+    # The surviving columns can be a permutation or a subset. If the last
+    # winner disappeared, its score gives no answer for the new domain.
+    winners=findall(i->links[i] in previous.chosen,origins)
+    isempty(winners) && return nothing
+    count_quotient!(learning,:gain_revision_carried)
+    count_quotient!(learning,:gain_extension_suffix,length(groups)-keep)
+    count_quotient!(learning,:gain_ties,length(winners))
+    winners
+end
+
 # A slot belongs to one native connection, never a saved grant. Eviction
 # only changes the next request into a complete reconstruction.
-function gain_revision!(learning,scope,samples,groups,answers,columns,origins;defer=true)
+function gain_revision!(learning,scope,samples,groups,answers,columns,origins;defer=true,transport=defer)
+    transport && !defer && throw(ArgumentError("Extension requires projected gain replies"))
     worker=learning.worker
     events=Tuple{String,String}[(s.before,s.event) for s in samples]
     n=length(groups)
@@ -194,13 +235,23 @@ function gain_revision!(learning,scope,samples,groups,answers,columns,origins;de
         keep,links=gain_prefix(previous,events,groups,answers,columns)
         reuse=count(!iszero,links)
         old=keep==0 ? 0 : length(previous.events)
+        seen=nothing
+        if transport && 0<old==keep<n && previous.extension>0
+            seen=copy(previous.seen)
+            keys,vals=previous.extension==1 ? (groups,answers) : (answers,groups)
+            if gain_extension!(learning,seen,keys,vals,keep) && reuse==width &&
+                    isopen(worker.process.in) && process_running(worker.process)
+                carried=gain_transport(learning,previous,keep,links,groups,origins)
+                isnothing(carried) || return carried
+            end
+        end
         request=IOBuffer()
         println(request,n)
         println(request,0)
         println(request,-length(origins))
         identity=keep>0 && all(i->links[i]==i,eachindex(links))
         alias=keep>0 && origins==previous.origins
-        flags=Int(identity)+2Int(alias)+4Int(defer)
+        flags=Int(identity)+2Int(alias)+4Int(defer)+8Int(transport)
         println(request,slot," ",revision," ",keep," ",width," ",flags)
         identity || println(request,join(links,' '))
         # Fixed widths make the edited part one line, even for pure
@@ -227,9 +278,12 @@ function gain_revision!(learning,scope,samples,groups,answers,columns,origins;de
         end
         added=n*(width+1)-keep*(reuse+1)
         removed=(old-keep)*(reuse+1)
-        score=defer ? 10 : 7
+        score=transport ? 11 : defer ? 10 : 7
         length(fields)>score && fields[1:6]==[revision,keep,width,reuse,added,removed] &&
             0<fields[score]<=n*(n-1)÷2 || error("Invalid gain revision")
+        extension=transport ? fields[10] : 0
+        extension in 0:2 && (!transport || keep==0 || extension==previous.extension) ||
+            error("Changed gain extension program")
         skipped,restored,omitted=defer ? (fields[7],fields[8],fields[9]) : (0,0,0)
         0<=skipped<=n*width-keep*reuse && 0<=restored<=keep*reuse &&
             0<=omitted<=(old-keep)*reuse || error("Invalid deferred gain charge")
@@ -242,7 +296,12 @@ function gain_revision!(learning,scope,samples,groups,answers,columns,origins;de
         isempty(winners) && error("Uncovered gain column")
         defer || winners==positions || error("Dropped equivalent gain definition")
         count_quotient!(learning,:gain_revision_positions,length(positions))
-        windows[scope]=(;slot,revision,groups,answers,columns,events,origins)
+        if extension>0 && isnothing(seen)
+            seen=Int[]
+            keys,vals=extension==1 ? (groups,answers) : (answers,groups)
+            gain_extension!(learning,seen,keys,vals,0)
+        end
+        windows[scope]=(;slot,revision,groups,answers,columns,events,origins,extension,chosen,seen,best=fields[score])
         count_quotient!(learning,:gain_revision_aliases,alias ? length(origins) : 0)
         count_quotient!(learning,:gain_requests)
         count_quotient!(learning,:gain_revision_requests)
