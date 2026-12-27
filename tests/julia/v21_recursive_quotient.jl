@@ -214,6 +214,57 @@ with_test_kernel(only(ARGS)) do worker
         @test [Tuple(a.program[3] for a in axes) for (axes,_) in supported]==[(i,j) for i in 1:3 for j in 4:7]
     end
 
+    @testset "终端真商保留同族全部直接父边，证明逐行复合且不转授" begin
+        E=Effects
+        learning=E.QuotientLearning(worker)
+        makeaxis(n,v)=E.QuotientAxis((:public_cell,:at,n),Any[v...],v)
+        columns=[collect(1:6),[1,1,2,2,3,4],[1,2,1,2,3,3],[1,1,1,1,2,2]]
+        root=makeaxis(1,columns[1])
+        twin=makeaxis(2,columns[1])
+        leaf=makeaxis(5,columns[4])
+        left=makeaxis(3,columns[2])
+        right=makeaxis(4,columns[3])
+        alt=Dict(1=>[left,right,leaf,makeaxis(6,columns[2])],2=>[makeaxis(7,columns[4])])
+        search=(;solutions=[(;aliases=[[1,2]])])
+        result=collect(E.quotient_frontier!(learning,[root,twin],alt,columns[4],search;fit=true))
+        @test length(result)==2
+        a,b=[only(first(p)) for p in result]
+        @test a.program==leaf.program && b.program==(:public_cell,:at,7)
+        @test [length(a.steps),length(b.steps)]==[4,1]
+        @test learning.counts[:maximum_quotient_depth]==2
+        @test learning.counts[:edge_diagrams]==5
+        @test all(edge->edge.table[edge.parent]==edge.child,[a.steps;b.steps])
+        @test all(edge->length(unique(edge.table))<length(edge.table),[a.steps;b.steps])
+        @test only(b.steps).from==[twin.program] && only(b.steps).to==[b.program]
+        @test all(e->twin.program ∉ e.from && b.program ∉ e.to,a.steps)
+        @test Set(only(e.to for e in a.steps if e.child==left.column))==Set([left.program,(:public_cell,:at,6)])
+        @test all(p->last(p).table[last(p).classes]==columns[4],result)
+        @test last(first(result))===last(last(result))
+        for step in a.steps
+            step.parent==root.column || continue
+            child=only(e for e in a.steps if e.parent==step.child)
+            @test child.table[step.table]==only(b.steps).table
+        end
+        ids=Dict(v=>i for (i,v) in pairs(columns))
+        families=[[root,left,right,leaf],[twin,alt[2][1]]]
+        decode(links)=E.quotient_paths!(learning,families,columns,ids,[zeros(Int,6);links])
+        @test_throws ErrorException decode([1,1,2,4])
+        @test_throws ErrorException decode([1,2,1,2])
+        @test_throws ErrorException decode([2,1,1,2,1,1,2])
+        _,attach=decode([2,1,1,2,1,2,3])
+        @test_throws ErrorException attach((1,1,right))
+        @test_throws ErrorException attach((1,1,leaf))
+        # A full joint key that becomes ambiguous when one component is
+        # replaced must never turn a valid single-axis map into a policy.
+        x=makeaxis(1,[1,1,2,2,3,3,4,4])
+        y=makeaxis(2,[1,2,1,2,1,2,1,2])
+        z=makeaxis(3,[1,1,1,1,2,2,2,2])
+        category=[1,2,2,1,1,2,2,1]
+        probe=(;solutions=[(;aliases=[[1],[2]])])
+        accepted=E.quotient_frontier!(learning,[x,y],Dict(1=>[z]),category,probe)
+        @test only(accepted)==[x,y]
+    end
+
     @testset "原生逐层投影与逐项展开得到同一批有序程序" begin
         E=Effects
         learning=E.QuotientLearning(worker)
