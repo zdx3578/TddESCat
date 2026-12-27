@@ -55,6 +55,29 @@ function role_supplier_record(index,role)
        role.unresolved,conflicts=collect(role.conflict))
 end
 
+# References are positive for a ranked proposal and negative for a
+# rejected attempt. A rejected row never enters the arbitration domain.
+function joint_admission(joint,index,slots,n)
+    programs=NamedTuple[]
+    rejected=NamedTuple[]
+    order=zeros(Int,n+length(joint.rejected))
+    length(joint.rank)==length(joint.retained)==n || error("Incomplete joint order")
+    for (slot,i) in pairs(joint.rank)
+        order[joint.retained[i]]=slot
+    end
+    for (j,o) in pairs(joint.excluded)
+        p=get!(slots,o.role.examples) do
+            push!(programs,role_supplier_record(index,o.role))
+            -length(programs)
+        end
+        push!(rejected,(;program=p,o.origin,o.basis,o.command,o.group,positive=length(o.positive),
+            negative=length(o.negative),target=semantic_hash(o.targets)))
+        order[joint.rejected[j]]=-j
+    end
+    allunique(order) && !any(iszero,order) || error("Unbound preimage row")
+    (;version=1,order,rejected,programs,proofs=joint.proofs)
+end
+
 function admit_response_roles(prefix,memory,knowledge,entry,decision,capacity)
     stamp=prefix.stamp
     verify_response_prefix(prefix,memory,knowledge,entry,stamp.locked)
@@ -100,6 +123,8 @@ function admit_response_roles(prefix,memory,knowledge,entry,decision,capacity)
     # candidate deletion different from an ablation of the ranking signal.
     events=isnothing(index) ? String[] : String[r.change.event for r in index.records]
     report=(;version=1,stamp,capacity,domain,programs,offers,probes,counts,census,events)
+    joint=prefix.plan.joint
+    isnothing(joint) || (report=merge(report,(joint=joint_admission(joint,index,slots,length(offers)),)))
     !isnothing(index) && haskey(index.counters,:multi_window) && (report=merge(report,(member_version=2,)))
     (;allowed,report,actions)
 end

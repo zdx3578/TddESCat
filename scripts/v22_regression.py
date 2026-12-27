@@ -180,7 +180,7 @@ class Checks:
             ("v21_dispatch_inventory", out/"inventory.json"),
             ("v22_response_incidence", self.gap, out/"observations.txt"),
             ("v22_role_contrasts", self.gap),
-            ("v22_projection_review", self.gap), ("v22_operational_round", out/"round.json"),
+            ("v22_joint_preimage", self.gap), ("v22_projection_review", self.gap), ("v22_operational_round", out/"round.json"),
             ("v22_response_admission", out/"admission.json"),
             ("v19_execution_trace",), ("v19_finite_route",), ("v22_comparison",),
             ("v18_preservation",), ("v21_placement_effects",), ("v21_operator_monitor",), ("v22_ties",),

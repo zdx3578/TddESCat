@@ -56,8 +56,9 @@ ACRequest := function(stream,op,n,state,initial)
         return CallFuncList(VisibleDiagram,Concatenation([m],legs));
     elif op="preimage" then
         m:=ACRead(stream,initial)[1];
-        if m<1 then Error("empty goal"); fi;
+        if m=0 or (m>0 and n>32) then Error("invalid goal block"); fi;
         a:=ACRead(stream,n);
+        if m<0 then return ACJointGoalStatus(n,a,List([1..-m],i->ACRead(stream,n))); fi;
         return JointGoalFiber(n,a,List([1..m],i->ACRead(stream,n)));
     elif op="projection" then
         return CallFuncList(ActionProjection,List([1..3],i->ACRead(stream,initial)));
@@ -516,7 +517,7 @@ ACServe := function()
 # BEGIN generated from gap/ActionCognition/protocol.tsv
     version:=22;
     ops:=["matches","cover","binding","visible","preimage","projection","factor","finite","minima","partitions","incidence","rebuild","offsets","inverse","rebind","restrict","trial_order","obligations","synthesize","interpret","derive","consume","retire","constructions","squares","glue","scope_train","scope_apply","leaders","service_plan","service_order","service_front","deadline","round","duties","comparison","preserve_scope","preserve","tied_probes","transfer","gain_program","modify_generator","authority","gain_select","reader_policy","information_orders","role_review","history_paths","history_feedback","projection_review","role_witnesses","revision_roots","revision_trial","concepts","rational_rank","joint_search","join_support","integer_expressions","wire_schedule","producer_nodes","window_order","window_demand","unclaimed","observation_agenda","anti_unify","order_bounds","order_covers","measure_intervals","occupied_gap","numeric_roles","role_pushout","window_review","construction_slice","fit_role"];
-    shapes:=[[1,0,0,2],[1,0,0,8],[1,0,1,0],[1,64,0,1],[1,32,0,1],[1,0,1,0],[1,0,1,0],[0,0,1,0],[1,0,0,1],[1,0,0,1],[1,0,0,4],[1,0,1,0],[1,0,0,1],[1,0,0,1],[1,0,0,2],[1,0,0,2],[1,0,0,10],[1,0,0,1],[1,0,0,2],[1,0,0,2],[1,0,0,1],[1,0,0,3],[1,0,0,1],[1,2,0,-1],[1,0,0,1],[1,0,1,0],[1,0,0,4],[1,0,0,4],[1,0,0,2],[1,0,0,1],[1,0,6,0],[1,0,0,7],[1,0,0,3],[1,0,3,0],[1,0,0,2],[1,0,0,2],[1,0,0,2],[1,0,0,2],[1,0,0,1],[1,0,0,1],[1,0,0,2],[1,0,0,1],[1,0,0,1],[1,0,0,1],[1,0,0,1],[1,0,6,0],[1,0,0,2],[1,0,0,3],[1,0,0,1],[1,0,0,2],[1,0,0,2],[1,0,0,2],[1,0,2,0],[1,0,0,3],[1,0,0,1],[1,0,0,6],[1,0,0,1],[1,0,1,0],[1,0,0,3],[1,0,1,0],[1,0,0,6],[1,0,0,1],[1,0,0,9],[1,0,0,5],[1,0,0,2],[1,0,0,2],[1,0,1,1],[1,0,0,10],[1,0,0,2],[1,0,1,0],[1,0,0,2],[1,1,0,8],[1,0,0,2],[1,0,0,2]];
+    shapes:=[[1,0,0,2],[1,0,0,8],[1,0,1,0],[1,64,0,1],[1,0,0,1],[1,0,1,0],[1,0,1,0],[0,0,1,0],[1,0,0,1],[1,0,0,1],[1,0,0,4],[1,0,1,0],[1,0,0,1],[1,0,0,1],[1,0,0,2],[1,0,0,2],[1,0,0,10],[1,0,0,1],[1,0,0,2],[1,0,0,2],[1,0,0,1],[1,0,0,3],[1,0,0,1],[1,2,0,-1],[1,0,0,1],[1,0,1,0],[1,0,0,4],[1,0,0,4],[1,0,0,2],[1,0,0,1],[1,0,6,0],[1,0,0,7],[1,0,0,3],[1,0,3,0],[1,0,0,2],[1,0,0,2],[1,0,0,2],[1,0,0,2],[1,0,0,1],[1,0,0,1],[1,0,0,2],[1,0,0,1],[1,0,0,1],[1,0,0,1],[1,0,0,1],[1,0,6,0],[1,0,0,2],[1,0,0,3],[1,0,0,1],[1,0,0,2],[1,0,0,2],[1,0,0,2],[1,0,2,0],[1,0,0,3],[1,0,0,1],[1,0,0,6],[1,0,0,1],[1,0,1,0],[1,0,0,3],[1,0,1,0],[1,0,0,6],[1,0,0,1],[1,0,0,9],[1,0,0,5],[1,0,0,2],[1,0,0,2],[1,0,1,1],[1,0,0,10],[1,0,0,2],[1,0,1,0],[1,0,0,2],[1,1,0,8],[1,0,0,2],[1,0,0,2]];
 # END generated protocol
     request:=ACRead(stream,5);
     session:=request[2];

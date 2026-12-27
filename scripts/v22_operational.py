@@ -206,7 +206,7 @@ def check_program(p, history, patterns, by_event):
     return pattern, origins, rows, inputs, values, classes, cls, blocked
 
 
-def check_offer(offer, p, proof, frame, menu, last, attempts):
+def check_offer(offer, p, proof, frame, menu, last, attempts, *, rejected=False):
     pattern, origins, rows, inputs, values, classes, cls, blocked = proof
     axes = p["axes"]
     origin, cmd = tuple(offer["origin"]), tuple(offer["command"])
@@ -264,6 +264,8 @@ def check_offer(offer, p, proof, frame, menu, last, attempts):
     targets = [(x+origin[0], y+origin[1], old, new)
                for (x, y, old), new in zip(pattern, values[positive[0]])]
     require(any(old != new for x, y, old, new in targets) and digest(targets) == offer["target"], "target")
+    if rejected:
+        return dict(targets=targets, negative=negative)
     restores = bool(last) and all(last["prior"][y, x] == new and last["after"][y, x] == old
                                   for x, y, old, new in targets)
     tries = attempts.get(cmd, 0)
@@ -314,6 +316,96 @@ def check_capacity(report, frame, menu, candidates):
             {x[1:] for x in actual if x[0] == 6} == eligible, "capacity or compulsory click drift")
 
 
+def joint_images(report, accepted, programs, proofs, source, patterns, events, frame, menu, last, attempts):
+    """Rebuild every pre-rank supplier from public frames, including removed rows."""
+    joint = report["joint"]
+    require(set(joint) == {"version", "order", "programs", "rejected", "proofs"} and
+            type(joint["version"]) is int and joint["version"] == 1 and not report["stamp"]["locked"],
+            "invalid joint image")
+    expected = list(range(1, len(accepted)+1)) + list(range(-len(joint["rejected"]), 0))
+    require(expected and all(type(k) is int for k in joint["order"])
+            and sorted(joint["order"]) == sorted(expected), "changed inverse image domain")
+    # Supplemental programs have no ranked consumer. They cannot issue.
+    local = joint["programs"]
+    for p in [*programs, *local]:
+        require(("membership" in p) == (report.get("member_version", 1) == 2)
+                and ("axis_agreement" in p) == (len(p["alternatives"]) > 1)
+                and ("reader" not in p or p["reader"].get("agreement") == 1),
+                "joint evidence downgraded")
+    rejected = []
+    local_checks = [check_program(p, source, patterns, events) for p in local]
+    used = set()
+    for r in joint["rejected"]:
+        index = r["program"]
+        require(set(r) == {"program", "origin", "basis", "command", "group", "positive", "negative", "target"}
+                and type(index) is int and index and -len(local) <= index <= len(programs), "rejected right")
+        if index < 0:
+            used.add(-index)
+            p, proof = local[-index-1], local_checks[-index-1]
+        else:
+            p, proof = programs[index-1], proofs[index-1]
+        rejected.append((r, check_offer(r, p, proof, frame, menu, last, attempts, rejected=True)))
+    require(used == set(range(1, len(local)+1)) and len({p["version"] for p in [*programs, *local]})
+            == len(programs)+len(local), "repeated or unused response source")
+    rows = [(report["offers"][k-1], accepted[report["offers"][k-1]["supplier"]]) if k > 0
+            else rejected[-k-1] for k in joint["order"]]
+    require(len({(r["program"], tuple(r["origin"]), r["group"], tuple(r["command"])) for r, _ in rows})
+            == len(rows), "repeated preimage supplier")
+    verify_joint_images(rows, joint, report["counts"])
+
+
+def verify_joint_images(rows, joint, counts):
+    # Different observations of one site remain visible before deciding
+    # whether any candidate has a simultaneous solution.
+    scopes, writes = defaultdict(list), defaultdict(set)
+    for i, (offer, actual) in enumerate(rows):
+        scopes[tuple(t[:3] for t in actual["targets"])].append(i)
+        for x, y, _, value in actual["targets"]:
+            writes[tuple(offer["command"]), x, y].add(value)
+    evidence = iter(joint["proofs"])
+    physical, chosen, totals = set(), set(), Counter()
+    for domain, group in scopes.items():
+        choices, rivals = {}, set()
+        for i in group:
+            record = rows[i][1]
+            choices.setdefault(tuple(t[3] for t in record["targets"]), i)
+            rivals.update(cmd for _, cmd in record["negative"])
+        for target, first in choices.items():
+            proof = next(evidence, None)
+            require(proof and set(proof) == {"anchor", "selected", "unknown", "core"}
+                    and type(proof["anchor"]) is int and proof["anchor"] == first+1, "wrong joint source")
+            matrix = []
+            for i in group:
+                command = tuple(rows[i][0]["command"])
+                matrix.append(tuple(1 if writes[command, x, y] == {t} else -1
+                                    for (x, y, _), t in zip(domain, target, strict=True)))
+            matrix.extend([tuple(1 if old == t else -1 for (_, _, old), t in zip(domain, target, strict=True))]
+                          * len(rivals))
+            # No permissions from a neighbouring writer or a different command.
+            confirmed = [i for i, row in enumerate(matrix, 1) if all(k == 1 for k in row)]
+            require(all(type(i) is int for i in proof["selected"]) and proof["selected"] == confirmed
+                    and proof["unknown"] == [] and all(i <= len(group) for i in confirmed),
+                    "changed joint solution")
+            chosen.update(group[i-1] for i in confirmed)
+            core = proof["core"]
+            require(all(type(k) is int and 1 <= k <= len(domain) for k in core)
+                    and core == sorted(set(core)) and bool(core) == (not confirmed), "invalid conflict core")
+            if core:
+                require(all(any(row[k-1] < 0 for k in core) for row in matrix)
+                        and all(any(all(row[k-1] >= 0 for k in core if k != omit)
+                                    for row in matrix) for omit in core), "nonminimal joint conflict")
+                totals["joint_conflicts"] += 1
+            distinct = tuple(sorted(dict.fromkeys(zip(*matrix)), key=lambda col: col.count(1)))
+            physical.add(distinct)
+            totals.update(joint_uses=1, joint_members=len(target), joint_commands=len(matrix),
+                          joint_columns=len(distinct))
+    totals["joint_computations"] = len(physical)
+    require(next(evidence, None) is None and chosen == {i for i, k in enumerate(joint["order"]) if k > 0}
+            and counts.get("incompatible", 0) == len(rows)-len(chosen), "wrong joint admission")
+    require({k: v for k, v in counts.items() if k.startswith("joint_")} == dict(totals),
+            "unbound preimage workload")
+
+
 def audit_domain(report, history, frame, candidates, *, before, menu, attempts=None):
     frame = np.asarray(frame, dtype=np.uint8)
     stamp = report["stamp"]
@@ -362,7 +454,9 @@ def audit_domain(report, history, frame, candidates, *, before, menu, attempts=N
                 target = int(e["prior"][v][u])
             require(read_at(e["prior"], u, v) == witness[field] and int(e["after"][v][u]) == target,
                     "wrong point effect")
-    if not report["offers"]:
+    require(("joint" in report) == any(k.startswith("joint_") for k in report.get("counts", {})),
+            "missing joint computation")
+    if not report["offers"] and "joint" not in report:
         require(not report["programs"], "unused program")
         return {}
     for r in source:
@@ -388,6 +482,9 @@ def audit_domain(report, history, frame, candidates, *, before, menu, attempts=N
             require(writes.setdefault((tuple(row["command"]), x, y), value) == value, "incompatible targets")
         offers[row["supplier"]] = checked
     require(ordered == sorted(ordered) and len(used) == len(programs), "priority or program orphan")
+    if "joint" in report:
+        joint_images(report, offers, programs, proofs, source, patterns, by_event,
+                     frame, menu, by_event.get(before), attempts)
     return offers
 
 

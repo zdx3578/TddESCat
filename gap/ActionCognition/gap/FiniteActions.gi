@@ -232,6 +232,41 @@ InstallGlobalFunction(JointGoalFiber, function(n, permitted, columns)
     return Concatenation([Length(selected)],count,AsList(quotient),selected);
 end);
 
+# The same binding has to satisfy every member at once. A missing
+# reading is neither permission nor a contradiction. Only pure columns
+# cross this boundary. Original members and evidence remain at the caller.
+ACJointGoalStatus := function(n, permitted, columns)
+    local selected, unknown, core, i, span, block, offset, active, count, j;
+    if n<1 or Length(permitted)<>n or IsEmpty(columns) or
+       not ForAll(columns,c->Length(c)=n) then Error("invalid joint image"); fi;
+    selected:=[];
+    for offset in [0,32..32*QuoInt(n-1,32)] do
+        span:=[offset+1..Minimum(offset+32,n)];
+        block:=JointGoalFiber(Length(span),permitted{span},List(columns,c->c{span}));
+        Append(selected,List([1..block[1]],i->offset+block[1+Length(columns)+Length(span)+i]));
+    od;
+    active:=Positions(permitted,2);
+    unknown:=Filtered(active,i->ForAll(columns,c->c[i]<>1) and ForAny(columns,c->c[i]=2));
+    core:=[];
+    if IsEmpty(selected) and IsEmpty(unknown) and not IsEmpty(active) then
+        # Delete a column if every eligible row still has a refutation.
+        # Visit in reverse so equivalent occurrences keep the earliest.
+        count:=List(active,i->Number(columns,c->c[i]=1));
+        for j in Reversed([1..Length(columns)]) do
+            if ForAny([1..Length(active)],i->count[i]=1 and columns[j][active[i]]=1) then
+                Add(core,j);
+            else
+                for i in [1..Length(active)] do
+                    if columns[j][active[i]]=1 then count[i]:=count[i]-1; fi;
+                od;
+            fi;
+        od;
+        core:=Reversed(core);
+        if IsEmpty(core) or Minimum(count)<1 then Error("unwitnessed joint contradiction"); fi;
+    fi;
+    return Concatenation([Length(selected),Length(unknown),Length(core)],selected,unknown,core);
+end;
+
 # Compare a proposed abstraction with its immediate readout and successor.
 # Lexicographic order makes the fibres intervals. The path generates the
 # same kernel pair as a self-pullback, without materializing k^2 pairs.

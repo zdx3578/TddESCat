@@ -19,8 +19,9 @@ mutable struct RoleOffers
     counts::Dict{Symbol,Int}
     deferred::Vector{NamedTuple}
     projection::Union{Nothing,NamedTuple}
+    joint::Union{Nothing,NamedTuple}
 end
-RoleOffers()=RoleOffers(RoleOffer[],Dict(),NamedTuple[],nothing)
+RoleOffers()=RoleOffers(RoleOffer[],Dict(),NamedTuple[],nothing,nothing)
 
 function count_offer!(plan,name,amount=1)
     plan.counts[name]=get(plan.counts,name,0)+amount
@@ -202,6 +203,7 @@ function rank_role_offers!(plan,worker,admissible)
     fields=action_exchange(worker,raw,"trial_order")
     n=length(admissible)
     length(fields)==8n && isperm(fields[1:8:end]) || error("Native order lost an operational offer")
+    isnothing(plan.joint) || append!(plan.joint.rank,fields[1:8:end])
     for i in 1:8:length(fields)
         p=admissible[fields[i]]
         priority=ntuple(j->fields[i+j],7)
@@ -220,11 +222,11 @@ function review_projections(worker,jobs,pending)
     for offer in pending
         commands[offer.command]=get(commands,offer.command,0)+1
     end
-    writes=Dict{Tuple{Command,Address},Vector{Tuple{Int,Int}}}()
+    writes=Dict{Tuple{Command,Address},Vector{NTuple{3,Int}}}()
     for (i,o) in pairs(pending)
         commands[o.command]>1 || continue
-        for (x,y,_,value) in o.targets
-            push!(get!(Vector{Tuple{Int,Int}},writes,(o.command,(x,y))),(i,value))
+        for (j,(x,y,_,value)) in pairs(o.targets)
+            push!(get!(Vector{NTuple{3,Int}},writes,(o.command,(x,y))),(i,value,j))
         end
     end
     shared=filter(v->length(v)>1,collect(values(writes)))
@@ -235,15 +237,96 @@ function review_projections(worker,jobs,pending)
         print(input,length(job.pattern),' ')
     end
     println(input)
-    for (key,rows) in pairs(shared), (i,v) in rows
+    for (key,rows) in pairs(shared), (i,v,_) in rows
         print(input,key,' ',i,' ',v,' ')
     end
     println(input)
     result=action_exchange(worker,input,"projection_review")
-    conflicts=result[2:end]
-    1<=first(result)<=length(jobs) && issorted(conflicts) && allunique(conflicts) &&
-        all(i->1<=i<=length(pending),conflicts) || error("Invalid projection review")
-    return (;job=first(result),conflicts)
+    disputed=result[2:end]
+    1<=first(result)<=length(jobs) && issorted(disputed) && allunique(disputed) &&
+        all(in(eachindex(shared)),disputed) || error("Invalid projection review")
+    blocked=Dict{Int,BitSet}()
+    for k in disputed, (i,_,j) in shared[k]
+        push!(get!(BitSet,blocked,i),j)
+    end
+    return (;job=first(result),conflicts=sort!(collect(keys(blocked))),blocked)
+end
+
+# Every row below names a real supplier occurrence. Even equal commands
+# remain separate authorization attempts. Columns can be shared only
+# while computing the pure finite inverse image.
+function joint_role_image!(plan,worker,pending,blocked)
+    isempty(pending) && return
+    scopes=Dict{Vector{NTuple{3,Int}},Int}()
+    groups=Vector{Int}[]
+    for (i,o) in pairs(pending)
+        shape=NTuple{3,Int}[e[1:3] for e in o.targets]
+        k=get!(scopes,shape) do
+            push!(groups,Int[])
+            length(groups)
+        end
+        push!(groups[k],i)
+    end
+    physical=Dict{Vector{Vector{Int}},NamedTuple}()
+    keep=falses(length(pending))
+    proofs=NamedTuple[]
+    for group in groups
+        demands=Dict{Vector{Int},Int}()
+        terms=Vector{Int}[]
+        voters=Vector{Int}[]
+        rivals=Set{Command}()
+        for i in group
+            o=pending[i]
+            target=last.(o.targets)
+            slot=get!(demands,target) do
+                push!(terms,target)
+                push!(voters,Int[])
+                length(terms)
+            end
+            push!(voters[slot],i)
+            if hasproperty(o,:negative)
+                for j in o.negative
+                    push!(rivals,role_opponent(o,j))
+                end
+            end
+        end
+        prior=Int[e[3] for e in pending[first(group)].targets]
+        holds=sort!(collect(rivals))
+        active=trues(length(group)+length(holds))
+        for (wanted,owners) in zip(terms,voters)
+            answers=Vector{Int}[]
+            for i in group
+                # A known contradictory write also defeats a required
+                # hold. Neither a missing edit nor a different supplier
+                # can stand in for a known, supported member.
+                sites=get(blocked,i,nothing)
+                push!(answers,Int[(!isnothing(sites) && j in sites) || e[4]!=wanted[j] ? -1 : 1
+                                  for (j,e) in pairs(pending[i].targets)])
+            end
+            hold=Int[v==w ? 1 : -1 for (v,w) in zip(prior,wanted)]
+            append!(answers,fill(hold,length(holds)))
+            proof=goal_fiber(active,answers;worker,resolve=physical)
+            for row in proof.selected
+                row<=length(group) && group[row] in owners || error("Borrowed joint goal")
+                keep[group[row]]=true
+            end
+            push!(proofs,(;anchor=first(owners),proof.selected,proof.unknown,proof.core))
+            count_offer!(plan,:joint_commands,length(answers))
+            count_offer!(plan,:joint_members,length(wanted))
+            count_offer!(plan,:joint_columns,maximum(proof.binding))
+            isempty(proof.core) || count_offer!(plan,:joint_conflicts)
+            isempty(proof.unknown) || count_offer!(plan,:joint_unknown,length(proof.unknown))
+        end
+    end
+    count_offer!(plan,:joint_uses,length(proofs))
+    count_offer!(plan,:joint_computations,length(physical))
+    rejected=findall(!,keep)
+    for i in rejected
+        o=pending[i]
+        defer_role!(plan,:incompatible,o.role.pattern,[o.origin])
+    end
+    plan.joint=(;proofs,retained=findall(keep),rejected,excluded=pending[rejected],rank=Int[])
+    deleteat!(pending,rejected)
 end
 
 function apply_projection_review!(worker,work,plan,jobs,pending)
@@ -251,11 +334,7 @@ function apply_projection_review!(worker,work,plan,jobs,pending)
     review=review_projections(worker,jobs,pending)
     next=jobs[review.job]
     work.expected=(next.pattern,first(next.origins))
-    for i in review.conflicts
-        offer=pending[i]
-        defer_role!(plan,:incompatible,offer.role.pattern,[offer.origin])
-    end
-    deleteat!(pending,review.conflicts)
+    joint_role_image!(plan,worker,pending,review.blocked)
 end
 
 # This is an ordinary-menu operation. A caller considering an already

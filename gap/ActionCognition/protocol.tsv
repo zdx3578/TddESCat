@@ -5,7 +5,7 @@ id	name	minimum	maximum	first_line
 2	cover	1	*	8
 3	binding	1	*	n
 4	visible	1	64	1
-5	preimage	1	32	1
+5	preimage	1	*	1
 6	projection	1	*	n
 7	factor	1	*	n
 8	finite	0	*	n
