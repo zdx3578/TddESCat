@@ -677,7 +677,8 @@ def reflection_report(public, terminal=None):
         bridge_version = bridge_contract(pressure)
     computational = computation_windows(public,rows,tasks,results,version,bridge_version,trace,
         settlement_version=1 if b"SETTLEMENT_PROFILE_VERSION = 1\n" in pressure else None) if reader else None
-    delivery = audit_delivery(rows, reader and b"REVIEW_DELIVERY_VERSION = 1\n" in pressure)
+    delivery = audit_delivery(rows, reader and b"REVIEW_DELIVERY_VERSION = 1\n" in pressure,
+                              outcomes=reader and b"REVIEW_OUTCOMES_VERSION = 1\n" in pressure)
     if delivery is not None:
         by_window = {item["window"]: item for item in computational}
         for item in computational:

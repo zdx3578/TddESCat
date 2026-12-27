@@ -9,9 +9,11 @@ def require(ok, reason):
         raise ValueError(reason)
 
 
-def audit_delivery(rows, enabled):
+def audit_delivery(rows, enabled, *, outcomes=False):
     """The caller separately checks paid inputs, worker output and routing arithmetic."""
     head = rows[0]
+    require((type(head.get("review_outcomes_version")) is int and head["review_outcomes_version"] == 1 and enabled)
+            if outcomes else "review_outcomes_version" not in head, "Changed window outcome protocol")
     tags = {"review_request", "review_rotation", "review_admission", "review_read"}
     if not enabled:
         require("review_delivery_version" not in head and not any(r["kind"] in tags for r in rows),
@@ -25,6 +27,7 @@ def audit_delivery(rows, enabled):
     queue, tickets = deque(), defaultdict(deque)
     attempts, timeline, promoted, advanced = {}, {}, {}, {}
     triggered, rotations, wall = [], 0, Counter()
+    outcomes_by_window = {}
     next_read = next_receipt = None
     last = 0.
     for row in rows:
@@ -49,7 +52,10 @@ def audit_delivery(rows, enabled):
                     and row["generation"] == generation[key], "Changed periodic review order")
             queue.rotate(-1)
             rotations += 1
-            tickets[key, generation[key]].append(promoted.pop(key, None))
+            source = promoted.pop(key, None)
+            if outcomes and source:
+                outcomes_by_window[source].update(status="queued_without_completion")
+            tickets[key, generation[key]].append(source)
         elif kind == "review_request":
             number, pid, repeat = row["attempt"], row["pid"], row["repeat"]
             require(type(number) is int and number == len(attempts)+1 and type(pid) is int and pid not in pending
@@ -70,6 +76,8 @@ def audit_delivery(rows, enabled):
                         or sent["generation"] != generation[sent["obligation"]], "Worker gap changed its source")
                 if sent["repeat"]:
                     tickets[sent["obligation"], sent["generation"]].appendleft(sent["source"])
+                    if outcomes and sent["source"]:
+                        outcomes_by_window[sent["source"]].update(status="worker_gap", attempt=sent["attempt"])
                 counts["lost"] += 1
         elif kind == "checked":
             sent = pending.pop(row["pid"], None)
@@ -90,6 +98,9 @@ def audit_delivery(rows, enabled):
             wall[disposition] += row["elapsed"]
             if (sent["source"] and not row["superseded"]
                     and tasks.get(window[sent["source"]], {}).get("manifest") == sent["source"]):
+                if outcomes:
+                    outcomes_by_window[sent["source"]].update(status="rechecked", attempt=number,
+                                                                disposition=disposition)
                 triggered.append(dict(manifest=sent["source"], obligation=key, attempt=number,
                                       disposition=disposition, moved_forward=advanced[sent["source"]]))
             if not row["superseded"] and not sent["repeat"] and not key.startswith("owners/"):
@@ -123,6 +134,22 @@ def audit_delivery(rows, enabled):
                         and checked[active[name]]["status"] == "verified", "Stale or duplicate inspection order")
                 routed.add(manifest)
                 selected = row["due_recheck"]
+                if outcomes:
+                    # Active first checks and a complete profile are mandatory
+                    # for the independent computation-window verifier.
+                    focus = {r["kind"]: r["source"] for r in row["targets"]}
+                    if selected is not None:
+                        reason = "already_next" if queue and queue[0] == selected else "advanced"
+                        status = "closed_before_rotation"
+                    else:
+                        reason = "unchanged_focus" if row["previous"] == focus else "no_rotating_target"
+                        status = "not_requested"
+                    require(row.get("route_reason") == reason and not row["evidence"]["missing_commands"],
+                            "Window recheck reason disagrees with available evidence")
+                    outcomes_by_window[manifest] = dict(manifest=manifest, window=name, selected=selected,
+                                                        reason=reason, status=status, attempt=None)
+                    if selected in promoted:
+                        outcomes_by_window[promoted[selected]]["status"] = "replaced_before_rotation"
                 if selected is not None:
                     require(selected in queue, "Investigation selected an inactive recheck")
                     advanced[manifest] = queue[0] != selected
@@ -150,7 +177,17 @@ def audit_delivery(rows, enabled):
     delayed = [item["first_read"]-item["effective"] for item in timeline.values() if "first_read" in item]
     first = sorted(item["first_read"] for item in timeline.values() if "first_read" in item)
     intervals = [b-a for a,b in zip([0., *first], [*first, last])]
-    return dict(attempts=len(attempts), completions=len(checked), dispositions=dict(counts),
+    extra = {}
+    if outcomes:
+        require(routed == outcomes_by_window.keys(), "Unaccounted computation recommendation")
+        for manifest, choice in outcomes_by_window.items():
+            if tasks.get(choice["window"], {}).get("manifest") != manifest and choice["status"] != "rechecked":
+                choice["status"] = "window_superseded"
+        extra = dict(followups=list(outcomes_by_window.values()),
+                     outcome_counts=dict(Counter(x["status"] for x in outcomes_by_window.values())),
+                     advanced_rechecks=sum(x["reason"] == "advanced" and x["status"] == "rechecked"
+                                           for x in outcomes_by_window.values()))
+    return dict(attempts=len(attempts), completions=len(checked), dispositions=dict(counts), **extra,
                 longest_without_new_read_seconds=max(intervals),
                 worker_cpu_seconds=dict(cost), first_reads=len(used), readers=dict(readers),
                 unread=sorted(set(timeline)-used), currently_unread=sorted(set(active.values())-used),

@@ -20,7 +20,7 @@ if __name__ == "__main__":
 from tddesc_tools.deep_review import coverage, inspect
 from tddesc_tools.execution_pressure import (
     COMPRESSION_REVIEW_VERSION, DECISION_PRESSURE_VERSION, INVESTIGATIONS_VERSION, PROGRAM_SAMPLES_VERSION,
-    REUSE_ANALYSIS_VERSION, REVIEW_CADENCE_VERSION, REVIEW_DELIVERY_VERSION, PhaseReader,
+    REUSE_ANALYSIS_VERSION, REVIEW_CADENCE_VERSION, REVIEW_DELIVERY_VERSION, REVIEW_OUTCOMES_VERSION, PhaseReader,
 )
 from tddesc_tools.reuse_analysis import inspect_reuse
 from tddesc_tools.review_catalog import ReviewCatalog
@@ -397,6 +397,9 @@ class ReviewService:
         # Change the next periodic verification only. Never displace a
         # first check, resequence gameplay, or rotate an unresolved item.
         selected = None
+        route_reason = ("pending_inputs" if snapshot["pending"] else
+                        "incomplete_profile" if profile["missing_commands"] else
+                        "unchanged_focus" if focus == self.previous_focus else "no_rotating_target")
         if (not snapshot["pending"] and self.rotation and focus != self.previous_focus
                 and not profile["missing_commands"]):
             stage = focus.get("stage")
@@ -405,12 +408,13 @@ class ReviewService:
             prefix = "dispatch" if stage in ("public_roundtrip", "verify_ticket") else "settlement"
             selected = prefix+"/"+largest
             if selected in self.rotation:
+                route_reason = "already_next" if self.rotation[0] == selected else "advanced"
                 self.rotation.remove(selected)
                 self.rotation.appendleft(selected)
             else:
                 selected = None
         self.log("computation_window", investigation_version=INVESTIGATIONS_VERSION,
-                 manifest=task["manifest"], evidence=profile, due_recheck=selected,
+                 manifest=task["manifest"], evidence=profile, due_recheck=selected, route_reason=route_reason,
                  targets=targets, previous=self.previous_focus, method=snapshot.get("reader"))
         self.consume("computation_window", [*self.window_keys(task), f"window/{task['start']}/{task['end']}"])
         self.previous_focus = focus
@@ -592,7 +596,7 @@ def review_service(public, cfg, sampler, state):
         review.log("start", version=1, investigation_version=INVESTIGATIONS_VERSION,
                    decision_pressure_version=DECISION_PRESSURE_VERSION, reuse_version=REUSE_ANALYSIS_VERSION,
                    program_samples_version=PROGRAM_SAMPLES_VERSION, compression_review_version=COMPRESSION_REVIEW_VERSION,
-                   review_cadence_version=REVIEW_CADENCE_VERSION, review_delivery_version=REVIEW_DELIVERY_VERSION,
+                   review_cadence_version=REVIEW_CADENCE_VERSION, review_delivery_version=REVIEW_DELIVERY_VERSION, review_outcomes_version=REVIEW_OUTCOMES_VERSION,
                    settings=cfg, build=state["solver_source_sha256"],
                    implementation=state["implementation_commit"], config=state["config_sha256"],
                    checker=sha256(Path(sys.modules[inspect.__module__].__file__).read_bytes()).hexdigest(),
