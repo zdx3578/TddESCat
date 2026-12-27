@@ -152,7 +152,12 @@ variables. Sorts distinguish observation phases. The parameters are found in
 preorder, independently of the source slot numbers.
 """
 function anti_unify(left::ConceptTerm,right::ConceptTerm,registry;left_slots=String[],right_slots=String[])
-    pairs = Dict{Tuple{String,String,String},Int}()
+    worker=NativeActionCategory.CHANNEL[]
+    if !isnothing(worker)
+        return native_anti_unify(worker,left,right,registry,left_slots,right_slots)
+    end
+    isnothing(LIVE_AUTHORITY[]) || error("Missing generalization solver")
+    pairs = Dict{Tuple,Int}()
     sorts = String[]
     left_args,right_args = ConceptTerm[],ConceptTerm[]
     function generalize(a,b)
@@ -171,7 +176,7 @@ function anti_unify(left::ConceptTerm,right::ConceptTerm,registry;left_slots=Str
         if a isa Literal && b isa Literal && a.sort == b.sort && a.value == b.value
             return a
         end
-        key = (l.sort,render_term(a),render_term(b))
+        key = (l.sort,term_shape(a),term_shape(b))
         index = get!(pairs,key) do
             push!(sorts,l.sort)
             push!(left_args,a)
@@ -319,4 +324,100 @@ function match_term(pattern::ConceptTerm,instance::ConceptTerm,sorts,registry;sl
     end
     visit(pattern,instance) && length(bindings) == length(sorts) || return nothing
     return ConceptTerm[bindings[i] for i in 0:length(sorts)-1]
+end
+
+# Rendering is a presentation operation. A literal Atom and a nullary
+# operator can print the same text without being interchangeable.
+term_shape(t::Literal)=(:literal,t.sort,t.value)
+term_shape(t::Slot)=(:slot,t.index)
+term_shape(t::Parameter)=(:parameter,t.index)
+term_shape(t::Call)=(:call,t.name,Tuple(term_shape(c) for c in t.children))
+
+function native_anti_unify(worker,left,right,registry,left_slots,right_slots)
+    infer_term(left,registry;slots=left_slots)
+    infer_term(right,registry;slots=right_slots)
+    nodes=Vector{Int}[]
+    values=ConceptTerm[]
+    types=String[]
+    ordinals=Dict{Any,Int}()
+    shared=Dict{Vector{Int},Int}()
+    label(v)=get!(ordinals,v,length(ordinals)+1)
+    function intern(t,slots)
+        if t isa Call
+            s=registry[t.name].output
+            tag=3
+            symbol=t.name
+        elseif t isa Slot
+            s=slots[t.index+1]
+            tag=2
+            symbol=t.index
+        else
+            s=t.sort
+            tag=1
+            symbol=t.value
+        end
+        row=Int[label((0,s)),tag,label((tag,symbol))]
+        t isa Call && append!(row,(intern(c,slots) for c in t.children))
+        get!(shared,row) do
+            push!(nodes,row)
+            push!(values,t)
+            push!(types,s)
+            length(nodes)
+        end
+    end
+    a=intern(left,left_slots)
+    b=intern(right,right_slots)
+    # The reusable result consists entirely of source ordinals and holes.
+    # Instantiation below is per occurrence, with its own two substitutions.
+    raw=get!(worker.generalizations,(a,b,nodes)) do
+        buf=IOBuffer()
+        println(buf,"65 ",length(nodes))
+        println(buf,a,' ',b)
+        for r in nodes
+            println(buf,r[1],' ',r[2],' ',r[3],' ',length(r)-3)
+            println(buf,join(@view(r[4:end]),' '))
+        end
+        NativeActionCategory.exchange(worker,buf,"anti_unify")
+    end
+    if raw==[-1]
+        types[a]!=types[b] || error("Same-sort generalization refused")
+        return nothing
+    end
+    !isempty(raw) && 0<=raw[1] && 2raw[1]+1<length(raw) || error("Missing generalization")
+    n=raw[1]
+    sorts=String[]
+    left_args=ConceptTerm[]
+    right_args=ConceptTerm[]
+    bindings=NTuple{2,Int}[]
+    for i in 1:n
+        k,l=raw[2i],raw[2i+1]
+        1<=k<=length(nodes) && 1<=l<=length(nodes) && types[k]==types[l] || error("Wrong substitution type")
+        push!(bindings,(k,l))
+        push!(sorts,types[k])
+        push!(left_args,values[k])
+        push!(right_args,values[l])
+    end
+    allunique(bindings) || error("Redundant parameter")
+    cursor=Ref(1+2n)
+    used=Ref(0)
+    function reconstruct(u,v)
+        cursor[]+=1
+        cursor[]<=length(raw) || error("Incomplete generalization recipe")
+        token=raw[cursor[]]
+        x,y=nodes[u],nodes[v]
+        rigid=x[2]==y[2] && x[3]==y[3] && x[2] in (1,3)
+        if token<0
+            k=-token
+            !rigid && 1<=k<=min(n,used[]+1) && bindings[k]==(u,v) || error("Unbound generalization hole")
+            used[]=max(k,used[])
+            return Parameter(k-1)
+        end
+        token==u && rigid && length(x)==length(y) || error("Changed shared constructor")
+        x[2]==1 && return values[u]
+        return Call(values[u].name,ConceptTerm[reconstruct(x[i],y[i]) for i in 4:length(x)])
+    end
+    pattern=reconstruct(a,b)
+    cursor[]==length(raw) && used[]==n || error("Orphan generalization data")
+    result=infer_term(pattern,registry;params=sorts,mode=:definition)
+    return (;pattern,sorts,left_args,right_args,result_sort=result.sort)
 end
