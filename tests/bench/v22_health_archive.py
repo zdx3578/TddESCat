@@ -54,6 +54,8 @@ def replay(game, path, width):
                     counts["control_full"] = int(hit and forecasts["final"] == truth)
                 observations["control"] = hit
             detail["local_signature"] = identity(sorted(forecasts["local"]))
+            detail["public_query"] = identity([prior["levels_completed"], sorted(prior["available_actions"]),
+                                               prior["frame"][-1], command])
         if plan["changed"] and decision["targets"]:
             counts.update(control_issued=1, control_progress=int(progress))
         counts["progress"] = int(progress)
@@ -69,12 +71,15 @@ def profile(rows):
     counts = Counter()
     by_action, by_game, periods = defaultdict(Counter), defaultdict(Counter), defaultdict(Counter)
     losses, alarms, spread = [], [], Counter()
+    exposures = defaultdict(Counter)
     for row in rows:
         step, game, detail = row["step"], row["game"], row["details"]
         action = "ACTION"+str(row["action"][0])
         counts.update(row["counts"])
         by_action[action].update(row["counts"])
         by_game[game].update(row["counts"])
+        if row["boundary"] == "continuous":
+            exposures[detail["experience"]].update(row["counts"])
         periods[(step-1)//10].update(row["counts"])
         if row["counts"].get("local_to_final_multi_loss"):
             losses.append(dict(game=game, step=step, action=row["action"], **detail))
@@ -95,6 +100,7 @@ def profile(rows):
     result = dict(counts=dict(counts), rates=rates(counts), losses=losses, alarms=alarms,
                   actions={key: summary(counter) for key, counter in sorted(by_action.items())},
                   games={key: summary(counter) for key, counter in sorted(by_game.items())},
+                  experience={key: summary(counter) for key, counter in sorted(exposures.items())},
                   errors_by_game=spread.most_common(),
                   ten_step_bins=[dict(first=index*10+1, **summary(counter)) for index, counter in sorted(periods.items())])
     return result

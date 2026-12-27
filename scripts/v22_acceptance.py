@@ -27,6 +27,7 @@ from scripts.v22_window_archive import FORMAT as WINDOW_STORAGE
 from scripts.v22_regression import Checks
 from scripts import v22_reflection
 from scripts import v22_health_review
+from scripts.v22_health_catalog import load_catalog
 from scripts.v22_receipts import aggregate, batch_horizon, inspect
 from tddesc_tools.public_run import implementation_identity
 from tddesc_tools.run import runtime_paths
@@ -153,6 +154,7 @@ class Context:
             if self.stage in PUBLIC:
                 launch["review_verification"] = v22_reflection.VERSION
                 launch["step_health_version"] = v22_health_review.VERSION
+                launch["step_health_contract"] = load_catalog()["digest"]
             data["launch"] = launch
         return data
 

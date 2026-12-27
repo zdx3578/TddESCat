@@ -244,6 +244,44 @@
         "terminal": 6
       },
       "errors_by_game": [],
+      "experience": {
+        "first_action": {
+          "actions": 107,
+          "final": null,
+          "local": {
+            "hits": 4,
+            "rate": 0.05333333333333334,
+            "trials": 75
+          }
+        },
+        "known_command_new_input": {
+          "actions": 730,
+          "final": null,
+          "local": {
+            "hits": 290,
+            "rate": 0.5513307984790875,
+            "trials": 526
+          }
+        },
+        "new_parameter": {
+          "actions": 315,
+          "final": null,
+          "local": {
+            "hits": 26,
+            "rate": 0.25,
+            "trials": 104
+          }
+        },
+        "same_query": {
+          "actions": 83,
+          "final": null,
+          "local": {
+            "hits": 6,
+            "rate": 0.46153846153846156,
+            "trials": 13
+          }
+        }
+      },
       "games": {
         "ar25-e3c63847": {
           "actions": 50,
@@ -966,8 +1004,19 @@
         "final_single_worse": 1,
         "final_spurious": 424,
         "final_wrong_value": 11,
+        "first_action_multi": 75,
+        "first_action_multi_exact": 5,
+        "first_action_multi_mixed": 5,
+        "first_action_multi_partial": 20,
+        "first_action_multi_silent": 45,
         "isolated": 8,
         "issued": 1250,
+        "known_command_new_input_multi": 522,
+        "known_command_new_input_multi_exact": 471,
+        "known_command_new_input_multi_mixed": 7,
+        "known_command_new_input_multi_overwritten": 10,
+        "known_command_new_input_multi_partial": 32,
+        "known_command_new_input_multi_silent": 2,
         "level_boundary": 1,
         "local_actual": 39423,
         "local_empty": 218,
@@ -1011,6 +1060,12 @@
         "local_to_final_single_removed_wrong": 175,
         "local_wrong_value": 94,
         "multi": 717,
+        "new_parameter_multi": 107,
+        "new_parameter_multi_exact": 75,
+        "new_parameter_multi_mixed": 2,
+        "new_parameter_multi_overwritten": 1,
+        "new_parameter_multi_partial": 12,
+        "new_parameter_multi_silent": 17,
         "no_false_write_first": 9,
         "no_false_write_ok": 191,
         "no_false_write_recovered": 7,
@@ -1027,6 +1082,8 @@
         "preserve_local_single_repeated": 2,
         "progress": 1,
         "restored": 25887,
+        "same_query_multi": 13,
+        "same_query_multi_exact": 13,
         "single": 300,
         "terminal": 6
       },
@@ -1120,6 +1177,84 @@
           2
         ]
       ],
+      "experience": {
+        "first_action": {
+          "actions": 107,
+          "failures": {
+            "mixed": 5,
+            "overwritten": 0,
+            "partial": 20,
+            "silent": 45
+          },
+          "final": {
+            "hits": 5,
+            "rate": 0.06666666666666667,
+            "trials": 75
+          },
+          "local": {
+            "hits": 4,
+            "rate": 0.05333333333333334,
+            "trials": 75
+          }
+        },
+        "known_command_new_input": {
+          "actions": 726,
+          "failures": {
+            "mixed": 7,
+            "overwritten": 10,
+            "partial": 32,
+            "silent": 2
+          },
+          "final": {
+            "hits": 471,
+            "rate": 0.9022988505747126,
+            "trials": 522
+          },
+          "local": {
+            "hits": 288,
+            "rate": 0.5517241379310345,
+            "trials": 522
+          }
+        },
+        "new_parameter": {
+          "actions": 319,
+          "failures": {
+            "mixed": 2,
+            "overwritten": 1,
+            "partial": 12,
+            "silent": 17
+          },
+          "final": {
+            "hits": 75,
+            "rate": 0.7009345794392523,
+            "trials": 107
+          },
+          "local": {
+            "hits": 26,
+            "rate": 0.24299065420560748,
+            "trials": 107
+          }
+        },
+        "same_query": {
+          "actions": 83,
+          "failures": {
+            "mixed": 0,
+            "overwritten": 0,
+            "partial": 0,
+            "silent": 0
+          },
+          "final": {
+            "hits": 13,
+            "rate": 1.0,
+            "trials": 13
+          },
+          "local": {
+            "hits": 6,
+            "rate": 0.46153846153846156,
+            "trials": 13
+          }
+        }
+      },
       "games": {
         "ar25-e3c63847": {
           "actions": 50,
@@ -1596,6 +1731,7 @@
               "removed_wrong": 0
             }
           },
+          "experience": "known_command_new_input",
           "game": "sc25-f9b21a2f",
           "input": "82f5ab307eb7937cf7ad632cf3d613471f9515256f6628de5fbc8660399992ef",
           "kind": "multi",
@@ -1627,6 +1763,7 @@
             }
           },
           "local_signature": "4e00aec63b2d8bd95193b63bf2ffd6b4f43b4e6150ab86701e538480ea85d6ec",
+          "public_query": "e1c09b823f82b4ae7932969ec66dcbb7e1dcfa24d868990ce108ba94475ab59e",
           "route": "coverage",
           "step": 14
         },
@@ -1646,6 +1783,7 @@
               "removed_wrong": 0
             }
           },
+          "experience": "known_command_new_input",
           "game": "wa30-ee6fef47",
           "input": "fff52aca610144bba6c0db3dd73d3d7a6028091868da2f2754b82ade87810d63",
           "kind": "multi",
@@ -1677,6 +1815,7 @@
             }
           },
           "local_signature": "e79f6ad3ece4dfcb2ed91e8d8aa1c98e7687562fdc7c70fe4c1efb3f62098743",
+          "public_query": "4cb814f3ba36ce437b050a59d24a5b4348e5628b813a09ac572d1d171543ba3f",
           "route": "adjacent",
           "step": 36
         }
@@ -2013,6 +2152,44 @@
         "terminal": 6
       },
       "errors_by_game": [],
+      "experience": {
+        "first_action": {
+          "actions": 107,
+          "final": null,
+          "local": {
+            "hits": 4,
+            "rate": 0.05333333333333334,
+            "trials": 75
+          }
+        },
+        "known_command_new_input": {
+          "actions": 724,
+          "final": null,
+          "local": {
+            "hits": 286,
+            "rate": 0.55,
+            "trials": 520
+          }
+        },
+        "new_parameter": {
+          "actions": 321,
+          "final": null,
+          "local": {
+            "hits": 27,
+            "rate": 0.25471698113207547,
+            "trials": 106
+          }
+        },
+        "same_query": {
+          "actions": 83,
+          "final": null,
+          "local": {
+            "hits": 6,
+            "rate": 0.46153846153846156,
+            "trials": 13
+          }
+        }
+      },
       "games": {
         "ar25-e3c63847": {
           "actions": 50,

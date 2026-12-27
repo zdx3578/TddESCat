@@ -1,8 +1,12 @@
 """Close the live monitor against the separate all-steps receipt audit."""
 from collections import Counter
+import json
+from pathlib import Path
 
+from scripts.v14_public_prefix import read_public_file
 from scripts.v21_scoped_claims import program_receipts
-from scripts.v22_health import rates, require
+from scripts.v22_health import require
+from scripts.v22_health_catalog import coverage, live_rates, verify_native
 from scripts.v22_live_health import LiveHealth, VERSION
 
 
@@ -21,9 +25,24 @@ class Review:
         actual = ledger.rows[-1]
         counts = Counter(measured["counts"])
         detail = measured["details"]
+        snapshot = detail["capacity"]["before_action"]
+        if snapshot and snapshot.get("native") is not None:
+            path = Path("learning/authority/issued")/(event["command_ref"]+".json")
+            issued = json.loads(read_public_file(self.public, path)[0])
+            native = snapshot["native"]
+            require(issued["session"] == native["session"] and issued["issue"] >= native["sequence"],
+                    "capacity reading after issue or from another kernel")
         require((actual["event"], actual["step"], actual["decision"], actual["boundary"]) ==
                 (measured["event"], measured["step"], detail["decision"], measured["boundary"]),
                 "different receipt or action")
+        prefix = detail.get("prefix") or detail.get("promotion_prefix")
+        if prefix:
+            plan = check["adjacent_effect"]["control"]
+            result = plan["windows"][0 if detail.get("promotion_prefix") else -1]
+            require(plan["status"] == "checked" and plan["id"] == prefix["id"] and plan["step"] == prefix["step"]
+                    and all(result[field] == prefix[field] for field in
+                            ("missed", "complete", "references", "projected", "goal", "covered", "screen", "outside")),
+                    "changed prefix obligation")
         if actual["boundary"] != "continuous":
             return
         prediction = actual["prediction"]
@@ -61,14 +80,20 @@ class Review:
                 and all(totals[field] == summary["counts"].get(field, 0) for field in
                         ("continuous", "object_hits", "object_compared", "object_unknown", "restored")),
                 "unreconciled live counters")
+        verified = None
+        if "native_traffic" in summary:
+            require(totals["native_observed"] == totals["sealed"], "unobserved native snapshots")
+            verified = verify_native(self.observer.sessions, summary["native_traffic"])
         return dict(version=VERSION, game=snapshot["game"], actions=snapshot["steps"], chain=snapshot["chain"],
-                    totals=dict(totals), programs=dict(self.settlements), rates=rates(totals))
+                    totals=dict(totals), programs=dict(self.settlements), rates=live_rates(totals),
+                    requests=snapshot["requests"], native=verified, capabilities=snapshot["capabilities"])
 
 
 def batch_health(rows):
     require(len(set(row["game"] for row in rows)) == len(rows), "duplicate game")
     totals = Counter()
     programs = Counter()
+    requests = Counter()
     per_game = {}
     for row in rows:
         health = row["health"]
@@ -76,9 +101,12 @@ def batch_health(rows):
                 health["actions"] == row["receipts"]["actions"], "wrong game health report")
         totals.update(health["totals"])
         programs.update(health["programs"])
+        requests.update(health["requests"])
         per_game[row["game"]] = dict(chain=health["chain"], steps=health["actions"],
                                     multi=health["rates"].get("final_multi"), objects=health["rates"]["objects"],
                                     control=health["rates"]["control"])
+    scores = live_rates(totals)
     return dict(version=VERSION, games=per_game, totals=dict(totals), programs=dict(programs),
-                rates=rates(totals), independent_intervention_required=True)
+                rates=scores, requests=dict(requests), capabilities=coverage(scores, requests, expanded=True),
+                independent_intervention_required=True)
 

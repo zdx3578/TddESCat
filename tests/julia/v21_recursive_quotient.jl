@@ -109,6 +109,9 @@ with_test_kernel(only(ARGS)) do worker
         snapshot=Effects.capacity_reading(memory,"first",(6,4,3))
         @test snapshot.command==(6,4,3) && snapshot.before=="first"
         @test snapshot.quotient.work["family_edges"]==2
+        @test snapshot.native.session==worker.session
+        @test sum(values(snapshot.native.operations);init=0)==snapshot.native.sequence
+        @test sum(values(snapshot.native.modes);init=0)==get(snapshot.native.operations,"authority",0)
         @test snapshot.quotient.endpoint_rules==snapshot.quotient.member_rules==0
         @test isempty(learner.samples) && isempty(learner.trials)
         learner.counts[:family_edges]+=1

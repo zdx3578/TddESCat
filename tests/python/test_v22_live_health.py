@@ -16,6 +16,7 @@ import numpy as np
 
 from scripts.v22_health import identity
 from scripts.v22_health_review import Review, batch_health
+from scripts.v22_health_watch import describe, snapshots
 from scripts.v22_live_health import LiveHealth, feedback, root_for
 from scripts.v22_operational import audit_domain
 from scripts.v22_receipts import prediction, window_edges
@@ -107,6 +108,41 @@ class LiveHealthTests(unittest.TestCase):
         stream = self.enterContext(gzip.open(self.source))
         return contract(map(json.loads, stream), self.public, self.game, limit)
 
+    def test_every_archived_final_public_action(self):
+        # Only local and final forecasts survive in this archive. Do not credit intermediate stages.
+        originals = sorted(self.source.parent.glob("*.jsonl.gz"))
+        self.assertEqual(len(originals), 25)
+        totals = Counter()
+        for source in originals:
+            game = source.name.split(".")[0]
+            with self.subTest(game=game), TemporaryDirectory() as tmp, gzip.open(source) as stream:
+                public = Path(tmp)/"public"
+                for directory in ("events", "commands", "predictions", "decisions", "blobs", "learning"):
+                    (public/directory).mkdir(parents=True)
+                (public/"agent.toml").write_text('[environment]\ngame_id="'+game+'"\n')
+                write_json(public/"learning/session.json", dict(self_diagnosis_version=3, common_action_version=56))
+                observer = PublicWindowObserver(public, atomic_json)
+                for event, _, _, _ in contract(map(json.loads, stream), public, game, 50):
+                    observer.observe()
+                    if observer.health.sequence != event["sequence"]:
+                        observer.ingest_receipts(final=True)
+                    self.assertIsNone(observer.health.fault)
+                    self.assertEqual(observer.health.sequence, event["sequence"])
+                observer.observe(final=True)
+                self.assertIsNone(observer.last_error)
+                root = root_for(public)
+                latest = json.loads((root/"latest.json").read_bytes())
+                self.assertEqual((latest["steps"], len(list(root.glob("step-*.json")))), (50, 50))
+                totals.update(latest["totals"])
+        metrics = ("issued", "continuous", "final_multi", "local_multi_exact", "final_multi_exact",
+                   "local_to_final_multi_gain", "local_to_final_multi_loss", "final_multi_worsening_twice")
+        self.assertEqual([totals[key] for key in metrics], [1250, 1235, 717, 324, 564, 242, 2, 2])
+        self.assertEqual([totals["final_multi_error_"+kind] for kind in ("silent", "partial", "overwritten", "mixed")],
+                         [64, 64, 11, 14])
+        groups = ("first_action", "new_parameter", "known_command_new_input", "same_query")
+        self.assertEqual([(totals[name+"_multi_exact"], totals[name+"_multi"]) for name in groups],
+                         [(5, 75), (75, 107), (471, 522), (13, 13)])
+
     def test_published_before_window_and_independent_recheck(self):
         observer = PublicWindowObserver(self.public, atomic_json)
         root = root_for(self.public)
@@ -123,6 +159,9 @@ class LiveHealthTests(unittest.TestCase):
         self.assertIsNone(observer.last_error)
         self.assertIsNone(observer.health.fault)
         original = (root/"latest.json").read_bytes()
+        self.assertEqual(list(snapshots(self.public.parent)), [root/"latest.json"])
+        self.assertIn("最终多格", describe(json.loads(original)))
+        self.assertIn("Full-Frame Reconstruction", describe(json.loads(original), "23"))
         special = json.loads((root/"step-000014.json").read_bytes())
         self.assertEqual(special["counts"]["local_to_final_multi_loss"], 1)
         self.assertEqual(special["details"]["layers"]["final"]["omitted"], 4)

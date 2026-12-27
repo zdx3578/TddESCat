@@ -193,14 +193,105 @@ def score_programs(decision, applications, before, after, truth):
             continue
         slot = item["slot"]
         if slot in slots:
+            slots[slot]["definitions"].append(item["definition"])
             continue
         targets = decision["quotient_bindings"][slot-1]["targets"]
         wanted = checked_changes(targets, before, holds=True)
         hit = truth == wanted if item["reader"] == "endpoint" else all(
             after[row, column] == target for column, row, _, target in wanted)
-        slots[slot] = dict(slot=slot, reader=item["reader"], hit=hit)
+        slots[slot] = dict(slot=slot, reader=item["reader"], hit=hit, definitions=[item["definition"]],
+                           question=item["question"])
         counts.update(program_compared=1, program_hits=int(hit))
     return counts, list(slots.values())
+
+
+def revisit_programs(programs, previous, counts, signals, step):
+    # One vote per bound set of definitions and question, never per alias.
+    groups = {}
+    for slot in programs:
+        key = identity([slot["question"], sorted(set(slot["definitions"]))])
+        groups.setdefault(key, []).append(slot)
+    for key, group in groups.items():
+        hit = all(row["hit"] for row in group)
+        if key in previous:
+            old = previous[key]
+            for slot in group:
+                slot.update(previous_step=old["step"], previous_hit=old["hit"])
+            counts.update(use_again=1, use_again_hits=int(hit))
+            if not old["hit"]:
+                counts.update(use_retry=1, use_retry_hits=int(hit))
+        previous[key] = dict(step=step, hit=hit)
+    for name in ("use_again", "use_retry"):
+        if counts[name]:
+            signals[name] = counts[name] == counts[name+"_hits"]
+
+
+def menu_reading(record, menu, cmd, counts, by_action):
+    if not record:
+        counts["menu_missing"] = 1
+        for number in menu:
+            by_action[number]["unreported"] += 1
+        return
+    actions = record["actions"]
+    require(record["command"] == cmd and sorted(item["id"] for item in actions) == sorted(menu),
+            "opportunities not bound to menu")
+    counts["menu_reported"] = 1
+    for item in actions:
+        legal, proposed, ready = item["legal"], item["offered"], item["ready"]
+        selected = item["id"] == cmd[0]
+        require(0 <= ready <= proposed <= legal and item["selected"] == int(selected), "impossible menu")
+        by_action[item["id"]].update(legal=legal, offered=proposed, ready=ready,
+                                     no_offer=int(not proposed), ready_unused=int(ready > 0 and not selected))
+        counts.update(parameter_legal=legal, parameter_offered=proposed, parameter_ready=ready)
+
+
+def assess_plan(control, command, after, counts, signals):
+    """Separate the current prefix obligation from a goal due only at the final step."""
+    if not control or control["status"] != "offered":
+        return None
+    counts["plan_offered"] = 1
+    if not control["adopted"]:
+        return None
+    counts["plan_adopted"] = 1
+    now = control.get("current")
+    if not now:
+        counts["measurement_only"] = 1
+        return None
+    require(now["command"] == command == control["issued"] and now["step"] == control["step"]
+            and 1 <= now["step"] <= now["length"] and list(after.shape) == now["extent"],
+            "wrong plan audience")
+    expected = np.asarray(now["expected"]).reshape(after.shape, order="F")
+    failed = 0
+    complete = True
+    for members, value in zip(now["members"], now["values"], strict=True):
+        require(members and all(expected[y, x] == value for x, y in members), "inconsistent member")
+        actual = [int(after[y, x]) for x, y in members]
+        failed += sum(item != value for item in actual)
+        complete &= len(set(actual)) == 1
+    question = now["question"]
+    roles = question.get("components", [question])
+    observed = [[i for i, (x, y) in enumerate(now["sites"], 1) if after[y, x] == role["color"]]
+                for role in roles]
+    assigned = all(len(indices) == len(role["start"]) for indices, role in zip(observed, roles, strict=True))
+    positions = [i for group in observed for i in group]
+    refs = all(after[y, x] == ref.get("color", role["color"]) for role in roles
+               for ref in role["refs"] for x, y in ref["pixels"])
+    projected = assigned and positions == now["positions"]
+    goal = complete and refs and assigned and positions == question["targets"]
+    screen = int(np.count_nonzero(after != expected))
+    covered = now["side"] != "unknown"
+    counts.update(prefix_compared=1, prefix_intact=int(complete), prefix_members=int(not failed),
+                  prefix_valid=int(not failed and projected and refs), prefix_known=int(covered),
+                  prefix_exact=int(covered and not screen), prefix_reached=int(goal))
+    signals.update(prefix_intact=complete, prefix_valid=not failed and projected and refs)
+    if covered:
+        signals["prefix_exact"] = not screen
+    if now["step"] == now["length"]:
+        counts.update(planned_end=1, goal_reached=int(goal))
+        signals["goal_due"] = goal
+    return dict(id=control["id"], step=now["step"], length=now["length"], missed=failed,
+                complete=complete, references=refs, projected=projected, goal=goal, screen=screen,
+                covered=covered, outside=screen-failed)
 
 
 def order_result(generation, phases, counts, signals, details):
@@ -251,8 +342,17 @@ def read_step(event, decision, prior, data, previous, laws, step):
     paid = any(c["kind"] == "adjacent" or c["supplier"] == proof["primary"] and proof["changed_by_supplier"]
                for c in claims)
     counts.update(control_issued=int(paid), control_progress=int(paid and progress))
+    for proof_row in (report.get("joint") or {}).get("proofs", []):
+        counts.update(joint_questions=1, joint_supported=int(bool(proof_row["selected"])),
+                      joint_conflicts=int(bool(proof_row["core"])))
     signals = {}
     if status != "continuous":
+        # The first frame at promotion may still be the previous board. Never train across it.
+        if status == "level_boundary" and ticket and np.shape(data["frame"][0]) == before.shape:
+            details["promotion_prefix"] = assess_plan(ticket.get("control"), cmd, np.asarray(data["frame"][0]),
+                                                       Counter(), {})
+            if details["promotion_prefix"]:
+                counts["plan_promotions"] = 1
         counts["object_unknown"] = counts["object_issued"]
         return status, counts, signals, details
     outputs, pairs = layers(ticket, before)
@@ -266,6 +366,10 @@ def read_step(event, decision, prior, data, previous, laws, step):
     counts.update(metrics)
     details.update(scored)
     exact = truth == outputs["final"]
+    for baseline in ("local", "without_members"):
+        if truth and outputs.get(baseline) == truth:
+            counts["exact_"+baseline] = 1
+            counts["retained_"+baseline] = int(exact)
     counts.update(phase_edits=sum(map(len, phases)), restored=restored,
                   transient_only=int(bool(restored) and not truth), static=int(not any(phases)))
     if ticket["forecast"]["expects_empty"]:
@@ -274,11 +378,21 @@ def read_step(event, decision, prior, data, previous, laws, step):
     elif not outputs["final"]:
         counts["abstained"] = 1
     order_result(ticket["generation"], phases, counts, signals, details)
+    details["prefix"] = assess_plan(ticket.get("control"), cmd, frames[-1], counts, signals)
     supported_previous = previous if event["before_ref"] in report.get("events", ()) else 0
     measured, checks, details["claims"] = assess_claims(report, proof, cmd, supported_previous, before,
                                                        frames[-1], truth, exact, laws, step)
     counts.update(measured)
     signals.update(checks)
+    if measured["stable_compared"]:
+        signals["stable_group"] = measured["stable_compared"] == measured["stable_hits"]
+    if measured["retest_compared"]:
+        signals["retry_group"] = measured["retest_compared"] == measured["retest_hits"]
+    if measured["translated_compared"]:
+        signals["translated"] = measured["translated_compared"] == measured["translated_hits"]
+    if cmd[0] == 6:
+        for name in ("multi", "multi_exact", "control_hits", "control_compared"):
+            counts["click_"+name] = counts[("final_" if name.startswith("multi") else "")+name]
     programs, details["programs"] = score_programs(decision, applications, before, frames[-1], truth)
     counts.update(programs)
     if programs["program_compared"]:

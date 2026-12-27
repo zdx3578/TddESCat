@@ -3,11 +3,12 @@ from collections import Counter, deque
 import json
 import sys
 
-from scripts.v22_health import Monitor, identity, require
+from scripts.v22_health import Monitor, identity, rate, require
+from scripts.v22_health_catalog import capture_native, catalog, coverage, live_rates
 from scripts.v22_operational import action
-from scripts.v22_step_readings import read_step
+from scripts.v22_step_readings import menu_reading, read_step, revisit_programs
 
-VERSION = 1
+VERSION = 2
 
 
 def root_for(public):
@@ -28,7 +29,58 @@ def feedback(row):
     if watch.get("state") in ("growing_without_scored_use", "growing_with_lower_rate"):
         output.append(dict(metric="capacity", origin=watch["earlier"]["first"], observed=row["step"],
                            state="check_growth", trend=watch["state"], attempts_failed=None))
+    for name, finding in row["details"].get("growth_review", {}).items():
+        if finding["status"] in ("lower", "lower_twice", "lost_observations"):
+            output.append(dict(metric="growth_"+name, origin=finding["windows"][-1]["first"],
+                               observed=row["step"], state="check_growth", trend=finding["status"],
+                               attempts_failed=None))
     return output
+
+
+def growth_observations(detail, counts):
+    # Sizes are measured at dispatch. Only the right-hand values use the subsequent reply.
+    scope = detail["capacity"]
+    bank = scope["before_action"] or {}
+    quotient = bank.get("quotient") or {}
+    axes = scope["dimensions"]["axes"]
+    return dict(
+        evidence=(bank.get("evidence"), counts["final_multi_exact"], counts["final_multi"]),
+        dimensions=(None if axes is None else len(axes), counts["object_hits"], counts["object_compared"]),
+        hierarchy=(quotient.get("work", {}).get("maximum_quotient_depth"), counts["program_hits"],
+                   counts["program_compared"]),
+        composition=(scope["composition"]["offers"], counts["control_full"], counts["control_compared"]),
+        operators=(quotient["member_rules"]+quotient["endpoint_rules"] if quotient else None,
+                   counts["program_hits"], counts["program_compared"]),
+        methods=(scope["methods"]["phase_calls"], counts["ordered_exact"], counts["ordered_known"]))
+
+
+def review_growth(history, width):
+    """Compare mean active sizes and ratios of sums. An absent producer breaks the comparison."""
+    samples = list(history)
+    report = {}
+    for name, (active, _, _) in samples[-1][1].items():
+        windows = []
+        for end in range(len(samples), width-1, -width):
+            window = samples[end-width:end]
+            values = [snapshot[name] for _, snapshot in window]
+            if any(row[0] is None for row in values):
+                break
+            windows.append(dict(first=window[0][0], last=window[-1][0],
+                                mean_size=sum(value[0] for value in values)/width,
+                                **rate(sum(value[1] for value in values), sum(value[2] for value in values))))
+        status = "unobserved" if active is None else "insufficient"
+        if len(windows) >= 2:
+            def compare(new, old):
+                if new["mean_size"] <= old["mean_size"]:
+                    return "not_growing"
+                if not new["trials"] or not old["trials"]:
+                    return "lost_observations" if old["trials"] else "not_paired"
+                return "lower" if new["hits"]*old["trials"] < old["hits"]*new["trials"] else "no_decline"
+            status = compare(windows[0], windows[1])
+            if len(windows) == 3 and status == compare(windows[1], windows[2]) == "lower":
+                status = "lower_twice"
+        report[name] = dict(active=active, status=status, windows=windows)
+    return report
 
 
 def inventory(detail):
@@ -37,6 +89,7 @@ def inventory(detail):
         return None
     bank = snapshot["quotient"]
     result = {field: value for field, value in bank.items() if field != "work"}
+    result.update({key: snapshot[key] for key in ("evidence", "revision_scopes", "adjacent_banks")})
     result.update(bank["work"])
     require(all(type(value) is int and value >= 0 for value in result.values()), "invalid capacity value")
     return result
@@ -50,6 +103,32 @@ def shift(prior, current):
             if current.get(name, 0) != prior.get(name, 0)}
 
 
+def revisit_failures(pending, detail, counts, step):
+    """Close a concrete error only when the same question is scored again."""
+    findings, observations = [], {}
+    for claim in detail["claims"]:
+        if claim["kind"] == "operational":
+            key = identity(["object", claim["law"], claim["origin"]])
+            observations[key] = ("object", claim["hit"])
+    for item in detail["programs"]:
+        key = identity(["program", item["question"], sorted(set(item["definitions"]))])
+        observations[key] = ("program", item["hit"] and observations.get(key, (None, True))[1])
+    for key, (metric, hit) in observations.items():
+        prior = pending.get(key)
+        if hit and not prior:
+            continue
+        note = dict(metric=metric, key=key, origin=prior["origin"] if prior else step,
+                    observed=step, failures=(prior["failures"] if prior else 0) + int(not hit),
+                    state="retested_hit" if hit else "failed_again" if prior else "first_failure")
+        counts[metric+"_"+note["state"]] += 1
+        findings.append(note)
+        if hit:
+            del pending[key]
+        else:
+            pending[key] = note
+    return findings
+
+
 class LiveHealth:
     def __init__(self, public, write, game, width, *, verify=False):
         self.root = root_for(public)
@@ -57,14 +136,21 @@ class LiveHealth:
         self.verify = verify
         self.monitor = Monitor(game, width)
         self.laws = {}
+        self.programs = {}
+        self.unresolved = {}
+        self.menu = {number: Counter() for number in range(1, 8)}
+        self.requests = Counter()
+        self.sessions = {}
+        self.native = None
         self.seen_commands = {}
         self.previous = None
         self.previous_action = 0
         self.inventory = None
         self.recent = deque(maxlen=2*width)
+        self.growth = deque(maxlen=3*width)
         self.last_check = None
         self.clicks = set()
-        self.chain = identity([VERSION, game, width])
+        self.chain = identity([VERSION, game, width, catalog()["digest"]])
         self.sequence = 0
         self.fault = None
         self.started = False
@@ -95,11 +181,15 @@ class LiveHealth:
             self.fail(error)
 
     def clear(self):
+        self.monitor.totals["censored_bindings"] += len(self.unresolved)
+        self.unresolved.clear()
         self.laws.clear()
+        self.programs.clear()
         self.seen_commands.clear()
         self.previous_action = 0
         self.inventory = None
         self.recent.clear()
+        self.growth.clear()
 
     def consume(self, event, decision, prior, data):
         require(event["before_ref"] == self.previous and event["sequence"] == self.sequence+1
@@ -114,13 +204,32 @@ class LiveHealth:
             step = self.monitor.steps+1
             status, counts, signals, detail = read_step(event, decision, prior, data, self.previous_action,
                                                        self.laws, step)
+            menu_reading(detail["opportunities"], prior["available_actions"], cmd, counts, self.menu)
+            snapshot = detail["capacity"]["before_action"]
+            native = snapshot.get("native") if snapshot else None
+            if native is not None:
+                session = native["session"]
+                changed = self.native is None or session != self.native["session"]
+                require(not changed or session not in self.sessions, "resumed closed kernel")
+                latest, delta = capture_native(self.native, native)
+                if changed:
+                    self.inventory = None
+                    self.recent.clear()
+                    self.growth.clear()
+                self.sessions[session] = self.native = latest
+                self.requests.update(delta)
+                counts.update(native_observed=1, native_requests=sum(delta.values()))
+                detail.update(requests_since_snapshot=delta, includes_startup=changed)
             if cmd[0] == 6:
                 point = tuple(cmd[1:])
                 counts["distinct_click_coordinates"] = int(point not in self.clicks)
                 self.clicks.add(point)
             if status == "continuous":
+                revisit_programs(detail["programs"], self.programs, counts, signals, step)
+                detail["binding_reviews"] = revisit_failures(self.unresolved, detail, counts, step)
                 scope = identity([prior["levels_completed"], sorted(prior["available_actions"]),
                                   prior["frame"][-1], cmd])
+                detail["public_query"] = scope
                 now = detail["layers"]["final"]
                 earlier = self.seen_commands.get(scope)
                 if earlier:
@@ -131,6 +240,7 @@ class LiveHealth:
                     detail["same_input"] = dict(previous_step=earlier["step"], same_trace=same,
                                                 previous_result=previous_result, current_result=current)
                     if same:
+                        counts["repeat_miss_opportunity"] = int(previous_result != "exact")
                         counts.update(same_trace=1, repeat_fixed=int(previous_result != "exact" and current == "exact"),
                                       repeat_lost=int(previous_result == "exact" and current != "exact"))
                         if earlier["kind"] != "empty":
@@ -146,9 +256,15 @@ class LiveHealth:
                 self.recent.append((step, counts))
                 if current is not None:
                     detail["capacity_watch"] = self.watch_size(step, current, counts)
+                self.growth.append((step, growth_observations(detail, counts)))
+                detail["growth_review"] = review_growth(self.growth, self.monitor.width)
+                for name, finding in detail["growth_review"].items():
+                    counts["growth_"+name+"_"+finding["status"]] = 1
             row = self.monitor.record(event["event_id"], cmd, prior["available_actions"], status, counts, signals, detail)
             row["feedback"] = feedback(row)
             self.last_check = dict(step=step, boundary=status, action=cmd, feedback=row["feedback"],
+                                   growth_review=detail.get("growth_review", {}),
+                                   binding_reviews=detail.get("binding_reviews", []),
                                    capacity_watch=detail.get("capacity_watch"), capacity_delta=detail.get("capacity_delta"),
                                    capacity=detail["capacity"])
             row["response"] = event["response_blob"]
@@ -213,6 +329,14 @@ class LiveHealth:
                      status="observed_tail" if final else "observing", chain=self.chain,
                      latest_inventory=self.inventory, window=self.monitor.width, sequence=self.sequence,
                      latest_check=self.last_check)
+        value["rates"] = live_rates(self.monitor.totals)
+        value["requests"] = dict(self.requests)
+        value["open_bindings"] = list(self.unresolved.values())
+        value["capabilities"] = coverage(value["rates"], self.requests)
+        for number, census in self.menu.items():
+            action = value["by_action"][str(number)]
+            action["parameters"] = dict(census)
+            action["rates"] = live_rates(action["counts"])
         if self.verify:
             require(final and identity(json.loads((self.root/"latest.json").read_bytes())) == identity(value)
                     and len(list(self.root.glob("step-*.json"))) == self.monitor.steps, "stale monitor tail")

@@ -196,8 +196,14 @@ class Monitor:
         self.last = None
         self.segment_start = 1
         self.pending = set()
+        self.seen_actions = set()
+        self.seen_commands = set()
+        self.seen_inputs = set()
 
     def boundary(self):
+        self.seen_actions.clear()
+        self.seen_commands.clear()
+        self.seen_inputs.clear()
         self.totals["censored_signals"] += len(self.pending)
         self.pending.clear()
         self.histories.clear()
@@ -214,6 +220,23 @@ class Monitor:
         current.update(issued=1)
         if boundary != "continuous":
             current[boundary] += 1
+        else:
+            issued = tuple(command)
+            exact_input = details.get("public_query")
+            exposure = ("first_action" if action not in self.seen_actions else
+                        "new_parameter" if issued not in self.seen_commands else
+                        "unclassified" if exact_input is None else
+                        "same_query" if exact_input in self.seen_inputs else "known_command_new_input")
+            details["experience"] = exposure
+            self.seen_actions.add(action)
+            self.seen_commands.add(issued)
+            if exact_input is not None:
+                self.seen_inputs.add(exact_input)
+            if current["final_multi"]:
+                current[exposure+"_multi"] = 1
+                current[exposure+"_multi_exact"] = current["final_multi_exact"]
+                if not current["final_multi_exact"] and "layers" in details:
+                    current[exposure+"_multi_"+details["layers"]["final"]["result"]] = 1
         for offered in menu:
             self.by_action[offered]["available"] += 1
         signals = {}
