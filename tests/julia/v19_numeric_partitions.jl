@@ -119,12 +119,34 @@ end
     @test r.table[key(1,4)].numeric_cover.evidence===r.evidence
     @test length(Set(objectid(v.answers) for v in values(r.table)))==length(table)-1
     @test !isempty(restored_epoch.nodes)
+    # Independently materialise the legacy arrays, including both repeats.
+    old_pairs=Any[Any[Any["ref",epoch.objects[k[1]]],Any["ref",epoch.objects[k[2]]]] for k in work]
+    @test snapshot(raw,work)[2]==old_pairs
+    for snapshot_epoch in (epoch,restored_epoch)
+        queue=snapshot_epoch.nodes[epoch.objects[work]][2]
+        slots=snapshot_epoch.nodes[epoch.objects[table]][5]
+        @test isbitstype(eltype(queue)) && sizeof(queue)==2sizeof(Int)*length(work)
+        @test isbitstype(eltype(slots)) && sizeof(slots)==3sizeof(Int)*length(table)
+        @test T.JSON.json(queue)==T.JSON.json(old_pairs)
+        @test T.JSON.json(slots)==T.JSON.json(entry(raw)[5])
+        @test queue[end]==queue[end-1]
+        @test_throws BoundsError queue[1][1][3]
+    end
+    for bad in (0,-1,true,1.0,length(raw["nodes"])+1)
+        broken=deepcopy(raw)
+        snapshot(broken,work)[2][end][1][2]=bad
+        @test_throws ErrorException T.unpack_cognition(broken;epoch=T.CognitiveEpoch())
+    end
+    popfirst!(r.work)
+    reverse!(r.work)
+    @test T.unpack_cognition(raw).work==work
     r.shared["p"]=:counterexample
     @test r.other["p"]==:positive
     packed=T.pack_cognition(r;epoch=restored_epoch)
     current=T.parse_json(T.JSON.json((;schema_version=1,types=restored_epoch.types,
         nodes=restored_epoch.nodes,packed.root)))
     @test T.unpack_cognition(current).table==r.table
+    @test T.unpack_cognition(current).work==reverse(work[2:end])
     @test T.unpack_cognition(raw).table==table
     other["p"]=:unresolved
     second=save_columns()
