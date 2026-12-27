@@ -133,3 +133,30 @@ ACTestFoldMethods := function()
     Print("finite generated readers checked ",count,"\n");
 end;
 ACTestFoldMethods();
+
+ACTestSectionsOnPoints := function()
+    local width,ports,plan,labels,active,i,stored,projections;
+    stored:=StringFile(Filename(DirectoriesPackageLibrary("ActionCognition","gap"),"sections.proof"));
+    if ACReleaseSections(stored)<>ACPublishedSections or not IsEmpty(ACReleaseSections("0\n")) then
+        Error("wrong section release");
+    fi;
+    projections:=0;
+    for width in [1..4] do
+        for ports in [[1],[width,1],[1,1,width],[1..width]] do
+            plan:=ACGenerateSections(width,ports);
+            for labels in [[],[1..width],Reversed([1..width]),[1,1,width,1,width]] do
+                active:=List([1..Length(labels)],i->7*i+2);
+                if ACConstructLabelFibres(active,labels,width,ports)<>ACRunSections(plan,active,labels)
+                    or ACLabelFibres(active,labels,width,ports)<>ACRunSections(plan,active,labels) then
+                    Error("changed order or multiplicity of finite pullback");
+                fi;
+                projections:=projections+1;
+            od;
+        od;
+    od;
+    if ACJoinSupport(4,[4,6,2,1])<>[1,2,4,4,3,1] or ACJoinSupport(1,[2])<>[] then
+        Error("bad inverse occurrence after rebinding");
+    fi;
+    Print("point pullbacks checked ",projections," including withdrawals\n");
+end;
+ACTestSectionsOnPoints();
