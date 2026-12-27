@@ -82,8 +82,12 @@ def evaluate(weights,rows,labels,conf):
     return np.concatenate(losses)/np.log(2)
 
 
-def new_branch(weights,moments,rows,labels,programs,seed,method,conf,options):
-    gradient=observe(weights,rows,labels,conf)
+def new_branch(weights,moments,rows,labels,programs,seed,method,conf,options,signals=None):
+    if method=='online':
+        assert signals is not None and np.isfinite(signals).all()
+        gradient=signals.reshape(-1,conf['width']).astype(np.float64)
+    else:
+        gradient=observe(weights,rows,labels,conf)
     if method=="shuffled":
         gradient=np.random.default_rng(seed+17*len(programs)).permutation(gradient,axis=0)
     data=history(rows,options["history"])
@@ -153,17 +157,25 @@ def fit(data,size,seed,method,conf,options):
     evolution=[]
     growth=[]
     steps=0
+    signals=None
+    captured=0
     for epoch in range(conf['epochs']):
         if epoch in conf['after_epochs']:
             marking=perf_counter()
-            labels,details=new_branch(weights,moments,train,labels,programs,seed,method,conf,options)
+            labels,details=new_branch(weights,moments,train,labels,programs,seed,method,conf,options,signals)
             validation_labels=assign(valid,programs,method,options)
             growth.append(dict(seconds=perf_counter()-marking,**details))
+        tap=method=='online' and epoch+1 in conf['after_epochs']
+        signals=np.full((len(train),conf['context'],conf['width']),np.nan,np.float32) if tap else None
         order=shuffle.permutation(len(train))
         count=conf['blocks_per_batch']
         for start in range(0,len(train),count):
             use=order[start:start+count]
-            loss,directions=tr.network(weights,train[use],conf,'train',None if labels is None else labels[use])
+            observer=np.empty((len(use)*conf['context'],conf['width']),np.float32) if tap else None
+            loss,directions=tr.network(weights,train[use],conf,'train',None if labels is None else labels[use],observer)
+            if tap:
+                signals[use]=observer.reshape(len(use),conf['context'],conf['width'])
+                captured+=len(observer)
             steps+=1
             tr.update(weights,moments,directions,steps,starts,conf)
         quality=float(evaluate(weights,valid,validation_labels,conf).mean(dtype=np.float64))
@@ -191,7 +203,7 @@ def fit(data,size,seed,method,conf,options):
     disabled=float(evaluate(removed,test,slots,conf).mean(dtype=np.float64))
     bytes_used=sum(len(program)*9 for program in programs) if method=="literal" else sum(
                     part.nbytes for program in programs for part in program)
-    return dict(size=size,method=method,seed=seed,params=sum(array.size for array in model.values()),
+    return dict(size=size,method=method,seed=seed,captured=captured,params=sum(array.size for array in model.values()),
                 routing_bytes=bytes_used,best_epoch=epoch,validation_bits=quality,fit_seconds=elapsed,
                 cpu_fit_seconds=cpu_seconds,score_seconds=float(np.median(tests)),test_targets=len(losses),
                 bits=float(losses.mean(dtype=np.float64)),disabled=disabled,epochs=evolution,growth=growth,

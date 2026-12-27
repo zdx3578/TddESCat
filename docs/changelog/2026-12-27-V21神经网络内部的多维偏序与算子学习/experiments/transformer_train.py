@@ -47,7 +47,7 @@ def activate(inputs):
     return inputs*sigmoid,sigmoid
 
 
-def network(weights, blocks, config, stage="eval", addresses=None):
+def network(weights, blocks, config, stage="eval", addresses=None, capture=None):
     length, heads, width = config["context"],config["heads"],config["width"]
     words = blocks[:,:length]
     examples, channels = words.shape[0], width//heads
@@ -70,7 +70,9 @@ def network(weights, blocks, config, stage="eval", addresses=None):
     if addresses is not None:
         slots=addresses.reshape(count,-1)
         assert slots.min()>=0 and slots.max()<len(weights["effects"])
-        selected=weights["effects"][slots].sum(axis=1)
+        selected=weights["effects"][slots[:,0]]
+        for column in slots.T[1:]:
+            selected += weights["effects"][column]
         gate=np.tanh(hidden*weights["coupling"])
         output_state=output_state+selected*(1+gate)
     final, finv = norm(output_state,epsilon)
@@ -86,6 +88,9 @@ def network(weights, blocks, config, stage="eval", addresses=None):
     if stage=="train":
         prediction /= count
     signal = dnorm(prediction@weights["decode"].T,final,finv)
+    if capture is not None:
+        assert stage=="train" and capture.shape==signal.shape
+        np.multiply(signal,count,out=capture)
     if stage=="observe":
         return hidden,features,signal
     assert stage=="train"
@@ -95,8 +100,9 @@ def network(weights, blocks, config, stage="eval", addresses=None):
         gate_change=signal*selected*(1-gate*gate)
         hidden_grad += gate_change*weights["coupling"]
         operator_grad=np.zeros_like(weights["effects"])
+        shared_change=signal*(1+gate)
         for column in slots.T:
-            np.add.at(operator_grad,column,signal*(1+gate))
+            np.add.at(operator_grad,column,shared_change)
     incoming = signal + dnorm(hidden_grad,hidden,hinv)
     mixer = (incoming@weights["mix"].T).reshape(examples,length,heads,channels).transpose(0,2,1,3)
     change = mixer@value.swapaxes(-1,-2)

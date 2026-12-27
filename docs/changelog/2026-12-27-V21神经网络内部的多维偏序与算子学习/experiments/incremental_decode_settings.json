@@ -1,0 +1,10 @@
+{
+  "dataset": "shakespeare",
+  "seed": 71,
+  "arms": [["checked",49152],["dense82",65536]],
+  "positions": 2048,
+  "repetitions": 6,
+  "warmup": 128,
+  "probability_tolerance": 0.00001,
+  "replay_tolerance": 1e-8
+}

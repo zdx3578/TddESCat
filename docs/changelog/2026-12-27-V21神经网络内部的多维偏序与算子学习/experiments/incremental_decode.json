@@ -1,0 +1,65 @@
+{
+  "start": 800000,
+  "positions": 2048,
+  "repetitions": 6,
+  "context": 32,
+  "results": {
+    "checked": {
+      "method": "checked",
+      "targets": 49152,
+      "seed": 71,
+      "epoch": 5,
+      "params": 17472,
+      "test_targets": 99968,
+      "replay_bits": 3.5217921960866665,
+      "reference_bits": 3.5217921960866665,
+      "validation_bits": 3.5680688089833725,
+      "reference_validation": 3.5680688089833725,
+      "max_probability_delta": 5.662441253662109e-07,
+      "prefix_bits": 3.4930430053664168,
+      "equal_argmax": 2048,
+      "complete_route_matches": 2048,
+      "key_value_bytes": 8192,
+      "median_us": 83.507,
+      "p95_us": 144.5891499999999,
+      "round_medians_us": [
+        84.478,
+        83.5515,
+        83.346,
+        83.086,
+        83.34100000000001,
+        83.496
+      ],
+      "median_cpu_us_per_position": 97.36292065429689
+    },
+    "dense82": {
+      "method": "dense82",
+      "targets": 65536,
+      "seed": 71,
+      "epoch": 5,
+      "params": 18642,
+      "test_targets": 99968,
+      "replay_bits": 3.449832739349125,
+      "reference_bits": 3.449832739349125,
+      "validation_bits": 3.4795414174353945,
+      "reference_validation": 3.4795414174353945,
+      "max_probability_delta": 1.1324882507324219e-06,
+      "prefix_bits": 3.4573418242507614,
+      "equal_argmax": 2048,
+      "complete_route_matches": null,
+      "key_value_bytes": 8192,
+      "median_us": 72.776,
+      "p95_us": 132.6769999999999,
+      "round_medians_us": [
+        73.1675,
+        73.498,
+        72.7565,
+        72.3455,
+        72.54050000000001,
+        72.706
+      ],
+      "median_cpu_us_per_position": 83.1971884765625
+    }
+  },
+  "latency_ratio": 1.147452456853908
+}
