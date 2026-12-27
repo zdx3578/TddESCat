@@ -19,6 +19,19 @@ class LivePolicy(unittest.TestCase):
         self.assertEqual(reader_policy(pattern, points, outputs[:1]*2)["definitions"], 2)
         self.assertIsNone(reader_policy(pattern, points + points[:1], outputs + outputs[1:]))
 
+    def test_generated_reading_still_requires_the_joint_preimage(self):
+        sample = json.loads((Path(__file__).parents[1]/"fixtures/v22_reader_runtime.json").read_bytes())
+        report = sample["report"]
+        proof, = report["joint"]["proofs"]
+        self.assertEqual(proof, dict(anchor=1, selected=[1], unknown=[], core=[]))
+        self.assertEqual([report["counts"]["joint_"+k] for k in
+                          ("commands", "members", "columns", "uses", "computations")], [2, 2, 1, 1, 1])
+        for key, value in (("selected", [2]), ("unknown", [2]), ("anchor", 2)):
+            changed = deepcopy(sample)
+            changed["report"]["joint"]["proofs"][0][key] = value
+            with self.assertRaisesRegex(ValueError, "joint"):
+                audit_domain(**changed, before="u", menu=[1, 2, 5, 6, 7])
+
     def test_no_lost_or_replaced_reader(self):
         sample = json.loads((Path(__file__).parents[1]/"fixtures/v22_reader_runtime.json").read_bytes())
         proof = audit_domain(**sample, before="u", menu=[1, 2, 5, 6, 7])

@@ -25,6 +25,12 @@ N.with_backend(N.contract()) do
             role_points=prefix.points)
         assigned=T.admit_response_roles(prefix,m,k,shifted,decision,1)
         report=T.freeze_response_domain(assigned,decision.ranked)
+        # The two changed members agree on one positive command and
+        # reject the same hold. Keep both members when sharing the column.
+        @test report.joint.order==[1] && isempty(report.joint.rejected)
+        @test only(report.joint.proofs)==(;anchor=1,selected=[1],unknown=Int[],core=Int[])
+        @test [report.counts[s] for s in ("joint_members","joint_commands","joint_columns",
+            "joint_computations","joint_uses")]==[2,2,1,1,1]
         p=only(report.programs)
         @test p.axes==["generated"] && ["offsets"] in p.alternatives
         @test p.obstruction==(1,2) && p.reader.definitions==29
