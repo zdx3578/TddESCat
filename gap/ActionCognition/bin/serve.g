@@ -41,6 +41,54 @@ ACReadRole := function(stream,n,m)
     return [sites,questions,rows];
 end;
 
+# All factor rows and checkpoint occurrences are request-local. The
+# caller sends unselected inputs, including nulls and skipped guards.
+ACReadJointBindings:=function(stream,n)
+    local params,leg,distinct,readrow,pieces,f,i,info,query,frontier,partial,required;
+    params:=ACRead(stream,8);
+    if Minimum(params)<0 or Minimum(params{[2..4]})<1 or params[2]>n then
+        Error("invalid joint binding position");
+    fi;
+    distinct:=[];
+    if params[5]>0 then
+        leg:=ACRead(stream,2*params[5]);
+        if Minimum(leg)<1 then Error("invalid distinct ports"); fi;
+        distinct:=List([1..params[5]],i->[leg[2*i-1],leg[2*i]]);
+    fi;
+    readrow:=function()
+        local m,row,raw,cols;
+        m:=ACRead(stream,1)[1];
+        if m<0 then Error("invalid binding width"); fi;
+        if m=0 then return []; fi;
+        raw:=ACRead(stream,3*m);
+        row:=List([1..m],i->raw{[3*i-2..3*i]});
+        cols:=List(row,e->e[1]);
+        if not IsSet(cols) or ForAny(row,e->e[1]<1 or e[2]<0 or e[3]<1) then
+            Error("invalid binding column");
+        fi;
+        return row;
+    end;
+    required:=[];
+    if params[8]>0 then
+        required:=ACRead(stream,params[8]);
+        if Minimum(required)<1 then Error("invalid required role"); fi;
+    fi;
+    pieces:=[];
+    for i in [1..n] do
+        info:=ACRead(stream,5);
+        if not info[1] in [-1,0,1] or not info[2] in [1,2] or not info[3] in [0,1]
+           or info[4]<0 or not info[5] in [0,1] then Error("invalid binding factor"); fi;
+        query:=[];
+        if info[5]=1 then query:=readrow(); fi;
+        f:=rec(guard:=info[1],kind:=info[2],closed:=info[3],query:=query,
+               rows:=List([1..info[4]],j->readrow()));
+        Add(pieces,f);
+    od;
+    frontier:=List([1..params[6]],j->readrow());
+    partial:=List([1..params[7]],j->readrow());
+    return ACJointBindings(pieces,distinct,params,frontier,partial,required);
+end;
+
 ACRequest := function(stream,op,n,state,initial)
     local a,m,legs,answers,rows,revision,parameters,width,i;
     if op="matches" then
@@ -413,6 +461,7 @@ ACRequest := function(stream,op,n,state,initial)
             rows{[parameters[5]+1..Length(rows)]},parameters[3],parameters[4]);
     elif op="join_support" then
         width:=ACRead(stream,initial)[1];
+        if width=-1 then return ACReadJointBindings(stream,n); fi;
         if width<1 then Error("empty join support"); fi;
         return ACJoinSupport(n,ACRead(stream,width));
     elif op="integer_expressions" then

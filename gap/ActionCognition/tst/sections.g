@@ -95,3 +95,25 @@ ACTestFinalEnvelope:=function()
     Print("final endpoint decisions checked ",total," mixed and 10 boundary cases\n");
 end;
 ACTestFinalEnvelope();
+
+ACTestJointBinding:=function()
+    local f,r,make,answer,expected;
+    make:=rows->rec(guard:=1,kind:=1,closed:=1,rows:=rows,query:=[]);
+    f:=make([[[1,2,1]],[[1,1,2]],[[1,1,3]]]);
+    r:=make([[[1,1,4],[2,3,5]],[[1,2,6],[2,2,7]],[[1,4,8]]]);
+    answer:=ACJointBindings([f,r],[[1,2]],[99,1,1,1],[[]],[],[1,2]);
+    expected:=[0,2,1,9,5,0,0,3,1,2,4,5,0,0];
+    if answer<>expected then Error("invalid binding image ",answer); fi;
+    answer:=ACJointBindings([f,r],[],[5,1,1,1],[[]],[],[1,2]);
+    if answer<>[2,2,0,5,4,1,3,4,1,2,6,7,2,1,1,1,2,1,2,6,7] then
+        Error("invalid logical frontier ",answer);
+    fi;
+    if ACJointBindings([f,make([[[1,0,4]]])],[],[99,1,1,1],[[]],[],[])[3]<>0 then
+        Error("null identity certified a refutation");
+    fi;
+    if ACJointBindings([f],[],[99,1,1,1],[[]],[],[1,2])<>[4,1,0,3,3,0,0,2,0,0,0] then
+        Error("missing required role acquired permission");
+    fi;
+    Print("joint binding fibres checked 4 including sparse budget and null\n");
+end;
+ACTestJointBinding();

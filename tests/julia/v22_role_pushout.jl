@@ -53,4 +53,81 @@ end
         @test N.exchange(w,buf,"role_pushout")==[-1,1]
     end
 end
+
+@testset "同一角色联合赋值的来源、开放域及恢复位置" begin
+    rng=MersenneTwister(1236)
+    function row()
+        Dict{String,Any}(x=>rand(rng,Any[1,true,0,false,"x",nothing,[1,2],Dict("role_state"=>"absent")])
+                         for x in ("u","v","w") if rand(rng,Bool))
+    end
+    samples=[[(;ref="f$i",rows=[row() for _ in 1:rand(rng,0:5)],complete=rand(rng,Bool),
+            guard=rand(rng,(T.proven,T.proven,T.disproven,T.unknown_truth)),
+            kind=rand(rng,(:total,:sufficient)),query="q") for i in 1:rand(rng,1:5)]
+        for _ in 1:80]
+    push!(samples,[(;ref="f$i",rows=[Dict{String,Any}("u"=>x) for x in Any[true,1,false,0,"x",1]],
+          complete=true,guard=T.proven,kind=:sufficient,query="q") for i in 1:3])
+    N.with_backend(N.contract()) do
+        for fs in samples, distinct in (Tuple{String,String}[],[("u","w")])
+            cursor=nothing
+            for limit in (0,1,2,3,5,typemax(Int))
+                reference=Base.ScopedValues.with(N.CHANNEL=>nothing) do
+                    T.joint_bindings(fs;distinct,max_work=limit,cursor)
+                end
+                native=T.joint_bindings(fs;distinct,max_work=limit,cursor)
+                @test native==reference
+                @test T.order_binding_equal(native.rows,reference.rows)
+                cursor=native.cursor
+                isnothing(cursor) && break
+            end
+            @test isnothing(cursor)
+        end
+        # A selected row must carry every visible role on that same
+        # occurrence. Partial rows may still be needed by a later factor.
+        c=contract(1,"a","b",1,2)
+        more=contract(2,"a","d",1,3)
+        for input in ([Dict{String,Any}("a"=>1)], [Dict{String,Any}("b"=>2)],
+                [Dict{String,Any}("a"=>1,"b"=>2),Dict{String,Any}("a"=>1)],
+                [Dict{String,Any}("a"=>1,"b"=>2),Dict{String,Any}("a"=>1,"b"=>3)],
+                [Dict{String,Any}("a"=>1,"b"=>nothing)],Dict{String,Any}[])
+            for closed in (false,true), limit in (0,1,2,typemax(Int))
+                m=merge(c,(rows=input,complete=closed))
+                for contracts in ([m],[m,more])
+                    reference=Base.ScopedValues.with(N.CHANNEL=>nothing) do
+                        T.join_effect_roles(contracts;max_work=limit)
+                    end
+                    got=T.join_effect_roles(contracts;max_work=limit)
+                    @test got==reference
+                    if !isnothing(got.binding.cursor)
+                        resumed=T.join_effect_roles(contracts;cursor=got.binding.cursor)
+                        reference=Base.ScopedValues.with(N.CHANNEL=>nothing) do
+                            T.join_effect_roles(contracts;cursor=got.binding.cursor)
+                        end
+                        @test resumed==reference
+                    end
+                end
+            end
+        end
+        bad=[(;ref="missing",rows=[],complete=false,guard=T.disproven,kind=:total)]
+        @test_throws ArgumentError T.joint_bindings(bad)
+        # Duplicate rows in an interrupted frontier must stay there until
+        # exhaustion. Swapping equal typed values keeps the original ports.
+        fs=last(samples)
+        partial=T.joint_bindings(fs;max_work=4)
+        stale=deepcopy(fs)
+        stale[1].rows[1]["u"]=1
+        @test T.joint_bindings(stale;cursor=partial.cursor).remainder.reason==:invalidated
+        mktempdir() do directory
+            trace=T.ExecutionTrace(T.RunStore(directory))
+            wide=[(;ref=key,rows=[Dict{String,Any}("u"=>i,key=>i+1) for i in 1:64],complete=true)
+                for key in ("a","b")]
+            native=Base.ScopedValues.with(T.ACTIVE_EXECUTION=>trace) do
+                T.joint_bindings(wide)
+            end
+            @test native.complete && length(native.rows)==64
+            @test all(native.rows[i]["a"]==native.rows[i]["b"]==i+1 for i in 1:64)
+            @test trace.counters["joint_binding_logical_pairs"]==64+64^2
+            @test trace.counters["joint_binding_expanded_pairs"]==128
+        end
+    end
+end
 end

@@ -143,25 +143,32 @@ function join_effect_roles(contracts::AbstractVector;distinct=Tuple{String,Strin
     # types, interfaces and time roles, even when all row values coincide.
     topology()=semantic_hash([(c.ref,c.event,c.before,c.after,c.ports,c.incidence) for c in contracts])
     valid=isnothing(cursor) || cursor["topology"]==topology()
-    solved=valid ? joint_bindings(factors;distinct=declarations,max_work,
-        cursor=isnothing(cursor) ? nothing : cursor["join"]) :
-        (rows=Dict{String,Any}[],complete=false,work=0,reads=String[],conflict=nothing,
-            cursor=nothing,remainder=(factor=1,reason=:invalidated))
     required=Set{String}(v for c in contracts for v in (c.before,c.after))
     for (a,b) in declarations
         push!(required,a,b)
     end
-    rows=filter(row->all(k->haskey(row,k),required),solved.rows)
-    missing=length(rows)!=length(solved.rows)
-    complete=solved.complete && !missing
+    worker=NativeActionCategory.CHANNEL[]
+    selection=isnothing(worker) ? nothing : (;required=sort!(collect(required)),resolution=Ref(:open_empty))
+    solved=valid ? joint_bindings(factors;distinct=declarations,max_work,selection,
+        cursor=isnothing(cursor) ? nothing : cursor["join"]) :
+        (rows=Dict{String,Any}[],complete=false,work=0,reads=String[],conflict=nothing,
+            cursor=nothing,remainder=(factor=1,reason=:invalidated))
     rest=isnothing(solved.cursor) ? nothing : Dict("topology"=>topology(),"join"=>solved.cursor)
-    binding=merge(solved,(;rows,complete,cursor=rest,
-        remainder=missing && isnothing(rest) ? (factor=length(contracts),reason=:missing_role) : solved.remainder))
-    resolution=length(rows)>1 ? :multiple : isempty(rows) ? (complete ? :closed_empty : :open_empty) :
-        (complete ? :closed_single : :open_single)
+    if isnothing(selection)
+        rows=filter(row->all(k->haskey(row,k),required),solved.rows)
+        missing=length(rows)!=length(solved.rows)
+        complete=solved.complete && !missing
+        binding=merge(solved,(;rows,complete,cursor=rest,
+            remainder=missing && isnothing(rest) ? (factor=length(contracts),reason=:missing_role) : solved.remainder))
+        resolution=length(rows)>1 ? :multiple : isempty(rows) ? (complete ? :closed_empty : :open_empty) :
+            (complete ? :closed_single : :open_single)
+    else
+        rows=solved.rows
+        resolution=selection.resolution[]
+        binding=merge(solved,(;cursor=rest,))
+    end
     status=resolution==:closed_single ? :bound : resolution==:closed_empty ? :conflict :
         resolution==:multiple ? :ambiguous : :unknown
-    worker=NativeActionCategory.CHANNEL[]
     vertices=if isempty(rows)
         # Keep the original names for explanations and cursor recovery.
         # No pushout is constructed for a conflict or a missing joint row.
