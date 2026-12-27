@@ -622,6 +622,34 @@ ACGainSelect := function(group,columns,aliases,answer,options...)
     return Concatenation(head,winners);
 end;
 
+# A column read can affect the score only where the two possible values
+# of its equality bit have different coefficients. Project the support
+# of this difference onto the two common equality bits. This is a proof
+# on the complete finite basis, including situations absent at runtime.
+ACGainColumnDemand := function(values)
+    local support,k,projection,hit,projectionMap,cover,truth;
+    if Length(values)<>8 or not ForAll(values,IsInt) then return fail; fi;
+    support:=[]; projection:=[];
+    for k in [0..7] do
+        if values[k+1]<>values[k+1-2*(QuoInt(k,2) mod 2)] then
+            Add(support,k+1);
+            Add(projection,1+k mod 2+2*QuoInt(k,4));
+        fi;
+    od;
+    if IsEmpty(support) then return fail; fi;
+    projectionMap:=MapOfFinSets(FinSet1(Length(support)),projection,FinSet1(4));
+    cover:=ImageEmbedding(projectionMap);
+    if PreCompose(CoastrictionToImage(projectionMap),cover)<>projectionMap then
+        Error("changed column demand");
+    fi;
+    hit:=Set(AsList(cover));
+    truth:=List([1..4],j->j in hit);
+    # The compact producer stores one pending answer per group. If
+    # cross-group or equal-answer pairs can contribute it is inapplicable.
+    if truth[1] or truth[3] or truth[4] then return fail; fi;
+    return Immutable(rec(support:=support,projection:=projection,active:=hit));
+end;
+
 # Differentiate the released pair-count graph with respect to one
 # inserted/removed row. Equal terms on the common projections are paid
 # once. Each executable definition still gets its own position on return.
@@ -631,16 +659,17 @@ ACGainDifferencePlan := function(code,pairs)
        or pairs.same or not ForAll(pairs.masks,m->m mod 2=1) then return fail; fi;
     weights:=ACGainResidual(pairs);
     if weights[1]<>-weights[2] or weights[3]<>-weights[4] then return fail; fi;
-    return Immutable(rec(parent:=code,common:=weights{[1,2]},column:=weights{[3,4]}));
+    return Immutable(rec(parent:=code,common:=weights{[1,2]},column:=weights{[3,4]},
+        demand:=ACGainColumnDemand(pairs.proof.values)));
 end;
 
 # The two multiplicities used at a node are its whole fibre and its
 # subfibre having the current answer. An insertion sees its predecessors.
 # A deletion sees only the remaining partners, excluding the removed row.
-ACGainChange := function(counts,keys,group,answer,lo,hi,sign,weights)
+ACGainChange := function(counts,keys,group,answer,positions,sign,weights)
     local change,i,g,a,bucket,cells,k,node,t,u;
     change:=0;
-    for i in [lo..hi] do
+    for i in positions do
         g:=group[i]; a:=answer[i];
         if keys=fail then
             bucket:=counts; k:=g;
@@ -669,14 +698,56 @@ end;
 
 BindGlobal("ACGainDifferences",ACGainDifferencePlan(ACPublishedGain,ACPublishedPairs));
 
+# A pending bucket holds original positions, not a guessed value for a
+# column. Once its projected answer splits, replay its retained prefix
+# exactly once. A materialised bucket can remain live on retraction.
+ACGainActiveRows := function(pending,old,size,keep,group,goal,expand)
+    local drop,due,promoted,all,i,g,prior,n;
+    n:=Length(group); due:=[]; drop:=[]; promoted:=0;
+    if size>keep then
+        for i in Reversed([keep+1..size]) do
+            g:=old.group[i]; prior:=pending[g];
+            if prior=fail then
+                Add(drop,i);
+            else
+                if Remove(prior)<>i then Error("changed deferred gain origin"); fi;
+                if IsEmpty(prior) then Unbind(pending[g]); fi;
+            fi;
+        od;
+    fi;
+    for i in [keep+1..n] do
+        g:=group[i];
+        if not IsBound(pending[g]) then
+            pending[g]:=[i];
+        else
+            prior:=pending[g];
+            if prior=fail then
+                Add(due,i);
+            elif goal[prior[1]]=goal[i] then
+                Add(prior,i);
+            else
+                if prior[1]<=keep then promoted:=promoted+Number(prior,k->k<=keep); fi;
+                Append(due,prior); Add(due,i);
+                pending[g]:=fail;
+            fi;
+        fi;
+    od;
+    if keep=0 then all:=due;
+    elif expand then all:=Filtered([1..n],k->pending[group[k]]=fail);
+    else all:=[]; fi;
+    return rec(due:=due,drop:=drop,promoted:=promoted,full:=all);
+end;
+
 # The caller supplies canonical labels only for the edited suffix, plus
 # full values for genuinely new columns. One old column may be carried
 # once. A split alias must enter as a new column with a full prefix.
 ACGainWindow := function(windows,n,header,links,tail,answers,values,aliases)
     local plan,slot,revision,keep,width,old,size,used,reuse,group,goal,
           base,bins,columns,j,first,last,offset,cell,gains,best,
-          winners,added,removed;
+          winners,added,removed,requested,pending,due,drop,all,active,rows,skipped,restored,omitted,head;
     plan:=ACGainDifferences;
+    requested:=Length(header)>=5 and header[5]>=4;
+    old:=fail;
     slot:=header[1]; revision:=header[2]; keep:=header[3]; width:=header[4];
     if plan=fail or slot<1 or slot>512 or revision<1 or keep<0 or keep>n or
        width<1 or Length(links)<>width or Length(tail)<>n-keep or
@@ -687,7 +758,7 @@ ACGainWindow := function(windows,n,header,links,tail,answers,values,aliases)
     if keep>0 then
         if not IsBound(windows[slot]) then Error("missing gain predecessor"); fi;
         old:=windows[slot]; size:=Length(old.group);
-        if old.revision+1<>revision or size<keep or Length(Set(used))<>reuse or
+        if old.requested<>requested or old.revision+1<>revision or size<keep or Length(Set(used))<>reuse or
            not ForAll(used,k->k>0 and k<=Length(old.columns)) then
             Error("crossed gain predecessor");
         fi;
@@ -701,34 +772,56 @@ ACGainWindow := function(windows,n,header,links,tail,answers,values,aliases)
     else
         bins:=old.bins; base:=old.base;
         if size>keep then
-            base:=base+ACGainChange(bins,fail,old.group,old.goal,keep+1,size,-1,plan.common);
+            base:=base+ACGainChange(bins,fail,old.group,old.goal,[keep+1..size],-1,plan.common);
             group:=old.group{[1..keep]}; goal:=old.goal{[1..keep]};
         else group:=old.group; goal:=old.goal; fi;
         Append(group,tail); Append(goal,answers);
     fi;
-    base:=base+ACGainChange(bins,fail,group,goal,keep+1,n,1,plan.common);
+    due:=[keep+1..n]; drop:=[keep+1..size]; all:=[1..n];
+    base:=base+ACGainChange(bins,fail,group,goal,due,1,plan.common);
+    skipped:=0; restored:=0; omitted:=0; pending:=fail;
+    if requested and plan.demand<>fail then
+        if keep>0 then pending:=old.pending;
+        elif ForAny(bins,b->Number(b[2])=1) then pending:=[]; fi;
+        if pending<>fail then
+            active:=ACGainActiveRows(pending,old,size,keep,group,goal,width>reuse);
+            due:=active.due; all:=active.full; drop:=active.drop;
+            restored:=active.promoted*reuse;
+            skipped:=(n-keep-Length(due))*reuse+restored+(n-Length(all))*(width-reuse);
+            omitted:=(size-keep-Length(drop))*reuse;
+        fi;
+    fi;
     columns:=[]; gains:=[]; offset:=0;
     for j in links do
         if j=0 then
-            cell:=rec(keys:=[],bins:=[],weight:=0); first:=1;
+            cell:=rec(keys:=[],bins:=[],weight:=0); first:=1; rows:=all;
         else
-            cell:=old.columns[j]; first:=keep+1;
+            cell:=old.columns[j]; first:=keep+1; rows:=due;
             if size>keep then
                 cell.weight:=cell.weight+ACGainChange(cell.bins,cell.keys,
-                    old.group,old.goal,first,size,-1,plan.column);
+                    old.group,old.goal,drop,-1,plan.column);
                 cell.keys:=cell.keys{[1..keep]};
             fi;
         fi;
         last:=offset+n-first+1;
         Append(cell.keys,values{[offset+1..last]}); offset:=last;
-        cell.weight:=cell.weight+ACGainChange(cell.bins,cell.keys,group,goal,first,n,1,plan.column);
+        if not IsEmpty(rows) then
+            cell.weight:=cell.weight+ACGainChange(cell.bins,cell.keys,group,goal,rows,1,plan.column);
+        fi;
         Add(columns,cell); Add(gains,base+cell.weight);
     od;
-    windows[slot]:=rec(group:=group,goal:=goal,bins:=bins,base:=base,columns:=columns,aliases:=aliases,revision:=revision);
+    windows[slot]:=rec(group:=group,goal:=goal,bins:=bins,base:=base,columns:=columns,aliases:=aliases,
+                       revision:=revision,requested:=requested,pending:=pending);
     best:=Maximum(gains);
-    winners:=Positions(gains{aliases},best);
+    # The checked aliases cover every column. Only a whole fibre can
+    # be maximal. Transfer its column once, then restore all definitions
+    # through this request's alias map, never a preceding decision.
+    if requested then winners:=Positions(gains,best);
+    else winners:=Positions(gains{aliases},best); fi;
     added:=n*(1+width)-keep*(1+reuse); removed:=(size-keep)*(1+reuse);
-    return Concatenation([revision,keep,width,reuse,added,removed,best],winners);
+    head:=[revision,keep,width,reuse,added,removed];
+    if requested then Append(head,[skipped,restored,omitted]); fi;
+    return Concatenation(head,[best],winners);
 end;
 
 # Infer the smallest sufficient reader of a finite sequence. The inputs

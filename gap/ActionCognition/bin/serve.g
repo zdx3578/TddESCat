@@ -523,7 +523,7 @@ ACRequest := function(stream,op,n,state,initial)
                 # source revision of a pure gain table.
                 parameters:=ACRead(stream,5);
                 width:=parameters[4];
-                if width<1 or parameters[3]<0 or parameters[3]>n or not parameters[5] in [0..3] then
+                if width<1 or parameters[3]<0 or parameters[3]>n or not parameters[5] in [0..7] then
                     Error("bad gain prefix");
                 fi;
                 # A missing identity link or alias table denotes exact
@@ -531,7 +531,7 @@ ACRequest := function(stream,op,n,state,initial)
                 if parameters[5] mod 2=1 then legs:=[1..width]; else legs:=ACRead(stream,width); fi;
                 i:=n-parameters[3];
                 revision:=n*width-parameters[3]*Number(legs,x->x<>0);
-                if parameters[5]<2 then
+                if parameters[5] mod 4<2 then
                     rows:=ACRead(stream,i*2+revision-m);
                     answers:=rows{[i*2+revision+1..Length(rows)]};
                 else

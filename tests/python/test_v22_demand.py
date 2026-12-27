@@ -3,7 +3,7 @@ import json
 import unittest
 
 from scripts.v22_publish_demand import derive, proof, verify
-from tests.bench.v22_demand_audit import PACKAGE, ROOT, STAGES, batches
+from tests.bench.v22_demand_audit import PACKAGE, ROOT, STAGES, batches, check_column_replies
 
 
 class DemandDerivation(unittest.TestCase):
@@ -12,6 +12,34 @@ class DemandDerivation(unittest.TestCase):
         cls.folder = ROOT/"tests/fixtures/v22_demand"
         cls.groups = batches(cls.folder.parent/"v22_pairs/production.tsv.gz", cls.folder/"transfer.json.gz")
         cls.trial = json.loads((cls.folder/"trial.json").read_bytes())
+
+    def test_covered_aliases_replay_stale_prefix_and_charge(self):
+        # The two copies of the first reading must remain distinct winners.
+        body = [[3], [1, 1, 2], [1, 2, 1], [2], [1, 2, 1, 1, 1, 2], [1, 2, 1]]
+        panel = [[("source", 1, 3, body, None)]]
+        replies = [
+            [1, 0, 2, 0, 9, 0, 2, 0, 0, 1, 1],
+            [2, 3, 2, 2, 0, 0, 0, 0, 0, 1, 1],
+            [3, 3, 2, 2, 3, 0, 0, 2, 0, 1, 1],
+            [4, 3, 2, 2, 0, 3, 0, 0, 0, 1, 1],
+        ]
+
+        def audit(values, mode="installed"):
+            queue = iter(values)
+            return check_column_replies(lambda *_: next(queue), mode, panel)["totals"]
+
+        self.assertEqual(audit(replies), dict(queries=4, positions=4, names=8, deferred=2, restored=2))
+        self.assertEqual(audit([[0]], "ancestor"), dict(unavailable=1))
+        with self.assertRaises(ValueError):
+            audit(replies, "ancestor")
+        for i, j in ((0, 6), (1, 1), (2, 7), (3, 5), (3, 8), (3, 9), (3, 10)):
+            other = deepcopy(replies)
+            other[i][j] += 1
+            with self.assertRaises(ValueError):
+                audit(other)
+        for invalid in ([1, 1], [1, 2], [], [0]):
+            with self.assertRaises(ValueError):
+                audit([replies[0][:-1]+invalid])
 
     def test_rebuild_parent_and_child(self):
         package = ROOT/PACKAGE/"gap"

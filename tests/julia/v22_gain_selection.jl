@@ -101,6 +101,25 @@ with_test_kernel(only(ARGS)) do worker
         @test k.counts[:gain_revision_prefixes]>100
         @test k.counts[:gain_revision_full]>k.counts[:gain_revision_added]
         @test k.counts[:gain_revision_removed]>0
+        k2=Effects.QuotientLearning(worker)
+        probe=(UInt(914),:demand,:absolute,1)
+        run(rows)=Effects.separating_reads(k2,[s.g for s in rows],[[s.v[i] for s in rows] for i in 1:3],
+            [s.a for s in rows];scope=probe,samples=rows)
+        stable=[row(1,1,1,(1,1,1)),row(2,1,2,(2,1,2)),row(3,2,1,(1,2,1)),row(4,2,1,(2,2,2))]
+        @test run(stable)==[1,3]
+        @test k2.counts[:gain_revision_deferred]==4
+        @test k2.counts[:gain_revision_positions]==1 && k2.counts[:gain_ties]==2
+        push!(stable,row(5,2,1,(3,1,3)))
+        @test run(stable)==[1,3]
+        @test k2.counts[:gain_revision_deferred]==6
+        @test run([stable;row(6,2,2,(3,1,3))])==[1,3]
+        @test k2.counts[:gain_revision_restored]==6
+        @test run([stable[1:3];row(7,3,1,(1,1,1))])==[1,3]
+        @test run([stable[1:3];row(8,2,2,(2,1,2))])==[1,3]
+        @test k2.counts[:gain_revision_unmaterialized]==2
+        @test k2.counts[:gain_row_visits]==2*(k2.counts[:gain_revision_added]+
+            k2.counts[:gain_revision_removed]-k2.counts[:gain_revision_deferred]+
+            k2.counts[:gain_revision_restored]-k2.counts[:gain_revision_unmaterialized])
         # A tall sparse domain bypasses resident counters, not the query.
         prior=k.counts[:gain_revision_requests]
         rank([row(i,1,i,(i,i%2,i%3)) for i in 1:160])
