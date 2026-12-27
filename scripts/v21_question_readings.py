@@ -568,6 +568,100 @@ def program_port_measurements(missing, declarations, check, prediction, event, p
     return votes
 
 
+def partial_motion_votes(wanted, declarations, check, prediction, event, prior, response, scope, reads):
+    """A visible counterexample and an unmeasured sibling can coexist.
+
+    Rebuild both component assignments before accepting an abstention. The
+    contrary displacement refutes the tuple, but a dependent question about
+    either member remains unknown. A qualification cannot be its own sibling.
+    """
+    from scripts.v21_revisit_proofs import _visible_trace
+    from tests.bench.v14_numeric_process import components, shape
+
+    candidates = [r for r in check["effect_query_checks"] if r["query_ref"] in wanted]
+    owners = {count_owner(declarations[r["query_ref"]]) for r in candidates
+              if r.get("observation_reason") == "local_receipt_incomplete" and r["joint_status"] == "refuted"}
+    if not owners:
+        return {}
+    evidence = check["evidence"]
+    if (evidence["action"] != event["action"] or evidence["before_ref"] != event["before_ref"]
+            or evidence["event_ref"] != event["event_id"] or not _visible_trace(evidence, prior, response)):
+        raise ValueError("Inconsistent partial motion history")
+    tables = []
+    for frame in (prior["frame"][-1], response["frame"][-1]):
+        table = {}
+        for color, cells in components(frame):
+            table.setdefault(shape(color, cells), set()).add(cells)
+        tables.append(table)
+    motions = {}
+    for effect in evidence["effects"]:
+        if effect["family"] == "translation":
+            motions.setdefault(tuple(map(tuple, effect["before"])), []).append(effect)
+
+    # Geometry is shared by all qualifications. Declarations, verdicts and
+    # their exact ports are still checked one by one.
+    images, ports, support, verified, seen = {}, {}, {}, {}, set()
+    for row in candidates:
+        ref = row["query_ref"]
+        q = declarations[ref]
+        owner = count_owner(q)
+        if owner not in owners or row.get("joint_status") != "refuted" or row.get("independent") is not False:
+            continue
+        if any(q.get(k) is not None for k in ("numeric_scope", "binding", "expression", "joint_prediction", "source_slice")):
+            continue
+        positive = q["guard"] == "proven" and q["holds"] is True
+        negative = q["guard"] == "disproven" and q["holds"] is False and q["semantics"] == "total"
+        if not (positive or negative) or q["value"] is None:
+            continue
+        check_numeric_identity(q, prediction["predicted_values"]["claim-"+ref], row, event, scope, reads)
+        port = q["port"]
+        if (ref in seen or type(port) is not int or port < 1 or q["action"] != event["action"]
+                or row["applicability"] != ("applicable" if positive else "inapplicable")):
+            raise ValueError("Changed partial motion port")
+        seen.add(ref)
+        basis = tuple(map(tuple, q["operand"]))
+        if not basis or any(len(cell) != 3 or any(type(n) is not int for n in cell) for cell in basis):
+            raise ValueError("Invalid partial motion basis")
+        if basis not in images:
+            color = basis[0][2]
+            cells = frozenset((x, y) for x, y, _ in basis)
+            key = shape(color, cells)
+            old, new = (t.get(key, set()) for t in tables)
+            if basis != tuple((x, y, color) for x, y in sorted(cells)) or cells not in old:
+                raise ValueError("Foreign partial motion operand")
+            actual = None
+            if basis in motions:
+                motion, = motions[basis]
+                if not _translated_support(motion, tables):
+                    continue
+                actual = motion["values"]
+            elif new - old:
+                # A new image of the same shape might be the destination.
+                # A missing log row alone cannot establish its absence.
+                continue
+            x, y = min(a for a, _ in cells), min(b for _, b in cells)
+            images[basis] = f"translation-{x}-{y}", actual
+        name, actual = images[basis]
+        present = actual is not None
+        if (q["channel"] != name or row["observable"] is not present
+                or row["observation_reason"] != ("observed" if present else "local_receipt_incomplete")
+                or row["status"] != "unknown" or row["agreement"] != "unknown"
+                or row["raw_value"] != actual or row["actual"] != actual
+                or row["raw_effect"] is not (actual == q["value"] if present else None)):
+            raise ValueError("Inconsistent partial motion evidence")
+        group = ports.setdefault(owner, {})
+        if group.setdefault(port, (basis, q["value"])) != (basis, q["value"]):
+            raise ValueError("A joint motion port changed binding")
+        verified[ref] = owner
+        contrary, absent = support.setdefault(owner, (set(), set()))
+        if not present:
+            absent.add(basis)
+        elif actual != q["value"]:
+            contrary.add(basis)
+    complete = {owner for owner, (a, b) in support.items() if a and b and len(a | b) >= 2}
+    return {ref: "unknown" for ref, owner in verified.items() if owner in complete}
+
+
 def local_motion_votes(missing, declarations, check, prediction, event, prior, response):
     """Compare frozen predicates on a public component, never credit control.
 
@@ -583,7 +677,9 @@ def local_motion_votes(missing, declarations, check, prediction, event, prior, r
         return {}
     images = PublicPortReads(prior["frame"][-1], response["frame"][-1])
     scope, reads = set(prediction["query_scope"]), set(prediction["event_reads"])
-    votes, observed = {}, {}
+    votes = partial_motion_votes(wanted, declarations, check, prediction, event, prior, response, scope, reads)
+    wanted.difference_update(votes)
+    observed = {}
     for row in check["effect_query_checks"]:
         ref = row["query_ref"]
         if (ref not in wanted or row.get("independent") is not False or row.get("observable") is not True
