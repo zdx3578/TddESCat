@@ -110,3 +110,80 @@ end
         @test stepwise.invalid==expected
     end
 end
+
+@testset "自定义偏序使用完整定义，修订和撤证只改变相关来源" begin
+    T=TddESCat
+    d=T.DimensionDefinition(:attribute,:member,"projection";comparison=:extension,version=3)
+    variant=T.DimensionDefinition(:attribute,:member,"projection";comparison=:extension,version=3,phase=:after)
+    ix=T.AssociationOrders()
+    function install(index,name,value;indexed=true,read=name)
+        T.revise_order!(index,name,value,Dict("row"=>name);indexed,reads=[read])
+    end
+    val(i)=T.order_value(d,"D",[i])
+    for j in 1:128
+        install(ix,string(j),val(j))
+    end
+    install(ix,"foreign",T.order_value(:attribute,"D",[101]))
+    install(ix,"other",T.order_value(variant,"D",[101]))
+    install(ix,"open",T.order_value(d,"D",[];possible=nothing))
+    install(ix,"missing",val(101);indexed=false)
+    install(ix,"empty",T.order_value(d,"D",Int[]))
+    T.close_order_domain!(ix,:attribute,"D")
+    g=(:attribute,"D")
+    @test ix.partial[g]==Set(["open","missing"])
+    @test length(ix.definitions[g][d])==129
+    # Any lookup of domains, records or the matching definition's members
+    # would fail in this index. Posting retrieval needs none of them.
+    buckets=Dict(g=>Dict{Any,Any}(key=>(key==d ? nothing : value) for (key,value) in ix.definitions[g]))
+    only_postings=(;ix.postings,ix.digest,ix.partial,definitions=buckets)
+    req=(;value=val(1))
+    requests=[req]
+    @test T.order_candidates(only_postings,req,true)==["1","foreign","missing","open","other"]
+    @test T.order_candidates(only_postings,(;req...,direction=:below),true)==["1","empty","foreign","missing","open","other"]
+    function compare(index,r)
+        full=T.query_orders(index,[r];indexed=false,compressed=false)
+        actual=T.query_orders(index,[r])
+        for key in (:rows,:unknown,:missing,:conflict,:complete,:dependencies,:fingerprints)
+            @test getproperty(full,key)==getproperty(actual,key)
+        end
+        @test sort!(full.reads)==sort!(actual.reads)
+        @test T.orders_current(index,actual)
+    end
+    for v in (val(1),T.order_value(d,"D",[]),T.order_value(d,"D",[2];possible=[2,3]),
+              T.order_value(d,"D",[2];possible=nothing),T.order_value(variant,"D",[1])),
+            direction in (:above,:below), use in (:recall,:undeclared)
+        compare(ix,(value=v,direction=direction,use=use))
+    end
+    before=T.query_orders(ix,requests)
+    page=T.query_orders(ix,requests;max_work=1)
+    @test page.status==:partial
+    snapshot=T.order_checkpoint(ix)
+    mirror=T.AssociationOrders(;digest=x->"collision")
+    for id in reverse(sort!(collect(keys(ix.records))))
+        row=ix.records[id]
+        T.revise_order!(mirror,id,row.value,row.bindings;reads=row.reads,indexed=row.indexed)
+    end
+    T.close_order_domain!(mirror,:attribute,"D")
+    @test T.orders_current(mirror,before)
+    @test T.order_checkpoint(mirror)==snapshot
+    @test T.orders_current(T.restore_orders(snapshot),before)
+    @test T.query_orders(T.restore_orders(snapshot),requests;cursor=page.cursor).rows==before.rows
+    @test T.query_orders(mirror,requests;cursor=page.cursor).status==:invalidated
+    compare(mirror,(;req...,direction=:below))
+    for index in (ix,mirror)
+        @test T.invalidate_order_read!(index,"1")==Set(["1"])
+        @test !T.orders_current(index,before)
+        @test T.query_orders(index,requests;cursor=page.cursor).status==:invalidated
+        @test "1" in index.partial[g] && "1" ∉ index.definitions[g][d]
+        compare(index,req)
+        install(index,"1",val(2);read="moved")
+        install(index,"other",val(2))
+        @test !haskey(index.definitions[g],variant)
+        @test !haskey(index.readers,"1")
+        compare(index,req)
+        for id in sort!(collect(keys(index.records)))
+            T.withdraw_order_record!(index,id,index.records[id])
+        end
+        @test all(isempty,(index.domains,index.readers,index.stamps,index.definitions,index.partial,index.postings))
+    end
+end
